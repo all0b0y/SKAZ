@@ -51,7 +51,7 @@ async def test_max_tokens_persists_partial_and_retries_only_on_resume(env: Env, 
     assert restored["state"] == "failed"
     assert restored["failure"] == {
         "kind": "other", "message": "The answer reached the model's output limit before it ended.",
-        "retry_at": None,
+        "retry_at": None, "code": None,
     }
 
     complete = "The first segment defines entropy."
@@ -86,7 +86,9 @@ async def test_text_only_terminal_controls(env: Env, tmp_path: Path, stop: str, 
     message = await env.answered(chat_id, QUESTION)
     assert all_text(message) == reply and not chips(message, "tool")
     assert message["state"] == state
-    assert message["failure"] == ({"kind": "other", "message": reason, "retry_at": None} if reason else None)
+    assert message["failure"] == (
+        {"kind": "other", "message": reason, "retry_at": None, "code": None} if reason else None
+    )
     assert len(model_prompts(fake)) == 1
 
 
