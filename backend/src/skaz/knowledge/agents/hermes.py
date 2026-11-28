@@ -122,8 +122,8 @@ import signal
 import subprocess
 import uuid
 from collections import deque
-from collections.abc import AsyncIterator, Coroutine, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -158,6 +158,7 @@ from ..permissions.refusals import HERMES_CLARIFY_TIMEOUT_S, HERMES_MCP_TOOL_CAL
 from ..processes import CHILDREN
 from .acp_client import METHOD_NOT_FOUND, PROTOCOL_VERSION, AcpClosed, AcpConnection, AcpError
 from .engine import (
+    HERMES_FALLBACK_POLICY_UNAVAILABLE,
     AgentEvent,
     AgentTurn,
     Completed,
@@ -449,6 +450,7 @@ class _ActiveRun:
     forget: bool = False
     #: The request was handed to Hermes (``session/prompt``): a failure after it may have been paid.
     prompted: bool = False
+    disabled_fallbacks: tuple[str, ...] = ()
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     requests: _Requests = field(default_factory=lambda: _Requests())
 
@@ -457,6 +459,24 @@ class _Refused(Exception):
     def __init__(self, failure: Failed) -> None:
         super().__init__(failure.message)
         self.failure = failure
+
+
+_FALLBACK_POLICY_META = "skazFallbackDenyV1"
+_FALLBACK_SETUP_META = "skazFallbackDenyV2"
+_FALLBACK_POLICY_OPTION = "skaz-fallback-deny-v2"
+_FALLBACK_POLICY_MESSAGE = (
+    "This version of Hermes can’t exclude disabled providers. Your request wasn’t sent."
+)
+
+
+def _fallback_policy_failure(run_id: str) -> Failed:
+    return Failed(run_id, "incompatible", _FALLBACK_POLICY_MESSAGE, unsent=True, permanent=True,
+                  code=HERMES_FALLBACK_POLICY_UNAVAILABLE)
+
+
+def _policy_meta(response: Mapping[str, Any] | None) -> object:
+    meta = (response or {}).get("_meta")
+    return meta.get(_FALLBACK_POLICY_META) if isinstance(meta, Mapping) else None
 
 
 #: Hermes 0.22's confirmation of a guarded model switch (``acp_adapter/gateway_server.py``
@@ -540,7 +560,9 @@ class HermesEngine:
                  locate_cli: LocateFn | None = None, launcher: TerminalLauncher | None = None,
                  user_home: Path | None = None, start_timeout_s: float = 180.0,
                  status_timeout_s: float = 20.0, interrupt_grace_s: float = 5.0,
-                 first_run_gate: bool = False) -> None:
+                 first_run_gate: bool = False,
+                 refuse_route: Callable[[str | None], str | None] | None = None,
+                 disabled_fallbacks: Callable[[], tuple[str, ...]] | None = None) -> None:
         root = data_dir / "agents"
         self.agents_dir = root
         self.home = ensure_private_home(root / "hermes-home", home=user_home)
@@ -551,6 +573,8 @@ class HermesEngine:
         self.policy_dir = root / "hermes-policy"
         self.runs_dir = root / "hermes-runs"
         self.mcp = mcp
+        self._refuse_route = refuse_route
+        self._disabled_fallbacks = disabled_fallbacks
         self._locate: LocateFn = locate_cli or locate
         self._launcher = launcher or TerminalLauncher(root / "launch")
         self._user_home = user_home
@@ -1135,9 +1159,13 @@ class HermesEngine:
                     "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False},
                                            "terminal": False},
                     "clientInfo": {"name": "skaz", "title": "SKAZ", "version": "1"},
+                    **({"_meta": {_FALLBACK_SETUP_META: list(active.disabled_fallbacks)}}
+                       if active and active.disabled_fallbacks else {}),
                 }, timeout=self._start_timeout)
             except (AcpClosed, AcpError, TimeoutError) as error:
                 await asyncio.sleep(0)
+                if active and active.disabled_fallbacks:
+                    raise _Refused(_fallback_policy_failure("")) from error
                 raise _Refused(self._startup_failure(tail, error)) from error
             try:
                 watch.check()  # Hermes publishes launchers while it boots, before it answers ``initialize``
@@ -1260,6 +1288,8 @@ class HermesEngine:
                 granted = True
                 servers.append({"type": "http", "name": MCP_SERVER_NAME, "url": access.url,
                                 "headers": [{"name": "Authorization", "value": f"Bearer {access.token}"}]})
+            if self._disabled_fallbacks is not None:
+                active.disabled_fallbacks = await disk_call(self._disabled_fallbacks)
             async with self._acp(located, work, active) as (connection, initialized):
                 self._transport_probe = parse_acp_transport_probe("hermes", initialized)
                 async for event in self._session(turn, prompt, servers, work, connection, active,
@@ -1269,9 +1299,8 @@ class HermesEngine:
             failure = refused.failure
             stopped = active.cancel.is_set()
             # Refusals happen while Hermes starts, before the request is sent (``_Refused``).
-            yield Failed(run_id, "cancelled" if stopped else failure.kind,
-                         "The answer was stopped." if stopped else failure.message,
-                         unsent=True, session_lost=failure.session_lost and not stopped)
+            yield (Failed(run_id, "cancelled", "The answer was stopped.", unsent=True) if stopped
+                   else replace(failure, run_id=run_id, unsent=True))
         except (OSError, ValueError) as error:
             yield Failed(run_id, "other", "SKAZ couldn't start Hermes Agent." if isinstance(error, OSError)
                          else str(error), unsent=not active.prompted)
@@ -1288,6 +1317,12 @@ class HermesEngine:
                        connection: AcpConnection, active: _ActiveRun, *,
                        initialized: Mapping[str, Any] | None = None) -> AsyncIterator[AgentEvent]:
         run_id = turn.run_id
+        setup_meta = (initialized or {}).get("_meta")
+        if active.disabled_fallbacks and (not isinstance(setup_meta, Mapping)
+                                          or setup_meta.get(_FALLBACK_SETUP_META) is not True):
+            raise _Refused(_fallback_policy_failure(run_id))
+        if active.disabled_fallbacks and turn.visuals:
+            raise _Refused(_fallback_policy_failure(run_id))
         plan = turn.session
         if plan is not None and plan.mode != "start" and plan.session_id:
             session = await self._load(run_id, plan.session_id, servers, work, connection)
@@ -1307,7 +1342,8 @@ class HermesEngine:
             if session_id:
                 active.forget = True
                 self._remember(session_id)  # before any prompt: Hermes saves the session from the first one
-        await self._select_model(turn, session, connection, session_id, active.requests)
+        await self._select_model(turn, session, connection, session_id, active.requests,
+                                 scoped=bool(active.disabled_fallbacks))
         if turn.visuals:
             probe = parse_acp_transport_probe("hermes", initialized)
             if probe.transport_supports_image is not True:
@@ -1332,7 +1368,25 @@ class HermesEngine:
                 raise _Refused(Failed(run_id, "incompatible", str(error), unsent=True)) from error
         else:
             prompt_blocks = [{"type": "text", "text": prompt}]
-        listing = await self._local_command(connection, session_id, "/tools")
+        params: dict[str, Any] = {"sessionId": session_id, "prompt": prompt_blocks}
+        denied = active.disabled_fallbacks
+        if denied:
+            try:
+                gated = await connection.request("session/set_config_option", {
+                    "sessionId": session_id, "configId": _FALLBACK_POLICY_OPTION, "value": "check",
+                    "_meta": {_FALLBACK_POLICY_META: list(denied)},
+                }, timeout=self._start_timeout)
+            except (AcpError, AcpClosed, TimeoutError) as error:
+                raise _Refused(_fallback_policy_failure(run_id)) from error
+            token = _policy_meta(gated)
+            meta = gated.get("_meta")
+            listing = meta.get("skazToolsListingV1") if isinstance(meta, dict) else None
+            if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token)
+                    or not isinstance(listing, str)):
+                raise _Refused(_fallback_policy_failure(run_id))
+            params["_meta"] = {_FALLBACK_POLICY_META: list(denied), "skazFallbackTicketV1": token}
+        else:
+            listing = await self._local_command(connection, session_id, "/tools")
         if not tools_listing_allowed(listing):
             raise _Refused(Failed(run_id, "incompatible", LIMITS_NOT_APPLIED))
         if active.cancel.is_set():
@@ -1349,8 +1403,7 @@ class HermesEngine:
         watcher = asyncio.create_task(self._stop_after_cancel(active))
         try:
             active.prompted = True  # from here the request may have reached the model
-            request = asyncio.create_task(connection.request(
-                "session/prompt", {"sessionId": session_id, "prompt": prompt_blocks}))
+            request = asyncio.create_task(connection.request("session/prompt", params))
             async for event in self._updates(run_id, session_id, connection, request):
                 yield event
             try:
@@ -1358,6 +1411,10 @@ class HermesEngine:
             except AcpError as error:
                 if active.cancel.is_set():
                     yield Failed(run_id, "cancelled", "The answer was stopped.")
+                    return
+                if (denied and isinstance(error.data, dict)
+                        and error.data.get("reason") == "skaz_fallback_policy_unavailable"):
+                    yield _fallback_policy_failure(run_id)
                     return
                 kind, message = classify_error(error.details())
                 yield Failed(run_id, kind, message)
@@ -1371,6 +1428,8 @@ class HermesEngine:
                 yield Failed(run_id, "cancelled", "The answer was stopped.")
             elif stop == "refusal":
                 yield Failed(run_id, "other", "Hermes declined to answer this request.")
+            elif stop == "max_tokens":
+                yield Failed(run_id, "other", "The answer reached the model's output limit before it ended.")
             else:
                 raw_usage = reply.get("usage")
                 usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
@@ -1401,12 +1460,18 @@ class HermesEngine:
         return session
 
     async def _select_model(self, turn: AgentTurn, session: Mapping[str, Any], connection: AcpConnection,
-                            session_id: str, requests: _Requests) -> None:
+                            session_id: str, requests: _Requests, *, scoped: bool = False) -> None:
+        state = session.get("models") or {}
+        current = state.get("currentModelId")
+        if self._refuse_route is not None:
+            model = turn.model or (current if isinstance(current, str) else None)
+            reason = await disk_call(self._refuse_route, model)
+            if reason is not None:
+                raise _Refused(Failed(turn.run_id, "other", reason, unsent=True, permanent=True))
         if not turn.model:
             return
-        state = session.get("models") or {}
         available = {str(m.get("modelId")) for m in state.get("availableModels") or [] if isinstance(m, dict)}
-        if turn.model not in available:
+        if not scoped and turn.model not in available:
             raise _Refused(Failed(turn.run_id, "incompatible",
                                   "This model is not set up in Hermes. Choose it in the Hermes setup."))
         if state.get("currentModelId") != turn.model:
@@ -1416,6 +1481,8 @@ class HermesEngine:
                                              {"sessionId": session_id, "modelId": turn.model},
                                              timeout=self._start_timeout)
             except (AcpError, AcpClosed, TimeoutError) as error:
+                if scoped:
+                    raise _Refused(_fallback_policy_failure(turn.run_id)) from error
                 raise _Refused(Failed(turn.run_id, "incompatible",
                                       "Hermes could not switch to this model.")) from error
 

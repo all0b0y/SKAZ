@@ -1,4 +1,5 @@
-import { ACCENTS, BASES, DENSITIES, type AccentPref, type BasePref, type DensityPref } from '../state/appearance';
+import { ACCENTS, BASES, DENSITIES } from '../state/appearance';
+import type { AccentPref, BasePref, DensityPref } from '../state/appearance';
 
 /**
  * Routes of the dev-only design board, all behind `#design-board`:
@@ -30,8 +31,8 @@ export const SCREEN_SIZES = [
 ] as const;
 export type ScreenWidth = (typeof SCREEN_SIZES)[number]['w'];
 
-export const THEMES: readonly BoardTheme[] = ['light', 'dark'];
-export const SIZES: readonly BoardSize[] = ['s', 'm', 'l'];
+export const THEMES: ReadonlyArray<BoardTheme> = ['light', 'dark'];
+export const SIZES: ReadonlyArray<BoardSize> = ['s', 'm', 'l'];
 
 export const DEFAULT_LOOK: BoardLook = { theme: 'light', size: 'm', base: 'milk', accent: 'ink', density: 'comfortable' };
 
@@ -41,8 +42,8 @@ export type BoardRoute =
   | ({ kind: 'pattern'; id: string } & BoardLook)
   | ({ kind: 'screen'; id: string; w: ScreenWidth; h: number } & BoardLook);
 
-const oneOf = <T extends string>(v: string | null, all: readonly T[], fallback: T): T =>
-  v !== null && (all as readonly string[]).includes(v) ? (v as T) : fallback;
+const oneOf = <T extends string>(v: string | null, all: ReadonlyArray<T>, fallback: T): T =>
+  all.find((candidate) => candidate === v) ?? fallback;
 
 function readLook(q: URLSearchParams): BoardLook {
   return {
@@ -58,11 +59,11 @@ function readLook(q: URLSearchParams): BoardLook {
 const readId = (v: string | null) => (v && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(v) ? v : '');
 
 export function parseBoardRoute(hash: string): BoardRoute | null {
-  if (!hash.startsWith('#design-board')) return null;
+  if (!hash.startsWith('#design-board')) { return null; }
   const [path = '', query = ''] = hash.slice(1).split('?');
   const q = new URLSearchParams(query);
-  if (path === 'design-board/frame') return { kind: 'frame', ...readLook(q) };
-  if (path === 'design-board/pattern') return { kind: 'pattern', id: readId(q.get('id')), ...readLook(q) };
+  if (path === 'design-board/frame') { return { kind: 'frame', ...readLook(q) }; }
+  if (path === 'design-board/pattern') { return { kind: 'pattern', id: readId(q.get('id')), ...readLook(q) }; }
   if (path === 'design-board/screen') {
     const size = SCREEN_SIZES.find((s) => String(s.w) === q.get('w')) ?? SCREEN_SIZES[0];
     return { kind: 'screen', id: readId(q.get('id')), w: size.w, h: size.h, ...readLook(q) };

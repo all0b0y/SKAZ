@@ -78,7 +78,8 @@ const csMap: KbAreaMap = { ...homeMap, parent_id: cs.id, breadcrumbs: [physical,
 const aiMap: KbAreaMap = { ...homeMap, parent_id: ai.id, breadcrumbs: [physical, cs, ai], areas: aiChildren };
 
 // ---- materials -------------------------------------------------------------------------------------
-const baseMaterial: KbAreaMaterial = f.KbAreaMaterials.materials[0] as KbAreaMaterial;
+const baseMaterial = f.KbAreaMaterials.materials[0];
+if (!baseMaterial) { throw new Error('Missing area material fixture'); }
 const areaMaterial = (material_id: string, title: string, kind: KbAreaMaterial['kind'],
   options: Partial<KbAreaMaterial> = {}): KbAreaMaterial => ({
   ...baseMaterial, material_id, title, kind, read_mark: null, freshness_mark_ids: [],
@@ -112,7 +113,7 @@ const done: KbFunnelRun = { ...searching, state: 'done', stage: 'ready', stop_re
 const baseFinding: KbFinding = f.KbFinding;
 const pageRef = (page_id: string, title: string) => ({ page_id, title, block_id: null });
 const selfCheck = pageRef('page-self-check', 'Self-check loops');
-function find(id: string, title: string, label: KbFinding['label'], channel: KbFinding['channel'], authors: string[],
+function find(id: string, title: string, label: KbFinding['label'], channel: KbFinding['channel'], authors: Array<string>,
   year: number, reason: string, options: Partial<KbFinding> = {}): KbFinding {
   const publication = { ...baseFinding.work.publication, year, date: `${year}-10-15` };
   return { ...baseFinding, id, label, channel, reason, task_id: 'task-rag', area_id: rag.id, area_path: ['AI', 'RAG'],
@@ -164,7 +165,8 @@ const repeatJob: KbRepeatCheck = { ...f.KbRepeatCheck, area_id: rag.id, material
   budget: { unit: 'claim_comparison', limit: 30, used: 18, remaining: 12, total_used: 18, batch: 1, free_only: false } };
 
 // ---- N1 marks --------------------------------------------------------------------------------------
-const baseMark: KbFreshnessMark = f.KbFreshnessMarks.marks[0] as KbFreshnessMark;
+const baseMark = f.KbFreshnessMarks.marks[0];
+if (!baseMark) { throw new Error('Missing freshness mark fixture'); }
 const marks = (mark: Partial<KbFreshnessMark>, last_link_check: KbFreshnessMarks['last_link_check'] = null): KbFreshnessMarks => ({
   marks: [{ ...baseMark, ...mark }], last_link_check });
 const versionMark = marks({ id: 'mark-version', kind: 'new_version', reason: 'v3 is out (2026)', version: 'v3', current_version: 'v2',
@@ -177,7 +179,8 @@ const retractedMark = marks({ id: 'mark-retracted', kind: 'retracted', reason: '
     { page_id: 'page-self-check', title: 'Self-check loops', block_id: 'block-2', sole_source: false,
       also_supported_by: [{ material_id: 'material-lecture', title: 'Lecture 7' }] },
   ] });
-const baseObservation = f.KbLinkCheck.observations[0] as KbLinkCheck['observations'][number];
+const baseObservation = f.KbLinkCheck.observations[0];
+if (!baseObservation) { throw new Error('Missing link observation fixture'); }
 const confirmedGone = { ...baseObservation, outcome: 'confirmed_gone', reason: 'http_404', status_code: 404 } as const;
 const couldNotCheck = { ...baseObservation, outcome: 'could_not_check', reason: 'timeout', status_code: null,
   first_gone_at: null, confirm_after: null } as const;
@@ -186,12 +189,15 @@ const couldNotCheck = { ...baseObservation, outcome: 'could_not_check', reason: 
 const weekly: KbWeeklyCheck = { ...f.KbWeeklyCheck, state: 'done', stage: 'ready', stop_reason: 'completed',
   candidates_waiting: 14, new_versions: 2, retractions: 1, newer_contradictions: 0 };
 
+const baseJob = f.KbJobs.jobs[0];
+if (!baseJob) { throw new Error('Missing job fixture'); }
+
 export const scenes = {
   // Approved n4-v3
   home: { map: homeMap, findings: grouped },
   area: { map: csMap, findings: grouped },
   topic: { map: aiMap, materials: ragMaterials, findings: grouped },
-  searching: { map: csMap, run: searching, jobs: { jobs: [{ ...f.KbJobs.jobs[0]!, id: searching.id, owner: 'explore',
+  searching: { map: csMap, run: searching, jobs: { jobs: [{ ...baseJob, id: searching.id, owner: 'explore',
     title: 'Computer Science', stage: 'decision', task_id: null, chat_id: null, area_id: cs.id, budget: searching.budget }] } },
   done: { map: csMap, run: done, findings: grouped },
   find: { map: csMap, finding: contradicts },

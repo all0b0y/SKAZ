@@ -1,5 +1,6 @@
 import { Icon } from '../ui';
-import { CLAIM_ICON, CLAIM_LABEL, EDITED_LABEL, type ClaimKind } from './blocks';
+import { CLAIM_ICON, CLAIM_LABEL, EDITED_LABEL } from './blocks';
+import type { ClaimKind } from './blocks';
 
 /** Statement-type label: icon + caption + its own pill style (decision 20). Also the wiki legend's sample. */
 export function ClaimLabel({ kind, edited = false }: { kind: ClaimKind; edited?: boolean }) {

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { DragEvent } from 'react';
 import { errorText } from '../api/client';
 import { FailureFeedback } from '../ui/FailureFeedback';
 import { Banner, Button, Icon, IconButton, Modal, Segmented, Switch, TextField } from '../ui';
@@ -6,14 +7,12 @@ import { languageName } from '../material/MaterialView';
 import { useAgents, useLibrary, useServices, useSettings, useUi } from '../state/context';
 import { agentOf } from '../state/agents';
 import type { EngineId } from '../api/names';
-import {
-  addedNote, fileItem, isLocalVideo, isSpeech, itemMeta, itemTitle, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, pasteItem,
-  speechBlock, submitItem, wikiDefault, type AddItem, type LinkItem,
-} from './addItems';
+import { addedNote, fileItem, isLocalVideo, isSpeech, itemMeta, itemTitle, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, pasteItem, speechBlock, submitItem, wikiDefault } from './addItems';
+import type { AddItem, LinkItem } from './addItems';
 import type { KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
 
 const SPOKEN = ['en', 'ru', 'de', 'fr', 'es', 'it', 'pt', 'uk', 'zh', 'ja'];
-const NO_LANGUAGES: readonly string[] = [];
+const NO_LANGUAGES: ReadonlyArray<string> = [];
 
 interface WikiAuto { files: boolean; text: boolean }
 
@@ -25,7 +24,7 @@ export function AddMaterialModal() {
   const folders = useLibrary((s) => s.folders);
   // The languages the user hears (Settings → Recording & speech) come first in the spoken list.
   const languages = useSettings((s) => s.speech.value?.languages) ?? NO_LANGUAGES;
-  const [items, setItems] = useState<AddItem[]>([]);
+  const [items, setItems] = useState<Array<AddItem>>([]);
   const [paste, setPaste] = useState('');
   const [folderId, setFolderId] = useState<string>('');
   const [creating, setCreating] = useState(false);
@@ -54,7 +53,7 @@ export function AddMaterialModal() {
 
   // Defaults each time it opens: last used folder (decision 16), wiki auto-add (decision 15).
   useEffect(() => {
-    if (!open) return;
+    if (!open) { return; }
     setItems([]); setPaste(''); setErrors({}); setAlready({}); setNoneAdded(false); setToWiki(null); setDropError(null); setLanguage(''); setTranslate(false);
     setCreating(false); setNewName(''); setFolderError(null);
     // Files dropped on a folder row (0.3.1 F3) come with that folder; otherwise the last used one.
@@ -64,8 +63,8 @@ export function AddMaterialModal() {
       if (preset.files.length) {
         setItems(preset.files.map((f) => fileItem(f.path, f.name, f.size, { selectionId: f.selectionId, sha256: f.sha256 })));
       }
-      if (preset.rejected?.length) setDropError(preset.rejected.join(' '));
-      else if (preset.unreadable) setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.');
+      if (preset.rejected?.length) { setDropError(preset.rejected.join(' ')); }
+      else if (preset.unreadable) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
     } else {
       client.call('GET /kb/recordings/defaults').then((d) => setFolderId(d.folder_id), () => setFolderId(folders.find((f) => f.system)?.id ?? ''));
     }
@@ -90,24 +89,24 @@ export function AddMaterialModal() {
   const wikiOn = toWiki ?? (agentReady && wikiDefault(items, auto));
   const speech = items.some(isSpeech);
   const blocked = speech ? speechBlock(speechSettings, keys) : null;
-  const openPlace = () => { if (!blocked) return; setOpen(false); openSettings(blocked.section); };
+  const openPlace = () => { if (!blocked) { return; } setOpen(false); openSettings(blocked.section); };
   const firstSpeech = items.find(isSpeech)?.id;
 
   const classify = (item: LinkItem) => {
     client.call('POST /kb/links/classify', { body: { url: item.url, probe: true } }).then(
       (info) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, info, classifying: false } : i))),
-      (e: unknown) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, classifying: false, error: errorText(e) } : i))),
+      (error: unknown) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, classifying: false, error: errorText(error) } : i))),
     );
   };
   const addPaste = () => {
     const item = pasteItem(paste);
-    if (!item) return;
+    if (!item) { return; }
     setItems((list) => [...list, item]);
     setPaste('');
-    if (item.type === 'link' && item.classifying) classify(item);
+    if (item.type === 'link' && item.classifying) { classify(item); }
   };
   const addFiles = (list: Array<{ path: string; name: string; size: number | null; selectionId?: string; sha256?: string }>) => {
-    if (list.length === 0) return;
+    if (list.length === 0) { return; }
     const replacedIds = items
       .filter((i) => i.type === 'file' && list.some((f) => f.selectionId && f.path === i.path))
       .map((i) => i.id);
@@ -128,12 +127,12 @@ export function AddMaterialModal() {
     if (replacedIds.length > 0) {
       setErrors((cur) => {
         const next = { ...cur };
-        for (const id of replacedIds) delete next[id];
+        for (const id of replacedIds) { delete next[id]; }
         return next;
       });
       setAlready((cur) => {
         const next = { ...cur };
-        for (const id of replacedIds) delete next[id];
+        for (const id of replacedIds) { delete next[id]; }
         return next;
       });
     }
@@ -157,7 +156,7 @@ export function AddMaterialModal() {
     if (bridge.chooseMaterialFiles) { addFiles(await bridge.chooseMaterialFiles()); return; }
     if (bridge.chooseAudioFile) {
       const one = await bridge.chooseAudioFile();
-      if (one) addFiles([{ path: one.path, name: one.name, size: null }]);
+      if (one) { addFiles([{ path: one.path, name: one.name, size: null }]); }
       return;
     }
     setDropError('Choosing files works in the SKAZ window.');
@@ -188,10 +187,10 @@ export function AddMaterialModal() {
       return;
     }
     if (!bridge.droppedMediaFile) { setDropError('Dropping files works in the SKAZ window.'); return; }
-    const picked = files.map((f) => ({ choice: bridge.droppedMediaFile!(f), size: f.size }))
+    const picked = files.map((f) => ({ choice: bridge.droppedMediaFile?.(f) ?? null, size: f.size }))
       .filter((x): x is { choice: NonNullable<typeof x.choice>; size: number } => x.choice !== null)
       .map((x) => ({ path: x.choice.path, name: x.choice.name, size: x.size }));
-    if (picked.length < files.length) setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.');
+    if (picked.length < files.length) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
     addFiles(picked);
   };
 
@@ -205,7 +204,7 @@ export function AddMaterialModal() {
   const leaveNew = () => { setCreating(false); setNewName(''); setFolderError(null); };
   // Enter confirms the name alone (the list then shows the new folder); Add would make it too.
   const makeFolder = async () => {
-    if (!pendingNew || busy) return;
+    if (!pendingNew || busy) { return; }
     setBusy(true);
     const made = await library.getState().createFolder(typed);
     setBusy(false);
@@ -214,7 +213,7 @@ export function AddMaterialModal() {
     leaveNew();
   };
   const submit = async () => {
-    if (!sendable.length || (creating ? !pendingNew : !folderId)) return;
+    if (!sendable.length || (creating ? !pendingNew : !folderId)) { return; }
     setBusy(true);
     let target = folderId;
     if (creating) {
@@ -226,8 +225,8 @@ export function AddMaterialModal() {
       leaveNew();
     }
     const failed: Record<string, string> = {};
-    const known: Record<string, { openId: string; text: string }> = { ...already };
-    const left: AddItem[] = items.filter((i) => broken(i) || already[i.id]);
+    const known = { ...already };
+    const left: Array<AddItem> = items.filter((i) => broken(i) || already[i.id]);
     let added = 0;
     const background = sendable.filter((item) => item.type === 'file' && /\.pdf$/i.test(item.name)
       || item.type === 'link' && item.info?.kind === 'pdf');
@@ -236,7 +235,7 @@ export function AddMaterialModal() {
     if (background.length) {
       ui.getState().showToast({ text: 'Importing PDF in the background…' });
       void (async () => {
-        const results: string[] = [];
+        const results: Array<string> = [];
         let problem = false;
         let openId: string | undefined;
         for (const item of background) {
@@ -260,14 +259,14 @@ export function AddMaterialModal() {
       try {
         const made = await submitItem(client, item, options);
         const note = addedNote(made);
-        if (made.some((m) => !m.existing)) added += 1;
+        if (made.some((m) => !m.existing)) { added += 1; }
         if (note) {
           // Stays on the list with what happened and "Open it"; nothing already there was added again.
           known[item.id] = note;
           left.push(item);
         }
-      } catch (e) {
-        failed[item.id] = errorText(e);
+      } catch (error) {
+        failed[item.id] = errorText(error);
         left.push(item);
       }
     }
@@ -277,7 +276,7 @@ export function AddMaterialModal() {
     setAlready(known);
     setNoneAdded(added === 0);
     setItems(left);
-    if (left.length === 0) setOpen(false);
+    if (left.length === 0) { setOpen(false); }
   };
 
   const ready = sendable.length > 0 && items.every((i) => (i.type !== 'link' || !i.classifying) && (i.type !== 'file' || i.kind !== 'unsupported'))
@@ -311,44 +310,47 @@ export function AddMaterialModal() {
         <p className="kb-muted">Added materials are saved in your library on this computer.</p>
         {items.length > 0 && (
           <ul className="kb-aq" aria-label="To add">
-            {items.map((item) => (
-              <li key={item.id} className="kb-aqi">
-                <Icon name={item.type === 'text' ? 'text' : item.type === 'link' ? (item.info?.kind === 'video' ? 'video' : 'web') : item.kind === 'speech' ? (item.video ? 'video' : 'audio') : item.kind === 'image' ? 'image' : 'pdf'} size={15} />
-                <span className="kb-aqi__main">
-                  <span className="kb-aqi__title">{itemTitle(item)}</span>
-                  {errors[item.id] ? (
-                    <span className="kb-aqi__meta is-error" role="alert">{errors[item.id]}</span>
-                  ) : already[item.id] ? (
-                    <span className="kb-aqi__meta" data-testid="already-in-library">
-                      {already[item.id]!.text} ·{' '}
-                      <button type="button" className="kb-linkbtn" onClick={() => {
-                        setOpen(false);
-                        ui.getState().openDocument({ type: 'material', id: already[item.id]!.openId });
-                      }}>Open it</button>
-                    </span>
-                  ) : (
-                    <span className={`kb-aqi__meta${(item.type === 'link' && item.error) || (item.type === 'file' && item.kind === 'unsupported') ? ' is-error' : ''}`}>{itemMeta(item)}</span>
+            {items.map((item) => {
+              const duplicate = already[item.id];
+              return (
+                <li key={item.id} className="kb-aqi">
+                  <Icon name={item.type === 'text' ? 'text' : item.type === 'link' ? (item.info?.kind === 'video' ? 'video' : 'web') : item.kind === 'speech' ? (item.video ? 'video' : 'audio') : item.kind === 'image' ? 'image' : 'pdf'} size={15} />
+                  <span className="kb-aqi__main">
+                    <span className="kb-aqi__title">{itemTitle(item)}</span>
+                    {errors[item.id] ? (
+                      <span className="kb-aqi__meta is-error" role="alert">{errors[item.id]}</span>
+                    ) : duplicate ? (
+                      <span className="kb-aqi__meta" data-testid="already-in-library">
+                        {duplicate.text} ·{' '}
+                        <button type="button" className="kb-linkbtn" onClick={() => {
+                          setOpen(false);
+                          ui.getState().openDocument({ type: 'material', id: duplicate.openId });
+                        }}>Open it</button>
+                      </span>
+                    ) : (
+                      <span className={`kb-aqi__meta${(item.type === 'link' && item.error) || (item.type === 'file' && item.kind === 'unsupported') ? ' is-error' : ''}`}>{itemMeta(item)}</span>
+                    )}
+                    {blocked && isSpeech(item) && !errors[item.id] && (
+                      <span className="kb-aqi__meta is-error" data-testid="speech-block">{blocked.reason}</span>
+                    )}
+                  </span>
+                  {blocked && item.id === firstSpeech && (
+                    <Button size="sm" variant="outline" icon="settings" onClick={openPlace}>{blocked.action}</Button>
                   )}
-                  {blocked && isSpeech(item) && !errors[item.id] && (
-                    <span className="kb-aqi__meta is-error" data-testid="speech-block">{blocked.reason}</span>
+                  {item.type === 'link' && item.info?.embedded_video && (
+                    <Segmented label="Take from the article" size="sm" value={item.mode}
+                      options={[{ value: 'text', label: 'Text' }, { value: 'video', label: 'Video' }, { value: 'both', label: 'Both' }]}
+                      onChange={(mode) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, mode } : i)))} />
                   )}
-                </span>
-                {blocked && item.id === firstSpeech && (
-                  <Button size="sm" variant="outline" icon="settings" onClick={openPlace}>{blocked.action}</Button>
-                )}
-                {item.type === 'link' && item.info?.embedded_video && (
-                  <Segmented label="Take from the article" size="sm" value={item.mode}
-                    options={[{ value: 'text', label: 'Text' }, { value: 'video', label: 'Video' }, { value: 'both', label: 'Both' }]}
-                    onChange={(mode) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, mode } : i)))} />
-                )}
-                {item.type === 'link' && item.info?.kind === 'site' && !item.info.embedded_video && (
-                  <Segmented label="Save from the page" size="sm" value={item.page ? 'page' : 'article'}
-                    options={[{ value: 'article', label: 'Article' }, { value: 'page', label: 'Whole page' }]}
-                    onChange={(v) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, page: v === 'page' } : i)))} />
-                )}
-                <IconButton icon="close" size="sm" label={`Remove ${itemTitle(item)}`} onClick={() => setItems((list) => list.filter((i) => i.id !== item.id))} />
-              </li>
-            ))}
+                  {item.type === 'link' && item.info?.kind === 'site' && !item.info.embedded_video && (
+                    <Segmented label="Save from the page" size="sm" value={item.page ? 'page' : 'article'}
+                      options={[{ value: 'article', label: 'Article' }, { value: 'page', label: 'Whole page' }]}
+                      onChange={(v) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, page: v === 'page' } : i)))} />
+                  )}
+                  <IconButton icon="close" size="sm" label={`Remove ${itemTitle(item)}`} onClick={() => setItems((list) => list.filter((i) => i.id !== item.id))} />
+                </li>
+              );
+            })}
           </ul>
         )}
         {items.length > 0 && (
@@ -369,7 +371,7 @@ export function AddMaterialModal() {
               ) : (
                 <span className="kb-select">
                   <select aria-labelledby="kb-add-folder" value={folderId}
-                    onChange={(e) => { if (e.target.value === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else setFolderId(e.target.value); }}>
+                    onChange={(e) => { if (e.target.value === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(e.target.value); } }}>
                     {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                     <option value="__new">New folder…</option>
                   </select>
@@ -436,8 +438,9 @@ export function AddMaterialModal() {
   );
 }
 
+const key = (s: string) => s.normalize('NFC').toLocaleLowerCase();
+
 /** Folder names compare like the backend does: Unicode-normalised, case-insensitive. */
 function sameName(a: string, b: string): boolean {
-  const key = (s: string) => s.normalize('NFC').toLocaleLowerCase();
   return key(a.trim()) === key(b.trim());
 }

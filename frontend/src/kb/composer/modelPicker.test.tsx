@@ -11,7 +11,7 @@ import { chatWorld, providersOf } from '../test/fixtures';
 type Model = KbAgent['models'][number];
 const model = (id: string, provider: string, providerLabel: string, name: string, extra: Partial<Model> = {}): Model => ({
   id, label: `${providerLabel} · ${id}`, efforts: [], default_effort: null, provider, provider_label: providerLabel, name, tag: null,
-  visible: true, default_visible: true, favorite: false, ...extra,
+  selected: extra.visible ?? true, visible: true, default_visible: true, favorite: false, ...extra,
 });
 
 function world() {
@@ -36,7 +36,60 @@ async function openPicker(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('menu', { name: 'Agent and model' });
 }
 
+function withDisabledRouter() {
+  const w = world();
+  const hermes = w.agents.agents.find((a) => a.id === 'hermes')!;
+  const router = hermes.providers.find((p) => p.id === 'openrouter')!;
+  Object.assign(router, { visible: false, shown: 0 });
+  hermes.models.filter((m) => m.provider === router.id).forEach((m) => { m.visible = false; });
+  return w;
+}
+
 describe('Model picker (K4)', () => {
+  it('retains a chat’s saved model, but cannot offer its disabled provider in the list, favorites or search', async () => {
+    const user = userEvent.setup();
+    const w = withDisabledRouter();
+    Object.assign(w.chats.find((c) => c.id === 'c1')!, { engine: 'hermes', model: 'openrouter:deepseek-v4', effort: null });
+    const { fake } = renderKb({ world: w });
+    const menu = within(await openPicker(user));
+    expect(menu.getByRole('menuitemradio', { name: 'GPT-6.1-sol' })).toBeInTheDocument();
+    expect(menu.queryAllByRole('menuitemradio', { name: /DeepSeek|Kimi/ })).toHaveLength(0);
+    await user.type(menu.getByRole('searchbox', { name: 'Search models' }), 'openrouter');
+    expect(menu.queryAllByRole('menuitemradio', { name: /DeepSeek|Kimi/ })).toHaveLength(0);
+    expect(screen.getByTestId('agent-picker')).toHaveAccessibleName(/DeepSeek V4.*provider disabled/i);
+    await user.keyboard('{Escape}{Escape}');
+    const editor = screen.getByRole('textbox', { name: 'Message' });
+    await user.click(editor);
+    await user.keyboard('Keep this draft{Enter}');
+    expect(editor).toHaveTextContent('Keep this draft');
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('OpenRouter is disabled');
+    expect(fake.calls.some((c) => c.method === 'POST' && c.path.endsWith('/messages'))).toBe(false);
+    expect(fake.calls.some((c) => c.method === 'PATCH' && c.path === '/kb/chats/c1')).toBe(false);
+    expect(fake.world.chats.find((c) => c.id === 'c1')?.model).toBe('openrouter:deepseek-v4');
+  });
+
+  it('keeps the saved Wiki model without offering a disabled provider as a new choice', async () => {
+    const user = userEvent.setup();
+    const w = withDisabledRouter();
+    w.wiki = { ...w.wiki, wiki_engine: 'hermes', wiki_model: 'openrouter:deepseek-v4', wiki_effort: null };
+    const { fake } = renderKb({ world: w });
+    await screen.findByRole('navigation', { name: 'Sections' });
+    fireEvent.keyDown(window, { key: ',', metaKey: true });
+    const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
+    await user.click(dialog.getByRole('button', { name: 'Models' }));
+    const wiki = within(dialog.getByRole('group', { name: 'Wiki model' }));
+    await user.click(await wiki.findByRole('button', { name: /Wiki model: Hermes, DeepSeek V4/i }));
+    const menu = within(await screen.findByRole('menu', { name: 'Wiki model' }));
+    expect(menu.getByRole('menuitemradio', { name: 'GPT-6.1-sol' })).toBeInTheDocument();
+    expect(menu.queryAllByRole('menuitemradio', { name: /DeepSeek|Kimi/ })).toHaveLength(0);
+    await user.type(menu.getByRole('searchbox', { name: 'Search models' }), 'deepseek');
+    expect(menu.queryAllByRole('menuitemradio', { name: /DeepSeek/ })).toHaveLength(0);
+    expect(wiki.getByRole('alert')).toHaveTextContent('OpenRouter is disabled');
+    expect(fake.calls.some((c) => c.method === 'PUT' && c.path === '/kb/settings/wiki')).toBe(false);
+    expect(fake.world.wiki.wiki_model).toBe('openrouter:deepseek-v4');
+  });
+
   it('shows Favorites first, then each agent’s provider sections with human names; hidden models wait behind “+ N hidden”', async () => {
     const user = userEvent.setup();
     renderKb({ world: world() });
@@ -98,6 +151,42 @@ describe('Model picker (K4)', () => {
 });
 
 describe('Edit models (K4)', () => {
+  it('keeps checked models while disabled across a restart; only kept choices return on enable', async () => {
+    const user = userEvent.setup();
+    const app = renderKb({ world: world() });
+    const edit = async () => {
+      await user.click(within(await openPicker(user)).getByRole('menuitem', { name: 'Edit models…' }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'Edit models' }));
+      await user.click(dialog.getByRole('button', { name: /^OpenRouter/ }));
+      return dialog;
+    };
+    const dialog = await edit();
+    await user.click(dialog.getByRole('checkbox', { name: /Kimi K3/ }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: /^OpenRouter.*2\/2/ })).toBeVisible());
+    await user.click(dialog.getByRole('switch', { name: /OpenRouter/ }));
+    await waitFor(() => expect(dialog.getByRole('button', { name: /^OpenRouter.*0\/2/ })).toBeVisible());
+    expect(dialog.getByRole('checkbox', { name: /DeepSeek V4/ })).toBeChecked();
+    expect(dialog.getByRole('checkbox', { name: /Kimi K3/ })).toBeChecked();
+    expect(dialog.getByRole('button', { name: /^ChatGPT or Codex subscription.*2\/2/ })).toBeVisible();
+
+    app.unmount();
+    const restarted = renderKb({ world: app.fake.world });
+    const reopened = await edit();
+    expect(reopened.getByRole('switch', { name: /OpenRouter/ })).not.toBeChecked();
+    expect(reopened.getByRole('checkbox', { name: /DeepSeek V4/ })).toBeChecked();
+    expect(reopened.getByRole('checkbox', { name: /Kimi K3/ })).toBeChecked();
+    await user.click(reopened.getByRole('checkbox', { name: /DeepSeek V4/ }));
+    await user.click(reopened.getByRole('switch', { name: /OpenRouter/ }));
+    await waitFor(() => expect(reopened.getByRole('button', { name: /^OpenRouter.*1\/2/ })).toBeVisible());
+    expect(reopened.getByRole('checkbox', { name: /DeepSeek V4/ })).not.toBeChecked();
+    expect(reopened.getByRole('checkbox', { name: /Kimi K3/ })).toBeChecked();
+    expect(restarted.fake.world.agents.favorites).toContainEqual({ engine: 'hermes', model: 'openrouter:deepseek-v4' });
+    await user.click(reopened.getByRole('button', { name: 'Close' }));
+    const menu = within(await openPicker(user));
+    expect(menu.getByRole('menuitemradio', { name: 'Kimi K3' })).toBeInTheDocument();
+    expect(menu.queryAllByRole('menuitemradio', { name: /DeepSeek/ })).toHaveLength(0);
+  });
+
   it('opens from the picker on the agent, toggles models, providers and agents, Show defaults / Hide all', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: world() });
@@ -116,7 +205,7 @@ describe('Edit models (K4)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Show defaults' }));
     await waitFor(() => expect(within(dialog).getByRole('checkbox', { name: /DeepSeek V4/ })).toBeChecked());
     expect(within(dialog).getByRole('checkbox', { name: /Kimi K3/ })).not.toBeChecked();
-    await user.click(within(side).getByRole('switch', { name: 'Show OpenRouter in the picker' }));
+    await user.click(within(side).getByRole('switch', { name: 'Enable OpenRouter' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       body: { changes: [{ kind: 'provider', engine: 'hermes', provider: 'openrouter', value: false }] } })));
     // The default agent (Claude Code here) can't be hidden; another can.

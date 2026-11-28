@@ -50,8 +50,9 @@ describe('pixelField: the order cells cover and uncover in', () => {
   });
 });
 
+const plays = (_a: string, _b: string) => true;
+
 describe('usePixelSwap: shows the old value under the cover, the new one after', () => {
-  const plays = (_a: string, _b: string) => true;
 
   it('full: cover → swap at the half → reveal → idle, then counts the swap', () => {
     vi.useFakeTimers();
@@ -113,13 +114,13 @@ describe('FIX2 C-L3: a swap never plays across pages, and a second change never 
     it(`${level}: another page (or null while loading) during the first half cancels the swap and shows at once`, () => {
       vi.useFakeTimers();
       for (const other of [B1, null]) {
-        const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, level), { initialProps: { v: A1 as Page } });
+        const { result, rerender } = renderHook<ReturnType<typeof usePixelSwap<Page>>, { v: Page }>(({ v }) => usePixelSwap<Page>(v, samePage, level), { initialProps: { v: A1 } });
         rerender({ v: A2 });
         expect(result.current.phase).toBe(level === 'full' ? 'cover' : 'fade-out');
         act(() => { vi.advanceTimersByTime(100); });
         rerender({ v: other });
         expect(result.current).toMatchObject({ shown: other, phase: 'idle', played: 0 });
-        act(() => { vi.advanceTimersByTime(1_000); });
+        act(() => { vi.advanceTimersByTime(1000); });
         expect(result.current).toMatchObject({ shown: other, phase: 'idle', played: 0 });
       }
     });
@@ -127,28 +128,28 @@ describe('FIX2 C-L3: a swap never plays across pages, and a second change never 
 
   it('full: another page during the reveal stops the reveal and shows at once', () => {
     vi.useFakeTimers();
-    const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 as Page } });
+    const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 } });
     rerender({ v: A2 });
     act(() => { vi.advanceTimersByTime(PIXEL_HALF_MS + 100); });
     expect(result.current.phase).toBe('reveal');
     rerender({ v: B1 });
     expect(result.current).toMatchObject({ shown: B1, phase: 'idle' });
-    act(() => { vi.advanceTimersByTime(1_000); });
+    act(() => { vi.advanceTimersByTime(1000); });
     expect(result.current).toMatchObject({ shown: B1, phase: 'idle' });
   });
 
   it('the old value coming back during the cover cancels the swap', () => {
     vi.useFakeTimers();
-    const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 as Page } });
+    const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 } });
     rerender({ v: A2 });
     rerender({ v: A1 });
-    act(() => { vi.advanceTimersByTime(1_000); });
+    act(() => { vi.advanceTimersByTime(1000); });
     expect(result.current).toMatchObject({ shown: A1, phase: 'idle', played: 0 });
   });
 
   it('full: a second agent change during the reveal re-covers from where the reveal is, not from p = 0', () => {
     vi.useFakeTimers();
-    const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 as Page } });
+    const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 } });
     rerender({ v: A2 });
     act(() => { vi.advanceTimersByTime(PIXEL_HALF_MS); });
     act(() => { vi.advanceTimersByTime(140); }); // the reveal is 40 % through

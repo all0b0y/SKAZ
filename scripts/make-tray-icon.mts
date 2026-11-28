@@ -11,28 +11,28 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { APP_ICON_PALETTE } from '../frontend/src/brand/appIcon.ts';
 import { CROWN_CIRCLES, GROUND, TRUNK_PATH } from '../frontend/src/brand/treeGeometry.ts';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(REPO_ROOT, 'electron', 'trayIcons.ts');
 
 type Point = readonly [number, number];
 type Rgb = readonly [number, number, number];
 
 /** The trunk path as a polygon: only the M, L, Q and Z the brand path uses. */
-function flatten(d: string): Point[] {
-  const out: Point[] = [];
+function flatten(d: string): Array<Point> {
+  const out: Array<Point> = [];
   const tokens = d.match(/[MLQZ]|-?\d+(?:\.\d+)?/g) ?? [];
   let i = 0;
   const point = (): Point => [Number(tokens[i++]), Number(tokens[i++])];
   while (i < tokens.length) {
     const command = tokens[i++];
-    if (command === 'M' || command === 'L') out.push(point());
+    if (command === 'M' || command === 'L') { out.push(point()); }
     else if (command === 'Q') {
-      const p0 = out[out.length - 1]!;
+      const p0 = out.at(-1);
+      if (!p0) { throw new Error('Expected a starting point before Q'); }
       const c = point();
       const p1 = point();
       for (let t = 1; t <= 12; t += 1) {
@@ -42,19 +42,22 @@ function flatten(d: string): Point[] {
           (1 - u) ** 2 * p0[1] + 2 * (1 - u) * u * c[1] + u ** 2 * p1[1],
         ]);
       }
-    } else if (command !== 'Z') throw new Error(`unexpected path command ${command}`);
+    } else if (command !== 'Z') { throw new Error(`unexpected path command ${command}`); }
   }
   return out;
 }
 
 const TRUNK = flatten(TRUNK_PATH);
 
-function inPolygon(x: number, y: number, polygon: readonly Point[]): boolean {
+function inPolygon(x: number, y: number, polygon: ReadonlyArray<Point>): boolean {
   let inside = false;
-  for (let a = 0, b = polygon.length - 1; a < polygon.length; b = a, a += 1) {
-    const [ax, ay] = polygon[a]!;
-    const [bx, by] = polygon[b]!;
-    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  let previous = polygon.at(-1);
+  if (!previous) { return false; }
+  for (const current of polygon) {
+    const [ax, ay] = current;
+    const [bx, by] = previous;
+    if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) { inside = !inside; }
+    previous = current;
   }
   return inside;
 }
@@ -77,7 +80,7 @@ function coverage(px: number, py: number, inside: (x: number, y: number) => bool
   let hits = 0;
   for (let sy = 0; sy < SAMPLES; sy += 1) {
     for (let sx = 0; sx < SAMPLES; sx += 1) {
-      if (inside(px + (sx + 0.5) / SAMPLES, py + (sy + 0.5) / SAMPLES)) hits += 1;
+      if (inside(px + (sx + 0.5) / SAMPLES, py + (sy + 0.5) / SAMPLES)) { hits += 1; }
     }
   }
   return hits / SAMPLES ** 2;
@@ -90,12 +93,12 @@ function treeAt(size: number, fill: number) {
 }
 
 function crc32(data: Buffer): number {
-  let crc = 0xffffffff;
+  let crc = 0xff_ff_ff_ff;
   for (const byte of data) {
     crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    for (let bit = 0; bit < 8; bit += 1) { crc = crc & 1 ? (crc >>> 1) ^ 0xed_b8_83_20 : crc >>> 1; }
   }
-  return (crc ^ 0xffffffff) >>> 0;
+  return (crc ^ 0xff_ff_ff_ff) >>> 0;
 }
 
 function chunk(type: string, body: Buffer): Buffer {
@@ -116,7 +119,7 @@ function png(size: number, pixel: (x: number, y: number) => readonly [number, nu
   const raw = Buffer.alloc((size * 4 + 1) * size);
   for (let y = 0, at = 0; y < size; y += 1) {
     raw[at++] = 0; // no filter
-    for (let x = 0; x < size; x += 1) for (const value of pixel(x, y)) raw[at++] = value;
+    for (let x = 0; x < size; x += 1) { for (const value of pixel(x, y)) { raw[at++] = value; } }
   }
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -130,7 +133,7 @@ function template(size: number): Buffer {
 }
 
 function rgb(hex: string): Rgb {
-  return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)) as unknown as Rgb;
+  return [Number.parseInt(hex.slice(1, 3), 16), Number.parseInt(hex.slice(3, 5), 16), Number.parseInt(hex.slice(5, 7), 16)];
 }
 
 function plate(size: number): Buffer {
@@ -180,7 +183,7 @@ writeFileSync(OUT, source);
 const previewsAt = process.argv.indexOf('--previews');
 if (previewsAt >= 0) {
   const dir = process.argv[previewsAt + 1];
-  if (!dir) throw new Error('--previews needs a directory');
+  if (!dir) { throw new Error('--previews needs a directory'); }
   mkdirSync(dir, { recursive: true });
-  for (const [name, image] of Object.entries(images)) writeFileSync(path.join(dir, `${name}.png`), image);
+  for (const [name, image] of Object.entries(images)) { writeFileSync(path.join(dir, `${name}.png`), image); }
 }

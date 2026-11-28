@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { FX_FRAME_MS, FX_REST_MS, useFxLoop } from './loop';
 import { FxCanvas } from './FxCanvas';
-import type { FxColors } from './colors';
+import type { FxFrame } from './FxCanvas';
 import { DitherStage } from './dither/DitherStage';
 
 /*
@@ -39,7 +39,7 @@ afterEach(() => {
 
 describe('useFxLoop', () => {
   it('draws at most every FX_FRAME_MS (~30 fps): closer frames are skipped', () => {
-    const draw = vi.fn();
+    const draw = vi.fn<Parameters<typeof useFxLoop>[0]>();
     renderHook(() => useFxLoop(draw, { active: true, reduced: false }));
     frame(1000);
     expect(draw).toHaveBeenLastCalledWith(0, 0); // the first frame: dt 0
@@ -54,11 +54,11 @@ describe('useFxLoop', () => {
   });
 
   it('a hidden window gets no frames at all; visibilitychange resumes it without a jump', () => {
-    const draw = vi.fn();
+    const draw = vi.fn<Parameters<typeof useFxLoop>[0]>();
     renderHook(() => useFxLoop(draw, { active: true, reduced: false }));
     frame(0);
     frame(40);
-    const t = draw.mock.calls.at(-1)![1] as number;
+    const t = draw.mock.calls.at(-1)![1];
     hidden = true;
     frame(80);
     expect(queue).toHaveLength(0); // no rAF is scheduled while hidden
@@ -74,11 +74,11 @@ describe('useFxLoop', () => {
   });
 
   it('stops when inactive and on unmount; shown again it goes on from the same moment (Q16: no clock reset)', () => {
-    const draw = vi.fn();
+    const draw = vi.fn<Parameters<typeof useFxLoop>[0]>();
     const { rerender, unmount } = renderHook(({ active }) => useFxLoop(draw, { active, reduced: false }), { initialProps: { active: true } });
     frame(0);
     frame(100);
-    const t = draw.mock.calls.at(-1)![1] as number;
+    const t = draw.mock.calls.at(-1)![1];
     expect(t).toBeGreaterThan(0);
     rerender({ active: false });
     expect(queue).toHaveLength(0);
@@ -95,7 +95,7 @@ describe('useFxLoop', () => {
   });
 
   it('reduced motion: one still frame at fixedT, no loop', () => {
-    const draw = vi.fn();
+    const draw = vi.fn<Parameters<typeof useFxLoop>[0]>();
     const { rerender } = renderHook(() => useFxLoop(draw, { active: true, reduced: true, fixedT: 2.4 }));
     expect(draw).toHaveBeenCalledTimes(1);
     expect(draw).toHaveBeenCalledWith(0, 2.4);
@@ -105,12 +105,12 @@ describe('useFxLoop', () => {
   });
 
   it('frameMs as a function is asked every tick: an effect at rest drops to ≤ 4 fps, then speeds up at once', () => {
-    const draw = vi.fn();
+    const draw = vi.fn<Parameters<typeof useFxLoop>[0]>();
     let busy = false;
     renderHook(() => useFxLoop(draw, { active: true, reduced: false, frameMs: () => (busy ? FX_FRAME_MS : FX_REST_MS) }));
     expect(FX_REST_MS).toBeGreaterThanOrEqual(250);
     frame(0);
-    for (let now = 31; now < FX_REST_MS; now += 31) frame(now);
+    for (let now = 31; now < FX_REST_MS; now += 31) { frame(now); }
     expect(draw).toHaveBeenCalledTimes(1);
     frame(FX_REST_MS);
     expect(draw).toHaveBeenCalledTimes(2);
@@ -123,16 +123,26 @@ describe('useFxLoop', () => {
 });
 
 /** A 2D context with just what FxCanvas calls. */
-const fakeCtx = () => ({ setTransform: vi.fn(), clearRect: vi.fn(), canvas: null as unknown });
+type FrameContext = Pick<CanvasRenderingContext2D, 'canvas' | 'setTransform' | 'clearRect'>;
+
+type DitherContext = FrameContext & Pick<CanvasRenderingContext2D,
+  'fillStyle' | 'font' | 'textAlign' | 'textBaseline' | 'imageSmoothingEnabled' |
+  'fillText' | 'getImageData' | 'putImageData' | 'drawImage'> & {
+  createImageData: (width: number, height: number) => ImageData;
+  measureText: (text: string) => Pick<TextMetrics, 'width'>;
+};
+
+// Expose only the 2D operations these two suites exercise through each spy.
+const frameCanvasHost: { getContext: (type: '2d') => FrameContext | null } = HTMLCanvasElement.prototype;
+const ditherCanvasHost: { getContext: (type: '2d') => DitherContext | null } = HTMLCanvasElement.prototype;
 
 function mountCanvas(props: Partial<Parameters<typeof FxCanvas>[0]> = {}) {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
-    const c = fakeCtx();
-    c.canvas = this;
-    return c as unknown as CanvasRenderingContext2D;
-  } as unknown as HTMLCanvasElement['getContext']);
-  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 84, height: 16 } as DOMRect);
-  const onFrame = vi.fn();
+  vi.spyOn(frameCanvasHost, 'getContext').mockImplementation(function (this: HTMLCanvasElement, type: string) {
+    if (type !== '2d') { throw new Error(`Unexpected canvas context ${type}`); }
+    return { setTransform: vi.fn(), clearRect: vi.fn(), canvas: this };
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 84, 16));
+  const onFrame = vi.fn<FxFrame>();
   const view = render(<FxCanvas active reduced={false} onFrame={onFrame} {...props} />);
   return { ...view, onFrame, canvas: view.container.querySelector('canvas')! };
 }
@@ -140,7 +150,7 @@ function mountCanvas(props: Partial<Parameters<typeof FxCanvas>[0]> = {}) {
 describe('FxCanvas', () => {
   it('stops its loop while its canvas is off-screen or in a hidden section (IntersectionObserver), restarts when seen', () => {
     let notify: ((entries: Array<Partial<IntersectionObserverEntry>>) => void) | null = null;
-    const observed: Element[] = [];
+    const observed: Array<Element> = [];
     vi.stubGlobal('IntersectionObserver', class {
       constructor(cb: (entries: Array<Partial<IntersectionObserverEntry>>) => void) { notify = cb; }
       observe(el: Element) { observed.push(el); }
@@ -175,7 +185,7 @@ describe('FxCanvas', () => {
 
   it('re-reads the colours when html[data-theme] changes', async () => {
     const { onFrame, canvas } = mountCanvas({ active: false });
-    const colors = () => onFrame.mock.calls.at(-1)![5] as FxColors;
+    const colors = () => onFrame.mock.calls.at(-1)![5];
     expect(colors().ink).toEqual([44, 46, 49]); // the light fallback
     canvas.style.setProperty('--kb-text', '#f9f8f3');
     canvas.style.setProperty('--kb-fx-accent', '#bfa4f4');
@@ -187,35 +197,42 @@ describe('FxCanvas', () => {
   });
 });
 
+const sceneCtx = () => ({
+  setTransform: vi.fn(), clearRect: vi.fn(), canvas: document.createElement('canvas'),
+  fillStyle: '', font: '', textAlign: 'center', textBaseline: 'middle', imageSmoothingEnabled: true,
+  measureText: () => ({ width: 300 }),
+  fillText: () => undefined,
+  getImageData: (_x: number, _y: number, w: number, h: number): ImageData => ({
+    width: w, height: h, colorSpace: 'srgb', data: new Uint8ClampedArray(w * h * 4).fill(255),
+  }),
+  createImageData: (w: number, h: number): ImageData => ({
+    width: w, height: h, colorSpace: 'srgb', data: new Uint8ClampedArray(w * h * 4),
+  }),
+  putImageData: vi.fn(),
+  drawImage: vi.fn(),
+} satisfies DitherContext);
+
+const stage = (leaving: boolean) => (
+  <DitherStage show leaving={leaving} active reduced={false} className="stage"><p>thread</p></DitherStage>
+);
+
 describe('DitherStage frame rate (review Q3)', () => {
   /** Enough 2D surface for FxCanvas and the scene; every draw of the field is one putImageData. */
-  const sceneCtx = () => ({
-    setTransform: vi.fn(), clearRect: vi.fn(), canvas: null as unknown,
-    fillStyle: '', font: '', textAlign: 'center', textBaseline: 'middle', imageSmoothingEnabled: true,
-    measureText: () => ({ width: 300 }),
-    fillText: () => undefined,
-    getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),
-    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: vi.fn(),
-    drawImage: vi.fn(),
-  });
 
   it('at rest ≤ 4 fps; ~30 fps while links live and while it burns out', () => {
     const ctx = sceneCtx();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    vi.spyOn(ditherCanvasHost, 'getContext').mockImplementation(function (this: HTMLCanvasElement, type: string) {
+      if (type !== '2d') { throw new Error(`Unexpected canvas context ${type}`); }
       ctx.canvas = this;
-      return ctx as unknown as CanvasRenderingContext2D;
-    } as unknown as HTMLCanvasElement['getContext']);
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 600, height: 400 } as DOMRect);
-    const stage = (leaving: boolean) => (
-      <DitherStage show leaving={leaving} active reduced={false} className="stage"><p>thread</p></DitherStage>
-    );
+      return ctx;
+    });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 400));
     const { container, rerender } = render(stage(false));
     const draws = () => ctx.putImageData.mock.calls.length;
     /** Draws over one second of 31-ms ticks starting at `from` (ms). */
     const second = (from: number) => {
       const n = draws();
-      for (let now = from; now < from + 1000; now += FX_FRAME_MS) frame(now);
+      for (let now = from; now < from + 1000; now += FX_FRAME_MS) { frame(now); }
       return draws() - n;
     };
     second(0); // the first measure and frame

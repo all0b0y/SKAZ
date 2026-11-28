@@ -36,8 +36,8 @@ describe('the halftone art', () => {
   });
 
   it('draws nothing at t = 0, every dot once complete, at its tone radius; the accent stripe in the FX accent', () => {
-    const fills: string[] = [];
-    const radii: number[] = [];
+    const fills: Array<string> = [];
+    const radii: Array<number> = [];
     const ctx = {
       fillStyle: '', beginPath: vi.fn(), fill: vi.fn(function (this: { fillStyle: string }) { fills.push(this.fillStyle); }),
       arc: vi.fn((_x: number, _y: number, r: number) => radii.push(r)),
@@ -56,15 +56,15 @@ describe('the halftone art', () => {
   });
 });
 
-interface Played { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }
-let played: Played[] = [];
+interface Played { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
+let played: Array<Played> = [];
 beforeEach(() => {
   played = [];
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
-    value(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => undefined) } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }) } as unknown as Animation;
     },
   });
 });
@@ -99,7 +99,7 @@ describe('HalftoneReveal in the empty states', () => {
     const wiki = await screen.findByRole('region', { name: 'Wiki' });
     const wikiArt = (await within(wiki).findByText('The wiki is empty')).closest('.kb-empty')!.querySelector('.kb-empty__art');
     expect(wikiArt).toHaveAttribute('data-reveal', 'draw'); // its own first showing
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => { setTimeout(r, 150); });
     act(() => services.prefs.getState().set({ section: 'chats' }));
     const again = (await within(side('Chats')).findByText('No chats yet')).closest('.kb-empty')!.querySelector('.kb-empty__art');
     expect(again).toHaveAttribute('data-reveal', 'still');

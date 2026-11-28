@@ -2,7 +2,8 @@
 // one search), where the map stands, the picked topics, and the searches with their live counts.
 // One store per library client, like weeklySelection.ts; the side panel and the page read the same one.
 
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbSearch, KbSearches } from '../../api/kb/types.gen';
 
 export type ExplorePage = { kind: 'map' } | { kind: 'search'; id: string };
@@ -14,8 +15,8 @@ export interface ExploreState {
   /** The topic a search goes to (the last clicked tile); null = all your topics. */
   selected: string | null;
   /** ⌘-clicked tiles: «Find in N topics» starts one search per topic. */
-  multi: string[];
-  searches: KbSearch[];
+  multi: Array<string>;
+  searches: Array<KbSearch>;
   parallelLimit: number;
   /** The searches could not be read; the side list says so and keeps the last list. */
   searchesFailed: boolean;
@@ -49,11 +50,13 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
     const apply = (res: KbSearches): void => {
       const page = get().page;
       const gone = page.kind === 'search' && !res.items.some((s) => s.id === page.id);
-      set({ searches: res.items, parallelLimit: res.parallel_limit, searchesFailed: false, ...(gone ? { page: { kind: 'map' } } : {}) });
+      const update: Partial<ExploreState> = { searches: res.items, parallelLimit: res.parallel_limit, searchesFailed: false };
+      if (gone) { update.page = { kind: 'map' }; }
+      set(update);
     };
     const read = (): Promise<void> => {
       const p: Promise<void> = readSearches().then(apply, () => set({ searchesFailed: true }))
-        .finally(() => { if (reading === p) reading = null; });
+        .finally(() => { if (reading === p) { reading = null; } });
       reading = p;
       return p;
     };
@@ -70,7 +73,7 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
         set((s) => ({ covers: s.covers + 1 }));
         let released = false;
         return () => {
-          if (released) return;
+          if (released) { return; }
           released = true;
           set((s) => ({ covers: Math.max(0, s.covers - 1) }));
         };
@@ -85,7 +88,7 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
       }),
       clearMulti: () => set({ multi: [] }),
       refresh: () => {
-        if (!reading) return read();
+        if (!reading) { return read(); }
         // A read that began before this call can predate the change that asked for it (a search just started,
         // renamed or deleted): one more read runs as soon as it ends, and this call waits for that one.
         rerun ??= reading.then(() => { rerun = null; return read(); });
@@ -122,7 +125,7 @@ export function watchSearches(store: StoreApi<ExploreState>): () => void {
     const busy = (): boolean => store.getState().searches.some((s) => busyStates.has(s.state));
     const tick = (): void => {
       void (async () => {
-        if (busy()) await store.getState().refresh();
+        if (busy()) { await store.getState().refresh(); }
         // The delay follows the answer: a search that just finished slows the beat back down.
         w.timer = window.setTimeout(tick, busy() ? BUSY_POLL_MS : POLL_MS);
       })();
@@ -135,15 +138,17 @@ export function watchSearches(store: StoreApi<ExploreState>): () => void {
   };
 }
 
+interface SearchStatus { text: string; tone: 'run' | 'new' | 'quiet' | 'stop' }
+
 /** The side list's status for a search: «12/50…», «Waiting», «+3», «0 new», «Paused». */
-export function searchStatus(search: KbSearch): { text: string; tone: 'run' | 'new' | 'quiet' | 'stop' } {
-  if (search.state === 'running') return { text: search.found > 0 ? `${search.found} found…` : 'Searching…', tone: 'run' };
-  if (search.state === 'queued') return { text: 'Waiting', tone: 'quiet' };
+export function searchStatus(search: KbSearch): SearchStatus {
+  if (search.state === 'running') { return { text: search.found > 0 ? `${search.found} found…` : 'Searching…', tone: 'run' }; }
+  if (search.state === 'queued') { return { text: 'Waiting', tone: 'quiet' }; }
   if (search.state === 'paused' && search.stop_reason === 'budget' && search.unseen > 0) {
     return { text: `+${search.unseen}`, tone: 'new' };
   }
-  if (search.state === 'paused') return { text: 'Paused', tone: 'stop' };
-  if (search.state === 'error') return { text: 'Failed', tone: 'stop' };
-  if (search.unseen > 0) return { text: `+${search.unseen}`, tone: 'new' };
+  if (search.state === 'paused') { return { text: 'Paused', tone: 'stop' }; }
+  if (search.state === 'error') { return { text: 'Failed', tone: 'stop' }; }
+  if (search.unseen > 0) { return { text: `+${search.unseen}`, tone: 'new' }; }
   return { text: search.state === 'cancelled' ? 'Stopped' : '0 new', tone: 'quiet' };
 }

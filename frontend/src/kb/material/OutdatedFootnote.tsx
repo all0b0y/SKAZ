@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbCitation, KbFreshnessMark } from '../../api/kb/types.gen';
 import { Popover } from '../ui';
 import { useOpenDocument } from '../state/document';
@@ -14,36 +15,48 @@ import './marks.css';
 
 const CLOSE_DELAY_MS = 160;
 
-const MarksContext = createContext<readonly KbFreshnessMark[]>([]);
+const NO_MARKS: ReadonlyArray<KbFreshnessMark> = [];
+const MarksContext = createContext(NO_MARKS);
 
 /** The marks of one wiki page; empty (no marker anywhere) while they cannot be read. */
 export function PageFreshnessProvider({ pageId, children }: { pageId: string; children: ReactNode }) {
   const { maintenance } = useMarksClients();
-  const [marks, setMarks] = useState<readonly KbFreshnessMark[]>([]);
+  const [snapshot, setSnapshot] = useState(() => ({ maintenance, pageId, marks: NO_MARKS }));
+  const current = snapshot.maintenance === maintenance && snapshot.pageId === pageId;
+  if (!current) { setSnapshot({ maintenance, pageId, marks: NO_MARKS }); }
   useEffect(() => {
     let live = true;
-    setMarks([]);
-    maintenance.page_marks(pageId).then((m) => { if (live) setMarks(m.marks); }, () => undefined);
+    maintenance.page_marks(pageId).then(({ marks }) => {
+      if (live) { setSnapshot({ maintenance, pageId, marks }); }
+    }, () => undefined);
     return () => { live = false; };
   }, [maintenance, pageId]);
-  return <MarksContext.Provider value={marks}>{children}</MarksContext.Provider>;
+  return <MarksContext.Provider value={current ? snapshot.marks : NO_MARKS}>{children}</MarksContext.Provider>;
 }
 
 /** The marks that touch this statement through one of its own citations. */
-export function marksForBlock(marks: readonly KbFreshnessMark[], pageId: string, blockId: string, citations: readonly KbCitation[]): KbFreshnessMark[] {
-  if (marks.length === 0) return [];
+export function marksForBlock(marks: ReadonlyArray<KbFreshnessMark>, pageId: string, blockId: string, citations: ReadonlyArray<KbCitation>): Array<KbFreshnessMark> {
+  if (marks.length === 0) {
+    return [];
+  }
   const cited = new Set(citations.map((c) => c.material_id));
   return marks.filter((m) => m.kind !== 'link_gone' && cited.has(m.material_id)
     && m.affected_statements.some((s) => s.page_id === pageId && s.block_id === blockId));
 }
 
-const titleOf = (citations: readonly KbCitation[], materialId: string): string =>
+const titleOf = (citations: ReadonlyArray<KbCitation>, materialId: string): string =>
   citations.find((c) => c.material_id === materialId)?.material_title ?? 'This source';
 
 function explain(mark: KbFreshnessMark): string | null {
-  if (mark.kind === 'new_version' && mark.current_version) return `Your citation uses ${mark.current_version}.`;
-  if (mark.kind === 'retracted') return 'The source was retracted.';
-  if (mark.kind === 'newer_contradicts') return 'A newer source disagrees with it.';
+  if (mark.kind === 'new_version' && mark.current_version) {
+    return `Your citation uses ${mark.current_version}.`;
+  }
+  if (mark.kind === 'retracted') {
+    return 'The source was retracted.';
+  }
+  if (mark.kind === 'newer_contradicts') {
+    return 'A newer source disagrees with it.';
+  }
   return null;
 }
 
@@ -64,13 +77,13 @@ function Marker({ mark, title }: { mark: KbFreshnessMark; title: string }) {
     <>
       <button ref={ref} type="button" className="kb-outdated__mark" aria-haspopup="dialog" aria-expanded={state !== 'closed'}
         aria-label={`Source ${word}: ${mark.reason}`} onMouseEnter={peek} onMouseLeave={leave} onFocus={peek}
-        onBlur={() => { if (state === 'peek') close(); }}
+        onBlur={() => { if (state === 'peek') { close(); } }}
         onKeyDown={(e) => { if (e.key === 'Escape' && state !== 'closed') { e.preventDefault(); e.stopPropagation(); close(); } }}
         onClick={() => { cancel(); setState((s) => (s === 'pinned' ? 'closed' : 'pinned')); }}>
         {word}
       </button>
       <Popover open={state !== 'closed'} onClose={close} anchorRef={ref} label={`Source ${word}`} autoFocus={state === 'pinned'} width={280}>
-        <div className="kb-outdatedpop" onMouseEnter={peek} onMouseLeave={() => { if (state === 'peek') leave(); }}>
+        <div className="kb-outdatedpop" onMouseEnter={peek} onMouseLeave={() => { if (state === 'peek') { leave(); } }}>
           <p className="kb-outdatedpop__title" id={titleId}>{`${title} · ${word}`}</p>
           <p>{mark.reason}</p>
           {why && <p className="kb-outdatedpop__note">{why}</p>}
@@ -82,9 +95,11 @@ function Marker({ mark, title }: { mark: KbFreshnessMark; title: string }) {
 }
 
 /** Beside a statement's source numbers; nothing when no cited source is marked. */
-export function OutdatedFootnote({ pageId, blockId, citations }: { pageId: string; blockId: string; citations: readonly KbCitation[] }) {
+export function OutdatedFootnote({ pageId, blockId, citations }: { pageId: string; blockId: string; citations: ReadonlyArray<KbCitation> }) {
   const marks = useContext(MarksContext);
   const mine = useMemo(() => marksForBlock(marks, pageId, blockId, citations), [marks, pageId, blockId, citations]);
-  if (mine.length === 0) return null;
+  if (mine.length === 0) {
+    return null;
+  }
   return <span className="kb-outdated">{mine.map((m) => <Marker key={m.id} mark={m} title={titleOf(citations, m.material_id)} />)}</span>;
 }

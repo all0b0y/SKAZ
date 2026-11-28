@@ -3,8 +3,10 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { expect } from '@playwright/test';
-import { chromium, type Browser, type Locator } from 'playwright';
-import { createServer, type ViteDevServer } from 'vite';
+import { chromium } from 'playwright';
+import type { Browser, Locator } from 'playwright';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { contrast, over, parseColor } from '../../ui/color.ts';
 
 const fixture = '/frontend/src/kb/document/readerSurface041/readerHost.fixture.html';
@@ -15,7 +17,7 @@ let browser: Browser;
 let origin: string;
 
 before(async () => {
-  if (artifacts) await mkdir(artifacts, { recursive: true });
+  if (artifacts) { await mkdir(artifacts, { recursive: true }); }
   server = await createServer({
     configFile: false,
     envFile: false,
@@ -79,27 +81,24 @@ async function checkHeaderActions(panel: Locator) {
 }
 
 async function checkViewportBounds(locator: Locator) {
-  const { left, right, top, bottom, width, height, clientWidth, scrollWidth } = await locator.evaluate((el) => ({
-    ...el.getBoundingClientRect().toJSON(),
-    width: innerWidth,
-    height: innerHeight,
-    clientWidth: el.clientWidth,
-    scrollWidth: el.scrollWidth,
-  }));
+  const { left, right, top, bottom, width, height, clientWidth, scrollWidth } = await locator.evaluate((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return { left, right, top, bottom, width: innerWidth, height: innerHeight, clientWidth: el.clientWidth, scrollWidth: el.scrollWidth };
+  });
   assert.ok(left >= 0 && right <= width && top >= 0 && bottom <= height);
   assert.ok(scrollWidth <= clientWidth);
 }
 
 for (const theme of ['light', 'dark']) {
   for (const width of [768, 1040]) {
-    test(theme + ' theme at ' + width + 'px uses opaque readers and legible glass in the live renderer', async (t) => {
+    void test(theme + ' theme at ' + width + 'px uses opaque readers and legible glass in the live renderer', async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 780 }, reducedMotion: 'reduce' });
       t.after(() => page.close());
-      const errors: string[] = [];
+      const errors: Array<string> = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.route('**/*', async (route) => {
         const url = new URL(route.request().url());
-        if (url.origin === origin) await route.continue();
+        if (url.origin === origin) { await route.continue(); }
         else { errors.push('External request: ' + url.origin); await route.abort(); }
       });
 
@@ -152,7 +151,7 @@ for (const theme of ['light', 'dark']) {
       await expect(menu.getByRole('menuitem', { name: 'Show the graph' })).toBeFocused();
       await page.keyboard.press('End');
       await expect(menu.getByRole('menuitem', { name: 'Delete page…' })).toBeFocused();
-      if (artifacts) await page.screenshot({ path: resolve(artifacts, theme + '-' + width + '-menu.png') });
+      if (artifacts) { await page.screenshot({ path: resolve(artifacts, theme + '-' + width + '-menu.png') }); }
       await page.keyboard.press('Escape');
       await expect(pageActions).toBeFocused();
 
@@ -163,7 +162,7 @@ for (const theme of ['light', 'dark']) {
       const quoteContrast = await checkGlass(preview, preview.locator('.kb-srcpop__title, .kb-srcpop__meta, .kb-srcpop__quote, .kb-srcpop__open'));
       await checkViewportBounds(preview);
       await expect(quote).toBeFocused();
-      if (artifacts) await page.screenshot({ path: resolve(artifacts, theme + '-' + width + '-citation.png') });
+      if (artifacts) { await page.screenshot({ path: resolve(artifacts, theme + '-' + width + '-citation.png') }); }
       await page.keyboard.press('Escape');
       await expect(source).toBeFocused();
       await page.mouse.move(0, 0);
@@ -185,7 +184,7 @@ for (const theme of ['light', 'dark']) {
       await expect(transcript).toBeFocused();
       const notesLayout = await checkHeaderActions(panel);
       assert.equal(notesLayout.count, 9);
-      if (artifacts) await page.screenshot({ path: resolve(artifacts, theme + '-' + width + '-notes.png') });
+      if (artifacts) { await page.screenshot({ path: resolve(artifacts, theme + '-' + width + '-notes.png') }); }
       await page.keyboard.press('Enter');
       await expect(notes).toBeFocused();
       await back.press('Enter');
@@ -213,14 +212,14 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-test('keyboard Close returns to the chat citation and Back returns to the remounted Wiki index link', async (t) => {
+void test('keyboard Close returns to the chat citation and Back returns to the remounted Wiki index link', async (t) => {
   const page = await browser.newPage({ viewport: { width: 1040, height: 780 }, reducedMotion: 'reduce' });
   t.after(() => page.close());
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === origin) await route.continue();
+    if (url.origin === origin) { await route.continue(); }
     else { errors.push('External request: ' + url.origin); await route.abort(); }
   });
   await page.goto(origin + fixture);

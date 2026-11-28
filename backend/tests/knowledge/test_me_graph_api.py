@@ -77,13 +77,10 @@ async def test_graph_projects_only_for_matching_requests(graph_env: Env) -> None
     assert all(RULE not in msg.content for msg in answers(graph_env)[-1].messages)
 
 
-async def test_declaration_bound_to_user_turn_and_undo(graph_env: Env) -> None:
+@pytest.mark.parametrize("sentence", ["Always use short answers.", "From now on, keep your replies brief."])
+async def test_declaration_bound_to_user_turn_and_undo(graph_env: Env, sentence: str) -> None:
     chat = await graph_env.chat()
-    sentence = "Always use short answers."
     engine = agent(graph_env)
-    engine.calls = [(EDIT_TOOL, {"start": 0, "end": len(sentence)})]
-    await graph_env.answered(chat["id"], "This turn only, be brief.")
-    assert engine.outcomes[-1].is_error
 
     engine.calls = [(EDIT_TOOL, {"start": 0, "end": len(sentence)})]
     answer = await graph_env.answered(chat["id"], sentence)
@@ -92,9 +89,41 @@ async def test_declaration_bound_to_user_turn_and_undo(graph_env: Env) -> None:
     assert sentence not in repr(chip)
     entries = (await graph_env.client.get("/kb/me/entries")).json()["entries"]
     assert [entry["text"] for entry in entries] == [sentence]
+    apply_chat = chat["id"]  # an instruction saved from chat stays scoped to its source chat
+    await graph_env.answered(apply_chat, "Why do seasons change?")
+    projected = f"<skaz_me_turn>\n- {sentence}\n</skaz_me_turn>"
+    assert any(projected in msg.content for msg in answers(graph_env)[-1].messages)
     assert (await graph_env.client.post(f"/kb/me/edits/{chip['edit_id']}/undo")).is_success
     entries = (await graph_env.client.get("/kb/me/entries")).json()["entries"]
     assert not entries
+    await graph_env.answered(apply_chat, "Why does ice float?")
+    assert all(projected not in msg.content for msg in answers(graph_env)[-1].messages)
+
+
+@pytest.mark.parametrize("source", ["one_off", "reported", "quote", "attachment", "me_off"])
+async def test_declaration_requires_own_enduring_text_and_me_enabled(graph_env: Env, source: str) -> None:
+    chat = await graph_env.chat()
+    sentence = "Always use short answers."
+    extra: dict[str, Any] = {}
+    if source == "one_off":
+        sentence = "This turn only, use short answers."
+    elif source == "reported":
+        sentence = 'The lecturer said, "Always use short answers."'
+    elif source == "quote":
+        extra["quotes"] = [{"source": "material", "id": graph_env.library.lecture,
+                            "seg": 1, "text": "мера беспорядка"}]
+    elif source == "attachment":
+        extra["attachments"] = [graph_env.library.textbook]
+    elif source == "me_off":
+        revision = (await graph_env.client.get("/kb/me")).json()["revision"]
+        assert (await graph_env.client.put("/kb/me", json={
+            "enabled": False, "expected_revision": revision,
+        })).is_success
+    engine = agent(graph_env)
+    engine.calls = [(EDIT_TOOL, {"start": 0, "end": len(sentence)})]
+    answer = await graph_env.answered(chat["id"], sentence, **extra)
+    assert not any(part["type"] == "memory" for part in answer["parts"])
+    assert not (await graph_env.client.get("/kb/me/entries")).json()["entries"]
 
 
 async def test_store_revocation_during_turn_assembly_prevents_dispatch(

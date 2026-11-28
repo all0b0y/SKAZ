@@ -1200,6 +1200,7 @@ class ChatService:
         parser = StreamParser()
         stream: AsyncIterator[AgentEvent] | None = None
         terminal: Completed | Failed | None = None
+        work_ended_at: float | None = None
         run.question = question
         try:
             assert question.input is not None
@@ -1212,6 +1213,7 @@ class ChatService:
                         self._add_part(run, TextPart(reply + "\n\n" if remaining else reply))
                         if not remaining:
                             terminal = Completed(run.run_id)
+                            work_ended_at = time.monotonic()
                             return
                         # The stored user message keeps all its files. Only unresolved materials
                         # need to be sent to the engine, and may be used by this turn's tools.
@@ -1313,6 +1315,7 @@ class ChatService:
                         continue
                 if run.stopping:
                     terminal = Failed(run.run_id, "cancelled", STOPPED)
+                    work_ended_at = time.monotonic()
                     break
                 run.prompt_characters = len(turn.instructions) + sum(len(item.content)
                                                                      for item in turn.messages)
@@ -1362,6 +1365,8 @@ class ChatService:
                         break
                     await self._checkpoint(run)
                 if not lost:
+                    # This outcome ends the attempt; parser flush and stream teardown follow.
+                    work_ended_at = time.monotonic()
                     break
                 # The live session can't be continued: one new session seeded with the history instead.
                 closer = getattr(stream, "aclose", None)
@@ -1379,10 +1384,14 @@ class ChatService:
                 run.seeded = tuple(keys(entries))
             await self._apply(run, parser.finish(), resolver)
         except asyncio.CancelledError:
+            if work_ended_at is None and not run.closing:
+                work_ended_at = time.monotonic()
             terminal = Failed(run.run_id, "cancelled", STOPPED)
             with contextlib.suppress(Exception):
                 await run.engine.interrupt(run.run_id)
         except Exception as error:
+            if work_ended_at is None:
+                work_ended_at = time.monotonic()
             log.error("Chat answer %s failed: %s", run.run_id, error_note(error))
             terminal = Failed(run.run_id, "other", UNEXPECTED)
         finally:
@@ -1390,7 +1399,7 @@ class ChatService:
             if callable(closer):
                 with contextlib.suppress(BaseException):
                     await closer()
-            await self._finish(run, terminal)
+            await self._finish(run, terminal, work_ended_at)
 
     # -- the live agent session (N6) ---------------------------------------------------
 
@@ -1826,7 +1835,10 @@ class ChatService:
         run.saved_at = time.monotonic()
         await disk_call(self.repo.save_message, run.message)
 
-    async def _finish(self, run: _Run, terminal: Completed | Failed | None) -> None:
+    async def _finish(self, run: _Run, terminal: Completed | Failed | None,
+                      work_ended_at: float | None) -> None:
+        work_duration_ms = (round((work_ended_at - run.started_at) * 1000)
+                            if work_ended_at is not None else None)
         state, failure = _outcome(terminal)
         await self._cancel_waits(run.run_id, closing=run.closing, stopped=state == "cancelled")
         run.message = run.message.with_parts(finish_drawing(run.message.parts))  # P1: a block left unfinished
@@ -1845,7 +1857,7 @@ class ChatService:
                                        for part in run.message.parts
                                        if not isinstance(part, (KnowledgePart, TextOnlyPart))):
             state, failure = "failed", Failure("other", EMPTY_ANSWER)
-        message = replace(run.message, state=state, failure=failure)
+        message = replace(run.message, state=state, failure=failure, work_duration_ms=work_duration_ms)
         run.message = message
         await self._log_usage(run, state, terminal)
         if state == "done" and not run.deleted:
@@ -1876,7 +1888,8 @@ class ChatService:
                 # A part changed during the awaits above (e.g. Undo of a «Я» edit, ``update_part``): save
                 # the run's latest message — no await between the last check and dropping the run.
                 while run.message is not message:
-                    message = replace(run.message, state=state, failure=failure)
+                    message = replace(run.message, state=state, failure=failure,
+                                      work_duration_ms=work_duration_ms)
                     run.message = message
                     await disk_call(self.repo.save_message, message)
                 if (state == "done" and not self._closing and not run.deleted
@@ -2324,9 +2337,11 @@ def _outcome(terminal: Completed | Failed | None) -> tuple[MessageState, Failure
     if terminal.retry_at is not None:
         moment = terminal.retry_at if terminal.retry_at.tzinfo else terminal.retry_at.replace(tzinfo=UTC)
         retry_at = moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-    failure = Failure(terminal.kind, terminal.message, retry_at)
+    failure = Failure(terminal.kind, terminal.message, retry_at, terminal.code)
     if terminal.kind == "cancelled":
         return "cancelled", failure
+    if terminal.code is not None and terminal.permanent:
+        return "failed", failure
     if terminal.kind in _INTERRUPTING:
         return "interrupted", failure
     return "failed", failure

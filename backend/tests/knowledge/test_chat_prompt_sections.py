@@ -43,7 +43,7 @@ SECTIONS = {
 
 def section(prompt: str, tag: str) -> str:
     token = re.compile(rf"(?ms)^<{tag}>\n(.*?)\n</{tag}>$")
-    bodies = token.findall(prompt)
+    bodies = [match.group(1) for match in token.finditer(prompt)]
     assert len(bodies) == 1, f"Expected one <{tag}> section, found {len(bodies)}"
     return bodies[0]
 

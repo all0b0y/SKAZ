@@ -7,7 +7,7 @@ import type { FxNode } from './nodes';
 
 export interface BurstOptions {
   /** Links per frontier node on each level; its length is the depth. */
-  levels: readonly number[];
+  levels: ReadonlyArray<number>;
   /** Only nodes closer than this (css px) are linked. */
   radius: number;
   /** Each level starts this much later (s). */
@@ -35,19 +35,20 @@ export const EDGE_HOLD = 1.1;
 export const EDGE_FADE = 1.1;
 
 /** The links of one click at (x, y), time t. */
-export function connectBurst(nodes: readonly FxNode[], x: number, y: number, t: number, opts: BurstOptions = MAIN_BURST): FxEdge[] {
+export function connectBurst(nodes: ReadonlyArray<FxNode>, x: number, y: number, t: number, opts: BurstOptions = MAIN_BURST): Array<FxEdge> {
   const used = new Set<FxNode>();
-  const edges: FxEdge[] = [];
-  let frontier: FxNode[] = [{ x, y }];
+  const edges: Array<FxEdge> = [];
+  let frontier: Array<FxNode> = [{ x, y }];
   opts.levels.forEach((count, lvl) => {
-    const next: FxNode[] = [];
+    const next: Array<FxNode> = [];
     for (const f of frontier) {
-      const near = nodes
-        .filter((n) => !used.has(n))
-        .map((n) => [n, Math.hypot(n.x - f.x, n.y - f.y)] as const)
-        .filter(([, d]) => d < opts.radius)
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, count);
+      const candidates: Array<readonly [FxNode, number]> = [];
+      for (const node of nodes) {
+        if (used.has(node)) { continue; }
+        const distance = Math.hypot(node.x - f.x, node.y - f.y);
+        if (distance < opts.radius) { candidates.push([node, distance]); }
+      }
+      const near = candidates.sort((a, b) => a[1] - b[1]).slice(0, count);
       for (const [n, d] of near) {
         used.add(n);
         edges.push({ ax: f.x, ay: f.y, bx: n.x, by: n.y, t0: t + lvl * opts.levelDelay, dur: 0.16 + d / 900, lvl });
@@ -61,7 +62,7 @@ export function connectBurst(nodes: readonly FxNode[], x: number, y: number, t: 
 
 /** An edge's intensity at `age` seconds after its start: 1, then a linear fade to 0. */
 export function edgeIntensity(age: number): number {
-  if (age < 0) return 0;
+  if (age < 0) { return 0; }
   return age < EDGE_HOLD ? 1 : Math.max(0, 1 - (age - EDGE_HOLD) / EDGE_FADE);
 }
 
@@ -86,9 +87,9 @@ export function ovLine(ov: Float32Array, cols: number, rows: number, cell: numbe
   for (let n = 0; n < 400; n++) {
     if (c0 >= 0 && r0 >= 0 && c0 < cols && r0 < rows) {
       const i = r0 * cols + c0;
-      if (v > ov[i]!) ov[i] = v;
+      if (v > (ov[i] ?? Number.NaN)) { ov[i] = v; }
     }
-    if (c0 === c1 && r0 === r1) break;
+    if (c0 === c1 && r0 === r1) { break; }
     const e2 = 2 * err;
     if (e2 >= dr) { err += dr; c0 += sc; }
     if (e2 <= dc) { err += dc; r0 += sr; }
@@ -105,7 +106,7 @@ export function ovNode(ov: Float32Array, cols: number, rows: number, cell: numbe
       const rr = r + dr;
       if (cc >= 0 && rr >= 0 && cc < cols && rr < rows) {
         const i = rr * cols + cc;
-        if (v > ov[i]!) ov[i] = v;
+        if (v > (ov[i] ?? Number.NaN)) { ov[i] = v; }
       }
     }
   }
@@ -113,15 +114,15 @@ export function ovNode(ov: Float32Array, cols: number, rows: number, cell: numbe
 
 /** Rasterise the live links and clicked nodes at time t into `ov` (cleared first). */
 export function drawOverlay(ov: Float32Array, cols: number, rows: number, cell: number,
-  edges: readonly FxEdge[], bursts: readonly FxBurst[], t: number): void {
+  edges: ReadonlyArray<FxEdge>, bursts: ReadonlyArray<FxBurst>, t: number): void {
   ov.fill(0);
   for (const e of edges) {
     const age = t - e.t0;
-    if (age < 0) continue;
+    if (age < 0) { continue; }
     const prog = Math.min(1, age / e.dur);
     const v = edgeIntensity(age);
     ovLine(ov, cols, rows, cell, e.ax, e.ay, e.bx, e.by, v * 0.95, prog);
-    if (prog >= 1) ovNode(ov, cols, rows, cell, e.bx, e.by, v, 2);
+    if (prog >= 1) { ovNode(ov, cols, rows, cell, e.bx, e.by, v, 2); }
   }
-  for (const b of bursts) ovNode(ov, cols, rows, cell, b.x, b.y, burstIntensity(t - b.t0), 3);
+  for (const b of bursts) { ovNode(ov, cols, rows, cell, b.x, b.y, burstIntensity(t - b.t0), 3); }
 }

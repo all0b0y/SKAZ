@@ -1,22 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeWavPcm16Mono } from '../frontend/src/audio/wav';
+import type { BridgeApi } from '../frontend/src/api/bridge';
 import { MATERIAL_EXTENSIONS } from '../frontend/src/api/bridge';
-import { kbBridgeHandlers, saveFileName, validateDictation, validateSaveText, type KbBridgeDeps } from './kbBridge';
+import { kbBridgeHandlers, saveFileName, validateDictation, validateSaveText } from './kbBridge';
+import type { KbBridgeDeps } from './kbBridge';
 
 const clip = (seconds: number, rate = 16_000) => encodeWavPcm16Mono(new Float32Array(Math.round(seconds * rate)), rate);
+
+function dictationFetch() {
+  return vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ text: 'hello', language: 'en', provider: 'soniox' }), { status: 200 }));
+}
 
 function deps(over: Partial<KbBridgeDeps> = {}): KbBridgeDeps {
   return {
     handle: () => ({ port: 4321, token: 'tok' }),
-    fetch: vi.fn(async () => new Response(JSON.stringify({ text: 'hello', language: 'en', provider: 'soniox' }), { status: 200 })) as unknown as typeof fetch,
+    fetch: dictationFetch(),
     showSaveDialog: vi.fn(async () => ({ canceled: false, filePath: '/Users/me/Documents/Chat.md' })),
     showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: ['/Users/me/a.pdf', '/Users/me/b.mp3', '/Users/me/run.sh', '/Users/me/gone.pdf'] })),
     writeTextFile: vi.fn(),
     fileSize: (path: string) => (path.includes('gone') ? null : 1234),
     realPath: (path: string) => (path.includes('gone') ? null : path),
     readHeader: (path: string) => {
-      if (path.endsWith('.pdf')) return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
-      if (path.endsWith('.mp3')) return new Uint8Array([0x49, 0x44, 0x33]);
+      if (path.endsWith('.pdf')) { return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]); }
+      if (path.endsWith('.mp3')) { return new Uint8Array([0x49, 0x44, 0x33]); }
       return null;
     },
     documentsDir: '/Users/me/Documents',
@@ -44,20 +50,21 @@ describe('Electron bridge — dictation (POST /kb/dictation)', () => {
   });
 
   it('posts the clip with the run token, the language in the query, and returns only the text answer', async () => {
-    const d = deps();
-    const h = kbBridgeHandlers(d);
+    const fetchMock = dictationFetch();
+    const h = kbBridgeHandlers(deps({ fetch: fetchMock }));
     const res = await h.dictate(clip(1), 'ru');
     expect(res).toEqual({ ok: true, status: 200, data: { text: 'hello', language: 'en', provider: 'soniox' } });
-    const [url, init] = (d.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]! as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    const headers = new Headers(init?.headers);
     expect(url).toBe('http://127.0.0.1:4321/kb/dictation?language=ru');
-    expect(init.method).toBe('POST');
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
-    expect((init.headers as Record<string, string>)['Content-Type']).toBe('audio/wav');
+    expect(init?.method).toBe('POST');
+    expect(headers.get('Authorization')).toBe('Bearer tok');
+    expect(headers.get('Content-Type')).toBe('audio/wav');
   });
 
   it('passes the backend reason through and never calls it for a refused clip or before it is ready', async () => {
     const fetch409 = vi.fn(async () => new Response(JSON.stringify({ detail: 'Add a Soniox key to dictate.' }), { status: 409 }));
-    const h = kbBridgeHandlers(deps({ fetch: fetch409 as unknown as typeof fetch }));
+    const h = kbBridgeHandlers(deps({ fetch: fetch409 }));
     expect(await h.dictate(clip(1), undefined)).toEqual({ ok: false, status: 409, detail: 'Add a Soniox key to dictate.' });
     expect(await h.dictate(clip(130), undefined)).toMatchObject({ ok: false, status: 0 });
     expect(fetch409).toHaveBeenCalledTimes(1);
@@ -111,21 +118,23 @@ describe('Electron preload — the three new methods use their own channels', ()
   it('exposes dictate, saveTextFile and chooseMaterialFiles over ipcRenderer.invoke', async () => {
     vi.resetModules();
     const invoke = vi.fn(async () => ({ ok: true }));
-    let exposed: Record<string, (...args: unknown[]) => unknown> = {};
+    const exposeInMainWorld = vi.fn<(name: string, api: BridgeApi) => void>();
     vi.doMock('electron', () => ({
-      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, (...args: unknown[]) => unknown>) => { exposed = api; } },
+      contextBridge: { exposeInMainWorld },
       ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn(), send: vi.fn() },
       webUtils: { getPathForFile: () => '' },
     }));
-    const proc = process as unknown as { getSystemVersion?: () => string };
-    const had = proc.getSystemVersion;
-    proc.getSystemVersion = () => '15.0.0';
+    const had = process.getSystemVersion;
+    process.getSystemVersion = () => '15.0.0';
     await import('./preload');
-    proc.getSystemVersion = had;
+    process.getSystemVersion = had;
+    const api = exposeInMainWorld.mock.calls[0]?.[1];
+    if (!api?.dictate || !api.saveTextFile || !api.chooseMaterialFiles) { throw new Error('Expected the preload bridge'); }
     const wav = clip(1);
-    await exposed.dictate!(wav, 'en');
-    await exposed.saveTextFile!({ suggested_name: 'a.md', text: 'x', extra: 'dropped' });
-    await exposed.chooseMaterialFiles!();
+    const exportFile = { suggested_name: 'a.md', text: 'x', extra: 'dropped' };
+    await api.dictate(wav, 'en');
+    await api.saveTextFile(exportFile);
+    await api.chooseMaterialFiles();
     expect(invoke.mock.calls).toEqual([
       ['kb:dictate', wav, 'en'],
       ['app:save-text-file', { suggested_name: 'a.md', text: 'x' }],
@@ -136,21 +145,22 @@ describe('Electron preload — the three new methods use their own channels', ()
 
   it('passes the window full-screen state to the page as a boolean, and unsubscribes', async () => {
     vi.resetModules();
-    const handlers: Record<string, (event: unknown, ...args: unknown[]) => void> = {};
+    const handlers: Record<string, (event: unknown, ...args: Array<unknown>) => void> = {};
     const removeListener = vi.fn();
-    let exposed: Record<string, (...args: unknown[]) => unknown> = {};
+    const exposeInMainWorld = vi.fn<(name: string, api: BridgeApi) => void>();
     vi.doMock('electron', () => ({
-      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, (...args: unknown[]) => unknown>) => { exposed = api; } },
-      ipcRenderer: { invoke: vi.fn(), on: (ch: string, h: (event: unknown, ...args: unknown[]) => void) => { handlers[ch] = h; }, removeListener, send: vi.fn() },
+      contextBridge: { exposeInMainWorld },
+      ipcRenderer: { invoke: vi.fn(), on: (ch: string, h: (event: unknown, ...args: Array<unknown>) => void) => { handlers[ch] = h; }, removeListener, send: vi.fn() },
       webUtils: { getPathForFile: () => '' },
     }));
-    const proc = process as unknown as { getSystemVersion?: () => string };
-    const had = proc.getSystemVersion;
-    proc.getSystemVersion = () => '15.0.0';
+    const had = process.getSystemVersion;
+    process.getSystemVersion = () => '15.0.0';
     await import('./preload');
-    proc.getSystemVersion = had;
-    const seen: boolean[] = [];
-    const off = exposed.onFullScreen!((on: boolean) => seen.push(on)) as () => void;
+    process.getSystemVersion = had;
+    const seen: Array<boolean> = [];
+    const api = exposeInMainWorld.mock.calls[0]?.[1];
+    if (!api?.onFullScreen) { throw new Error('Expected a full-screen subscription'); }
+    const off = api.onFullScreen((on) => { seen.push(on); });
     handlers['app:full-screen']!({}, true);
     handlers['app:full-screen']!({}, 'yes');
     handlers['app:full-screen']!({}, false);

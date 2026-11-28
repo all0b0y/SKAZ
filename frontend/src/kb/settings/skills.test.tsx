@@ -17,8 +17,10 @@ describe('Settings → Tools → Skills', () => {
     renderKb({ world: chatWorld() });
     const dialog = await openSettings();
     const nav = within(dialog).getByRole('navigation', { name: 'Settings sections' });
-    const work = within(nav).getByRole('heading', { name: 'Work' }).nextElementSibling as HTMLElement;
-    expect(within(work).getByRole('button', { name: 'Tools' })).toBeInTheDocument();
+    const work = within(nav).getByRole('heading', { name: 'Work' }).nextElementSibling;
+    const tools = within(nav).getByRole('button', { name: 'Tools' });
+    expect(work?.contains(tools)).toBe(true);
+    expect(tools).toBeInTheDocument();
     await user.click(within(nav).getByRole('button', { name: 'Tools' }));
     await user.click(within(dialog).getByRole('tab', { name: /^Skills/ }));
     await user.click(await within(dialog).findByRole('button', { name: 'Details' }));

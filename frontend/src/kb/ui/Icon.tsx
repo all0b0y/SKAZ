@@ -1,5 +1,6 @@
 import { useReducedMotion } from './motionLevel';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type RefAttributes, type SVGProps } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ComponentType, RefAttributes, SVGProps } from 'react';
 
 import type { IconHandle } from '@animateicons/react';
 // Per-icon modules, never the barrels: a barrel would pull all 1170 icons into dev and tests.
@@ -191,12 +192,16 @@ const LUCIDE_ANIMATED = {
  * The same Lucide shapes, static, for every place that never plays them (no `play` prop): the library's root is a
  * `<div>`, which must not land inside a `<p>` (a ✓ in a status line, a banner) — the static `<svg>` can.
  */
-const LUCIDE_STILL = { send: ArrowUp, newChat: SquarePen, check: Check } satisfies Record<keyof typeof LUCIDE_ANIMATED, unknown>;
+const LUCIDE_STILL = { send: ArrowUp, newChat: SquarePen, check: Check } satisfies Record<keyof typeof LUCIDE_ANIMATED, typeof Check>;
 
 export type IconName = keyof typeof ICONS | keyof typeof HUGE | keyof typeof LUCIDE_ANIMATED;
+function hasIcon<T extends object>(table: T, name: string): name is Extract<keyof T, string> {
+  return Object.hasOwn(table, name);
+}
+
 export const ICON_NAMES = [
   ...Object.keys(ICONS), ...Object.keys(HUGE), ...Object.keys(LUCIDE_ANIMATED),
-] as IconName[];
+].filter((name): name is IconName => hasIcon(ICONS, name) || hasIcon(HUGE, name) || hasIcon(LUCIDE_ANIMATED, name));
 
 /** Where a concept's glyph comes from; also the value of `data-set`. */
 export type IconSet = 'lucide' | 'huge' | 'lucide-animated';
@@ -235,9 +240,13 @@ function LibraryGlyph({ name, Glyph, set, size, label, className, play }: {
   const seen = useRef(play);
   // Layout effect: the motion starts before the first paint, so a ✓ that just appeared is not seen whole first.
   useLayoutEffect(() => {
-    if (play === seen.current) return;
+    if (play === seen.current) {
+      return;
+    }
     seen.current = play;
-    if (!play || reduced) return;
+    if (!play || reduced) {
+      return;
+    }
     // Back to rest first, so a second click while it still moves plays from the start.
     handle.current?.stopAnimation();
     handle.current?.startAnimation();
@@ -250,7 +259,7 @@ function LibraryGlyph({ name, Glyph, set, size, label, className, play }: {
       size={size}
       isAnimated={false}
       className={className ? `kb-icon kb-icon--lib ${className}` : 'kb-icon kb-icon--lib'}
-      {...({ focusable: 'false' } as object)}
+      {...{ focusable: 'false' }}
       data-icon={name}
       data-set={set}
       {...a11yOf(label)}
@@ -259,14 +268,15 @@ function LibraryGlyph({ name, Glyph, set, size, label, className, play }: {
 }
 
 export function Icon({ name, size = 16, label, className, play }: IconProps) {
-  if (name in HUGE) {
-    return <LibraryGlyph name={name} Glyph={HUGE[name as keyof typeof HUGE]} set="huge" size={size} label={label} className={className} play={play} />;
+  if (hasIcon(HUGE, name)) {
+    return <LibraryGlyph name={name} Glyph={HUGE[name]} set="huge" size={size} label={label} className={className} play={play} />;
   }
-  if (name in LUCIDE_ANIMATED && play !== undefined) {
-    return <LibraryGlyph name={name} Glyph={LUCIDE_ANIMATED[name as keyof typeof LUCIDE_ANIMATED]} set="lucide-animated" size={size} label={label} className={className} play={play} />;
+  if (hasIcon(LUCIDE_ANIMATED, name) && play !== undefined) {
+    return <LibraryGlyph name={name} Glyph={LUCIDE_ANIMATED[name]} set="lucide-animated" size={size} label={label} className={className} play={play} />;
   }
-  const still = name in LUCIDE_STILL;
-  const Glyph = still ? LUCIDE_STILL[name as keyof typeof LUCIDE_STILL] : ICONS[name as keyof typeof ICONS];
+  const still = hasIcon(LUCIDE_STILL, name);
+  const Glyph = still ? LUCIDE_STILL[name] : hasIcon(ICONS, name) ? ICONS[name] : undefined;
+  if (!Glyph) { throw new Error(`Unknown icon ${name}`); }
   return (
     <Glyph
       size={size}
@@ -294,7 +304,7 @@ export function useIconPlay(): [number, () => void] {
  * `held` is true for {@link ICON_PLAY_MS} after `replay()`, so the caller can keep the icon in place while it moves.
  * Never held under reduced motion — nothing moves then, so nothing waits.
  */
-export function useIconPlayHold(): { play: number; held: boolean; replay: () => void } {
+export function useIconPlayHold() {
   const reduced = useReducedMotion() ?? false;
   const [play, replayIcon] = useIconPlay();
   const [held, setHeld] = useState(false);
@@ -302,7 +312,9 @@ export function useIconPlayHold(): { play: number; held: boolean; replay: () => 
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const replay = useCallback(() => {
     replayIcon();
-    if (reduced) return;
+    if (reduced) {
+      return;
+    }
     setHeld(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setHeld(false), ICON_PLAY_MS);

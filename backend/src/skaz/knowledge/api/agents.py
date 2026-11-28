@@ -1,6 +1,7 @@
 """``/kb/agents``: the three agent engines — status, models, default, install/update, sign-in."""
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from typing import Annotated, Any, cast
 
@@ -91,7 +92,8 @@ def agent_view(hub: AgentsHub, view: AgentView, prefs: Mapping[str, Any] | None 
         models=[KbAgentModel(id=m.option.id, label=m.option.label, efforts=list(m.option.efforts),
                              default_effort=m.option.default_effort, provider=m.display.provider,
                              provider_label=m.display.provider_label, name=m.display.name, tag=m.display.tag,
-                             visible=m.visible, default_visible=m.default_visible, favorite=m.favorite,
+                             visible=m.visible, selected=m.selected, default_visible=m.default_visible,
+                             favorite=m.favorite,
                              supports_image=m.option.supports_image,
                              input_modalities=list(m.option.input_modalities))
                 for m in listed.models],
@@ -161,7 +163,8 @@ async def list_agents(hub: HubDep) -> KbAgents:
     favorites = prefs.favorites(data)
     return KbAgents(agents=[agent_view(hub, view, data) for view in views], default=default,
                     favorites=[KbFavoriteModel(engine=engine, model=model)
-                               for engine, model in favorites if engine in MIN_VERSIONS])
+                               for engine, model in favorites if engine in MIN_VERSIONS
+                               and prefs.blocked_route(cast(EngineId, engine), model, data) is None])
 
 
 @router.put("/default")
@@ -176,7 +179,9 @@ async def set_default_agent(body: KbAgentDefault, hub: HubDep) -> KbAgents:
 @router.patch("/models")
 async def change_models(body: KbModelChanges, hub: HubDep) -> KbAgents:
     """Show / hide agents, providers and models in the picker; star models; Show defaults / Hide all."""
-    views = await hub.registry.views()
+    refresh = {item.engine for item in body.changes if item.kind == "provider" and item.value}
+    views = await asyncio.gather(*(hub.registry.view(engine, refresh=engine in refresh)
+                                   for engine in MIN_VERSIONS))
     default = await disk_call(hub.registry.default)
     changes = [Change(item.kind, item.engine, item.provider, item.model, item.value) for item in body.changes]
     try:

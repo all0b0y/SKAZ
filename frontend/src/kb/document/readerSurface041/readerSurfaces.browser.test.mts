@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import { contrast, over, parseColor } from '../../ui/color.ts';
 
 let browser: Browser;
-let css: string[];
+let css: Array<string>;
 
 before(async () => {
   const styles = ['tokens', 'base', 'ui', 'shell', 'cite'].map((name) => `../../styles/${name}.css`);
@@ -60,7 +61,7 @@ async function mount(page: Page) {
       </body>
     </html>
   `);
-  for (const content of css) await page.addStyleTag({ content });
+  for (const content of css) { await page.addStyleTag({ content }); }
 }
 
 const black = { r: 0, g: 0, b: 0, a: 1 };
@@ -72,7 +73,7 @@ function color(value: string) {
   return parsed;
 }
 
-test('only opted-in overlays use glass and their text keeps 4.5:1 contrast across themes and bases', async (t) => {
+void test('only opted-in overlays use glass and their text keeps 4.5:1 contrast across themes and bases', async (t) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 640 } });
   t.after(() => page.close());
   await mount(page);
@@ -119,7 +120,7 @@ test('only opted-in overlays use glass and their text keeps 4.5:1 contrast acros
   t.diagnostic(`Minimum text contrast over the two backdrop extremes: ${minimumContrast.toFixed(2)}:1`);
 });
 
-test('destructive menu text keeps 4.5:1 contrast during activation', async (t) => {
+void test('destructive menu text keeps 4.5:1 contrast during activation', async (t) => {
   const page = await browser.newPage();
   t.after(() => page.close());
   await mount(page);
@@ -138,7 +139,7 @@ test('destructive menu text keeps 4.5:1 contrast during activation', async (t) =
   }
 });
 
-test('narrow layouts keep every reader and overlay action visible', async (t) => {
+void test('narrow layouts keep every reader and overlay action visible', async (t) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 640 } });
   t.after(() => page.close());
   await mount(page);
@@ -147,7 +148,10 @@ test('narrow layouts keep every reader and overlay action visible', async (t) =>
     await page.setViewportSize({ width: width + 20, height: 640 });
     const bounds = await page.evaluate((width) => {
       document.querySelector<HTMLElement>('.kb-doc')!.style.width = `${width}px`;
-      const box = (el: Element) => el.getBoundingClientRect().toJSON() as DOMRect;
+      const box = (el: Element) => {
+        const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+        return { left, top, right, bottom, width, height };
+      };
       return {
         header: box(document.querySelector('.kb-reader-header')!),
         buttons: Array.from(document.querySelectorAll('.kb-reader-header button'), box),
@@ -160,22 +164,24 @@ test('narrow layouts keep every reader and overlay action visible', async (t) =>
       };
     }, width);
     assert.equal(bounds.buttons.length, 6);
-    for (const button of bounds.buttons) assertFits(button, bounds.header);
-    if (width === 320) assert.equal(bounds.header.height, 46, 'The supported narrow pane keeps a single row');
+    for (const button of bounds.buttons) { assertFits(button, bounds.header); }
+    if (width === 320) { assert.equal(bounds.header.height, 46, 'The supported narrow pane keeps a single row'); }
     for (const overlay of bounds.overlays) {
       assert.ok(overlay.box.left >= 0 && overlay.box.right <= width + 20);
       assert.ok(overlay.scrollWidth <= overlay.clientWidth);
-      for (const button of overlay.buttons) assertFits(button, overlay.box);
+      for (const button of overlay.buttons) { assertFits(button, overlay.box); }
     }
   }
 });
 
-function assertFits(child: DOMRect, parent: DOMRect) {
+type Box = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>;
+
+function assertFits(child: Box, parent: Box) {
   assert.ok(child.width > 0 && child.height > 0 && child.left >= parent.left && child.right <= parent.right
     && child.top >= parent.top && child.bottom <= parent.bottom, JSON.stringify({ child, parent }));
 }
 
-test('reduced transparency and forced colours disable the glass effect', async (t) => {
+void test('reduced transparency and forced colours disable the glass effect', async (t) => {
   const page = await browser.newPage();
   t.after(() => page.close());
   await mount(page);

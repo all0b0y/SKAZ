@@ -23,8 +23,8 @@ export function MemoryChip({ part }: { part: KbMemoryPart }) {
     try {
       await undoMeEdit(client, part.edit_id);
       setUndoneHere(true);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

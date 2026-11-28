@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, cast
 
-from ..agents.engine import EngineId, FailureKind
+from ..agents.engine import HERMES_FALLBACK_POLICY_UNAVAILABLE, EngineId, FailureCode, FailureKind
 from ..answer_blocks.part import BlockPart, block_from_json, block_to_json
 from .fix_part import WikiFixPart, fix_from_json, fix_to_json
 
@@ -412,14 +412,17 @@ class Failure:
     message: str
     #: ISO-8601 UTC, when a limit resets (if the engine said so).
     retry_at: str | None = None
+    code: FailureCode | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {"kind": self.kind, "message": self.message, "retry_at": self.retry_at}
+        return {"kind": self.kind, "message": self.message, "retry_at": self.retry_at, "code": self.code}
 
     @classmethod
     def from_json(cls, data: Mapping[str, Any]) -> Failure:
+        code = (HERMES_FALLBACK_POLICY_UNAVAILABLE
+                if data.get("code") == HERMES_FALLBACK_POLICY_UNAVAILABLE else None)
         return cls(cast(FailureKind, data.get("kind", "other")), str(data.get("message", "")),
-                   _optional(data.get("retry_at")))
+                   _optional(data.get("retry_at")), code)
 
 
 @dataclass(frozen=True)
@@ -438,6 +441,8 @@ class Message:
     input: MessageInput | None = None
     reply_to: str | None = None
     saved_page_id: str | None = None
+    #: Monotonic work for a finished assistant attempt; absent for an unfinished or unmeasured attempt.
+    work_duration_ms: int | None = None
 
     def with_parts(self, parts: Sequence[Part]) -> Message:
         return replace(self, parts=tuple(parts))

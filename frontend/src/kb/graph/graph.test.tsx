@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createServices, KbServicesProvider } from '../state/context';
 import { renderKb } from '../test/renderKb';
-import { docWorld } from '../test/fakeBridge';
+import { createFakeBridge, docWorld } from '../test/fakeBridge';
+import { GraphPanel } from './GraphPanel';
+
+const query = (media: string, matches: boolean) => {
+  const target = Object.assign(new EventTarget(), { media, matches });
+  return { target, add: vi.spyOn(target, 'addEventListener'), remove: vi.spyOn(target, 'removeEventListener') };
+};
 
 describe('Graph of connections (v4/v5)', () => {
   it('opens wide on the right from the side panel, with counts, legend and the selected node card', async () => {
@@ -54,5 +61,89 @@ describe('Graph of connections (v4/v5)', () => {
     expect(within(panel).getByText('22 concepts · 1 other page · 4 folders')).toBeInTheDocument();
     services.ui.getState().openGraph('g-temp');
     expect(await within(panel).findByText('Temperature', { selector: 'b' })).toBeInTheDocument();
+  });
+
+  it('resumes cooling after a queued reduced-motion repaint, stops on reduce, and cleans up', async () => {
+    const layout = await import('./layout');
+    const frames = new Map<number, FrameRequestCallback>();
+    let frameId = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.set(++frameId, callback);
+      return frameId;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => { frames.delete(id); });
+    const flush = () => act(() => {
+      const pending = [...frames.values()];
+      frames.clear();
+      for (const callback of pending) { callback(performance.now()); }
+    });
+    const motion = query('(prefers-reduced-motion: reduce)', true);
+    const theme = query('(prefers-color-scheme: dark)', false);
+    const mediaTargets = new Map([
+      [motion.target.media, motion.target],
+      [theme.target.media, theme.target],
+    ]);
+    vi.stubGlobal('matchMedia', (media: string) => {
+      const existing = mediaTargets.get(media);
+      if (existing) { return existing; }
+      // Motion's own preference query must not share the graph's subscription spies.
+      const target = Object.assign(new EventTarget(), { media, matches: false });
+      mediaTargets.set(media, target);
+      return target;
+    });
+    const setReduced = (matches: boolean) => act(() => {
+      motion.target.matches = matches;
+      motion.target.dispatchEvent(new Event('change'));
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    const create = vi.spyOn(layout, 'createSim');
+    const alpha = () => {
+      const last = create.mock.results.at(-1);
+      if (last?.type !== 'return') { throw new Error('No graph simulation'); }
+      return last.value.alpha;
+    };
+    const html = document.documentElement;
+    const previous = html.dataset.motion;
+    html.dataset.motion = 'full';
+    const services = createServices(createFakeBridge(docWorld()).bridge, null);
+    const view = render(<KbServicesProvider services={services}><GraphPanel /></KbServicesProvider>);
+    try {
+      const canvas = await screen.findByTestId('graph-canvas');
+      flush();
+      expect(alpha()).toBe(0);
+      expect(frames.size).toBe(0);
+      fireEvent.wheel(canvas, { deltaY: -100, clientX: 40, clientY: 40 });
+      expect(frames.size).toBe(1);
+
+      setReduced(false);
+      const before = alpha();
+      expect(before).toBeGreaterThan(layout.ALPHA_MIN);
+      expect(frames.size).toBe(1);
+      flush();
+      expect.soft(alpha(), 'the first frame cools the new simulation').toBeLessThan(before);
+      expect.soft(frames.size, 'an active simulation schedules the next frame without input').toBe(1);
+
+      setReduced(true);
+      flush();
+      expect(alpha()).toBe(0);
+      expect(frames.size).toBe(0);
+
+      fireEvent.wheel(canvas, { deltaY: 100, clientX: 40, clientY: 40 });
+      expect(frames.size).toBe(1);
+      view.unmount();
+      for (const { add, remove } of [motion, theme]) {
+        expect(add).toHaveBeenCalled();
+        expect(remove.mock.calls).toHaveLength(add.mock.calls.length);
+        for (const call of add.mock.calls) { expect(remove).toHaveBeenCalledWith(...call); }
+      }
+      setReduced(false);
+      expect(frames.size).toBe(0);
+    } finally {
+      view.unmount();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      if (previous === undefined) { delete html.dataset.motion; }
+      else { html.dataset.motion = previous; }
+    }
   });
 });

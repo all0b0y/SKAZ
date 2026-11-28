@@ -41,7 +41,7 @@ describe('isEditableTarget', () => {
     expect(isEditableTarget(document.createElement('article'))).toBe(false);
     expect(isEditableTarget(document.createElement('div'))).toBe(false);
     expect(isEditableTarget(null)).toBe(false);
-    expect(isEditableTarget({} as EventTarget)).toBe(false);
+    expect(isEditableTarget(new EventTarget())).toBe(false);
   });
 
   it('contenteditable is guarded — the element itself and anything typed inside it', () => {
@@ -49,7 +49,7 @@ describe('isEditableTarget', () => {
     editable.setAttribute('contenteditable', 'true');
     expect(isEditableTarget(editable)).toBe(true);
     const caret = document.createElement('span');
-    editable.appendChild(caret);
+    editable.append(caret);
     expect(isEditableTarget(caret)).toBe(true);
     const off = document.createElement('div');
     off.setAttribute('contenteditable', 'false');

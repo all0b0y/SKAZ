@@ -4,7 +4,8 @@ import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import type { KbBlock, KbJob, KbPage } from '../../api/kb/types.gen';
 import { errorText, KbApiError } from '../api/client';
-import { AnswerMarkdown, type InAppLink } from '../ui/AnswerMarkdown';
+import { AnswerMarkdown } from '../ui/AnswerMarkdown';
+import type { InAppLink } from '../ui/AnswerMarkdown';
 import { Banner, Button, EmptyState, Icon, IconButton, Menu, Modal, Spinner } from '../ui';
 import { useServices, useUi } from '../state/context';
 import type { DocTarget } from '../state/document';
@@ -20,12 +21,14 @@ import { useScrollTarget } from '../document/useScrollTarget';
 import {
   canEdit, CLAIM_ICON, CLAIM_LABEL, groupSections, isEditedByUser, isNavigation, isSkazConnection, namesItsKind,
 } from './blocks';
-import { quoteAttrs, type QuoteSource } from '../ui/Selection';
+import { quoteAttrs } from '../ui/Selection';
+import type { QuoteSource } from '../ui/Selection';
 import { SourceMarks, SourcesProvider, SourcesRow } from '../cite/SourceMarks';
 import { indexSources } from '../cite/sources';
 import { OutdatedFootnote, PageFreshnessProvider } from '../material/OutdatedFootnote';
 import { useOpenInObsidian } from '../document/fileActions';
-import { DeletePageDialog, RenamePageDialog, type PageDialog } from './PageDialogs';
+import { DeletePageDialog, RenamePageDialog } from './PageDialogs';
+import type { PageDialog } from './PageDialogs';
 import { DiagramPreviews } from '../ui/markdown/Diagram';
 import { WikiTermsButton } from './WikiTermsButton';
 import { ClaimLabel } from './ClaimLabel';
@@ -34,7 +37,7 @@ import { useMotionLevel } from '../ui/motionLevel';
 import { usePixelSwap } from '../fx/pixel/usePixelSwap';
 import { PixelCover } from '../fx/pixel/PixelCover';
 
-const NO_CITES: never[] = [];
+const NO_CITES: Array<never> = [];
 const PAGE_GONE = 'Page was removed from the wiki.';
 
 /**
@@ -45,7 +48,9 @@ function BlockMarkdown({ block, quote }: { block: KbBlock; quote: QuoteSource })
   const openDocument = useUi((s) => s.openDocument);
   const inAppLink = useCallback<InAppLink>((href, label, key) => {
     const target = inAppTarget(href);
-    if (!target) return null;
+    if (!target) {
+      return null;
+    }
     return (
       <button key={key} type="button" className="kb-wikilink" data-link={target.type}
         onClick={() => openDocument(target)}>{label}</button>
@@ -73,7 +78,9 @@ const AGENT_UNAVAILABLE = 'AGENT_UNAVAILABLE';
 
 /** Why a finished re-check job did not change the block, in the words the user reads. */
 export function recheckFailure(job: KbJob): RecheckFailure | null {
-  if (job.state === 'done' || job.state === 'running') return null;
+  if (job.state === 'done' || job.state === 'running') {
+    return null;
+  }
   const fallback = job.state === 'failed' ? 'The re-check failed.' : 'The re-check was stopped before it finished.';
   return { message: job.error?.trim() || fallback, agentUnavailable: job.error_code === AGENT_UNAVAILABLE };
 }
@@ -120,7 +127,9 @@ function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck }: {
     setBusy(true);
     const result = await onSave(text.trim());
     setBusy(false);
-    if (result) setError(result);
+    if (result) {
+      setError(result);
+    }
   };
   return (
     <div className="kb-edbox">
@@ -190,7 +199,9 @@ function Block({ pageId, block, label, actions }: { pageId: string; block: KbBlo
   const run = async (work: () => Promise<string | null>) => {
     setError(null);
     const result = await work();
-    if (result) setError(result);
+    if (result) {
+      setError(result);
+    }
     return result;
   };
   return (
@@ -205,7 +216,9 @@ function Block({ pageId, block, label, actions }: { pageId: string; block: KbBlo
           onCancel={() => setEditing(false)}
           onSave={async (text) => {
             const result = await actions.edit(block, text);
-            if (!result) setEditing(false);
+            if (!result) {
+              setEditing(false);
+            }
             return result;
           }}
           onRecheck={agentBlock ? () => { setEditing(false); void run(() => actions.recheck(block)); } : undefined}
@@ -268,7 +281,11 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
   const sources = useMemo(() => indexSources(groupSections(page.blocks).flatMap((s) => s.blocks.flatMap((b) => b.citations))), [page.blocks]);
   const toggle = (key: string) => setCollapsed((s) => {
     const next = new Set(s);
-    if (next.has(key)) next.delete(key); else next.add(key);
+    if (next.has(key)) {
+      next.delete(key);
+    } else {
+      next.add(key);
+    }
     return next;
   });
   return (
@@ -287,7 +304,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
         {sections.map((section) => {
           const open = !collapsed.has(section.key);
           const title = section.title ?? (section.kind ? CLAIM_LABEL[section.kind] : 'Summary');
-          const headId = `kb-sec-${section.key.replace(/\W+/g, '-')}`;
+          const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
           return (
             <section key={section.key} className={`kb-psec${section.kind ? ` kb-psec--${section.kind}` : ''}`} aria-labelledby={headId}>
               <h3 className="kb-psec__head" id={headId}>
@@ -319,7 +336,9 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
           <BlockEditor initial="" agentBlock={false} onCancel={() => setNoteOpen(false)}
             onSave={async (text) => {
               const result = await addNote(text);
-              if (!result) setNoteOpen(false);
+              if (!result) {
+                setNoteOpen(false);
+              }
               return result;
             }} />
         </section>
@@ -372,13 +391,13 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const [dialog, setDialog] = useState<PageDialog>(null);
   const [finderError, setFinderError] = useState<string | null>(null);
   const { state, reload, set } = useLoad(target.id, async () => await client.call('GET /kb/wiki/pages/{page_id}', { path: { page_id: target.id } })
-    .catch((e: unknown) => {
+    .catch((error: unknown) => {
       // Gone from the wiki: retrying can't help (QA D5); chats on screen mark their chips to it.
-      if (e instanceof KbApiError && e.status === 404) {
+      if (error instanceof KbApiError && error.status === 404) {
         chats.getState().forget({ page: target.id });
         throw new KbApiError(404, PAGE_GONE);
       }
-      throw e;
+      throw error;
     }));
   const page = state.value;
 
@@ -397,12 +416,16 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   useInterval(Object.keys(jobs).length > 0, 1500, () => {
     for (const [blockId, jobId] of Object.entries(jobs)) {
       client.call('GET /kb/jobs/{job_id}', { path: { job_id: jobId } }).then((job: KbJob) => {
-        if (job.state === 'running') return;
+        if (job.state === 'running') {
+          return;
+        }
         setJobs((j) => { const next = { ...j }; delete next[blockId]; return next; });
         // A failed or stopped re-check says why next to the block (never a silent return).
         const failed = recheckFailure(job);
-        if (failed) setFailures((f) => ({ ...f, [blockId]: failed }));
-        if (job.state === 'done') agentChanged.current = true; // the agent may have rewritten the block
+        if (failed) {
+          setFailures((f) => ({ ...f, [blockId]: failed }));
+        }
+        if (job.state === 'done') { agentChanged.current = true; } // the agent may have rewritten the block
         reload();
       }, (error: unknown) => {
         setJobs((j) => { const next = { ...j }; delete next[blockId]; return next; });
@@ -486,7 +509,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
               ...(bridge.showInFinder && page ? [{ id: 'finder', label: 'Show in Finder', icon: 'folder' as const, onSelect: () => {
                 setFinderError(null);
                 void bridge.showInFinder!({ kind: 'page', id: page.id }).then(
-                  (ok) => { if (!ok) setFinderError(FINDER_FAILED); }, () => setFinderError(FINDER_FAILED));
+                  (ok) => { if (!ok) { setFinderError(FINDER_FAILED); } }, () => setFinderError(FINDER_FAILED));
               } }] : []),
               ...(page ? [
                 { id: 'rename', label: 'Rename', icon: 'pencil' as const, onSelect: () => setDialog('rename') },

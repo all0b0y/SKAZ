@@ -29,11 +29,11 @@ export function measureReplyAnchor(scroller: HTMLElement, el: HTMLElement): Anch
 }
 
 /** Measure every listed reply that is currently in the log; missing elements are skipped. */
-export function measureReplyAnchors(scroller: HTMLElement, ids: readonly ReplyId[]): MeasuredAnchor[] {
-  const out: MeasuredAnchor[] = [];
+export function measureReplyAnchors(scroller: HTMLElement, ids: ReadonlyArray<ReplyId>): Array<MeasuredAnchor> {
+  const out: Array<MeasuredAnchor> = [];
   for (const id of ids) {
     const el = replyAnchorElement(scroller, id);
-    if (el) out.push({ id, measurement: measureReplyAnchor(scroller, el) });
+    if (el) { out.push({ id, measurement: measureReplyAnchor(scroller, el) }); }
   }
   return out;
 }
@@ -41,5 +41,5 @@ export function measureReplyAnchors(scroller: HTMLElement, ids: readonly ReplyId
 function cssEscape(value: string): string {
   return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
     ? CSS.escape(value)
-    : value.replace(/["\\]/g, '\\$&');
+    : value.replaceAll(/["\\]/g, String.raw`\$&`);
 }

@@ -66,8 +66,10 @@ export function usedWidth(layout: LayoutOutput): number {
   return RAIL_W + side + CENTER_MIN + right + GUTTER;
 }
 
+interface ResizeLimits { sideMax: number; rightMax: number }
+
 /** How far each resizer may go so the centre keeps its minimum (gutters included). */
-export function resizeLimits(windowWidth: number, layout: LayoutOutput): { sideMax: number; rightMax: number } {
+export function resizeLimits(windowWidth: number, layout: LayoutOutput): ResizeLimits {
   const available = room(windowWidth);
   const rightUsed = layout.right === null ? 0 : layout.right + GUTTER;
   const sideUsed = layout.side > 0 ? layout.side + GUTTER : 0;

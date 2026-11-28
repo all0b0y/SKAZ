@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState } from 'react';
+import type { ReactNode } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Button, Icon, Modal, PathText } from '../ui';
 import { EXIT, SPRING_LARGE } from '../ui/motion';
@@ -7,10 +8,12 @@ import type { KbAgents, KbKeys, KbSpeechSettings } from '../../api/kb/types.gen'
 import { AgentCards } from '../settings/AgentCard';
 import { AsrRow, KeyRow, LocalWhisperRow, SonioxConsentRow, SpeechLanguagesRow, TranslationRow } from '../settings/LiveRows';
 import { LibraryPlace, useLibraryChoice } from './LibraryStep';
-import { StepArt, type SummaryTone } from './StepArt';
+import { StepArt } from './StepArt';
+import type { SummaryTone } from './StepArt';
 
 export const STEPS = ['lang', 'agent', 'speech', 'library', 'summary'] as const;
 export type Step = (typeof STEPS)[number];
+const PROGRESS_STEPS = STEPS.filter((step) => step !== 'summary');
 const LABELS: Record<Exclude<Step, 'summary'>, string> = {
   lang: 'Languages', agent: 'Agent', speech: 'Speech', library: 'Library',
 };
@@ -26,12 +29,14 @@ export interface StatusLine {
   text: string;
 }
 
-/** Honest first-launch summary: only what real answers say is ready gets a check. */
-export function summaryLines(
-  library: { state: string; root: string | null } | null,
-  agents: KbAgents | null = null,
-  speech: { settings: KbSpeechSettings | null; keys: KbKeys | null } = { settings: null, keys: null },
-): StatusLine[] {
+type SummaryLibrary = { state: string; root: string | null } | null;
+type SummarySpeech = { settings: KbSpeechSettings | null; keys: KbKeys | null };
+
+function buildSummaryLines(
+  library: SummaryLibrary,
+  agents: KbAgents | null,
+  speech: SummarySpeech = { settings: null, keys: null },
+): [StatusLine, StatusLine, StatusLine] {
   const lib: StatusLine = library?.state === 'ready'
     ? { label: 'Library', tone: 'ok', text: library.root ?? 'Connected' }
     : library?.state === 'unavailable'
@@ -63,6 +68,11 @@ export function summaryLines(
   return [rec, agent, lib];
 }
 
+/** Honest first-launch summary: only what real answers say is ready gets a check. */
+export function summaryLines(library: SummaryLibrary, agents: KbAgents | null = null, speech?: SummarySpeech): Array<StatusLine> {
+  return buildSummaryLines(library, agents, speech);
+}
+
 /**
  * First launch (decisions 32/33): steps one by one — Languages → Agent → Speech → Library → Summary.
  * Agent and Speech show the real state from the backend and fix it in place.
@@ -78,21 +88,26 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const keys = useSettings((s) => s.keys.value);
   const { settings } = useServices();
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     void settings.getState().loadSpeech();
     void settings.getState().loadKeys();
   }, [open, settings]);
 
   const next = () => setIndex((i) => Math.min(STEPS.length - 1, i + 1));
   const back = () => setIndex((i) => Math.max(0, i - 1));
-  const lines = summaryLines(library, agents, { settings: speechSettings, keys });
-  const tones = lines.map((l) => l.tone) as [SummaryTone, SummaryTone, SummaryTone];
+  const lines = buildSummaryLines(library, agents, { settings: speechSettings, keys });
+  const [recordingLine, agentLine, libraryLine] = lines;
+  const tones: [SummaryTone, SummaryTone, SummaryTone] = [recordingLine.tone, agentLine.tone, libraryLine.tone];
   const libReady = library?.state === 'ready';
 
   const primary = async () => {
     if (step === 'summary') { onFinish(); return; }
     if (step === 'library' && !libReady) {
-      if (await choice.connect()) next();
+      if (await choice.connect()) {
+        next();
+      }
       return;
     }
     next();
@@ -103,14 +118,14 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
     <Modal open={open} onClose={() => undefined} title="Welcome to SKAZ" bare scrim="strong" dismissOnScrim={false}
       dismissOnEscape={false} className="kb-ob" testId="onboarding" pane="onboarding" initialFocus="dialog">
       <ol className="kb-ob__steps" aria-label="Setup steps">
-        {STEPS.filter((s) => s !== 'summary').map((s, i) => {
+        {PROGRESS_STEPS.map((s, i) => {
           const done = i < index;
           const current = i === index;
           return (
             <li key={s} className={`kb-ob__step${current ? ' is-current' : ''}${done ? ' is-done' : ''}`}
               aria-current={current ? 'step' : undefined} data-step={s}>
               <span className="kb-ob__num" aria-hidden="true">{done ? <Icon name="check" size={11} /> : i + 1}</span>
-              <span>{LABELS[s as Exclude<Step, 'summary'>]}</span>
+              <span>{LABELS[s]}</span>
               {done && <span className="kb-visually-hidden"> (done)</span>}
             </li>
           );
@@ -231,7 +246,7 @@ export function LibrarySetupModal({ open, onClose }: { open: boolean; onClose: (
         <Button onClick={onClose}>Cancel</Button>
         <span className="kb-ob__spacer" />
         <Button variant="fill" busy={choice.busy} disabled={ready && !choice.base}
-          onClick={async () => { if (await choice.connect()) onClose(); }}>
+          onClick={() => { void (async () => { if (await choice.connect()) { onClose(); } })(); }}>
           {ready ? 'Use this place' : 'Create library'}
         </Button>
       </footer>

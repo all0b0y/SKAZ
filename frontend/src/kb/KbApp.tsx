@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { BackendStatus } from '../api/bridge';
 import { LoadingTree } from '../brand/LoadingTree';
 import { Banner, Button, Spinner } from './ui';
 import { MotionProvider } from './ui/motion';
-import { KbServicesProvider, useLibrary, usePrefs, useServices, useUi, type KbServices } from './state/context';
+import { KbServicesProvider, useLibrary, usePrefs, useServices, useUi } from './state/context';
+import type { KbServices } from './state/context';
 import { Shell } from './shell/Shell';
 import { useProblems } from './shell/problems';
 import type { SettingsSection } from './state/ui';
@@ -31,8 +33,8 @@ function ThemeSync() {
   useEffect(() => {
     const html = document.documentElement;
     html.dataset.kbUi = '';
-    if (theme === 'system') delete html.dataset.theme;
-    else html.dataset.theme = theme;
+    if (theme === 'system') { delete html.dataset.theme; }
+    else { html.dataset.theme = theme; }
     html.dataset.textSize = textSize;
     Object.assign(html.dataset, { base, accent, density, motion, sounds });
   }, [theme, textSize, base, accent, density, motion, sounds]);
@@ -59,20 +61,20 @@ function BackendGate({ children }: { children: ReactNode }) {
   const previous = useRef(phase);
   /** The service was up in this window once: a later failure is a stop, not a failed start (QA A16). */
   const wasReady = useRef(phase === 'ready');
-  if (phase === 'ready') wasReady.current = true;
+  if (phase === 'ready') { wasReady.current = true; }
   useEffect(() => {
-    if (!bridge.getBackendStatus) return undefined;
+    if (!bridge.getBackendStatus) { return undefined; }
     let live = true;
     // An event is newer than the first answer if it comes first: the answer must not undo it.
     let heard = false;
-    void bridge.getBackendStatus().then((s) => { if (live && !heard) setStatus(s); });
+    void bridge.getBackendStatus().then((s) => { if (live && !heard) { setStatus(s); } });
     const off = bridge.onBackendStatus?.((s) => { heard = true; setStatus(s); });
     return () => { live = false; off?.(); };
   }, [bridge]);
   useEffect(() => {
     const before = previous.current;
     previous.current = phase;
-    if (phase === 'starting' && (before === 'error' || before === 'stopped')) setAttempt((n) => n + 1);
+    if (phase === 'starting' && (before === 'error' || before === 'stopped')) { setAttempt((n) => n + 1); }
     if (phase !== 'ready') {
       setGone(false);
       return undefined;
@@ -85,7 +87,7 @@ function BackendGate({ children }: { children: ReactNode }) {
     setStatus({ phase: 'starting' });
     void bridge.restartBackend?.().then((restarted) => {
       // Nothing to retry (the start had not failed after all): show where it really is.
-      if (!restarted) void bridge.getBackendStatus?.().then(setStatus);
+      if (!restarted) { void bridge.getBackendStatus?.().then(setStatus); }
     });
   };
   // SKAZ is closing: the service stops on purpose. A plain spinner until the window closes —
@@ -133,15 +135,16 @@ function useSettingsShortcut() {
   const { prefs } = useServices();
   // ⌘, opens where the gear would: the section with the most urgent problem (QA A33).
   const problems = useProblems();
-  const target = useRef<SettingsSection | undefined>(undefined);
-  target.current = problems[0]?.section;
+  const section = problems[0]?.section;
+  const target = useRef<SettingsSection | undefined>(section);
+  useLayoutEffect(() => { target.current = section; }, [section]);
   const openSettings = useUi((s) => s.openSettings);
   const setSearchOpen = useUi((s) => s.setSearchOpen);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) { return; }
       // First launch can't be dismissed: nothing opens over or instead of it (QA A32).
-      if (!prefs.getState().onboardingDone) return;
+      if (!prefs.getState().onboardingDone) { return; }
       if (event.key === ',') {
         event.preventDefault();
         openSettings(target.current);
@@ -182,7 +185,7 @@ function useLiveData() {
     return () => window.removeEventListener('focus', onFocus);
   }, [agents]);
   useEffect(() => {
-    if (!ready) return undefined;
+    if (!ready) { return undefined; }
     void chats.getState().loadList();
     void notifications.getState().refresh();
     const stopList = chats.getState().startListPoll();

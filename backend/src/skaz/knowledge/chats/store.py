@@ -64,6 +64,7 @@ def _message(row: sqlite3.Row) -> Message:
         failure=Failure.from_json(json.loads(row["failure"])) if row["failure"] else None,
         input=MessageInput.from_json(json.loads(row["input"])) if row["input"] else None,
         reply_to=row["reply_to"], saved_page_id=row["saved_page_id"],
+        work_duration_ms=row["work_duration_ms"],
     )
 
 
@@ -259,24 +260,25 @@ class ChatRepository:
     def _insert(cls, connection: sqlite3.Connection, message: Message) -> None:
         connection.execute(
             "INSERT INTO chat_messages(id, chat_id, seq, role, state, engine, model, effort, parts, "
-            "failure, input, reply_to, saved_page_id, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "failure, input, reply_to, saved_page_id, created_at, work_duration_ms) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (message.id, message.chat_id, message.seq, message.role, message.state, message.engine,
              message.model, message.effort, _dump([part_to_json(part) for part in message.parts]),
              _dump(message.failure.to_json()) if message.failure else None,
              _dump(message.input.to_json()) if message.input else None, message.reply_to,
-             message.saved_page_id, message.created_at),
+             message.saved_page_id, message.created_at, message.work_duration_ms),
         )
         cls._index_message(connection, message)
 
     def save_message(self, message: Message, chat_update: Mapping[str, Any] | None = None) -> None:
-        """Write a message's current parts/state/failure (a checkpoint or the end of an answer)."""
+        """Write the current checkpoint or terminal state, including the measured work duration."""
         with self.db.write() as connection:
             connection.execute(
-                "UPDATE chat_messages SET state = ?, parts = ?, failure = ?, saved_page_id = ? WHERE id = ?",
+                "UPDATE chat_messages SET state = ?, parts = ?, failure = ?, saved_page_id = ?, "
+                "work_duration_ms = ? WHERE id = ?",
                 (message.state, _dump([part_to_json(part) for part in message.parts]),
                  _dump(message.failure.to_json()) if message.failure else None, message.saved_page_id,
-                 message.id),
+                 message.work_duration_ms, message.id),
             )
             self._index_message(connection, message)
             self._set_chat(connection, message.chat_id, chat_update or {})

@@ -1,12 +1,15 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type {
   KbAbout, KbDecisionProviderUpdate, KbDecisions, KbKeys, KbPrivacy, KbSettingsHealth, KbSkills, KbSpeechSettings, KbSpeechSettingsUpdate, KbWikiSettings, KbWikiSettingsUpdate,
 } from '../../api/kb/types.gen';
 import type { HealthSectionId, KeyProviderId } from '../api/names';
-import { errorText, type KbClient } from '../api/client';
+import { errorText } from '../api/client';
+import type { KbClient } from '../api/client';
 import type { ActionResult } from './library';
 import type { SettingsSection } from './ui';
-import { readMe, switchMe, type MeSettings } from '../me/api';
+import { readMe, switchMe } from '../me/api';
+import type { MeSettings } from '../me/api';
 
 /** One backend-backed piece of settings: its value, or the reason it could not be read. */
 export interface Remote<T> {
@@ -63,20 +66,22 @@ export const HEALTH_TO_SECTION: Record<HealthSectionId, SettingsSection> = {
   accounts: 'conn', models: 'models', speech: 'rec', wiki: 'wiki', storage: 'storage', privacy: 'privacy', appearance: 'look', about: 'about',
 };
 
+const loaded = (r: { value: unknown; error: string | null }) => r.value !== null || r.error !== null;
+
 export function createSettingsStore(client: KbClient): SettingsStore {
   return createStore<SettingsData & SettingsActions>()((set, get) => {
     const read = async <K extends keyof SettingsData>(key: K, fn: () => Promise<NonNullable<SettingsData[K]['value']>>) => {
       try {
         const value = await fn();
-        set({ [key]: { value, error: null } } as unknown as Partial<SettingsData>);
+        set(() => ({ [key]: { value, error: null } }));
       } catch (error) {
-        set((s) => ({ [key]: { value: s[key].value, error: errorText(error) } }) as unknown as Partial<SettingsData>);
+        set((s) => ({ [key]: { value: s[key].value, error: errorText(error) } }));
       }
     };
     const write = async <K extends keyof SettingsData>(key: K, fn: () => Promise<NonNullable<SettingsData[K]['value']> | void>): Promise<ActionResult> => {
       try {
         const value = await fn();
-        if (value) set({ [key]: { value, error: null } } as unknown as Partial<SettingsData>);
+        if (value) { set(() => ({ [key]: { value, error: null } })); }
         return { ok: true, value: undefined };
       } catch (error) {
         return { ok: false, error: errorText(error) };
@@ -87,7 +92,6 @@ export function createSettingsStore(client: KbClient): SettingsStore {
     // problem plates, privacy): re-read the ones already on screen, so the status follows at once.
     const followKeys = async () => {
       const s = get();
-      const loaded = (r: { value: unknown; error: string | null }) => r.value !== null || r.error !== null;
       await Promise.all([
         loaded(s.decisions) ? read('decisions', () => client.call('GET /kb/decisions')) : undefined,
         loaded(s.speech) ? read('speech', () => client.call('GET /kb/settings/speech')) : undefined,
@@ -104,7 +108,7 @@ export function createSettingsStore(client: KbClient): SettingsStore {
       loadKeys,
       saveKey: async (provider, key) => {
         const res = await write('keys', async () => { await client.call('PUT /kb/settings/keys/{provider}', { path: { provider }, body: { key } }); });
-        if (res.ok) await Promise.all([loadKeys(), followKeys()]);
+        if (res.ok) { await Promise.all([loadKeys(), followKeys()]); }
         return res;
       },
       checkKey: async (provider) => {
@@ -112,7 +116,7 @@ export function createSettingsStore(client: KbClient): SettingsStore {
           const row = await client.call('POST /kb/settings/keys/{provider}/check', { path: { provider } });
           set((s) => ({ keys: { value: s.keys.value ? { providers: s.keys.value.providers.map((p) => (p.id === row.id ? row : p)) } : null, error: null } }));
         });
-        if (res.ok) await followKeys();
+        if (res.ok) { await followKeys(); }
         return res;
       },
       loadSpeech: () => read('speech', () => client.call('GET /kb/settings/speech')),

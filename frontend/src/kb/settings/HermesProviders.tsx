@@ -3,13 +3,14 @@ import type {
   KbHermesCatalogItem, KbHermesCredential, KbHermesProvider, KbHermesProviders, KbHermesTerminal,
 } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
-import { Button, Icon, IconButton, Menu, Modal, type MenuItem } from '../ui';
+import { Button, Icon, IconButton, Menu, Modal } from '../ui';
+import type { MenuItem } from '../ui';
 import { ProviderIcon } from '../ui/ProviderIcon';
 import { StippleRing } from '../fx/stipple/StippleWork';
 import { useAgents, useServices } from '../state/context';
 
 /** While a Terminal window SKAZ opened is still running, the list is read again this often. */
-export const TERMINAL_POLL_MS = 2_000;
+export const TERMINAL_POLL_MS = 2000;
 
 type Tone = 'ok' | 'warn' | 'err';
 type Group = KbHermesCatalogItem['group'];
@@ -33,7 +34,7 @@ const GROUPS: ReadonlyArray<{ id: Group; tab: string; title: string; how: string
 
 export function ordinal(n: number): string {
   const tens = n % 100;
-  if (tens >= 11 && tens <= 13) return `${n}th`;
+  if (tens >= 11 && tens <= 13) { return `${n}th`; }
   return `${n}${n % 10 === 1 ? 'st' : n % 10 === 2 ? 'nd' : n % 10 === 3 ? 'rd' : 'th'}`;
 }
 
@@ -44,10 +45,10 @@ function hhmm(iso: string): string {
 
 function agoText(iso: string, now: number): string {
   const t = Date.parse(iso);
-  if (Number.isNaN(t)) return '';
+  if (Number.isNaN(t)) { return ''; }
   const minutes = Math.floor((now - t) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) { return 'just now'; }
+  if (minutes < 60) { return `${minutes} min ago`; }
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
@@ -57,17 +58,17 @@ const isKey = (c: KbHermesCredential) => c.auth_type !== 'oauth';
 
 /** The dot of a chip: green ready, amber a limit (or some keys failing), red nothing works (needs sign-in). */
 function poolTone(pool: KbHermesProvider): Tone {
-  if (pool.credentials.length === 0) return 'ok';
+  if (pool.credentials.length === 0) { return 'ok'; }
   const tones = pool.credentials.map(credTone);
-  if (tones.every((t) => t === 'ok')) return 'ok';
-  if (tones.every((t) => t === 'err')) return 'err';
+  if (tones.every((t) => t === 'ok')) { return 'ok'; }
+  if (tones.every((t) => t === 'err')) { return 'err'; }
   return 'warn';
 }
 
 function poolStatus(pool: KbHermesProvider): string {
   const tone = poolTone(pool);
-  if (tone === 'ok') return 'ready';
-  if (tone === 'err') return pool.credentials.every(isKey) ? 'key not working' : 'needs sign-in';
+  if (tone === 'ok') { return 'ready'; }
+  if (tone === 'err') { return pool.credentials.every(isKey) ? 'key not working' : 'needs sign-in'; }
   return pool.credentials.length > 1 ? 'some keys wait or fail' : 'at its limit';
 }
 
@@ -81,12 +82,12 @@ function insteadOf(pools: ReadonlyArray<KbHermesProvider>, pool: KbHermesProvide
   const usable = pools.filter((p) => p.id !== pool.id
     && (p.free_tier !== null || p.credentials.some((c) => c.state === 'ready' || c.state === 'limited')));
   const next = [...usable].sort((a, b) => (a.order ?? 1e6) - (b.order ?? 1e6))[0];
-  if (!next) return null;
+  if (!next) { return null; }
   return next.order !== null ? `${next.name} (tried ${ordinal(next.order + 1)})` : next.name;
 }
 
 function terminalText(launch: Launch | null, terminal: KbHermesTerminal): string {
-  if (!launch) return terminal.title;
+  if (!launch) { return terminal.title; }
   switch (launch.kind) {
     case 'add':
       return launch.group === 'cloud' ? `Choose ${launch.name} in Hermes’ setup there.`
@@ -105,16 +106,16 @@ function terminalText(launch: Launch | null, terminal: KbHermesTerminal): string
 
 /** One line after Terminal ended, from what SKAZ opened it for and what Hermes lists now. */
 function resultLine(launch: Launch | null, state: KbHermesTerminal['state'], pools: ReadonlyArray<KbHermesProvider>): { text: string; error: boolean } | null {
-  if (state === 'failed') return { text: 'Hermes stopped before it finished in Terminal. Nothing changed.', error: true };
-  if (!launch || launch.kind === 'order') return null;
+  if (state === 'failed') { return { text: 'Hermes stopped before it finished in Terminal. Nothing changed.', error: true }; }
+  if (!launch || launch.kind === 'order') { return null; }
   const pool = pools.find((p) => p.id === launch.provider);
   if (launch.kind === 'add') {
-    if (!pool) return { text: `Terminal finished, but Hermes doesn’t list ${launch.name} yet.`, error: true };
-    if (poolTone(pool) !== 'ok') return { text: `${pool.name} added, but it isn’t ready: ${poolStatus(pool)}.`, error: true };
+    if (!pool) { return { text: `Terminal finished, but Hermes doesn’t list ${launch.name} yet.`, error: true }; }
+    if (poolTone(pool) !== 'ok') { return { text: `${pool.name} added, but it isn’t ready: ${poolStatus(pool)}.`, error: true }; }
     return { text: `${pool.name} added and ready.${pool.order !== null ? ` Hermes tries it ${ordinal(pool.order + 1)}.` : ''}`, error: false };
   }
-  if (launch.kind === 'key') return { text: `Key “${launch.name}” added.`, error: false };
-  if (launch.kind === 'signin') return { text: launch.oauth ? 'Signed in again.' : 'Key replaced.', error: false };
+  if (launch.kind === 'key') { return { text: `Key “${launch.name}” added.`, error: false }; }
+  if (launch.kind === 'signin') { return { text: launch.oauth ? 'Signed in again.' : 'Key replaced.', error: false }; }
   return { text: 'Terminal finished. Hermes’ providers were read again.', error: false };
 }
 
@@ -125,13 +126,13 @@ function useHermesProviders() {
   const [error, setError] = useState<string | null>(null);
   const reading = useRef(false);
   const read = useCallback(async () => {
-    if (reading.current) return;
+    if (reading.current) { return; }
     reading.current = true;
     try {
       setValue(await client.call('GET /kb/agents/hermes/providers'));
       setError(null);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       reading.current = false;
     }
@@ -141,8 +142,8 @@ function useHermesProviders() {
   useEffect(() => {
     const onFocus = () => { void read(); };
     window.addEventListener('focus', onFocus);
-    const id = running ? window.setInterval(() => { if (document.visibilityState === 'visible') void read(); }, TERMINAL_POLL_MS) : undefined;
-    return () => { window.removeEventListener('focus', onFocus); if (id !== undefined) window.clearInterval(id); };
+    const id = running ? window.setInterval(() => { if (document.visibilityState === 'visible') { void read(); } }, TERMINAL_POLL_MS) : undefined;
+    return () => { window.removeEventListener('focus', onFocus); if (id !== undefined) { window.clearInterval(id); } };
   }, [read, running]);
   return { value, setValue, error, read };
 }
@@ -190,10 +191,10 @@ export function HermesProviders() {
     setWindowError(null);
     try {
       setValue(await call());
-      if (next) setLaunch(next);
+      if (next) { setLaunch(next); }
       return true;
-    } catch (e) {
-      const text = errorText(e);
+    } catch (error_) {
+      const text = errorText(error_);
       setMessage({ text, error: true });
       setWindowError(text);
       void read();
@@ -203,7 +204,7 @@ export function HermesProviders() {
     }
   }, [read, setValue]);
 
-  if (!hermes || hermes.state === 'not_installed') return null;
+  if (!hermes || hermes.state === 'not_installed') { return null; }
 
   const pools = value?.providers ?? [];
   const ready = value?.state === 'ready';
@@ -330,21 +331,21 @@ function ProviderWindow({ pool, pools, value, launch, busy, run, read, error, on
   const openOrder = () => run('order', () => client.call('POST /kb/agents/hermes/providers/order'), { kind: 'order', provider: null, name: '' });
   const addKey = async () => {
     const label = keyName.trim();
-    if (!label) return;
+    if (!label) { return; }
     const ok = await run(`key-${pool.id}`, () => client.call('POST /kb/agents/hermes/providers/{provider}/keys', { path: { provider: pool.id }, body: { label } }),
       { kind: 'key', provider: pool.id, name: label });
     if (ok) { setAddingKey(false); setKeyName(''); }
   };
   const remove = async () => {
-    if (!removing) return;
+    if (!removing) { return; }
     if (removing.kind === 'provider') {
       const ok = await run(`remove-${pool.id}`, () => client.call('DELETE /kb/agents/hermes/providers/{provider}', { path: { provider: pool.id } }));
-      if (ok) onClose();
+      if (ok) { onClose(); }
     } else {
       const { credential } = removing;
       const ok = await run(`remove-${credential.id}`, () => client.call('DELETE /kb/agents/hermes/providers/{provider}/credentials/{credential_id}',
         { path: { provider: pool.id, credential_id: credential.id } }));
-      if (ok) setRemoving(null);
+      if (ok) { setRemoving(null); }
     }
   };
 
@@ -513,7 +514,7 @@ function KeyRow({ pool, c, using, busy, onUse, onReplace, onRemove }: {
   const [open, setOpen] = useState(false);
   const usable = c.state === 'ready';
   const sub = using ? 'New requests go here' : c.state === 'limited' ? 'Waits — limit reached' : usable ? 'Ready' : `Rejected by ${pool.name}`;
-  const items: MenuItem[] = [
+  const items: Array<MenuItem> = [
     { id: 'replace', label: isKey(c) ? 'Replace key…' : 'Sign in again…', icon: isKey(c) ? 'key' : 'signIn', onSelect: onReplace },
     { id: 'remove', label: 'Remove…', icon: 'trash', danger: true, onSelect: onRemove },
   ];
@@ -521,7 +522,7 @@ function KeyRow({ pool, c, using, busy, onUse, onReplace, onRemove }: {
     <div className={`kb-krow${using ? ' is-using' : ''}`} data-credential={c.id} data-state={c.state}>
       <button type="button" role="radio" aria-checked={using} className="kb-krow__radio" aria-label={c.label}
         aria-disabled={!usable || undefined} disabled={busy === `use-${c.id}`}
-        onClick={() => { if (usable && !using) onUse(); }} />
+        onClick={() => { if (usable && !using) { onUse(); } }} />
       <div className="kb-pwin__credtext">
         <b title={c.label}>{c.label}</b>
         <small>{sub}</small>
@@ -538,7 +539,7 @@ function KeyRow({ pool, c, using, busy, onUse, onReplace, onRemove }: {
   );
 }
 
-const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+const fold = (text: string) => text.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLocaleLowerCase();
 
 /** "Add provider" (v3): Hermes' whole catalogue in a grid by how it connects, tabs and search; ✓ on added ones. */
 export function AddProviderModal({ open, catalog, checked, added, onClose, onPick, onOpenAdded, onOther }: {

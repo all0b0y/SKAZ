@@ -19,7 +19,7 @@ export function useMaterialRepeats(materialId: string): KbMaterialRepeats | null
   useEffect(() => {
     let live = true;
     setValue(null);
-    repeats.material(materialId).then((r) => { if (live) setValue(r); }, () => { if (live) setValue(null); });
+    repeats.material(materialId).then((r) => { if (live) { setValue(r); } }, () => { if (live) { setValue(null); } });
     return () => { live = false; };
   }, [repeats, materialId]);
   return value;
@@ -42,18 +42,26 @@ export interface RepeatView {
 }
 
 /** `fragment_ids` of a paragraph are the fragments' `seg` numbers. */
-export function repeatSpots(repeats: KbMaterialRepeats | null, fragments: readonly KbFragment[]): Map<number, RepeatSpot> {
+export function repeatSpots(repeats: KbMaterialRepeats | null, fragments: ReadonlyArray<KbFragment>): Map<number, RepeatSpot> {
   const out = new Map<number, RepeatSpot>();
-  if (!repeats || repeats.status !== 'checked') return out;
+  if (!repeats || repeats.status !== 'checked') {
+    return out;
+  }
   const seen = new Set<string>();
   const owner = new Map<number, KbParagraphRepeat>();
   for (const paragraph of repeats.paragraphs) {
-    if (paragraph.repeated_statements === 0) continue;
-    for (const seg of paragraph.fragment_ids) owner.set(seg, paragraph);
+    if (paragraph.repeated_statements === 0) {
+      continue;
+    }
+    for (const seg of paragraph.fragment_ids) {
+      owner.set(seg, paragraph);
+    }
   }
   for (const fragment of fragments) {
     const paragraph = owner.get(fragment.seg);
-    if (!paragraph) continue;
+    if (!paragraph) {
+      continue;
+    }
     out.set(fragment.seg, { paragraph, first: !seen.has(paragraph.paragraph_id) });
     seen.add(paragraph.paragraph_id);
   }
@@ -65,7 +73,7 @@ export const isFolded = (view: RepeatView, spot: RepeatSpot, target: number | nu
   && !(target !== null && spot.paragraph.fragment_ids.includes(target));
 
 /** The state behind the toggle and the marks of one material. */
-export function useRepeatView(repeats: KbMaterialRepeats | null, fragments: readonly KbFragment[], materialId: string) {
+export function useRepeatView(repeats: KbMaterialRepeats | null, fragments: ReadonlyArray<KbFragment>, materialId: string) {
   const bySeg = useMemo(() => repeatSpots(repeats, fragments), [repeats, fragments]);
   const [hide, setHide] = useState(false);
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
@@ -74,7 +82,7 @@ export function useRepeatView(repeats: KbMaterialRepeats | null, fragments: read
   const view: RepeatView | null = bySeg.size === 0 ? null : {
     bySeg, hide, shown, show: (id) => setShown((s) => new Set(s).add(id)),
   };
-  return { view, foldable, hide, setHide: (value: boolean) => { setHide(value); if (!value) setShown(new Set()); } };
+  return { view, foldable, hide, setHide: (value: boolean) => { setHide(value); if (!value) { setShown(new Set()); } } };
 }
 
 /** "Hide what you've read": a plain checkbox, off by default. */
@@ -82,12 +90,12 @@ export function RepeatToggle({ hide, onChange }: { hide: boolean; onChange: (hid
   return (
     <label className="kb-rep__toggle">
       <input type="checkbox" checked={hide} onChange={(e) => onChange(e.target.checked)} />
-      <span>Hide what you've read</span>
+      <span>Hide what you&apos;ve read</span>
     </label>
   );
 }
 
-function Sources({ materials }: { materials: readonly KbMaterialRef[] }) {
+function Sources({ materials }: { materials: ReadonlyArray<KbMaterialRef> }) {
   const open = useUi((s) => s.openDocument);
   return (
     <>

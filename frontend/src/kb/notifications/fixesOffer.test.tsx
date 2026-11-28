@@ -39,7 +39,8 @@ describe('Automatic fixes offer', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: offerWorld() });
     const feed = await openFeed(user);
-    const row = (await within(feed).findByText('Turn on automatic fixes')).closest('li') as HTMLElement;
+    const row = (await within(feed).findByText('Turn on automatic fixes')).closest('li');
+    if (!row) { throw new Error('Missing fixes offer row'); }
     expect(row).toHaveTextContent('2.7 GB');
     await user.click(within(row).getByRole('button', { name: 'Download' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({

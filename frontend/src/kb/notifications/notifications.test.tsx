@@ -49,7 +49,8 @@ describe('Notification feed', () => {
     const feed = await openFeed(user);
     await user.click(await within(feed).findByRole('button', { name: 'Dismiss “Notes ready”' }));
     await waitFor(() => expect(within(feed).queryByText('Notes ready')).not.toBeInTheDocument());
-    const row = within(feed).getByText('Couldn’t open a link').closest('li') as HTMLElement;
+    const row = within(feed).getByText('Couldn’t open a link').closest('li');
+    if (!row) { throw new Error('Notification list item missing'); }
     await user.click(within(row).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ path: '/kb/notifications/n3/resolve', body: { action: 'retry', text: null } })));
     await waitFor(() => expect(within(row).getByText('Retry')).toBeInTheDocument());

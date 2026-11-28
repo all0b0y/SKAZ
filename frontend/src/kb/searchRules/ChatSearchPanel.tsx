@@ -2,19 +2,17 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { animate } from 'motion';
 import { useMotionLevel } from '../ui/motionLevel';
 import { useStore } from 'zustand';
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbPageRef, KbRef } from '../../api/kb/types.gen';
-import { errorText, type KbClient } from '../api/client';
-import {
-  chatSearchRules, resetChatSearchRules, saveChatSearchRules, saveSearchSettings,
-  type KbChatSearchRules, type KbSourceRef,
-} from '../api/searchRules';
+import { errorText } from '../api/client';
+import type { KbClient } from '../api/client';
+import { chatSearchRules, resetChatSearchRules, saveChatSearchRules, saveSearchSettings } from '../api/searchRules';
+import type { KbChatSearchRules, KbSourceRef } from '../api/searchRules';
 import { useServices } from '../state/context';
 import { Button, Icon, IconButton, Segmented, Switch } from '../ui';
-import {
-  full, fullSettings, SEARCH_SETTINGS_CHANGED, SiteList, searchSettingsChanged, searchSettingsStore,
-  type SearchSettings, type WebRules,
-} from './sites';
+import { full, fullSettings, SEARCH_SETTINGS_CHANGED, SiteList, searchSettingsChanged, searchSettingsStore } from './sites';
+import type { SearchSettings, WebRules } from './sites';
 
 /**
  * N7 · «Search & sources» of one chat, from the message field (no separate window, decision 2 revised):
@@ -33,6 +31,14 @@ export function openSearchPanel(chatId: string) {
 export const SEARCH_RULES_CHANGED = 'kb:search-rules-changed';
 export function searchRulesChanged(chatId: string) {
   window.dispatchEvent(new CustomEvent(SEARCH_RULES_CHANGED, { detail: { chatId } }));
+}
+
+function eventChatId(event: Event): string | undefined {
+  const detail = 'detail' in event ? event.detail : undefined;
+  if (typeof detail === 'object' && detail !== null && 'chatId' in detail && typeof detail.chatId === 'string') {
+    return detail.chatId;
+  }
+  return undefined;
 }
 
 /**
@@ -54,8 +60,11 @@ function cacheOf(client: KbClient) {
 
 function loadRules(client: KbClient, chatId: string, force = false): void {
   const store = cacheOf(client);
-  const running = inflight.get(client)!;
-  if (running.has(chatId) || (!force && chatId in store.getState())) return;
+  const running = inflight.get(client);
+  if (!running) { throw new Error('Search rules cache is missing its request map'); }
+  if (running.has(chatId) || (!force && chatId in store.getState())) {
+    return;
+  }
   const job = chatSearchRules(client, chatId).then(
     (rules) => store.setState({ [chatId]: rules }),
     () => store.setState({ [chatId]: null }),
@@ -68,9 +77,11 @@ export function useChatSearchRules(chatId: string | null): [KbChatSearchRules | 
   const store = cacheOf(client);
   const rules = useStore(store, (s) => (chatId ? s[chatId] ?? null : null));
   useEffect(() => {
-    if (!chatId) return undefined;
+    if (!chatId) {
+      return undefined;
+    }
     loadRules(client, chatId);
-    const changed = (e: Event) => { if ((e as CustomEvent<{ chatId: string }>).detail?.chatId === chatId) loadRules(client, chatId, true); };
+    const changed = (e: Event) => { if (eventChatId(e) === chatId) { loadRules(client, chatId, true); } };
     const settings = () => loadRules(client, chatId, true);
     window.addEventListener(SEARCH_RULES_CHANGED, changed);
     window.addEventListener(SEARCH_SETTINGS_CHANGED, settings);
@@ -79,15 +90,15 @@ export function useChatSearchRules(chatId: string | null): [KbChatSearchRules | 
       window.removeEventListener(SEARCH_SETTINGS_CHANGED, settings);
     };
   }, [client, chatId]);
-  const set = useCallback((next: KbChatSearchRules) => { if (chatId) store.setState({ [chatId]: next }); }, [store, chatId]);
+  const set = useCallback((next: KbChatSearchRules) => { if (chatId) { store.setState({ [chatId]: next }); } }, [store, chatId]);
   return [rules, set];
 }
 
 interface Draft {
   web: WebRules;
   sourcesOnly: boolean;
-  sources: KbSourceRef[];
-  excluded: KbSourceRef[];
+  sources: Array<KbSourceRef>;
+  excluded: Array<KbSourceRef>;
 }
 
 function draftOf(rules: KbChatSearchRules): Draft {
@@ -101,7 +112,7 @@ function draftOf(rules: KbChatSearchRules): Draft {
   };
 }
 
-const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameList = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.length === b.length && a.every((x, i) => x === b[i]);
 function webDiffers(draft: WebRules, settings: WebRules): boolean {
   return draft.never.length > 0 || draft.only_on !== settings.only_on || !sameList(draft.only, settings.only) || !sameList(draft.prefer, settings.prefer);
 }
@@ -114,7 +125,9 @@ function newChatRules(settings: SearchSettings, changes: KbChatSearchRules | nul
   let own = changes?.web ? full(changes.web) : null;
   if (own) {
     own = { ...own, never: own.never.filter((site) => !settings.never.includes(site)) };
-    if (!webDiffers(own, settings)) own = null;
+    if (!webDiffers(own, settings)) {
+      own = null;
+    }
   }
   const lists = own ?? settings;
   const sources = changes?.sources ?? [];
@@ -136,7 +149,7 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
   const draftRules = useStore(chats, (s) => s.draftSearchRules);
   const settings = useStore(searchSettingsStore(client), (s) => s.rules);
   const settingsError = useStore(searchSettingsStore(client), (s) => s.error);
-  useEffect(() => { if (!chatId) void searchSettingsStore(client).getState().load(); }, [client, chatId]);
+  useEffect(() => { if (!chatId) { void searchSettingsStore(client).getState().load(); } }, [client, chatId]);
   const rules = useMemo(() => chatId ? savedRules : settings ? newChatRules(settings, draftRules) : null,
     [chatId, savedRules, settings, draftRules]);
   const [open, setOpen] = useState(false);
@@ -147,7 +160,9 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
   const loaded = !!rules;
   useLayoutEffect(() => {
     const el = panel.current;
-    if (!open || !el || level === 'off') return;
+    if (!open || !el || level === 'off') {
+      return;
+    }
     const plus = button.current?.parentElement?.querySelector('[data-search-origin]') ?? button.current;
     const a = plus?.getBoundingClientRect();
     const box = el.getBoundingClientRect();
@@ -160,7 +175,9 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
 
   useEffect(() => {
     const ask = (e: Event) => {
-      if ((e as CustomEvent<{ chatId: string }>).detail?.chatId !== chatId) return;
+      if (eventChatId(e) !== chatId) {
+        return;
+      }
       setOpen(true);
     };
     window.addEventListener(OPEN_SEARCH_PANEL, ask);
@@ -168,11 +185,17 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
   }, [chatId]);
   useEffect(() => { setOpen(false); }, [chatId]);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     const onMouseDown = (event: MouseEvent) => {
       const target = event.target;
-      if (!(target instanceof Node) || button.current?.contains(target) || panel.current?.contains(target)) return;
-      if (target instanceof Element && target.closest('.kb-modal-layer')) return;
+      if (!(target instanceof Node) || button.current?.contains(target) || panel.current?.contains(target)) {
+        return;
+      }
+      if (target instanceof Element && target.closest('.kb-modal-layer')) {
+        return;
+      }
       setOpen(false);
       button.current?.focus();
     };
@@ -192,7 +215,9 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
       {open && rules && (
         <SearchPanel chatId={chatId} rules={rules} panelRef={panel} onSaved={(next) => {
           if (chatId) { setRules(next); searchRulesChanged(chatId); }
-          else chats.getState().setDraftSearchRules(next);
+          else {
+            chats.getState().setDraftSearchRules(next);
+          }
         }} onClose={() => { setOpen(false); button.current?.focus(); }} />
       )}
       {open && !chatId && !rules && (
@@ -222,7 +247,9 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
   useEffect(() => {
     setDraft((current) => {
       const next = draftOf(rules);
-      if (!webTouchedRef.current) return next;
+      if (!webTouchedRef.current) {
+        return next;
+      }
       return { ...next, web: { ...next.web, only_on: current.web.only_on, only: current.web.only, prefer: current.web.prefer } };
     });
   }, [rules]);
@@ -239,7 +266,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
 
   const run = useCallback(async (kind: 'save' | 'global' | 'reset') => {
     if (kind !== 'reset' && panel.current
-      && !Array.from(panel.current.querySelectorAll<HTMLInputElement>('input')).every((field) => field.reportValidity())) return;
+      && !Array.from(panel.current.querySelectorAll<HTMLInputElement>('input')).every((field) => field.reportValidity())) { return; }
     setBusy(kind);
     setError(null);
     if (kind === 'reset') {
@@ -262,7 +289,9 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
           sources_only: kind === 'reset' ? false : draft.sourcesOnly,
           sources: kind === 'reset' ? [] : draft.sources, excluded: kind === 'reset' ? [] : draft.excluded });
         onSaved(next);
-        if (kind !== 'reset') onClose();
+        if (kind !== 'reset') {
+          onClose();
+        }
         return;
       }
       const next = kind === 'reset'
@@ -276,13 +305,15 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
         void searchSettingsStore(client).getState().load();
         searchSettingsChanged();
       }
-      if (kind !== 'reset') onClose();
-    } catch (e) {
-      setError(errorText(e));
+      if (kind !== 'reset') {
+        onClose();
+      }
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
-  }, [client, chatId, draft, webTouched, rules, settings, onSaved, onClose]);
+  }, [client, chatId, draft, webTouched, rules, settings, panel, onSaved, onClose]);
 
   return (
     <div ref={panel} className="kb-spanel" role="dialog" aria-label="Search and sources for this chat" tabIndex={-1}
@@ -363,11 +394,11 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
 }
 
 /** «Add material»: a material or wiki page by name (the same lookup as @-mentions). */
-function SourcePicker({ taken, onPick }: { taken: readonly string[]; onPick: (source: KbSourceRef) => void }) {
+function SourcePicker({ taken, onPick }: { taken: ReadonlyArray<string>; onPick: (source: KbSourceRef) => void }) {
   const { client } = useServices();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<KbSourceRef[]>([]);
+  const [found, setFound] = useState<Array<KbSourceRef>>([]);
   const [active, setActive] = useState(0);
   const listId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -389,18 +420,22 @@ function SourcePicker({ taken, onPick }: { taken: readonly string[]; onPick: (so
     document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [active, found, listId]);
   const input = useRef<HTMLInputElement | null>(null);
-  useEffect(() => { if (open) input.current?.focus(); }, [open]);
+  useEffect(() => { if (open) { input.current?.focus(); } }, [open]);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     let live = true;
     const timer = window.setTimeout(() => {
       client.call('GET /kb/mentions', { query: { q: q.trim(), limit: 8 } }).then((res) => {
-        if (!live) return;
+        if (!live) {
+          return;
+        }
         const materials = res.materials.map((m: KbRef) => ({ id: m.id, kind: 'material' as const, title: m.title }));
         const pages = res.pages.map((p: KbPageRef) => ({ id: p.id, kind: 'page' as const, title: p.title }));
         setActive(0);
         setFound([...materials, ...pages].filter((s) => !taken.includes(s.id)));
-      }, () => { if (live) setFound([]); });
+      }, () => { if (live) { setFound([]); } });
     }, 120);
     return () => { live = false; window.clearTimeout(timer); };
   }, [client, open, q, taken]);
@@ -416,12 +451,14 @@ function SourcePicker({ taken, onPick }: { taken: readonly string[]; onPick: (so
         value={q} onChange={(e) => { setFound([]); setQ(e.target.value); }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-          if (!found.length) return;
+          if (!found.length) {
+            return;
+          }
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             setActive((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + found.length) % found.length);
           }
-          if (e.key === 'Enter' && found[active]) { e.preventDefault(); pick(found[active]!); }
+          if (e.key === 'Enter' && found[active]) { e.preventDefault(); pick(found[active]); }
         }} />
       {found.length > 0 && (
         <ul className="kb-src-pick__list" role="listbox" id={listId} aria-label="Materials and pages">

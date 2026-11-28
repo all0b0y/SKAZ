@@ -17,7 +17,8 @@ import { ExploreReminder } from './ExploreReminder';
 import { OlderMaterials } from './OlderMaterials';
 import { orderedFolders } from '../library/folderOrder';
 import { DateFilter } from './DateFilter';
-import { useDatedMaterials, type YearWindow } from './publicationWindow';
+import { useDatedMaterials } from './publicationWindow';
+import type { YearWindow } from './publicationWindow';
 import { enginePauseText } from '../material/enginePause';
 
 type TypeFilter = 'all' | 'recordings' | 'documents' | 'images' | 'links' | 'text';
@@ -46,15 +47,16 @@ const TYPE_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
   { value: 'text', label: 'Text' },
 ];
 
+const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+
 /** "Today", "yesterday", else "11 Oct". */
 export function addedLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  if (Number.isNaN(d.getTime())) { return ''; }
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
-  if (diff === 0) return 'today';
-  if (diff === 1) return 'yesterday';
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  if (diff === 0) { return 'today'; }
+  if (diff === 1) { return 'yesterday'; }
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
 }
 
 /** Wiki column (decision 25): processing state honestly, no invented counts. */
@@ -162,8 +164,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   return (
     <SelectionHeaderProvider>
     <section className="kb-center kb-allmat" data-selection-surface="" data-pane="materials" aria-label="All materials" hidden={hidden}>
-      <SelectionHeader className="kb-head">
-        <h1 className="kb-head__title kb-allmat__title">All materials</h1>
+      <SelectionHeader className="kb-head" heading={<h1 className="kb-head__title kb-allmat__title">All materials</h1>}>
         <span className="kb-muted kb-allmat__count">{all.length || libraryCount}</span>
         <span className="kb-head__spacer" />
         {failedCount > 0 && (
@@ -192,7 +193,10 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           </label>
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Sort</span>
-            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+            <select value={sort} onChange={(e) => {
+              const next = e.target.value;
+              if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
+            }} aria-label="Sort">
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
               <option value="name">By name</option>

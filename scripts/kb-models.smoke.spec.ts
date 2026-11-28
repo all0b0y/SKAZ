@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 
 // Models screen v2 (confirmed 2026-10-20): grouped Chats / Wiki / Recordings; the wiki model and the
 // recognition check are one picker button on the label's line, right-aligned, hints and warnings
@@ -19,7 +21,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (b: Box) => b.x + b.width;
@@ -57,7 +59,7 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
     return { r: box(el), text: box(el.querySelector('.kb-srow__text')!), label: box(el.querySelector('.kb-srow__label')!),
       button: box(el.querySelector('.kb-picker--field')!) };
   });
-  if (process.env.SKAZ_DEBUG) console.log(name, JSON.stringify({ r, text, label, button }));
+  if (process.env.SKAZ_DEBUG) { console.log(name, JSON.stringify({ r, text, label, button })); }
   expect(right(button), `${name}: button at the right edge`).toBeGreaterThan(right(r) - 3);
   expect(overlaps(button, text), `${name}: button over the label`).toBe(false);
   expect(button.width, `${name}: button keeps its width`).toBeGreaterThanOrEqual(Math.min(249, r.width));
@@ -70,7 +72,8 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -86,7 +89,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 

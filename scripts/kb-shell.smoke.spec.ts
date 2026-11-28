@@ -1,9 +1,12 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
-import { auditPanes, type PaneViolation } from './paneAudit';
+import { auditPanes } from './paneAudit';
+import type { PaneViolation } from './paneAudit';
+import type { HttpMethod } from '../frontend/src/api/bridge';
 
 // New interface (frontend/src/kb), real built Electron app + real local backend, isolated
 // profile. Layout audit of every U1/U2 shell state: widths 1440/1024/960, light/dark, side panel
@@ -25,44 +28,47 @@ let app: ElectronApplication;
 let page: Page;
 let close: () => Promise<void>;
 let profileDir = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 interface Extra { kind: 'small-text' | 'empty-icon' | 'header-height' | 'offscreen' | 'chip-cut'; selector: string; detail: string }
 
 /** Checks beyond paneAudit: text under 12px (counter digits excepted), empty icons, fixed header heights. */
-function auditExtras(): Extra[] {
-  const out: Extra[] = [];
-  const describe = (el: Element) => `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.')}`;
-  const visible = (el: Element) => {
+function auditExtras(): Array<Extra> {
+  const visible = new Map<Element, DOMRect>();
+  for (const el of document.querySelectorAll('*')) {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) return false;
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
+    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { continue; }
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) { visible.set(el, rect); }
+  }
+  type Finding = Omit<Extra, 'selector'> & { selector: Element | string };
+  const out: Array<Finding> = [];
   for (const el of Array.from(document.querySelectorAll('body *'))) {
-    if (!visible(el) || el.closest('.kb-visually-hidden')) continue;
+    const rect = visible.get(el);
+    if (!rect || el.closest('.kb-visually-hidden')) { continue; }
     const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
-    if (!own) continue;
-    const size = parseFloat(getComputedStyle(el).fontSize);
+    if (!own) { continue; }
+    const size = Number.parseFloat(getComputedStyle(el).fontSize);
     // SVG text is scaled with its viewBox: measure the rendered glyph height instead.
-    if (el instanceof SVGTextElement) {
-      const h = el.getBoundingClientRect().height;
-      if (h < 12) out.push({ kind: 'small-text', selector: describe(el), detail: `svg text box ${h.toFixed(1)}px` });
+    if (Object.prototype.isPrototypeOf.call(SVGTextElement.prototype, el)) {
+      const h = rect.height;
+      if (h < 12) { out.push({ kind: 'small-text', selector: el, detail: `svg text box ${h.toFixed(1)}px` }); }
       continue;
     }
     // Counter digits (rail badge, "Decide" count) and source footnote numbers (v42) are the only text under 12px.
-    if (size < 12 && !el.closest('.kb-badge, .kb-count, .kb-cn')) out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent!.trim().slice(0, 30)}”` });
+    if (size < 12 && !el.closest('.kb-badge, .kb-count, .kb-cn')) { out.push({ kind: 'small-text', selector: el, detail: `${size}px “${el.textContent.trim().slice(0, 30)}”` }); }
   }
   // Static Lucide icons are `svg.kb-icon`; animated-icons glyphs are a `div.kb-icon--lib` around their svg.
   for (const svg of Array.from(document.querySelectorAll('svg.kb-icon, .kb-icon--lib > svg'))) {
-    if (!visible(svg)) continue;
-    if (svg.childElementCount === 0) out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' });
+    if (!visible.has(svg)) { continue; }
+    if (svg.childElementCount === 0) { out.push({ kind: 'empty-icon', selector: svg, detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' }); }
   }
   const expectH = (sel: string, h: number) => {
     for (const el of Array.from(document.querySelectorAll(sel))) {
-      if (!visible(el)) continue;
-      const got = Math.round(el.getBoundingClientRect().height);
-      if (got !== h) out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` });
+      const rect = visible.get(el);
+      if (!rect) { continue; }
+      const got = Math.round(rect.height);
+      if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
   expectH('.kb-titlebar', 38);
@@ -72,35 +78,37 @@ function auditExtras(): Extra[] {
   expectH('.kb-rail__item', 36);
   // A source chip keeps its time/page in view and stays inside its pane (long titles shorten instead).
   for (const chip of Array.from(document.querySelectorAll('.kb-chip, .kb-srcs__item'))) {
-    if (!visible(chip)) continue;
+    const c = visible.get(chip);
+    if (!c) { continue; }
     const pane = chip.closest('[data-pane]');
-    const c = chip.getBoundingClientRect();
     const p = pane?.getBoundingClientRect();
     const meta = chip.querySelector('.kb-chip__meta')?.getBoundingClientRect();
     if ((p && c.right > p.right + 1) || (meta && meta.right > c.right + 1)) {
-      out.push({ kind: 'chip-cut', selector: describe(chip), detail: `${chip.textContent!.trim().slice(0, 40)} → ${Math.round(c.right)} / ${Math.round(p?.right ?? 0)}` });
+      out.push({ kind: 'chip-cut', selector: chip, detail: `${chip.textContent.trim().slice(0, 40)} → ${Math.round(c.right)} / ${Math.round(p?.right ?? 0)}` });
     }
   }
   for (const el of Array.from(document.querySelectorAll('[data-pane]'))) {
-    if (!visible(el)) continue;
-    const r = el.getBoundingClientRect();
+    const r = visible.get(el);
+    if (!r) { continue; }
     if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.top < -1) {
       out.push({ kind: 'offscreen', selector: el.getAttribute('data-pane')!, detail: JSON.stringify({ l: r.left, r: r.right, b: r.bottom }) });
     }
   }
-  return out;
+  return out.map(({ kind, selector, detail }) => {
+    if (typeof selector === 'string') { return { kind, selector, detail }; }
+    const classes = (selector.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.');
+    return { kind, selector: `${selector.tagName.toLowerCase()}.${classes}`, detail };
+  });
 }
 
 /** Positions that must not move between states: rail items and the composer. */
-function anchors(): Record<string, number[]> {
-  const box = (el: Element | null) => {
-    if (!el) return [];
-    const r = el.getBoundingClientRect();
-    return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
-  };
-  const out: Record<string, number[]> = {};
+function anchors() {
+  const out: Record<string, Array<number>> = {};
   for (const el of Array.from(document.querySelectorAll('.kb-rail [data-section] .kb-rail__icon'))) {
-    out[`rail:${el.closest('[data-section]')!.getAttribute('data-section')}`] = box(el);
+    const section = el.closest('[data-section]')!.getAttribute('data-section');
+    const r = el.getBoundingClientRect();
+    out[`rail:${section}`] =
+      [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
   }
   const composer = document.querySelector('.kb-composer');
   if (composer && !composer.closest('[hidden]')) {
@@ -110,7 +118,7 @@ function anchors(): Record<string, number[]> {
   return out;
 }
 
-const report: Array<{ state: string; panes: PaneViolation[]; extras: Extra[] }> = [];
+const report: Array<{ state: string; panes: Array<PaneViolation>; extras: Array<Extra> }> = [];
 
 async function settle() {
   await page.evaluate(() => document.fonts.ready);
@@ -122,7 +130,7 @@ async function check(state: string, shot = true) {
   const panes = await page.evaluate(auditPanes);
   const extras = await page.evaluate(auditExtras);
   report.push({ state, panes, extras });
-  if (shot) await page.screenshot({ path: path.join(shots, `${state}.png`) });
+  if (shot) { await page.screenshot({ path: path.join(shots, `${state}.png`) }); }
   expect(panes, `${state}: pane violations ${JSON.stringify(panes, null, 1)}`).toEqual([]);
   expect(extras, `${state}: extra violations ${JSON.stringify(extras, null, 1)}`).toEqual([]);
 }
@@ -134,8 +142,8 @@ async function checkKey(state: string) {
 }
 
 /** A request through the real preload bridge and IPC policy, as the renderer makes it. */
-async function bridgeRequest<T>(method: string, reqPath: string): Promise<{ ok: boolean; status: number; data?: T; detail?: string }> {
-  return page.evaluate(({ m, p }) => window.skaz.request({ method: m as 'GET', path: p }), { m: method, p: reqPath }) as never;
+async function bridgeRequest<T>(method: HttpMethod, reqPath: string): Promise<{ ok: boolean; status: number; data?: T; detail?: string }> {
+  return page.evaluate(({ m, p }) => window.skaz.request<T>({ method: m, path: p }), { m: method, p: reqPath });
 }
 
 async function setView(width: number, height: number, theme: 'light' | 'dark') {
@@ -170,26 +178,26 @@ NotificationRepository(db).add("note_ready", "Note ready: Lecture 8")
   const res = spawnSync(path.join(root, 'backend/.venv/bin/python'), ['-c', script, libRoot, path.join(profileDir, 'data')], {
     cwd: path.join(root, 'backend'), env: { ...process.env, PYTHONPATH: path.join(root, 'backend/src') }, encoding: 'utf8',
   });
-  if (res.status !== 0) throw new Error(`fixture failed: ${res.stderr}`);
+  if (res.status !== 0) { throw new Error(`fixture failed: ${res.stderr}`); }
 }
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, testInfo) => {
-  testInfo.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   fs.mkdirSync(keyShots, { recursive: true });
   ({ app, close } = await launchIsolatedSmoke('skaz-kb-shell-'));
   profileDir = fs.realpathSync(await app.evaluate(({ app: main }) => main.getPath('userData')));
   page = await app.firstWindow();
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
   await page.waitForLoadState('domcontentloaded');
   await expect.poll(() => page.evaluate(async () => (await window.skaz.getBackendStatus()).phase), { timeout: 60_000 }).toBe('ready');
 });
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(180_000);
+test.afterAll(async () => {
+  test.info().setTimeout(180_000);
   fs.writeFileSync(path.join(shots, 'audit-report.json'), JSON.stringify(report, null, 1));
   await close?.();
 });
@@ -200,10 +208,9 @@ test('the Knowledge Wiki interface starts by default; Inter and Unbounded are lo
   const fonts = await page.evaluate(async () => {
     await document.fonts.ready;
     // Loading by request proves the local files pass the CSP (font-src 'self'), Latin and Cyrillic.
-    const load = async (font: string, text: string) => (await document.fonts.load(font, text)).length > 0;
     return {
-      inter: await load('600 14px "SKAZ Inter"', 'Aa Ая') && document.fonts.check('600 14px "SKAZ Inter"', 'Aa Ая'),
-      unbounded: await load('700 20px "SKAZ Unbounded"', 'Aa Ая') && document.fonts.check('700 20px "SKAZ Unbounded"', 'Aa Ая'),
+      inter: (await document.fonts.load('600 14px "SKAZ Inter"', 'Aa Ая')).length > 0 && document.fonts.check('600 14px "SKAZ Inter"', 'Aa Ая'),
+      unbounded: (await document.fonts.load('700 20px "SKAZ Unbounded"', 'Aa Ая')).length > 0 && document.fonts.check('700 20px "SKAZ Unbounded"', 'Aa Ая'),
       loaded: Array.from(document.fonts).filter((f) => f.status === 'loaded').map((f) => `${f.family} ${f.weight}`),
     };
   });
@@ -250,12 +257,19 @@ test('first launch: every step at every width and theme', async () => {
   const box = (await label.boundingBox())!;
   const fill = (await label.evaluate((el) => getComputedStyle(el).backgroundColor)).match(/\d+/g)!.slice(0, 3).map(Number);
   const pixel = await app.evaluate(async ({ BrowserWindow }, at) => {
-    const image = await BrowserWindow.getAllWindows()[0]!.webContents.capturePage({ x: at.x, y: at.y, width: 1, height: 1 });
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) { throw new Error('Expected the isolated smoke window'); }
+    const image = await win.webContents.capturePage({ x: at.x, y: at.y, width: 1, height: 1 });
     const [b, g, r] = image.toBitmap();
-    return [r!, g!, b!];
+    if (r === undefined || g === undefined || b === undefined) { throw new Error('Captured pixel has fewer than three channels'); }
+    return [r, g, b];
   }, { x: Math.round(box.x + box.width - 8), y: Math.round(box.y + box.height / 2) });
   // Colour management may move a channel by a step or two; the side panel behind is far lighter.
-  expect(Math.max(...pixel.map((c, i) => Math.abs(c - fill[i]!))), `the name pill of the active rail item is painted: ${pixel} vs ${fill}`).toBeLessThan(8);
+  expect(Math.max(...pixel.map((c, i) => {
+    const channel = fill[i];
+    if (channel === undefined) { throw new Error('Rail label fill has fewer than three channels'); }
+    return Math.abs(c - channel);
+  })), `the name pill of the active rail item is painted: ${pixel} vs ${fill}`).toBeLessThan(8);
   await page.mouse.move(700, 500);
 });
 
@@ -291,7 +305,7 @@ test('shell: side panel and document panel states keep headers, rail and compose
   for (const theme of THEMES) {
     for (const v of WIDTHS) {
       await setView(v.width, v.height, theme);
-      const base: Record<string, number[]>[] = [];
+      const base: Array<Record<string, Array<number>>> = [];
       const record = async () => base.push(await page.evaluate(anchors));
       const tag = `${v.width}-${theme}`;
 
@@ -332,12 +346,14 @@ test('shell: side panel and document panel states keep headers, rail and compose
       await page.getByRole('button', { name: 'All folders' }).click();
 
       // Nothing moved: rail icons identical in every state; composer bottom identical where shown.
+      const [initial] = base;
+      if (!initial) { throw new Error('Expected initial shell anchors'); }
       for (const a of [...base, expandedAnchors]) {
         for (const [k, box] of Object.entries(a)) {
-          if (k.startsWith('rail:')) expect(box, `${tag} ${k}`).toEqual(base[0]![k]);
+          if (k.startsWith('rail:')) { expect(box, `${tag} ${k}`).toEqual(initial[k]); }
         }
       }
-      for (const a of base) expect(a.composer, `${tag} composer`).toEqual(base[0]!.composer);
+      for (const a of base) { expect(a.composer, `${tag} composer`).toEqual(initial.composer); }
     }
   }
 });
@@ -353,13 +369,13 @@ test('settings: every section at every width and theme', async () => {
         // A section with a problem on this Mac is named "<section> Needs attention" (the dot).
         await dialog.getByRole('navigation').getByRole('button', { name: new RegExp(`^${section}`) }).click();
         const shot = (section === 'Storage' || section === 'Models' || section === 'Appearance' || section === 'Tools') && v.width !== 1024;
-        await check(`settings-${section.replace(/\W+/g, '-').toLowerCase()}-${v.width}-${theme}`, shot);
+        await check(`settings-${section.replaceAll(/\W+/g, '-').toLowerCase()}-${v.width}-${theme}`, shot);
         // A wide control (five options) never lies over its row's label: it moves below instead.
         const overlaps = await dialog.locator('.kb-srow').evaluateAll((rows) => rows.flatMap((r) => {
           const text = r.querySelector('.kb-srow__text')?.getBoundingClientRect();
           // The control's own box can be narrower than what it holds: measure what is drawn.
           const parts = Array.from(r.querySelector('.kb-srow__control')?.children ?? []).map((c) => c.getBoundingClientRect()).filter((b) => b.width);
-          if (!text || !parts.length) return [];
+          if (!text || !parts.length) { return []; }
           const top = Math.min(...parts.map((b) => b.top));
           const bottom = Math.max(...parts.map((b) => b.bottom));
           const left = Math.min(...parts.map((b) => b.left));
@@ -414,7 +430,7 @@ lib.create_page(PageDocument(
   const res = spawnSync(path.join(root, 'backend/.venv/bin/python'), ['-c', script, libRoot, materialId, folderId], {
     cwd: path.join(root, 'backend'), env: { ...process.env, PYTHONPATH: path.join(root, 'backend/src') }, encoding: 'utf8',
   });
-  if (res.status !== 0) throw new Error(`page fixture failed: ${res.stderr}`);
+  if (res.status !== 0) { throw new Error(`page fixture failed: ${res.stderr}`); }
 }
 
 test('package 2 on the real backend: chats, notifications, ⌘K, all materials, + Material, graph, wiki page, settings health', async () => {
@@ -475,7 +491,7 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       await dialog.getByRole('textbox', { name: 'Link or any text' }).fill('Seminar notes: the logarithm makes entropy additive.');
       await dialog.getByRole('button', { name: 'Add to list' }).click();
       const wiki = dialog.getByRole('switch', { name: 'Add to wiki after processing' });
-      if ((await wiki.getAttribute('aria-checked')) === 'true') await wiki.click();
+      if ((await wiki.getAttribute('aria-checked')) === 'true') { await wiki.click(); }
       await expect(wiki).toHaveAttribute('aria-checked', 'false');
       await checkKey(`p2-add-material-${tag}`);
       await dialog.getByRole('button', { name: 'Add', exact: true }).click();
@@ -492,10 +508,10 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
     // Graph of an empty wiki: the honest empty state in the wide panel.
     await rail('Wiki').click();
     const wikiSide = page.getByRole('region', { name: 'Wiki' });
-    if (theme === 'light') await expect(wikiSide.getByText('The wiki is empty')).toBeVisible();
+    if (theme === 'light') { await expect(wikiSide.getByText('The wiki is empty')).toBeVisible(); }
     await wikiSide.getByRole('button', { name: 'Graph of connections' }).click();
     const graph = page.getByRole('complementary', { name: 'Graph of connections' });
-    if (theme === 'light') await expect(graph.getByText('No connections yet')).toBeVisible();
+    if (theme === 'light') { await expect(graph.getByText('No connections yet')).toBeVisible(); }
     await checkKey(`p2-graph-${theme === 'light' ? 'empty' : 'one'}-${tag}`);
     await graph.getByRole('button', { name: 'Close graph' }).click();
 
@@ -504,13 +520,13 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       const list = await bridgeRequest<Array<{ id: string; title: string; folder_id: string }>>('GET', '/kb/materials');
       const lecture = list.data!.find((m) => m.title.startsWith('Lecture 8'))!;
       seedPage(lecture.id, lecture.folder_id);
-      await expect.poll(async () => (await bridgeRequest<unknown[]>('GET', '/kb/wiki/pages')).data?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(async () => (await bridgeRequest<Array<unknown>>('GET', '/kb/wiki/pages')).data?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
       await page.reload();
       await rail('Wiki').click();
     }
     // Kind sections fold in place (decision 24 «Wiki»); Concepts is open unless a stored choice folded it.
     const concepts = page.getByRole('region', { name: 'Wiki' }).getByRole('button', { name: /^Concepts/ });
-    if ((await concepts.getAttribute('aria-expanded')) !== 'true') await concepts.click();
+    if ((await concepts.getAttribute('aria-expanded')) !== 'true') { await concepts.click(); }
     await page.getByRole('region', { name: 'Wiki' }).getByRole('grid', { name: 'Concepts' }).getByRole('button', { name: 'Entropy' }).click();
     await expect(doc().getByRole('heading', { level: 2, name: 'Entropy' })).toBeVisible();
     await expect(doc().getByText('Entropy grows with the number of microstates W: S = k·ln W.')).toBeVisible();
@@ -535,7 +551,7 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       await page.waitForTimeout(300);
       await expect(settings.getByText(/Couldn’t read/), `${section}: a live row failed to read`).toHaveCount(0);
       await expect(settings.getByText(/Not Found/)).toHaveCount(0);
-      if (section === 'Accounts & keys' || section === 'Models') await checkKey(`p2-settings-${section.replace(/\W+/g, '-').toLowerCase()}-${tag}`);
+      if (section === 'Accounts & keys' || section === 'Models') { await checkKey(`p2-settings-${section.replaceAll(/\W+/g, '-').toLowerCase()}-${tag}`); }
     }
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);

@@ -3,7 +3,6 @@ import type { KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import type { MenuItem } from '../ui/Popover';
 import { Button } from '../ui';
-import { agentOf } from '../state/agents';
 import { useAgents, useServices, useSettings, useUi } from '../state/context';
 
 const SPEECH = new Set<KbMaterial['kind']>(['recording', 'audio', 'video', 'video_link']);
@@ -17,7 +16,7 @@ type Result = { kind: 'error'; text: string; agent: boolean } | { kind: 'done'; 
  * can't run: the text isn't ready, the check is off, or no agent for it is connected. A job that
  * ends without a result says why under the title.
  */
-export function useRecognitionRecheck(material: KbMaterial | null, jobs: KbJob[], reload: () => void) {
+export function useRecognitionRecheck(material: KbMaterial | null, jobs: Array<KbJob>, reload: () => void) {
   const { client, settings } = useServices();
   const agents = useAgents((s) => s.agents);
   const wiki = useSettings((s) => s.wiki.value);
@@ -28,10 +27,14 @@ export function useRecognitionRecheck(material: KbMaterial | null, jobs: KbJob[]
   const speech = material !== null && SPEECH.has(material.kind);
 
   useEffect(() => {
-    if (!speech) return undefined;
+    if (!speech) {
+      return undefined;
+    }
     let live = true;
-    client.call('GET /kb/settings/recognition').then((r) => { if (live) setChoice(r.engine); }, () => undefined);
-    if (!settings.getState().wiki.value) void settings.getState().loadWiki();
+    client.call('GET /kb/settings/recognition').then((r) => { if (live) { setChoice(r.engine); } }, () => undefined);
+    if (!settings.getState().wiki.value) {
+      void settings.getState().loadWiki();
+    }
     return () => { live = false; };
   }, [client, settings, speech, material?.id]);
 
@@ -40,15 +43,23 @@ export function useRecognitionRecheck(material: KbMaterial | null, jobs: KbJob[]
   // The job's end: say how it went (the material itself reloads while it runs).
   const job = jobId ? jobs.find((j) => j.id === jobId) : undefined;
   useEffect(() => {
-    if (!job || job.state === 'running') return;
+    if (!job || job.state === 'running') {
+      return;
+    }
     setJobId(null);
-    if (job.state === 'done') setResult({ kind: 'done', text: 'Recognition checked again.' });
-    else setResult({ kind: 'error', text: job.error?.trim() || 'The recognition check didn’t finish.', agent: job.error_code === AGENT_UNAVAILABLE });
+    if (job.state === 'done') {
+      setResult({ kind: 'done', text: 'Recognition checked again.' });
+    }
+    else {
+      setResult({ kind: 'error', text: job.error?.trim() || 'The recognition check didn’t finish.', agent: job.error_code === AGENT_UNAVAILABLE });
+    }
   }, [job]);
 
-  if (!speech || !material) return { item: null, message: null };
+  if (!speech || !material) {
+    return { item: null, message: null };
+  }
   const engine = choice && choice !== 'same_as_wiki' && choice !== 'off' ? choice : (wiki?.wiki_engine ?? agents?.default ?? null);
-  const agent = engine ? agentOf(agents, engine as Parameters<typeof agentOf>[1]) : undefined;
+  const agent = engine ? agents?.agents.find((candidate) => candidate.id === engine) : undefined;
   const running = jobs.some((j) => j.state === 'running');
   const reason = material.status !== 'ready' ? 'Not finished'
     : material.fragments.length === 0 ? 'No speech'

@@ -7,7 +7,8 @@ import type { CaptureCallbacks, CaptureEngine } from './capture';
 import type { MotionLevel as MotionPref } from '../ui/motionLevel';
 import { useRef, useState } from 'react';
 import { fireEvent, render } from '@testing-library/react';
-import { CALM_FADE_MS, CONTENT_DELAY_MS, CONTENT_FADE_MS, SWELL, swellPlan, useVoicePill, type PillShape } from './voicePill';
+import { CALM_FADE_MS, CONTENT_DELAY_MS, CONTENT_FADE_MS, SWELL, swellPlan, useVoicePill } from './voicePill';
+import type { PillShape } from './voicePill';
 
 /*
  * VoicePill (stage 6, B7): the Record pill swells into the recording capsule and back. jsdom has no
@@ -34,19 +35,19 @@ describe('swellPlan', () => {
   });
 });
 
-interface Played { el: Element; frames: Keyframe[]; opts: KeyframeAnimationOptions }
+interface Played { el: Element; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
 
 /** Width of each shape the slot can hold (css px) — what Chromium measures, roughly. */
-const WIDTH: Record<string, number> = { 'kb-recgo': 150, 'kb-capwrap': 172, 'kb-pill': 196 };
+const WIDTH = { 'kb-recgo': 150, 'kb-capwrap': 172, 'kb-pill': 196 };
 
-let played: Played[] = [];
+let played: Array<Played> = [];
 beforeEach(() => {
   played = [];
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
-    value(this: Element, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    value(this: Element, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => undefined) } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }) } as unknown as Animation;
     },
   });
   const real = HTMLElement.prototype.getBoundingClientRect;
@@ -54,7 +55,7 @@ beforeEach(() => {
     if (this.classList.contains('kb-voicepill')) {
       const inner = this.firstElementChild;
       const w = Object.entries(WIDTH).find(([cls]) => inner?.classList.contains(cls))?.[1] ?? 0;
-      return { width: w, height: 28, top: 0, left: 0, right: w, bottom: 28, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      return { width: w, height: 28, top: 0, left: 0, right: w, bottom: 28, x: 0, y: 0, toJSON: () => ({}) };
     }
     return real.call(this);
   });
@@ -84,7 +85,8 @@ async function start(motion: MotionPref) {
   const bar = screen.getByTestId('titlebar');
   const record = await within(bar).findByRole('button', { name: 'Record' });
   await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
-  const slot = bar.querySelector('.kb-voicepill') as HTMLElement;
+  const slot = bar.querySelector<HTMLElement>('.kb-voicepill');
+  if (!slot) { throw new Error('Missing voice pill'); }
   return { ...r, eng, user, bar, record, slot };
 }
 
@@ -158,8 +160,21 @@ describe('VoicePill in the title bar', () => {
  * control that owns it — the idle pill can widen by its own state (the saved folder name loads late).
  * jsdom has no ResizeObserver: a fake one records what is observed and lets the test deliver a resize.
  */
+function Body() {
+  const [wide, setWide] = useState(false); // e.g. the saved folder name arrives
+  return <span data-w={wide ? 220 : 150}><button type="button" onClick={() => setWide(true)}>folder</button></span>;
+}
+
+function Slot({ shape }: { shape: PillShape }) {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  useVoicePill(ref, shape, 'full');
+  return <span className="kb-voicepill" ref={ref}>{shape === 'idle' ? <Body /> : <span data-w={172} />}</span>;
+}
+
+const swells = () => played.filter((p) => p.el.classList.contains('kb-voicepill')).map((p) => p.frames);
+
 describe('VoicePill: the resting width is kept current', () => {
-  let observers: { cb: ResizeObserverCallback; targets: Set<Element>; self: ResizeObserver }[] = [];
+  let observers: Array<{ cb: ResizeObserverCallback; targets: Set<Element>; self: ResizeObserver }> = [];
   let midSwell: number | null = null;
   beforeEach(() => {
     observers = [];
@@ -167,7 +182,7 @@ describe('VoicePill: the resting width is kept current', () => {
     class FakeResizeObserver {
       private entry: (typeof observers)[number];
       constructor(cb: ResizeObserverCallback) {
-        this.entry = { cb, targets: new Set(), self: this as unknown as ResizeObserver };
+        this.entry = { cb, targets: new Set(), self: this };
         observers.push(this.entry);
       }
       observe(el: Element) { this.entry.targets.add(el); }
@@ -178,7 +193,7 @@ describe('VoicePill: the resting width is kept current', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const w = this.classList.contains('is-swelling') && midSwell !== null
         ? midSwell : Number(this.firstElementChild?.getAttribute('data-w') ?? 0);
-      return { width: w, height: 28, top: 0, left: 0, right: w, bottom: 28, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      return { width: w, height: 28, top: 0, left: 0, right: w, bottom: 28, x: 0, y: 0, toJSON: () => ({}) };
     });
   });
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -186,21 +201,14 @@ describe('VoicePill: the resting width is kept current', () => {
   /** The browser reports a size change of every observed element. */
   const resize = () => act(() => {
     for (const o of observers) {
-      const entries = [...o.targets].map((target) => ({ target }) as ResizeObserverEntry);
-      if (entries.length > 0) o.cb(entries, o.self);
+      const entries = Array.from(o.targets, (target): ResizeObserverEntry => ({
+        target, contentRect: target.getBoundingClientRect(),
+        borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+      }));
+      if (entries.length > 0) { o.cb(entries, o.self); }
     }
   });
 
-  function Body() {
-    const [wide, setWide] = useState(false); // e.g. the saved folder name arrives
-    return <span data-w={wide ? 220 : 150}><button type="button" onClick={() => setWide(true)}>folder</button></span>;
-  }
-  function Slot({ shape }: { shape: PillShape }) {
-    const ref = useRef<HTMLSpanElement | null>(null);
-    useVoicePill(ref, shape, 'full');
-    return <span className="kb-voicepill" ref={ref}>{shape === 'idle' ? <Body /> : <span data-w={172} />}</span>;
-  }
-  const swells = () => played.filter((p) => (p.el as HTMLElement).classList.contains('kb-voicepill')).map((p) => p.frames);
 
   it('the swell starts from the width the idle pill really had, after its body widened by itself', () => {
     const { rerender } = render(<Slot shape="idle" />);

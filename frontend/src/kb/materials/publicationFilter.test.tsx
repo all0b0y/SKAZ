@@ -15,7 +15,11 @@ import { lastYears, windowDates } from './publicationWindow';
 
 afterEach(() => cleanup());
 
-const dated = (id: string): KbAreaMaterial => ({ ...(f.KbDatedMaterials.materials[0] as KbAreaMaterial), material_id: id });
+function dated(id: string): KbAreaMaterial {
+  const material = f.KbDatedMaterials.materials[0];
+  if (!material) { throw new Error('Missing publication fixture'); }
+  return { ...material, material_id: id };
+}
 
 function mount(edit?: (kb: ReturnType<typeof createFakeKb>) => void) {
   const kb = createFakeKb();

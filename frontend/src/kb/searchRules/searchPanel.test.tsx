@@ -7,7 +7,7 @@ import { chatWorld } from '../test/fixtures';
 // N7 · «Search & sources» from the message field: per chat, starting from Settings → Search.
 
 type Call = { method: string; path: string; body?: unknown };
-const rulesCalls = (calls: Call[]) => calls.filter((c) => c.path.includes('/search-rules')).map((c) => [c.method, c.path, c.body ?? null]);
+const rulesCalls = (calls: Array<Call>) => calls.flatMap((c) => c.path.includes('/search-rules') ? [[c.method, c.path, c.body ?? null]] : []);
 
 async function openChat() {
   const user = userEvent.setup();

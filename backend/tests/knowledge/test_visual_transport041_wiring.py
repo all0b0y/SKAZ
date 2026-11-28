@@ -1603,6 +1603,6 @@ def test_answer_frame_schema_and_v2_scan_capability_share_the_generated_contract
     assert frame_type == "".join(
         f"  {name}: {'number' if kind == 'integer' else kind};\n" for name, kind in fields.items()
     )
-    for route, result in [(f"GET {listing}", "KbAnswerFrame[]"), (f"POST {pinning}", "KbAnswerFrame")]:
+    for route, result in [(f"GET {listing}", "Array<KbAnswerFrame>"), (f"POST {pinning}", "KbAnswerFrame")]:
         operation_type = generated.split(f'  "{route}": {{\n', 1)[1].split("\n  };", 1)[0]
         assert f"    body: never;\n    response: {result};\n    status: 200;" in operation_type

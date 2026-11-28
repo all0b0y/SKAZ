@@ -12,9 +12,11 @@
  * Everything is CSS animation (no JS frame loop), paused while the window is hidden. Geometry
  * comes from the icon's own modules, colours from the theme tokens.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { CROWN_CIRCLES, ROOT_CELLS, TRUNK_PATH } from './treeGeometry.ts';
-import { GROVE_CROWNS, rootColour, type FolderColour } from './appIcon.ts';
+import { GROVE_CROWNS, rootColour } from './appIcon.ts';
+import type { FolderColour } from './appIcon.ts';
 import './LoadingTree.css';
 
 export type LoadingTreePhase = 'starting' | 'error' | 'ready';
@@ -45,7 +47,7 @@ const ys = ROOT_CELLS.map((cell) => cell.y);
 const yMin = Math.min(...ys);
 const yMax = Math.max(...ys);
 
-export const ROOT_PIXELS: readonly RootPixel[] = ROOT_CELLS.map((cell, index) => {
+export const ROOT_PIXELS: ReadonlyArray<RootPixel> = ROOT_CELLS.map((cell, index) => {
   const colour = rootColour(index);
   const fromBottom = (yMax - cell.y) / (yMax - yMin || 1);
   return {
@@ -91,7 +93,7 @@ function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => window.matchMedia?.(query).matches ?? false);
   useEffect(() => {
     const media = window.matchMedia?.(query);
-    if (!media) return undefined;
+    if (!media) { return undefined; }
     const onChange = () => setReduced(media.matches);
     onChange();
     media.addEventListener?.('change', onChange);
@@ -110,6 +112,10 @@ function useDocumentHidden(): boolean {
   return hidden;
 }
 
+function rootStyle(pixel: RootPixel): CSSProperties & { '--o': number; '--sap': string; '--fall': string } {
+  return { '--o': pixel.opacity, '--sap': `${pixel.sapDelay}s`, '--fall': `${pixel.fallDelay}s` };
+}
+
 function TreeMark() {
   return (
     <>
@@ -123,7 +129,7 @@ function TreeMark() {
             height={pixel.size}
             rx={2}
             className={`skaz-loading__px skaz-loading__px--${pixel.colour}${pixel.deep ? ' skaz-loading__px--deep' : ''}`}
-            style={{ '--o': pixel.opacity, '--sap': `${pixel.sapDelay}s`, '--fall': `${pixel.fallDelay}s` } as CSSProperties}
+            style={rootStyle(pixel)}
           />
         ))}
       </g>
@@ -160,7 +166,7 @@ export function LoadingTree({ phase, attempt = 0, children }: LoadingTreeProps) 
   // instead of jumping and never overlaps the message.
   useLayoutEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!root) { return; }
     if (phase !== 'error') {
       root.style.removeProperty('--lift-y');
       root.style.removeProperty('--lift-s');
@@ -169,7 +175,7 @@ export function LoadingTree({ phase, attempt = 0, children }: LoadingTreeProps) 
     const total = root.clientHeight;
     const width = root.clientWidth;
     const stage = stageRef.current?.clientHeight ?? 0;
-    if (!total || !width || !stage) return;
+    if (!total || !width || !stage) { return; }
     const stageTop = stageRef.current?.offsetTop ?? 0;
     // Before: centred in the whole window; after: centred in the stage above the message.
     const fit = (height: number) => Math.min(width / VIEW_W, height / VIEW_H);

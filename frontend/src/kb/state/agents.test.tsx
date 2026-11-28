@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbAgent, KbAgents } from '../../api/kb/types.gen';
+import type { KbAgent, KbAgents, KbInstallTask } from '../../api/kb/types.gen';
 import type { KbClient } from '../api/client';
 import type { EngineId } from '../api/names';
 import { AUTO_CHECK_MIN_MS, createAgentsStore } from './agents';
@@ -11,27 +11,38 @@ import { checkedText } from '../settings/AgentCard';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
 
+const installInfo = (): KbAgent['install'] => ({ manual_command: '', docs_url: '', checked_on: '' });
 const agent = (id: EngineId, extra: Partial<KbAgent> = {}): KbAgent => ({
-  id, name: id, installed: true, signed_in: true, version: '1.0.0', state: 'ready', action: null, reason: null,
-  models: [], current_model: null, install: { manual_command: '', docs_url: '', checked_on: '' }, install_task: null,
+  id, name: id, installed: true, signed_in: true, version: '1.0.0', min_version: '1.0.0',
+  state: 'ready', action: null, reason: null, incompatible: false,
+  models: [], current_model: null, install: installInfo(), install_task: null, visible: true, providers: [],
   checked_at: new Date().toISOString(), first_run: null, ...extra,
-} as unknown as KbAgent);
+});
+
+function installTask(id: string): KbInstallTask {
+  return {
+    id, engine: 'hermes', action: 'install', state: 'running', lines: [], cursor: 0, dropped: 0,
+    reason: null, version: null, install: installInfo(), started_at: new Date().toISOString(), finished_at: null,
+  };
+}
 
 /** A client whose answers the test releases by hand; counts the requests per route. */
 function fakeClient() {
-  const calls: string[] = [];
+  const calls: Array<string> = [];
   const pending: Array<() => void> = [];
   // A backend that lists three agents: the store checks only the agents it lists.
   const state: Partial<Record<EngineId, KbAgent>> = { codex: agent('codex'), claude_code: agent('claude_code'), hermes: agent('hermes') };
   const call = vi.fn(async (route: string, options?: { path?: { engine?: EngineId; task_id?: string } }) => {
     const engine = options?.path?.engine;
     calls.push(engine ? `${route}:${engine}` : route);
-    await new Promise<void>((resolve) => pending.push(resolve));
-    if (route === 'GET /kb/agents') return { agents: Object.values(state) as KbAgent[], default: 'codex', favorites: [] } satisfies KbAgents;
-    if (route === 'POST /kb/agents/{engine}/check') return state[engine!];
-    if (route === 'POST /kb/agents/{engine}/login') return { engine, method: 'browser', url: 'https://example.org', message: 'Finish in the browser.' };
+    await new Promise<void>((resolve) => { pending.push(resolve); });
+    if (route === 'GET /kb/agents') { return { agents: Object.values(state), default: 'codex', favorites: [] } satisfies KbAgents; }
+    if (route === 'POST /kb/agents/{engine}/check') { return state[engine!]; }
+    if (route === 'POST /kb/agents/{engine}/login') { return { engine, method: 'browser', url: 'https://example.org', message: 'Finish in the browser.' }; }
     if (route === 'GET /kb/agents/install/{task_id}') {
-      return { id: options!.path!.task_id, engine: 'hermes', action: 'install', state: 'succeeded', lines: [], cursor: 0, dropped: 0 };
+      const taskId = options?.path?.task_id;
+      if (!taskId) { throw new Error('Missing fixture install task ID'); }
+      return { ...installTask(taskId), state: 'succeeded', version: '1.0.0', finished_at: new Date().toISOString() } satisfies KbInstallTask;
     }
     throw new Error(`unexpected ${route}`);
   });
@@ -88,7 +99,7 @@ describe('Agent checks: dedupe and throttle', () => {
     t.store.getState().autoCheck('focus');
     await t.release();
     expect(t.checks()).toEqual(['codex', 'claude_code', 'hermes'].map((e) => `POST /kb/agents/{engine}/check:${e}`));
-    t.advance(5_000);
+    t.advance(5000);
     t.store.getState().autoCheck('focus');
     expect(t.checks()).toHaveLength(3);
     void t.store.getState().check('hermes'); // the button forces it
@@ -117,17 +128,17 @@ describe('Agent checks: dedupe and throttle', () => {
     const login = t.store.getState().login('claude_code');
     await t.release();
     await login;
-    t.advance(1_000);
+    t.advance(1000);
     t.store.getState().autoCheck('focus');
     await t.release();
     expect(t.checks()).toEqual(['POST /kb/agents/{engine}/check:claude_code']); // only the one signing in
     // Still not signed in: the next return checks again; once signed in, the 30 s rule is back.
     t.state.claude_code = agent('claude_code');
-    t.advance(1_000);
+    t.advance(1000);
     t.store.getState().autoCheck('focus');
     await t.release();
     expect(t.checks()).toHaveLength(2);
-    t.advance(1_000);
+    t.advance(1000);
     t.store.getState().autoCheck('focus');
     expect(t.checks()).toHaveLength(2);
   });
@@ -136,7 +147,7 @@ describe('Agent checks: dedupe and throttle', () => {
     const t = storeAt();
     void t.store.getState().refresh();
     await t.release();
-    t.store.setState({ installs: { hermes: { task: { id: 't1', state: 'running' } as never, lines: [] } } });
+    t.store.setState({ installs: { hermes: { task: installTask('t1'), lines: [] } } });
     t.advance(AUTO_CHECK_MIN_MS + 1);
     t.store.getState().autoCheck('focus', ['hermes']);
     expect(t.checks()).toHaveLength(0);
@@ -165,25 +176,25 @@ describe('Agent checks in the window', () => {
     await screen.findByTestId('agent-picker');
     fireEvent.focus(window);
     expect(checks()).toBe(0); // read at start-up a moment ago
-    vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1_000);
+    vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1000);
     fireEvent.focus(window);
     await waitFor(() => expect(checks()).toBe(3));
     fireEvent.focus(window);
     expect(checks()).toBe(3);
 
-    vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1_000);
+    vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1000);
     await user.click(screen.getByTestId('agent-picker'));
     await waitFor(() => expect(checks()).toBe(6));
     await user.keyboard('{Escape}');
 
-    vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1_000);
+    vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1000);
     await user.keyboard('{Meta>},{/Meta}');
     const settings = await screen.findByRole('dialog', { name: 'Settings' });
     await waitFor(() => expect(checks()).toBe(9));
     await user.click(within(within(settings).getByRole('navigation')).getByRole('button', { name: /^Accounts & keys/ }));
     const row = await waitFor(() => {
       const el = settings.querySelector<HTMLElement>('.kb-agentrow[data-engine="codex"]');
-      if (!el) throw new Error('no agent row yet');
+      if (!el) { throw new Error('no agent row yet'); }
       return el;
     });
     expect(await within(row).findByText('Checked just now')).toBeInTheDocument();

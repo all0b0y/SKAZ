@@ -43,7 +43,7 @@ export interface BackdropBlob {
 }
 
 /** The mock's BLOBS: top-left, right, and the one under the composer that grows while working. */
-export const BACKDROP_BLOBS: readonly BackdropBlob[] = Object.freeze([
+export const BACKDROP_BLOBS: ReadonlyArray<BackdropBlob> = Object.freeze([
   { x: 0.16, y: 0.30, r: 210, ax: 0.07, ay: 0.10, p: 97, ph: 0.0 },
   { x: 0.86, y: 0.62, r: 250, ax: 0.06, ay: 0.08, p: 83, ph: 2.1 },
   { x: 0.55, y: 0.95, r: 190, ax: 0.10, ay: 0.04, p: 109, ph: 4.0 },
@@ -107,7 +107,7 @@ export function blobAt(b: BackdropBlob, w: number, h: number, driftT: number): [
 }
 
 /** Radius of patch `i` at `energy`: the bottom one grows while the agent works. */
-export function blobRadius(i: number, energy: number, blobs: readonly BackdropBlob[] = BACKDROP_BLOBS): number {
+export function blobRadius(i: number, energy: number, blobs: ReadonlyArray<BackdropBlob> = BACKDROP_BLOBS): number {
   return blobs[i]!.r * (i === GROWING_BLOB ? 1 + BLOB_GROWTH * energy : 1);
 }
 
@@ -118,7 +118,7 @@ export const flowRate = (energy: number): number => 0.004 + 0.05 * energy;
 
 /** One easing step of the energy towards `target` over `dt` seconds (mock loop), snapped near it. */
 export function easeEnergy(energy: number, target: number, dt: number): number {
-  if (dt <= 0) return energy;
+  if (dt <= 0) { return energy; }
   const rate = target > energy ? ENERGY_UP : ENERGY_DOWN;
   const next = energy + (target - energy) * Math.min(1, dt * rate);
   return Math.abs(target - next) < ENERGY_SNAP ? target : next;
@@ -191,12 +191,12 @@ export function backdropGrid(w: number, h: number, cell: number = BACKDROP_CELL)
   const rows = Math.max(0, Math.ceil(h / cell));
   const band = columnBand(w);
   const clear = new Float64Array(cols);
-  for (let c = 0; c < cols; c++) clear[c] = clearFactor(c * cell + cell / 2, band);
+  for (let c = 0; c < cols; c++) { clear[c] = clearFactor(c * cell + cell / 2, band); }
   const accent = new Uint8Array(cols * rows);
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) accent[r * cols + c] = accentCell(c, r) ? 1 : 0;
+  for (let r = 0; r < rows; r++) { for (let c = 0; c < cols; c++) { accent[r * cols + c] = accentCell(c, r) ? 1 : 0; } }
   const cut = new Float64Array(4 * cols);
   for (let p = 0; p < 4; p++) {
-    for (let c = 0; c < cols; c++) cut[p * cols + c] = Math.pow(BAYER4[p * 4 + (c & 3)]! / (NOISE_HI * clear[c]!), 1 / 1.4) * (1 - 1e-9);
+    for (let c = 0; c < cols; c++) { cut[p * cols + c] = Math.pow(BAYER4[p * 4 + (c & 3)]! / (NOISE_HI * clear[c]!), 1 / 1.4) * (1 - 1e-9); }
   }
   return { w, h, cell, cols, rows, clear, accent, cut };
 }
@@ -208,8 +208,8 @@ export function backdropGrid(w: number, h: number, cell: number = BACKDROP_CELL)
  */
 class RowNoise {
   private yi1 = 0; private v1 = 0; private yi2 = 0; private v2 = 0;
-  private xi1 = NaN; private a1 = 0; private b1 = 0; private c1 = 0; private d1 = 0;
-  private xi2 = NaN; private a2 = 0; private b2 = 0; private c2 = 0; private d2 = 0;
+  private xi1 = Number.NaN; private a1 = 0; private b1 = 0; private c1 = 0; private d1 = 0;
+  private xi2 = Number.NaN; private a2 = 0; private b2 = 0; private c2 = 0; private d2 = 0;
 
   row(y: number): void {
     this.yi1 = Math.floor(y);
@@ -219,8 +219,8 @@ class RowNoise {
     this.yi2 = Math.floor(y2);
     f = y2 - this.yi2;
     this.v2 = f * f * (3 - 2 * f);
-    this.xi1 = NaN;
-    this.xi2 = NaN;
+    this.xi1 = Number.NaN;
+    this.xi2 = Number.NaN;
   }
 
   at(x: number): number {
@@ -263,7 +263,7 @@ export function renderBackdrop(px: Uint8ClampedArray, g: BackdropGrid, s: Backdr
   const { w, h, cell, cols, rows, clear, cut } = g;
   const acc = g.accent;
   px.fill(0);
-  if (cols === 0 || rows === 0) return 0;
+  if (cols === 0 || rows === 0) { return 0; }
   const e = s.energy;
   const half = cell / 2;
   const nb = BACKDROP_BLOBS.length;
@@ -291,17 +291,17 @@ export function renderBackdrop(px: Uint8ClampedArray, g: BackdropGrid, s: Backdr
     for (let i = 0; i < nb; i++) {
       const dyi = y - by[i]!;
       on[i] = 0;
-      if (dyi * dyi >= r2[i]!) continue;
+      if (dyi * dyi >= r2[i]!) { continue; }
       const hw = Math.sqrt(r2[i]! - dyi * dyi);
       const c0 = Math.max(0, Math.ceil((bx[i]! - hw - half) / cell));
       const c1 = Math.min(cols - 1, Math.floor((bx[i]! + hw - half) / cell));
-      if (c0 > c1) continue;
+      if (c0 > c1) { continue; }
       on[i] = 1; dy[i] = dyi;
       let k = n++;
       while (k > 0 && s0[k - 1]! > c0) { s0[k] = s0[k - 1]!; s1[k] = s1[k - 1]!; k--; }
       s0[k] = c0; s1[k] = c1;
     }
-    if (n === 0) continue;
+    if (n === 0) { continue; }
     noise.row(y * BACKDROP_NOISE_SCALE - flow * 0.6);
     const brow = (r & 3) * 4;
     const cutRow = (r & 3) * cols;
@@ -310,31 +310,31 @@ export function renderBackdrop(px: Uint8ClampedArray, g: BackdropGrid, s: Backdr
     for (let k = 0; k < n; k++) {
       const from = Math.max(s0[k]!, next);
       const to = s1[k]!;
-      if (to < from) continue;
+      if (to < from) { continue; }
       next = to + 1;
       for (let c = from; c <= to; c++) {
         const x = c * cell + half;
         // The nearest patch (normalised): its falloff is the largest one.
         let dmin = 1;
         for (let i = 0; i < nb; i++) {
-          if (!on[i]) continue;
+          if (!on[i]) { continue; }
           const dx = x - bx[i]!;
           const d = Math.sqrt(dx * dx + dy[i]! * dy[i]!) / rad[i]!;
-          if (d < dmin) dmin = d;
+          if (d < dmin) { dmin = d; }
         }
-        if (dmin >= 1 || 1 - dmin < cut[cutRow + c]!) continue; // too faint here to ever pass
+        if (dmin >= 1 || 1 - dmin < cut[cutRow + c]!) { continue; } // too faint here to ever pass
         const f = patchFalloff(dmin);
         const k2 = clear[c]!;
         const th = BAYER4[brow + (c & 3)]!;
-        if (f * NOISE_HI * k2 <= th) continue; // can't pass, whatever the noise
+        if (f * NOISE_HI * k2 <= th) { continue; } // can't pass, whatever the noise
         const idx = rowBase + c;
         const isAccent = acc[idx] === 1;
         const lo = f * NOISE_LO * k2;
         let tint = isAccent ? 1 : e > 0 && lo * 2.2 >= 1 ? e : 0;
         if (lo <= th || (!isAccent && e > 0 && lo * 2.2 < 1)) {
           const lv = patchLevel(f, noise.at(x * BACKDROP_NOISE_SCALE + flow)) * k2;
-          if (lv <= th) continue;
-          if (!isAccent) tint = inkTint(e, lv);
+          if (lv <= th) { continue; }
+          if (!isAccent) { tint = inkTint(e, lv); }
         }
         const o = idx * 4;
         lit++;

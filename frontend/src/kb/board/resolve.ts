@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
-import { contrast, hueDistance, oklch, parseColor, toHex, type Rgba } from '../ui/color';
+import { contrast, hueDistance, oklch, parseColor, toHex } from '../ui/color';
+import type { Rgba } from '../ui/color';
 
 /**
  * Resolves `--kb-*` colour tokens to real colours the way the app sees them: each token is painted
@@ -7,18 +8,18 @@ import { contrast, hueDistance, oklch, parseColor, toHex, type Rgba } from '../u
  * themselves stay unresolved strings, and color-mix/light-dark only exist after cascade).
  * In jsdom nothing resolves: every value is null and the board shows «—».
  */
-export function useResolvedColors(names: readonly string[]): Map<string, Rgba | null> {
+export function useResolvedColors(names: ReadonlyArray<string>): Map<string, Rgba | null> {
   const [map, setMap] = useState<Map<string, Rgba | null>>(() => new Map());
   const key = names.join('|');
   useLayoutEffect(() => {
     const root = document.createElement('div');
     root.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden';
-    document.body.appendChild(root);
+    document.body.append(root);
     const out = new Map<string, Rgba | null>();
     for (const name of names) {
       const probe = document.createElement('i');
       probe.style.backgroundColor = `var(${name})`;
-      root.appendChild(probe);
+      root.append(probe);
       out.set(name, parseColor(getComputedStyle(probe).backgroundColor));
     }
     root.remove();

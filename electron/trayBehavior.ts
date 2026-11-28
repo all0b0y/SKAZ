@@ -47,9 +47,9 @@ export class TrayBehavior {
 
   /** Change the setting and persist it. Returns the state really in force: unsaved means unchanged. */
   setCloseQuits(on: boolean): boolean {
-    if (on === this.prefs.closeQuits) return on;
+    if (on === this.prefs.closeQuits) { return on; }
     const next = { ...this.prefs, closeQuits: on };
-    if (this.deps.prefs.write(next)) this.prefs = next;
+    if (this.deps.prefs.write(next)) { this.prefs = next; }
     return this.prefs.closeQuits;
   }
 
@@ -60,21 +60,21 @@ export class TrayBehavior {
 
   /** Returns true when the close was taken: the window hides and SKAZ stays in the tray. */
   onWindowClose(): boolean {
-    if (this.prefs.closeQuits || this.sessionEnding || !this.deps.trayAvailable()) return false;
+    if (this.prefs.closeQuits || this.sessionEnding || !this.deps.trayAvailable()) { return false; }
     this.deps.hide();
-    if (!this.prefs.hintShown) (this.deps.defer ?? ((run) => run()))(() => this.offerHint());
+    if (!this.prefs.hintShown) { (this.deps.defer ?? ((run) => run()))(() => this.offerHint()); }
     return true;
   }
 
   private offerHint(): void {
-    if (this.prefs.hintShown) return;
+    if (this.prefs.hintShown) { return; }
     let shown = false;
     try {
       shown = this.deps.showHint();
-    } catch (err) {
-      console.error('[tray] first-close hint failed:', err instanceof Error ? err.message : err);
+    } catch (error) {
+      console.error('[tray] first-close hint failed:', error instanceof Error ? error.message : error);
     }
-    if (!shown) return;
+    if (!shown) { return; }
     this.prefs = { ...this.prefs, hintShown: true };
     this.deps.prefs.write(this.prefs); // unsaved: the hint comes once more next launch, nothing worse
   }
@@ -84,8 +84,12 @@ const PREF_FILE = 'tray.json';
 
 export function readTrayPrefs(userDataDir: string): TrayPrefs {
   try {
-    const raw = JSON.parse(readFileSync(path.join(userDataDir, PREF_FILE), 'utf8')) as Partial<Record<keyof TrayPrefs, unknown>> | null;
-    return { closeQuits: raw?.closeQuits === true, hintShown: raw?.hintShown === true };
+    const raw: unknown = JSON.parse(readFileSync(path.join(userDataDir, PREF_FILE), 'utf8'));
+    const prefs = raw && typeof raw === 'object' ? raw : {};
+    return {
+      closeQuits: 'closeQuits' in prefs && prefs.closeQuits === true,
+      hintShown: 'hintShown' in prefs && prefs.hintShown === true,
+    };
   } catch {
     return { closeQuits: false, hintShown: false };
   }
@@ -117,7 +121,7 @@ export type TrayMenuItem =
   | { type: 'separator' };
 
 /** Open SKAZ · what SKAZ is doing (a line to read, not a button) · Quit. */
-export function trayMenuTemplate(status: string, actions: { open: () => void; quit: () => void }): TrayMenuItem[] {
+export function trayMenuTemplate(status: string, actions: { open: () => void; quit: () => void }): Array<TrayMenuItem> {
   return [
     { label: 'Open SKAZ', click: () => actions.open() },
     { label: status, enabled: false },
@@ -126,7 +130,7 @@ export function trayMenuTemplate(status: string, actions: { open: () => void; qu
   ];
 }
 
-export function firstCloseHint(platform: NodeJS.Platform): { title: string; body: string } {
+export function firstCloseHint(platform: NodeJS.Platform) {
   const place = platform === 'darwin' ? 'menu bar' : 'tray';
   return {
     title: `SKAZ is still running in the ${place}`,

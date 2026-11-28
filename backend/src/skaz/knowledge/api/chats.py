@@ -269,10 +269,13 @@ class Presenter:
         return KbMessage(
             id=message.id, seq=message.seq, role=message.role, created_at=message.created_at,
             engine=message.engine, model=message.model, state=message.state,
+            work_duration_ms=message.work_duration_ms,
             # P1: unfinished blocks in a recovered checkpoint remain unfinished.
             parts=[self.part(part) for part in parts],
-            failure=KbFailure(kind=message.failure.kind, message=message.failure.message,
-                              retry_at=message.failure.retry_at) if message.failure else None,
+            failure=KbFailure(
+                kind="other" if message.failure.kind == "context_limit" else message.failure.kind,
+                message=message.failure.message, retry_at=message.failure.retry_at, code=message.failure.code,
+            ) if message.failure else None,
             saved_page_id=message.saved_page_id,
             input=KbMessageInput(
                 text=given.text,

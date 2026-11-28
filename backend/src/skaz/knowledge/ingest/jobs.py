@@ -23,6 +23,7 @@ from ..store.database import KnowledgeDatabase
 from ..store.repositories import SettingsRepository
 from .budget import PAUSED_LABEL
 from .execution import ExecutionView, ProcessingProfile, execution_view, new_execution
+from .partial import PartialWikiBlock
 from .settings import ENGINE_PAUSE_KEY, EnginePause, parse_engine_pause, read_engine_pauses
 
 #: Counter key: epoch milliseconds when the running step began (C1-f).
@@ -58,6 +59,7 @@ MAX_JOURNAL = 200
 #: one) in Settings → Accounts & keys — retrying alone won't help. Same code as the chats' 409.
 AGENT_UNAVAILABLE = "AGENT_UNAVAILABLE"
 ENGINE_LIMIT = "ENGINE_LIMIT"
+CONTEXT_LIMIT = "CONTEXT_LIMIT"
 
 
 def wall_clock() -> datetime:
@@ -86,6 +88,8 @@ def agent_failure_text(kind: FailureKind, message: str) -> str:
 
 def agent_failure_code(kind: FailureKind) -> str | None:
     """The job's ``error_code`` for an agent turn that failed this way (``None``: retrying may help)."""
+    if kind == "context_limit":
+        return CONTEXT_LIMIT
     return AGENT_UNAVAILABLE if kind in ("auth", "incompatible") else None
 
 
@@ -117,6 +121,7 @@ class JobRecord:
     engine_pause: EnginePause | None = None
     #: Durable work requested by the user; independent of progress and execution telemetry.
     scope: IngestScope = "full"
+    partial_wiki: tuple[PartialWikiBlock, ...] = ()
 
     @property
     def finished(self) -> bool:
@@ -183,6 +188,8 @@ def _record(row: sqlite3.Row) -> JobRecord:
         execution=execution_view(row["execution"]),
         engine_pause=pause,
         scope=row["scope"],
+        partial_wiki=tuple(PartialWikiBlock.model_validate(item)
+                           for item in json.loads(row["partial_blocks"] or "[]")),
     )
 
 
@@ -190,9 +197,10 @@ _KINDS_IN = "(" + ", ".join(f"'{kind}'" for kind in JOB_KINDS) + ")"
 _SELECT = (
     "SELECT j.*, COALESCE(d.counters, '{}') AS counters, COALESCE(d.journal, '[]') AS journal, "
     "d.error_code AS error_code, COALESCE(d.scope, 'full') AS scope, "
-    "e.data AS execution, p.value AS engine_pause "
+    "e.data AS execution, p.value AS engine_pause, w.blocks AS partial_blocks "
     "FROM jobs j LEFT JOIN ingest_jobs d ON d.job_id = j.id "
     "LEFT JOIN wiki_execution e ON e.job_id = j.id "
+    "LEFT JOIN wiki_partial_results w ON w.job_id = j.id "
     "LEFT JOIN settings p ON p.key = 'wiki_engine_pause.' || "
     "COALESCE(json_extract(e.data, '$.quota_engine'), json_extract(e.data, '$.profile.engine')) "
     f"WHERE j.kind IN {_KINDS_IN}"
@@ -425,7 +433,7 @@ class JobRepository:
                                    (json.dumps(counters), job_id))
 
     def finish(self, job_id: str, state: JobState, *, error: str | None = None,
-               error_code: str | None = None) -> None:
+               error_code: str | None = None, partial_wiki: tuple[PartialWikiBlock, ...] = ()) -> None:
         with self.db.write() as connection:
             finished = connection.execute(
                 "UPDATE jobs SET state = ?, error = ?, "
@@ -436,6 +444,20 @@ class JobRepository:
             if finished:
                 connection.execute("UPDATE ingest_jobs SET error_code = ? WHERE job_id = ?",
                                    (error_code, job_id))
+                if state == "done" or error_code == CONTEXT_LIMIT:
+                    record = connection.execute("SELECT kind, target_id FROM jobs WHERE id = ?",
+                                                (job_id,)).fetchone()
+                    if record is not None and record["kind"] in QUEUED_KINDS:
+                        material = record["target_id"]
+                        connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?",
+                                           (material,))
+                        if state == "failed" and partial_wiki:
+                            blocks = json.dumps([block.model_dump(mode="json") for block in partial_wiki])
+                            connection.execute(
+                                "INSERT INTO wiki_partial_results (material_id, job_id, blocks) "
+                                "SELECT id, ?, ? FROM materials WHERE id = ?",
+                                (job_id, blocks, material),
+                            )
 
     def cancel_queued(self, job_id: str, error: str) -> bool:
         """Stop a job that hasn't started: ``False`` when the queue claimed it meanwhile (or it ended)."""

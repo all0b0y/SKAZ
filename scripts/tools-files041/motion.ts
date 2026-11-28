@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 async function pose(target: Locator) {
   return target.evaluate(el => {
@@ -8,7 +9,7 @@ async function pose(target: Locator) {
 }
 async function sampleAt(target: Locator, time: number) {
   await target.evaluate((el, t) => {
-    const animation = el.getAnimations()[0]; if (!animation) throw new Error('No tab transition');
+    const animation = el.getAnimations()[0]; if (!animation) { throw new Error('No tab transition'); }
     animation.pause(); animation.currentTime = t;
   }, time);
   return pose(target);
@@ -34,17 +35,25 @@ export async function verifyMotion(page: Page, pill: Locator, tab: (page: Page, 
     expect(await button.boundingBox()).toEqual(geometry);
     expect(await textBounds()).toEqual(label);
     await sampleAt(pill, 280);
-    expect((await pill.boundingBox())?.x).toBeCloseTo(geometry!.x, 0);
+    if (!geometry) { throw new Error('Missing initial tab geometry'); }
+    expect((await pill.boundingBox())?.x).toBeCloseTo(geometry.x, 0);
   }
   await tab(page, 'Skills').click();
   const mid = await sampleAt(pill, 95);
   // Both operations in one browser task so a compositor tick cannot advance the new transition.
   await tab(page, 'MCP').evaluate(el => {
-    (el as HTMLElement).click();
-    for (const a of el.closest('[role="tablist"]')!.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 0; }
+    if (!('click' in el)) { throw new Error('Expected a clickable tab'); }
+    el.click();
+    const tabList = el.closest('[role="tablist"]');
+    if (!tabList) { throw new Error('Missing tab list'); }
+    for (const a of tabList.getAnimations({ subtree: true })) { a.pause(); a.currentTime = 0; }
   });
   const reverse = await pose(pill);
-  reverse.forEach((value, i) => expect(value).toBeCloseTo(mid[i], 2));
+  reverse.forEach((value, i) => {
+    const previous = mid[i];
+    if (previous === undefined) { throw new Error('Missing animation sample'); }
+    expect(value).toBeCloseTo(previous, 2);
+  });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => pill.evaluate(el => el.getAnimations().length)).toBe(0);
   await tab(page, 'MCP').focus(); await page.keyboard.press('ArrowRight');

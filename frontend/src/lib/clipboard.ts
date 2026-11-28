@@ -7,7 +7,7 @@
 
 async function copyViaClipboardApi(text: string): Promise<boolean> {
   try {
-    if (!navigator.clipboard?.writeText) return false;
+    if (!navigator.clipboard?.writeText) { return false; }
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
@@ -22,7 +22,7 @@ function copyViaExecCommand(text: string): boolean {
     textarea.setAttribute('readonly', '');
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
+    document.body.append(textarea);
     textarea.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(textarea);
@@ -33,6 +33,6 @@ function copyViaExecCommand(text: string): boolean {
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {
-  if (await copyViaClipboardApi(text)) return true;
+  if (await copyViaClipboardApi(text)) { return true; }
   return copyViaExecCommand(text);
 }

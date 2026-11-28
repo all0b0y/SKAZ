@@ -21,7 +21,8 @@ describe('Models screen v2', () => {
   it('groups rows by purpose: Chats, Wiki, Recordings', async () => {
     renderKb({ world: chatWorld() });
     const dialog = await openModels();
-    const region = dialog.querySelector('.kb-settings__content') as HTMLElement;
+    const region = dialog.querySelector<HTMLElement>('.kb-settings__content');
+  if (!region) { throw new Error('Settings content missing'); }
     expect(Array.from(region.querySelectorAll('.kb-sgroup__title')).map((h) => h.textContent)).toEqual(['Chats', 'Wiki', 'Recordings']);
     const rows = Array.from(region.querySelectorAll('.kb-srow')).map((r) => r.getAttribute('data-row'));
     expect(rows).toEqual(['default-agent', 'chat-model', 'picker-models', 'wiki-model', 'wiki-budget', 'decisions', 'recognition-check']);
@@ -33,7 +34,8 @@ describe('Models screen v2', () => {
     renderKb({ world: chatWorld() });
     const dialog = await openModels();
     const picker = row(dialog, 'Models in the picker');
-    const control = picker.querySelector('.kb-srow__control') as HTMLElement;
+    const control = picker.querySelector<HTMLElement>('.kb-srow__control');
+  if (!control) { throw new Error('Settings control missing'); }
     expect(within(control).getByRole('button', { name: 'Edit models…' })).toBeInTheDocument();
     expect(control.textContent).toBe('Edit models…');
     expect(picker).not.toHaveTextContent(/ shown/);
@@ -87,7 +89,8 @@ describe('Models screen v2', () => {
     renderKb({ world });
     const dialog = await openModels();
     const wiki = row(dialog, 'Wiki model');
-    const text = wiki.querySelector('.kb-srow__text') as HTMLElement;
+    const text = wiki.querySelector<HTMLElement>('.kb-srow__text');
+    if (!text) { throw new Error('Wiki settings text missing'); }
     expect(await within(text).findByRole('alert')).toHaveTextContent('gpt-gone is no longer in Codex’s list. Wiki jobs wait until you choose another');
     expect(world.wiki.wiki_model).toBe('gpt-gone');
   });

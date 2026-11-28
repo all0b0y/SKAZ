@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { waitFor, within } from '@testing-library/react';
-import type { KbSend } from '../../../api/kb/types.gen';
 import { FLOW, openAnswer, steps } from './testing';
 import { diagramId } from './model';
 
@@ -10,7 +9,7 @@ beforeAll(() => { vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturn
 
 type Fake = Awaited<ReturnType<typeof openAnswer>>['fake'];
 const sent = (fake: Fake) => fake.calls.filter((c) => c.method === 'POST' && c.path === '/kb/chats/c1/messages')
-  .map((c) => c.body as KbSend);
+  .map((c) => c.body);
 
 describe('P2: asking about the selection', () => {
   it('a typed question goes with the selection (ids, labels, the block); the bar clears; the question shows a chip', async () => {

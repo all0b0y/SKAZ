@@ -2,11 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ITEMS_MIME } from '../../ui/listSelection/dnd';
 import { ExternalAttachmentDropOverlay, useExternalAttachmentBoundary } from './boundary';
-import { createAttachmentDraftStore, useAttachmentDraft, type AttachmentDraftStore, type AttachmentIntake } from './draft';
+import { createAttachmentDraftStore, useAttachmentDraft } from './draft';
+import type { AttachmentDraftStore, AttachmentIntake } from './draft';
 
 const picture = new File(['fixture'], 'chart.png', { type: 'image/png' });
 
-function transfer(types: string[], files: File[] = []) {
+function transfer(types: Array<string>, files: Array<File> = []) {
   return { types, files, dropEffect: 'none' };
 }
 
@@ -28,8 +29,8 @@ function Harness({
       <div role="log">History</div>
       <div
         role="textbox"
-        onDrop={(event) => { if (event.dataTransfer.types.includes(ITEMS_MIME)) onInternal(); }}
-        onPaste={(event) => { if (!handlePaste(event)) onText(event.clipboardData.getData('text/plain')); }}
+        onDrop={(event) => { if (event.dataTransfer.types.includes(ITEMS_MIME)) { onInternal(); } }}
+        onPaste={(event) => { if (!handlePaste(event)) { onText(event.clipboardData.getData('text/plain')); } }}
       />
       <output aria-label="Draft size">{attachments.length}</output>
       <ExternalAttachmentDropOverlay visible={over} />
@@ -46,6 +47,10 @@ function mount(chatId: string | null = 'chat-a') {
   const props = { chatId, store, intake, onText, onInternal };
   return { ...render(<Harness {...props} />), props, store, intake, onText, onInternal };
 }
+
+const clipboard = (text: string, items: Array<object>) => ({
+  getData: (type: string) => type === 'text/plain' ? text : '', items, files: [],
+});
 
 describe('external attachment boundary', () => {
   it('accepts external files over the history and leaves sidebar and internal drops available', () => {
@@ -66,9 +71,6 @@ describe('external attachment boundary', () => {
   it('keeps text paste available, including when the clipboard also contains an image', () => {
     const { intake, onText } = mount();
     const editor = screen.getByRole('textbox');
-    const clipboard = (text: string, items: object[]) => ({
-      getData: (type: string) => type === 'text/plain' ? text : '', items, files: [],
-    });
     const images = [{ kind: 'file', type: 'image/png', getAsFile: () => picture }];
     expect(fireEvent.paste(editor, { clipboardData: clipboard('ordinary', []) })).toBe(true);
     expect(intake).not.toHaveBeenCalled();

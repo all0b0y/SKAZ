@@ -12,7 +12,7 @@ export type DragItemType = 'material' | 'page' | 'chat';
 /** `title` travels only inside the window (in `currentDrag`); the MIME payload is `{type, id}`. */
 export interface DragItem { type: DragItemType; id: string; title?: string }
 export interface DragInfo {
-  items: DragItem[];
+  items: Array<DragItem>;
   /** Shown on the dragged card: the first title. */
   title: string;
   /** Why these items can't be moved anywhere (being recorded, being added to the wiki), or null. */
@@ -23,7 +23,7 @@ let current: DragInfo | null = null;
 /** A target in this window took the drop (Chromium's `dropEffect` on drag end isn't reliable in Electron). */
 let dropped = false;
 const listeners = new Set<() => void>();
-const emit = () => { for (const l of listeners) l(); };
+const emit = () => { for (const l of listeners) { l(); } };
 
 export function currentDrag(): DragInfo | null { return current; }
 
@@ -36,14 +36,14 @@ export function startItemsDrag(dt: DataTransfer, info: DragInfo, ghostFrom?: HTM
     ghost.className = 'kb-dragghost';
     const t = document.createElement('span');
     t.textContent = info.title;
-    ghost.appendChild(t);
+    ghost.append(t);
     if (info.items.length > 1) {
       const n = document.createElement('span');
       n.className = 'kb-dragghost__n';
       n.textContent = `+${info.items.length - 1}`;
-      ghost.appendChild(n);
+      ghost.append(n);
     }
-    ghostFrom.ownerDocument.body.appendChild(ghost);
+    ghostFrom.ownerDocument.body.append(ghost);
     dt.setDragImage(ghost, 12, 12);
     window.setTimeout(() => ghost.remove(), 0);
   }
@@ -74,18 +74,28 @@ export function hasDragFiles(dt: DataTransfer | null): boolean {
 const TYPES: ReadonlySet<string> = new Set(['material', 'page', 'chat']);
 
 /** The dropped items, or null when the payload isn't ours or isn't well-formed. */
-export function readDragItems(dt: DataTransfer | null): DragItem[] | null {
-  if (!dt) return null;
+export function readDragItems(dt: DataTransfer | null): Array<DragItem> | null {
+  if (!dt) {
+    return null;
+  }
   const raw = dt.getData(ITEMS_MIME);
-  if (!raw) return null;
+  if (!raw) {
+    return null;
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return null;
-    const out: DragItem[] = [];
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return null;
+    }
+    const out: Array<DragItem> = [];
     for (const x of parsed) {
-      if (!x || typeof x !== 'object') return null;
+      if (!x || typeof x !== 'object') {
+        return null;
+      }
       const { type, id } = x as Record<string, unknown>;
-      if (typeof type !== 'string' || !TYPES.has(type) || typeof id !== 'string' || !id) return null;
+      if (typeof type !== 'string' || !TYPES.has(type) || typeof id !== 'string' || !id) {
+        return null;
+      }
       out.push({ type: type as DragItemType, id });
     }
     return out;

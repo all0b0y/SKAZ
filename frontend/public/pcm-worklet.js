@@ -11,11 +11,11 @@
 // batch first, so pause/stop never lose the tail.
 const BATCH_SECONDS = 0.02;
 
-class PcmForwarder extends AudioWorkletProcessor {
+class PcmForwarder extends globalThis.AudioWorkletProcessor {
   constructor() {
     super();
     // `sampleRate` is a global of AudioWorkletGlobalScope.
-    this.batch = new Float32Array(Math.max(128, Math.round(sampleRate * BATCH_SECONDS)));
+    this.batch = new Float32Array(Math.max(128, Math.round(globalThis.sampleRate * BATCH_SECONDS)));
     this.filled = 0;
     this.port.onmessage = (event) => {
       if (event.data && event.data.type === 'barrier') {
@@ -30,7 +30,7 @@ class PcmForwarder extends AudioWorkletProcessor {
   }
 
   flush() {
-    if (this.filled === 0) return;
+    if (this.filled === 0) { return; }
     // Copy out: the batch buffer is reused for the next frames.
     this.port.postMessage(this.batch.slice(0, this.filled));
     this.filled = 0;
@@ -47,11 +47,11 @@ class PcmForwarder extends AudioWorkletProcessor {
         this.batch.set(channel.subarray(offset, offset + count), this.filled);
         this.filled += count;
         offset += count;
-        if (this.filled === this.batch.length) this.flush();
+        if (this.filled === this.batch.length) { this.flush(); }
       }
     }
     return true;
   }
 }
 
-registerProcessor('pcm-forwarder', PcmForwarder);
+globalThis.registerProcessor('pcm-forwarder', PcmForwarder);

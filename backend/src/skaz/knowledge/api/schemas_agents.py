@@ -32,8 +32,10 @@ class KbAgentModel(BaseModel):
     #: Human name ("Opus 5.5", "GPT-6.1 Sol") and a grey variant tag ("Fast", "1M"), 0.3.1 K4.
     name: str
     tag: str | None
-    #: Shown in the picker (the user's choice, else the first 50 of its provider).
+    #: Shown in the picker; false while the provider is disabled even when selected.
     visible: bool
+    #: Saved checkbox in Edit models, independent of the provider switch.
+    selected: bool
     #: What the default rule alone would do ("Show defaults").
     default_visible: bool
     favorite: bool
@@ -45,7 +47,7 @@ class KbAgentModel(BaseModel):
 class KbAgentProvider(BaseModel):
     id: str
     label: str
-    #: The whole provider section is shown in the picker.
+    #: Enabled in Edit models; a disabled provider cannot receive turns.
     visible: bool
     #: Models shown / all models of the provider.
     shown: int

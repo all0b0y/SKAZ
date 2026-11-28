@@ -6,6 +6,8 @@ import { parseTokenBlocks, themeValue, tokenGroups } from './tokens';
 // Vitest does not process CSS, so `?raw` is empty here: read the file itself.
 const tokensCss = readFileSync(resolve(__dirname, '../styles/tokens.css'), 'utf8');
 
+const keys = (m: Map<string, string>) => [...m.keys()].sort();
+
 describe('tokens.css inventory', () => {
   const blocks = parseTokenBlocks(tokensCss);
 
@@ -45,10 +47,9 @@ describe('tokens.css inventory', () => {
     expect(Object.keys(blocks.bases)).toEqual(['milk', 'paper', 'slate', 'sand']);
     expect(Object.keys(blocks.accents)).toEqual(['ink', 'clay', 'petrol', 'plum', 'slate']);
     expect(Object.keys(blocks.density)).toEqual(['compact', 'spacious']);
-    const keys = (m: Map<string, string>) => [...m.keys()].sort();
-    for (const b of Object.values(blocks.bases)) expect(keys(b)).toEqual(keys(blocks.bases.milk!));
-    for (const a of Object.values(blocks.accents)) expect(keys(a)).toEqual(keys(blocks.accents.ink!));
-    for (const d of Object.values(blocks.density)) expect(keys(d).every((k) => blocks.light.has(k))).toBe(true);
+    for (const b of Object.values(blocks.bases)) { expect(keys(b)).toEqual(keys(blocks.bases.milk!)); }
+    for (const a of Object.values(blocks.accents)) { expect(keys(a)).toEqual(keys(blocks.accents.ink!)); }
+    for (const d of Object.values(blocks.density)) { expect(keys(d).every((k) => blocks.light.has(k))).toBe(true); }
   });
 
   it('picks a side of light-dark(), including rgba() arguments', () => {

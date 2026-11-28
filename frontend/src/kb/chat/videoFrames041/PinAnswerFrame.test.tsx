@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
-import type { JsonResponse } from '../../../api/bridge';
+import type { KbAnswerFrame } from '../../../api/kb/types.gen';
 import { KbApp } from '../../KbApp';
 import { createServices } from '../../state/context';
 import { PREFS_KEY } from '../../state/prefs';
@@ -15,28 +15,30 @@ it.each(['allowed', 'expired'] as const)('pins only the selected answer frame (%
   const chat = world.chats.find((item) => item.id === 'c1')!;
   const answer = chat.messages.find((item) => item.role === 'assistant')!;
   answer.parts.unshift({ type: 'text', text: 'A frame shows the result. [Video frame at 00:11.000](https://vimeo.com/11111111#t=11s)\n\n' });
-  const { bridge } = createFakeBridge(world);
-  const request = bridge.request.bind(bridge);
-  const writes: string[] = [];
+  const { bridge, requestMock } = createFakeBridge(world);
+  const request = requestMock.getMockImplementation();
+  if (!request) { throw new Error('Missing fake bridge implementation'); }
+  const writes: Array<string> = [];
   const common = { message_id: answer.id, material_id: 'mat-report', label: 'Lecture', pinned: false };
-  const frames = [
+  const selectedFrame: KbAnswerFrame = { ...common, frame_id: 'vis-two', timestamp_ms: 11_120 };
+  const frames: Array<KbAnswerFrame> = [
     { ...common, frame_id: 'vis-one', timestamp_ms: 11_000 },
-    { ...common, frame_id: 'vis-two', timestamp_ms: 11_120 },
+    selectedFrame,
   ];
-  bridge.request = async <T = unknown>(req: Parameters<typeof request>[0]): Promise<JsonResponse<T>> => {
+  requestMock.mockImplementation(async (req) => {
     if (req.method === 'GET' && req.path.endsWith('/answer-frames')) {
       const items = req.path === '/kb/chats/c1/answer-frames' ? frames : [];
-      return { ok: true, status: 200, data: items as T };
+      return { ok: true, status: 200, data: items };
     }
     if (req.method === 'POST' && req.path.endsWith('/pin')) {
       writes.push(req.path);
       expect(req.body).toBeUndefined();
       return outcome === 'expired'
         ? { ok: false, status: 409, detail: 'This frame is no longer available to pin.', code: 'FRAME_EXPIRED' }
-        : { ok: true, status: 200, data: { ...frames[1], pinned: true } as T };
+        : { ok: true, status: 200, data: { ...selectedFrame, pinned: true } };
     }
-    return request<T>(req);
-  };
+    return request(req);
+  });
   const services = createServices(bridge, localStorage, { capture: null });
   render(<KbApp services={services} />);
   const user = userEvent.setup();

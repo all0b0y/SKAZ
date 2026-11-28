@@ -96,23 +96,39 @@ async def _until(predicate: Any, timeout: float = 2.0) -> None:
 
 
 def test_a_chats_v1_database_upgrades_to_the_agent_control_tables(tmp_path: Path) -> None:
-    """A library from 0.3.0 (chats v1) keeps its chats and gains the P tables (one upgrade step)."""
+    """A library from 0.3.0 (chats v1) keeps its records through the control and timing migrations."""
     path = tmp_path / "knowledge.sqlite3"
     v1 = SimpleNamespace(NAME="chats", VERSION=1, SQL=chats._CHATS_V1)
     old = KnowledgeDatabase(path, modules=tuple(v1 if module is chats else module for module in MODULES))
-    _chat(old, "chat-old")
-    with old.read() as connection:
-        tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert "permission_requests" not in tables
-    old.close()
+    legacy_parts = '[{"type":"text","text":"Legacy answer"}]'
+    try:
+        _chat(old, "chat-old")
+        assert old.schema_versions()["chats"] == 1
+        with old.write() as connection:
+            connection.execute(
+                "INSERT INTO chat_messages(id, chat_id, seq, role, state, parts, created_at) "
+                "VALUES ('answer-old', 'chat-old', 1, 'assistant', 'done', ?, 't')",
+                (legacy_parts,),
+            )
+            tables = {row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(chat_messages)")}
+        assert "permission_requests" not in tables
+        assert "work_duration_ms" not in columns
+    finally:
+        old.close()
 
     db = KnowledgeDatabase(path)
     try:
-        assert db.schema_versions()["chats"] == chats.VERSION == 4
+        assert db.schema_versions()["chats"] == chats.VERSION == 5
         with db.read() as connection:
             tables = {row[0] for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
             assert connection.execute("SELECT id FROM chat_threads").fetchone()[0] == "chat-old"
+            message = connection.execute(
+                "SELECT id, chat_id, seq, role, state, parts, work_duration_ms FROM chat_messages"
+            ).fetchone()
+            assert tuple(message) == ("answer-old", "chat-old", 1, "assistant", "done", legacy_parts, None)
         assert {"permission_requests", "permission_grants", "agent_questions"} <= tables
         with db.write() as connection, pytest.raises(sqlite3.IntegrityError):
             connection.execute("INSERT INTO permission_grants(chat_id, kind, granted_at) "

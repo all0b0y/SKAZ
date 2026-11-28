@@ -1,18 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  ExportFolders, isInside, obsidianInstalled, obsidianUrl, openInObsidian, resolveTarget, type LibraryActionDeps,
-} from '../../../electron/libraryActions';
+import { ExportFolders, isInside, obsidianInstalled, obsidianUrl, openInObsidian, resolveTarget } from '../../../electron/libraryActions';
+import type { LibraryActionDeps } from '../../../electron/libraryActions';
 
 const ROOT = '/Users/me/Documents/SKAZ';
 
-function deps(over: Partial<LibraryActionDeps> = {}, routes: Record<string, unknown> = {}): LibraryActionDeps {
-  const table: Record<string, unknown> = {
+interface LibraryActionRoutes {
+  '/kb/library': { state: string; root: string | null };
+  '/kb/wiki/pages/pg-1/file': { path: string };
+}
+
+function deps(over: Partial<LibraryActionDeps> = {}, routes: Partial<LibraryActionRoutes> = {}): LibraryActionDeps {
+  const table = new Map(Object.entries({
     '/kb/library': { state: 'ready', root: ROOT },
     '/kb/wiki/pages/pg-1/file': { path: `${ROOT}/Wiki/Concepts/Entropy.md` },
     ...routes,
-  };
+  }));
   return {
-    getJson: async (route) => table[route] ?? null,
+    getJson: async (route) => table.get(route) ?? null,
     realPath: (p) => (p.includes('missing') ? null : p.replace('/link/', '/Wiki/')),
     isDirectory: (p) => !p.endsWith('.md'),
     isFile: (p) => p.endsWith('.md'),
@@ -73,7 +77,7 @@ describe('Library file actions — named targets only (B20)', () => {
 function obsidian(config: unknown = null, over: { running?: boolean; quits?: boolean } = {}) {
   const list = memory(config === null ? null : typeof config === 'string' ? config : JSON.stringify(config));
   let running = over.running ?? false;
-  const quit = vi.fn(async () => { if (over.quits !== false) running = false; return !running; });
+  const quit = vi.fn(async () => { if (over.quits !== false) { running = false; } return !running; });
   return {
     installed: () => true,
     openExternal: vi.fn(async () => undefined),
@@ -84,6 +88,8 @@ function obsidian(config: unknown = null, over: { running?: boolean; quits?: boo
     newVaultId: () => 'abcdef0123456789',
   };
 }
+
+const none = () => false;
 
 describe('Open in Obsidian — fixed URL from a checked path (B20)', () => {
   it('builds obsidian://open?path= from the library root or a page file, nothing else', async () => {
@@ -111,7 +117,6 @@ describe('Open in Obsidian — fixed URL from a checked path (B20)', () => {
   });
 
   it('detects Obsidian in /Applications, ~/Applications or as the obsidian:// handler', () => {
-    const none = () => false;
     expect(obsidianInstalled('/Users/me', (p) => p === '/Applications/Obsidian.app', () => '')).toBe(true);
     expect(obsidianInstalled('/Users/me', (p) => p === '/Users/me/Applications/Obsidian.app', () => '')).toBe(true);
     expect(obsidianInstalled('/Users/me', none, () => 'Obsidian')).toBe(true);

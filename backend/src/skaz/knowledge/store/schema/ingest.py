@@ -11,7 +11,15 @@ import sqlite3
 from collections.abc import Callable
 
 NAME = "ingest"
-VERSION = 3
+VERSION = 4
+
+_PARTIAL = """
+CREATE TABLE IF NOT EXISTS wiki_partial_results (
+    material_id TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE,
+    job_id      TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+    blocks      TEXT NOT NULL
+);
+"""
 
 SQL = """
 CREATE TABLE IF NOT EXISTS ingest_jobs (
@@ -22,7 +30,7 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
     error_code TEXT,
     scope      TEXT NOT NULL DEFAULT 'full'
 );
-"""
+""" + _PARTIAL
 
 
 def _add_missing(name: str, kind: str) -> Callable[[sqlite3.Connection], None]:
@@ -41,4 +49,5 @@ def _add_missing(name: str, kind: str) -> Callable[[sqlite3.Connection], None]:
 UPGRADES = {
     2: _add_missing("error_code", "TEXT"),
     3: _add_missing("scope", "TEXT NOT NULL DEFAULT 'full'"),
+    4: _PARTIAL,
 }

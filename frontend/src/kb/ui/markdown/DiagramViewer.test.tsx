@@ -18,7 +18,9 @@ afterEach(() => { vi.restoreAllMocks(); vi.spyOn(HTMLCanvasElement.prototype, 'g
 function canvasSize(width = 1200, height = 800) {
   const real = HTMLElement.prototype.getBoundingClientRect;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.classList.contains('kb-dviewer__canvas')) return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) } as DOMRect;
+    if (this.classList.contains('kb-dviewer__canvas')) {
+      return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: height, width, height, toJSON: () => ({}) };
+    }
     return real.call(this);
   });
 }
@@ -31,8 +33,22 @@ async function drawn() {
   return { user, figure };
 }
 
-const pct = (dialog: HTMLElement) => Number(within(dialog).getByRole('status', { name: 'Zoom' }).textContent!.replace('%', ''));
-const viewerSvg = (dialog: HTMLElement) => dialog.querySelector('.kb-dviewer__canvas svg') as SVGSVGElement;
+const pct = (dialog: HTMLElement) => Number(within(dialog).getByRole('status', { name: 'Zoom' }).textContent.replace('%', ''));
+function viewerSvg(dialog: HTMLElement) {
+  const svg = dialog.querySelector<SVGSVGElement>('.kb-dviewer__canvas svg');
+  if (!svg) { throw new Error('Missing viewer SVG'); }
+  return svg;
+}
+
+function viewerPosition(dialog: HTMLElement) {
+  const host = viewerSvg(dialog).parentElement;
+  if (!host) { throw new Error('Missing viewer SVG host'); }
+  return [Number.parseFloat(host.style.left), Number.parseFloat(host.style.top)] as const;
+}
+
+const vars = (el: Element) => (el.getAttribute('style') ?? '').split(';').map((d) => d.replaceAll(/\s+/g, '')).filter((d) => d.startsWith('--'));
+
+const notch = () => new WheelEvent('wheel', { deltaY: -100, metaKey: true, clientX: 300, clientY: 200, bubbles: true, cancelable: true });
 
 describe('Diagram: Open full size', () => {
   it('⤢ is hidden until the diagram is hovered or focused (bug 6, 2026-10-26)', async () => {
@@ -41,10 +57,11 @@ describe('Diagram: Open full size', () => {
     expect(css).toMatch(/@media \(hover: none\) \{ \.kb-diagram__tools \{ opacity: 1; \} \}/);
     const style = document.createElement('style');
     style.textContent = css;
-    document.head.appendChild(style);
+    document.head.append(style);
     try {
       const { figure } = await drawn();
-      const tools = figure.querySelector('.kb-diagram__tools') as HTMLElement;
+      const tools = figure.querySelector<HTMLElement>('.kb-diagram__tools');
+      if (!tools) { throw new Error('Missing diagram tools'); }
       expect(getComputedStyle(tools).opacity).toBe('0');
       act(() => within(figure).getByRole('button', { name: 'Open full size' }).focus());
       expect(getComputedStyle(tools).opacity).toBe('1');
@@ -68,11 +85,12 @@ describe('Diagram: Open full size', () => {
     expect(svg.textContent).toContain('Lecture');
     // Pele's own root style (its colour variables) goes along: without it the boxes turn black.
     const drawnSvg = figure.querySelector('svg.pele')!;
-    const vars = (el: Element) => (el.getAttribute('style') ?? '').split(';').map((d) => d.replace(/\s+/g, '')).filter((d) => d.startsWith('--'));
     expect(vars(drawnSvg).length).toBeGreaterThan(0);
     expect(vars(svg)).toEqual(vars(drawnSvg));
     const ids = Array.from(svg.querySelectorAll('[id]')).map((el) => el.id);
-    for (const id of ids) expect(figure.querySelector(`[id="${id}"]`)).toBeNull();
+    for (const id of ids) {
+      expect(figure.querySelector(`[id="${id}"]`)).toBeNull();
+    }
   });
 
   it('a click on the diagram opens it too; Esc closes and the focus goes back to ⤢', async () => {
@@ -104,9 +122,13 @@ describe('Diagram: Open full size', () => {
     expect(pct(dialog)).toBeLessThan(100);
     await user.keyboard('0');
     expect(pct(dialog)).toBe(fit);
-    for (let i = 0; i < 20; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
+    for (let i = 0; i < 20; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
+    }
     expect(pct(dialog)).toBe(800);
-    for (let i = 0; i < 30; i += 1) await user.keyboard('-');
+    for (let i = 0; i < 30; i += 1) {
+      await user.keyboard('-');
+    }
     expect(pct(dialog)).toBe(25);
     await user.click(within(dialog).getByRole('button', { name: 'Fit' }));
     expect(pct(dialog)).toBe(fit);
@@ -117,8 +139,9 @@ describe('Diagram: Open full size', () => {
     const { user, figure } = await drawn();
     await user.click(within(figure).getByRole('button', { name: 'Open full size' }));
     const dialog = await screen.findByRole('dialog', { name: 'Diagram' });
-    const canvas = dialog.querySelector('.kb-dviewer__canvas') as HTMLElement;
-    const at = () => { const host = viewerSvg(dialog).parentElement as HTMLElement; return [parseFloat(host.style.left), parseFloat(host.style.top)] as const; };
+    const canvas = dialog.querySelector<HTMLElement>('.kb-dviewer__canvas');
+    if (!canvas) { throw new Error('Missing diagram canvas'); }
+    const at = () => viewerPosition(dialog);
     const fit = pct(dialog);
     const [x0, y0] = at();
     // ⌘ + wheel up at the top-left corner: bigger, and the point under the pointer stays put.
@@ -167,17 +190,19 @@ describe('Diagram: Open full size', () => {
     const { user, figure } = await drawn();
     await user.click(within(figure).getByRole('button', { name: 'Open full size' }));
     const dialog = await screen.findByRole('dialog', { name: 'Diagram' });
-    const canvas = dialog.querySelector('.kb-dviewer__canvas') as HTMLElement;
+    const canvas = dialog.querySelector<HTMLElement>('.kb-dviewer__canvas');
+    if (!canvas) { throw new Error('Missing diagram canvas'); }
     const width = () => Number(viewerSvg(dialog).getAttribute('width'));
-    const at = () => { const host = viewerSvg(dialog).parentElement as HTMLElement; return [parseFloat(host.style.left), parseFloat(host.style.top)] as const; };
-    const notch = () => new WheelEvent('wheel', { deltaY: -100, metaKey: true, clientX: 300, clientY: 200, bubbles: true, cancelable: true });
+    const at = () => viewerPosition(dialog);
     // One render after each notch: the reference.
-    for (let i = 0; i < 3; i += 1) fireEvent(canvas, notch());
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent(canvas, notch());
+    }
     const [oneByOne, place] = [width(), at()];
     await user.click(within(dialog).getByRole('button', { name: 'Fit' }));
     expect(width()).toBeLessThan(oneByOne);
     // A fast ⌘-scroll / pinch: three notches before React renders once.
-    act(() => { for (let i = 0; i < 3; i += 1) canvas.dispatchEvent(notch()); });
+    act(() => { for (let i = 0; i < 3; i += 1) { canvas.dispatchEvent(notch()); } });
     expect(width()).toBeCloseTo(oneByOne, 5);
     expect(at()[0]).toBeCloseTo(place[0], 5);
     expect(at()[1]).toBeCloseTo(place[1], 5);

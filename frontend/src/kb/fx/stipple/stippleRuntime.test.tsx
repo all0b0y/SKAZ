@@ -60,7 +60,7 @@ describe('stipple runtime: loops stop when nothing changes, light backing stores
     run(100);
     rerender(<StippleGlobe complete />);
     expect(queue.size).toBe(1);
-    act(() => vi.advanceTimersByTime(1100));
+    void act(() => vi.advanceTimersByTime(1100));
     expect(queue.size).toBe(0);
   });
 

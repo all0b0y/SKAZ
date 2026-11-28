@@ -5,17 +5,21 @@ import { readRequestFailure } from '../../../../../electron/requestFailure';
 import { KbApp } from '../../KbApp';
 import { createServices } from '../../state/context';
 import { PREFS_KEY } from '../../state/prefs';
-import { createFakeBridge } from '../../test/fakeBridge';
+import { assertVisualPreflightFixture, createFakeBridge } from '../../test/fakeBridge';
+import type { VisualPreflightFixture } from '../../test/fakeBridge';
 import { agent, chatWorld } from '../../test/fixtures';
-import { fragment, materialWiki, type FakeWorld } from '../../test/fakeKb';
-import type { JsonResponse } from '../../../api/bridge';
-import type {
-  KbVisualPreflightRequest,
-  KbVisualPreflightResponse,
-} from '../../../api/kb/types.gen';
+import { fragment, materialWiki } from '../../test/fakeKb';
+import type { FakeWorld } from '../../test/fakeKb';
+import type { KbVisualPreflightResponse } from '../../../api/kb/types.gen';
 
 const editor = () => screen.getByRole('textbox', { name: 'Message' });
 const conversation = () => screen.getByRole('log', { name: 'Conversation' });
+function textOnlyOf(body: unknown): boolean | undefined {
+  const value = body && typeof body === 'object' && 'text_only' in body ? body.text_only : undefined;
+  if (value !== undefined && typeof value !== 'boolean') { throw new Error('Expected a boolean text_only field'); }
+  return value;
+}
+
 const sendButton = () => screen.getByRole('button', { name: 'Send' });
 
 function visualTestWorld(): FakeWorld {
@@ -78,6 +82,7 @@ function visualTestWorld(): FakeWorld {
             provider_label: 'OpenCode',
             name: 'Big Pickle',
             tag: null,
+            selected: true,
             visible: true,
             default_visible: true,
             favorite: false,
@@ -93,6 +98,7 @@ function visualTestWorld(): FakeWorld {
             provider_label: 'Anthropic',
             name: 'Claude Sonnet 4.5',
             tag: null,
+            selected: true,
             visible: true,
             default_visible: true,
             favorite: false,
@@ -114,6 +120,7 @@ function visualTestWorld(): FakeWorld {
             provider_label: 'Claude Code',
             name: 'Sonnet 5.5',
             tag: null,
+            selected: true,
             visible: true,
             default_visible: true,
             favorite: false,
@@ -134,7 +141,7 @@ function visualTestWorld(): FakeWorld {
 
 function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendererFailure }: {
   rejectNextSend?: boolean;
-  beforePreflight?: (body: KbVisualPreflightRequest) => Promise<void> | undefined;
+  beforePreflight?: (body: VisualPreflightFixture) => Promise<void> | undefined;
   beforeSend?: (path: string) => Promise<void> | undefined;
   rendererFailure?: 'known' | 'late';
 } = {}) {
@@ -142,19 +149,21 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
   localStorage.setItem(PREFS_KEY, JSON.stringify({ onboardingDone: true }));
   const world = visualTestWorld();
   const fake = createFakeBridge(world);
-  const preflightCalls: KbVisualPreflightRequest[] = [];
-  const sentBodies: Array<Record<string, unknown>> = [];
-  const attemptedBodies: Array<Record<string, unknown>> = [];
+  const preflightCalls: Array<VisualPreflightFixture> = [];
+  const sentBodies: Array<unknown> = [];
+  const attemptedBodies: Array<unknown> = [];
   let shouldRejectOnce = Boolean(rejectNextSend);
   let raceBlockedAfterReject = false;
 
-  const origRequest = fake.bridge.request.bind(fake.bridge);
-  fake.bridge.request = async <T = unknown>(req: Parameters<typeof origRequest>[0]): Promise<JsonResponse<T>> => {
+  const originalRequest = fake.requestMock.getMockImplementation();
+  if (!originalRequest) { throw new Error('Expected the fixture request handler'); }
+  fake.requestMock.mockImplementation(async (req) => {
     if (req.method === 'POST' && req.path === '/kb/chats/visual-preflight') {
-      const body = req.body as KbVisualPreflightRequest;
+      const body = req.body;
+      assertVisualPreflightFixture(body);
       preflightCalls.push(body);
       const held = beforePreflight?.(body);
-      if (held) await held;
+      if (held) { await held; }
       const chat = body.chat_id ? world.chats.find((c) => c.id === body.chat_id) : null;
       const engine = body.engine ?? chat?.engine ?? 'opencode';
       const modelId = body.model ?? chat?.model ?? 'opencode/big-pickle';
@@ -184,7 +193,7 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
           locator: null,
           compatible_models: [],
         };
-        return { ok: true, status: 200, data: res as T };
+        return { ok: true, status: 200, data: res };
       }
 
       const pageOutOfRange = hasPdf && text.includes('page 99');
@@ -209,7 +218,7 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
           },
           compatible_models: [],
         };
-        return { ok: true, status: 200, data: res as T };
+        return { ok: true, status: 200, data: res };
       }
 
       const res: KbVisualPreflightResponse = {
@@ -237,28 +246,29 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
           { engine: 'claude_code', model_id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', provider: 'claude_code' },
         ],
       };
-      return { ok: true, status: 200, data: res as T };
+      return { ok: true, status: 200, data: res };
     }
 
     if (req.method === 'POST' && /^\/kb\/chats\/[^/]+\/messages$/.test(req.path)) {
-      const body = (req.body ?? {}) as Record<string, unknown>;
+      const body = req.body ?? {};
       attemptedBodies.push(body);
       const held = beforeSend?.(req.path);
-      if (held) await held;
-      if (rendererFailure === 'late' && !body.text_only) {
+      if (held) { await held; }
+      if (rendererFailure === 'late' && !textOnlyOf(body)) {
         const refusal = {
           detail: 'The page renderer stopped.', code: 'VISUAL_UNSUPPORTED',
           engine: 'claude_code', model_id: 'claude-sonnet-5-5',
           reason_code: 'missing_payload', title: 'PDF pages are unavailable',
           locator: { material_id: 'm-pdf-text', source_kind: 'pdf', label: 'Inflation Report · Page 2',
             page: 2, timestamp_ms: null },
-          text_only_available: !(body.attachments as string[]).includes('m-photo-notext'),
+          text_only_available: !(typeof body === 'object' && 'attachments' in body
+            && Array.isArray(body.attachments) && body.attachments.includes('m-photo-notext')),
           compatible_models: [], draft_preserved: true,
         };
         const response = new Response(JSON.stringify(refusal), { status: 422 });
         return { ok: false, status: response.status, ...(await readRequestFailure(response)) };
       }
-      if (shouldRejectOnce && !body.text_only) {
+      if (shouldRejectOnce && !textOnlyOf(body)) {
         shouldRejectOnce = false;
         raceBlockedAfterReject = true;
         return {
@@ -269,15 +279,17 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
         };
       }
       sentBodies.push(body);
-      const result = await origRequest<T>(req);
-      if (result.ok && body.text_only) {
-        const data = result.data as {
-          user: unknown;
-          assistant: { parts: Array<Record<string, unknown>> };
-        };
-        data.assistant.parts = [
+      const result = await originalRequest(req);
+      if (result.ok && textOnlyOf(body)) {
+        const data = result.data;
+        const response = data && typeof data === 'object' && 'assistant' in data ? data.assistant : null;
+        if (!response || typeof response !== 'object' || !('parts' in response) || !Array.isArray(response.parts)) {
+          throw new Error('Expected assistant parts after sending the text-only draft');
+        }
+        const parts: Array<unknown> = response.parts;
+        response.parts = [
           { type: 'text_only', label: 'Text only · Image not analysed' },
-          ...data.assistant.parts,
+          ...parts,
         ];
         const chatId = req.path.split('/')[3]!;
         const storedChat = world.chats.find((c) => c.id === chatId);
@@ -292,8 +304,8 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
       return result;
     }
 
-    return origRequest<T>(req);
-  };
+    return originalRequest(req);
+  });
 
   const services = createServices(fake.bridge, localStorage, { capture: null });
   const view = render(<KbApp services={services} />);
@@ -332,6 +344,11 @@ describe('VisualFallbackHost production wiring', () => {
       await pause.release();
       expect(editor()).toHaveTextContent('');
       expect(screen.queryByRole('group', { name: 'Image unavailable' })).toBeNull();
+    }
+
+    // React can register the display preflight before the click or card assertions finish.
+    const previousCalls = preflightCalls.length;
+    if (rendererFailure === 'late') {
       await user.click(screen.getByRole('tab', { name: /Transformer paper review/ }));
     }
 
@@ -341,10 +358,9 @@ describe('VisualFallbackHost production wiring', () => {
     expect(screen.getByRole('list', { name: 'Draft attachments' })).toHaveTextContent('Inflation Report');
     expect(within(conversation()).queryByRole('group', { name: 'Image unavailable' })).toBeNull();
     expect(attemptedBodies).toHaveLength(rendererFailure === 'known' ? 0 : 1);
-    expect(attemptedBodies.some((body) => body.text_only)).toBe(false);
+    expect(attemptedBodies.some((body) => Boolean(textOnlyOf(body)))).toBe(false);
 
     if (rendererFailure === 'late') {
-      const previousCalls = preflightCalls.length;
       await waitFor(() => expect(preflightCalls.length).toBeGreaterThan(previousCalls));
       expect(card).toBeVisible();
     } else {
@@ -431,7 +447,7 @@ describe('VisualFallbackHost production wiring', () => {
     // Now explicit Send submits once (and NOT as text_only)
     await user.click(sendButton());
     await waitFor(() => expect(sentBodies).toHaveLength(1));
-    expect(sentBodies[0]?.text_only).toBeFalsy();
+    expect(textOnlyOf(sentBodies[0])).toBeFalsy();
   });
 
   it('offers Continue with text only for PDF with text, hides it for image without text, and shows TextOnlyDisclosure on reply', async () => {
@@ -481,7 +497,7 @@ describe('VisualFallbackHost production wiring', () => {
     await user.click(textOnlyBtn);
 
     await waitFor(() => expect(sentBodies).toHaveLength(1));
-    expect(sentBodies[0]?.text_only).toBe(true);
+    expect(textOnlyOf(sentBodies[0])).toBe(true);
     expect(
       await within(conversation()).findByRole('note', { name: 'Text only · Image not analysed' }),
     ).toBeVisible();
@@ -562,7 +578,7 @@ function pauseOnce() {
   const pending = new Promise<void>((resolve) => { release = resolve; });
   return {
     wait: () => {
-      if (entered) return undefined;
+      if (entered) { return undefined; }
       entered = true;
       return pending;
     },
@@ -765,7 +781,7 @@ describe('Visual admission ownership', () => {
     await user.click(screen.getByRole('tab', { name: /Transformer paper review/ }));
     expect(editor()).toHaveTextContent('Describe the chart');
     expect(screen.getByRole('list', { name: 'Draft attachments' })).toHaveTextContent('Chart Screenshot.png');
-    expect(services.composer.getState().attachmentDrafts.getState().getDraft('c6').sending).toBe(false);
+    expect(services.composer.getState().attachmentDrafts.getState().getDraft('c6').sendPhase).toBe('idle');
   });
 
   it('keeps text handed to the owner after the preflight snapshot', async () => {

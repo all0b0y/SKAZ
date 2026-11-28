@@ -20,13 +20,13 @@ const labelOf = (target: string, label: string | undefined) => (label ?? target.
  */
 export function readableBlockText(text: string): string {
   return text
-    .replace(WIKILINK, (_all: string, space: string, target: string, anchor: string | undefined, label: string | undefined) =>
+    .replaceAll(WIKILINK, (_all: string, space: string, target: string, anchor: string | undefined, label: string | undefined) =>
       (isCitation(target.trim(), anchor) ? '' : `${space}${labelOf(target, label)}`))
     .replace(BLOCK_ANCHOR, '')
     .trim();
 }
 
-const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, '\\$&');
+const escapeLabel = (label: string) => label.replaceAll(/[\\[\]]/g, String.raw`\$&`);
 
 /**
  * Block text as Markdown for the page (QA C1/C2): a wikilink to another page or to a material
@@ -34,27 +34,27 @@ const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, '\\$&');
  * nothing reads as its label, citation links are left out. An agent's navigation list that
  * starts with "1." stays text, not a Markdown list that would eat the number (QA C11).
  */
-export function blockMarkdown(text: string, links: KbBlockLink[] | undefined, agentText = false): string {
+export function blockMarkdown(text: string, links: Array<KbBlockLink> | undefined, agentText = false): string {
   const byTarget = new Map((links ?? []).map((l) => [l.target, l]));
   const body = text
-    .replace(WIKILINK, (_all: string, space: string, rawTarget: string, anchor: string | undefined, label: string | undefined) => {
+    .replaceAll(WIKILINK, (_all: string, space: string, rawTarget: string, anchor: string | undefined, label: string | undefined) => {
       const target = rawTarget.trim();
-      if (isCitation(target, anchor)) return '';
+      if (isCitation(target, anchor)) { return ''; }
       const shown = labelOf(target, label);
       const link = byTarget.get(target);
-      if (link?.page) return `${space}[${escapeLabel(shown)}](${PAGE_HREF}${encodeURIComponent(link.page.id)})`;
-      if (link?.material_id) return `${space}[${escapeLabel(shown)}](${MATERIAL_HREF}${encodeURIComponent(link.material_id)})`;
+      if (link?.page) { return `${space}[${escapeLabel(shown)}](${PAGE_HREF}${encodeURIComponent(link.page.id)})`; }
+      if (link?.material_id) { return `${space}[${escapeLabel(shown)}](${MATERIAL_HREF}${encodeURIComponent(link.material_id)})`; }
       return `${space}${shown}`;
     })
     .replace(BLOCK_ANCHOR, '')
     .trim();
-  return agentText ? body.replace(/^(\d+)\.(\s)/, '$1\\.$2') : body;
+  return agentText ? body.replace(/^(\d+)\.(\s)/, String.raw`$1\.$2`) : body;
 }
 
 /** The in-app target of a `blockMarkdown` link, or null for anything else. */
 export function inAppTarget(href: string): { type: 'page' | 'material'; id: string } | null {
-  if (href.startsWith(PAGE_HREF)) return { type: 'page', id: decodeURIComponent(href.slice(PAGE_HREF.length)) };
-  if (href.startsWith(MATERIAL_HREF)) return { type: 'material', id: decodeURIComponent(href.slice(MATERIAL_HREF.length)) };
+  if (href.startsWith(PAGE_HREF)) { return { type: 'page', id: decodeURIComponent(href.slice(PAGE_HREF.length)) }; }
+  if (href.startsWith(MATERIAL_HREF)) { return { type: 'material', id: decodeURIComponent(href.slice(MATERIAL_HREF.length)) }; }
   return null;
 }
 
@@ -69,41 +69,41 @@ const fold = (s: string) => s.normalize('NFC').toLocaleLowerCase();
  * Split `text` around the first occurrence of `quote` (case-insensitive, whitespace-tolerant).
  * No match → one unmarked part: the fragment is still shown, the quote just isn't marked.
  */
-export function markQuote(text: string, quote: string | null | undefined): TextPart[] {
+export function markQuote(text: string, quote: string | null | undefined): Array<TextPart> {
   const q = quote?.trim();
-  if (!q) return [{ text, mark: false }];
+  if (!q) { return [{ text, mark: false }]; }
   const hay = fold(text);
   const needle = fold(q);
   let at = hay.indexOf(needle);
   let length = needle.length;
   if (at < 0) {
     // Whitespace may differ (line breaks, double spaces): match words separated by any spaces.
-    const words = needle.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    if (!words.length) return [{ text, mark: false }];
-    const found = new RegExp(words.join('\\s+'), 'u').exec(hay);
-    if (!found) return [{ text, mark: false }];
+    const words = needle.split(/\s+/).filter(Boolean).map((w) => w.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+    if (!words.length) { return [{ text, mark: false }]; }
+    const found = new RegExp(words.join(String.raw`\s+`), 'u').exec(hay);
+    if (!found) { return [{ text, mark: false }]; }
     at = found.index;
     length = found[0].length;
   }
-  const parts: TextPart[] = [];
-  if (at > 0) parts.push({ text: text.slice(0, at), mark: false });
+  const parts: Array<TextPart> = [];
+  if (at > 0) { parts.push({ text: text.slice(0, at), mark: false }); }
   parts.push({ text: text.slice(at, at + length), mark: true });
-  if (at + length < text.length) parts.push({ text: text.slice(at + length), mark: false });
+  if (at + length < text.length) { parts.push({ text: text.slice(at + length), mark: false }); }
   return parts;
 }
 
 /** "Updated 2 h ago" style relative time, honest and coarse. */
 export function relativeTime(iso: string, now: number = Date.now()): string {
   const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return '';
+  if (!Number.isFinite(t)) { return ''; }
   const minutes = Math.round((now - t) / 60_000);
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) { return 'just now'; }
+  if (minutes < 60) { return `${minutes} min ago`; }
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) { return `${hours} h ago`; }
   const days = Math.round(hours / 24);
-  if (days === 1) return 'yesterday';
-  if (days < 7) return `${days} days ago`;
+  if (days === 1) { return 'yesterday'; }
+  if (days < 7) { return `${days} days ago`; }
   return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 

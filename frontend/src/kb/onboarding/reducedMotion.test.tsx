@@ -23,7 +23,7 @@ describe('First-launch art with reduced motion', () => {
       );
       const art = container.querySelector('[data-art]')!;
       expect(art.getAttribute('data-still'), step).toBe('true');
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => { setTimeout(r, 30); });
       for (const el of Array.from(art.querySelectorAll<SVGElement>('*'))) {
         const style = el.getAttribute('style') ?? '';
         // First text of each bubble stays visible; the alternative text is the only thing at 0.

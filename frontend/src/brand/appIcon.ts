@@ -15,7 +15,7 @@ import { CANVAS, CROWN_CIRCLES, ROOT_CELLS, TRUNK_PATH } from './treeGeometry.ts
 import type { RootCell } from './treeGeometry.ts';
 
 export type FolderColour = 'blue' | 'purple' | 'olive';
-export const FOLDER_COLOURS: readonly FolderColour[] = ['blue', 'purple', 'olive'];
+export const FOLDER_COLOURS: ReadonlyArray<FolderColour> = ['blue', 'purple', 'olive'];
 
 interface Appearance {
   /** Plate gradient, top-left to bottom-right. */
@@ -26,8 +26,13 @@ interface Appearance {
   readonly folders: Readonly<Record<FolderColour, string>>;
 }
 
+interface IconPalette {
+  readonly default: Appearance;
+  readonly dark: Appearance;
+}
+
 /** Decision 38 palette (mockup `icon-final-v36.html`, `const T`). */
-export const APP_ICON_PALETTE: { readonly default: Appearance; readonly dark: Appearance } = {
+export const APP_ICON_PALETTE: IconPalette = {
   default: {
     plate: ['#FFFFFB', '#E9E7DF'],
     tree: '#2C2E31',
@@ -46,7 +51,7 @@ export const GROVE = { scale: 0.72, offset: 190, drop: 40, pivot: [512, 400] as 
 type Circle = readonly [number, number, number];
 
 /** One grove crown: the main crown's circles moved to the left (-1) or right (+1). */
-export function groveCrown(side: -1 | 1): Circle[] {
+export function groveCrown(side: -1 | 1): Array<Circle> {
   const [px, py] = GROVE.pivot;
   return CROWN_CIRCLES.map(([cx, cy, r]) => [
     round(px + side * GROVE.offset + GROVE.scale * (cx - px)),
@@ -56,7 +61,7 @@ export function groveCrown(side: -1 | 1): Circle[] {
 }
 
 /** The grove: blue crown on the left, purple on the right. */
-export const GROVE_CROWNS: ReadonlyArray<{ readonly colour: FolderColour; readonly circles: readonly Circle[] }> = [
+export const GROVE_CROWNS: ReadonlyArray<{ readonly colour: FolderColour; readonly circles: ReadonlyArray<Circle> }> = [
   { colour: 'blue', circles: groveCrown(-1) },
   { colour: 'purple', circles: groveCrown(1) },
 ];
@@ -81,11 +86,11 @@ export interface RootLayer {
   readonly name: string;
   readonly colour: FolderColour;
   readonly opacity: number;
-  readonly cells: readonly RootCell[];
+  readonly cells: ReadonlyArray<RootCell>;
 }
 
 /** One layer per folder colour and depth band, empty ones skipped. */
-export const ROOT_LAYERS: readonly RootLayer[] = FOLDER_COLOURS.flatMap((colour) =>
+export const ROOT_LAYERS: ReadonlyArray<RootLayer> = FOLDER_COLOURS.flatMap((colour) =>
   Array.from({ length: ROOT_DEPTH_BANDS }, (_, band) => ({
     name: `roots-${colour}-${band}`,
     colour,
@@ -102,7 +107,7 @@ function svg(body: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${CANVAS}" height="${CANVAS}" viewBox="0 0 ${CANVAS} ${CANVAS}">${body}</svg>\n`;
 }
 
-const circles = (list: readonly Circle[]) => list.map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
+const circles = (list: ReadonlyArray<Circle>) => list.map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}"/>`).join('');
 
 /** Layer artwork is white; Icon Composer recolours every layer per appearance. */
 export function treeSvg(): string {
@@ -111,7 +116,7 @@ export function treeSvg(): string {
 
 export function groveSvg(colour: FolderColour): string {
   const crown = GROVE_CROWNS.find((c) => c.colour === colour);
-  if (!crown) throw new Error(`no grove crown in ${colour}`);
+  if (!crown) { throw new Error(`no grove crown in ${colour}`); }
   return svg(`<g fill="#ffffff">${circles(crown.circles)}</g>`);
 }
 
@@ -124,8 +129,8 @@ export function rootsSvg(layer: RootLayer): string {
 
 /** `#RRGGBB` → Icon Composer's `srgb:r,g,b,a`. */
 export function srgb(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  return `srgb:${r!.toFixed(5)},${g!.toFixed(5)},${b!.toFixed(5)},1.00000`;
+  const channels = [1, 3, 5].map((i) => (Number.parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(5));
+  return `srgb:${channels.join(',')},1.00000`;
 }
 
 type Pick = (appearance: Appearance) => string;
@@ -146,10 +151,11 @@ function fill(pick: Pick) {
 
 /** File name → SVG text for `build/icon.icon/Assets`. */
 export function iconAssets(): Record<string, string> {
-  const assets: Record<string, string> = { 'tree.svg': treeSvg() };
-  for (const { colour } of GROVE_CROWNS) assets[`grove-${colour}.svg`] = groveSvg(colour);
-  for (const layer of ROOT_LAYERS) assets[`${layer.name}.svg`] = rootsSvg(layer);
-  return assets;
+  return Object.fromEntries([
+    ['tree.svg', treeSvg()],
+    ...GROVE_CROWNS.map(({ colour }) => [`grove-${colour}.svg`, groveSvg(colour)] as const),
+    ...ROOT_LAYERS.map((layer) => [`${layer.name}.svg`, rootsSvg(layer)] as const),
+  ]);
 }
 
 /** `build/icon.icon/icon.json`. Groups and layers are listed front to back. */

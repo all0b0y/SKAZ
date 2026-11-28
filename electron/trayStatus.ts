@@ -12,7 +12,7 @@ export const TRAY_IDLE = 'Idle';
 const MAX_LINE = 60;
 
 function oneLine(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim();
+  const line = text.replaceAll(/\s+/g, ' ').trim();
   return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1).trimEnd()}…` : line;
 }
 
@@ -26,14 +26,14 @@ export class TrayStatus {
     const before = this.current();
     const line = text === null ? '' : oneLine(text);
     this.lines.delete(source);
-    if (line) this.lines.set(source, line);
+    if (line) { this.lines.set(source, line); }
     const now = this.current();
-    if (now === before) return;
+    if (now === before) { return; }
     for (const listener of this.listeners) {
       try {
         listener(now);
-      } catch (err) {
-        console.error('[tray] status listener failed:', err instanceof Error ? err.message : err);
+      } catch (error) {
+        console.error('[tray] status listener failed:', error instanceof Error ? error.message : error);
       }
     }
   }

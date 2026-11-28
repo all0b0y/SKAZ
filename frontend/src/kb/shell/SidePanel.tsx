@@ -42,18 +42,21 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
   const body = useRef<HTMLDivElement | null>(null);
   const shownSection = useRef(section);
   useLayoutEffect(() => {
-    if (shownSection.current === section) return undefined;
+    if (shownSection.current === section) {
+      return undefined;
+    }
     shownSection.current = section;
     const el = body.current;
-    if (level !== 'full' || !el || typeof el.animate !== 'function') return undefined;
+    if (level !== 'full' || !el || typeof el.animate !== 'function') {
+      return undefined;
+    }
     const fade = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SECTION_FADE_MS, easing: 'ease-out' });
     return () => fade.cancel();
   }, [section, level]);
   return (
     <SelectionHeaderProvider>
     <section id="kb-side" className="kb-side" data-selection-surface="" data-pane="side" aria-label={TITLES[section]} style={{ width: width + GUTTER }}>
-      <SelectionHeader className="kb-head kb-head--side">
-        <h2 className="kb-side__title">{TITLES[section]}</h2>
+      <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title">{TITLES[section]}</h2>}>
         <span className="kb-head__spacer" />
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
           aria-haspopup="dialog" disabled={!libraryReady} data-testid="add-material"

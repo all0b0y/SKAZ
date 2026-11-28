@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KbAreaMap } from '../../api/kb/types.gen';
-import { MapPage, type MapPageProps } from './MapPage';
-import { exploreClients, exploreWorld, searchFixture, sent, wikiArea, type ExploreWorld } from './test/fixtures';
+import { MapPage } from './MapPage';
+import type { MapPageProps } from './MapPage';
+import { exploreClients, exploreWorld, searchFixture, sent, wikiArea } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
 const BOX = { w: 800, h: 500 };
@@ -28,7 +30,7 @@ function setup(world: ExploreWorld = exploreWorld(), over: Partial<MapPageProps>
 }
 
 const tile = (name: RegExp | string) => screen.findByRole('button', { name: typeof name === 'string' ? new RegExp(`^${name}`) : name });
-const area = (el: HTMLElement) => parseFloat(el.style.width) * parseFloat(el.style.height);
+const area = (el: HTMLElement) => Number.parseFloat(el.style.width) * Number.parseFloat(el.style.height);
 
 describe('EX3 map page — the wiki as tiles, sized by its concepts (UX-13)', () => {
   it('draws one tile per topic with the concepts and materials it gives the wiki', async () => {
@@ -51,11 +53,12 @@ describe('EX3 map page — the wiki as tiles, sized by its concepts (UX-13)', ()
   });
 
   it('reads the top level first, and reports the map so the page can name its topics', async () => {
-    const h = setup();
+    const onMap = vi.fn<NonNullable<MapPageProps['onMap']>>();
+    const h = setup(undefined, { onMap });
     await tile('Machine learning');
     expect(sent(h.request, 'GET', '/kb/explore/map')[0]!.query ?? {}).toEqual({});
     expect(h.props.onMap).toHaveBeenCalledTimes(1);
-    expect((h.props.onMap as ReturnType<typeof vi.fn>).mock.calls[0]![0].areas).toHaveLength(6);
+    expect(onMap.mock.calls[0]?.[0].areas).toHaveLength(6);
   });
 
   it('shows «No topics yet» when the wiki has no topics', async () => {
@@ -145,11 +148,12 @@ describe('EX3 map page — the last level is the topic\'s own materials (UX-15)'
   });
 });
 
+const crowded = () => exploreWorld({
+  areas: [wikiArea('big', 'Big topic', 900, 30), wikiArea('mid', 'Middle topic', 300, 10),
+    ...[1, 2, 3, 4, 5].map((i) => wikiArea(`s${i}`, `Small ${i}`, 4, 1))],
+});
+
 describe('EX3 map page — small topics share one «Other · N topics» tile', () => {
-  const crowded = () => exploreWorld({
-    areas: [wikiArea('big', 'Big topic', 900, 30), wikiArea('mid', 'Middle topic', 300, 10),
-      ...[1, 2, 3, 4, 5].map((i) => wikiArea(`s${i}`, `Small ${i}`, 4, 1))],
-  });
 
   it('folds topics under 4 % of the level into one tile, and opens them on a click', async () => {
     setup(crowded());

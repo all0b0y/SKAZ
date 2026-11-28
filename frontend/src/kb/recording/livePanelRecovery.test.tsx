@@ -27,12 +27,12 @@ async function openRecording(rejectReads: () => boolean) {
   world.settings.native_recording_mode = 'transcription';
   const { fake, services } = renderKb({ world, capture: () => capture });
   const answer = fake.requestMock.getMockImplementation()!;
-  const reads: string[] = [];
+  const reads: Array<string> = [];
   fake.requestMock.mockImplementation(async (request: BridgeRequest) => {
     const id = services.recording.getState().materialId;
     if (id && request.method === 'GET' && request.path === '/kb/materials/' + id) {
       reads.push(request.path);
-      if (rejectReads()) return { ok: false, status: 503, detail: readError };
+      if (rejectReads()) { return { ok: false, status: 503, detail: readError }; }
       const material = fake.world.materials.find((item) => item.id === id)!;
       if (!material.fragments.length) {
         material.fragments.push({

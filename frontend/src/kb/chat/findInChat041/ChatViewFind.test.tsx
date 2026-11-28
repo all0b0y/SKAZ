@@ -43,6 +43,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const latest = () => screen.queryByRole('button', { name: 'Return to the latest message' });
+
+const globalInput = () => screen.findByRole('combobox', { name: 'Search the wiki, materials and chats' });
+
+const globalDialog = () => screen.queryByRole('dialog', { name: 'Search' });
+
 describe('find in the open ChatView', () => {
   it('reveals each range within one long reply and restores the starting position and selection on Escape', async () => {
     const user = userEvent.setup();
@@ -124,7 +130,6 @@ describe('find in the open ChatView', () => {
       return range;
     });
 
-    const latest = () => screen.queryByRole('button', { name: 'Return to the latest message' });
     scroll.scrollTop = 560;
     fireEvent.scroll(scroll);
     expect(latest()).toBeVisible();
@@ -134,7 +139,7 @@ describe('find in the open ChatView', () => {
     expect(scroll.scrollTop).toBe(210);
     fireEvent.scroll(scroll);
     const competingControl = latest();
-    if (competingControl) await user.click(competingControl);
+    if (competingControl) { await user.click(competingControl); }
     expect(scroll.scrollTop).toBe(210);
     expect(latest()).toBeNull();
 
@@ -174,8 +179,6 @@ describe('find in the open ChatView', () => {
     conversationBounds(scroll);
     const input = findFrom(scroll);
     const search = screen.getByRole('button', { name: 'Search' });
-    const globalInput = () => screen.findByRole('combobox', { name: 'Search the wiki, materials and chats' });
-    const globalDialog = () => screen.queryByRole('dialog', { name: 'Search' });
 
     await user.click(search);
     expect(await globalInput()).toHaveFocus();

@@ -9,6 +9,11 @@ import { summaryLines } from './Onboarding';
 const currentStep = (dialog: HTMLElement) =>
   within(dialog).getByRole('list', { name: 'Setup steps' }).querySelector('[aria-current="step"]')?.getAttribute('data-step');
 
+const speech = (cloud_consent: boolean) => ({
+  provider: 'soniox' as const, languages: ['en'], translate_by_default: false, translation_language: 'ru', cloud_consent,
+  local_model: { model: 'm', state: 'missing' as const, progress: null, reason: null, size_bytes: null },
+});
+
 describe('First launch', () => {
   it('goes Languages → Agent → Speech → Library → Summary', async () => {
     const user = userEvent.setup();
@@ -62,7 +67,7 @@ describe('First launch', () => {
     await waitFor(() => expect(within(chips).getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true'));
     await user.click(within(chips).getByRole('button', { name: 'Russian' }));
     // A quick third click builds on the two before it, even before their answers arrive.
-    fake.requestMock.mockImplementationOnce(async (req) => { await new Promise((r) => setTimeout(r, 30)); return serveFake(fake.world, req)!; });
+    fake.requestMock.mockImplementationOnce(async (req) => { await new Promise((r) => { setTimeout(r, 30); }); return serveFake(fake.world, req)!; });
     await user.click(within(chips).getByRole('button', { name: 'German' }));
     await user.click(within(chips).getByRole('button', { name: 'German' }));
     await user.selectOptions(within(dialog).getByLabelText('Default translation'), 'ru');
@@ -111,7 +116,7 @@ describe('First launch', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     fireEvent.keyDown(window, { key: 'k', metaKey: true });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
     expect(dialog).toBeInTheDocument();
@@ -123,7 +128,9 @@ describe('First launch', () => {
     const { fake } = renderKb({ world: unconfiguredWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 2; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 2; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    }
     await user.click(within(dialog).getByRole('button', { name: 'Change…' }));
     expect(within(dialog).getByTestId('library-path')).toHaveTextContent('/Users/me/Notes');
     fake.requestMock.mockImplementationOnce(async () => ({ ok: false, status: 409, detail: 'Choose a folder inside Documents.' }));
@@ -140,7 +147,9 @@ describe('First launch', () => {
     renderKb({ world: without(unconfiguredWorld()), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 3; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 3; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    }
     await within(dialog).findByRole('heading', { name: 'Ready to start' });
     const art = dialog.querySelector('[data-art="summary"]')!;
     expect(Array.from(art.querySelectorAll('[data-tone]')).map((g) => g.getAttribute('data-tone'))).toEqual(['warn', 'warn', 'warn']);
@@ -152,7 +161,9 @@ describe('First launch', () => {
     const { fake } = renderKb({ world: baseWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 2; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 2; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    }
     expect(within(dialog).getByText('Connected')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     await within(dialog).findByRole('heading', { name: 'Ready to start' });
@@ -161,10 +172,6 @@ describe('First launch', () => {
 
   it('summary: Soniox with a working key but without the consent is not ready (QA A12)', () => {
     const keys = { providers: [{ id: 'soniox' as const, configured: true, checked_at: null, valid: true }] };
-    const speech = (cloud_consent: boolean) => ({
-      provider: 'soniox' as const, languages: ['en'], translate_by_default: false, translation_language: 'ru', cloud_consent,
-      local_model: { model: 'm', state: 'missing' as const, progress: null, reason: null, size_bytes: null },
-    });
     expect(summaryLines(null, null, { settings: speech(false), keys })[0]).toEqual({ label: 'Speech recognition', tone: 'warn', text: 'Soniox — sending audio isn’t allowed yet' });
     expect(summaryLines(null, null, { settings: speech(true), keys })[0]).toEqual({ label: 'Speech recognition', tone: 'ok', text: 'Soniox' });
   });

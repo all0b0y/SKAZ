@@ -16,23 +16,27 @@ export function UpdatesRow() {
   const [state, setState] = useState<UpdateState | null>(null);
   const [asking, setAsking] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const install = async () => {
+    const ok = await bridge.installUpdate?.().catch(() => false);
+    if (!ok) { setInstallError('The update couldn’t start. Try again from here.'); }
+  };
 
   useEffect(() => {
-    if (!bridge.updateState) return undefined;
+    if (!bridge.updateState) { return undefined; }
     let live = true;
-    void bridge.updateState().then((s) => { if (live && s) setState(s); }, () => undefined);
-    const off = bridge.onUpdateState?.((s) => { if (live) setState(s); });
+    void bridge.updateState().then((s) => { if (live && s) { setState(s); } }, () => undefined);
+    const off = bridge.onUpdateState?.((s) => { if (live) { setState(s); } });
     return () => { live = false; off?.(); };
   }, [bridge]);
 
   // A verified download asks once whether SKAZ may close now.
-  useEffect(() => { if (state?.phase === 'ready') setAsking(true); }, [state?.phase]);
+  useEffect(() => { if (state?.phase === 'ready') { setAsking(true); } }, [state?.phase]);
 
-  if (!bridge.updateState) return <span className="kb-muted">Updates work in the SKAZ desktop app.</span>;
-  if (!state) return <span className="kb-muted" role="status">Reading…</span>;
+  if (!bridge.updateState) { return <span className="kb-muted">Updates work in the SKAZ desktop app.</span>; }
+  if (!state) { return <span className="kb-muted" role="status">Reading…</span>; }
 
-  const check = async () => { const s = await bridge.checkForUpdates?.().catch(() => null); if (s) setState(s); };
-  const update = async () => { setInstallError(null); const s = await bridge.prepareUpdate?.().catch(() => null); if (s) setState(s); };
+  const check = async () => { const s = await bridge.checkForUpdates?.().catch(() => null); if (s) { setState(s); } };
+  const update = async () => { setInstallError(null); const s = await bridge.prepareUpdate?.().catch(() => null); if (s) { setState(s); } };
   const checked = state.checkedAt ? ` · checked ${relativeTime(state.checkedAt)}` : '';
   const checking = state.phase === 'checking';
   const working = ['downloading', 'verifying', 'ready', 'installing'].includes(state.phase);
@@ -62,7 +66,9 @@ export function UpdatesRow() {
           </span>
           <span className="kb-muted">{pct === null ? '…' : `${pct}%`}</span>
           {bridge.cancelUpdate && (
-            <Button size="sm" variant="quiet" onClick={async () => { const s = await bridge.cancelUpdate?.().catch(() => null); if (s) setState(s); }}>Cancel</Button>
+            <Button size="sm" variant="quiet" onClick={() => {
+              void bridge.cancelUpdate?.().catch(() => null).then((s) => { if (s) { setState(s); } });
+            }}>Cancel</Button>
           )}
         </span>
       )}
@@ -87,10 +93,9 @@ export function UpdatesRow() {
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setAsking(false)}>Later</Button>
-          <Button variant="fill" onClick={async () => {
+          <Button variant="fill" onClick={() => {
             setAsking(false);
-            const ok = await bridge.installUpdate?.().catch(() => false);
-            if (!ok) setInstallError('The update couldn’t start. Try again from here.');
+            void install();
           }}>Update and restart</Button>
         </footer>
       </Modal>

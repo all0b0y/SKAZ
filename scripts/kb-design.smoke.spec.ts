@@ -1,5 +1,7 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { contrast, hueDistance, oklch, parseColor, type Rgba } from '../frontend/src/kb/ui/color';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
+import { contrast, hueDistance, oklch, parseColor } from '../frontend/src/kb/ui/color';
+import type { Rgba } from '../frontend/src/kb/ui/color';
 import { launchIsolatedSmoke } from './isolatedSmoke';
 
 // Design-system contrast gate (.dev/docs/DESIGN-SYSTEM.md, verification 1): the real built Electron
@@ -42,12 +44,12 @@ async function resolveTokens(theme: string, base: string, accent: string): Promi
     const html = document.documentElement;
     Object.assign(html.dataset, { theme: t, base: b, accent: a });
     const host = document.createElement('div');
-    document.body.appendChild(host);
+    document.body.append(host);
     const out: Record<string, string> = {};
     for (const name of names) {
       const probe = document.createElement('i');
       probe.style.backgroundColor = `var(${name})`;
-      host.appendChild(probe);
+      host.append(probe);
       out[name] = getComputedStyle(probe).backgroundColor;
     }
     host.remove();
@@ -55,7 +57,7 @@ async function resolveTokens(theme: string, base: string, accent: string): Promi
   }, { theme, base, accent, names: ALL });
 }
 
-for (const theme of THEMES) for (const base of BASES) {
+for (const theme of THEMES) { for (const base of BASES) {
   test(`tokens reach WCAG AA: ${base} · ${theme} · every accent`, async () => {
    for (const accent of ACCENTS) {
     const raw = await resolveTokens(theme, base, accent);
@@ -65,30 +67,30 @@ for (const theme of THEMES) for (const base of BASES) {
       expect(parsed, `${name} resolves (${value})`).not.toBeNull();
       c[name] = parsed!;
     }
-    const fails: string[] = [];
+    const fails: Array<string> = [];
     const check = (fg: string, bg: string, min: number) => {
-      const r = contrast(c[fg]!, c[bg]!);
-      if (r < min) fails.push(`${accent}: ${fg} on ${bg}: ${r.toFixed(2)} < ${min}`);
+      const r = contrast(c[fg], c[bg]);
+      if (r < min) { fails.push(`${accent}: ${fg} on ${bg}: ${r.toFixed(2)} < ${min}`); }
     };
     for (const bg of GROUNDS) {
-      for (const fg of TEXT) check(fg, bg, 4.5);
-      for (const fg of GRAPHIC) check(fg, bg, 3);
+      for (const fg of TEXT) { check(fg, bg, 4.5); }
+      for (const fg of GRAPHIC) { check(fg, bg, 3); }
     }
-    for (const [fg, bg] of PAIRS) check(fg, bg, 4.5);
+    for (const [fg, bg] of PAIRS) { check(fg, bg, 4.5); }
 
     // Surfaces are ordered darkest → lightest with a visible step (F1, principle 4).
-    const l = SURFACES.map((n) => oklch(c[n]!).l);
-    for (let i = 1; i < l.length; i += 1) expect(l[i]! - l[i - 1]!, `${SURFACES[i - 1]} → ${SURFACES[i]}`).toBeGreaterThanOrEqual(0.019);
+    const l = SURFACES.map((n) => oklch(c[n]).l);
+    for (let i = 1; i < l.length; i += 1) { expect(l[i] - l[i - 1], `${SURFACES[i - 1]} → ${SURFACES[i]}`).toBeGreaterThanOrEqual(0.019); }
 
     // The accent never shares the hue of a folder or a state colour — unless it is muted (chroma
     // ≤ 0.07) next to a colour at least 1.4× as saturated (greys have no hue).
-    const ac = oklch(c['--kb-accent']!);
+    const ac = oklch(c['--kb-accent']);
     for (const other of [...GRAPHIC.slice(0, 4), ...STATES]) {
-      const oc = oklch(c[other]!);
+      const oc = oklch(c[other]);
       const d = hueDistance(ac.h, oc.h);
-      if (d !== null && d < 30 && !(ac.c <= 0.07 && oc.c >= 1.4 * ac.c)) fails.push(`${accent}: hue ${Math.round(d)}° from ${other}`);
+      if (d !== null && d < 30 && !(ac.c <= 0.07 && oc.c >= 1.4 * ac.c)) { fails.push(`${accent}: hue ${Math.round(d)}° from ${other}`); }
     }
     expect(fails).toEqual([]);
    }
   });
-}
+} }

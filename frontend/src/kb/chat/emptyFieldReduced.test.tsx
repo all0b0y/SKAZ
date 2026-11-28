@@ -32,17 +32,22 @@ describe('Empty chat field with reduced motion (FX global rules)', () => {
     expect(stage()).toHaveAttribute('data-still', 'true');
     expect(stage()).not.toHaveAttribute('data-interactive'); // no crosshair, clicks do nothing
     // The leave timer is held: its length is read from the call, not from the wall clock (quality Q8).
-    const real = window.setTimeout.bind(window);
-    const delays: number[] = [];
+    const browser: { setTimeout: (
+      handler: string | ((...args: Array<unknown>) => void),
+      timeout?: number,
+      ...args: Array<unknown>
+    ) => number } = window;
+    const real = browser.setTimeout.bind(browser);
+    const delays: Array<number> = [];
     const held: Array<() => void> = [];
-    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    vi.spyOn(browser, 'setTimeout').mockImplementation((fn, delay, ...args) => {
       if ((delay === LEAVE_REDUCED_MS || delay === LEAVE_MS) && typeof fn === 'function') {
         delays.push(delay);
-        held.push(() => (fn as () => void)());
+        held.push(() => fn());
         return 0;
       }
       return real(fn, delay, ...args);
-    }) as typeof window.setTimeout);
+    });
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('What is entropy?{Enter}');
     await within(centre()).findByRole('article', { name: 'Your question' });

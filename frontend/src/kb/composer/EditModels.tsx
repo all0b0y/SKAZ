@@ -6,6 +6,7 @@ import { EngineBadge } from '../ui/EngineBadge';
 import { ProviderIcon } from '../ui/ProviderIcon';
 import { ENGINE_ORDER } from '../state/agents';
 import { useAgents, useServices, useUi } from '../state/context';
+import { providerEnabled } from '../state/modelAvailability';
 import { matchesModel, modelName, ownProvider, sectionsOf } from './modelCatalog';
 
 /** Which list the right side shows: one provider of one agent. */
@@ -34,17 +35,17 @@ export function EditModelsModal() {
   // Opened from the picker on the current agent (or a provider): start there; else the first with models.
   useEffect(() => {
     if (!open) { setPlace(null); setQuery(''); setError(null); return; }
-    if (place) return;
+    if (place) { return; }
     const start = list.find((a) => a.id === target?.engine && a.models.length > 0) ?? list.find((a) => a.models.length > 0);
-    if (!start) return;
+    if (!start) { return; }
     const provider = target?.provider ?? sectionsOf(start)[0]?.provider.id;
-    if (provider) setPlace({ engine: start.id, provider });
+    if (provider) { setPlace({ engine: start.id, provider }); }
   }, [open, target, list, place]);
 
-  const change = async (changes: KbModelChange[]) => {
+  const change = async (changes: Array<KbModelChange>) => {
     setError(null);
     const r = await store.getState().changeModels(changes);
-    if (!r.ok) setError(r.error);
+    if (!r.ok) { setError(r.error); }
   };
 
   const agent = place ? list.find((a) => a.id === place.engine) : undefined;
@@ -55,10 +56,11 @@ export function EditModelsModal() {
   const row = (a: KbAgent, m: KbAgentModel, withPlace: boolean) => (
     <li key={`${a.id}:${m.id}`} className="kb-editmodels__model" data-model={m.id}>
       <label className="kb-editmodels__check">
-        <input type="checkbox" checked={m.visible} onChange={(e) => void change([{ kind: 'model', engine: a.id, model: m.id, value: e.target.checked }])} />
+        <input type="checkbox" checked={m.selected} onChange={(e) => void change([{ kind: 'model', engine: a.id, model: m.id, value: e.target.checked }])} />
         <span className="kb-editmodels__name">{m.name || m.label}</span>
         {m.tag && <span className="kb-agentmenu__tag">{m.tag}</span>}
         {withPlace && <span className="kb-muted kb-editmodels__where">{a.name}{ownProvider(a) ? '' : ` · ${m.provider_label}`}</span>}
+        {withPlace && !providerEnabled(a, m.provider) && <span className="kb-agentmenu__hidden">Provider disabled</span>}
       </label>
       <span className="kb-muted kb-editmodels__id" title={m.id}>{m.id}</span>
       <button type="button" className={`kb-agentmenu__star kb-editmodels__star${m.favorite ? ' is-on' : ''}`} aria-pressed={m.favorite}
@@ -73,7 +75,7 @@ export function EditModelsModal() {
     <Modal open={open} onClose={close} title="Edit models" className="kb-editmodels" testId="edit-models" initialFocusRef={search}>
       <div className="kb-modal__body kb-editmodels__frame">
       <p className="kb-muted kb-editmodels__intro">
-        What the model picker shows. Search there still finds hidden models, and a chat on a hidden model keeps working.
+        Search in the picker finds hidden models from enabled providers. A disabled provider can’t be used; its selections and favorites are kept.
       </p>
       <div className="kb-settings__search kb-editmodels__search">
         <Icon name="search" size={14} />
@@ -107,7 +109,7 @@ export function EditModelsModal() {
                           <span className="kb-muted kb-editmodels__count">{s.models.filter((m) => m.visible).length}/{s.models.length}</span>
                         </button>
                         {!ownProvider(a) && (
-                          <Switch label={`Show ${s.provider.label} in the picker`} checked={s.provider.visible}
+                          <Switch label={`Enable ${s.provider.label}`} checked={s.provider.visible}
                             onChange={(on) => void change([{ kind: 'provider', engine: a.id, provider: s.provider.id, value: on }])} />
                         )}
                       </li>
@@ -142,7 +144,8 @@ export function EditModelsModal() {
                 </span>
               </div>
               <p className="kb-muted kb-editmodels__note">
-                By default the first 50 of a provider are shown. New models follow that rule; your choices stay.
+                {section.provider.visible ? 'By default the first 50 models of a provider are shown. Your choices stay.'
+                  : 'Provider disabled. Checked models are saved, but none are offered until you enable this provider.'}
               </p>
               <ul className="kb-editmodels__models">{section.models.map((m) => row(agent, m, false))}</ul>
             </>

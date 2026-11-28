@@ -117,6 +117,7 @@ export const ROWS: ReadonlyArray<RowDef> = [
   { id: 'base', section: 'look', group: 'Look', label: 'Base', hint: 'The surfaces of both themes', keywords: 'background surface palette milk paper slate sand colour color appearance preset' },
   { id: 'accent', section: 'look', group: 'Look', label: 'Accent', hint: 'Focus, buttons and active items; links keep their underline', keywords: 'colour color highlight ink clay petrol plum slate appearance preset' },
   { id: 'text-size', section: 'look', group: 'Look', label: 'Text size', keywords: 'font scale zoom' },
+  { id: 'chat-text-size', section: 'look', group: 'Look', label: 'Chat text size', hint: 'Messages, replies and the message field', keywords: 'font scale zoom composer draft chat' },
   { id: 'density', section: 'look', group: 'Look', label: 'Density', hint: 'Spacing, row height and reading line height', keywords: 'compact spacious comfortable spacing padding rows appearance preset' },
   { id: 'motion', section: 'look', group: 'Motion & sound', label: 'Motion', hint: 'Off also stops transitions. The system’s Reduce motion always wins', keywords: 'animation animations reduce reduced calm transitions effects appearance preset' },
   { id: 'sounds', section: 'look', group: 'Motion & sound', label: 'Sounds', hint: 'Answer ready, import done, errors. Never while recording the computer’s sound', keywords: 'sound sounds audio notification chime appearance' },
@@ -138,12 +139,12 @@ export const ROWS: ReadonlyArray<RowDef> = [
   { id: 'search-prefer', section: 'search', group: 'Prefer', label: 'Preferred sites', hint: 'A hint to the agent, shown on the search card. It may still search elsewhere.', keywords: 'web search prefer preferred favourite favorite sites scholar arxiv internet' },
 ];
 
-const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+const fold = (text: string) => text.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLocaleLowerCase();
 
 /** Rows whose label, hint, group, section or keywords contain every word of the query. */
-export function searchRows(query: string): RowDef[] {
+export function searchRows(query: string): Array<RowDef> {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
+  if (words.length === 0) { return []; }
   return ROWS.filter((row) => {
     const hay = fold([row.label, row.hint ?? '', row.group, SECTION_LABEL[row.section], row.keywords ?? ''].join(' '));
     return words.every((w) => hay.includes(w));

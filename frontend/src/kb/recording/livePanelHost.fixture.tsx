@@ -19,8 +19,8 @@ if (lateRead) {
   fake.world.liveTail = '';
   fake.world.settings.native_recording_mode = 'transcription';
 }
-const readPaths: string[] = [];
-const writes: string[] = [];
+const readPaths: Array<string> = [];
+const writes: Array<string> = [];
 let callbacks: CaptureCallbacks;
 let starts = 0;
 let recoverRead = false;
@@ -40,9 +40,10 @@ const services = createServices({
     if (req.method === 'GET' && id && req.path === '/kb/materials/' + id) {
       readPaths.push(req.path);
       if (lateRead && (readPaths.length === 1 || recoverRead)) {
-        const detail = fake.world.materials.find((material) => material.id === id)!;
+        const detail = fake.world.materials.find((material) => material.id === id);
+        if (!detail) { throw new Error(`Missing fixture material ${id}`); }
         detail.fragments = [fragment(id, 1, 'A sentence from material detail.', { start_ms: 1000 })];
-        if (recoverRead) detail.fragments.push({ ...finalFragment(id), text: 'The authoritative final sentence.' });
+        if (recoverRead) { detail.fragments.push({ ...finalFragment(id), text: 'The authoritative final sentence.' }); }
         return fake.bridge.request<T>(req);
       }
       return { ok: false, status: 503, detail: 'The recording could not be read.' };
@@ -60,7 +61,7 @@ declare global {
       failRecognition: () => void;
       addFinalFragment: () => void;
       recoverRead: () => void;
-      observed: () => { id: string | null; readPaths: string[]; writes: string[]; starts: number };
+      observed: () => { id: string | null; readPaths: Array<string>; writes: Array<string>; starts: number };
     };
   }
 }
@@ -68,7 +69,8 @@ declare global {
 window.livePanelFixture = {
   failRecognition: () => callbacks.onFailure('The recognition service stopped answering.'),
   addFinalFragment: () => {
-    const id = services.recording.getState().materialId!;
+    const id = services.recording.getState().materialId;
+    if (!id) { throw new Error('Missing active recording material'); }
     services.recording.setState({
       liveFragments: [finalFragment(id)],
       live: { material_id: id, after_seg: 2, stream: 'streaming', monologues: [], partial: null },
@@ -77,4 +79,6 @@ window.livePanelFixture = {
   recoverRead: () => { recoverRead = true; },
   observed: () => ({ id: services.recording.getState().materialId, readPaths, writes, starts }),
 };
-createRoot(document.getElementById('root')!).render(<KbApp services={services} />);
+const root = document.getElementById('root');
+if (!root) { throw new Error('Missing live panel fixture root'); }
+createRoot(root).render(<KbApp services={services} />);

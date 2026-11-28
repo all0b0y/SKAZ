@@ -20,21 +20,27 @@ const backdrop = () => centre().querySelector('.kb-chat__backdrop');
 const field = () => centre().querySelector('canvas.kb-fx-field');
 
 /** React's props of a DOM node: what handlers it really has. */
-const reactProps = (el: Element): Record<string, unknown> => {
-  const key = Object.keys(el).find((k) => k.startsWith('__reactProps'));
-  return key ? (el as unknown as Record<string, Record<string, unknown>>)[key]! : {};
-};
+function reactProps(el: Element) {
+  const key = Object.keys(el).find((name) => name.startsWith('__reactProps'));
+  const value: unknown = key ? Object.getOwnPropertyDescriptor(el, key)?.value : undefined;
+  return value && typeof value === 'object' ? value : {};
+}
+
+function isTimerCallback(handler: TimerHandler): handler is (...args: Array<unknown>) => void {
+  return typeof handler === 'function';
+}
 
 function holdLeaveTimer(ms: number) {
-  const real = window.setTimeout.bind(window);
+  const browserWindow: Window = window;
+  const real = browserWindow.setTimeout.bind(browserWindow);
   const held: Array<() => void> = [];
-  vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
-    if (delay === ms && typeof fn === 'function') {
-      held.push(() => (fn as (...a: unknown[]) => void)(...args));
+  vi.spyOn(browserWindow, 'setTimeout').mockImplementation((fn: TimerHandler, delay?: number, ...args: Array<unknown>) => {
+    if (delay === ms && isTimerCallback(fn)) {
+      held.push(() => fn(...args));
       return 0;
     }
     return real(fn, delay, ...args);
-  }) as typeof window.setTimeout);
+  });
   return { end: () => act(() => { held.splice(0).forEach((f) => f()); }) };
 }
 
@@ -63,7 +69,7 @@ describe('Chat backdrop', () => {
       expect(el).not.toHaveAttribute('tabindex');
       expect(Object.keys(reactProps(el)).filter((k) => /^on[A-Z]/.test(k))).toEqual([]);
     }
-    expect(Object.keys(reactProps(stage())).filter((k) => /^on[A-Z]/.test(k) && reactProps(stage())[k])).toEqual([]);
+    expect(Object.entries(reactProps(stage())).filter(([key, value]: [string, unknown]) => /^on[A-Z]/.test(key) && value).map(([key]) => key)).toEqual([]);
     expect(stage()).not.toHaveAttribute('data-fx');
     expect(stage()).not.toHaveAttribute('data-interactive');
     expect(field()).toBeNull();

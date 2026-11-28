@@ -12,7 +12,8 @@ const EMPTY_HINT = {
   test: 'Ask an agent for a test from your materials, then “Save to Study” in the block.',
 };
 
-type Act = (work: () => Promise<unknown>) => Promise<void>;
+type ShelfChange = Awaited<ReturnType<typeof studyApi.archive | typeof studyApi.keep>>;
+type Act = (work: () => Promise<ShelfChange>) => Promise<void>;
 
 function ShelfRow({ entry, act }: { entry: KbStudyShelfEntry; act: Act }) {
   const { client } = useServices();
@@ -76,10 +77,10 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
   useEffect(() => { if (seen.current !== revision) { seen.current = revision; reload(); } }, [revision, reload]);
   const act: Act = async (work) => {
     setError(null);
-    try { await work(); reload(); } catch (e) { setError(errorText(e)); }
+    try { await work(); reload(); } catch (error_) { setError(errorText(error_)); }
   };
   const shelf = state.value ?? { decks: [], tests: [], archived: [] };
-  const list = (entries: KbStudyShelfEntry[], kind: 'deck' | 'test', label: string) => (entries.length === 0
+  const list = (entries: Array<KbStudyShelfEntry>, kind: 'deck' | 'test', label: string) => (entries.length === 0
     ? !wikiEmpty && <EmptyState icon={PAGE_KIND_ICON[kind]} title={`No ${label} yet`} compact>{EMPTY_HINT[kind]}</EmptyState>
     : <ul className="kb-list" aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
   return (

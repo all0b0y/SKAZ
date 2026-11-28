@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 export function findScrollTarget(container: HTMLElement, key: string): HTMLElement | null {
-  return container.querySelector<HTMLElement>(`[data-target-key="${key.replace(/["\\]/g, '\\$&')}"]`);
+  return container.querySelector<HTMLElement>(`[data-target-key="${key.replaceAll(/["\\]/g, String.raw`\$&`)}"]`);
 }
 
 /**
@@ -13,11 +13,11 @@ export function useScrollTarget(container: HTMLElement | null, key: string | nul
   returningToCitation = false) {
   const done = useRef<string | null>(null);
   useEffect(() => {
-    if (!container || !key || !ready) return undefined;
+    if (!container || !key || !ready) { return undefined; }
     const tag = `${nonce}:${key}`;
-    if (done.current === tag) return undefined;
+    if (done.current === tag) { return undefined; }
     const el = findScrollTarget(container, key);
-    if (!el) return undefined;
+    if (!el) { return undefined; }
     done.current = tag;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const active = container.ownerDocument.activeElement;

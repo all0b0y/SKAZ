@@ -22,11 +22,12 @@ test('V2 imports a disk-backed chat drop and a clipboard image through the nativ
     await dialog.getByRole('button', { name: 'Open SKAZ' }).click();
     await expect(dialog).toHaveCount(0);
 
-    const created = await page.evaluate(() => window.skaz.request({
+    const created = await page.evaluate(() => window.skaz.request<KbChat>({
       method: 'POST', path: '/kb/chats', body: { title: 'V2 attachment fixture' },
     }));
     expect(created.ok).toBe(true);
-    const chat = (created as { data: KbChat }).data;
+    if (!created.ok) { throw new Error(created.detail); }
+    const chat = created.data;
     const chatRow = page.getByRole('region', { name: 'Chats' })
       .getByRole('button', { name: 'V2 attachment fixture', exact: true });
     await chatRow.click();
@@ -75,16 +76,18 @@ test('V2 imports a disk-backed chat drop and a clipboard image through the nativ
     }, Array.from(readFileSync(path.join(fixtures, 'sample-chart.png'))));
     await expect(editor).toHaveText('Mixed paste text');
     await expect(draft.locator('[data-state="ready"]')).toHaveCount(2);
-    await expect.poll(() => draft.locator('img').evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => draft.locator('img').evaluate((img) => 'naturalWidth' in img ? img.naturalWidth : 0)).toBeGreaterThan(0);
 
     const saved = await page.evaluate(async (id) => ({
-      materials: await window.skaz.request({ method: 'GET', path: '/kb/materials' }),
-      chat: await window.skaz.request({ method: 'GET', path: `/kb/chats/${id}` }),
+      materials: await window.skaz.request<Array<KbMaterialSummary>>({ method: 'GET', path: '/kb/materials' }),
+      chat: await window.skaz.request<KbChat>({ method: 'GET', path: `/kb/chats/${id}` }),
     }), chat.id);
     expect(saved.materials.ok).toBe(true);
-    expect((saved.materials as { data: KbMaterialSummary[] }).data.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['docx', 'image']));
+    if (!saved.materials.ok) { throw new Error(saved.materials.detail); }
+    expect(saved.materials.data.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['docx', 'image']));
     expect(saved.chat.ok).toBe(true);
-    expect((saved.chat as { data: KbChat }).data.messages).toEqual([]);
+    if (!saved.chat.ok) { throw new Error(saved.chat.detail); }
+    expect(saved.chat.data.messages).toEqual([]);
   } finally {
     await close();
   }

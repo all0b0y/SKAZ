@@ -24,6 +24,7 @@ KbChatFilter = Literal["all", "pinned", "recording"]
 KbMessageRole = Literal["user", "assistant", "system"]
 KbMessageState = Literal["streaming", "done", "interrupted", "failed", "cancelled"]
 KbFailureKind = Literal["limit", "auth", "incompatible", "network", "cancelled", "other"]
+KbFailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
 KbChatEventType = Literal["message", "delta", "part", "state", "title", "part_update", "removed"]
 KbPermissionKind = Literal["create", "edit", "rename", "delete", "mcp_call", "mcp_connect", "skill_install"]
 KbPermissionStatus = Literal["pending", "allowed", "denied", "cancelled", "undone"]
@@ -266,6 +267,8 @@ class KbFailure(BaseModel):
     message: str
     #: When a limit resets (ISO-8601 UTC), if the agent said so.
     retry_at: str | None
+    #: Stable reason when a client must distinguish a recovery action.
+    code: KbFailureCode | None
 
 
 class KbMessageInput(BaseModel):
@@ -289,6 +292,8 @@ class KbMessage(BaseModel):
     engine: KbEngineId | None
     model: str | None
     state: KbMessageState
+    #: Sent for every message; the default accepts older responses without a measurement.
+    work_duration_ms: int | None = Field(default=None, ge=0)
     parts: list[KbMessagePart]
     failure: KbFailure | None
     #: Wiki page this answer was saved to ("Save to wiki").

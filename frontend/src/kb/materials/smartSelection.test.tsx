@@ -12,7 +12,7 @@ describe('Material smart selections use actual metadata', () => {
     try {
       const user = userEvent.setup();
       const world = docWorld();
-      for (const material of world.materials) material.created_at = new Date(2026, 9, 23, 12).toISOString();
+      for (const material of world.materials) { material.created_at = new Date(2026, 9, 23, 12).toISOString(); }
       const eligible = world.materials.filter((m) => m.status !== 'recording' && m.wiki_state !== 'processing');
       eligible[0]!.created_at = new Date(2026, 9, 26, 0).toISOString();
       eligible[1]!.created_at = new Date(2026, 9, 28, 11).toISOString();
@@ -20,10 +20,11 @@ describe('Material smart selections use actual metadata', () => {
       await user.click(await screen.findByTestId('all-materials'));
       const center = await screen.findByRole('region', { name: 'All materials' });
       await within(center).findByRole('grid');
-      expect(within(center).queryByRole('button', { name: 'Select items' })).toBeNull();
+      expect(within(center).getByRole('button', { name: 'Select' })).toBeEnabled();
       const first = center.querySelector<HTMLElement>(`[data-sel-id="${eligible[0]!.id}"] [data-sel-box]`)!;
       await user.click(first);
-      await user.click(await within(center).findByRole('button', { name: 'This week' }));
+      await user.click(within(center).getByRole('button', { name: 'Actions' }));
+      await user.click(await screen.findByRole('menuitem', { name: /^Select: This week/ }));
       const selected = [...center.querySelectorAll('[data-sel-id][aria-selected="true"]')].map((r) => r.getAttribute('data-sel-id'));
       expect(new Set(selected)).toEqual(new Set([eligible[0]!.id, eligible[1]!.id]));
     } finally {

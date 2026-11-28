@@ -60,6 +60,10 @@ describe('Source numbering', () => {
   });
 });
 
+const text = (seg: number, index: number, quote: string): KbCitation => ({
+  material_id: 't1', seg, available: true, material_title: 'Pasted notes', start_ms: null, end_ms: null, page: null, quote, index,
+});
+
 describe('Source marks and popup', () => {
   it('a claim shows one number per document; hover shows title, page and the exact quote', async () => {
     const user = userEvent.setup();
@@ -111,9 +115,6 @@ describe('Source marks and popup', () => {
 
   it('a pasted text or article says which paragraph (QA C13)', async () => {
     const user = userEvent.setup();
-    const text = (seg: number, index: number, quote: string): KbCitation => ({
-      material_id: 't1', seg, available: true, material_title: 'Pasted notes', start_ms: null, end_ms: null, page: null, quote, index,
-    });
     harness(<p>Claim<SourceMarks citations={[text(1, 1, 'first words'), text(6, 6, 'sixth words')]} /></p>);
     await user.hover(screen.getByRole('button', { name: 'Source 1: Pasted notes' }));
     const pop = await screen.findByRole('dialog', { name: 'Pasted notes' });
@@ -162,7 +163,7 @@ describe('Source marks and popup', () => {
     const mark = screen.getByRole('button', { name: /^Source 1/ });
     await user.click(mark);
     await user.unhover(mark);
-    await act(async () => { await new Promise((r) => setTimeout(r, 250)); });
+    await act(async () => { await new Promise((r) => { setTimeout(r, 250); }); });
     expect(screen.getByRole('dialog', { name: SEMINAR })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'elsewhere' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

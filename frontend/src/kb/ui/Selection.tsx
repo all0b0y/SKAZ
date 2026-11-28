@@ -19,9 +19,15 @@ const MAX_QUOTE = 4000;
 /** Data attributes that make an element quotable. */
 export function quoteAttrs(q: QuoteSource): Record<string, string> {
   const out: Record<string, string> = { 'data-quote-source': q.source, 'data-quote-id': q.id };
-  if (q.block_id) out['data-quote-block'] = q.block_id;
-  if (q.seg !== undefined && q.seg !== null) out['data-quote-seg'] = String(q.seg);
-  if (q.message_id) out['data-quote-message'] = q.message_id;
+  if (q.block_id) {
+    out['data-quote-block'] = q.block_id;
+  }
+  if (q.seg !== undefined && q.seg !== null) {
+    out['data-quote-seg'] = String(q.seg);
+  }
+  if (q.message_id) {
+    out['data-quote-message'] = q.message_id;
+  }
   return out;
 }
 
@@ -32,15 +38,23 @@ function regionOf(node: Node | null): HTMLElement | null {
 
 /** The quote the current selection makes, or null (empty, or spanning two places). */
 export function readSelectionQuote(selection: Selection | null): KbQuote | null {
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-  const text = selection.toString().replace(/\s+/g, ' ').trim();
-  if (!text) return null;
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+    return null;
+  }
+  const text = selection.toString().replaceAll(/\s+/g, ' ').trim();
+  if (!text) {
+    return null;
+  }
   const a = regionOf(selection.anchorNode);
   const b = regionOf(selection.focusNode);
-  if (!a || a !== b) return null;
+  if (!a || a !== b) {
+    return null;
+  }
   const d = a.dataset;
   const source = d.quoteSource;
-  if (source !== 'page' && source !== 'material' && source !== 'chat') return null;
+  if (source !== 'page' && source !== 'material' && source !== 'chat') {
+    return null;
+  }
   return {
     source,
     id: d.quoteId ?? '',
@@ -72,13 +86,19 @@ export function SelectionToolbar() {
 
   useEffect(() => {
     const onUp = (event: Event) => {
-      if (barRef.current?.contains(event.target as Node)) return;
+      if (barRef.current?.contains(event.target as Node)) {
+        return;
+      }
       // After the browser has settled the selection.
       window.setTimeout(update, 0);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setState(null);
-      else if (event.shiftKey || event.key.startsWith('Arrow')) window.setTimeout(update, 0);
+      if (event.key === 'Escape') {
+        setState(null);
+      }
+      else if (event.shiftKey || event.key.startsWith('Arrow')) {
+        window.setTimeout(update, 0);
+      }
     };
     const hide = () => setState(null);
     document.addEventListener('mouseup', onUp);
@@ -93,7 +113,9 @@ export function SelectionToolbar() {
     };
   }, [update]);
 
-  if (!state) return null;
+  if (!state) {
+    return null;
+  }
   const { quote } = state;
   const done = () => { window.getSelection()?.removeAllRanges(); setState(null); };
   return createPortal(
@@ -105,7 +127,7 @@ export function SelectionToolbar() {
       <button type="button" className="kb-selbar__btn" onClick={() => { composer.getState().push([{ kind: 'quote', quote }], { focus: false }); done(); }}>
         <Icon name="quote" size={14} />Add to question
       </button>
-      <button type="button" className="kb-selbar__btn" onClick={async () => { setCopied(await copyToClipboard(quote.text)); }}>
+      <button type="button" className="kb-selbar__btn" onClick={() => { void copyToClipboard(quote.text).then(setCopied); }}>
         <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy'}
       </button>
     </div>,

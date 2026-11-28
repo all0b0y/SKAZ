@@ -30,7 +30,7 @@ const Reading = () => <span className="kb-muted" role="status">Reading…</span>
 function usePutSkill() {
   const { settings } = useServices();
   return (d: KbMeSkillDetail) => settings.setState((s) => {
-    if (!s.me.value || !('skills' in s.me.value)) return {};
+    if (!s.me.value || !('skills' in s.me.value)) { return {}; }
     const { text: _t, ...skill } = d;
     void _t;
     const known = s.me.value.skills.some((k) => k.id === d.id);
@@ -44,13 +44,10 @@ export function MeSwitchRow({ label }: { label: string }) {
   const { settings } = useServices();
   const me = useSettings((s) => s.me);
   const [error, setError] = useState<string | null>(null);
-  if (!me.value) return me.error ? <Failed error={me.error} retry={() => void settings.getState().loadMe()} /> : <Reading />;
+  if (!me.value) { return me.error ? <Failed error={me.error} retry={() => void settings.getState().loadMe()} /> : <Reading />; }
   return (
     <>
-      <Switch label={label} checked={me.value.enabled} onChange={async (v) => {
-        const res = await settings.getState().setMeEnabled(v);
-        setError(res.ok ? null : res.error);
-      }} />
+      <Switch label={label} checked={me.value.enabled} onChange={(v) => { void settings.getState().setMeEnabled(v).then((res) => setError(res.ok ? null : res.error)); }} />
       {error && <span className="kb-inline-error kb-inline-error--flat" role="alert">{error}</span>}
     </>
   );
@@ -91,13 +88,11 @@ function SkillRow({ skill, onOpen }: { skill: KbMeSkill; onOpen: () => void }) {
       </div>
       <div className="kb-srow__control">
         <Button size="sm" onClick={onOpen} aria-label={`Open ${skill.title}`}>Open</Button>
-        <Switch label={skill.title} checked={skill.enabled} onChange={async (enabled) => {
-          try {
-            putSkill(await updateMeSkill(client, skill.id, { enabled }));
+        <Switch label={skill.title} checked={skill.enabled} onChange={(enabled) => {
+          void updateMeSkill(client, skill.id, { enabled }).then((updated) => {
+            putSkill(updated);
             setError(null);
-          } catch (e) {
-            setError(errorText(e));
-          }
+          }).catch((error_: unknown) => setError(errorText(error_)));
         }} />
       </div>
     </div>
@@ -105,7 +100,7 @@ function SkillRow({ skill, onOpen }: { skill: KbMeSkill; onOpen: () => void }) {
 }
 
 function Counter({ chars, limit }: { chars: number; limit: number | null }) {
-  if (limit === null) return <span className="kb-me__count">{n(chars)} characters</span>;
+  if (limit === null) { return <span className="kb-me__count">{n(chars)} characters</span>; }
   const over = chars - limit;
   return (
     <span className={`kb-me__count${over > 0 ? ' is-over' : ''}`} role={over > 0 ? 'alert' : undefined}>
@@ -134,7 +129,7 @@ function SkillEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const { client, settings } = useServices();
   const putSkill = usePutSkill();
   const [skill, setSkill] = useState<KbMeSkillDetail | null>(null);
-  const [versions, setVersions] = useState<KbMeVersion[] | null>(null);
+  const [versions, setVersions] = useState<Array<KbMeVersion> | null>(null);
   const [draft, setDraft] = useState({ title: '', description: '', text: '' });
   const [readError, setReadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -148,15 +143,15 @@ function SkillEditor({ id, onBack }: { id: string; onBack: () => void }) {
     putSkill(d);
   };
   const loadVersions = async () => {
-    try { setVersions((await meSkillVersions(client, id)).versions); } catch (e) { setError(errorText(e)); }
+    try { setVersions((await meSkillVersions(client, id)).versions); } catch (error_) { setError(errorText(error_)); }
   };
   const load = async () => {
     setReadError(null);
     try {
       show(await readMeSkill(client, id));
       await loadVersions();
-    } catch (e) {
-      setReadError(errorText(e));
+    } catch (error_) {
+      setReadError(errorText(error_));
     }
   };
   // Read once per opened skill (`load` is recreated each render; the id is what matters).
@@ -165,7 +160,7 @@ function SkillEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const run = async (what: string, fn: () => Promise<void>) => {
     setBusy(what);
     setError(null);
-    try { await fn(); } catch (e) { setError(errorText(e)); } finally { setBusy(null); }
+    try { await fn(); } catch (error_) { setError(errorText(error_)); } finally { setBusy(null); }
   };
 
   const back = <Button size="sm" variant="quiet" icon="chevronLeft" onClick={onBack}>Me</Button>;
@@ -262,8 +257,8 @@ function NewSkill({ onDone }: { onDone: (id: string | null) => void }) {
       const d = await createMeSkill(client, { title: draft.title.trim(), description: draft.description.trim(), text: draft.text });
       putSkill(d);
       onDone(d.id);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -298,8 +293,8 @@ export function MeSkills() {
   const me = useSettings((s) => s.me);
   const [view, setView] = useState<{ kind: 'list' } | { kind: 'skill'; id: string } | { kind: 'new' }>({ kind: 'list' });
   const legacy = me.value && 'skills' in me.value ? me.value : null;
-  if (view.kind === 'skill') return <SkillEditor id={view.id} onBack={() => setView({ kind: 'list' })} />;
-  if (view.kind === 'new') return <NewSkill onDone={(id) => setView(id ? { kind: 'skill', id } : { kind: 'list' })} />;
+  if (view.kind === 'skill') { return <SkillEditor id={view.id} onBack={() => setView({ kind: 'list' })} />; }
+  if (view.kind === 'new') { return <NewSkill onDone={(id) => setView(id ? { kind: 'skill', id } : { kind: 'list' })} />; }
   return (
     <section className="kb-sgroup" aria-label="Skills of Me">
       <div className="kb-me__listhead">

@@ -3,22 +3,13 @@ import { closeSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hashBoundedDiskFile, type BoundedDiskHandle } from './diskFingerprint';
-import {
-  ADMIT_CONCURRENCY,
-  classifyMaterialExtension,
-  createPreloadIntakeBoundary,
-  FILE_CHANGED_MESSAGE,
-  MAX_DOCX_BYTES,
-  MAX_IMAGE_BYTES,
-  nativeIntakeHandlers,
-  sniffImageHeader,
-  type BoundedFileFingerprint,
-  type NativeIntakeDeps,
-} from './index';
+import { hashBoundedDiskFile } from './diskFingerprint';
+import type { BoundedDiskHandle } from './diskFingerprint';
+import { ADMIT_CONCURRENCY, classifyMaterialExtension, createPreloadIntakeBoundary, FILE_CHANGED_MESSAGE, MAX_DOCX_BYTES, MAX_IMAGE_BYTES, nativeIntakeHandlers, sniffImageHeader } from './index';
+import type { BoundedFileFingerprint, NativeIntakeDeps } from './index';
 
 const FIXTURES_DIR = resolve(__dirname, 'fixtures');
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'skaz-native-intake041-'));
@@ -61,13 +52,13 @@ function realDiskDeps(over: Partial<NativeIntakeDeps> = {}): NativeIntakeDeps {
       } catch {
         return null;
       } finally {
-        if (fd !== null) closeSync(fd);
+        if (fd !== null) { closeSync(fd); }
       }
     },
     readBoundedFile: (p, maxBytes) => {
       try {
         const st = statSync(p);
-        if (!st.isFile() || st.size > maxBytes) return null;
+        if (!st.isFile() || st.size > maxBytes) { return null; }
         return new Uint8Array(readFileSync(p));
       } catch {
         return null;
@@ -200,12 +191,12 @@ describe('nativeIntake041 — trusted disk selection & path scoping', () => {
 
     // Same-length edits (size identical, last byte modified)
     const docxEdited = Buffer.from(docxOriginal);
-    docxEdited[docxEdited.length - 1] = (docxEdited[docxEdited.length - 1] ?? 0) ^ 0x01;
+    docxEdited[docxEdited.length - 1] = (docxEdited.at(-1) ?? 0) ^ 0x01;
     expect(docxEdited.length).toBe(docxOriginal.length);
     writeFileSync(tempDocx, docxEdited);
 
     const pngEdited = Buffer.from(pngOriginal);
-    pngEdited[pngEdited.length - 1] = (pngEdited[pngEdited.length - 1] ?? 0) ^ 0x01;
+    pngEdited[pngEdited.length - 1] = (pngEdited.at(-1) ?? 0) ^ 0x01;
     expect(pngEdited.length).toBe(pngOriginal.length);
     writeFileSync(tempPng, pngEdited);
 
@@ -346,8 +337,8 @@ describe('nativeIntake041 — trusted disk selection & path scoping', () => {
       },
     });
 
-    const realDrop = { name: 'chart.heic' } as unknown as File;
-    const browserFake = { name: 'synthetic.png' } as unknown as File;
+    const realDrop = new File([], 'chart.heic');
+    const browserFake = new File([], 'synthetic.png');
     await boundary.droppedMaterialFiles([realDrop, browserFake]);
     expect(invoke).toHaveBeenCalledWith('app:dropped-material-files', ['/Users/me/Downloads/chart.heic']);
 
@@ -372,7 +363,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function nextMacrotask(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return new Promise((resolve) => { setTimeout(resolve, 0); });
 }
 
 describe('nativeIntake041 — async chunked hashing, batch ordering & responsiveness', () => {
@@ -400,7 +391,7 @@ describe('nativeIntake041 — async chunked hashing, batch ordering & responsive
     const mismatchHandle: BoundedDiskHandle = {
       stat: async () => ({ isFile: () => true, size: 100 }),
       read: async (buf, offset, _len, pos) => {
-        if (pos > 0) return { bytesRead: 0 };
+        if (pos > 0) { return { bytesRead: 0 }; }
         buf.fill(0x41, offset, offset + 12);
         return { bytesRead: 12 };
       },
@@ -410,16 +401,16 @@ describe('nativeIntake041 — async chunked hashing, batch ordering & responsive
   });
 
   it('yields between chunks so an unrelated callback runs before a multi-chunk hash completes', async () => {
-    const payload = Buffer.from('PK\x03\x04abcdefghijklmnopQRSTUVWX'); // 28 bytes across multiple 8-byte chunks
+    const payload = Buffer.from('PK\u0003\u0004abcdefghijklmnopQRSTUVWX'); // 28 bytes across multiple 8-byte chunks
     const chunk2Gate = deferred<void>();
     const chunk2Started = deferred<void>();
-    const events: string[] = [];
+    const events: Array<string> = [];
     let closed = false;
 
     const handle: BoundedDiskHandle = {
       stat: async () => ({ isFile: () => true, size: payload.length }),
       read: async (buf, offset, length, position) => {
-        if (position >= payload.length) return { bytesRead: 0 };
+        if (position >= payload.length) { return { bytesRead: 0 }; }
         if (position === 0) {
           events.push('chunk-1-read');
         } else if (position === 8) {
@@ -510,7 +501,7 @@ describe('nativeIntake041 — async chunked hashing, batch ordering & responsive
       newId: () => `sel-${++seq}`,
     });
 
-    const timeline: string[] = [];
+    const timeline: Array<string> = [];
     let batchSettled = false;
     const batchPromise = handlers.admitDroppedPaths(paths).then((batch) => {
       batchSettled = true;
@@ -606,7 +597,7 @@ describe('nativeIntake041 — async chunked hashing, batch ordering & responsive
 
     // After admission finishes, revalidation also yields to unrelated callbacks and blocks same-size replacement
     let recheckDone = false;
-    const events: string[] = [];
+    const events: Array<string> = [];
     const recheckPromise = handlers.verifySelectionVersion(selId).then((res) => {
       recheckDone = true;
       events.push('recheck-done');

@@ -85,12 +85,12 @@ export interface NavState {
   /** Compatibility with U1: the material shown on the right, if the right panel is a material. */
   docMaterialId: string | null;
   /** Wiki pages opened in this window, newest first (side panel "Recently opened"). */
-  recentPages: string[];
+  recentPages: Array<string>;
   /**
    * What the right panel showed before, newest last (QA C20): "Open at quote" on a page, a link,
    * a graph node — Back (⌘[) returns to the page you were reading. ✕ forgets it.
    */
-  docHistory: ReaderHistoryEntry[];
+  docHistory: Array<ReaderHistoryEntry>;
 }
 
 export interface NavActions {
@@ -122,19 +122,19 @@ const HISTORY = 30;
 
 /** Same place in the right panel (a re-open of the same document is not a step back). */
 function samePlace(a: RightView, b: RightView): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === 'doc' && b.kind === 'doc') return a.target.type === b.target.type && a.target.id === b.target.id;
-  if (a.kind === 'live' && b.kind === 'live') return a.materialId === b.materialId;
-  if (a.kind === 'wikifile' && b.kind === 'wikifile') return a.name === b.name;
-  if (a.kind === 'review' && b.kind === 'review') return a.partId === b.partId;
-  if (a.kind === 'study' && b.kind === 'study') return a.studyId === b.studyId;
-  if (a.kind === 'overview' && b.kind === 'overview') return a.chatId === b.chatId;
+  if (a.kind !== b.kind) { return false; }
+  if (a.kind === 'doc' && b.kind === 'doc') { return a.target.type === b.target.type && a.target.id === b.target.id; }
+  if (a.kind === 'live' && b.kind === 'live') { return a.materialId === b.materialId; }
+  if (a.kind === 'wikifile' && b.kind === 'wikifile') { return a.name === b.name; }
+  if (a.kind === 'review' && b.kind === 'review') { return a.partId === b.partId; }
+  if (a.kind === 'study' && b.kind === 'study') { return a.studyId === b.studyId; }
+  if (a.kind === 'overview' && b.kind === 'overview') { return a.chatId === b.chatId; }
   return true;
 }
 
 /** The history after leaving `from` for `to`: the live view and a study block are not places to come back to. */
-function pushed({ docHistory, right, docExpanded }: NavState, to: RightView, returnFocus?: ReaderFocusTarget): ReaderHistoryEntry[] {
-  if (!right || right.kind === 'live' || right.kind === 'study' || samePlace(right, to)) return docHistory;
+function pushed({ docHistory, right, docExpanded }: NavState, to: RightView, returnFocus?: ReaderFocusTarget): Array<ReaderHistoryEntry> {
+  if (!right || right.kind === 'live' || right.kind === 'study' || samePlace(right, to)) { return docHistory; }
   // Clear the old entry-focus request. Back supplies a new logical destination.
   const view = right.kind === 'doc' || right.kind === 'wikifile' ? { ...right, focus: undefined } : right;
   return [...docHistory, { view, expanded: docExpanded, returnFocus }].slice(-HISTORY);
@@ -147,9 +147,9 @@ function materialOf(right: RightView | null): string | null {
 /** Clean a target: unknown or empty optional parts become absent, so equality is stable. */
 export function normalizeTarget(target: DocTarget): DocTarget {
   const out: DocTarget = { type: target.type, id: target.id };
-  if (target.block_id) out.block_id = target.block_id;
-  if (typeof target.seg === 'number' && Number.isInteger(target.seg) && target.seg > 0) out.seg = target.seg;
-  if (target.quote && target.quote.trim()) out.quote = target.quote;
+  if (target.block_id) { out.block_id = target.block_id; }
+  if (typeof target.seg === 'number' && Number.isInteger(target.seg) && target.seg > 0) { out.seg = target.seg; }
+  if (target.quote && target.quote.trim()) { out.quote = target.quote; }
   return out;
 }
 
@@ -171,21 +171,22 @@ export function createNavSlice(set: SetNav): NavState & NavActions {
     docMaterialId: null,
     recentPages: [],
     docHistory: [],
-    openDocument: (target, navigation) => set((s) => ({
-      ...show({
+    openDocument: (target, navigation) => set((s) => {
+      const next = show({
         kind: 'doc', target: normalizeTarget(target), nonce: ++nonce,
         focus: navigation && { destination: navigation.destination, origin: navigation.origin },
         closeFocus: navigation?.closeFocus ?? (
           navigation?.preserveCloseFocus && s.right?.kind === 'doc' ? s.right.closeFocus : undefined
         ),
-      }, navigation?.returnFocus)(s),
-      ...(target.type === 'page' ? { recentPages: [target.id, ...s.recentPages.filter((id) => id !== target.id)].slice(0, RECENT_PAGES) } : {}),
-    })),
+      }, navigation?.returnFocus)(s);
+      if (target.type !== 'page') { return next; }
+      return { ...next, recentPages: [target.id, ...s.recentPages.filter((id) => id !== target.id)].slice(0, RECENT_PAGES) };
+    }),
     openDoc: (materialId) => set(show({ kind: 'doc', target: { type: 'material', id: materialId }, nonce: ++nonce })),
     openGraph: (focus) => set(show(focus ? { kind: 'graph', focus } : { kind: 'graph' })),
     goBack: () => set((s) => {
       const back = s.docHistory.at(-1);
-      if (!back) return {};
+      if (!back) { return {}; }
       const { view, expanded, returnFocus } = back;
       const right = view.kind === 'doc' || view.kind === 'wikifile'
         ? { ...view, nonce: ++nonce, focus: { destination: returnFocus ?? 'heading' } } : view;

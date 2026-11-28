@@ -37,35 +37,41 @@ async function activityHost({ refusedSend, initialPermission, beforeSwitch, deci
 } = {}) {
   const user = userEvent.setup();
   const world = streamedWorld();
-  if (initialPermission) world.chats.find((chat) => chat.id === 'c2')!.messages[0]!.parts.push(initialPermission);
+  if (initialPermission) {
+    world.chats.find((chat) => chat.id === 'c2')!.messages[0]!.parts.push(initialPermission);
+  }
   const fake = createFakeBridge(world);
-  const decisionCalls: BridgeRequest[] = [];
-  const list = deferred<{ chats: KbChatSummary[]; cursor: number }>();
-  const details: ReturnType<typeof deferred<{ events: KbChatEvent[]; cursor: number }>>[] = [];
+  const decisionCalls: Array<BridgeRequest> = [];
+  const list = deferred<{ chats: Array<KbChatSummary>; cursor: number }>();
+  const details: Array<ReturnType<typeof deferred<{ events: Array<KbChatEvent>; cursor: number }>>> = [];
   let listCount = 0;
-  const { services } = renderKb({ bridge: {
-    ...fake.bridge,
-    request: async <T,>(req: BridgeRequest) => {
-      if (refusedSend && req.method === 'POST' && req.path === '/kb/chats/c2/messages') {
-        await refusedSend.promise;
-        return { ok: false as const, status: 409, detail: 'Fixture refused this send' };
+  const downstream = fake.requestMock.getMockImplementation();
+  if (!downstream) { throw new Error('Missing fake route handler'); }
+  fake.requestMock.mockImplementation(async (req) => {
+    if (refusedSend && req.method === 'POST' && req.path === '/kb/chats/c2/messages') {
+      await refusedSend.promise;
+      return { ok: false as const, status: 409, detail: 'Fixture refused this send' };
+    }
+    if (req.path === '/kb/chats/c2/events') {
+      const step = deferred<{ events: Array<KbChatEvent>; cursor: number }>();
+      details.push(step);
+      return { ok: true as const, status: 200, data: await step.promise };
+    }
+    if (req.path === '/kb/chats/events') {
+      if (listCount++) {
+        return new Promise<never>(() => {});
       }
-      if (req.path === '/kb/chats/c2/events') {
-        const step = deferred<{ events: KbChatEvent[]; cursor: number }>();
-        details.push(step);
-        return { ok: true as const, status: 200, data: await step.promise as T };
+      return { ok: true as const, status: 200, data: await list.promise };
+    }
+    if (req.method === 'POST' && req.path.endsWith('/decide')) {
+      decisionCalls.push(req);
+      if (decisionGate) {
+        await decisionGate;
       }
-      if (req.path === '/kb/chats/events') {
-        if (listCount++) return new Promise<never>(() => {});
-        return { ok: true as const, status: 200, data: await list.promise as T };
-      }
-      if (req.method === 'POST' && req.path.endsWith('/decide')) {
-        decisionCalls.push(req);
-        if (decisionGate) await decisionGate;
-      }
-      return fake.bridge.request<T>(req);
-    },
-  } });
+    }
+    return downstream(req);
+  });
+  const { services } = renderKb({ bridge: fake.bridge });
   const side = within(screen.getByRole('region', { name: 'Chats' }));
   await user.click(await side.findByRole('button', { name: lecture }));
   const heading = screen.getByRole('heading', { name: lecture });
@@ -191,7 +197,9 @@ it('disables stale permission decisions in the card and open review until detail
   const expectDisabledDecisions = () => {
     for (const surface of [permissionCard('Entropy'), review()]) {
       expect(surface.getByRole('list', { name: 'Changes' })).toBeInTheDocument();
-      for (const name of decisionLabels) expect(surface.getByRole('button', { name })).toBeDisabled();
+      for (const name of decisionLabels) {
+        expect(surface.getByRole('button', { name })).toBeDisabled();
+      }
     }
     expect(within(tab(lecture)).queryByLabelText('Waiting for you')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Stop the answer' })).toBeNull();
@@ -240,7 +248,9 @@ it.each(['allow', 'deny'] as const)('sends a current permission %s once across t
   const reason = review().getByRole('textbox', { name: 'Reason for Codex (optional)' });
   await user.type(reason, 'Keep the original');
   const allow = card.getByRole('button', { name: 'Allow' });
-  if (decision === 'allow') allow.focus();
+  if (decision === 'allow') {
+    allow.focus();
+  }
   await user.keyboard('{Enter}');
   const body = decision === 'deny' ? { decision, reason: 'Keep the original' } : { decision };
   expect(decisionCalls).toMatchObject([{ path: '/kb/permissions/current-edit/decide', body }]);
@@ -255,7 +265,9 @@ it.each(['allow', 'deny'] as const)('sends a current permission %s once across t
   const outcome = decision === 'deny' ? 'Denied: Cross-entropy' : 'Allowed: Edited Cross-entropy';
   const outcomes = screen.getAllByRole('group', { name: outcome });
   expect(outcomes).toHaveLength(2);
-  if (decision === 'deny') for (const result of outcomes) expect(result).toHaveTextContent('Keep the original');
+  if (decision === 'deny') {
+    for (const result of outcomes) { expect(result).toHaveTextContent('Keep the original');
+  } }
   expect(decisionCalls).toHaveLength(1);
   expect(within(tab(lecture)).queryByLabelText('Waiting for you')).toBeNull();
 });

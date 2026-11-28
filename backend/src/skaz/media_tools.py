@@ -8,7 +8,7 @@ sign-in, 18+, live, unavailable); raw tool output never leaves this module.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import errno
 import json
 import math
 import os
@@ -121,15 +121,41 @@ async def run_tool(argv: list[str], *, timeout: float = 120, max_output: int = 2
     except TimeoutError as error:
         raise MediaError("Media processing timed out. Try again or choose a local file.") from error
     finally:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-        if process.stdin is not None:
-            process.stdin.close()
-        for task in readers:
-            task.cancel()
-        await asyncio.gather(*readers, return_exceptions=True)
+        try:
+            if process.returncode is None:
+                await _terminate_group(process)
+        finally:
+            if process.stdin is not None:
+                process.stdin.close()
+            for task in readers:
+                task.cancel()
+            await asyncio.gather(*readers, return_exceptions=True)
+
+
+async def _terminate_group(process: asyncio.subprocess.Process) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError as denial:
+        # Darwin can return EPERM for a group whose last member is a zombie.
+        # Preserve the denial unless our child exits and the entire group is gone.
+        if sys.platform != "darwin" or denial.errno != errno.EPERM:
+            raise
+        try:
+            # Bound the recheck if the refusal was for a process that is still running.
+            await asyncio.wait_for(process.wait(), timeout=0.25)
+        except TimeoutError:
+            pass
+        else:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass
+        raise
+    await process.wait()
 
 
 def _duration(value: Any) -> int:

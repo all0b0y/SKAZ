@@ -44,7 +44,11 @@ _NO_EXAMPLES = (
     r"(?:when (?:introducing|explaining) (?:a|a new) term, (?:skip examples|don't give examples)"
     r"|при введении термина обходись без примеров)[.!]?"
 )
-_SHORT = r"(?:always (?:use short answers|answer briefly)|всегда отвечай кратко)[.!]?"
+_SHORT = (
+    r"(?:(?:always )?(?:use (?:short|concise) answers|answer (?:briefly|concisely)"
+    r"|keep (?:your )?(?:answers|replies) (?:brief|short|concise))"
+    r"|(?:всегда )?отвечай (?:кратко|коротко|лаконично))[.!]?"
+)
 _TRY = r"(?:during revision, let me try first|при повторении дай сначала попробовать самому)[.!]?"
 _WALK = r"(?:during revision, show the walkthrough first|при повторении сначала покажи разбор)[.!]?"
 _RECAP = (

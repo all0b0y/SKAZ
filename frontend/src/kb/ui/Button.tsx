@@ -1,5 +1,7 @@
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { Icon, type IconName } from './Icon';
+import { forwardRef } from 'react';
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { Icon } from './Icon';
+import type { IconName } from './Icon';
 import { Tooltip } from './Tooltip';
 import { m } from 'motion/react';
 import { useMotionLevel } from './motionLevel';
@@ -33,7 +35,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       ref={ref}
-      type={type}
+      type={type === 'submit' ? 'submit' : type === 'reset' ? 'reset' : 'button'}
       className={cx('kb-btn', `kb-btn--${variant}`, `kb-btn--${size}`, feedback && 'kb-action-feedback', className)}
       aria-busy={busy || undefined}
       {...rest}
@@ -71,7 +73,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   const button = (
     <button
       ref={ref}
-      type={type}
+      type={type === 'submit' ? 'submit' : type === 'reset' ? 'reset' : 'button'}
       aria-label={label}
       className={cx('kb-iconbtn', `kb-iconbtn--${size}`, active && 'is-active', className)}
       {...rest}

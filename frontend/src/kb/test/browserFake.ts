@@ -4,7 +4,8 @@
 // exercised by the Electron smoke (kb-shell).
 
 import type { BridgeApi, BridgeRequest, JsonResponse } from '../../api/bridge';
-import { fakeDictate, serveFake, type FakeWorld } from './fakeKb';
+import { fakeDictate, serveFake } from './fakeKb';
+import type { FakeWorld } from './fakeKb';
 import { chatWorld } from './fixtures';
 
 export interface BrowserFake {
@@ -16,7 +17,7 @@ export function createBrowserFake(world: FakeWorld = chatWorld()): BrowserFake {
   const request = async <T = unknown>(req: BridgeRequest): Promise<JsonResponse<T>> => {
     const answer = serveFake(world, req) ?? { ok: false as const, status: 404, detail: `Not found: ${req.method} ${req.path}` };
     // A real round trip is never instant.
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => { setTimeout(r, 30); });
     return answer as JsonResponse<T>;
   };
   return {

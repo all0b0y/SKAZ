@@ -576,7 +576,8 @@ class OpenCodeEngine:
     def __init__(self, data_dir: Path, *, mcp: McpAccessProvider | None = None,
                  locate_cli: LocateFn | None = None, launcher: TerminalLauncher | None = None,
                  user_home: Path | None = None, start_timeout_s: float = 120.0,
-                 status_timeout_s: float = 30.0, interrupt_grace_s: float = 5.0) -> None:
+                 status_timeout_s: float = 30.0, interrupt_grace_s: float = 5.0,
+                 refuse_route: Callable[[str | None], str | None] | None = None) -> None:
         self.root = ensure_private_folder(data_dir / "agents" / "opencode", home=user_home)
         self.home = self.root / "home"
         self.config_home = self.root / "config"
@@ -591,6 +592,7 @@ class OpenCodeEngine:
         self.policy_file = self.config_home / "opencode" / "opencode.json"
         self.history_file = self.root / HISTORY_FILE
         self.mcp = mcp
+        self._refuse_route = refuse_route
         self._locate: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
         self._launcher = launcher or TerminalLauncher(data_dir / "agents" / "launch")
         self._start_timeout = start_timeout_s
@@ -1286,6 +1288,10 @@ class OpenCodeEngine:
             raise _Refused(Failed(run_id, "incompatible", message))
         if wanted not in _values(model_option):
             raise _Refused(Failed(run_id, "incompatible", MODEL_UNAVAILABLE))
+        if self._refuse_route is not None:
+            reason = await disk_call(self._refuse_route, wanted)
+            if reason is not None:
+                raise _Refused(Failed(run_id, "other", reason, unsent=True, permanent=True))
         if wanted != current:
             options = (await self._set(connection, session_id, "model", wanted, run_id, MODEL_UNAVAILABLE)
                        ).get("configOptions", options)

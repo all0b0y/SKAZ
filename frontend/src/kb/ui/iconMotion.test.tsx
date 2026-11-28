@@ -7,7 +7,7 @@ import { Button, Icon, IconButton } from './index';
 // The real icons, in jsdom: Motion runs, so «did it move» is read from the svg's transform (the ↑ of Send
 // is translated while it plays and rests at none). Hover must never start anything; only `play` changes do.
 
-const wait = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const wait = (ms: number) => act(async () => { await new Promise((r) => { setTimeout(r, ms); }); });
 const svgOf = (el: Element) => el.querySelector('svg')!;
 const rest = (svg: SVGElement) => ['', 'none', 'translateY(0px)'].includes(svg.style.transform);
 

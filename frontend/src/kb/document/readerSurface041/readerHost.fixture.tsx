@@ -11,7 +11,9 @@ const theme = params.get('theme') === 'dark' ? 'dark' : 'light';
 localStorage.setItem(PREFS_KEY, JSON.stringify({ onboardingDone: true, theme, rightWidth: 320, motion: 'calm' }));
 const docs = docWorld();
 const chats = chatWorld();
-docs.materials.push(chats.materials.find((material) => material.id === 'm5')!);
+const material = chats.materials.find((item) => item.id === 'm5');
+if (!material) { throw new Error('Missing material m5'); }
+docs.materials.push(material);
 docs.wikiFiles = {
   index: {
     text: '# Index\n\n[[Concepts/entropy|Open entropy from the index]]',
@@ -19,10 +21,13 @@ docs.wikiFiles = {
   },
 };
 if (params.has('withoutNotesCitations')) {
-  const notes = docs.pages.find((page) => page.id === 'p-note8')!;
-  for (const block of notes.blocks) block.citations = [];
+  const notes = docs.pages.find((page) => page.id === 'p-note8');
+  if (!notes) { throw new Error('Missing page p-note8'); }
+  for (const block of notes.blocks) { block.citations = []; }
 }
 const fake = createBrowserFake({ ...docs, chats: chats.chats });
 const services = createServices(fake.bridge, localStorage, { capture: null });
 
-createRoot(document.getElementById('root')!).render(<KbApp services={services} />);
+const root = document.getElementById('root');
+if (!root) { throw new Error('Missing reader fixture root'); }
+createRoot(root).render(<KbApp services={services} />);

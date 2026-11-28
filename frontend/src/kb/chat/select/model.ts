@@ -23,7 +23,7 @@ export interface SelectionTarget {
 }
 
 export interface Selection extends SelectionTarget {
-  items: SelectedItem[];
+  items: Array<SelectedItem>;
 }
 
 /** At most this many items go with one question (the backend checks the same). */
@@ -31,7 +31,7 @@ export const MAX_SELECTED = 20;
 export const LABEL_CHARS = 80;
 
 export function clip(text: string, chars = LABEL_CHARS): string {
-  const one = text.replace(/\s+/g, ' ').trim();
+  const one = text.replaceAll(/\s+/g, ' ').trim();
   return one.length > chars ? `${one.slice(0, chars - 1).trimEnd()}…` : one;
 }
 
@@ -40,15 +40,16 @@ export function sameTarget(a: SelectionTarget, b: SelectionTarget): boolean {
 }
 
 /** «“Timeout”» for one item, «3 items» for more. */
-export function itemsLabel(items: readonly SelectedItem[]): string {
-  if (items.length === 1) return `“${clip(items[0]!.label, 48)}”`;
+export function itemsLabel(items: ReadonlyArray<SelectedItem>): string {
+  const [first] = items;
+  if (items.length === 1 && first) { return `“${clip(first.label, 48)}”`; }
   return `${items.length} items`;
 }
 
 /** The chip on the question: «“Timeout” · Leader election», «3 items · Diagram». */
 export function chipLabel(selection: Pick<Selection, 'items' | 'title' | 'kind'>): string {
   // P3-c: «📍 question 3 · Lecture 8 check».
-  if (selection.kind === 'study') return [selection.items[0]?.label ?? 'question', selection.title].filter(Boolean).join(' · ');
+  if (selection.kind === 'study') { return [selection.items[0]?.label ?? 'question', selection.title].filter(Boolean).join(' · '); }
   const where = selection.title ? clip(selection.title, 48) : selection.kind === 'diagram' ? 'Diagram' : null;
   return where ? `${itemsLabel(selection.items)} · ${where}` : itemsLabel(selection.items);
 }
@@ -60,10 +61,10 @@ export function chipLabel(selection: Pick<Selection, 'items' | 'title' | 'kind'>
  */
 export function diagramId(source: string): string {
   const normal = source.split('\n').map((line) => line.trim()).filter(Boolean).join('\n');
-  let hash = 0x811c9dc5;
+  let hash = 0x81_1c_9d_c5;
   for (const byte of new TextEncoder().encode(normal)) {
     hash ^= byte;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
+    hash = Math.imul(hash, 0x01_00_01_93) >>> 0;
   }
   return `mmd-${hash.toString(16).padStart(8, '0')}`;
 }

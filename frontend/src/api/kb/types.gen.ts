@@ -4,7 +4,7 @@
 export interface KbAbout {
   version: string;
   build: string;
-  licenses: KbLicense[];
+  licenses: Array<KbLicense>;
 }
 
 export interface KbAcknowledged {
@@ -13,7 +13,7 @@ export interface KbAcknowledged {
 
 export interface KbActionItem {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   task: string;
   owner: string | null;
@@ -24,7 +24,7 @@ export interface KbActionItem {
 export interface KbActionItemsBlock {
   kind: "action_items";
   title: string | null;
-  tasks: KbActionItem[];
+  tasks: Array<KbActionItem>;
 }
 
 export interface KbAddFile {
@@ -72,7 +72,7 @@ export interface KbAgent {
   incompatible: boolean;
   reason: string | null;
   action: "install" | "update" | "login" | "check" | "first_check" | "repair" | null;
-  models: KbAgentModel[];
+  models: Array<KbAgentModel>;
   current_model: string | null;
   install: KbAgentInstallInfo;
   install_task: string | null;
@@ -81,7 +81,7 @@ export interface KbAgent {
   questions?: "native" | "skaz";
   last_choice?: KbAgentLastChoice | null;
   visible: boolean;
-  providers: KbAgentProvider[];
+  providers: Array<KbAgentProvider>;
   web_search?: KbAgentWebSearch;
   visual_transport?: boolean | null;
   visual_transport_reason?: string | null;
@@ -123,17 +123,18 @@ export interface KbAgentLoginResult {
 export interface KbAgentModel {
   id: string;
   label: string;
-  efforts: string[];
+  efforts: Array<string>;
   default_effort: string | null;
   provider: string;
   provider_label: string;
   name: string;
   tag: string | null;
   visible: boolean;
+  selected: boolean;
   default_visible: boolean;
   favorite: boolean;
   supports_image?: boolean | null;
-  input_modalities?: string[];
+  input_modalities?: Array<string>;
 }
 
 export interface KbAgentProvider {
@@ -168,13 +169,13 @@ export interface KbAgentUpdate {
   services_note: string | null;
   failure: KbAgentUpdateFailure | null;
   checked_at: string | null;
-  waiting: string[];
+  waiting: Array<string>;
 }
 
 export interface KbAgentUpdateFailure {
   reason: string;
   command: string;
-  output: string[];
+  output: Array<string>;
   previous: string | null;
   rollback: "skaz" | "manual" | "none";
   docs_url: string;
@@ -194,7 +195,7 @@ export interface KbAgentUpdates {
   checked_at: string | null;
   next_check_at: string | null;
   unseen: boolean;
-  agents: KbAgentUpdate[];
+  agents: Array<KbAgentUpdate>;
 }
 
 /** W-2: whether this agent can search the web with the user's approval of each query; why not, in plain words. W-3b: Codex, Hermes and OpenCode search through SKAZ's ``skaz_web_search``, run by ``through``'s own search in a separate query-only run (available while a searcher is connected). */
@@ -205,9 +206,9 @@ export interface KbAgentWebSearch {
 }
 
 export interface KbAgents {
-  agents: KbAgent[];
+  agents: Array<KbAgent>;
   default: "codex" | "claude_code" | "hermes" | "opencode";
-  favorites: KbFavoriteModel[];
+  favorites: Array<KbFavoriteModel>;
 }
 
 /** A ready-made block of an answer, drawn by SKAZ from the agent's checked data (never HTML). ``drawing``: its data is still streaming (a placeholder); ``ready``: ``block`` is set, its items point at ``sources`` by index; ``broken``: it couldn't be drawn — ``error`` says why and ``raw`` holds the agent's data (for "Show the data" and "Ask the agent to fix"). */
@@ -216,7 +217,7 @@ export interface KbAnswerBlockPart {
   id: string;
   state: "drawing" | "ready" | "broken";
   block: KbCompareBlock | KbProsConsBlock | KbVerdictBlock | KbTimelineBlock | KbStepsBlock | KbCauseChainBlock | KbDefinitionBlock | KbConceptCardsBlock | KbHierarchyBlock | KbGlossaryBlock | KbKeyNumbersBlock | KbChartBlock | KbQuoteBlock | KbDisagreementBlock | KbActionItemsBlock | null;
-  sources: (KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource)[];
+  sources: Array<KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource>;
   hidden: number;
   error: string | null;
   raw: string | null;
@@ -243,13 +244,13 @@ export interface KbArea {
   original_name: string;
   hidden: boolean;
   pinned: boolean;
-  topic_ids: string[];
+  topic_ids: Array<string>;
   has_children: boolean;
   children_covered: number;
   children_total: number;
   pages: number;
   concepts?: number;
-  top_concepts?: string[];
+  top_concepts?: Array<string>;
   sources: number;
   newest_source_year: number | null;
   recent_activity_at: string | null;
@@ -265,16 +266,16 @@ export interface KbArea {
 export interface KbAreaCreate {
   name: string;
   parent_id?: string | null;
-  topic_ids?: string[];
+  topic_ids?: Array<string>;
 }
 
 export interface KbAreaMap {
   parent_id: string | null;
-  breadcrumbs: KbArea[];
-  areas: KbArea[];
+  breadcrumbs: Array<KbArea>;
+  areas: Array<KbArea>;
   total_pages: number;
   total_sources: number;
-  worth_closing: KbArea[];
+  worth_closing: Array<KbArea>;
   unsorted_materials: number;
   labelling: KbTopicLabelling;
 }
@@ -289,12 +290,12 @@ export interface KbAreaMaterial {
   read_mark: "useful_method" | "changed_my_view" | "already_knew" | "not_for_me" | null;
   repeat_status: "checked" | "not_checked";
   repeated_percent: number | null;
-  repeats_source_titles: string[];
-  freshness_mark_ids: string[];
+  repeats_source_titles: Array<string>;
+  freshness_mark_ids: Array<string>;
 }
 
 export interface KbAreaMaterials {
-  materials: KbAreaMaterial[];
+  materials: Array<KbAreaMaterial>;
   not_checked_count: number;
   next_cursor: string | null;
 }
@@ -318,8 +319,8 @@ export interface KbBlock {
   section: string | null;
   text: string;
   hash: string;
-  citations: KbCitation[];
-  links?: KbBlockLink[];
+  citations: Array<KbCitation>;
+  links?: Array<KbBlockLink>;
 }
 
 export interface KbBlockCiteSource {
@@ -340,7 +341,7 @@ export interface KbBlockHit {
   block_id: string;
   kind: "from_source" | "connection" | "explanation" | "user_note";
   owner: "agent" | "user" | "user_edited";
-  snippet: KbSnippetPart[];
+  snippet: Array<KbSnippetPart>;
 }
 
 /** A wikilink in the block text that is not a citation (QA C1/C2). */
@@ -372,12 +373,12 @@ export interface KbBlockWebSource {
 export interface KbCauseChainBlock {
   kind: "cause_chain";
   title: string | null;
-  nodes: KbChainNode[];
+  nodes: Array<KbChainNode>;
 }
 
 export interface KbChainNode {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   label: string | null;
   text: string;
@@ -385,7 +386,7 @@ export interface KbChainNode {
 
 export interface KbChartBar {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   label: string;
   value: number;
@@ -398,7 +399,7 @@ export interface KbChartBlock {
   title: string | null;
   unit: string | null;
   alt_label: string | null;
-  bars: KbChartBar[];
+  bars: Array<KbChartBar>;
 }
 
 export interface KbChat {
@@ -412,13 +413,13 @@ export interface KbChat {
   updated_at: string;
   last_preview: string;
   recording_material_id: string | null;
-  folder_ids: string[];
+  folder_ids: Array<string>;
   state: "idle" | "answering";
   unread: boolean;
   waiting_for_user?: boolean;
   research_task_id?: string | null;
   discuss_finding?: KbDiscussFinding | null;
-  messages: KbMessage[];
+  messages: Array<KbMessage>;
   cursor: number;
 }
 
@@ -442,7 +443,7 @@ export interface KbChatEvent {
 }
 
 export interface KbChatEvents {
-  events: KbChatEvent[];
+  events: Array<KbChatEvent>;
   cursor: number;
 }
 
@@ -460,7 +461,7 @@ export interface KbChatLastChoice {
 
 /** Chats changed since the cursor (all chats when the cursor is unknown to the server). */
 export interface KbChatListEvents {
-  chats: KbChatSummary[];
+  chats: Array<KbChatSummary>;
   cursor: number;
 }
 
@@ -477,8 +478,8 @@ export interface KbChatSearchRules {
   web: KbWebRules | null;
   active: KbRulesInForce;
   sources_only: boolean;
-  sources: KbSourceRef[];
-  excluded: KbSourceRef[];
+  sources: Array<KbSourceRef>;
+  excluded: Array<KbSourceRef>;
   everywhere_once: boolean;
   differs: boolean;
   label: string | null;
@@ -488,8 +489,8 @@ export interface KbChatSearchRules {
 export interface KbChatSearchRulesUpdate {
   web?: KbWebRules | null;
   sources_only?: boolean;
-  sources?: string[];
-  excluded?: string[];
+  sources?: Array<string>;
+  excluded?: Array<string>;
   as_global?: boolean;
 }
 
@@ -504,7 +505,7 @@ export interface KbChatSummary {
   updated_at: string;
   last_preview: string;
   recording_material_id: string | null;
-  folder_ids: string[];
+  folder_ids: Array<string>;
   state: "idle" | "answering";
   unread: boolean;
   waiting_for_user?: boolean;
@@ -536,7 +537,7 @@ export interface KbCheckedSource {
   kind: "mcp" | "skill";
   name: string;
   recipient?: string | null;
-  tools?: KbExternalTool[];
+  tools?: Array<KbExternalTool>;
   trust?: "local" | "verified" | "unverified" | null;
   warning?: string | null;
   publisher?: string | null;
@@ -549,8 +550,8 @@ export interface KbCheckpoint {
   revision: number;
   stage: "plan" | "collect" | "rules" | "decision" | "novelty" | "ready" | "links" | "repeats";
   cursor: string | null;
-  completed_ids: string[];
-  pending_ids: string[];
+  completed_ids: Array<string>;
+  pending_ids: Array<string>;
   saved_at: string;
 }
 
@@ -579,13 +580,13 @@ export interface KbClassifyLink {
 export interface KbCompareBlock {
   kind: "compare";
   title: string | null;
-  columns: string[];
-  rows: KbCompareRow[];
+  columns: Array<string>;
+  rows: Array<KbCompareRow>;
 }
 
 export interface KbCompareCell {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
 }
@@ -593,7 +594,7 @@ export interface KbCompareCell {
 export interface KbCompareRow {
   id: string;
   label: string;
-  cells: (KbCompareCell | null)[];
+  cells: Array<KbCompareCell | null>;
 }
 
 export interface KbCompatibleModel {
@@ -605,7 +606,7 @@ export interface KbCompatibleModel {
 
 export interface KbConceptCard {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   name: string;
   text: string;
@@ -614,7 +615,7 @@ export interface KbConceptCard {
 export interface KbConceptCardsBlock {
   kind: "concept_cards";
   title: string | null;
-  cards: KbConceptCard[];
+  cards: Array<KbConceptCard>;
 }
 
 export interface KbConnectSource {
@@ -632,7 +633,7 @@ export interface KbConnectionFolder {
 
 export interface KbConnectionPart {
   type: "connection";
-  folders: KbConnectionFolder[];
+  folders: Array<KbConnectionFolder>;
   inference: string;
   page: KbPageRef | null;
 }
@@ -675,8 +676,8 @@ export interface KbDateWindow {
 }
 
 export interface KbDatedMaterials {
-  materials: KbAreaMaterial[];
-  unknown_date: KbAreaMaterial[];
+  materials: Array<KbAreaMaterial>;
+  unknown_date: Array<KbAreaMaterial>;
   next_cursor: string | null;
 }
 
@@ -710,7 +711,7 @@ export interface KbDecisions {
 
 export interface KbDeckStudy {
   mode?: "due" | "new" | "hard" | "quick10" | "all";
-  card_ids?: string[] | null;
+  card_ids?: Array<string> | null;
   chat_id?: string | null;
 }
 
@@ -722,7 +723,7 @@ export interface KbDeckStudyResult {
 export interface KbDeckView {
   page_id: string;
   title: string;
-  cards: KbStudyCard[];
+  cards: Array<KbStudyCard>;
   groups: KbStudyGroups;
   due: number;
   unclear?: number;
@@ -732,14 +733,14 @@ export interface KbDefinitionBlock {
   kind: "definition";
   title: string | null;
   term: string;
-  also: string[];
+  also: Array<string>;
   definition: KbDefinitionText;
   example: KbDefinitionText | null;
 }
 
 export interface KbDefinitionText {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
 }
@@ -749,8 +750,8 @@ export interface KbDeletePreview {
   title: string;
   claims_removed: number;
   claims_kept: number;
-  pages_changed: KbPageRef[];
-  pages_removed: KbPageRef[];
+  pages_changed: Array<KbPageRef>;
+  pages_removed: Array<KbPageRef>;
   connections_removed: number;
   user_notes_kept: number;
 }
@@ -765,13 +766,13 @@ export interface KbDictation {
 export interface KbDisagreementBlock {
   kind: "disagreement";
   title: string | null;
-  sides: KbDisagreementSide[];
+  sides: Array<KbDisagreementSide>;
   agree: KbDisagreementSide | null;
 }
 
 export interface KbDisagreementSide {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
 }
@@ -799,7 +800,7 @@ export interface KbExcludedFragment {
   seg: number;
   id: string;
   reason: string;
-  rules: string[];
+  rules: Array<string>;
   score: number;
   found: string;
   location: KbFragmentLocation;
@@ -821,13 +822,13 @@ export interface KbExportItem {
 /** Chosen chats, wiki pages and materials as ``.md`` into a folder (0.3.1 F5). */
 export interface KbExportItemsRequest {
   path: string;
-  items: KbExportItem[];
+  items: Array<KbExportItem>;
   overwrite?: boolean;
 }
 
 export interface KbExportItemsResult {
-  written: KbExportWritten[];
-  skipped: KbExportSkipped[];
+  written: Array<KbExportWritten>;
+  skipped: Array<KbExportSkipped>;
 }
 
 export interface KbExportRequest {
@@ -858,7 +859,7 @@ export interface KbExternalItem {
   kind: "mcp" | "skill";
   name: string;
   recipient?: string | null;
-  tools?: KbExternalTool[];
+  tools?: Array<KbExternalTool>;
   trust?: "local" | "verified" | "unverified" | null;
   warning?: string | null;
   publisher?: string | null;
@@ -891,6 +892,7 @@ export interface KbFailure {
   kind: "limit" | "auth" | "incompatible" | "network" | "cancelled" | "other";
   message: string;
   retry_at: string | null;
+  code: "HERMES_FALLBACK_POLICY_UNAVAILABLE" | null;
 }
 
 export interface KbFavoriteModel {
@@ -914,11 +916,11 @@ export interface KbFinding {
   channel: "continues" | "branches" | "search";
   label: "new" | "extends" | "contradicts" | "branch" | "covered";
   work: KbScienceWork;
-  area_path: string[];
+  area_path: Array<string>;
   reason: string;
-  wiki_refs: KbExplorePageRef[];
-  theses: KbThesis[];
-  cites_materials: KbMaterialRef[];
+  wiki_refs: Array<KbExplorePageRef>;
+  theses: Array<KbThesis>;
+  cites_materials: Array<KbMaterialRef>;
   shared_source_count: number;
   repeat_hint: string | null;
   read_mark: "useful_method" | "changed_my_view" | "already_knew" | "not_for_me" | null;
@@ -940,7 +942,7 @@ export interface KbFindingGroup {
   task_title: string | null;
   task_state: "queued" | "running" | "paused" | "done" | "cancelled" | "error" | null;
   updated_at: string | null;
-  findings: KbFinding[];
+  findings: Array<KbFinding>;
 }
 
 export interface KbFindingImported {
@@ -952,7 +954,7 @@ export interface KbFindingImported {
 }
 
 export interface KbFindings {
-  groups: KbFindingGroup[];
+  groups: Array<KbFindingGroup>;
   covered_count: number;
   next_cursor: string | null;
   checked_at: string | null;
@@ -987,7 +989,7 @@ export interface KbFragment {
   role: "paragraph" | "heading" | "list_item" | "quote" | "code" | "table";
   level: number | null;
   original_text: string | null;
-  corrections: string[];
+  corrections: Array<string>;
 }
 
 export interface KbFragmentHit {
@@ -997,7 +999,7 @@ export interface KbFragmentHit {
   seg: number;
   start_ms: number | null;
   page: number | null;
-  snippet: KbSnippetPart[];
+  snippet: Array<KbSnippetPart>;
 }
 
 export interface KbFragmentLocation {
@@ -1028,14 +1030,14 @@ export interface KbFreshnessMark {
   version: string | null;
   current_version: string | null;
   publication: KbPublicationDate;
-  affected_statements: KbMarkedStatement[];
-  actions: ("replace_version" | "delete_source" | "keep_marked")[];
+  affected_statements: Array<KbMarkedStatement>;
+  actions: Array<"replace_version" | "delete_source" | "keep_marked">;
   kept_marked: boolean;
   created_at: string;
 }
 
 export interface KbFreshnessMarks {
-  marks: KbFreshnessMark[];
+  marks: Array<KbFreshnessMark>;
   last_link_check: KbLinkObservation | null;
 }
 
@@ -1049,7 +1051,7 @@ export interface KbFunnelCandidate {
 }
 
 export interface KbFunnelCandidates {
-  items: KbFunnelCandidate[];
+  items: Array<KbFunnelCandidate>;
   next_cursor: string | null;
 }
 
@@ -1064,44 +1066,44 @@ export interface KbFunnelRun {
   checkpoint: KbCheckpoint | null;
   created_at: string;
   updated_at: string;
-  decision_choices: ("download_local" | "openrouter_jev")[];
+  decision_choices: Array<"download_local" | "openrouter_jev">;
   decision_provider: "local" | "openrouter_jev" | null;
   retry_at: string | null;
   area_id: string | null;
-  plan: KbSearchPlanItem[];
+  plan: Array<KbSearchPlanItem>;
   task_id: string | null;
   query: string;
-  channels: ("continues" | "branches" | "search")[];
-  active_area_ids: string[];
+  channels: Array<"continues" | "branches" | "search">;
+  active_area_ids: Array<string>;
 }
 
 export interface KbFunnelStart {
   area_id?: string | null;
   query?: string;
   dates?: KbDateWindow | null;
-  channels?: ("continues" | "branches" | "search")[];
-  candidate_ids?: string[];
+  channels?: Array<"continues" | "branches" | "search">;
+  candidate_ids?: Array<string>;
   all_topics?: boolean;
-  plan?: KbSearchPlanItem[] | null;
+  plan?: Array<KbSearchPlanItem> | null;
 }
 
 export interface KbGlossaryBlock {
   kind: "glossary";
   title: string | null;
-  terms: KbGlossaryTerm[];
+  terms: Array<KbGlossaryTerm>;
 }
 
 export interface KbGlossaryTerm {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   term: string;
   text: string;
 }
 
 export interface KbGraph {
-  nodes: KbGraphNode[];
-  edges: KbGraphEdge[];
+  nodes: Array<KbGraphNode>;
+  edges: Array<KbGraphEdge>;
 }
 
 export interface KbGraphCreate {
@@ -1120,7 +1122,7 @@ export interface KbGraphEdge {
 }
 
 export interface KbGraphEntries {
-  entries: KbGraphEntry[];
+  entries: Array<KbGraphEntry>;
   next_offset: number | null;
 }
 
@@ -1141,7 +1143,7 @@ export interface KbGraphEntry {
 }
 
 export interface KbGraphHistory {
-  versions: KbGraphEntry[];
+  versions: Array<KbGraphEntry>;
 }
 
 export interface KbGraphLearning {
@@ -1165,7 +1167,7 @@ export interface KbGraphNode {
   id: string;
   kind: "concept" | "note" | "analysis" | "folder";
   title: string;
-  folder_ids: string[];
+  folder_ids: Array<string>;
   degree: number;
   hub: boolean;
 }
@@ -1213,7 +1215,7 @@ export interface KbHermesKeyAdd {
 export interface KbHermesProvider {
   id: string;
   name: string;
-  credentials: KbHermesCredential[];
+  credentials: Array<KbHermesCredential>;
   free_tier: string | null;
   order: number | null;
 }
@@ -1226,8 +1228,8 @@ export interface KbHermesProviderAdd {
 export interface KbHermesProviders {
   state: "ready" | "not_installed" | "unavailable";
   reason: string | null;
-  providers: KbHermesProvider[];
-  catalog: KbHermesCatalogItem[];
+  providers: Array<KbHermesProvider>;
+  catalog: Array<KbHermesCatalogItem>;
   catalog_checked: string;
   terminal: KbHermesTerminal | null;
   read_at: string;
@@ -1259,12 +1261,12 @@ export interface KbHiddenSite {
 export interface KbHierarchyBlock {
   kind: "hierarchy";
   title: string | null;
-  nodes: KbHierarchyNode[];
+  nodes: Array<KbHierarchyNode>;
 }
 
 export interface KbHierarchyNode {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
   note: string | null;
@@ -1310,7 +1312,7 @@ export interface KbInstallTask {
   engine: "codex" | "claude_code" | "hermes" | "opencode";
   action: "install" | "update" | "first_check" | "repair" | "upgrade" | "rollback";
   state: "running" | "succeeded" | "failed" | "cancelled";
-  lines: KbInstallLine[];
+  lines: Array<KbInstallLine>;
   cursor: number;
   dropped: number;
   reason: string | null;
@@ -1318,7 +1320,7 @@ export interface KbInstallTask {
   install: KbAgentInstallInfo;
   started_at: string;
   finished_at: string | null;
-  stages?: KbInstallStage[];
+  stages?: Array<KbInstallStage>;
   manual_command?: string | null;
 }
 
@@ -1334,11 +1336,12 @@ export interface KbJob {
   can_retry: boolean;
   progress: KbJobProgress;
   execution: KbWikiExecution | null;
-  journal: KbJobLogEntry[];
+  journal: Array<KbJobLogEntry>;
   created_at: string;
   updated_at: string;
   step_started_at?: string | null;
   engine_pause?: KbEnginePause | null;
+  partial_wiki: KbPartialWiki | null;
 }
 
 export interface KbJobLogEntry {
@@ -1374,16 +1377,16 @@ export interface KbJobSummary {
 }
 
 export interface KbJobs {
-  jobs: KbJobSummary[];
+  jobs: Array<KbJobSummary>;
 }
 
 export interface KbKeepExploreMaterials {
-  material_ids: string[];
+  material_ids: Array<string>;
 }
 
 export interface KbKeyNumber {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   value: string;
   unit: string | null;
@@ -1393,7 +1396,7 @@ export interface KbKeyNumber {
 export interface KbKeyNumbersBlock {
   kind: "key_numbers";
   title: string | null;
-  numbers: KbKeyNumber[];
+  numbers: Array<KbKeyNumber>;
 }
 
 export interface KbKeyStatus {
@@ -1408,7 +1411,7 @@ export interface KbKeyUpdate {
 }
 
 export interface KbKeys {
-  providers: KbKeyStatus[];
+  providers: Array<KbKeyStatus>;
 }
 
 /** Informational declaration, no approval, execution state or invented duration. */
@@ -1453,14 +1456,14 @@ export interface KbLinkCheck {
   checkpoint: KbCheckpoint | null;
   created_at: string;
   updated_at: string;
-  decision_choices: ("download_local" | "openrouter_jev")[];
+  decision_choices: Array<"download_local" | "openrouter_jev">;
   decision_provider: "local" | "openrouter_jev" | null;
   retry_at: string | null;
-  observations: KbLinkObservation[];
+  observations: Array<KbLinkObservation>;
 }
 
 export interface KbLinkCheckStart {
-  material_ids?: string[];
+  material_ids?: Array<string>;
   folder_id?: string | null;
 }
 
@@ -1549,7 +1552,7 @@ export interface KbMarkedStatement {
   title: string;
   block_id?: string | null;
   sole_source: boolean;
-  also_supported_by: KbMaterialRef[];
+  also_supported_by: Array<KbMaterialRef>;
 }
 
 export interface KbMaterial {
@@ -1558,18 +1561,18 @@ export interface KbMaterial {
   kind: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image";
   status: "recording" | "processing" | "ready" | "failed";
   folder_id: string;
-  languages: string[];
+  languages: Array<string>;
   created_at: string;
   fragment_count: number;
   wiki_state: "not_in_wiki" | "queued" | "processing" | "in_wiki" | "failed" | "paused";
   folder_name: string;
   origin: KbOrigin | null;
-  fragments: KbFragment[];
+  fragments: Array<KbFragment>;
   correction_counts: KbCorrectionCounts;
   translation: KbTranslation | null;
   wiki: KbMaterialWiki;
   excluded_count: number;
-  unreadable_pages?: number[];
+  unreadable_pages?: Array<number>;
   failure_reason?: string | null;
   can_retry?: boolean;
   overlap?: KbMaterialOverlap | null;
@@ -1594,9 +1597,9 @@ export interface KbMaterialDisplay {
 
 export interface KbMaterialGuard {
   material_id: string;
-  excluded: KbExcludedFragment[];
-  restored: KbRestoredFragment[];
-  hidden: KbHiddenFinding[];
+  excluded: Array<KbExcludedFragment>;
+  restored: Array<KbRestoredFragment>;
+  hidden: Array<KbHiddenFinding>;
   failure_reason: string | null;
 }
 
@@ -1607,16 +1610,16 @@ export interface KbMaterialHit {
   folder_id: string;
   folder_name: string;
   created_at: string;
-  snippet: KbSnippetPart[];
+  snippet: Array<KbSnippetPart>;
 }
 
 export interface KbMaterialOverlap {
   percent: number;
   repeated: number;
   total: number;
-  pages: KbOverlapPage[];
-  new_sections: string[];
-  repeated_sections: string[];
+  pages: Array<KbOverlapPage>;
+  new_sections: Array<string>;
+  repeated_sections: Array<string>;
 }
 
 export interface KbMaterialPublication {
@@ -1635,8 +1638,8 @@ export interface KbMaterialRepeats {
   percent: number | null;
   repeated: number;
   total: number;
-  from_materials: KbMaterialRef[];
-  paragraphs: KbParagraphRepeat[];
+  from_materials: Array<KbMaterialRef>;
+  paragraphs: Array<KbParagraphRepeat>;
   checked_at: string | null;
 }
 
@@ -1646,7 +1649,7 @@ export interface KbMaterialSummary {
   kind: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image";
   status: "recording" | "processing" | "ready" | "failed";
   folder_id: string;
-  languages: string[];
+  languages: Array<string>;
   created_at: string;
   fragment_count: number;
   wiki_state: "not_in_wiki" | "queued" | "processing" | "in_wiki" | "failed" | "paused";
@@ -1685,7 +1688,7 @@ export interface KbMaterialWiki {
 
 export interface KbMe {
   enabled: boolean;
-  skills: KbMeSkill[];
+  skills: Array<KbMeSkill>;
 }
 
 export interface KbMeCreate {
@@ -1745,7 +1748,7 @@ export interface KbMeVersion {
 }
 
 export interface KbMeVersions {
-  versions: KbMeVersion[];
+  versions: Array<KbMeVersion>;
 }
 
 /** An agent's change of «Я» (N6): «Remembered: …» / «Updated skill "…"» with Undo (``POST /kb/me/edits/{edit_id}/undo``); ``undone`` once it was undone. */
@@ -1760,9 +1763,9 @@ export interface KbMemoryPart {
 }
 
 export interface KbMentions {
-  pages: KbPageRef[];
-  materials: KbRef[];
-  chats: KbRef[];
+  pages: Array<KbPageRef>;
+  materials: Array<KbRef>;
+  chats: Array<KbRef>;
 }
 
 export interface KbMessage {
@@ -1773,7 +1776,8 @@ export interface KbMessage {
   engine: "codex" | "claude_code" | "hermes" | "opencode" | null;
   model: string | null;
   state: "streaming" | "done" | "interrupted" | "failed" | "cancelled";
-  parts: KbMessagePart[];
+  work_duration_ms?: number | null;
+  parts: Array<KbMessagePart>;
   failure: KbFailure | null;
   saved_page_id: string | null;
   input: KbMessageInput | null;
@@ -1782,17 +1786,17 @@ export interface KbMessage {
 /** Your question, changed (``…/messages/{id}/edit``): what was open when it was asked is kept. */
 export interface KbMessageEdit {
   text: string;
-  mentions?: KbRef[];
-  quotes?: KbQuote[];
-  attachments?: string[];
+  mentions?: Array<KbRef>;
+  quotes?: Array<KbQuote>;
+  attachments?: Array<string>;
   text_only?: boolean;
 }
 
 export interface KbMessageInput {
   text: string;
-  mentions: KbRef[];
-  quotes: KbQuote[];
-  attachments: string[];
+  mentions: Array<KbRef>;
+  quotes: Array<KbQuote>;
+  attachments: Array<string>;
   selection?: KbSelection | null;
   text_only?: boolean;
 }
@@ -1808,7 +1812,7 @@ export interface KbModelChange {
 }
 
 export interface KbModelChanges {
-  changes: KbModelChange[];
+  changes: Array<KbModelChange>;
 }
 
 export interface KbNotification {
@@ -1821,7 +1825,7 @@ export interface KbNotification {
   created_at: string;
   dismissed_at: string | null;
   seq: number;
-  actions: KbNotificationAction[];
+  actions: Array<KbNotificationAction>;
   subject: KbSubjectRef | null;
   resolved_at: string | null;
   resolution: string | null;
@@ -1835,7 +1839,7 @@ export interface KbNotificationAction {
 }
 
 export interface KbNotificationFeed {
-  items: KbNotification[];
+  items: Array<KbNotification>;
   cursor: number;
   unread: number;
   requires_action: number;
@@ -1882,14 +1886,14 @@ export interface KbPage {
   kind: "concept" | "note" | "folder" | "analysis" | "deck" | "test";
   title: string;
   original: string | null;
-  aliases: string[];
-  folders: string[];
-  sources: string[];
+  aliases: Array<string>;
+  folders: Array<string>;
+  sources: Array<string>;
   language: string;
-  blocks: KbBlock[];
-  related: KbPageRef[];
-  mentioned_in: KbPageRef[];
-  folder_names: string[];
+  blocks: Array<KbBlock>;
+  related: Array<KbPageRef>;
+  mentioned_in: Array<KbPageRef>;
+  folder_names: Array<string>;
   updated_at: string | null;
   is_analysis_source_forbidden: boolean;
 }
@@ -1897,10 +1901,10 @@ export interface KbPage {
 /** What deleting a page does (B20); the same shape answers the deletion itself. */
 export interface KbPageDeletePreview {
   page: KbPageRef;
-  linking_pages: KbPageLinking[];
+  linking_pages: Array<KbPageLinking>;
   links_unlinked: number;
   user_notes: number;
-  sources: KbSourceKept[];
+  sources: Array<KbSourceKept>;
 }
 
 export interface KbPageFile {
@@ -1942,16 +1946,16 @@ export interface KbPageSummary {
   kind: "concept" | "note" | "folder" | "analysis" | "deck" | "test";
   title: string;
   original: string | null;
-  aliases: string[];
-  folders: string[];
-  sources: string[];
+  aliases: Array<string>;
+  folders: Array<string>;
+  sources: Array<string>;
   language: string;
 }
 
 export interface KbPaidAccess {
   paid: boolean;
   alternatives_checked: boolean;
-  free_alternative_ids: string[];
+  free_alternative_ids: Array<string>;
   suggestion_shown_at: string | null;
   recommendation: string | null;
   publisher_url: string | null;
@@ -1959,12 +1963,24 @@ export interface KbPaidAccess {
 
 export interface KbParagraphRepeat {
   paragraph_id: string;
-  fragment_ids: number[];
-  wiki_refs: KbExplorePageRef[];
-  from_materials: KbMaterialRef[];
+  fragment_ids: Array<number>;
+  wiki_refs: Array<KbExplorePageRef>;
+  from_materials: Array<KbMaterialRef>;
   repeated_statements: number;
   total_statements: number;
   fully_repeated: boolean;
+}
+
+export interface KbPartialWiki {
+  blocks: Array<KbPartialWikiBlock>;
+}
+
+export interface KbPartialWikiBlock {
+  id: string;
+  kind: "from_source" | "connection" | "explanation" | "user_note";
+  section: string | null;
+  text: string;
+  citations: Array<KbCitation>;
 }
 
 export interface KbPermissionChange {
@@ -1995,7 +2011,7 @@ export interface KbPermissionPart {
   auto: boolean;
   reason: string | null;
   summary: KbPermissionSummary;
-  changes: KbPermissionChange[];
+  changes: Array<KbPermissionChange>;
   path?: string | null;
   new_title?: string | null;
   linking_pages?: number;
@@ -2012,13 +2028,13 @@ export interface KbPermissionSummary {
 
 export interface KbPoint {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
 }
 
 export interface KbPrivacy {
-  flows: KbPrivacyFlow[];
+  flows: Array<KbPrivacyFlow>;
 }
 
 export interface KbPrivacyFlow {
@@ -2036,7 +2052,7 @@ export interface KbProblem {
   still_works: string;
   stopped: string;
   progress: number | null;
-  actions: KbProblemAction[];
+  actions: Array<KbProblemAction>;
 }
 
 export interface KbProblemAction {
@@ -2048,8 +2064,8 @@ export interface KbProblemAction {
 export interface KbProsConsBlock {
   kind: "pros_cons";
   title: string | null;
-  pros: KbPoint[];
-  cons: KbPoint[];
+  pros: Array<KbPoint>;
+  cons: Array<KbPoint>;
 }
 
 export interface KbPublicationDate {
@@ -2079,7 +2095,7 @@ export interface KbQuestionPart {
   id: string;
   engine: "codex" | "claude_code" | "hermes" | "opencode";
   question: string;
-  options: KbQuestionOption[];
+  options: Array<KbQuestionOption>;
   allow_other: boolean;
   status: "pending" | "answered" | "superseded" | "cancelled";
   answer: string | null;
@@ -2103,7 +2119,7 @@ export interface KbQuoteBlock {
 
 export interface KbQuoteItem {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
   who: string | null;
@@ -2143,10 +2159,10 @@ export interface KbRecordingCreate {
 export interface KbRecordingLive {
   material_id: string;
   after_seg: number;
-  monologues: KbLiveMonologue[];
+  monologues: Array<KbLiveMonologue>;
   partial: KbLivePartial | null;
   stream: string;
-  fragments?: KbFragment[];
+  fragments?: Array<KbFragment>;
 }
 
 export interface KbRef {
@@ -2166,7 +2182,7 @@ export interface KbRepeatCheck {
   checkpoint: KbCheckpoint | null;
   created_at: string;
   updated_at: string;
-  decision_choices: ("download_local" | "openrouter_jev")[];
+  decision_choices: Array<"download_local" | "openrouter_jev">;
   decision_provider: "local" | "openrouter_jev" | null;
   retry_at: string | null;
   area_id: string;
@@ -2195,10 +2211,10 @@ export interface KbRestoredFragment {
 
 /** The web rules applied to a search (also on its card). */
 export interface KbRulesInForce {
-  never: string[];
-  settings_never: string[];
-  only: string[];
-  prefer: string[];
+  never: Array<string>;
+  settings_never: Array<string>;
+  only: Array<string>;
+  prefer: Array<string>;
   origin: "settings" | "chat";
   everywhere_once: boolean;
 }
@@ -2246,7 +2262,7 @@ export interface KbScienceEgress {
 }
 
 export interface KbScienceJournal {
-  records: KbScienceEgress[];
+  records: Array<KbScienceEgress>;
   next_cursor: string | null;
 }
 
@@ -2257,13 +2273,13 @@ export interface KbScienceLocation {
 }
 
 export interface KbSciencePayload {
-  topics?: string[];
-  dois?: string[];
-  ids?: string[];
+  topics?: Array<string>;
+  dois?: Array<string>;
+  ids?: Array<string>;
 }
 
 export interface KbScienceResults {
-  works: KbScienceWork[];
+  works: Array<KbScienceWork>;
   next_cursor: string | null;
   stop_reason: "openalex_daily_limit" | "provider_unavailable" | null;
   retry_at?: string | null;
@@ -2304,15 +2320,15 @@ export interface KbScienceWork {
   doi: string | null;
   arxiv_id: string | null;
   title: string;
-  authors: string[];
+  authors: Array<string>;
   publication: KbPublicationDate;
   venue: string | null;
   publication_type: string | null;
   abstract: string | null;
-  topic_ids: string[];
-  referenced_ids: string[];
+  topic_ids: Array<string>;
+  referenced_ids: Array<string>;
   cited_by_count: number;
-  locations: KbScienceLocation[];
+  locations: Array<KbScienceLocation>;
   access: KbPaidAccess;
 }
 
@@ -2323,7 +2339,7 @@ export interface KbSearch {
   owner: "explore" | "weekly";
   area_id: string | null;
   query: string;
-  terms?: string[];
+  terms?: Array<string>;
   state: "queued" | "running" | "paused" | "done" | "cancelled" | "error";
   stage: string;
   stop_reason: string | null;
@@ -2349,7 +2365,7 @@ export interface KbSearchCounts {
 }
 
 export interface KbSearchPlan {
-  items: KbSearchPlanItem[];
+  items: Array<KbSearchPlanItem>;
   ready: boolean;
   reason: string | null;
 }
@@ -2357,7 +2373,7 @@ export interface KbSearchPlan {
 export interface KbSearchPlanItem {
   area_id: string | null;
   label: string;
-  terms: string[];
+  terms: Array<string>;
 }
 
 /** EX2: what a run would send, shown before it starts. Empty topic + empty text is not a plan. */
@@ -2373,25 +2389,25 @@ export interface KbSearchRename {
 
 export interface KbSearchResults {
   query: string;
-  fragments: KbFragmentHit[];
-  blocks: KbBlockHit[];
-  pages: KbPageHit[];
-  materials: KbMaterialHit[];
+  fragments: Array<KbFragmentHit>;
+  blocks: Array<KbBlockHit>;
+  pages: Array<KbPageHit>;
+  materials: Array<KbMaterialHit>;
   counts: KbSearchCounts;
   degraded: boolean;
 }
 
 /** Global web rules and the feature flag for Only/Prefer (off by default). */
 export interface KbSearchSettings {
-  never?: string[];
+  never?: Array<string>;
   only_on?: boolean;
-  only?: string[];
-  prefer?: string[];
+  only?: Array<string>;
+  prefer?: Array<string>;
   beta?: boolean;
 }
 
 export interface KbSearches {
-  items: KbSearch[];
+  items: Array<KbSearch>;
   parallel_limit: number;
 }
 
@@ -2406,16 +2422,16 @@ export interface KbSelection {
   block_id: string;
   kind: "block" | "diagram" | "study";
   title?: string | null;
-  items: KbSelectedItem[];
+  items: Array<KbSelectedItem>;
   intent?: "ask" | "explain" | "wrong";
 }
 
 /** Send a message with non-whitespace text or saved attachments. An attachment caption may be blank. */
 export interface KbSend {
   text: string;
-  mentions?: KbRef[];
-  quotes?: KbQuote[];
-  attachments?: string[];
+  mentions?: Array<KbRef>;
+  quotes?: Array<KbQuote>;
+  attachments?: Array<string>;
   context?: KbOpenContext;
   selection?: KbSelection | null;
   text_only?: boolean;
@@ -2438,13 +2454,13 @@ export interface KbSetToolActive {
 }
 
 export interface KbSettingsHealth {
-  sections: KbSettingsSection[];
+  sections: Array<KbSettingsSection>;
 }
 
 export interface KbSettingsSection {
   id: "accounts" | "models" | "speech" | "wiki" | "storage" | "privacy" | "appearance" | "about";
   state: "ok" | "progress" | "warning" | "error";
-  problems: KbProblem[];
+  problems: Array<KbProblem>;
 }
 
 export interface KbSignalEntity {
@@ -2453,7 +2469,7 @@ export interface KbSignalEntity {
 }
 
 export interface KbSignals {
-  signals: KbFactualSignal[];
+  signals: Array<KbFactualSignal>;
   next_cursor: string | null;
 }
 
@@ -2464,7 +2480,7 @@ export interface KbSkill {
   license: string;
   source_url: string;
   enabled: boolean;
-  engines: KbSkillEngine[];
+  engines: Array<KbSkillEngine>;
 }
 
 export interface KbSkillEngine {
@@ -2479,7 +2495,7 @@ export interface KbSkillUpdate {
 
 /** Only the skills of SKAZ's own folder; personal skills of the agents are never listed or used. */
 export interface KbSkills {
-  skills: KbSkill[];
+  skills: Array<KbSkill>;
 }
 
 export interface KbSnippetPart {
@@ -2522,7 +2538,7 @@ export interface KbSpeechMaterial {
 
 export interface KbSpeechSettings {
   provider: "soniox" | "local_whisper" | "openai";
-  languages: string[];
+  languages: Array<string>;
   translate_by_default: boolean;
   translation_language: string;
   local_model: KbLocalSpeechModel;
@@ -2531,7 +2547,7 @@ export interface KbSpeechSettings {
 
 export interface KbSpeechSettingsUpdate {
   provider?: "soniox" | "local_whisper" | null;
-  languages?: string[] | null;
+  languages?: Array<string> | null;
   translate_by_default?: boolean | null;
   translation_language?: string | null;
   cloud_consent?: boolean | null;
@@ -2539,7 +2555,7 @@ export interface KbSpeechSettingsUpdate {
 
 export interface KbStep {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   title: string;
   text: string | null;
@@ -2548,19 +2564,19 @@ export interface KbStep {
 export interface KbStepsBlock {
   kind: "steps";
   title: string | null;
-  steps: KbStep[];
+  steps: Array<KbStep>;
 }
 
 /** «Also right in your answer» (P3-a 6b): beyond the key ideas; never changes the score. */
 export interface KbStudyAlsoRight {
   text: string;
   basis: "source" | "agent";
-  citations: KbCitation[];
+  citations: Array<KbCitation>;
 }
 
 export interface KbStudyAnswerIn {
   item_id: string;
-  choices?: string[] | null;
+  choices?: Array<string> | null;
   text?: string | null;
 }
 
@@ -2570,7 +2586,7 @@ export interface KbStudyCard {
   question: string;
   answer: string;
   basis?: "source" | "agent";
-  citations: KbCitation[];
+  citations: Array<KbCitation>;
   explanation: string | null;
   group: "new" | "learning" | "known" | "hard";
   state: "new" | "learning" | "review" | "relearning";
@@ -2619,12 +2635,12 @@ export interface KbStudyIdeaRecheck {
 export interface KbStudyIdeaReview {
   id: string;
   text: string;
-  citations: KbCitation[];
+  citations: Array<KbCitation>;
   status: "covered" | "partial" | "missing";
   yours: string | null;
   why: string | null;
   why_basis: "source" | "agent" | null;
-  why_citations: KbCitation[];
+  why_citations: Array<KbCitation>;
   by_user: boolean;
   recheck: KbStudyIdeaRecheck | null;
   rechecking: boolean;
@@ -2639,13 +2655,13 @@ export interface KbStudyIntervals {
 }
 
 export interface KbStudyLibrary {
-  decks: KbStudyShelfEntry[];
-  tests: KbStudyShelfEntry[];
-  archived: KbStudyShelfEntry[];
+  decks: Array<KbStudyShelfEntry>;
+  tests: Array<KbStudyShelfEntry>;
+  archived: Array<KbStudyShelfEntry>;
 }
 
 export interface KbStudyMarkIn {
-  item_ids: string[];
+  item_ids: Array<string>;
   mark: "hard" | "known" | "hide" | "unhide" | "unhard" | "unclear" | "clear";
 }
 
@@ -2682,8 +2698,8 @@ export interface KbStudyPart {
   position: number;
   side: "question" | "answer";
   total: number;
-  cards: KbStudyCard[];
-  questions: KbStudyQuestion[];
+  cards: Array<KbStudyCard>;
+  questions: Array<KbStudyQuestion>;
   groups: KbStudyGroups;
   held_back: number;
   save: KbStudySave;
@@ -2702,7 +2718,7 @@ export interface KbStudyPassIn {
 
 /** P3-d: this pass through the deck — the pile top first («N left»), and what happened so far. */
 export interface KbStudyPile {
-  queue: string[];
+  queue: Array<string>;
   known: number;
   again: number;
   can_back: boolean;
@@ -2713,9 +2729,9 @@ export interface KbStudyQuestion {
   type: "choice" | "multi" | "short" | "open";
   question: string;
   basis?: "source" | "agent";
-  options: KbStudyOption[];
-  answers: string[];
-  citations: KbCitation[];
+  options: Array<KbStudyOption>;
+  answers: Array<string>;
+  citations: Array<KbCitation>;
   explanation: string | null;
   response: KbStudyResponse | null;
   unclear?: boolean;
@@ -2734,7 +2750,7 @@ export interface KbStudyRenameIn {
 
 /** The user's answer to one question in the current attempt. */
 export interface KbStudyResponse {
-  choices: string[];
+  choices: Array<string>;
   text: string | null;
   checked: boolean;
   score: number | null;
@@ -2753,7 +2769,7 @@ export interface KbStudyResult {
   total: number;
   mistakes: number;
   partly: number;
-  rows: KbStudyResultRow[];
+  rows: Array<KbStudyResultRow>;
 }
 
 export interface KbStudyResultRow {
@@ -2768,9 +2784,9 @@ export interface KbStudyRetake {
 
 /** The review of an open answer, kept in the attempt: shown again without asking the agent again. */
 export interface KbStudyReview {
-  ideas: KbStudyIdeaReview[];
-  model_answer: KbStudyModelPiece[];
-  also_right: KbStudyAlsoRight[];
+  ideas: Array<KbStudyIdeaReview>;
+  model_answer: Array<KbStudyModelPiece>;
+  also_right: Array<KbStudyAlsoRight>;
   comment: string | null;
 }
 
@@ -2797,7 +2813,7 @@ export interface KbStudyShelfEntry {
   page_id: string;
   kind: "deck" | "test";
   title: string;
-  folders: string[];
+  folders: Array<string>;
   opened_at: string;
   archived_at: string | null;
   archived_by: "auto" | "user" | null;
@@ -2806,7 +2822,7 @@ export interface KbStudyShelfEntry {
 
 /** «Clear now»: the user clears these marks (the agent never does). */
 export interface KbStudyUnclearClear {
-  item_ids: string[];
+  item_ids: Array<string>;
 }
 
 /** A card or test question marked «Unclear» (P3-b), as the «Clear now» row lists it. */
@@ -2819,7 +2835,7 @@ export interface KbStudyUnclearItem {
 }
 
 export interface KbStudyUnclearList {
-  items: KbStudyUnclearItem[];
+  items: Array<KbStudyUnclearItem>;
   scope: "folders" | "library" | "page";
 }
 
@@ -2845,18 +2861,18 @@ export interface KbTextPart {
 export interface KbThesis {
   text: string;
   label: "new" | "extends" | "contradicts" | "branch" | "covered";
-  wiki_refs: KbExplorePageRef[];
+  wiki_refs: Array<KbExplorePageRef>;
 }
 
 export interface KbTimelineBlock {
   kind: "timeline";
   title: string | null;
-  events: KbTimelineEvent[];
+  events: Array<KbTimelineEvent>;
 }
 
 export interface KbTimelineEvent {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   when: string | null;
   title: string;
@@ -2880,8 +2896,8 @@ export interface KbToolTarget {
 }
 
 export interface KbToolsSettings {
-  mcp: KbExternalItem[];
-  skills: KbExternalItem[];
+  mcp: Array<KbExternalItem>;
+  skills: Array<KbExternalItem>;
 }
 
 /** The background job that gives wiki materials their topic (EX2). ``not_ready``: no wiki engine to ask. */
@@ -2896,7 +2912,7 @@ export interface KbTopicLabelling {
 
 export interface KbTranslation {
   language: string | null;
-  fragments: KbTranslationFragment[];
+  fragments: Array<KbTranslationFragment>;
 }
 
 export interface KbTranslationFragment {
@@ -2906,12 +2922,12 @@ export interface KbTranslationFragment {
 }
 
 export interface KbUnusedExploreMaterials {
-  material_ids: string[];
+  material_ids: Array<string>;
 }
 
 export interface KbVerdict {
   id: string;
-  src: number[];
+  src: Array<number>;
   agent: boolean;
   text: string;
   reason: string | null;
@@ -2936,9 +2952,9 @@ export interface KbVisualPreflightRequest {
   engine?: "codex" | "claude_code" | "hermes" | "opencode" | null;
   model?: string | null;
   text?: string;
-  mentions?: KbRef[];
-  quotes?: KbQuote[];
-  attachments?: string[];
+  mentions?: Array<KbRef>;
+  quotes?: Array<KbQuote>;
+  attachments?: Array<string>;
   context?: KbOpenContext;
 }
 
@@ -2954,7 +2970,7 @@ export interface KbVisualPreflightResponse {
   text_only_available: boolean;
   draft_preserved: boolean;
   locator: KbVisualLocator | null;
-  compatible_models: KbCompatibleModel[];
+  compatible_models: Array<KbCompatibleModel>;
 }
 
 export interface KbWebLink {
@@ -2965,10 +2981,10 @@ export interface KbWebLink {
 
 /** Web lists, global or a chat's own (never = that chat's additions). */
 export interface KbWebRules {
-  never?: string[];
+  never?: Array<string>;
   only_on?: boolean;
-  only?: string[];
-  prefer?: string[];
+  only?: Array<string>;
+  prefer?: Array<string>;
 }
 
 export interface KbWebSearchDecide {
@@ -2981,15 +2997,15 @@ export interface KbWebSearchPart {
   id: string;
   engine: "codex" | "claude_code" | "hermes" | "opencode";
   query: string;
-  allowed_domains: string[];
-  blocked_domains: string[];
+  allowed_domains: Array<string>;
+  blocked_domains: Array<string>;
   status: "pending" | "allowed" | "denied" | "cancelled";
   auto: boolean;
   reason: string | null;
-  links: KbWebLink[];
+  links: Array<KbWebLink>;
   searcher?: "codex" | "claude_code" | "hermes" | "opencode" | null;
   rules?: KbRulesInForce | null;
-  hidden?: KbHiddenSite[];
+  hidden?: Array<KbHiddenSite>;
   execution?: "running" | "done" | "error" | "stopped" | "unknown" | null;
   started_at?: string | null;
   duration_ms?: number | null;
@@ -3008,16 +3024,16 @@ export interface KbWeeklyCheck {
   checkpoint: KbCheckpoint | null;
   created_at: string;
   updated_at: string;
-  decision_choices: ("download_local" | "openrouter_jev")[];
+  decision_choices: Array<"download_local" | "openrouter_jev">;
   decision_provider: "local" | "openrouter_jev" | null;
   retry_at: string | null;
   trigger: "manual" | "scheduled" | "missed_week";
   candidates_waiting: number;
-  candidate_ids: string[];
+  candidate_ids: Array<string>;
   new_versions: number;
   retractions: number;
   newer_contradictions: number;
-  notifications: KbCheckNotification[];
+  notifications: Array<KbCheckNotification>;
 }
 
 export interface KbWeeklySettings {
@@ -3042,7 +3058,7 @@ export interface KbWikiExecution {
   profile: KbWikiProcessingProfile;
   root_job_id: string;
   usage: KbWikiUsage;
-  stages: KbWikiStageUsage[];
+  stages: Array<KbWikiStageUsage>;
   observed_model: string | null;
   observed_effort: string | null;
   budget_characters?: number | null;
@@ -3052,7 +3068,7 @@ export interface KbWikiExecution {
 export interface KbWikiFile {
   name: "index" | "log";
   text: string;
-  links: KbBlockLink[];
+  links: Array<KbBlockLink>;
 }
 
 /** The agent's proposed correction of a wiki block after «That’s wrong»: before → after; the wiki changes only when the user presses «Fix in wiki» (``POST …/wiki-fixes/{id}/apply``), as their edit. */
@@ -3318,7 +3334,7 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: { q?: string | null; filter?: "all" | "pinned" | "recording"; folder_id?: string | null; limit?: number };
     body: never;
-    response: KbChatSummary[];
+    response: Array<KbChatSummary>;
     status: 200;
   };
   "POST /kb/chats": {
@@ -3374,7 +3390,7 @@ export interface KbEndpoints {
     path: { chat_id: string };
     query: Record<string, never>;
     body: never;
-    response: KbAnswerFrame[];
+    response: Array<KbAnswerFrame>;
     status: 200;
   };
   "GET /kb/chats/{chat_id}/events": {
@@ -3631,7 +3647,7 @@ export interface KbEndpoints {
   };
   "GET /kb/explore/findings": {
     path: Record<string, never>;
-    query: { area_id?: string | null; task_id?: string | null; include_covered?: boolean; cursor?: string | null; limit?: number; run_id?: string | null; show?: "active" | "new" | "seen" | "dismissed"; free_only?: boolean; year_from?: number | null; year_to?: number | null; types?: ("preprint" | "peer_reviewed" | "review" | "other")[] | null; sort?: "for_you" | "newest" | "cited" };
+    query: { area_id?: string | null; task_id?: string | null; include_covered?: boolean; cursor?: string | null; limit?: number; run_id?: string | null; show?: "active" | "new" | "seen" | "dismissed"; free_only?: boolean; year_from?: number | null; year_to?: number | null; types?: Array<"preprint" | "peer_reviewed" | "review" | "other"> | null; sort?: "for_you" | "newest" | "cited" };
     body: never;
     response: KbFindings;
     status: 200;
@@ -3850,7 +3866,7 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: Record<string, never>;
     body: never;
-    response: KbFolder[];
+    response: Array<KbFolder>;
     status: 200;
   };
   "POST /kb/folders": {
@@ -3955,7 +3971,7 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: Record<string, never>;
     body: never;
-    response: KbSpeechMaterial[];
+    response: Array<KbSpeechMaterial>;
     status: 200;
   };
   "GET /kb/imports/{material_id}": {
@@ -3983,14 +3999,14 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: { material_id?: string | null };
     body: never;
-    response: KbJob[];
+    response: Array<KbJob>;
     status: 200;
   };
   "POST /kb/jobs/retry-failed": {
     path: Record<string, never>;
     query: Record<string, never>;
     body: never;
-    response: KbJob[];
+    response: Array<KbJob>;
     status: 200;
   };
   "GET /kb/jobs/{job_id}": {
@@ -4053,7 +4069,7 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: { folder_id?: string | null; kind?: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image" | null };
     body: never;
-    response: KbMaterialSummary[];
+    response: Array<KbMaterialSummary>;
     status: 200;
   };
   "GET /kb/materials-activity/explore-unused": {
@@ -4144,7 +4160,7 @@ export interface KbEndpoints {
     path: { material_id: string };
     query: Record<string, never>;
     body: never;
-    response: KbCorrection[];
+    response: Array<KbCorrection>;
     status: 200;
   };
   "GET /kb/materials/{material_id}/delete-preview": {
@@ -4963,7 +4979,7 @@ export interface KbEndpoints {
     path: Record<string, never>;
     query: { kind?: "concept" | "note" | "folder" | "analysis" | "deck" | "test" | null; folder_id?: string | null };
     body: never;
-    response: KbPageSummary[];
+    response: Array<KbPageSummary>;
     status: 200;
   };
   "GET /kb/wiki/pages/{page_id}": {

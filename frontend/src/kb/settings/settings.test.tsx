@@ -70,11 +70,31 @@ describe('Settings window', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Appearance' }));
     await user.click(within(dialog).getByRole('radio', { name: 'Dark' }));
     expect(document.documentElement.dataset.theme).toBe('dark');
-    await user.click(within(dialog).getByRole('radio', { name: 'Large' }));
+    const globalSize = within(within(dialog).getByRole('group', { name: 'Text size' }));
+    await user.click(globalSize.getByRole('radio', { name: 'Large' }));
     expect(document.documentElement.dataset.textSize).toBe('l');
     expect(storedPrefs()).toMatchObject({ theme: 'dark', textSize: 'l' });
     await user.click(within(dialog).getByRole('radio', { name: 'System' }));
     expect(document.documentElement.dataset.theme).toBeUndefined();
+  });
+
+  it('sets the chat text independently of the interface and restores both from the persisted profile', async () => {
+    const user = userEvent.setup();
+    const app = renderKb();
+    const dialog = await openWithShortcut();
+    await user.click(within(dialog).getByRole('button', { name: 'Appearance' }));
+    const chatSize = within(within(dialog).getByRole('group', { name: 'Chat text size' }));
+    const globalSize = within(within(dialog).getByRole('group', { name: 'Text size' }));
+    await user.click(chatSize.getByRole('radio', { name: 'Large' }));
+    expect(globalSize.getByRole('radio', { name: 'Medium' })).toBeChecked();
+    expect(storedPrefs()).toMatchObject({ chatTextSize: 'l', textSize: 'm' });
+    await user.click(globalSize.getByRole('radio', { name: 'Small' }));
+    expect(chatSize.getByRole('radio', { name: 'Large' })).toBeChecked();
+    const saved = storedPrefs();
+    app.unmount();
+    renderKb({ prefs: saved });
+    expect((await screen.findByRole('region', { name: 'Chat' }))).toHaveAttribute('data-chat-text-size', 'l');
+    expect(document.documentElement.dataset.textSize).toBe('s');
   });
 
   it('without the package-2 backend, live rows say they couldn’t read — no dummy controls; rows with no route say "Not connected yet"', async () => {

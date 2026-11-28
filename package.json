@@ -1,6 +1,6 @@
 {
   "name": "skaz",
-  "version": "0.4.0-beta.1",
+  "version": "0.4.2",
   "private": true,
   "description": "Desktop assistant that listens along, transcribes with timestamps, answers about the moment, and keeps notes.",
   "author": "all0b0y",
@@ -9,6 +9,7 @@
     "dev": "node scripts/dev.mjs",
     "dev:vite": "electron-vite dev",
     "build": "electron-vite build",
+    "lint": "oxlint --config oxlint.config.mts --ignore-path .gitignore",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p electron/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -33,6 +34,7 @@
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
     "@playwright/test": "^1.64.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^6.5.0",
@@ -47,7 +49,9 @@
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "jsdom": "^30.1.2",
+    "oxlint": "1.95.0",
     "playwright": "^1.63.0",
+    "tsrs": "7.1.0-beta.tsrs5",
     "typescript": "^7.0.2",
     "vite": "^7.3.8",
     "vitest": "^5.0.4"

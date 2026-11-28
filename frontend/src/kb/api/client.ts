@@ -38,14 +38,14 @@ function visualRefusal(
   status: number, code: string | undefined, detail: string, data: unknown,
 ): KbVisualPreflightResponse | undefined {
   if (status !== 422 || (code !== 'VISUAL_UNSUPPORTED' && code !== 'VISUAL_TEXT_ONLY_UNAVAILABLE')
-    || !isRecord(data)) return;
+    || !isRecord(data)) { return; }
   const { engine, model_id, reason_code, title, locator, text_only_available, compatible_models } = data;
   if (!isEngine(engine) || !(typeof model_id === 'string' || model_id === null)
     || typeof reason_code !== 'string' || typeof title !== 'string' || !isRecord(locator)
     || typeof locator.material_id !== 'string' || typeof locator.label !== 'string'
     || typeof locator.source_kind !== 'string' || !isNullableNumber(locator.page)
     || !isNullableNumber(locator.timestamp_ms) || typeof text_only_available !== 'boolean'
-    || !Array.isArray(compatible_models) || !compatible_models.every(isCompatibleModel)) return;
+    || !Array.isArray(compatible_models) || !compatible_models.every(isCompatibleModel)) { return; }
   return {
     engine, model_id, reason_code, title, detail, compatible_models,
     text_only_available: code === 'VISUAL_UNSUPPORTED' && text_only_available,
@@ -70,19 +70,19 @@ interface CallOptions<R extends AnyRoute> {
 
 /** Fill `{param}` segments; every value is percent-encoded so it stays one path segment. */
 export function buildPath(template: string, params: Record<string, string | number> | undefined): string {
-  return template.replace(/\{([^}]+)\}/g, (_, key: string) => {
+  return template.replaceAll(/\{([^}]+)\}/g, (_, key: string) => {
     const value = params?.[key];
-    if (value === undefined || value === '') throw new Error(`Missing path parameter: ${key}`);
+    if (value === undefined || value === '') { throw new Error(`Missing path parameter: ${key}`); }
     return encodeURIComponent(String(value));
   });
 }
 
 function cleanQuery(query: Record<string, unknown> | undefined): Record<string, QueryValue> | undefined {
-  if (!query) return undefined;
+  if (!query) { return undefined; }
   const out: Record<string, QueryValue> = {};
   for (const [key, value] of Object.entries(query)) {
-    if (value === undefined || value === null) continue;
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') out[key] = value;
+    if (value === undefined || value === null) { continue; }
+    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') { out[key] = value; }
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -94,11 +94,11 @@ export class KbClient {
     const space = route.indexOf(' ');
     const method = route.slice(0, space) as HttpMethod;
     const template = route.slice(space + 1);
-    const path = buildPath(template, options.path as Record<string, string> | undefined);
+    const path = buildPath(template, options.path);
     const res = await this.bridge.request<Spec<R>['response']>({
       method,
       path,
-      query: cleanQuery(options.query as Record<string, unknown> | undefined),
+      query: cleanQuery(options.query),
       body: options.body,
     });
     if (!res.ok) {
@@ -112,7 +112,7 @@ export class KbClient {
   connectLibrary(path: string | null): Promise<KbLibrary> { return this.call('POST /kb/library', { body: { path } }); }
   retryLibrary(): Promise<KbLibrary> { return this.call('POST /kb/library/retry'); }
 
-  folders(): Promise<KbFolder[]> { return this.call('GET /kb/folders'); }
+  folders(): Promise<Array<KbFolder>> { return this.call('GET /kb/folders'); }
   createFolder(name: string): Promise<KbFolder> { return this.call('POST /kb/folders', { body: { name } }); }
   renameFolder(id: string, name: string): Promise<KbFolder> {
     return this.call('PATCH /kb/folders/{folder_id}', { path: { folder_id: id }, body: { name } });
@@ -121,7 +121,7 @@ export class KbClient {
     await this.call('DELETE /kb/folders/{folder_id}', { path: { folder_id: id } });
   }
 
-  materials(folderId?: string): Promise<KbMaterialSummary[]> {
+  materials(folderId?: string): Promise<Array<KbMaterialSummary>> {
     return this.call('GET /kb/materials', { query: folderId ? { folder_id: folderId } : {} });
   }
   material(id: string): Promise<KbMaterial> {
@@ -136,7 +136,7 @@ export class KbClient {
 
 /** Plain-English text for any failure, for showing in place. */
 export function errorText(error: unknown): string {
-  if (error instanceof KbApiError) return error.detail;
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof KbApiError) { return error.detail; }
+  if (error instanceof Error && error.message) { return error.message; }
   return 'Something went wrong. Try again.';
 }

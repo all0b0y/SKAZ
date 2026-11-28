@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, PREFS_KEY, WIKI_OPEN_DEFAULT, createPrefsStore, readPrefs } from './prefs';
 
+const read = (wikiOpen: unknown) => readPrefs({ getItem: () => JSON.stringify({ wikiOpen }) }).wikiOpen;
+
 describe('Renderer prefs of the new interface', () => {
   it('falls back to defaults for anything missing, unknown or out of range', () => {
     expect(readPrefs(null)).toEqual(DEFAULT_PREFS);
@@ -20,9 +22,15 @@ describe('Renderer prefs of the new interface', () => {
     expect(createPrefsStore(localStorage).getState().sideWidth).toBe(300);
   });
 
+  it('keeps the chat scale separate and uses its own default for older or invalid profiles', () => {
+    const readSizes = (values: object) => readPrefs({ getItem: () => JSON.stringify(values) });
+    expect(readSizes({ textSize: 'l' })).toMatchObject({ textSize: 'l', chatTextSize: 'm' });
+    expect(readSizes({ textSize: 's', chatTextSize: 'huge' })).toMatchObject({ textSize: 's', chatTextSize: 'm' });
+    expect(readSizes({ textSize: 'l', chatTextSize: 's' })).toMatchObject({ textSize: 'l', chatTextSize: 's' });
+  });
+
   it('wiki kind sections: Concepts open, the rest folded by default; each stored fold is validated on its own', () => {
     expect(DEFAULT_PREFS.wikiOpen).toEqual({ concept: true, note: false, analysis: false, folder: false, deck: false, test: false });
-    const read = (wikiOpen: unknown) => readPrefs({ getItem: () => JSON.stringify({ wikiOpen }) }).wikiOpen;
     expect(read({ concept: false, note: true, deck: 'yes', bogus: true })).toEqual({ ...WIKI_OPEN_DEFAULT, concept: false, note: true });
     expect(read(['concept'])).toEqual(WIKI_OPEN_DEFAULT);
     expect(read(null)).toEqual(WIKI_OPEN_DEFAULT);

@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { QuitController, type QuitDeps } from '../../../electron/quitController';
+import { QuitController } from '../../../electron/quitController';
+import type { QuitDeps } from '../../../electron/quitController';
 
 interface Harness {
   controller: QuitController;
-  events: string[];
+  events: Array<string>;
   hasUnsent: { value: boolean };
   confirm: { value: boolean };
   resolveStop: () => void;
@@ -12,11 +13,11 @@ interface Harness {
 }
 
 function makeHarness(opts: { hasUnsent?: boolean; confirm?: boolean } = {}): Harness {
-  const events: string[] = [];
+  const events: Array<string> = [];
   const hasUnsent = { value: opts.hasUnsent ?? false };
   const confirm = { value: opts.confirm ?? false };
-  let resolveStop = (): void => undefined;
-  let rejectStop = (_err: unknown): void => undefined;
+  let resolveStop: (() => void) | undefined;
+  let rejectStop: ((err: unknown) => void) | undefined;
 
   const deps = {
     hasUnsentAudio: vi.fn(() => hasUnsent.value),
@@ -40,14 +41,14 @@ function makeHarness(opts: { hasUnsent?: boolean; confirm?: boolean } = {}): Har
     }),
   };
 
-  const controller = new QuitController(deps as unknown as QuitDeps);
+  const controller = new QuitController(deps);
   return {
     controller,
     events,
     hasUnsent,
     confirm,
-    resolveStop: () => resolveStop(),
-    rejectStop: (err: unknown) => rejectStop(err),
+    resolveStop: () => resolveStop?.(),
+    rejectStop: (err: unknown) => rejectStop?.(err),
     deps,
   };
 }

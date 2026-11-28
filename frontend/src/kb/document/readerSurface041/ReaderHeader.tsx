@@ -1,6 +1,8 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { IconButton } from '../../ui/Button';
-import { Icon, type IconName } from '../../ui/Icon';
+import { Icon } from '../../ui/Icon';
+import type { IconName } from '../../ui/Icon';
 import './readerHeader.css';
 
 export interface ReaderHeaderProps {
@@ -24,10 +26,10 @@ export function ReaderHeader({
   typeLabel, typeIcon, typeStatus, expanded, onClose, onBack, onToggleExpanded, closeLabel = 'Close document', actions, more,
 }: ReaderHeaderProps) {
   useEffect(() => {
-    if (!onBack) return;
+    if (!onBack) { return; }
     const handleBack = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)
-        || event.altKey || event.shiftKey || event.key !== '[') return;
+        || event.altKey || event.shiftKey || event.key !== '[') { return; }
       event.preventDefault();
       onBack();
     };

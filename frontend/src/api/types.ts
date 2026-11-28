@@ -42,5 +42,5 @@ export interface Citation {
    * The answer text keeps those labels, so each footnote lands where it was cited.
    * Empty/absent on answers saved before the backend recorded it.
    */
-  labels?: string[];
+  labels?: Array<string>;
 }

@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { Icon } from '../ui';
 import { SourceMarks } from '../cite/SourceMarks';
-import { NOT_FROM_MATERIALS, PRACTICE, isAgentBasis, studyApi, type KbStudyCard, type KbStudyPart } from './api';
+import { NOT_FROM_MATERIALS, PRACTICE, isAgentBasis, studyApi } from './api';
+import type { KbStudyCard, KbStudyPart } from './api';
 import { useServices } from '../state/context';
 import type { StudyActions } from './useStudy';
 import { UnclearMark } from './Unclear';
@@ -20,6 +22,10 @@ const THROW_PX = 120;
 const pose = (d: number) => `translateY(${d * 13}px) scale(${1 - d * 0.035})`;
 
 type Pile = NonNullable<KbStudyPart['pile']>;
+function isElement(target: EventTarget): target is Element {
+  return Object.prototype.isPrototypeOf.call(Element.prototype, target);
+}
+
 type PassAction = 'know' | 'skip' | 'back' | 'restart';
 
 /** The pass as the block has it: the backend's, or (a block from before P3-d) the cards from its position on. */
@@ -28,12 +34,13 @@ export function pileOf(part: KbStudyPart): Pile {
 }
 
 /** What the pass looks like right after `action` (the request's answer confirms it). */
-function next(pile: Pile, action: PassAction, cardId: string | null, all: string[]): Pile {
-  if (action === 'restart') return { queue: all, known: 0, again: 0, can_back: false };
-  if (action === 'back') return pile; // the backend knows which card was skipped last
+function next(pile: Pile, action: PassAction, cardId: string | null, all: Array<string>): Pile {
+  if (action === 'restart') { return { queue: all, known: 0, again: 0, can_back: false }; }
+  if (action === 'back') { return pile; } // the backend knows which card was skipped last
   const rest = pile.queue.filter((id) => id !== cardId);
-  if (action === 'know') return { ...pile, queue: rest, known: pile.known + 1 };
-  return { ...pile, queue: [...rest, cardId!], can_back: true };
+  if (action === 'know') { return { ...pile, queue: rest, known: pile.known + 1 }; }
+  if (cardId === null) { return pile; }
+  return { ...pile, queue: [...rest, cardId], can_back: true };
 }
 
 /**
@@ -53,7 +60,8 @@ export function CardStack({ part, actions, onError, keys }: {
   const pile = pileOf(part);
   const byId = new Map(part.cards.map((c) => [c.id, c]));
   const queue = pile.queue.filter((id) => byId.has(id));
-  const top = queue[0] ? byId.get(queue[0])! : null;
+  const first = queue[0];
+  const top = first ? byId.get(first) ?? null : null;
   const back = part.side === 'answer';
   const [busy, setBusy] = useState(false);
   /** The card that just left the pile («I know this»): drawn until its drop ends. */
@@ -63,37 +71,37 @@ export function CardStack({ part, actions, onError, keys }: {
   const pending = useRef<{ id: string | null; kind: 'skip' | 'back'; from: string; dir: number } | null>(null);
 
   const act = async (call: () => Promise<KbStudyPart>) => {
-    if (busy) return false;
+    if (busy) { return false; }
     setBusy(true);
     onError(null);
     const res = await actions.run(call);
     setBusy(false);
-    if (!res.ok) onError(res.error);
+    if (!res.ok) { onError(res.error); }
     return res.ok;
   };
   const step = (action: PassAction, cardId: string | null) => {
-    if (busy) return;
+    if (busy) { return; }
     actions.optimistic({ ...part, side: 'question', pile: next(pile, action, cardId, part.cards.map((c) => c.id)) });
     void act(() => studyApi.pass(client, part.id, action, cardId));
   };
   const flip = () => {
-    if (!top || busy) return;
+    if (!top || busy) { return; }
     const side = back ? 'question' : 'answer';
     actions.optimistic({ ...part, side });
     void act(() => studyApi.move(client, part.id, { side }));
   };
   const skip = (from = 'none', dir = 1) => {
-    if (!top || busy) return;
+    if (!top || busy) { return; }
     pending.current = { id: top.id, kind: 'skip', from, dir };
     step('skip', top.id);
   };
   const know = () => {
-    if (!top || busy) return;
+    if (!top || busy) { return; }
     setLeaving(top);
     step('know', top.id);
   };
   const bringBack = () => {
-    if (!pile.can_back || busy) return;
+    if (!pile.can_back || busy) { return; }
     pending.current = { id: null, kind: 'back', from: 'none', dir: -1 };
     void act(() => studyApi.pass(client, part.id, 'back', null));
   };
@@ -101,14 +109,15 @@ export function CardStack({ part, actions, onError, keys }: {
   // Riffle in (skip) / back on top (←), once the pile has its new order. Reduced motion and jsdom: none.
   useLayoutEffect(() => {
     const motion = pending.current;
-    if (!motion) return;
+    if (!motion) { return; }
     const id = motion.kind === 'back' ? queue[0] ?? null : motion.id;
-    if (motion.kind === 'back' && (busy || !id)) return; // wait for the answer that says which card
+    if (motion.kind === 'back' && (busy || !id)) { return; } // wait for the answer that says which card
     pending.current = null;
-    const el = id ? els.current.get(id) : undefined;
-    if (!el || reduced || typeof el.animate !== 'function') return;
+    if (!id) { return; }
+    const el = els.current.get(id);
+    if (!el || reduced || typeof el.animate !== 'function') { return; }
     if (motion.kind === 'skip') {
-      const end = pose(Math.min(queue.indexOf(id!), DEPTH - 1));
+      const end = pose(Math.min(queue.indexOf(id), DEPTH - 1));
       const dir = motion.dir;
       el.animate([
         { transform: motion.from === 'none' ? pose(0) : motion.from, zIndex: 70 },
@@ -119,7 +128,7 @@ export function CardStack({ part, actions, onError, keys }: {
       // The pile fans out for a moment as the card is shuffled in at the bottom.
       queue.slice(0, DEPTH).forEach((other, d) => {
         const pe = els.current.get(other);
-        if (!pe || pe === el) return;
+        if (!pe || pe === el) { return; }
         const r = (d % 2 ? -1 : 1) * (3 + d * 1.5);
         pe.animate([{ transform: pose(d) }, { transform: `${pose(d)} rotate(${r}deg) translateX(${r * 2}px)` }, { transform: pose(d) }],
           { duration: 380, delay: 300, easing: 'ease-in-out' });
@@ -135,10 +144,11 @@ export function CardStack({ part, actions, onError, keys }: {
 
   // Keys act on the focused block only (the composer and other fields keep theirs).
   keys.current = (event: React.KeyboardEvent) => {
-    const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (target.closest('button') && (event.key === ' ' || event.key === 'Enter')) return; // the button's own
+    const target = event.target;
+    if (!isElement(target)) { return; }
+    if (target.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
+    if (target.closest('button') && (event.key === ' ' || event.key === 'Enter')) { return; } // the button's own
     if (event.key === ' ' || event.code === 'Space') { event.preventDefault(); flip(); }
     else if (event.key === 'ArrowRight') { event.preventDefault(); skip(); }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); bringBack(); }
@@ -148,27 +158,27 @@ export function CardStack({ part, actions, onError, keys }: {
   // Dragging the top card: a press without moving flips it; far enough sideways, it goes under the pile.
   const drag = useRef<{ x: number; y: number; dx: number; dy: number; el: HTMLDivElement } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (busy || (e.target as HTMLElement).closest('button, a, .kb-cns, [role="dialog"]')) return;
+    if (busy || (isElement(e.target) && e.target.closest('button, a, .kb-cns, [role="dialog"]'))) { return; }
     drag.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, el: e.currentTarget };
     e.currentTarget.setPointerCapture?.(e.pointerId);
     e.currentTarget.classList.add('is-drag');
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
-    if (!d) return;
+    if (!d) { return; }
     d.dx = e.clientX - d.x;
     d.dy = e.clientY - d.y;
-    if (!reduced) d.el.style.transform = `translate(${d.dx}px, ${d.dy * 0.35}px) rotate(${d.dx * 0.05}deg)`;
+    if (!reduced) { d.el.style.transform = `translate(${d.dx}px, ${d.dy * 0.35}px) rotate(${d.dx * 0.05}deg)`; }
   };
   const onPointerUp = () => {
     const d = drag.current;
     drag.current = null;
-    if (!d) return;
+    if (!d) { return; }
     d.el.classList.remove('is-drag');
     const from = d.el.style.transform || 'none';
     d.el.style.transform = pose(0);
     if (Math.abs(d.dx) < 6 && Math.abs(d.dy) < 6) { flip(); return; }
-    if (Math.abs(d.dx) > THROW_PX) skip(from, Math.sign(d.dx));
+    if (Math.abs(d.dx) > THROW_PX) { skip(from, Math.sign(d.dx)); }
   };
 
   if (part.cards.length === 0) {
@@ -191,10 +201,11 @@ export function CardStack({ part, actions, onError, keys }: {
       <div className="kb-st-deck">
         {!top && <DonePile part={part} pile={pile} onAgain={() => step('restart', null)} busy={busy} />}
         {queue.slice(0, DEPTH + 1).map((id, d) => {
-          const card = byId.get(id)!;
+          const card = byId.get(id);
+          if (!card) { return null; }
           const isTop = d === 0;
           return (
-            <div key={id} ref={(el) => { if (el) els.current.set(id, el); else els.current.delete(id); }}
+            <div key={id} ref={(el) => { if (el) { els.current.set(id, el); } else { els.current.delete(id); } }}
               className={`kb-st-pc${isTop ? ' is-top' : ''}${isTop && back ? ' is-back' : ''}`}
               style={{ transform: pose(Math.min(d, DEPTH)), zIndex: 50 - d, opacity: d >= DEPTH ? 0 : 1 }}
               aria-hidden={!isTop || undefined}

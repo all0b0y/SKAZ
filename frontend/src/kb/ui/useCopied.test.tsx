@@ -18,11 +18,12 @@ function Probe() {
 
 afterEach(() => { vi.useRealTimers(); });
 
+const state = () => screen.getByTestId('state').textContent;
+
 describe('useCopied — «Copied» is a moment, not a state', () => {
   it('turns back after COPIED_MS; copying again restarts the time; a failed copy clears it at once', () => {
     vi.useFakeTimers();
     render(<Probe />);
-    const state = () => screen.getByTestId('state').textContent;
     act(() => screen.getByText('ok').click());
     expect(state()).toBe('copied');
     act(() => { vi.advanceTimersByTime(COPIED_MS - 200); });
