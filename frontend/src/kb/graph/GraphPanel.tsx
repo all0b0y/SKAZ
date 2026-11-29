@@ -1,5 +1,5 @@
 import { useReducedMotion } from '../ui/motionLevel';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, WheelEvent } from 'react';
 
 const canvasPoint = (e: { currentTarget: HTMLCanvasElement; clientX: number; clientY: number }) => {
@@ -14,8 +14,10 @@ import { plural } from '../document/text';
 import { useLoad } from '../document/useLoad';
 import { useLibrary, useServices, useUi } from '../state/context';
 import { drawGraph, readPalette } from './draw';
-import { createSim, fit, pick, reheat, settle, step, toGraph, zoomAt } from './layout';
+import { createSim, fit, pick, refreshMetadata, toGraph, zoomAt } from './layout';
 import type { Sim, View } from './layout';
+import { startLayout } from './layoutSession';
+import type { LayoutSession } from './layoutSession';
 
 /** The hint line under the graph ("wheel — zoom …") gets its own strip: never drawn over labels. */
 const HINT_STRIP = 26;
@@ -30,7 +32,7 @@ function NodeCard({ sim, id }: { sim: Sim; id: string }) {
   const [cites, setCites] = useState<Array<KbCitation> | null>(null);
   useEffect(() => {
     let live = true;
-    setCites(null);
+
     client.call('GET /kb/wiki/pages/{page_id}', { path: { page_id: id } }).then((raw) => {
       if (!live) {
         return;
@@ -77,19 +79,29 @@ function NodeCard({ sim, id }: { sim: Sim; id: string }) {
 
 /** Graph of connections in a wide right panel (v4/v5): canvas, own force layout, no library. */
 export function GraphPanel() {
+  const libraryId = useLibrary((s) => s.library?.library_id);
+  return <GraphCanvasPanel key={libraryId ?? ''} />;
+}
+
+function GraphCanvasPanel() {
   const { client } = useServices();
   const folders = useLibrary((s) => s.folders);
   const openDocument = useUi((s) => s.openDocument);
   /** "Show the graph" from a page selects that page (QA C22). */
   const focus = useUi((s) => (s.right?.kind === 'graph' ? s.right.focus ?? null : null));
   const focusRef = useRef(focus);
-  focusRef.current = focus;
+  useLayoutEffect(() => { focusRef.current = focus; }, [focus]);
   const reduce = useReducedMotion() ?? false;
   const reduceRef = useRef(reduce);
   useLayoutEffect(() => { reduceRef.current = reduce; }, [reduce]);
   const [folderId, setFolderId] = useState('');
   const { state, reload } = useLoad<KbGraph>(`graph:${folderId}`, () => client.call('GET /kb/graph', { query: folderId ? { folder_id: folderId } : {} }));
   const graph = state.value;
+  const revision = useLibrary((s) => s.revision);
+  const seenRevision = useRef(revision);
+  useEffect(() => {
+    if (seenRevision.current !== revision) { seenRevision.current = revision; reload(); }
+  }, [revision, reload]);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simRef = useRef<Sim | null>(null);
@@ -101,12 +113,17 @@ export function GraphPanel() {
   const dragRef = useRef<{ node: string | null; sx: number; sy: number; vx: number; vy: number; moved: boolean } | null>(null);
   const frameRef = useRef(0);
   const sizeRef = useRef({ w: 0, h: 0 });
+  const session = useRef<LayoutSession | null>(null);
+  const startAfterSeed = useRef(false);
+  const [layoutFailed, setLayoutFailed] = useState(false);
+  const [scene, setScene] = useState<{ sim: Sim; graph: KbGraph } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
-  selectedRef.current = selected;
+  useLayoutEffect(() => { selectedRef.current = selected; }, [selected]);
 
-  const userFolders = folders.filter((f) => !f.system);
-  const slot = useCallback((id: string) => { const i = userFolders.findIndex((f) => f.id === id); return i >= 0 ? i : null; }, [userFolders]);
+  const userFolders = useMemo(() => folders.filter((f) => !f.system), [folders]);
+  const slots = useMemo(() => new Map(userFolders.map((folder, i) => [folder.id, i])), [userFolders]);
+  const slotsRef = useRef(slots);
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -130,55 +147,56 @@ export function GraphPanel() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (!fittedRef.current) { viewRef.current = fitView(sim, w, h); fittedRef.current = true; }
     drawGraph(ctx, sim, { view: viewRef.current, hover: hoverRef.current, selected: selectedRef.current },
-      readPalette(canvas, slot), w, h);
-  }, [slot]);
+      readPalette(canvas, (id) => slotsRef.current.get(id) ?? null), w, h);
+  }, []);
 
-  /** One frame now; keep animating only while the layout is still cooling (and motion is allowed). */
-  const request = useCallback(() => {
+  /** Input and a fresh snapshot share one paint; an idle view has no animation loop. */
+  const request = useCallback(function requestFrame() {
     if (frameRef.current) {
       return;
     }
-    frameRef.current = requestAnimationFrame(function loop() {
+    frameRef.current = requestAnimationFrame(() => {
       frameRef.current = 0;
       const sim = simRef.current;
-      // A queued repaint can outlive the motion mode that scheduled it.
-      const moving = sim && !reduceRef.current ? step(sim) : false;
-      // Until the user zooms or pans, the view follows the cooling layout — also after a node was
-      // dragged (not while it is held: the node stays under the pointer).
-      if (moving && !userViewRef.current && !dragRef.current?.node) {
-        fittedRef.current = false;
-      }
+      if (!sim || !canvasRef.current) { return; }
+      const drag = dragRef.current;
+      // Keep the displayed geometry under a click or pan; the worker keeps its newest result.
+      const moved = !drag || (drag.node && drag.moved) ? session.current?.consume() : false;
+      if (moved && !userViewRef.current && !dragRef.current) { fittedRef.current = false; }
       draw();
-      if (moving) {
-        frameRef.current = requestAnimationFrame(loop);
+      if (startAfterSeed.current) {
+        startAfterSeed.current = false;
+        const failed = () => { sim.settled = true; setLayoutFailed(true); };
+        try { session.current = startLayout(sim, reduceRef.current, requestFrame, failed); }
+        catch { failed(); } // Seed, selection and camera still work if worker startup fails.
       }
     });
   }, [draw]);
 
-  useEffect(() => {
-    if (!graph) {
-      return;
+  useLayoutEffect(() => { slotsRef.current = slots; request(); }, [slots, request]);
+  useLayoutEffect(() => { session.current?.motion(reduce); }, [reduce]);
+
+  useLayoutEffect(() => {
+    const old = simRef.current;
+    if (old && graph && (session.current || startAfterSeed.current) && refreshMetadata(old, graph)) {
+      setScene({ sim: old, graph }); request(); return;
     }
-    const sim = createSim(graph);
-    // Reduced motion: the final layout at once. Otherwise a short head start, then it cools on screen.
-    if (reduce) {
-      settle(sim);
-    }
-    else {
-      for (let i = 0; i < 80; i += 1) {
-      step(sim);
-    }
+    session.current?.dispose(); session.current = null; startAfterSeed.current = false;
+    hoverRef.current = null; dragRef.current = null;
+    if (!graph) { setScene(null); return; }
+    const sim = createSim(graph, 7, old?.byId);
+    if (!old || !sim.nodes.some((n) => old.byId.has(n.id))) {
+      fittedRef.current = false; userViewRef.current = false;
     }
     simRef.current = sim;
-    fittedRef.current = false;
-    userViewRef.current = false;
-    if (reduce) { const { w, h } = sizeRef.current; if (w && h) { viewRef.current = fitView(sim, w, h); fittedRef.current = true; } }
+    setScene({ sim, graph }); setLayoutFailed(false);
+    startAfterSeed.current = sim.nodes.length > 1;
     const focused = focusRef.current;
     setSelected((s) => (s && sim.byId.has(s) ? s
       : focused && sim.byId.has(focused) ? focused
         : (sim.nodes.find((n) => n.node.hub)?.id ?? sim.nodes[0]?.id ?? null)));
     request();
-  }, [graph, reduce, request]);
+  }, [graph, request]);
 
   useEffect(() => { if (focus && simRef.current?.byId.has(focus)) { setSelected(focus); } }, [focus]);
   useEffect(() => { request(); }, [selected, request]);
@@ -214,7 +232,10 @@ export function GraphPanel() {
     return () => ro.disconnect();
   }, [request, graph]);
 
-  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+  useLayoutEffect(() => () => {
+    cancelAnimationFrame(frameRef.current); frameRef.current = 0; startAfterSeed.current = false;
+    session.current?.dispose(); session.current = null; simRef.current = null;
+  }, []);
 
   const onPointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
     const sim = simRef.current;
@@ -223,6 +244,7 @@ export function GraphPanel() {
     }
     const p = canvasPoint(e);
     const node = pick(sim, viewRef.current, p.x, p.y);
+    userViewRef.current = true;
     dragRef.current = { node: node?.id ?? null, sx: e.clientX, sy: e.clientY, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
@@ -245,9 +267,8 @@ export function GraphPanel() {
         if (!n) { return; }
         const g = toGraph(viewRef.current, p.x, p.y);
         n.x = g.x; n.y = g.y; n.fixed = true;
-        if (!reduce) {
-          reheat(sim);
-        }
+        sim.geometryVersion += 1;
+        session.current?.drag(n, true);
       } else {
         viewRef.current = { ...viewRef.current, x: drag.vx + (e.clientX - drag.sx), y: drag.vy + (e.clientY - drag.sy) };
         userViewRef.current = true;
@@ -259,7 +280,7 @@ export function GraphPanel() {
     if (over !== hoverRef.current) { hoverRef.current = over; request(); }
     e.currentTarget.style.cursor = over ? 'pointer' : 'grab';
   };
-  const onPointerUp = () => {
+  const finishPointer = (cancelled: boolean) => {
     const drag = dragRef.current;
     dragRef.current = null;
     const sim = simRef.current;
@@ -267,10 +288,11 @@ export function GraphPanel() {
       return;
     }
     const node = drag.node ? sim.byId.get(drag.node) : undefined;
-    if (node) { node.fixed = false; }
-    if (drag.node && !drag.moved) {
+    if (node?.fixed) { node.fixed = false; session.current?.drag(node, false); }
+    if (!cancelled && drag.node && !drag.moved) {
       setSelected(drag.node);
     }
+    request();
   };
   const onWheel = (e: WheelEvent<HTMLCanvasElement>) => {
     const p = canvasPoint(e);
@@ -283,18 +305,20 @@ export function GraphPanel() {
     if (!sim || sim.nodes.length === 0) {
       return;
     }
-    const order = [...sim.nodes].sort((a, b) => ((sim.adj.get(b.id)?.size ?? 0) - (sim.adj.get(a.id)?.size ?? 0)) || a.node.title.localeCompare(b.node.title));
-    const i = order.findIndex((n) => n.id === selected);
     const { w, h } = sizeRef.current;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      userViewRef.current = true;
+      const order = [...sim.nodes].sort((a, b) => b.links - a.links || a.node.title.localeCompare(b.node.title));
+      const i = order.findIndex((n) => n.id === selected);
       const delta = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
       const next = order[(i + order.length + delta) % order.length];
       e.preventDefault();
       if (next) { setSelected(next.id); }
     }
     else if (e.key === 'Enter' && selected) { e.preventDefault(); openDocument({ type: 'page', id: selected }); }
-    else if (e.key === '+' || e.key === '=') { viewRef.current = zoomAt(viewRef.current, w / 2, h / 2, 1.25); request(); }
-    else if (e.key === '-') { viewRef.current = zoomAt(viewRef.current, w / 2, h / 2, 0.8); request(); }
+    else if (e.key === '+' || e.key === '=' || e.key === '-') {
+      userViewRef.current = true; viewRef.current = zoomAt(viewRef.current, w / 2, h / 2, e.key === '-' ? 0.8 : 1.25); request();
+    }
     else if (e.key === '0') {
       // Fit and follow again (QA C5): a snapshot fit while the layout still moves after a drag
       // would leave the graph a small blob once it settles.
@@ -359,23 +383,26 @@ export function GraphPanel() {
                 aria-label={`Graph of ${plural(graph.nodes.length, 'page')} and ${plural(graph.edges.length, 'link')}. Arrow keys choose a node, Enter opens it.`}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
-                onPointerUp={onPointerUp}
-                onPointerCancel={onPointerUp}
+                onPointerUp={() => finishPointer(false)}
+                onPointerCancel={() => finishPointer(true)}
+                onLostPointerCapture={() => finishPointer(true)}
                 onPointerLeave={() => { if (!dragRef.current && hoverRef.current) { hoverRef.current = null; request(); } }}
                 onWheel={onWheel}
                 onDoubleClick={(e) => { const sim = simRef.current; const p = canvasPoint(e); const n = sim && pick(sim, viewRef.current, p.x, p.y); if (n) { openDocument({ type: 'page', id: n.id }); } }}
                 onKeyDown={onKey}
               />
-              <p className="kb-graph__hint" aria-hidden="true">wheel — zoom · drag — move · click — select</p>
+              {layoutFailed
+                ? <p className="kb-graph__hint" role="status">Using initial positions. You can still explore the graph.</p>
+                : <p className="kb-graph__hint" aria-hidden="true">wheel — zoom · drag — move · click — select</p>}
             </>
           )}
         </div>
-        {graph && selected && simRef.current?.byId.has(selected) && <NodeCard sim={simRef.current} id={selected} />}
+        {scene && scene.graph === graph && selected && scene.sim.byId.has(selected) && <NodeCard key={selected} sim={scene.sim} id={selected} />}
         {graph && graph.nodes.length > 0 && (
           <div className="kb-graph__legend">
             {userFolders.filter((f) => usedFolders.has(f.id)).map((f) => {
-              const index = slot(f.id);
-              if (index === null) { return null; }
+              const index = slots.get(f.id);
+              if (index === undefined) { return null; }
               return <FolderTag key={f.id} name={f.name} tone={`var(--kb-folder-${(index % 4) + 1})`} />;
             })}
             <span className="kb-graph__key"><span className="kb-ringdot" aria-hidden="true" />rings — concept in several folders</span>

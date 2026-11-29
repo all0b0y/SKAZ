@@ -1,4 +1,5 @@
 import { cssColor, toCss } from '../ui/color';
+import { drawEdges } from './edgeLayer';
 import { placeLabels, toScreen } from './layout';
 import type { Sim, View } from './layout';
 
@@ -49,25 +50,14 @@ export function drawGraph(ctx: CanvasRenderingContext2D, sim: Sim, state: DrawSt
   const lit = (id: string) => !focus || id === focus || (near?.has(id) ?? false);
   ctx.clearRect(0, 0, width, height);
 
-  for (const { a, b, edge } of sim.edges) {
-    const hot = focus !== null && (a.id === focus || b.id === focus);
-    ctx.globalAlpha = focus ? (hot ? 0.9 : 0.08) : 0.55;
-    ctx.strokeStyle = hot ? palette.accent : palette.line;
-    ctx.lineWidth = hot ? 1.4 : 1;
-    ctx.setLineDash(edge.cross_folder ? [4, 3] : []);
-    const p = toScreen(view, a);
-    const q = toScreen(view, b);
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(q.x, q.y);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  drawEdges(ctx, sim, view, width, height, focus, palette.line, palette.accent);
 
   const scale = Math.max(0.8, Math.min(view.k, 1.6));
   for (const n of sim.nodes) {
     const p = toScreen(view, n);
     const r = n.r * scale;
+    const outer = r + 5 + n.node.folder_ids.length * 2.6;
+    if (p.x < -outer || p.y < -outer || p.x > width + outer || p.y > height + outer) { continue; }
     const colours = n.node.folder_ids.map(palette.folder).filter((c): c is string => c !== null);
     ctx.globalAlpha = lit(n.id) ? 1 : 0.18;
     ctx.fillStyle = colours[0] ?? palette.muted;
@@ -94,7 +84,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, sim: Sim, state: DrawSt
   ctx.textBaseline = 'top';
   ctx.font = font(true); // measured bold: a label never grows into its neighbour when it becomes bold
   // Labels that would sit on each other are left out (QA C5); zooming in shows more.
-  for (const label of placeLabels(sim, view, focus, selected, (text) => ctx.measureText(text).width, scale)) {
+  for (const label of placeLabels(sim, view, focus, selected, (text) => ctx.measureText(text).width, scale, { width, height })) {
     ctx.globalAlpha = lit(label.id) ? 1 : 0.2;
     ctx.font = font(label.id === focus || label.id === selected);
     // A halo in the pane colour keeps labels readable over edges.
