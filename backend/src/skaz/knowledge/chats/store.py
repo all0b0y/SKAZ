@@ -110,11 +110,21 @@ class ChatRepository:
 
     def list_all(self, *, pinned_only: bool = False, recording_only: bool = False,
                  folder_id: str | None = None, ids: Iterable[str] | None = None,
-                 limit: int | None = None) -> list[Chat]:
+                 limit: int | None = None, query: str | None = None, paged: bool = False,
+                 after_key: str | None = None, after_id: str | None = None) -> list[Chat]:
         clauses: list[str] = ["id != ?"]
         args: list[Any] = [WIKI_STUDY_CHAT_ID]
         if pinned_only:
             clauses.append("pinned = 1")
+        if query and query.strip():
+            expression = fts_query(query)
+            if expression is None:
+                return []
+            clauses.append('id IN (SELECT chat_id FROM chat_fts WHERE chat_fts MATCH ?)')
+            args.append(expression)
+        if after_id is not None:
+            clauses.append('(updated_at,id) < (?,?)')
+            args.extend((after_key, after_id))
         if recording_only:
             clauses.append("recording_material_id IS NOT NULL")
         if folder_id is not None:
@@ -127,7 +137,8 @@ class ChatRepository:
             clauses.append(f"id IN ({','.join('?' * len(wanted))})")
             args.extend(wanted)
         where = f" WHERE {' AND '.join(clauses)}"
-        sql = f"SELECT {_CHAT_SELECT} FROM chat_threads{where} ORDER BY updated_at DESC, rowid DESC"
+        tie = 'id' if paged else 'rowid'
+        sql = f"SELECT {_CHAT_SELECT} FROM chat_threads{where} ORDER BY updated_at DESC, {tie} DESC"
         if limit is not None:
             sql += " LIMIT ?"
             args.append(limit)

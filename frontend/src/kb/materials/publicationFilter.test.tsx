@@ -4,8 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createFakeKb } from '../api/fake';
-import { contractFixtures as f } from '../api/fake/fixtures';
-import type { KbAreaMaterial } from '../../api/kb/types.gen';
+
 import { createFakeBridge, docWorld } from '../test/fakeBridge';
 import { createServices, KbServicesProvider } from '../state/context';
 import { MarksClientsProvider } from '../material/marksClients';
@@ -15,16 +14,13 @@ import { lastYears, windowDates } from './publicationWindow';
 
 afterEach(() => cleanup());
 
-function dated(id: string): KbAreaMaterial {
-  const material = f.KbDatedMaterials.materials[0];
-  if (!material) { throw new Error('Missing publication fixture'); }
-  return { ...material, material_id: id };
-}
-
 function mount(edit?: (kb: ReturnType<typeof createFakeKb>) => void) {
   const kb = createFakeKb();
   edit?.(kb);
-  const services = createServices(createFakeBridge(docWorld()).bridge, null, { capture: null });
+  const world = docWorld();
+  world.publicationYears = Object.fromEntries(world.materials.filter((m) => m.id !== 'm-ce').map((m) => [m.id, m.id === 'm-lec8' ? new Date().getFullYear() : 1980]));
+  const fake = createFakeBridge(world);
+  const services = createServices(fake.bridge, null, { capture: null });
   render(
     <KbServicesProvider services={services}>
       <MotionProvider>
@@ -34,7 +30,7 @@ function mount(edit?: (kb: ReturnType<typeof createFakeKb>) => void) {
       </MotionProvider>
     </KbServicesProvider>,
   );
-  return { kb, user: userEvent.setup() };
+  return { kb, fake, user: userEvent.setup() };
 }
 
 describe('window helpers', () => {
@@ -55,15 +51,16 @@ describe('library date filter', () => {
 
   it('a chosen window narrows the table to materials published inside it and lists unknown dates apart', async () => {
     const year = new Date().getFullYear();
-    const { kb, user } = mount((k) => {
-      k.freshness.filter_dates = vi.fn(async () => ({ materials: [dated('m-lec8')], unknown_date: [dated('m-ce')], next_cursor: null }));
-    });
+    const { fake, user } = mount();
     await screen.findByRole('grid', { name: 'Materials' });
     await user.click(screen.getByRole('button', { name: /Any time/ }));
     await user.click(await screen.findByRole('menuitem', { name: new RegExp(`Last 3 years \\(${year - 2}–${year}\\)`) }));
     expect(await screen.findByRole('button', { name: `Looking at ${year - 2}–${year}. Change the publication window` })).toBeInTheDocument();
-    expect(kb.freshness.filter_dates).toHaveBeenCalledWith({ dates: { from_date: `${year - 2}-01-01`, to_date: `${year}-12-31`, unknown: 'separate' } });
-    const table = screen.getByRole('grid', { name: 'Materials' });
+    await screen.findByRole('region', { name: 'Publication date unknown' });
+    for (const date_section of ['known', 'unknown']) {
+      expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'GET', path: '/kb/materials', query: expect.objectContaining({ date_section, year_from: year - 2, year_to: year, limit: 51 }) }));
+    }
+    const table = await screen.findByRole('grid', { name: 'Materials' });
     await waitFor(() => expect(within(table).queryByRole('button', { name: 'Lecture 7 — the second law' })).not.toBeInTheDocument());
     expect(within(table).getByRole('button', { name: 'Lecture 8 — entropy' })).toBeInTheDocument();
     expect(within(table).queryByRole('button', { name: 'Cross-entropy explained' })).not.toBeInTheDocument();
@@ -73,31 +70,30 @@ describe('library date filter', () => {
   });
 
   it('Any time brings every material back', async () => {
-    const { user } = mount((k) => {
-      k.freshness.filter_dates = async () => ({ materials: [dated('m-lec8')], unknown_date: [], next_cursor: null });
-    });
+    const { user } = mount();
     await screen.findByRole('grid', { name: 'Materials' });
     await user.click(screen.getByRole('button', { name: /Any time/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Last 5 years/ }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Lecture 7 — the second law' })).not.toBeInTheDocument());
+    await screen.findByRole('region', { name: 'Publication date unknown' });
+    expect(screen.queryByRole('button', { name: 'Lecture 7 — the second law' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Looking at/ }));
     await user.click(await screen.findByRole('menuitem', { name: 'Any time' }));
     expect(await screen.findByRole('button', { name: 'Lecture 7 — the second law' })).toBeInTheDocument();
   });
 
   it('follows the cursor to the end and says so when the filter cannot be read', async () => {
-    const pages = [{ materials: [dated('m-lec8')], unknown_date: [], next_cursor: 'c2' }, { materials: [dated('m-lec7')], unknown_date: [], next_cursor: null }];
+    const pages = [{ checked: 32, next_id: 'c2' }, { checked: 1, next_id: null }];
     let n = 0;
-    const { kb, user } = mount((k) => { k.freshness.filter_dates = vi.fn(async () => pages[n++]!); });
+    const { kb, user } = mount((k) => { k.freshness.prepare_index = vi.fn(async () => pages[n++]!); });
     await screen.findByRole('grid', { name: 'Materials' });
     await user.click(screen.getByRole('button', { name: /Any time/ }));
     await user.click(await screen.findByRole('menuitem', { name: /Last 10 years/ }));
-    await waitFor(() => expect(kb.freshness.filter_dates).toHaveBeenCalledTimes(2));
-    expect(kb.freshness.filter_dates).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'c2' }));
-    expect(await screen.findByRole('button', { name: 'Lecture 7 — the second law' })).toBeInTheDocument();
+    await waitFor(() => expect(kb.freshness.prepare_index).toHaveBeenCalledTimes(2));
+    expect(kb.freshness.prepare_index).toHaveBeenLastCalledWith({ after_id: 'c2', limit: 32 });
+    expect(await screen.findByRole('button', { name: 'Lecture 8 — entropy' })).toBeInTheDocument();
 
     cleanup();
-    const failing = mount((k) => { k.freshness.filter_dates = async () => { throw new Error('No dates yet.'); }; });
+    const failing = mount((k) => { k.freshness.prepare_index = async () => { throw new Error('No dates yet.'); }; });
     await screen.findByRole('grid', { name: 'Materials' });
     await failing.user.click(screen.getByRole('button', { name: /Any time/ }));
     await failing.user.click(await screen.findByRole('menuitem', { name: /Last 3 years/ }));

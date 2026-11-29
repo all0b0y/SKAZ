@@ -109,6 +109,14 @@ class KbFragment(BaseModel):
     corrections: list[str]
 
 
+class KbPassage(BaseModel):
+    material_id: str
+    title: str
+    kind: MaterialKind
+    illustrated: bool
+    fragments: list[KbFragment]
+
+
 class KbCorrectionCounts(BaseModel):
     applied: int
     doubtful: int

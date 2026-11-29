@@ -559,11 +559,12 @@ class ChatService:
     # -- reading ----------------------------------------------------------------
 
     async def list_chats(self, *, query: str | None = None, filter: ListFilter = "all",
-                   folder_id: str | None = None, limit: int | None = None) -> list[ChatView]:
+                   folder_id: str | None = None, limit: int | None = None, paged: bool = False,
+                   after_key: str | None = None, after_id: str | None = None) -> list[ChatView]:
         def load() -> list[Chat]:
-            ids = self.repo.search(query) if query and query.strip() else None
             return self.repo.list_all(pinned_only=filter == "pinned", recording_only=filter == "recording",
-                                      folder_id=folder_id, ids=ids, limit=limit)
+                                      folder_id=folder_id, query=query, limit=limit, paged=paged,
+                                      after_key=after_key, after_id=after_id)
 
         chats, waiting = await disk_call(lambda: (load(), self._waiting_chats()))
         return [self._view(chat, waiting) for chat in chats]
@@ -594,12 +595,12 @@ class ChatService:
         snapshot += [ChatEvent(cursor, "message", message.id, message=message) for message in messages]
         return snapshot, cursor
 
-    async def list_events(self, after: int, wait: float) -> tuple[list[ChatView], int]:
+    async def list_events(self, after: int, wait: float, *, limit: int | None = None) -> tuple[list[ChatView], int]:
         await self._list.wait(after, wait)
         changed = self._list.after(after)
         cursor = self._list.cursor
-        if changed is None:
-            return await self.list_chats(), cursor
+        if changed is None or (limit is not None and len(changed) > limit):
+            return await self.list_chats(limit=limit), cursor
         chats, waiting = await disk_call(lambda: (self.repo.list_all(ids=changed), self._waiting_chats()))
         return [self._view(chat, waiting) for chat in chats], cursor
 

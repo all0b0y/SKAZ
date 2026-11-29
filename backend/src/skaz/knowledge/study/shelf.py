@@ -85,7 +85,8 @@ class StudyShelf:
     # -- what it holds ----------------------------------------------------------------------------
 
     def _pages(self) -> list[PageRecord]:
-        return [page for page in self.study.kb.page_repo.list_all() if page.kind in STUDY_KINDS]
+        repo = self.study.kb.page_repo
+        return repo.list_all(kind='deck') + repo.list_all(kind='test')
 
     def _page(self, page_id: str) -> PageRecord:
         record = self.study.kb.page_repo.get(page_id)
@@ -99,19 +100,14 @@ class StudyShelf:
 
     def sweep(self) -> None:
         """A row for every page (its days start now) and every test unopened for 60 days archived."""
-        pages = self._pages()
         now = self._clock()
         limit = _stamp(now - ARCHIVE_TEST_AFTER)
-        tests = [page.id for page in pages if page.kind == "test"]
         with self.db.write() as connection:
-            connection.executemany("INSERT OR IGNORE INTO study_shelf(page_id, opened_at) VALUES (?, ?)",
-                                   [(page.id, _stamp(now)) for page in pages])
-            for start in range(0, len(tests), 500):
-                chunk = tests[start: start + 500]
-                marks = ",".join("?" for _ in chunk)
-                connection.execute(
-                    "UPDATE study_shelf SET archived_at = ?, archived_by = 'auto' WHERE archived_at IS NULL "
-                    f"AND opened_at <= ? AND page_id IN ({marks})", (_stamp(now), limit, *chunk))
+            connection.execute("INSERT INTO study_shelf(page_id,opened_at) SELECT p.id,? FROM pages p "
+                               "WHERE p.kind IN ('deck','test') AND NOT EXISTS "
+                               "(SELECT 1 FROM study_shelf s WHERE s.page_id=p.id)", (_stamp(now),))
+            connection.execute("UPDATE study_shelf SET archived_at=?,archived_by='auto' WHERE archived_at IS NULL "
+                               "AND opened_at <= ? AND page_id IN (SELECT id FROM pages WHERE kind='test')", (_stamp(now), limit))
 
     def _learned(self, page_id: str) -> bool:
         """Every card of the deck is learned; a deck that can't be read now is not said to be."""
@@ -123,13 +119,13 @@ class StudyShelf:
         return bool(cards) and all(
             group_of(states.get(card.id) or CardState(card.id, page_id)) == "known" for card in cards)
 
-    def _suggests(self, page: PageRecord, row: Any, now: datetime) -> bool:
-        if page.kind != "deck" or row["archived_at"] is not None:
+    def _suggests(self, page_id: str, kind: str, row: Any, now: datetime) -> bool:
+        if kind != "deck" or row["archived_at"] is not None:
             return False
         opened = _when(row["opened_at"])
         kept = row["suggestion_kept_at"]
         quiet_since = max(opened, _when(kept)) if kept else opened
-        return now - quiet_since >= SUGGEST_DECK_AFTER and self._learned(page.id)
+        return now - quiet_since >= SUGGEST_DECK_AFTER and self._learned(page_id)
 
     def listing(self) -> list[ShelfEntry]:
         """Every saved deck and test with where it stands now, by title."""
@@ -139,14 +135,47 @@ class StudyShelf:
         return [
             ShelfEntry(page.id, page.kind, page.title, tuple(page.folders), row["opened_at"],
                        row["archived_at"], cast("ArchivedBy | None", row["archived_by"]),
-                       self._suggests(page, row, now))
+                       self._suggests(page.id, page.kind, row, now))
             for page in self._pages()
             if (row := rows.get(page.id)) is not None
         ]
 
+    def counts(self) -> dict[str, int]:
+        self.sweep()
+        counts = {'decks': 0, 'tests': 0, 'archived': 0}
+        with self.db.read() as conn:
+            for kind, archived, count in conn.execute(
+                "SELECT p.kind,s.archived_at IS NOT NULL,count(*) FROM pages p JOIN study_shelf s ON s.page_id=p.id "
+                "WHERE p.kind IN ('deck','test') GROUP BY p.kind,s.archived_at IS NOT NULL"):
+                counts['archived' if archived else kind + 's'] += count
+        return counts
+
+    def section(self, section: str, after_key: str | None, after_id: str | None, limit: int) -> list[ShelfEntry]:
+        self.sweep()
+        scope = "p.kind IN ('deck','test') AND s.archived_at IS NOT NULL" if section == 'archived' else 'p.kind=? AND s.archived_at IS NULL'
+        args = [] if section == 'archived' else ['deck' if section == 'decks' else 'test']
+        if after_id is not None and after_key is not None:
+            scope += ' AND (p.title COLLATE NOCASE,p.id) > (?,?)'
+            args.extend((after_key, after_id))
+        with self.db.read() as conn:
+            rows = conn.execute('SELECT p.id,p.title,p.kind,s.* FROM pages p JOIN study_shelf s ON s.page_id=p.id '
+                                f'WHERE {scope} ORDER BY p.title COLLATE NOCASE,p.id LIMIT ?', (*args, limit)).fetchall()
+            folders: dict[str, list[str]] = {row['id']: [] for row in rows}
+            if folders:
+                marks = ','.join('?' * len(folders))
+                for page, folder in conn.execute(f'SELECT page_id,folder_id FROM page_folders WHERE page_id IN ({marks}) ORDER BY rowid', tuple(folders)):
+                    folders[page].append(folder)
+        now = self._clock()
+        return [ShelfEntry(r['id'], r['kind'], r['title'], tuple(folders[r['id']]), r['opened_at'], r['archived_at'], r['archived_by'],
+                           self._suggests(r['id'], r['kind'], r, now)) for r in rows]
+
     def entry(self, page_id: str) -> ShelfEntry:
-        self._page(page_id)
-        return next(item for item in self.listing() if item.page_id == page_id)
+        page = self._page(page_id)
+        self.sweep()
+        with self.db.read() as conn:
+            row = conn.execute('SELECT * FROM study_shelf WHERE page_id=?', (page_id,)).fetchone()
+        return ShelfEntry(page_id, page.kind, page.title, tuple(page.folders), row['opened_at'], row['archived_at'], row['archived_by'],
+                          self._suggests(page_id, page.kind, row, self._clock()))
 
     def stored_archived_ids(self) -> set[str]:
         """Archived as last swept (reading it changes nothing)."""

@@ -1,3 +1,4 @@
+import { FolderSelect } from '../library/folderDirectory';
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { errorText } from '../api/client';
@@ -370,11 +371,9 @@ export function AddMaterialModal() {
                 </span>
               ) : (
                 <span className="kb-select">
-                  <select aria-labelledby="kb-add-folder" value={folderId}
-                    onChange={(e) => { if (e.target.value === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(e.target.value); } }}>
-                    {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                    <option value="__new">New folder…</option>
-                  </select>
+                  <FolderSelect aria-labelledby="kb-add-folder" value={folderId}
+                    finalOption={<option value="__new">New folder…</option>}
+                    onValue={(id) => { if (id === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(id); } }} />
                   <Icon name="chevronDown" size={12} className="kb-select__chev" />
                 </span>
               )}

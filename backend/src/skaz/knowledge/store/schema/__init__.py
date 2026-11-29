@@ -17,6 +17,7 @@ from . import (
     agent_sessions,
     agent_usage,
     areas,
+    card_ranges,
     chat_summaries,
     chats,
     core,
@@ -25,6 +26,7 @@ from . import (
     extensions,
     freshness,
     ingest,
+    library_access,
     maintenance,
     material_activity,
     repeats,
@@ -70,6 +72,8 @@ MODULES: tuple[SchemaModule, ...] = (
     study_shelf,
     material_activity,
     extensions,
+    library_access,
+    card_ranges,
 )
 
 _VERSIONS_SQL = """

@@ -48,6 +48,7 @@ export interface FakeWorld {
   library: KbLibrary;
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
+  publicationYears?: Record<string, number>;
   corrections: Array<KbCorrection>;
   /** Fragments left out as instructions to an AI, by material. */
   excluded: Record<string, Array<FakeExcluded>>;
@@ -1125,6 +1126,12 @@ const STUDY_ROUTES: FakeRoutes = {
   }],
 };
 
+function scopedMaterials(w: FakeWorld, query: { folder_id?: string | null; group?: string | null; kind?: string | null }) {
+  const groups: Record<string, Array<KbMaterial['kind']>> = { documents: ['pdf', 'book', 'docx'], recordings: ['audio', 'video', 'video_link', 'recording'], images: ['image'], links: ['web'], text: ['text'] };
+  const group = groups[String(query.group)];
+  return w.materials.filter((m) => (!query.folder_id || m.folder_id === query.folder_id) && (!query.kind || m.kind === query.kind) && (!group || group.includes(m.kind)));
+}
+
 // ---- The typed route table ------------------------------------------------------------------
 
 type Spec<R extends KbRoute> = KbEndpoints[R];
@@ -1165,7 +1172,16 @@ const ROUTES: FakeRoutes = {
     return w.library;
   }],
   'POST /kb/library/retry': [200, (w) => w.library],
-  'GET /kb/folders': [200, (w) => w.folders.map((f) => ({ ...f, material_count: w.materials.filter((m) => m.folder_id === f.id).length }))],
+  'GET /kb/folders/totals': [200, (w) => ({ folders: w.folders.length, materials: w.materials.length })],
+  'GET /kb/folders': [200, (w, { query }) => {
+    const rank = (f: KbFolder) => f.id === 'fld-inbox' ? 0 : f.id === 'fld-explore' ? 1 : f.system ? 2 : 3;
+    const cmp = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1;
+    return w.folders.filter((f) => (!query.id || f.id === query.id) && (!query.user_only || !f.system)
+      && (!query.q || f.name.toLowerCase().includes(String(query.q).toLowerCase()))
+      && (!query.after_id || (rank(f) - Number(query.after_rank) || cmp(f.name.toLowerCase(), String(query.after_key).toLowerCase()) || cmp(f.id, String(query.after_id))) > 0))
+      .sort((a, b) => rank(a) - rank(b) || cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.id, b.id))
+      .slice(0, Number(query.limit ?? w.folders.length)).map((f) => ({ ...f, material_count: w.materials.filter((m) => m.folder_id === f.id).length }));
+  }],
   'POST /kb/folders': [201, (w, { body }) => {
     const name = String(body.name ?? '').trim();
     if (!name) {
@@ -1202,9 +1218,32 @@ const ROUTES: FakeRoutes = {
   }],
 
   // -- materials --
-  'GET /kb/materials': [200, (w, { query }) => w.materials
-    .filter((m) => (!query.folder_id || m.folder_id === query.folder_id) && (!query.kind || m.kind === query.kind))
-    .map((m) => summaryOf(w, m))],
+  'POST /kb/materials/publication-index': [200, () => ({ checked: 0, next_id: null })],
+  'GET /kb/materials/publication-counts': [200, (w, { query }) => {
+    const result = { known: 0, unknown: 0 };
+    for (const m of scopedMaterials(w, query)) {
+      const year = w.publicationYears?.[m.id];
+      if (year === undefined) { result.unknown++; }
+      else if (year >= Number(query.year_from) && year <= Number(query.year_to)) { result.known++; }
+    }
+    return result;
+  }],
+  'GET /kb/materials': [200, (w, { query }) => {
+    let matches = scopedMaterials(w, query).filter((m) => {
+      const year = w.publicationYears?.[m.id];
+      return !query.date_section || (query.date_section === 'unknown' ? year === undefined : year !== undefined && year >= Number(query.year_from) && year <= Number(query.year_to));
+    });
+    if (query.limit !== undefined) {
+      const key = (m: KbMaterial) => query.order === 'name' ? m.title.toLowerCase() : m.created_at;
+      const compare = (a: string, b: string) => a < b ? -1 : Number(a > b);
+      const direction = query.order === 'name' || query.order === 'oldest' ? 1 : -1;
+      const cmp = (m: KbMaterial, value: string, id: string) => direction * (compare(key(m), value) || compare(m.id, id));
+      const after = String(query.after_key);
+      matches = matches.filter((m) => !query.after_id || cmp(m, query.order === 'name' ? after.toLowerCase() : after, String(query.after_id)) > 0)
+        .sort((a, b) => cmp(a, key(b), b.id)).slice(0, Number(query.limit));
+    }
+    return matches.map((m) => summaryOf(w, m));
+  }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
   'PATCH /kb/materials/{material_id}': [200, (w, { path, body }) => {
     const m = findMaterial(w, path.material_id);
@@ -1342,6 +1381,18 @@ const ROUTES: FakeRoutes = {
   }],
 
   // -- wiki --
+  'GET /kb/wiki/catalog/counts': [200, (w) => {
+    const counts: Record<string, number> = {};
+    for (const p of w.pages) { if (p.kind !== 'deck' && p.kind !== 'test') { counts[p.kind] = (counts[p.kind] ?? 0) + 1; } }
+    return counts;
+  }],
+  'GET /kb/wiki/catalog': [200, (w, { query }) => {
+    const list = query.ids ? String(query.ids).split(',').flatMap((id) => w.pages.filter((p) => p.id === id && p.kind !== 'deck' && p.kind !== 'test'))
+      : w.pages.filter((p) => p.kind === query.kind && (!query.after_id || p.title.toLowerCase() > String(query.after_key).toLowerCase()
+        || (p.title.toLowerCase() === String(query.after_key).toLowerCase() && p.id > String(query.after_id))))
+        .sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || a.id.localeCompare(b.id));
+    return list.slice(0, Number(query.limit ?? 50)).map(({ id, title, kind }) => ({ id, title, kind }));
+  }],
   // Decks and tests are not in the wiki's list unless asked by kind (N4-7).
   'GET /kb/wiki/pages': [200, (w, { query }) => w.pages.filter((p) => (query.kind ? p.kind === query.kind : p.kind !== 'deck' && p.kind !== 'test')
     && (!query.folder_id || p.folders.includes(query.folder_id))).map(pageSummary)],
@@ -1460,6 +1511,7 @@ const ROUTES: FakeRoutes = {
   'POST /kb/recordings/{material_id}/resume': [200, (w, { path }) => setRecording(w, path.material_id, 'recording', 'recording')],
 
   // -- chats --
+  'GET /kb/chats/count': [200, (w) => w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT).length],
   'GET /kb/chats': [200, (w, { query }) => {
     const text = typeof query.q === 'string' ? query.q.trim() : '';
     const chats = w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT); // never listed (bug 1)
@@ -1474,7 +1526,8 @@ const ROUTES: FakeRoutes = {
     if (folder) {
       list = list.filter((c) => c.folder_ids.includes(folder));
     }
-    list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    if (query.after_id) { list = list.filter((c) => c.updated_at < String(query.after_key) || (c.updated_at === query.after_key && c.id < String(query.after_id))); }
+    list.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || (query.paged ? b.id.localeCompare(a.id) : 0));
     return typeof query.limit === 'number' ? list.slice(0, query.limit) : list;
   }],
   'GET /kb/chats/events': [200, (w, { query }) => ({

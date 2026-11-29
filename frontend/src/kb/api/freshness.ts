@@ -1,6 +1,6 @@
 // 0.4.0 freshness client. All wire shapes come from OpenAPI.
 import type { KbClient } from './client';
-import type { KbContinue, KbDatedMaterials, KbLibraryDateQuery, KbLinkCheck, KbLinkCheckStart, KbMaterialPublication } from '../../api/kb/types.gen';
+import type { KbContinue, KbDatedMaterials, KbLibraryDateQuery, KbLinkCheck, KbLinkCheckStart, KbMaterialPublication, KbPublicationIndexQuery } from '../../api/kb/types.gen';
 
 export function freshnessPublication(client: Pick<KbClient, "call">, material_id: string): Promise<KbMaterialPublication> {
   return client.call('GET /kb/materials/{material_id}/publication', { path: { material_id } });
@@ -30,6 +30,7 @@ export function createFreshnessClient(client: Pick<KbClient, "call">) {
   return {
     publication: (material_id: string) => freshnessPublication(client, material_id),
     filter_dates: (body: KbLibraryDateQuery) => freshnessFilterDates(client, body),
+    prepare_index: (body: KbPublicationIndexQuery) => client.call('POST /kb/materials/publication-index', { body }),
     check_links: (body: KbLinkCheckStart) => freshnessCheckLinks(client, body),
     link_check: (check_id: string) => freshnessLinkCheck(client, check_id),
     pause: (check_id: string) => freshnessPause(client, check_id),

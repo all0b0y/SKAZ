@@ -88,10 +88,20 @@ class FreshnessStore:
                     result[str(row["material_id"])] = self._row_to_publication(row)
         return result
 
-    def save_publication(self, material_id: str, publication: KbPublicationDate) -> None:
+    def pending_publications(self, after_id: str | None, limit: int) -> list[tuple[str, str]]:
+        with self._db.read() as conn:
+            return [(r[0], r[1]) for r in conn.execute(
+                'SELECT id,token FROM publication_pending WHERE id>? ORDER BY id LIMIT ?', (after_id or '', limit))]
+
+    def save_publication(self, material_id: str, publication: KbPublicationDate, *, token: str | None = None) -> None:
         pub_date = publication.date.isoformat() if publication.date is not None else None
         now = utc_now()
         with self._db.write() as conn:
+            # An edited or replaced source gets a new token while a lookup is in flight.
+            if token is not None and not conn.execute(
+                'DELETE FROM publication_pending WHERE id=? AND token=?', (material_id, token)
+            ).rowcount:
+                return
             conn.execute(
                 "INSERT INTO material_publications ("
                 "material_id, year, publication_date, month, precision, origin, evidence_url, updated_at"

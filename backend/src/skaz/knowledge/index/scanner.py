@@ -32,7 +32,7 @@ from typing import TypeVar
 from ..errors import LibraryUnavailable, NotFound
 from ..library.fsio import entry_kind
 from ..library.layout import PAGE_FOLDERS
-from ..library.library import FolderEntry, Library, MaterialFiles
+from ..library.library import FolderEntry, Library, MaterialFiles, material_stamp
 from ..markdown.page import Block, PageFormatError, PageMeta, UserParagraph, parse_page, render_page
 from ..markdown.text import block_hash
 
@@ -78,6 +78,8 @@ class ScanResult:
     skipped: list[str] = field(default_factory=list)
     #: Library-relative paths that could not be read; the index keeps its rows under them.
     unreadable: list[str] = field(default_factory=list)
+    reused: set[str] = field(default_factory=set)
+    incremental: bool = False
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ class KnownPaths:
     folders: Mapping[str, str] = field(default_factory=dict)
     materials: Mapping[str, str] = field(default_factory=dict)
     pages: Mapping[str, str] = field(default_factory=dict)
+    # Previous directory -> (material id, folder id, source file, file pair identity).
+    cached: Mapping[str, tuple[str, str, str, str]] = field(default_factory=dict)
 
 
 T = TypeVar("T")
@@ -158,8 +162,8 @@ def read_page(library: Library, path: Path) -> ScannedPage:
 
 def scan_library(library: Library, known: KnownPaths | None = None, *,
                  stop: StopCheck | None = None) -> ScanResult:
+    result = ScanResult(incremental=known is not None)
     known = known or KnownPaths()
-    result = ScanResult()
     try:
         _scan(library, known, result, stop)
     except OSError as error:
@@ -199,6 +203,15 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                     continue
                 if entry_kind(directory / ".skaz" / "material.json") != "file":
                     continue
+                previous = known.cached.get(library.relative(directory))
+                if previous is not None and previous[1] == folder.id:
+                    mid, _, old_source, stamp = previous
+                    path = library.root / old_source
+                    preferred = directory / f'{directory.name}.md'
+                    if ((preferred == path or not preferred.is_file()) and path.is_file()
+                            and material_stamp(directory, path) == stamp):
+                        result.reused.add(mid)
+                        continue
                 files = library.load_material(directory, folder.id)
             except (ValueError, NotFound, UnicodeDecodeError):
                 result.skipped.append(library.relative(directory))
@@ -209,6 +222,9 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
             materials_by_id[files.manifest.id].append(ScannedMaterial(
                 files, library.relative(directory), library.relative(files.source_path),
             ))
+    # A duplicate never displaces the still-readable indexed location.
+    for mid in result.reused:
+        result.skipped.extend(m.rel_dir for m in materials_by_id.pop(mid, ()))
     result.materials = _pick(materials_by_id, known.materials, lambda m: m.rel_dir, result.skipped)
 
     pages_by_id: dict[str, list[ScannedPage]] = defaultdict(list)

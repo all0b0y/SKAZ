@@ -49,12 +49,14 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/library$/ },
   { method: 'POST', pattern: /^\/kb\/library\/retry$/ },
   { method: 'GET', pattern: /^\/kb\/folders$/ },
+  { method: 'GET', pattern: /^\/kb\/folders\/totals$/ },
   { method: 'POST', pattern: /^\/kb\/folders$/ },
   { method: 'PATCH', pattern: /^\/kb\/folders\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/folders\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/display$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/passage$/ },
   { method: 'GET', pattern: /^\/kb\/notifications$/ },
   // Package 2, U2 (chat, composer, ⌘K, notifications, settings, first launch). Ids are one segment;
   // engines and key providers are fixed lists. No route here takes a file path except the composer's
@@ -127,6 +129,7 @@ const ROUTES: ReadonlyArray<Route> = [
   // U3 (package 2): wiki page list and block edits, rename/move/delete with preview, all recognition
   // fixes, jobs, graph, recordings. Shared routes are listed once, in the U2 block above.
   { method: 'GET', pattern: /^\/kb\/wiki\/pages$/ },
+  { method: 'GET', pattern: /^\/kb\/wiki\/catalog(?:\/counts)?$/ },
   { method: 'POST', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks$/ },
   { method: 'PUT', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+$/ },
@@ -228,6 +231,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/explore\/runs\/[^\/]+\/candidates\/[^\/]+\/fits$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^\/]+\/publication$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/by-publication$/ },
+  { method: 'POST', pattern: /^\/kb\/materials\/publication-index$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/publication-counts$/ },
   { method: 'POST', pattern: /^\/kb\/freshness\/link-checks$/ },
   { method: 'GET', pattern: /^\/kb\/freshness\/link-checks\/[^\/]+$/ },
   { method: 'POST', pattern: /^\/kb\/freshness\/link-checks\/[^\/]+\/pause$/ },
@@ -261,6 +266,7 @@ const ROUTES: ReadonlyArray<Route> = [
   // 0.3.1 S: decks and tests — a block's view and place, grades, answers, Save to wiki (one id segment);
   // the deck page (its marks, "Study"); the daily limit of new cards.
   { method: 'GET', pattern: /^\/kb\/study-library$/ },
+  { method: 'GET', pattern: /^\/kb\/study-library\/(?:counts|section)$/ },
   { method: 'POST', pattern: /^\/kb\/study-library\/[^/]+\/(?:opened|archive|unarchive|keep)$/ },
   { method: 'GET', pattern: /^\/kb\/study-library\/[^/]+\/delete-warning$/ },
   { method: 'GET', pattern: /^\/kb\/study\/settings$/ },

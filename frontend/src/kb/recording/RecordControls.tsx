@@ -1,3 +1,5 @@
+import { useFolderDirectory, useFolderById } from '../library/folderDirectory';
+import { PageControls } from '../ui/cursorPage';
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { listInputDevices, browserDiscovery } from '../../audio/devices';
@@ -32,7 +34,8 @@ function Bars() {
 /** "Record | Folder ▾" menu: folder, microphone, computer sound, mode, language (v12, v15). */
 function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void }) {
   const { recording, library, bridge } = useServices();
-  const folders = useLibrary((s) => s.folders);
+  const directory = useFolderDirectory();
+  const folders = directory.rows;
   const options = useRecording((s) => s.options);
   const [devices, setDevices] = useState<Array<MediaDeviceInfo> | null>(null);
   const [creating, setCreating] = useState(false);
@@ -77,6 +80,7 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
           </button>
         )}
       </div>
+      <PageControls label="Recording folders" page={directory} />
       <p className="kb-recmenu__head">Sound</p>
       <label className="kb-recmenu__row">
         <Icon name="mic" size={14} />
@@ -217,7 +221,8 @@ function RecordBody() {
 
   useEffect(() => { if (ready && !loaded) { void recording.getState().loadOptions(); } }, [ready, loaded, recording]);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
-  const folderName = folders.find((f) => f.id === options.folderId)?.name ?? folders.find((f) => f.system)?.name ?? 'Inbox';
+  const selectedFolder = useFolderById(options.folderId);
+  const folderName = selectedFolder?.name ?? (options.folderId ? 'Folder' : folders.find((f) => f.system)?.name ?? 'Inbox');
   const start = () => { void recording.getState().start(); };
   const startFromButton = () => { mic.replay(); start(); };
 

@@ -10,6 +10,8 @@ import { useChatSelection } from './chatBatch';
 import { SelectionCheckbox, SelectionHeader, SelectionHeaderProvider } from '../ui/listSelection';
 import { isWaitingForUser } from '../api/permissions';
 import { NEW_CHAT_KEY, sideChats } from './sideOrder';
+import { FolderSelect } from '../library/folderDirectory';
+import { PageControls, useCursorPage } from '../ui/cursorPage';
 import { ChatMark, WaitingMark } from './ChatMark';
 import { useListEntrance } from '../fx/listEntrance';
 import { HalftoneArt } from '../fx/halftone/HalftoneArt';
@@ -45,6 +47,7 @@ export function useOpenChatKey(): string | null {
 /** Left panel → Chats: new chat, pinned, by date (a few), "All chats · N" (decision v2/v16). */
 export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   const list = useChats((s) => s.list);
+  const total = useChats((s) => s.listTotal);
   const load = useChats((s) => s.listLoad);
   const error = useChats((s) => s.listError);
   const center = useUi((s) => s.center);
@@ -109,7 +112,7 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
       {list.length > 0 && (
         <button type="button" className={`kb-row kb-row--more${center === 'allChats' ? ' is-current' : ''}`} data-entrance=""
           onClick={() => showCenter('allChats')} aria-current={center === 'allChats' ? 'page' : undefined}>
-          <span className="kb-row__text">All chats · {list.length}</span>
+          <span className="kb-row__text">All chats · {total}</span>
         </button>
       )}
       {overlays}
@@ -125,34 +128,31 @@ export function AllChats() {
   const openChat = useOpenChat();
   const showCenter = useUi((s) => s.showCenter);
   const [newPlay, replayNew] = useIconPlay();
-  const total = useChats((s) => s.list.length);
+  const total = useChats((s) => s.listTotal);
   const listVersion = useChats((s) => s.list);
+  const root = useLibrary((s) => s.library?.root);
   const folders = useLibrary((s) => s.folders);
   const tone = useFolderTone();
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [folder, setFolder] = useState('');
-  const [rows, setRows] = useState<Array<KbChatSummary> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const searchId = useId();
   const folderId = useId();
 
   useEffect(() => {
-    let live = true;
-    const t = window.setTimeout(() => {
-      client.call('GET /kb/chats', { query: { q: q.trim() || undefined, filter, folder_id: folder || undefined } }).then(
-        (list) => { if (live) { setRows(list); setError(null); } },
-        (error_: unknown) => { if (live) { setError(error_ instanceof Error ? error_.message : 'Chats couldn’t be loaded.'); } },
-      );
-    }, q ? 150 : 0);
-    return () => { live = false; window.clearTimeout(t); };
-  }, [client, q, filter, folder, listVersion]);
-
-  const groups = groupBy(rows ?? [], (c) => dayBucket(c.updated_at));
+    const t = window.setTimeout(() => setQuery(q.trim()), q ? 150 : 0);
+    return () => window.clearTimeout(t);
+  }, [q]);
+  const page = useCursorPage(JSON.stringify([root, query, filter, folder]), listVersion, query === q.trim(),
+    (cursor, limit) => client.call('GET /kb/chats', { query: { q: query || undefined, filter, folder_id: folder || undefined, paged: true, limit, ...cursor } }),
+    (c) => ({ after_key: c.updated_at, after_id: c.id }));
+  const pending = query !== q.trim();
+  const groups = groupBy(pending ? [] : page.rows, (c) => dayBucket(c.updated_at));
   // 0.3.1 F4: the same selection as the side panel, with labelled actions (there is room here).
   const { sel, overlays } = useChatSelection({
-    chats: groups.flatMap((g) => g.items), onOpen: (id) => openChat(id), variant: 'full', resetKey: `${q}\n${filter}\n${folder}`,
+    chats: groups.flatMap((g) => g.items), onOpen: (id) => openChat(id), variant: 'full', resetKey: `${q}\n${filter}\n${folder}\n${page.number}`,
   });
   const folderName = (id: string) => folders.find((f) => f.id === id)?.name;
 
@@ -178,19 +178,16 @@ export function AllChats() {
         <span className="kb-allchats__folder" data-testid="allchats-folder">
           <label htmlFor={folderId} className="kb-allchats__folder-label">Folder</label>
           <span className="kb-select">
-            <select id={folderId} value={folder} onChange={(e) => setFolder(e.target.value)}>
-              <option value="">All</option>
-              {folders.filter((f) => !f.system).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
+            <FolderSelect id={folderId} value={folder} onValue={setFolder} userOnly initialLabel="All" />
             <Icon name="chevronDown" size={12} className="kb-select__chev" />
           </span>
         </span>
       </div>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
       <div className="kb-allchats__body" {...sel.listProps}>
-        {error && <Banner tone="error" title="Chats couldn’t be loaded.">{error}</Banner>}
-        {rows === null && !error && <div className="kb-chat__wait"><Spinner label="Loading chats" /></div>}
-        {rows?.length === 0 && <EmptyState icon="chats" title={q ? `No chats match “${q.trim()}”` : 'No chats here'} compact />}
+        {page.error && <Banner tone="error" title="Chats couldn’t be loaded." actions={<Button size="sm" onClick={page.reload}>Try again</Button>}>{page.error}</Banner>}
+        {(pending || (page.loading && !page.loaded)) && <div className="kb-chat__wait"><Spinner label="Loading chats" /></div>}
+        {!pending && page.loaded && !page.rows.length && <EmptyState icon="chats" title={q ? `No chats match “${q.trim()}”` : 'No chats here'} compact />}
         {groups.map((g) => (
           <section key={g.label} aria-label={g.label} className="kb-allchats__group">
             <h2 className="kb-subhead"><span className="kb-subhead__text">{g.label}</span></h2>
@@ -216,6 +213,7 @@ export function AllChats() {
             </ul>
           </section>
         ))}
+        {!pending && <PageControls label="Chats" page={page} />}
         {overlays}
       </div>
     </section>

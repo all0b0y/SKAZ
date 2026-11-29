@@ -125,6 +125,16 @@ class MaterialFiles:
     directory: Path
     source_path: Path
     fragments: list[Fragment]
+    stamp: str | None = None
+
+
+def file_stamp(path: Path) -> str:
+    info = path.stat()
+    return f'{info.st_dev:x}:{info.st_ino:x}:{info.st_size:x}:{info.st_mtime_ns:x}:{info.st_ctime_ns:x}'
+
+
+def material_stamp(directory: Path, source: Path) -> str:
+    return file_stamp(directory / MATERIAL_MANIFEST) + '/' + file_stamp(source)
 
 
 class Library:
@@ -391,8 +401,9 @@ class Library:
                 write_atomic(staging / f"{clean}.md", source)
                 (staging / SERVICE_DIR).mkdir()
                 write_atomic(staging / MATERIAL_MANIFEST, dump_json(manifest.model_dump()))
+                stamp = material_stamp(staging, staging / f"{clean}.md")
                 self._publish(staging, target)
-            return MaterialFiles(manifest, clean, folder.id, target, target / f"{clean}.md", numbered)
+            return MaterialFiles(manifest, clean, folder.id, target, target / f"{clean}.md", numbered, stamp)
 
     def material_directories(self) -> Iterator[tuple[FolderEntry, Path]]:
         """Material directories of the readable folders; an entry that can't be read is skipped."""
@@ -462,13 +473,17 @@ class Library:
 
     def load_material(self, directory: Path, folder_id: str) -> MaterialFiles:
         """Read one material directory; ``ValueError`` if its manifest is not valid."""
+        marker = file_stamp(directory / MATERIAL_MANIFEST)
         try:
             manifest = MaterialManifest.model_validate(read_json(directory / MATERIAL_MANIFEST))
         except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as error:
             raise ValueError("Unreadable material manifest.") from error
         source = self.source_file(directory, manifest)
+        stamp = marker + '/' + file_stamp(source)
         fragments = read_source(source.read_text(encoding="utf-8"), manifest.fragments)
-        return MaterialFiles(manifest, directory.name, folder_id, directory, source, fragments)
+        if material_stamp(directory, source) != stamp or self.source_file(directory, manifest) != source:
+            raise OSError('Material changed while reading; keep the previous indexed revision.')
+        return MaterialFiles(manifest, directory.name, folder_id, directory, source, fragments, stamp)
 
     def read_material(self, material_id: str, *, hint: str | None = None) -> MaterialFiles:
         folder_id, directory = self._find_material(material_id, hint)

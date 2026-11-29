@@ -207,7 +207,7 @@ def derive_visual_intent(
         ordered_ids.append((given.context.material_id, False))
 
     explicit_pages = tuple(parse_explicit_pages(given.text))
-    explicit_page_set = frozenset(explicit_pages)
+
     pdf_cue = has_visual_query_cue(given.text, allow_pages=True)
     media_cue = has_visual_query_cue(given.text, allow_pages=False)
 
@@ -223,8 +223,30 @@ def derive_visual_intent(
             continue
 
         allowed = scope is None or scope.allows(material_id)
-        visible = _visible_fragments(sources, material_id) if allowed else []
-        has_text = bool(visible)
+        selected_text: bool | None = None
+        if source_kind == 'pdf' and explicit_pages:
+            from ..knowledge.sources.guard.visibility import ExclusionsUnreadable, read_excluded
+
+            has_text = False
+            selected_text = False
+            if allowed:
+                try:
+                    hidden = read_excluded(kb.require().root / record.rel_dir)
+                except ExclusionsUnreadable:
+                    hidden = None
+                if hidden is not None:
+                    has_text = record.fragment_count > len(hidden)
+                    with kb.db.read() as conn:
+                        for number in explicit_pages:
+                            if not 0 < number < 2**63:
+                                continue
+                            rows = conn.execute('SELECT seg FROM fragments WHERE material_id=? AND page=? AND trim(text) != \'\'',
+                                                (record.id, number))
+                            if any(r[0] not in hidden for r in rows):
+                                selected_text = True
+                                break
+        else:
+            has_text = bool(_visible_fragments(sources, material_id)) if allowed else False
         include = False
         if source_kind == "image":
             include = is_attachment or media_cue
@@ -255,11 +277,7 @@ def derive_visual_intent(
                 permitted=allowed,
                 permission_reason=scope.refusal(material_id) if (scope is not None and not allowed) else None,
                 explicit_pages=explicit_pages,
-                has_selected_pdf_text=(
-                    any(fragment.page in explicit_page_set and fragment.text.strip() for fragment in visible)
-                    if page is not None
-                    else None
-                ),
+                has_selected_pdf_text=selected_text,
             )
         )
 
@@ -506,6 +524,12 @@ def _preflight_source(
         try:
             from ..knowledge.sources.native_intake041.formats import MAX_PDF_BYTES
             from ..knowledge.sources.pdf import PdfRejected, open_pdf
+
+            from ..knowledge.sources.card_window import is_stored_card
+            record = sources.kb.material_repo.get(candidate.material_id)
+            if candidate.explicit_pages and record is not None and is_stored_card(record):
+                sources.visual._card_selection(record, candidate.explicit_pages, probe=True)
+                return selected_text_available
 
             files = sources.visual._material_files(candidate.material_id)
             intake = read_intake(files.directory)

@@ -10,7 +10,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
@@ -411,11 +411,20 @@ def to_input(body: KbSend | KbMessageEdit) -> MessageInput:
 @router.get("")
 async def list_chats(chats: ChatsDep, q: Annotated[str | None, Query(max_length=300)] = None,
                      filter: KbChatFilter = "all", folder_id: str | None = None,
-                     limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = MAX_LIST) -> list[KbChatSummary]:
+                     limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = MAX_LIST,
+                     paged: bool = False, after_key: str | None = None, after_id: str | None = None) -> list[KbChatSummary]:
     """Newest activity first; ``q`` searches chat titles and messages."""
-    views = await chats.list_chats(query=q, filter=filter, folder_id=folder_id, limit=limit)
+    if (after_key is None) != (after_id is None):
+        raise HTTPException(422, 'The cursor needs both its activity time and chat ID.')
+    views = await chats.list_chats(query=q, filter=filter, folder_id=folder_id, limit=limit,
+                                  paged=paged or after_id is not None, after_key=after_key, after_id=after_id)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return [summary(view, badges.get(view.chat.id)) for view in views]
+
+
+@router.get('/count')
+async def chat_count(chats: ChatsDep) -> int:
+    return await kb_call(chats.repo.count)
 
 
 @router.post("", status_code=201)
@@ -500,9 +509,10 @@ async def visual_preflight(body: KbVisualPreflightRequest, chats: ChatsDep) -> K
 
 
 @router.get("/events")
-async def chat_list_events(chats: ChatsDep, after: After = 0, wait: Wait = 0) -> KbChatListEvents:
+async def chat_list_events(chats: ChatsDep, after: After = 0, wait: Wait = 0,
+                           limit: Annotated[int | None, Query(ge=1, le=101)] = None) -> KbChatListEvents:
     """Changes of the chat list (answering / new answer / renamed …) after the cursor."""
-    views, cursor = await chats.list_events(after, wait)
+    views, cursor = await chats.list_events(after, wait, limit=limit)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return KbChatListEvents(chats=[summary(view, badges.get(view.chat.id)) for view in views], cursor=cursor)
 

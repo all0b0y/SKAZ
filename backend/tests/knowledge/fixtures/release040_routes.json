@@ -302,6 +302,16 @@
   {
     "area": "freshness",
     "method": "POST",
+    "path": "/kb/materials/publication-index",
+    "name": "prepare_index",
+    "body": "KbPublicationIndexQuery",
+    "response": "KbPublicationIndexBatch",
+    "example": { "limit": 32 },
+    "query": []
+  },
+  {
+    "area": "freshness",
+    "method": "POST",
     "path": "/kb/materials/by-publication",
     "name": "filter_dates",
     "body": "KbLibraryDateQuery",

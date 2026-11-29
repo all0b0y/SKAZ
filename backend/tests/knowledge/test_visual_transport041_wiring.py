@@ -1059,9 +1059,10 @@ async def test_visual_preflight_reads_one_verified_original_per_request(
         })
         assert response.status_code == 200, response.text
         assert response.json()["supported"]
-        assert len(bytes_read) == request_number + 1
-    assert len(set(bytes_read)) == 1
-    assert 0 < bytes_read[0] < 10_000
+        # New portable cards validate their indexed revision; only a source image needs a full snapshot.
+        assert len(bytes_read) == (request_number + 1 if kind == 'image' else 0)
+    if kind == 'image':
+        assert len(set(bytes_read)) == 1 and 0 < bytes_read[0] < 10_000
 
 
 @pytest.mark.asyncio

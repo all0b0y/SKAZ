@@ -11,11 +11,11 @@ import sqlite3
 from collections.abc import Callable
 
 NAME = "ingest"
-VERSION = 4
+VERSION = 5
 
 _PARTIAL = """
 CREATE TABLE IF NOT EXISTS wiki_partial_results (
-    material_id TEXT PRIMARY KEY REFERENCES materials(id) ON DELETE CASCADE,
+    material_id TEXT PRIMARY KEY,
     job_id      TEXT NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
     blocks      TEXT NOT NULL
 );
@@ -50,4 +50,9 @@ UPGRADES = {
     2: _add_missing("error_code", "TEXT"),
     3: _add_missing("scope", "TEXT NOT NULL DEFAULT 'full'"),
     4: _PARTIAL,
+    # Partial user-visible output, like checkpoints, belongs to the job, not to a rebuildable row.
+    5: 'BEGIN; ALTER TABLE wiki_partial_results RENAME TO wiki_partial_v4;\n' + _PARTIAL + '''
+       INSERT INTO wiki_partial_results(material_id,job_id,blocks)
+           SELECT material_id,job_id,blocks FROM wiki_partial_v4;
+       DROP TABLE wiki_partial_v4; COMMIT;''',
 }

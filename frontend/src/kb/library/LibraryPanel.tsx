@@ -4,10 +4,11 @@ import type { KbFolder, KbMaterialSummary } from '../../api/kb/types.gen';
 import { Banner, Button, EmptyState, Icon, IconButton, Menu, Spinner } from '../ui';
 import { useLibrary, useServices, useUi } from '../state/context';
 import { KIND_ICON, folderTone } from './materialMeta';
-import { orderedFolders } from './folderOrder';
+import { useFolderById, useFolderDirectory } from './folderDirectory';
 import { ExploreReminder } from '../materials/ExploreReminder';
 import { NameField } from './NameField';
-import { SelectionCheckbox, hasDragFiles, hasDragItems, markItemsDropped, readDragItems, useItemsDrag } from '../ui/listSelection';
+import { PageControls } from '../ui/cursorPage';
+import { SelectionCheckbox, currentDrag, hasDragFiles, hasDragItems, markItemsDropped, readDragItems, useItemsDrag } from '../ui/listSelection';
 import type { ListSelection } from '../ui/listSelection';
 import { useMaterialBatch, useMaterialSelection } from '../materials/materialBatch';
 import type { DragRowProps } from '../materials/materialBatch';
@@ -137,7 +138,9 @@ function MaterialList({ items, label, labelledBy, resetKey, toneOf, metaOf }: {
 }
 
 function Overview() {
-  const folders = useLibrary((s) => s.folders);
+  const directory = useFolderDirectory();
+  const folders = directory.rows;
+  const total = useLibrary((s) => s.materialTotal);
   const materials = useLibrary((s) => s.materials);
   const contentLoad = useLibrary((s) => s.contentLoad);
   const contentError = useLibrary((s) => s.contentError);
@@ -188,10 +191,12 @@ function Overview() {
       </div>
       <DropNote />
       <ul className="kb-list" aria-labelledby="kb-folders">
-        {orderedFolders(folders).map((folder) => (
+        {folders.map((folder) => (
           <FolderRow key={folder.id} folder={folder} tone={toneOf(folder.id)} materialsHere={materials.some((m) => m.folder_id === folder.id) || folder.material_count > 0} />
         ))}
       </ul>
+      <PageControls label="Folders" page={directory} />
+      {directory.error && <p role="alert">{directory.error} <Button size="sm" onClick={directory.reload}>Try again</Button></p>}
       {creating && (
         <NameField
           label="New folder name"
@@ -202,7 +207,7 @@ function Overview() {
       )}
       <button type="button" className={`kb-row kb-row--all${allOpen ? ' is-current' : ''}`} data-testid="all-materials" data-entrance=""
         aria-current={allOpen ? 'true' : undefined} onClick={() => showCenter(allOpen ? 'chat' : 'materials')}>
-        <span className="kb-row__text">All materials · {materials.length}</span>
+        <span className="kb-row__text">All materials · {total}</span>
       </button>
     </div>
   );
@@ -284,8 +289,10 @@ function FolderView({ folderId }: { folderId: string }) {
   const items = useLibrary((s) => s.folderMaterials);
   const load = useLibrary((s) => s.folderLoad);
   const error = useLibrary((s) => s.folderError);
+  const number = useLibrary((s) => s.folderTrail.length + 1);
+  const hasNext = useLibrary((s) => s.folderHasNext);
   const { library: store } = useServices();
-  const folder = folders.find((f) => f.id === folderId);
+  const folder = useFolderById(folderId);
   const userFolders = folders.filter((f) => !f.system);
   const i = userFolders.findIndex((f) => f.id === folderId);
   const tone = i >= 0 ? folderTone(i) : undefined;
@@ -307,7 +314,7 @@ function FolderView({ folderId }: { folderId: string }) {
       {load === 'error' && (
         <div className="kb-side__pad">
           <Banner tone="error" title="Couldn’t load this folder."
-            actions={<Button size="sm" icon="retry" onClick={() => void store.getState().openFolder(folderId)}>Try again</Button>}>
+            actions={<Button size="sm" icon="retry" onClick={() => void store.getState().refreshFolder()}>Try again</Button>}>
             {error}
           </Banner>
         </div>
@@ -316,8 +323,10 @@ function FolderView({ folderId }: { folderId: string }) {
         <EmptyState icon="folder" title="No materials in this folder" compact art={<HalftoneArt id="folder" compact />} />
       )}
       {items.length > 0 && (
-        <MaterialList items={items} labelledBy="kb-folder-title" resetKey={folderId} toneOf={() => tone} />
+        <MaterialList items={items} labelledBy="kb-folder-title" resetKey={`${folderId}:${number}`} toneOf={() => tone} />
       )}
+      <PageControls label="Folder materials" page={{ number, hasNext, loading: load === 'loading',
+        previous: () => void store.getState().previousInFolder(), next: () => void store.getState().moreInFolder() }} />
     </div>
   );
 }
@@ -360,12 +369,18 @@ function useFolderDrop(folder: KbFolder) {
       setOver(false);
       if (hasDragItems(e.dataTransfer)) {
         e.preventDefault();
-        if (dropBlock(drag)) { return; }
+        const source = currentDrag();
+        if (dropBlock(source)) { return; }
         const items = readDragItems(e.dataTransfer);
         if (!items || items.some((i) => i.type !== 'material')) { return; }
         const s = library.getState();
         const known = new Map([...s.materials, ...s.folderMaterials].map((m) => [m.id, m]));
-        const list = items.map((i) => known.get(i.id)).filter((m): m is KbMaterialSummary => Boolean(m));
+        const origins = new Map(source?.items.map((i) => [i.id, i.folderId]));
+        const list = items.flatMap(({ id }) => {
+          const origin = known.get(id)?.folder_id ?? origins.get(id);
+          return origin ? [{ id, folder_id: origin }] : [];
+        });
+        if (list.length !== items.length) { ui.getState().showToast({ text: 'The selection changed. Drag the materials again.', tone: 'problem' }); return; }
         markItemsDropped();
         void batch.move(list, folder.id);
         return;

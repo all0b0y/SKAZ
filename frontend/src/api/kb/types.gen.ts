@@ -1593,6 +1593,7 @@ export interface KbMaterialAdded {
 export interface KbMaterialDisplay {
   format: "image" | "document" | "text";
   content: string;
+  page_count?: number | null;
 }
 
 export interface KbMaterialGuard {
@@ -1983,6 +1984,14 @@ export interface KbPartialWikiBlock {
   citations: Array<KbCitation>;
 }
 
+export interface KbPassage {
+  material_id: string;
+  title: string;
+  kind: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image";
+  illustrated: boolean;
+  fragments: Array<KbFragment>;
+}
+
 export interface KbPermissionChange {
   op: "add" | "replace" | "remove";
   block_id: string | null;
@@ -2075,6 +2084,16 @@ export interface KbPublicationDate {
   precision: "day" | "month" | "year" | "unknown";
   origin: "openalex" | "arxiv" | "crossref" | "page" | "unknown";
   evidence_url: string | null;
+}
+
+export interface KbPublicationIndexBatch {
+  checked: number;
+  next_id: string | null;
+}
+
+export interface KbPublicationIndexQuery {
+  after_id?: string | null;
+  limit?: number;
 }
 
 /** Exactly one: the index of an option, or the user's own answer. */
@@ -3332,7 +3351,7 @@ export interface KbEndpoints {
   };
   "GET /kb/chats": {
     path: Record<string, never>;
-    query: { q?: string | null; filter?: "all" | "pinned" | "recording"; folder_id?: string | null; limit?: number };
+    query: { q?: string | null; filter?: "all" | "pinned" | "recording"; folder_id?: string | null; limit?: number; paged?: boolean; after_key?: string | null; after_id?: string | null };
     body: never;
     response: Array<KbChatSummary>;
     status: 200;
@@ -3344,9 +3363,16 @@ export interface KbEndpoints {
     response: KbChat;
     status: 201;
   };
+  "GET /kb/chats/count": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: number;
+    status: 200;
+  };
   "GET /kb/chats/events": {
     path: Record<string, never>;
-    query: { after?: number; wait?: number };
+    query: { after?: number; wait?: number; limit?: number | null };
     body: never;
     response: KbChatListEvents;
     status: 200;
@@ -3864,7 +3890,7 @@ export interface KbEndpoints {
   };
   "GET /kb/folders": {
     path: Record<string, never>;
-    query: Record<string, never>;
+    query: { limit?: number | null; q?: string; user_only?: boolean; after_rank?: number | null; after_key?: string | null; after_id?: string | null; id?: string | null };
     body: never;
     response: Array<KbFolder>;
     status: 200;
@@ -3875,6 +3901,13 @@ export interface KbEndpoints {
     body: KbFolderCreate;
     response: KbFolder;
     status: 201;
+  };
+  "GET /kb/folders/totals": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: Record<string, number>;
+    status: 200;
   };
   "PATCH /kb/folders/{folder_id}": {
     path: { folder_id: string };
@@ -4067,7 +4100,7 @@ export interface KbEndpoints {
   };
   "GET /kb/materials": {
     path: Record<string, never>;
-    query: { folder_id?: string | null; kind?: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image" | null };
+    query: { folder_id?: string | null; kind?: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image" | null; limit?: number | null; order?: "newest" | "oldest" | "name"; group?: "all" | "recordings" | "documents" | "images" | "links" | "text"; date_section?: "known" | "unknown" | null; year_from?: number | null; year_to?: number | null; after_key?: string | null; after_id?: string | null };
     body: never;
     response: Array<KbMaterialSummary>;
     status: 200;
@@ -4121,6 +4154,20 @@ export interface KbEndpoints {
     response: KbMaterialAdded;
     status: 201;
   };
+  "GET /kb/materials/publication-counts": {
+    path: Record<string, never>;
+    query: { year_from: number; year_to: number; folder_id?: string | null; group?: "all" | "recordings" | "documents" | "images" | "links" | "text" };
+    body: never;
+    response: Record<string, number>;
+    status: 200;
+  };
+  "POST /kb/materials/publication-index": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbPublicationIndexQuery;
+    response: KbPublicationIndexBatch;
+    status: 200;
+  };
   "POST /kb/materials/text": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -4172,7 +4219,7 @@ export interface KbEndpoints {
   };
   "GET /kb/materials/{material_id}/display": {
     path: { material_id: string };
-    query: Record<string, never>;
+    query: { page?: number | null };
     body: never;
     response: KbMaterialDisplay;
     status: 200;
@@ -4224,6 +4271,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbAcknowledged;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/passage": {
+    path: { material_id: string };
+    query: { seg: number };
+    body: never;
+    response: KbPassage;
     status: 200;
   };
   "GET /kb/materials/{material_id}/publication": {
@@ -4779,6 +4833,20 @@ export interface KbEndpoints {
     response: KbStudyLibrary;
     status: 200;
   };
+  "GET /kb/study-library/counts": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: Record<string, number>;
+    status: 200;
+  };
+  "GET /kb/study-library/section": {
+    path: Record<string, never>;
+    query: { section: "decks" | "tests" | "archived"; limit?: number; after_key?: string | null; after_id?: string | null };
+    body: never;
+    response: Array<KbStudyShelfEntry>;
+    status: 200;
+  };
   "POST /kb/study-library/{page_id}/archive": {
     path: { page_id: string };
     query: Record<string, never>;
@@ -4959,6 +5027,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: KbWebSearchDecide;
     response: KbWebSearchPart;
+    status: 200;
+  };
+  "GET /kb/wiki/catalog": {
+    path: Record<string, never>;
+    query: { kind?: "concept" | "note" | "folder" | "analysis" | null; ids?: string | null; limit?: number; after_key?: string | null; after_id?: string | null };
+    body: never;
+    response: Array<KbPageRef>;
+    status: 200;
+  };
+  "GET /kb/wiki/catalog/counts": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: Record<string, number>;
     status: 200;
   };
   "POST /kb/wiki/connections/find": {

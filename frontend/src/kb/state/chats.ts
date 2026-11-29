@@ -35,6 +35,7 @@ type SendResult = { ok: true; value: string } | {
 
 export interface ChatsData {
   list: Array<KbChatSummary>;
+  listTotal: number;
   listLoad: Load;
   listError: string | null;
   listCursor: number;
@@ -128,6 +129,14 @@ async function act<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
 }
 
 const byUpdated = (a: KbChatSummary, b: KbChatSummary) => b.updated_at.localeCompare(a.updated_at);
+
+const RECENT_CHATS = 50;
+const PINNED_PREVIEW = 8;
+function sidebarSummaries(rows: Array<KbChatSummary>): Array<KbChatSummary> {
+  const sorted = [...new Map(rows.map((c) => [c.id, c])).values()].sort(byUpdated);
+  let pinned = 0, recent = 0;
+  return sorted.filter((c) => c.pinned ? ++pinned <= PINNED_PREVIEW : ++recent <= RECENT_CHATS);
+}
 
 function summaryOf(chat: KbChat): KbChatSummary {
   const { messages: _m, cursor: _c, ...rest } = chat;
@@ -371,7 +380,8 @@ export function createChatsStore(client: KbClient): ChatsStore {
     const putChat = (chat: KbChat) => {
       set((s) => ({
         chats: { ...s.chats, [chat.id]: { chat, load: 'ready', error: null } },
-        list: [summaryOf(chat), ...s.list.filter((c) => c.id !== chat.id)].sort(byUpdated),
+        list: sidebarSummaries([summaryOf(chat), ...s.list.filter((c) => c.id !== chat.id)]),
+        listTotal: s.list.some((c) => c.id === chat.id) ? s.listTotal : s.listTotal + 1,
       }));
     };
     const patchSummary = (id: string, patch: Partial<KbChatSummary>) => {
@@ -421,6 +431,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
     };
     return {
       list: [],
+      listTotal: 0,
       listLoad: 'idle',
       listError: null,
       listCursor: 0,
@@ -439,15 +450,19 @@ export function createChatsStore(client: KbClient): ChatsStore {
       loadList: async () => {
         set({ listLoad: get().listLoad === 'ready' ? 'ready' : 'loading', listError: null });
         try {
-          const list = await client.call('GET /kb/chats');
-          set({ list: [...list].sort(byUpdated), listLoad: 'ready' });
+          const [recent, pinned, total] = await Promise.all([
+            client.call('GET /kb/chats', { query: { limit: RECENT_CHATS } }),
+            client.call('GET /kb/chats', { query: { limit: PINNED_PREVIEW, filter: 'pinned' } }),
+            client.call('GET /kb/chats/count'),
+          ]);
+          set({ list: sidebarSummaries([...recent, ...pinned]), listTotal: total, listLoad: 'ready' });
         } catch (error) {
           set({ listLoad: 'error', listError: errorText(error) });
         }
       },
 
       startListPoll: () => longPoll(async (cursor, wait, signal) => {
-        const res = await client.call('GET /kb/chats/events', { query: { after: cursor, wait } });
+        const res = await client.call('GET /kb/chats/events', { query: { after: cursor, wait, limit: RECENT_CHATS } });
         if (signal.aborted) { return { cursor, changed: false }; }
         if (res.chats.length) {
           set((s) => {
@@ -481,8 +496,12 @@ export function createChatsStore(client: KbClient): ChatsStore {
                 };
               }
             }
-            return { list: [...byId.values()].sort(byUpdated), chats };
+            return { list: sidebarSummaries([...byId.values()]), chats };
           });
+        }
+        if (res.cursor !== cursor && cursor !== 0) {
+          const total = await client.call('GET /kb/chats/count');
+          if (!signal.aborted) { set({ listTotal: total }); }
         }
         set({ listCursor: res.cursor });
         return { cursor: res.cursor, changed: res.chats.length > 0 };
@@ -814,6 +833,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           delete nextAnchors[chatId];
           return {
             list: s.list.filter((c) => c.id !== chatId),
+            listTotal: Math.max(0, s.listTotal - 1),
             chats,
             currentId: nextCurrentId,
             openTabIds: nextOpenIds,
@@ -826,7 +846,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         if (wasActive && nextCurrentId && !get().chats[nextCurrentId]) { void get().load(nextCurrentId); }
       }),
       markRead: async (chatId) => {
-        if (!get().list.find((c) => c.id === chatId)?.unread) { return; }
+        if ((get().list.find((c) => c.id === chatId) ?? get().chats[chatId]?.chat)?.unread === false) { return; }
         patchSummary(chatId, { unread: false });
         try {
           await client.call('POST /kb/chats/{chat_id}/read', { path: { chat_id: chatId } });

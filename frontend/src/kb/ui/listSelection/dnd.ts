@@ -9,8 +9,8 @@ import { useSyncExternalStore } from 'react';
 export const ITEMS_MIME = 'application/x-skaz-items';
 
 export type DragItemType = 'material' | 'page' | 'chat';
-/** `title` travels only inside the window (in `currentDrag`); the MIME payload is `{type, id}`. */
-export interface DragItem { type: DragItemType; id: string; title?: string }
+/** Display and undo metadata stay inside this window; the transferable payload remains `{type, id}`. */
+export interface DragItem { type: DragItemType; id: string; title?: string; folderId?: string }
 export interface DragInfo {
   items: Array<DragItem>;
   /** Shown on the dragged card: the first title. */

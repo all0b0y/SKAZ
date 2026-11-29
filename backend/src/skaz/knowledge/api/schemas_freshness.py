@@ -16,6 +16,16 @@ class KbMaterialPublication(BaseModel):
     publication: KbPublicationDate
 
 
+class KbPublicationIndexQuery(KbContractRequest):
+    after_id: str | None = Field(default=None, max_length=128)
+    limit: int = Field(default=32, ge=1, le=50)
+
+
+class KbPublicationIndexBatch(BaseModel):
+    checked: int
+    next_id: str | None
+
+
 class KbLibraryDateQuery(KbContractRequest):
     dates: KbDateWindow
     folder_id: str | None = None

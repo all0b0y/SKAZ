@@ -31,6 +31,8 @@ from ..api.schemas_freshness import (
     KbLinkCheckStart,
     KbLinkObservation,
     KbMaterialPublication,
+    KbPublicationIndexBatch,
+    KbPublicationIndexQuery,
 )
 from ..api.schemas_repeats import KbMaterialRepeats
 from ..areas.protocols import AreaDirectory
@@ -236,6 +238,18 @@ class FreshnessService:
         pub = await self._resolve_publication(record)
         return KbMaterialPublication(material_id=material_id, publication=pub)
 
+    async def prepare_index(self, body: KbPublicationIndexQuery) -> KbPublicationIndexBatch:
+        """Only on an explicit date filter: an interruptible batch with no material payload."""
+        await disk_call(self._ensure_ready)
+        rows = await disk_call(self._store.pending_publications, body.after_id, body.limit + 1)
+        for mid, token in rows[:body.limit]:
+            record = await disk_call(self._kb.material_repo.get, mid)
+            if record is not None:
+                pub = await self._publication_value(record)
+                await disk_call(self._store.save_publication, mid, pub, token=token)
+        return KbPublicationIndexBatch(checked=min(len(rows), body.limit),
+                                       next_id=rows[body.limit-1][0] if len(rows) > body.limit else None)
+
     async def filter_dates(self, body: KbLibraryDateQuery) -> KbDatedMaterials:
         await disk_call(self._ensure_ready)
         offset = _parse_cursor(body.cursor)
@@ -392,7 +406,16 @@ class FreshnessService:
         cached = await disk_call(self._store.get_publication, record.id)
         if cached is not None and cached.precision != "unknown":
             return cached
+        result = await self._lookup_publication(record)
+        if result.precision != 'unknown' or self._resolved_science is None:
+            await disk_call(self._store.save_publication, record.id, result)
+        return result
 
+    async def _publication_value(self, record: MaterialRecord) -> KbPublicationDate:
+        cached = await disk_call(self._store.get_publication, record.id)
+        return cached if cached is not None and cached.precision != 'unknown' else await self._lookup_publication(record)
+
+    async def _lookup_publication(self, record: MaterialRecord) -> KbPublicationDate:
         root = await disk_call(self._root_or_none)
         science = self._resolved_science
         if science is not None:
@@ -404,13 +427,9 @@ class FreshnessService:
                 except ScienceStop:
                     resolved = UNKNOWN_PUBLICATION
                 if resolved.precision != "unknown":
-                    await disk_call(self._store.save_publication, record.id, resolved)
                     return resolved
 
-        local_pub = await disk_call(extract_local_publication, record, root)
-        if local_pub.precision != "unknown" or science is None:
-            await disk_call(self._store.save_publication, record.id, local_pub)
-        return local_pub
+        return await disk_call(extract_local_publication, record, root)
 
     def _load_material_enrichment(
         self, material_ids: Sequence[str]

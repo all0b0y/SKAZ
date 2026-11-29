@@ -1,3 +1,4 @@
+import { FolderSelect } from '../library/folderDirectory';
 import { useReducedMotion } from '../ui/motionLevel';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, WheelEvent } from 'react';
@@ -353,10 +354,7 @@ function GraphCanvasPanel() {
         <span className="kb-head__spacer" />
         <label className="kb-select kb-select--sm">
           <span className="kb-visually-hidden">Folder</span>
-          <select value={folderId} onChange={(e) => setFolderId(e.target.value)}>
-            <option value="">All folders</option>
-            {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
+          <FolderSelect value={folderId} onValue={setFolderId} initialLabel="All folders" />
           <Icon name="chevronDown" size={12} className="kb-select__chev" />
         </label>
         <PanelFrameButtons closeLabel="Close graph" />

@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
+
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -38,6 +38,7 @@ from ..markdown.source import MATERIAL_KINDS, MaterialKind
 from ..markdown.text import format_timestamp, name_key
 from ..service import KnowledgeService
 from ..sources.guard.visibility import UNREADABLE, ExclusionsUnreadable, excluded_segs
+from ..store.database import MAX_DB_INT
 from ..store.records import FolderRecord, FragmentRecord, MaterialRecord, PageRecord
 from .engine import EngineId, ToolSpec
 from .prompting import untrusted_block
@@ -103,6 +104,8 @@ class ReadPageArgs(_Args):
 
 class SearchArgs(_Args):
     query: str = Field(min_length=1, max_length=300, description="Words to find.")
+    material_id: str | None = Field(default=None, max_length=120, min_length=1,
+                                    description="Search only this material for specific passages.")
     kinds: list[SearchKind] | None = Field(
         default=None, max_length=12,
         description="Only hits of these material kinds (fragments) or page kinds (wiki blocks and pages).",
@@ -335,12 +338,11 @@ def _highlight(parts: tuple[SnippetPart, ...]) -> str:
 def _folder(kb: KnowledgeService, reference: str | None) -> FolderRecord | None:
     if reference is None:
         return None
-    folders = kb.folders()
-    for folder in folders:
-        if folder.id == reference:
-            return folder
+    exact = kb.folder_repo.get(reference)
+    if exact is not None:
+        return exact
     key = name_key(reference)
-    for folder in folders:
+    for folder in kb.folders():
         if name_key(folder.name) == key:
             return folder
     raise ToolInputError("Folder not found. Use skaz_list_folders to see folder ids and names.")
@@ -496,37 +498,13 @@ def _read_page(kb: KnowledgeService, args: ReadPageArgs) -> dict[str, Any]:
 
 def _search(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
     folder = _folder(kb, args.folder)
-    kinds = set(args.kinds) if args.kinds else None
     scope = SOURCE_FILTER.get()
-    filtered = kinds is not None or folder is not None
-    # Filters (and hiding excluded fragments) apply after FTS ranking: ask for more hits than shown. The
-    # chat's sources apply inside the ranking (Q1 n78 M-1).
-    results = search(kb.db, args.query, limit=200 if filtered else min(200, args.limit * 3),
+    results = search(kb.db, args.query, limit=args.limit, kinds=args.kinds, material=args.material_id,
+                     folder=folder.id if folder else None, hidden=_Hidden(kb), evidence=True,
                      only=scope.only if scope is not None else None,
                      excluded=scope.excluded if scope is not None else ())
-    hidden = _Hidden(kb)
-    material_folders: dict[str, str] = {}
-    page_records: dict[str, PageRecord | None] = {}
-
-    def material_ok(material_id: str, kind: str) -> bool:
-        if kinds is not None and kind not in kinds:
-            return False
-        if folder is None:
-            return True
-        if material_id not in material_folders:
-            record = kb.material_repo.get(material_id)
-            material_folders[material_id] = record.folder_id if record else ""
-        return material_folders[material_id] == folder.id
-
-    def page_ok(page_id: str, kind: str) -> bool:
-        if kinds is not None and kind not in kinds:
-            return False
-        if folder is None:
-            return True
-        if page_id not in page_records:
-            page_records[page_id] = kb.page_repo.get(page_id)
-        record = page_records[page_id]
-        return record is not None and folder.id in record.folders
+    if results.degraded:
+        raise ToolInputError("The search index could not be read. Try again; this was not an empty search.")
 
     fragments = [
         {"ref": f"{hit.material_id}:seg-{hit.seg}", "material_id": hit.material_id,
@@ -535,17 +513,16 @@ def _search(kb: KnowledgeService, args: SearchArgs) -> dict[str, Any]:
          **({"page": hit.page} if hit.page is not None else {}),
          "snippet": _highlight(hit.snippet)}
         for hit in results.fragments
-        if material_ok(hit.material_id, hit.material_kind) and not hidden(hit.material_id, hit.seg)
-    ][: args.limit]
+    ]
     blocks = [
         {"page_id": hit.page_id, "page_title": hit.page_title, "page_kind": hit.page_kind,
          "block_id": hit.block_id, "kind": hit.kind, "owner": hit.owner, "snippet": _highlight(hit.snippet)}
-        for hit in results.blocks if page_ok(hit.page_id, hit.page_kind)
-    ][: args.limit]
+        for hit in results.blocks
+    ]
     pages = [
         {"id": hit.id, "title": hit.title, "kind": hit.kind, "matched_alias": hit.matched_alias}
-        for hit in results.pages if page_ok(hit.id, hit.kind)
-    ][: args.limit]
+        for hit in results.pages
+    ]
     payload: dict[str, Any] = {"query": args.query, "highlight": "**word** marks a match", "pages": pages,
                                "blocks": blocks}
     chosen, cut = _fit("skaz_search", payload, "fragments", fragments, DEFAULT_MAX_OUTPUT_BYTES)
@@ -558,34 +535,38 @@ def _material_head(record: MaterialRecord, folders: Mapping[str, str]) -> dict[s
             "folder": folders.get(record.folder_id), "fragments": record.fragment_count}
 
 
+def _head(kb: KnowledgeService, record: MaterialRecord) -> dict[str, Any]:
+    folder = kb.folder_repo.get(record.folder_id)
+    return _material_head(record, {folder.id: folder.name} if folder else {})
+
+
 def _read_material(kb: KnowledgeService, args: ReadMaterialArgs) -> dict[str, Any]:
     record = _material(kb, args.material_id)
     excluded = _excluded(kb, record.id)
-    fragments = kb.material_repo.fragments(record.id)
+    clock = None
     if args.around_ms is not None:
         if record.kind not in TIMED_KINDS:
             raise ToolInputError("This material has no timeline; use from_seg/to_seg instead of around_ms.")
         start = max(0, args.around_ms - args.window_ms // 2)
         end = args.around_ms + args.window_ms // 2
-        selected = [f for f in fragments if (f.end_ms if f.end_ms is not None else f.start_ms or 0) >= start
-                    and (f.start_ms or 0) <= end]
-    else:
-        low = args.from_seg or 1
-        high = args.to_seg if args.to_seg is not None else math.inf
-        selected = [f for f in fragments if low <= f.seg <= high]
+        clock = (min(MAX_DB_INT, start), min(MAX_DB_INT, end))
+    batch = 128
+    rows = kb.material_repo.window(record.id, min(args.from_seg or 1, MAX_DB_INT),
+                                   min(args.to_seg or MAX_DB_INT, MAX_DB_INT), limit=batch + 1, clock=clock)
+    more = rows[batch].seg if len(rows) > batch else None
+    selected = rows[:batch]
     left_out = sorted(f.seg for f in selected if f.seg in excluded)
     selected = [f for f in selected if f.seg not in excluded]
-    payload: dict[str, Any] = {"material": _material_head(record, _folder_names(kb))}
+    payload: dict[str, Any] = {"material": _head(kb, record)}
     if left_out:
         payload["excluded_segs"] = left_out
         payload["excluded_note"] = EXCLUDED_NOTE.format(segs=", ".join(map(str, left_out)))
     chosen, cut = _fit("skaz_read_material", payload, "fragments", [_fragment(f) for f in selected],
                        TEXT_MAX_OUTPUT_BYTES)
     payload["fragments"] = chosen
-    payload["has_more"] = cut
-    if cut and chosen:
-        following = [f.seg for f in selected if f.seg > chosen[-1]["seg"]]
-        payload["next_from_seg"] = following[0] if following else None
+    payload["has_more"] = cut or more is not None
+    if payload["has_more"]:
+        payload["next_from_seg"] = selected[len(chosen)].seg if cut else more
     if not selected:
         payload["note"] = "No fragments in this range."
     return payload
@@ -653,19 +634,18 @@ def _get_fragment(kb: KnowledgeService, args: GetFragmentArgs) -> dict[str, Any]
     excluded = _excluded(kb, record.id)
     if args.seg in excluded:
         raise ToolInputError(EXCLUDED_FRAGMENT)
-    fragments = [f for f in kb.material_repo.fragments(record.id) if f.seg not in excluded]
-    for position, fragment in enumerate(fragments):
-        if fragment.seg == args.seg:
-            payload: dict[str, Any] = {
-                "material": _material_head(record, _folder_names(kb)),
-                "previous_seg": fragments[position - 1].seg if position > 0 else None,
-                "next_seg": fragments[position + 1].seg if position + 1 < len(fragments) else None,
-            }
-            chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_fragment(fragment)],
-                             DEFAULT_MAX_OUTPUT_BYTES)
-            payload["fragment"] = chosen[0]
-            return payload
-    raise ToolInputError("Fragment not found in this material.")
+    found = kb.material_repo.window(record.id, args.seg, args.seg, limit=1) if args.seg <= MAX_DB_INT else []
+    if not found:
+        raise ToolInputError("Fragment not found in this material.")
+    fragment = found[0]
+    payload: dict[str, Any] = {
+        "material": _head(kb, record),
+        "previous_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=True),
+        "next_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=False),
+    }
+    chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_fragment(fragment)], DEFAULT_MAX_OUTPUT_BYTES)
+    payload["fragment"] = chosen[0]
+    return payload
 
 
 #: P1 rules every block shares (the full ones; the chat instructions carry only the block index).
@@ -716,7 +696,7 @@ TOOLS: tuple[SkazTool, ...] = (
     SkazTool(
         "skaz_search",
         "Full-text search over source fragments, wiki blocks and page titles/aliases, with highlighted "
-        "snippets. Optional filters: kinds (material or page kinds) and folder." + _UNTRUSTED_NOTE,
+        "snippets. Returns distinct sources first. Filters: kinds, folder, material_id for passages in one source." + _UNTRUSTED_NOTE,
         SearchArgs, _search,
     ),
     SkazTool(

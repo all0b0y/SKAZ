@@ -15,6 +15,7 @@ import httpx
 
 from skaz.knowledge.index import indexer
 from skaz.knowledge.index.indexer import _REBUILT
+from skaz.knowledge.index.scanner import ScanResult
 from skaz.knowledge.ingest.checkpoints import Checkpoints
 from skaz.knowledge.service import KnowledgeService
 from skaz.knowledge.store.database import KnowledgeDatabase
@@ -116,9 +117,8 @@ def test_a_partial_rebuild_keeps_answers_of_materials_it_could_not_read(ready: K
     _keep_answer(ready, material_id)
     record = ready.material_repo.get(material_id)
     assert record is not None
-    result = SimpleNamespace(unreadable=(record.rel_dir,), folders=(), folder_paths={}, materials=(),
-                             pages=())
-    indexer.replace_index(ready.db, result)  # type: ignore[arg-type]
+    result = ScanResult(unreadable=[record.rel_dir])
+    indexer.replace_index(ready.db, result)
     assert _rows(ready.db, material_id) == (1, 1)
 
 

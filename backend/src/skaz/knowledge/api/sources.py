@@ -47,7 +47,11 @@ def get_sources(request: Request) -> SourceService:
 
 
 @router.get("/kb/materials/{material_id}/display")
-async def material_display(material_id: str, request: Request) -> KbMaterialDisplay:
+async def material_display(material_id: str, request: Request,
+                           page: Annotated[int | None, Query(ge=1)] = None) -> KbMaterialDisplay:
+    if page is not None:
+        html, count = await kb_call(get_sources(request).display_page, material_id, page)
+        return KbMaterialDisplay(format='document', content=html, page_count=count)
     kind, content = await kb_call(get_sources(request).display_content, material_id)
     return KbMaterialDisplay.model_validate({"format": kind, "content": content})
 

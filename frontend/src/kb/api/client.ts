@@ -112,7 +112,9 @@ export class KbClient {
   connectLibrary(path: string | null): Promise<KbLibrary> { return this.call('POST /kb/library', { body: { path } }); }
   retryLibrary(): Promise<KbLibrary> { return this.call('POST /kb/library/retry'); }
 
-  folders(): Promise<Array<KbFolder>> { return this.call('GET /kb/folders'); }
+  folders(query: Partial<KbEndpoints['GET /kb/folders']['query']> = { limit: 50 }): Promise<Array<KbFolder>> {
+    return this.call('GET /kb/folders', { query });
+  }
   createFolder(name: string): Promise<KbFolder> { return this.call('POST /kb/folders', { body: { name } }); }
   renameFolder(id: string, name: string): Promise<KbFolder> {
     return this.call('PATCH /kb/folders/{folder_id}', { path: { folder_id: id }, body: { name } });
@@ -123,6 +125,9 @@ export class KbClient {
 
   materials(folderId?: string): Promise<Array<KbMaterialSummary>> {
     return this.call('GET /kb/materials', { query: folderId ? { folder_id: folderId } : {} });
+  }
+  materialPage(query: Partial<KbEndpoints['GET /kb/materials']['query']>): Promise<Array<KbMaterialSummary>> {
+    return this.call('GET /kb/materials', { query: { ...query, limit: query.limit ?? 50 } });
   }
   material(id: string): Promise<KbMaterial> {
     return this.call('GET /kb/materials/{material_id}', { path: { material_id: id } });

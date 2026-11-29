@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Any
 
 from ..ids import new_id, utc_now
@@ -68,9 +69,9 @@ def _folder(row: sqlite3.Row) -> FolderRecord:
 
 
 class FolderRepository:
+    _RANK = "CASE WHEN f.id='fld-inbox' THEN 0 WHEN f.id='fld-explore' THEN 1 WHEN f.system THEN 2 ELSE 3 END"
     _SELECT = (
-        "SELECT f.*, (SELECT COUNT(*) FROM materials m WHERE m.folder_id = f.id) AS material_count "
-        "FROM folders f"
+        "SELECT f.*, a.n AS material_count FROM folders f JOIN folder_access a ON a.id=f.id"
     )
 
     def __init__(self, db: KnowledgeDatabase) -> None:
@@ -82,10 +83,39 @@ class FolderRepository:
                 f"{self._SELECT} ORDER BY f.system DESC, f.name COLLATE NOCASE").fetchall()
         return [_folder(row) for row in rows]
 
+    def catalog(self, limit: int, *, after: tuple[int, str, str] | None, query: str, user_only: bool) -> list[FolderRecord]:
+        where, params = [], []
+        if user_only:
+            where.append('NOT f.system')
+        if query:
+            where.append('instr(lower(f.name),lower(?)) > 0')
+            params.append(query)
+        if after:
+            where.append(f'({self._RANK},f.name COLLATE NOCASE,f.id) > (?,?,?)')
+            params.extend(after)
+        clause = ' WHERE ' + ' AND '.join(where) if where else ''
+        with self.db.read() as conn:
+            return [_folder(row) for row in conn.execute(
+                f'{self._SELECT}{clause} ORDER BY {self._RANK},f.name COLLATE NOCASE,f.id LIMIT ?', (*params, limit))]
+
+    def totals(self) -> dict[str, int]:
+        with self.db.read() as conn:
+            folders, materials = conn.execute('SELECT count(*),coalesce(sum(n),0) FROM folder_access').fetchone()
+        return {'folders': folders, 'materials': materials}
+
     def get(self, folder_id: str) -> FolderRecord | None:
         with self.db.read() as connection:
             row = connection.execute(f"{self._SELECT} WHERE f.id = ?", (folder_id,)).fetchone()
         return _folder(row) if row else None
+
+    def names(self, ids: set[str]) -> dict[str, str]:
+        names: dict[str, str] = {}
+        keys = sorted(ids)
+        with self.db.read() as conn:
+            for start in range(0, len(keys), 400):
+                batch = keys[start:start + 400]
+                names.update(conn.execute(f"SELECT id,name FROM folders WHERE id IN ({','.join('?' * len(batch))})", batch))
+        return names
 
 
 def _material(row: sqlite3.Row) -> MaterialRecord:
@@ -105,8 +135,7 @@ def _fragment(row: sqlite3.Row) -> FragmentRecord:
 
 class MaterialRepository:
     _SELECT = (
-        "SELECT m.*, (SELECT COUNT(*) FROM fragments x WHERE x.material_id = m.id) AS fragment_count "
-        "FROM materials m"
+        "SELECT m.*, a.n AS fragment_count FROM materials m JOIN material_access a ON a.id=m.id"
     )
 
     def __init__(self, db: KnowledgeDatabase) -> None:
@@ -126,6 +155,51 @@ class MaterialRepository:
                 f"{self._SELECT}{where} ORDER BY m.created_at DESC, m.title COLLATE NOCASE", params,
             ).fetchall()
         return [_material(row) for row in rows]
+
+    @staticmethod
+    def _scope(folder_id: str | None, kinds: Sequence[str]) -> tuple[list[str], list[str | int]]:
+        clauses: list[str] = []
+        values: list[str | int] = []
+        if folder_id is not None:
+            clauses.append('m.folder_id=?')
+            values.append(folder_id)
+        if kinds:
+            clauses.append(f"m.kind IN ({','.join('?' * len(kinds))})")
+            values.extend(kinds)
+        return clauses, values
+
+    def date_counts(self, start: int, end: int, folder_id: str | None, kinds: Sequence[str]) -> dict[str, int]:
+        clauses, values = self._scope(folder_id, kinds)
+        where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
+        with self.db.read() as conn:
+            known, unknown = conn.execute('SELECT count(*) FILTER(WHERE p.year BETWEEN ? AND ?), '
+                'count(*) FILTER(WHERE p.year IS NULL) FROM materials m '
+                'JOIN material_publications p ON p.material_id=m.id' + where, (start, end, *values)).fetchone()
+        return {'known': known, 'unknown': unknown}
+
+    def catalog(self, limit: int, *, folder_id: str | None, kinds: Sequence[str], order: str,
+                after_key: str | None, after_id: str | None, date_section: str | None = None,
+                year_from: int | None = None, year_to: int | None = None) -> list[MaterialRecord]:
+        col = 'm.title COLLATE NOCASE' if order == 'name' else 'm.created_at'
+        desc = order == 'newest'
+        direction, op = ('DESC', '<') if desc else ('ASC', '>')
+        where, params = self._scope(folder_id, kinds)
+        select = self._SELECT
+        if date_section is not None:
+            select += ' JOIN material_publications p ON p.material_id=m.id'
+            if date_section == 'unknown':
+                where.append('p.year IS NULL')
+            else:
+                assert year_from is not None and year_to is not None
+                where.append('p.year BETWEEN ? AND ?')
+                params.extend((year_from, year_to))
+        if after_key is not None and after_id is not None:
+            where.append(f'({col},m.id) {op} (?,?)')
+            params.extend((after_key, after_id))
+        predicate = ' WHERE ' + ' AND '.join(where) if where else ''
+        sql = f'{select}{predicate} ORDER BY {col} {direction},m.id {direction} LIMIT ?'
+        with self.db.read() as conn:
+            return [_material(row) for row in conn.execute(sql, (*params, limit))]
 
     def get(self, material_id: str) -> MaterialRecord | None:
         with self.db.read() as connection:
@@ -148,6 +222,33 @@ class MaterialRepository:
             ).fetchall()
         return [_fragment(row) for row in rows]
 
+    def window(self, material_id: str, low: int, high: int, *, limit: int,
+               clock: tuple[int, int] | None = None) -> list[FragmentRecord]:
+        """Seek by stable segment key. Timed windows include turns crossing the left edge."""
+        with self.db.read() as conn:
+            if clock is None:
+                rows = conn.execute('SELECT * FROM fragments WHERE material_id=? AND seg BETWEEN ? AND ? '
+                                    'ORDER BY seg LIMIT ?', (material_id, low, high, limit))
+            else:
+                start, end = clock
+                span = conn.execute('SELECT span_ms FROM material_access WHERE id=?', (material_id,)).fetchone()
+                rows = conn.execute('SELECT * FROM fragments WHERE material_id=? AND start_ms BETWEEN ? AND ? '
+                                    'AND coalesce(end_ms,start_ms)>=? AND seg BETWEEN ? AND ? '
+                                    'ORDER BY start_ms,seg LIMIT ?',
+                                    (material_id, max(0, start - (span[0] if span else 0)), end,
+                                     start, low, high, limit))
+            return [_fragment(row) for row in rows]
+
+    def adjacent(self, material_id: str, ordinal: int, excluded: frozenset[int], *, previous: bool) -> int | None:
+        direction, op = ('DESC', '<') if previous else ('ASC', '>')
+        with self.db.read() as conn:
+            rows = conn.execute(f'SELECT seg FROM fragments WHERE material_id=? AND ordinal{op}? '
+                                f'ORDER BY ordinal {direction}', (material_id, ordinal))
+            for row in rows:
+                if row[0] not in excluded:
+                    return int(row[0])
+        return None
+
     def fragment_map(self, keys: set[tuple[str, int]]) -> dict[tuple[str, int], tuple[FragmentRecord, str]]:
         """``(material_id, seg)`` → (fragment, material title) for the keys that exist."""
         found: dict[tuple[str, int], tuple[FragmentRecord, str]] = {}
@@ -165,6 +266,27 @@ class MaterialRepository:
 class PageRepository:
     def __init__(self, db: KnowledgeDatabase) -> None:
         self.db = db
+
+    def section_counts(self) -> dict[str, int]:
+        with self.db.read() as connection:
+            return dict(connection.execute("SELECT kind,count(*) FROM pages WHERE kind NOT IN ('deck','test') GROUP BY kind"))
+
+    def catalog(self, kind: str | None, ids: list[str], after_key: str | None, after_id: str | None,
+                limit: int) -> list[dict[str, str]]:
+        """List controls need a reference, never blocks, aliases or the page's thousands of sources."""
+        select = 'SELECT id, kind, title FROM pages'
+        with self.db.read() as connection:
+            if kind is None:
+                if not ids:
+                    return []
+                marks = ','.join('?' * len(ids))
+                rows = {row['id']: dict(row) for row in connection.execute(
+                    f"{select} WHERE id IN ({marks}) AND kind NOT IN ('deck','test')", ids)}
+                return [rows[key] for key in ids if key in rows]
+            seek = '' if after_id is None else ' AND (title COLLATE NOCASE,id) > (?,?)'
+            args = (kind, limit) if after_id is None else (kind, after_key, after_id, limit)
+            return [dict(row) for row in connection.execute(
+                f'{select} WHERE kind=?{seek} ORDER BY title COLLATE NOCASE,id LIMIT ?', args)]
 
     def _with_lists(self, connection: sqlite3.Connection, rows: list[sqlite3.Row]) -> list[PageRecord]:
         lists: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))

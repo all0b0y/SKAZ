@@ -2,7 +2,7 @@
 // The window is whole years, shown as "Looking at 2024–2026" like the chat's time window; the backend
 // answers from real publication dates and lists materials whose date is unknown separately.
 import { useEffect, useState } from 'react';
-import type { KbDatedMaterials } from '../../api/kb/types.gen';
+import type { KbPublicationIndexBatch } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { useMarksClients } from '../material/marksClients';
 
@@ -13,42 +13,30 @@ export const windowDates = (w: YearWindow) => ({ from_date: `${w.from}-01-01`, t
 /** "Last 3 years" ending this year. */
 export const lastYears = (years: number, now = new Date().getFullYear()): YearWindow => ({ from: now - years + 1, to: now });
 
-export interface DatedIds {
-  /** Published inside the window. */
-  inside: ReadonlySet<string>;
-  /** Publication date unknown: listed apart, never silently counted in or out. */
-  unknown: ReadonlySet<string>;
-}
+type DateIndexState = { key: string; load: 'loading' | 'ready' | 'error'; checked: number; error?: string };
 
-export type DatedState = { load: 'idle' } | { load: 'loading' } | { load: 'ready'; ids: DatedIds } | { load: 'error'; error: string };
-
-const MAX_PAGES = 20;
-
-/** The ids inside a window and the ids with no known date; idle while there is no window. */
-export function useDatedMaterials(window: YearWindow | null): DatedState {
+/** Resolve previously unseen dates in resumable batches; never collect a library of IDs in the renderer. */
+export function usePublicationIndex(key: string | null) {
   const { freshness } = useMarksClients();
-  const [state, setState] = useState<DatedState>({ load: 'idle' });
-  const from = window?.from;
-  const to = window?.to;
+  const [attempt, retry] = useState(0);
+  const [state, setState] = useState<DateIndexState>();
   useEffect(() => {
-    if (from === undefined || to === undefined) { setState({ load: 'idle' }); return undefined; }
+    if (key === null) { setState(undefined); return undefined; }
     let live = true;
-    setState({ load: 'loading' });
+    let checked = 0;
+    setState({ key, load: 'loading', checked });
     (async () => {
-      const inside = new Set<string>();
-      const unknown = new Set<string>();
-      let cursor: string | null | undefined;
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const dates = windowDates({ from, to });
-        const res: KbDatedMaterials = await freshness.filter_dates(cursor ? { dates, cursor } : { dates });
-        for (const m of res.materials) { inside.add(m.material_id); }
-        for (const m of res.unknown_date) { unknown.add(m.material_id); }
-        cursor = res.next_cursor;
-        if (!cursor) { break; }
-      }
-      if (live) { setState({ load: 'ready', ids: { inside, unknown } }); }
-    })().catch((error: unknown) => { if (live) { setState({ load: 'error', error: errorText(error) }); } });
+      let cursor: string | null = null;
+      do {
+        const batch: KbPublicationIndexBatch = await freshness.prepare_index({ after_id: cursor, limit: 32 });
+        if (!live) { return; }
+        checked += batch.checked;
+        if (batch.next_id && cursor && batch.next_id <= cursor) { throw new Error('Publication check did not advance.'); }
+        cursor = batch.next_id ?? null;
+        setState({ key, load: cursor ? 'loading' : 'ready', checked });
+      } while (cursor);
+    })().catch((error: unknown) => { if (live) { setState({ key, load: 'error', checked, error: errorText(error) }); } });
     return () => { live = false; };
-  }, [freshness, from, to]);
-  return state;
+  }, [freshness, key, attempt]);
+  return { state: key && state?.key === key ? state : undefined, retry: () => retry((n) => n + 1) };
 }
