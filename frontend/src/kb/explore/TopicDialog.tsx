@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useEffect, useRef, useState } from 'react';
 import type { KbArea } from '../../api/kb/types.gen';
 import { KbApiError } from '../api/client';
@@ -55,10 +56,8 @@ export function TopicDialog({ edit, clients, onClose, onSaved }: {
       {edit.mode === 'merge' ? <>
         <p className="kb-modal__hint">Move the materials and subtopics of “{edit.area?.name}” into another topic.</p>
         <label className="kb-topic-destination">Destination topic
-          <select className="kb-explore-select" aria-label="Destination topic" value={destination} disabled={loading || busy} onChange={(e) => setDestination(e.target.value)}>
-            <option value="">Choose a topic</option>
-            {options.map((option) => <option key={option.area.id} value={option.area.id}>{option.path}</option>)}
-          </select>
+          <Select label="Destination topic" value={destination} disabled={loading || busy} onValue={setDestination}
+            options={[{ value: '', label: 'Choose a topic' }, ...options.map(o => ({ value: o.area.id, label: o.path }))]} />
         </label>
         {loading && <p role="status" className="kb-modal__hint">Loading topics…</p>}
         {!loading && !error && options.length === 0 && <p className="kb-modal__hint">Create another topic before merging.</p>}

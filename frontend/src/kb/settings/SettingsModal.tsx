@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
@@ -339,18 +340,17 @@ export function SettingsModal() {
               }}
             />
           </div>
-          <select className="kb-settings__section" aria-label="Settings section" value={results ? '' : section}
-            onChange={(event) => {
-              const next = NAV.flatMap((group) => group.items).find((item) => item.id === event.target.value);
+          <Select className="kb-settings__section" label="Settings section" value={results ? '' : section}
+            onValue={v => {
+              const next = NAV.flatMap(group => group.items).find(item => item.id === v);
               if (next) { setQuery(''); setSection(next.id); }
-            }}>
-            {results && <option value="" disabled>Search results</option>}
-            {NAV.map((group) => <optgroup key={group.group} label={group.group}>
-              {group.items.map((item) => <option key={item.id} value={item.id}>
-                {item.label}{flagged.has(item.id) ? ' · needs attention' : !updateSeen && item.id === 'conn' ? ' · update' : ''}
-              </option>)}
-            </optgroup>)}
-          </select>
+            }} options={[
+              ...(results ? [{ value: '', label: 'Search results', disabled: true }] : []),
+              ...NAV.flatMap(group => group.items.map(item => ({
+                value: item.id, group: group.group,
+                label: item.label + (flagged.has(item.id) ? ' · needs attention' : !updateSeen && item.id === 'conn' ? ' · update' : ''),
+              }))),
+            ]} />
           {NAV.map((g) => (
             <Fragment key={g.group}>
               <h3 className="kb-settings__group">{g.group}</h3>

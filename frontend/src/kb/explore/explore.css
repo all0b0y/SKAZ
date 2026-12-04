@@ -3,7 +3,7 @@
  * side list) is styled in explore-v2.css.
  *   .kb-explore-btn / -cap / -link ... TopicLabelling (map footer), FunnelView, CheckProgress
  *   .kb-explore-repeats-box*, .kb-explore-stop-box__text ... CheckProgress («Check older materials»)
- *   .kb-explore-select, .kb-topic-destination ... topic dialogs (TopicDialog; MoveTopicDialog in Materials)
+ *   .kb-topic-destination ... topic dialogs (TopicDialog; MoveTopicDialog in Materials)
  *   .kb-topic-labelling ... «N materials without a topic — Sort»
  *   .kb-funnel* ... FunnelView
  *   .kb-explore-spin ... the paper reader's reload icon
@@ -95,16 +95,6 @@
 .kb-explore-stop-box__text {
   color: var(--kb-muted);
   margin: var(--kb-sp-2) 0;
-}
-
-.kb-explore-select,
-.kb-funnel select {
-  border: 1px solid var(--kb-line);
-  background: var(--kb-pane);
-  color: var(--kb-text);
-  font: inherit;
-  padding: var(--kb-sp-4);
-  border-radius: var(--kb-r-sm);
 }
 
 .kb-topic-destination {

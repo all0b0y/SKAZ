@@ -72,8 +72,9 @@ it('orders From Explore after Inbox and uses the shared Add to wiki action witho
   fireEvent.click(within(row).getByRole('button', { name: 'Add to wiki' }));
   await waitFor(() => expect(r.fake.requestMock).toHaveBeenCalledWith(expect.objectContaining({ method: 'POST', path: '/kb/materials/m-txt/ingest' })));
   expect(r.services.ui.getState().docMaterialId).not.toBe('m-txt');
-  const folderOptions = within(center).getByRole('combobox', { name: 'Folder' }).querySelectorAll('option');
-  expect([...folderOptions].slice(1, 3).map((o) => o.value)).toEqual(['fld-inbox', 'fld-explore']);
+  fireEvent.click(within(center).getByRole('combobox', { name: 'Folder' }));
+  const folderOptions = within(screen.getByRole('listbox', { name: 'Folder' })).getAllByRole('option');
+  expect(folderOptions.slice(1, 3).map(o => o.textContent)).toEqual(['Inbox', 'From Explore']);
 });
 
 it('starts the existing topic repeat check and resumes using the latest checkpoint', async () => {
@@ -93,8 +94,8 @@ it('starts the existing topic repeat check and resumes using the latest checkpoi
   const center = await screen.findByRole('region', { name: 'All materials' });
   fireEvent.click(within(center).getByRole('button', { name: 'Check older materials' }));
   const dialog = await screen.findByRole('dialog', { name: 'Check older materials' });
-  await within(dialog).findByRole('option', { name: 'ML' });
-  fireEvent.change(within(dialog).getByRole('combobox', { name: 'Topic to check' }), { target: { value: 'ml' } });
+  fireEvent.click(within(dialog).getByRole('combobox', { name: 'Topic to check' }));
+  fireEvent.click(await screen.findByRole('option', { name: 'ML' }));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Check' }));
   fireEvent.click(await within(dialog).findByRole('button', { name: 'Continue' }));
   await waitFor(() => expect(r.fake.requestMock).toHaveBeenCalledWith(expect.objectContaining({

@@ -9,7 +9,7 @@ const canvasPoint = (e: { currentTarget: HTMLCanvasElement; clientX: number; cli
 };
 
 import type { KbCitation, KbGraph } from '../../api/kb/types.gen';
-import { Banner, Button, EmptyState, Icon, Spinner } from '../ui';
+import { Banner, Button, EmptyState, Spinner } from '../ui';
 import { CitationChip, FolderTag, PanelFrameButtons, useFolderTone } from '../document/parts';
 import { plural } from '../document/text';
 import { useLoad } from '../document/useLoad';
@@ -355,7 +355,6 @@ function GraphCanvasPanel() {
         <label className="kb-select kb-select--sm">
           <span className="kb-visually-hidden">Folder</span>
           <FolderSelect value={folderId} onValue={setFolderId} initialLabel="All folders" />
-          <Icon name="chevronDown" size={12} className="kb-select__chev" />
         </label>
         <PanelFrameButtons closeLabel="Close graph" />
       </header>

@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createAreasClient } from '../api/areas';
 import { createTopicActions } from '../explore/clients';
@@ -62,18 +63,14 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
       {creating ? <>
         <TextField label="Name" autoFocus value={name} maxLength={60} disabled={busy} onChange={(e) => setName(e.target.value)} />
         <label className="kb-topic-destination">Inside
-          <select aria-label="Inside" className="kb-explore-select" value={parentId} disabled={busy || loading} onChange={(e) => setParentId(e.target.value)}>
-            <option value="">Top level</option>
-            {options.filter((option) => option.area.parent_id === null).map((option) => <option key={option.area.id} value={option.area.id}>{option.path}</option>)}
-          </select>
+          <Select label="Inside" value={parentId} disabled={busy || loading} onValue={setParentId}
+            options={[{ value: '', label: 'Top level' }, ...options.filter(o => o.area.parent_id === null).map(o => ({ value: o.area.id, label: o.path }))]} />
         </label>
       </> : <>
       <TextField label="Search topics" value={query} onChange={(e) => setQuery(e.target.value)} />
       <label className="kb-topic-destination">Destination topic
-        <select aria-label="Destination topic" className="kb-explore-select" value={choice} disabled={busy || loading} onChange={(e) => setChoice(e.target.value)}>
-          <option value="">Choose a topic</option>
-          {options.filter((option) => option.path.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((option) => <option key={option.area.id} value={option.area.id}>{option.path}</option>)}
-        </select>
+        <Select label="Destination topic" value={choice} disabled={loading || busy} onValue={setChoice}
+          options={[{ value: '', label: 'Choose a topic' }, ...options.filter(o => o.path.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(o => ({ value: o.area.id, label: o.path }))]} />
       </label>
       <Button variant="quiet" disabled={busy || loading} onClick={() => { setCreating(true); setError(null); }}>New topic…</Button>
       </>}

@@ -266,14 +266,15 @@ test('1024 × 700: all materials beside a material, + Material with audio, video
     await expect(dialog.getByText('speech.wav')).toBeVisible();
     const folder = dialog.getByRole('combobox', { name: 'Folder' });
     if (theme === 'light') {
-      await folder.selectOption('__new');
+      await folder.click();
+      await page.getByRole('option', { name: 'New folder…' }).click();
       await dialog.getByRole('textbox', { name: 'New folder name' }).fill(longName);
       await page.keyboard.press('Enter');
     } else {
-      await folder.selectOption({ label: longName });
+      await folder.click();
+      await page.getByRole('option', { name: longName }).click();
     }
-    await expect(folder).toHaveValue(/.+/);
-    await expect(folder.locator('option:checked')).toHaveText(longName);
+    await expect(folder).toHaveText(longName);
     const label = (await dialog.getByText('Folder', { exact: true }).boundingBox())!;
     const select = (await folder.boundingBox())!;
     expect(Math.abs(label.y - select.y), 'Folder label and select share one row').toBeLessThan(10);

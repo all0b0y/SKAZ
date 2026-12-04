@@ -179,7 +179,6 @@ export function AllChats() {
           <label htmlFor={folderId} className="kb-allchats__folder-label">Folder</label>
           <span className="kb-select">
             <FolderSelect id={folderId} value={folder} onValue={setFolder} userOnly initialLabel="All" />
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
           </span>
         </span>
       </div>

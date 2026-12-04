@@ -1,4 +1,5 @@
-import type { SelectHTMLAttributes } from 'react';
+import { Select } from '../ui/Select';
+import type { SelectOption } from '../ui/Select';
 import type { KbFolder } from '../../api/kb/types.gen';
 import { useLoad } from '../document/useLoad';
 import { useLibrary, useServices } from '../state/context';
@@ -29,26 +30,25 @@ export function useFolderById(id?: string | null) {
   return first ?? (key && state.value?.id === id ? state.value : undefined);
 }
 
-/** Navigation inside a native selector changes the option window, never the chosen folder. */
-export function FolderSelect({ value, onValue, userOnly = false, initialLabel, finalOption, ...attrs }:
-  Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange'> & {
-    value: string; onValue: (id: string) => void; userOnly?: boolean; initialLabel?: string; finalOption?: React.ReactNode;
-  }) {
+/** Navigation pages the available folders while preserving the current selection. */
+export function FolderSelect({ value, onValue, userOnly = false, initialLabel, finalOption, ...attrs }: {
+  value: string; onValue: (id: string) => void; userOnly?: boolean; initialLabel?: string;
+  finalOption?: SelectOption; id?: string; 'aria-label'?: string; 'aria-labelledby'?: string;
+}) {
   const page = useFolderDirectory(true, userOnly);
   const selected = useFolderById(value);
-  return <select {...attrs} value={value} onChange={(e) => {
-    const id = e.target.value;
+  const options: Array<SelectOption> = [];
+  if (initialLabel) { options.push({ value: '', label: initialLabel }); }
+  if (selected && !page.rows.some(f => f.id === selected.id)) { options.push({ value: selected.id, label: selected.name }); }
+  if (page.number > 1) { options.push({ value: '__folder_prev', label: '← Previous folders', action: true }); }
+  options.push(...page.rows.map(f => ({ value: f.id, label: f.name })));
+  if (page.hasNext) { options.push({ value: '__folder_next', label: 'Next folders →', disabled: page.loading, action: true }); }
+  if (page.error) { options.push({ value: '__folder_retry', label: 'Couldn’t load folders. Try again', action: true }); }
+  if (finalOption) { options.push(finalOption); }
+  return <Select id={attrs.id} aria-labelledby={attrs['aria-labelledby']} label={attrs['aria-label'] ?? 'Folder'} value={value} options={options} onValue={id => {
     if (id === '__folder_prev') { page.previous(); }
     else if (id === '__folder_next') { page.next(); }
     else if (id === '__folder_retry') { page.reload(); }
     else { onValue(id); }
-  }}>
-    {initialLabel && <option value="">{initialLabel}</option>}
-    {selected && !page.rows.some((f) => f.id === selected.id) && <option value={selected.id}>{selected.name}</option>}
-    {page.number > 1 && <option value="__folder_prev">← Previous folders</option>}
-    {page.rows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-    {page.hasNext && <option value="__folder_next" disabled={page.loading}>Next folders →</option>}
-    {page.error && <option value="__folder_retry">Couldn’t load folders. Try again</option>}
-    {finalOption}
-  </select>;
+  }} />;
 }

@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbDecisions, KbProblem, KbSpeechSettings } from '../../api/kb/types.gen';
@@ -523,16 +524,10 @@ export function TranslationRow({ optionPrefix = '' }: { optionPrefix?: string } 
     <>
       <label htmlFor={id} className="kb-visually-hidden">Default translation</label>
       <span className="kb-select">
-        <select id={id} value={value} onChange={(e) => {
-          void (async () => {
-            const v = e.target.value;
-            show(await settings.getState().updateSpeech(v ? { translate_by_default: true, translation_language: v } : { translate_by_default: false }));
-          })();
-        }}>
-          <option value="">No translation</option>
-          {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{optionPrefix}{l.name}</option>)}
-        </select>
-        <Icon name="chevronDown" size={12} className="kb-select__chev" />
+        <Select id={id} label="Default translation" value={value}
+          onValue={v => void settings.getState().updateSpeech(v ? { translate_by_default: true, translation_language: v } : { translate_by_default: false }).then(show)}
+          options={[{ value: '', label: 'No translation' }, ...LANGUAGES.map(l => ({ value: l.code, label: optionPrefix + l.name }))]} />
+
       </span>
       {result}
     </>
@@ -554,11 +549,10 @@ export function WikiLanguageRow() {
     <>
       <label htmlFor={id} className="kb-visually-hidden">Wiki language</label>
       <span className="kb-select">
-        <select id={id} value={language} onChange={(e) => void settings.getState().updateWiki({ wiki_language: e.target.value }).then(show)}>
-          {!LANGUAGES.some((l) => l.code === language) && <option value={language}>{languageName(language)}</option>}
-          {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
-        </select>
-        <Icon name="chevronDown" size={12} className="kb-select__chev" />
+        <Select id={id} label="Wiki language" placeholder="Language" value={language} onValue={v => void settings.getState().updateWiki({ wiki_language: v }).then(show)}
+          options={[...(!LANGUAGES.some(l => l.code === language) ? [{ value: language, label: languageName(language) }] : []),
+            ...LANGUAGES.map(l => ({ value: l.code, label: l.name, note: l.code === 'en' ? 'app language' : undefined }))]} />
+
       </span>
       {result}
     </>

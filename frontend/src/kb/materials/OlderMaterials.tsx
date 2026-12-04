@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KbContinue, KbRepeatCheck } from '../../api/kb/types.gen';
 import { createAreasClient } from '../api/areas';
@@ -70,10 +71,8 @@ export function OlderMaterials() {
         {job?.state === 'done' && <p role="status">Repeat check complete.</p>}
         {(!job || ['done', 'cancelled', 'error'].includes(job.state)) && <>
         <label>Topic
-          <select className="kb-explore-select" aria-label="Topic to check" value={choice} disabled={busy} onChange={(e) => setChoice(e.target.value)}>
-            <option value="">Choose a topic</option>
-            {options.map((option) => <option key={option.area.id} value={option.area.id}>{option.path}</option>)}
-          </select>
+          <Select label="Topic to check" value={choice} disabled={busy} onValue={setChoice}
+            options={[{ value: '', label: 'Choose a topic' }, ...options.map(o => ({ value: o.area.id, label: o.path }))]} />
         </label>
         <p className="kb-modal__hint">Compare older materials in this topic with your wiki. The check pauses at its budget.</p>
         </>}

@@ -32,15 +32,23 @@ async function openMove(failure = false) {
 describe('EX2 Move to topic', () => {
   it('searches topics and creates a nonempty topic inside an existing top-level topic atomically', async () => {
     const { dialog, fake } = await openMove();
-    await within(dialog).findByRole('option', { name: 'AI agents › Agent harnesses' });
+    const destination = within(dialog).getByRole('combobox', { name: 'Destination topic' });
+    await waitFor(() => expect(destination).toBeEnabled());
+    fireEvent.click(destination);
+    await screen.findByRole('option', { name: 'AI agents › Agent harnesses' });
     const original = fake.requestMock.getMockImplementation()!;
     fake.requestMock.mockImplementation(async (request) => request.path.endsWith('/new-topic')
       ? { ok: true, status: 200, data: { material_id: 'm-txt', area_id: 'new', origin: 'user' } } : original(request));
+    fireEvent.keyDown(destination, { key: 'Escape' });
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Search topics' }), { target: { value: 'Agent harnesses' } });
-    expect(within(dialog).queryByRole('option', { name: 'Learning' })).not.toBeInTheDocument();
+    fireEvent.click(destination);
+    expect(screen.getByRole('option', { name: 'AI agents › Agent harnesses' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: 'Learning' })).not.toBeInTheDocument();
+    fireEvent.keyDown(destination, { key: 'Escape' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'New topic…' }));
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: 'Local tools' } });
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Inside' }), { target: { value: 'ai' } });
+    fireEvent.click(within(dialog).getByRole('combobox', { name: 'Inside' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'AI agents' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create topic' }));
     await waitFor(() => expect(fake.requestMock).toHaveBeenCalledWith(expect.objectContaining({
       method: 'POST', path: '/kb/materials/m-txt/new-topic', body: { name: 'Local tools', parent_id: 'ai' },
@@ -51,9 +59,12 @@ describe('EX2 Move to topic', () => {
 
   it('chooses any depth of own topics and sends only the material id and chosen topic id on Move', async () => {
     const { dialog, fake } = await openMove();
-    await within(dialog).findByRole('option', { name: 'AI agents › Agent harnesses' });
+    const destination = within(dialog).getByRole('combobox', { name: 'Destination topic' });
+    await waitFor(() => expect(destination).toBeEnabled());
+    fireEvent.click(destination);
+    await screen.findByRole('option', { name: 'AI agents › Agent harnesses' });
     expect(fake.calls.filter((call) => call.path.endsWith('/topic'))).toHaveLength(0);
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Destination topic' }), { target: { value: 'agents' } });
+    fireEvent.click(screen.getByRole('option', { name: 'AI agents › Agent harnesses' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fake.requestMock).toHaveBeenCalledWith(expect.objectContaining({ method: 'PUT', path: '/kb/materials/m-txt/topic', body: { area_id: 'agents' } })));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Move to topic' })).not.toBeInTheDocument());
@@ -62,11 +73,14 @@ describe('EX2 Move to topic', () => {
 
   it('leaves the picker open on not_ready and never displays backend detail', async () => {
     const { dialog } = await openMove(true);
-    await within(dialog).findByRole('option', { name: 'AI agents › Agent harnesses' });
-    fireEvent.change(within(dialog).getByRole('combobox', { name: 'Destination topic' }), { target: { value: 'agents' } });
+    const destination = within(dialog).getByRole('combobox', { name: 'Destination topic' });
+    await waitFor(() => expect(destination).toBeEnabled());
+    fireEvent.click(destination);
+    await screen.findByRole('option', { name: 'AI agents › Agent harnesses' });
+    fireEvent.click(screen.getByRole('option', { name: 'AI agents › Agent harnesses' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('not ready');
-    expect(within(dialog).getByRole('combobox', { name: 'Destination topic' })).toHaveValue('agents');
+    expect(within(dialog).getByRole('combobox', { name: 'Destination topic' })).toHaveTextContent('AI agents › Agent harnesses');
     expect(screen.queryByText('sensitive provider detail')).not.toBeInTheDocument();
   });
 });

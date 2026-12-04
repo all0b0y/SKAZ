@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useMemo, useState } from 'react';
 import type { KbEnginePause, KbMaterialSummary } from '../../api/kb/types.gen';
 import type { KbWikiState } from '../api/names';
@@ -176,19 +177,14 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Folder</span>
             <FolderSelect value={folderId} onValue={setFolderId} aria-label="Folder" initialLabel="Folder: all" />
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
+
           </label>
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Sort</span>
-            <select value={sort} onChange={(e) => {
-              const next = e.target.value;
+            <Select label="Sort" value={sort} onValue={next => {
               if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
-            }} aria-label="Sort">
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-              <option value="name">By name</option>
-            </select>
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
+            }} options={[{ value: 'newest', label: 'Newest first' }, { value: 'oldest', label: 'Oldest first' }, { value: 'name', label: 'By name' }]} />
+
           </label>
           <Segmented label="View" size="sm" value={layout} onChange={setLayout} options={[
             { value: 'table', label: <Icon name="table" size={14} />, name: 'Table' },

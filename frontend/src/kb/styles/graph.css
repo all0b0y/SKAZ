@@ -29,4 +29,4 @@
 
 /* A long folder name must not widen the folder filter past the panel (I1, real backend audit). */
 .kb-head--graph .kb-select { flex: 0 1 auto; min-width: 72px; max-width: 200px; }
-.kb-head--graph .kb-select select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.kb-head--graph .kb-select .kb-choice { width: 100%; min-width: 0; text-overflow: ellipsis; }

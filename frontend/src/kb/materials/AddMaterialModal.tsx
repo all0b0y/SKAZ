@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { FolderSelect } from '../library/folderDirectory';
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
@@ -372,9 +373,9 @@ export function AddMaterialModal() {
               ) : (
                 <span className="kb-select">
                   <FolderSelect aria-labelledby="kb-add-folder" value={folderId}
-                    finalOption={<option value="__new">New folder…</option>}
+                    finalOption={{ value: '__new', label: 'New folder…', action: true }}
                     onValue={(id) => { if (id === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(id); } }} />
-                  <Icon name="chevronDown" size={12} className="kb-select__chev" />
+
                 </span>
               )}
             </div>
@@ -402,11 +403,9 @@ export function AddMaterialModal() {
               <div className="kb-arow">
                 <span className="kb-arow__label">Audio and video</span>
                 <span className="kb-select">
-                  <select aria-label="Spoken language" value={language} onChange={(e) => setLanguage(e.target.value)}>
-                    <option value="">Language: detect</option>
-                    {spokenOptions.map((l) => <option key={l} value={l}>{`Language: ${languageName(l)}`}</option>)}
-                  </select>
-                  <Icon name="chevronDown" size={12} className="kb-select__chev" />
+                  <Select label="Spoken language" value={language} onValue={setLanguage}
+                    options={[{ value: '', label: 'Language: detect' }, ...spokenOptions.map(l => ({ value: l, label: 'Language: ' + languageName(l) }))]} />
+
                 </span>
                 <Switch label="Translate" checked={translate} onChange={setTranslate} />
                 <span>{target ? `Translate into ${languageName(target)}` : 'Translate'}</span>

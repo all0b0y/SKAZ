@@ -270,10 +270,12 @@ describe('EX3 explore page — topic actions: Rename, Merge into, Pin (UX-8)', (
     await openMenu('LLM systems', 'Merge into…');
     const dialog = await screen.findByRole('dialog', { name: 'Merge topic' });
     const select = within(dialog).getByRole('combobox', { name: 'Destination topic' });
-    await within(dialog).findByRole('option', { name: 'Machine learning' });
-    expect(within(dialog).queryByRole('option', { name: 'LLM systems' })).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole('option', { name: /Model architectures/ })).not.toBeInTheDocument();
-    fireEvent.change(select, { target: { value: 'ml' } });
+    await waitFor(() => expect(select).toBeEnabled());
+    fireEvent.click(select);
+    await screen.findByRole('option', { name: 'Machine learning' });
+    expect(screen.queryByRole('option', { name: 'LLM systems' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Model architectures/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: 'Machine learning' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
     await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/areas/llm/merge')[0]!.body).toEqual({ into_id: 'ml' }));
     await waitFor(() => expect(h.store.getState()).toMatchObject({ selected: 'ml' }));

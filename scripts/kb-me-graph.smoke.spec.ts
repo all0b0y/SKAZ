@@ -55,7 +55,8 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
 
     await settings.getByRole('button', { name: 'Add entry' }).click();
     await settings.getByRole('textbox', { name: 'Instruction or fact' }).fill(instruction);
-    await settings.getByRole('combobox', { name: 'Applies in' }).selectOption('chat');
+    await settings.getByRole('combobox', { name: 'Applies in' }).click();
+    await page.getByRole('option', { name: 'Chat', exact: true }).click();
     await settings.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(settings.getByText(instruction, { exact: true })).toBeVisible();
     const why = settings.getByRole('button', { name: 'Why this?', exact: true });
@@ -71,7 +72,7 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
         width: 390, height: 760, deviceScaleFactor: 1, mobile: false,
       });
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(390);
-      await expect(settings.getByRole('combobox', { name: 'Settings section' })).toHaveValue('me');
+      await expect(settings.getByRole('combobox', { name: 'Settings section' })).toHaveText('Me');
       for (const theme of ['light', 'dark']) {
         await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
         await expect(settings.getByText(instruction, { exact: true })).toBeVisible();
@@ -91,7 +92,8 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     const opposite = 'When introducing a term, skip examples.';
     await settings.getByRole('button', { name: 'Add entry' }).click();
     await settings.getByRole('textbox', { name: 'Instruction or fact' }).fill(opposite);
-    await settings.getByRole('combobox', { name: 'Applies in' }).selectOption('chat');
+    await settings.getByRole('combobox', { name: 'Applies in' }).click();
+    await page.getByRole('option', { name: 'Chat', exact: true }).click();
     await settings.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(settings.getByText(/Conflicting instructions/)).toHaveCount(2);
     await settings.getByRole('button', { name: 'Why this?', exact: true }).first().click();

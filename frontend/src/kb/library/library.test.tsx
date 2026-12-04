@@ -343,7 +343,7 @@ describe('Selecting and dragging materials in the side panel (0.3.1 F3/F4)', () 
     fireEvent.drop(folderRow('Physics'), { dataTransfer: dt });
     const dialog = await screen.findByRole('dialog', { name: 'Add material' });
     expect(dialog).toHaveTextContent('seminar.pdf');
-    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Folder/ })).toHaveValue('phys'));
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: /Folder/ })).toHaveTextContent('Physics'));
   });
 
   it('dragging the selection onto the message field attaches it as @-mentions (F3), as ⌘↩ does', async () => {

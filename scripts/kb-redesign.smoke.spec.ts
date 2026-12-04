@@ -61,3 +61,24 @@ test('section heading motion respects the input method, motion preference and sy
     await expect(page.locator('body')).toHaveAttribute('data-heading-motion', JSON.stringify({ duration, moves }));
   }
 });
+
+test('Wiki language filters, selects and dismisses inside Settings with its original focus', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Settings/ }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await settings.getByRole('button', { name: 'Wiki', exact: true }).click();
+  const language = settings.getByRole('combobox', { name: 'Wiki language' });
+  await language.press('Enter');
+  const search = page.getByRole('combobox', { name: 'Search Wiki language' });
+  await expect(search).toBeFocused();
+  await search.fill('ital');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await search.press('Enter');
+  await expect(language).toHaveText('Italian');
+  await expect(language).toBeFocused();
+  await language.click();
+  await expect(page.getByRole('group', { name: 'Recent' }).getByRole('option', { name: 'Italian' })).toBeVisible();
+  await search.press('Escape');
+  await expect(language).toBeFocused();
+  await expect(settings).toBeVisible();
+});

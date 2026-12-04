@@ -92,9 +92,11 @@ describe('All materials (v11, decision 25)', () => {
     await user.click(within(center).getByRole('radio', { name: 'Documents' }));
     expect(within(center).getAllByRole('row')).toHaveLength(2);
     await user.click(within(center).getByRole('radio', { name: 'All' }));
-    await user.selectOptions(within(center).getByRole('combobox', { name: 'Folder' }), 'ml');
+    await user.click(within(center).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'Machine learning' }));
     expect(within(center).getAllByRole('row')).toHaveLength(4);
-    await user.selectOptions(within(center).getByRole('combobox', { name: 'Sort' }), 'name');
+    await user.click(within(center).getByRole('combobox', { name: 'Sort' }));
+    await user.click(await screen.findByRole('option', { name: 'By name' }));
     const names = within(center).getAllByRole('row').slice(1).map((r) => r.querySelector('.kb-amt__open')!.textContent);
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
     await user.click(within(center).getByRole('radio', { name: 'Cards' }));
@@ -245,9 +247,10 @@ describe('+ Material (v11, decisions 15–16)', () => {
     expect(within(dialog).getByText('YouTube · 1:04:00')).toBeInTheDocument();
     // Last-used folder by default (decision 16), wiki on for links with a ready agent (decision 15, QA B4).
     expect(within(dialog).queryByTestId('add-wiki-no-agent')).not.toBeInTheDocument();
-    expect(within(dialog).getByRole('combobox', { name: 'Folder' })).toHaveValue('phys');
+    expect(within(dialog).getByRole('combobox', { name: 'Folder' })).toHaveTextContent('Physics');
     expect(within(dialog).getByRole('switch', { name: 'Add to wiki after processing' })).toBeChecked();
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Spoken language' }), 'en');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Spoken language' }));
+    await user.click(await screen.findByRole('option', { name: 'Language: English' }));
     await user.click(within(dialog).getByRole('switch', { name: 'Translate' }));
     expect(within(dialog).getByText('Translate into Russian')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
@@ -292,7 +295,8 @@ describe('+ Material (v11, decisions 15–16)', () => {
     expect(wikiSwitch).not.toBeChecked();
     expect(within(dialog).queryByRole('combobox', { name: 'Spoken language' })).not.toBeInTheDocument();
     await user.click(wikiSwitch);
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Folder' }), 'math');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'Mathematics' }));
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).not.toBeInTheDocument());
     expect(fake.calls.find((c) => c.path === '/kb/materials/text')?.body).toEqual({ text: 'Seminar notes: the log makes entropy additive.', folder_id: 'math', to_wiki: true });
@@ -307,7 +311,8 @@ describe('+ Material (v11, decisions 15–16)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Add material' });
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Link or any text' }), { target: { value: 'Seminar notes on attention.' } });
     await user.click(within(dialog).getByRole('button', { name: 'Add to list' }));
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Folder' }), '__new');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'New folder…' }));
     await user.type(within(dialog).getByRole('textbox', { name: 'New folder name' }), 'Психология 2026');
     // No Enter: the button says what one press does.
     await user.click(within(dialog).getByRole('button', { name: 'Create «Психология 2026» and add 1' }));
@@ -326,18 +331,20 @@ describe('+ Material (v11, decisions 15–16)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Add material' });
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Link or any text' }), { target: { value: 'Seminar notes on entropy.' } });
     await user.click(within(dialog).getByRole('button', { name: 'Add to list' }));
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Folder' }), '__new');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'New folder…' }));
     const name = within(dialog).getByRole('textbox', { name: 'New folder name' });
     const existing = fake.world.folders.find((f) => !f.system)!;
     await user.type(name, existing.name.toLocaleUpperCase());
     expect(within(dialog).getByText('A folder with this name exists.')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Add' })).toBeDisabled();
     await user.click(within(dialog).getByRole('button', { name: `Add to «${existing.name}»` }));
-    expect(within(dialog).getByRole('combobox', { name: 'Folder' })).toHaveValue(existing.id);
-    await user.selectOptions(within(dialog).getByRole('combobox', { name: 'Folder' }), '__new');
+    expect(within(dialog).getByRole('combobox', { name: 'Folder' })).toHaveTextContent(existing.name);
+    await user.click(within(dialog).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'New folder…' }));
     await user.type(within(dialog).getByRole('textbox', { name: 'New folder name' }), 'Seminars{Enter}');
     const folder = await waitFor(() => fake.world.folders.find((f) => f.name === 'Seminars')!);
-    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Folder' })).toHaveValue(folder.id));
+    await waitFor(() => expect(within(dialog).getByRole('combobox', { name: 'Folder' })).toHaveTextContent(folder.name));
     expect(fake.calls.some((c) => c.path === '/kb/materials/text')).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).not.toBeInTheDocument());

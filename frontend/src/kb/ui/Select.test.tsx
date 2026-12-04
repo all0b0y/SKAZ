@@ -1,0 +1,30 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { Select } from './Select';
+
+it('keeps eight options compact, skips disabled rows and starts searching at nine', async () => {
+  const user = userEvent.setup();
+  const onValue = vi.fn();
+  const choices = Array.from({ length: 9 }, (_, i) => ({ value: String(i), label: 'Choice ' + i, disabled: i === 1 }));
+  const control = (count: number) => <Select label="Device" value="0" onValue={onValue} options={choices.slice(0, count)} />;
+  const { rerender } = render(control(8));
+  const trigger = screen.getByRole('combobox', { name: 'Device' });
+  await user.tab();
+  expect(trigger).toHaveFocus();
+  await user.keyboard('{Enter}');
+  const list = within(await screen.findByRole('listbox', { name: 'Device' }));
+  expect(screen.queryByRole('combobox', { name: 'Search Device' })).not.toBeInTheDocument();
+  expect(list.getByRole('option', { name: 'Choice 0' })).toHaveAttribute('aria-selected', 'true');
+  await user.keyboard('{ArrowDown}{Enter}');
+  expect(onValue).toHaveBeenLastCalledWith('2');
+  expect(trigger).toHaveFocus();
+  rerender(control(9));
+  await user.keyboard('8');
+  const search = await screen.findByRole('combobox', { name: 'Search Device' });
+  expect(search).toHaveFocus();
+  expect(search).toHaveValue('8');
+  await user.keyboard('{Enter}');
+  expect(onValue).toHaveBeenLastCalledWith('8');
+  expect(trigger).toHaveFocus();
+});

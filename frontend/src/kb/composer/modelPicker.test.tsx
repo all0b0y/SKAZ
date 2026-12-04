@@ -36,8 +36,18 @@ async function openPicker(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole('menu', { name: 'Agent and model' });
 }
 
-function withDisabledRouter() {
+// Keyboard search is offered for catalogs with more than eight choices.
+function searchableWorld() {
   const w = world();
+  const codex = w.agents.agents.find(a => a.id === 'codex')!;
+  const extra = Array.from({ length: 9 }, (_, i) => model('fixture-' + i, 'codex', 'Codex', 'Fixture model ' + i));
+  codex.models.push(...extra);
+  codex.providers = providersOf(codex.models);
+  return w;
+}
+
+function withDisabledRouter() {
+  const w = searchableWorld();
   const hermes = w.agents.agents.find((a) => a.id === 'hermes')!;
   const router = hermes.providers.find((p) => p.id === 'openrouter')!;
   Object.assign(router, { visible: false, shown: 0 });
@@ -111,7 +121,7 @@ describe('Model picker (K4)', () => {
 
   it('search finds hidden models too (marked hidden) and a hidden one can still be chosen', async () => {
     const user = userEvent.setup();
-    const { fake } = renderKb({ world: world() });
+    const { fake } = renderKb({ world: searchableWorld() });
     const menu = await openPicker(user);
     await user.type(within(menu).getByRole('searchbox', { name: 'Search models' }), 'kimi');
     const found = within(menu).getByRole('menuitemradio', { name: 'Kimi K3, hidden' });

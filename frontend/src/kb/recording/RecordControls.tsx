@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useFolderDirectory, useFolderById } from '../library/folderDirectory';
 import { PageControls } from '../ui/cursorPage';
 import { useEffect, useRef, useState } from 'react';
@@ -86,11 +87,9 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
         <Icon name="mic" size={14} />
         <span className="kb-visually-hidden">Microphone</span>
         <span className="kb-select kb-select--grow">
-          <select value={options.deviceId} onChange={(e) => void set({ deviceId: e.target.value })} aria-label="Microphone">
-            <option value="">System default microphone</option>
-            {(devices ?? []).map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
-          </select>
-          <Icon name="chevronDown" size={12} className="kb-select__chev" />
+          <Select label="Microphone" value={options.deviceId} onValue={deviceId => void set({ deviceId })}
+            options={[{ value: '', label: 'System default microphone' }, ...(devices ?? []).map((d, i) => ({ value: d.deviceId, label: d.label || 'Microphone ' + (i + 1) }))]} />
+
         </span>
       </label>
       <div className="kb-recmenu__row">
@@ -112,10 +111,8 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
         <label className="kb-recmenu__row">
           <span className="kb-recmenu__label">Translate into</span>
           <span className="kb-select">
-            <select value={options.target} onChange={(e) => void set({ target: e.target.value })} aria-label="Translate into">
-              {TARGETS.map((t) => <option key={t} value={t}>{languageName(t)}</option>)}
-            </select>
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
+            <Select label="Translate into" value={options.target} onValue={target => void set({ target })}
+              options={TARGETS.map(t => ({ value: t, label: languageName(t) }))} />
           </span>
         </label>
       )}

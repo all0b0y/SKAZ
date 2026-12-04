@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { KbGraphCreate, KbGraphEntries, KbGraphEntry, KbGraphMe } from '../../api/kb/types.gen';
@@ -39,13 +40,9 @@ function EntryForm({ item, busy, onSave, onCancel }: {
           maxLength={(item?.text.length ?? 0) > 600 ? 20_000 : 600} onChange={(e) => setText(e.currentTarget.value)} />
       </label>
       <label>Applies in
-        <select className="kb-select" value={area} disabled={item?.kind === 'observed'}
-          onChange={(e) => {
-            const { value } = e.currentTarget;
-            if (value === 'chat' || value === 'personal' || value === 'practice') { setArea(value); }
-          }}>
-          {(Object.entries(AREA)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
+        <Select label="Applies in" value={area} disabled={item?.kind === 'observed'}
+          onValue={v => { if (v === 'chat' || v === 'personal' || v === 'practice') { setArea(v); } }}
+          options={Object.entries(AREA).map(([v, label]) => ({ value: v, label }))} />
       </label>
       <div className="kb-me-graph__actions">
         <Button type="submit" size="sm" disabled={!text.trim()} busy={busy}>Save</Button>

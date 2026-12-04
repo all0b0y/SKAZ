@@ -70,7 +70,8 @@ describe('First launch', () => {
     fake.requestMock.mockImplementationOnce(async (req) => { await new Promise((r) => { setTimeout(r, 30); }); return serveFake(fake.world, req)!; });
     await user.click(within(chips).getByRole('button', { name: 'German' }));
     await user.click(within(chips).getByRole('button', { name: 'German' }));
-    await user.selectOptions(within(dialog).getByLabelText('Default translation'), 'ru');
+    await user.click(within(dialog).getByLabelText('Default translation'));
+    await user.click(await screen.findByRole('option', { name: 'into Russian' }));
     await waitFor(() => expect(fake.world.speech).toMatchObject({ languages: ['en', 'ru'], translate_by_default: true, translation_language: 'ru' }));
     expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/speech', body: { languages: ['en', 'ru'] } }));
     // Nothing of it is kept on the renderer side only.

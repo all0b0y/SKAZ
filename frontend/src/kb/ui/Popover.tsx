@@ -8,7 +8,7 @@ import type { Placement } from './geometry';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { boxIn, springEasing } from './ActiveTab';
-import { useMotionLevel } from './motionLevel';
+import { useMotionLevel, useStillIndicators } from './motionLevel';
 import type { MotionLevel } from './motionLevel';
 
 /** GlideSelect (stage 6, B1): the rows that take the one gliding highlight of a menu. */
@@ -246,7 +246,8 @@ export interface PopoverProps {
   placement?: Placement;
   /** Accessible name of the popup. */
   label: string;
-  role?: 'dialog' | 'menu' | 'listbox';
+  role?: 'dialog' | 'menu' | 'listbox' | 'presentation';
+  selectMotion?: 'instant' | 'pointer';
   children: ReactNode;
   className?: string;
   contentId?: string;
@@ -267,10 +268,12 @@ export interface PopoverProps {
 /** Floating panel anchored to a trigger. Stays inside the trigger's column; Escape/outside click close it. */
 export function Popover({
   open, onClose, anchorRef, placement = 'bottom-start', label, role = 'dialog', children, className,
-  contentId, fitAboveRef, autoFocus = true, onKeyDown, width, scope = 'pane', glide = role === 'menu', followThrough = false,
+  contentId, fitAboveRef, autoFocus = true, onKeyDown, width, scope = 'pane', glide = role === 'menu', followThrough = false, selectMotion,
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const level = useMotionLevel();
+  const still = useStillIndicators();
+  const instant = level === 'off' || (selectMotion && (still || selectMotion === 'instant'));
   const { glideRef, handlers: glideHandlers, reset: resetGlide } = useGlide(glide, open);
   if (!open) {
     resetGlide();
@@ -353,6 +356,9 @@ export function Popover({
     }
   };
 
+  // The keyboard, off and system-reduced choices close in the same commit.
+  if (!open && selectMotion && instant) { return null; }
+
   return createPortal(
     <AnimatePresence>
       {open && (
@@ -361,17 +367,17 @@ export function Popover({
           ref={ref}
           id={contentId}
           role={role}
-          aria-label={label}
-          tabIndex={-1}
+          aria-label={role === 'presentation' ? undefined : label}
+          tabIndex={role === 'presentation' ? undefined : -1}
           className={`kb-popover${className ? ` ${className}` : ''}`}
           data-glide={glide || undefined}
           style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, width }}
           onKeyDown={handleKey}
           {...glideHandlers}
-          initial={level === 'off' ? false : { opacity: 0, scale: level === 'full' ? (followThrough ? 0.92 : 0.98) : 1 }}
-          animate={{ opacity: 1, scale: 1, pointerEvents: 'auto', transition: level === 'off' ? { duration: 0 } : followThrough && level === 'full'
+          initial={instant ? false : { opacity: 0, scale: level === 'full' ? (selectMotion ? .97 : followThrough ? 0.92 : 0.98) : 1 }}
+          animate={{ opacity: 1, scale: 1, pointerEvents: 'auto', transition: instant ? { duration: 0 } : selectMotion ? { duration: .15, ease: [.23, 1, .32, 1] } : followThrough && level === 'full'
             ? { type: 'spring', visualDuration: 0.24, bounce: 0.22 } : SPRING_SMALL }}
-          exit={{ opacity: 0, pointerEvents: 'none', transition: level === 'off' ? { duration: 0 } : EXIT }}
+          exit={{ opacity: 0, pointerEvents: 'none', transition: instant ? { duration: 0 } : selectMotion ? { duration: .12 } : EXIT }}
         >
           {glide && <span ref={glideRef} className="kb-glide" aria-hidden="true" />}
           {children}

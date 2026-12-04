@@ -69,15 +69,15 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     const dialog = await openSound();
     const mic = row(dialog, 'Microphone');
     const select = within(mic).getByRole('combobox', { name: 'Default microphone' });
-    await within(mic).findByRole('option', { name: 'USB Microphone' });
-    expect(select).toHaveValue('');
+    expect(select).toHaveTextContent('System default microphone');
     await waitFor(() => expect(meter.open).toHaveBeenCalledWith('', expect.any(Function)));
     await act(async () => { meter.push!(0.6); });
     const level = await within(mic).findByRole('meter', { name: 'Microphone level' });
     expect(level).toHaveAttribute('aria-valuenow', '60');
     expect(level.querySelector('i')).toHaveStyle({ transform: 'translateX(-40%)' });
 
-    await user.selectOptions(select, 'mic-usb');
+    await user.click(select);
+    await user.click(await screen.findByRole('option', { name: 'USB Microphone' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/settings', body: { input_device_id: 'mic-usb' } })));
     // The meter follows the chosen input: the old one is closed, the new one opened.
     await waitFor(() => expect(meter.open).toHaveBeenLastCalledWith('mic-usb', expect.any(Function)));

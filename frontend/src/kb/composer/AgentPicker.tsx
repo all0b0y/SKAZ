@@ -3,6 +3,7 @@ import type { KeyboardEvent } from 'react';
 import type { KbAgent, KbAgentModel } from '../../api/kb/types.gen';
 import type { EngineId } from '../api/names';
 import { Icon, Segmented } from '../ui';
+import { searchableOptions, SelectMenu, SelectTrigger } from '../ui/Select';
 import { Popover } from '../ui/Popover';
 import { EngineBadge } from '../ui/EngineBadge';
 import { ProviderIcon } from '../ui/ProviderIcon';
@@ -119,6 +120,8 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const anchor = useRef<HTMLButtonElement | null>(null);
   const search = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const [recent, setRecent] = useState<Array<{ engine: EngineId; model: string | null }>>([]);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [, setFoldTick] = useState(0);
@@ -156,6 +159,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
         : m?.default_effort ?? null;
     setOpen(false);
     anchor.current?.focus({ preventScroll: true });
+    setRecent(old => [{ engine, model }, ...old.filter(x => x.engine !== engine || x.model !== model)].slice(0, 3));
     onChoose({ engine, model, effort });
   };
   const star = (engine: EngineId, model: KbAgentModel) => {
@@ -253,38 +257,53 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 
   const shownAgents = agents ? ENGINE_ORDER.map((engine) => agents.agents.find((a) => a.id === engine))
     .filter((a): a is KbAgent => !!a && (searching || agentShown(agents, a.id) || a.id === choice?.engine)) : [];
+  const optionCount = (settings?.topItems?.length ?? 0) + (agents?.agents ?? []).reduce((n, a) =>
+    n + (a.models.length ? a.models.filter(m => providerEnabled(a, m.provider)).length : 1), 0);
+  const searchable = searchableOptions(optionCount);
+  const recentRows = !searching && searchable ? recent.flatMap(r => {
+    const agent = shownAgents.find(a => a.id === r.engine && a.state === 'ready');
+    const model = agent?.models.find(m => m.id === r.model && providerEnabled(agent, m.provider));
+    if (!agent || (r.model && !model)) { return []; }
+    const label = agent.name + ' · ' + (model ? modelName(model) : 'Agent’s own setting');
+    return [<button type="button" role="menuitemradio" key={label} tabIndex={-1} className="kb-menu__item"
+      aria-checked={choice?.engine === agent.id && choice.model === r.model} onClick={() => pick(agent.id, r.model)}>{label}</button>];
+  }) : [];
   const groups = shownAgents.map(agentGroup).filter(Boolean);
   const favoriteRows = searching ? [] : favorites;
 
   return (
     <>
       {settings ? (
-        <button ref={anchor} type="button" className="kb-picker kb-picker--field" aria-haspopup="menu" aria-expanded={open}
-          aria-label={[settings.buttonLabel, disabledLabel].filter(Boolean).join(', ')} onClick={() => setOpen((v) => !v)} data-testid={settings.testId}>
+        <SelectTrigger ref={anchor} aria-haspopup="menu" aria-expanded={open}
+          aria-label={[settings.buttonLabel, disabledLabel].filter(Boolean).join(', ')} onClick={e => { setKeyboard(e.detail === 0); setOpen(v => !v); }} data-testid={settings.testId}>
           {settings.buttonEngine && <EngineBadge engine={settings.buttonEngine} size={16} />}
           <span className="kb-picker__label">{settings.buttonText}{disabledLabel && ` · ${disabledLabel}`}</span>
-          <Icon name="chevronDown" size={12} />
-        </button>
+        </SelectTrigger>
       ) : (
-        <button ref={anchor} type="button" className="kb-picker" aria-haspopup="menu" aria-expanded={open}
+        <SelectTrigger ref={anchor} className="kb-picker" aria-haspopup="menu" aria-expanded={open}
           aria-label={`Agent and model: ${[choice ? ENGINE_NAME[choice.engine] : 'none', modelLabel, disabledLabel].filter((v, i, all) => v && all.indexOf(v) === i).join(', ')}`}
-          onClick={() => setOpen((v) => !v)} data-testid="agent-picker">
+          onClick={e => { setKeyboard(e.detail === 0); setOpen(v => !v); }} data-testid="agent-picker">
           {choice && <EngineBadge engine={choice.engine} size={16} />}
           <span className="kb-picker__label">{disabledLabel ? `${modelLabel} · ${disabledLabel}` : choice?.model && current ? current.name.replace(/ Agent$/, '') : modelLabel}</span>
-          <Icon name="chevronDown" size={12} />
-        </button>
+        </SelectTrigger>
       )}
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchor} placement={settings ? 'bottom-end' : 'top-end'}
-        label={settings?.menuLabel ?? 'Agent and model'} role="menu" className="kb-menu kb-agentmenu" onKeyDown={moveFocus} width={340}>
-        <div className="kb-agentmenu__search">
+      <SelectMenu keyboard={keyboard} open={open} onClose={() => setOpen(false)} anchorRef={anchor} placement={settings ? 'bottom-end' : 'top-end'}
+        label={settings?.menuLabel ?? 'Agent and model'} role="menu" className="kb-menu kb-agentmenu" onKeyDown={e => { setKeyboard(true); moveFocus(e); }} width={300}>
+        {searchable && <div className="kb-choice-menu__search">
           <Icon name="search" size={13} />
           <input ref={search} type="search" aria-label="Search models" placeholder="Search models, hidden ones too" value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); }
+              if (e.key === 'Enter' && query) {
+                const first = e.currentTarget.closest('[role="menu"]')?.querySelector<HTMLButtonElement>('[role="menuitemradio"]:not([aria-disabled="true"])');
+                if (first) { e.preventDefault(); first.click(); }
+              }
             }} />
-        </div>
+        </div>}
         {!agents && <p className="kb-agentmenu__note">Agents couldn’t be read. Try again in a moment.</p>}
+        {recentRows.length > 0 && <div className="kb-agentmenu__group" role="group" aria-label="Recent">
+          <div className="kb-choice-menu__group">Recent</div>{recentRows}
+        </div>}
         {settings?.topItems && !searching && (
           <div className="kb-agentmenu__group kb-agentmenu__top" role="group" aria-label="Options">
             {settings.topItems.map((t) => (
@@ -330,7 +349,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
             </button>
           )}
         </div>
-      </Popover>
+      </SelectMenu>
     </>
   );
 }

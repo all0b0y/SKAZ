@@ -1,3 +1,4 @@
+import { Select } from '../ui/Select';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { MediaAccess, MediaAccessStatus } from '../../api/bridge';
 import { browserDiscovery, listInputDevices } from '../../audio/devices';
@@ -133,12 +134,11 @@ export function MicRow() {
     <span className="kb-sound" ref={ref}>
       <label htmlFor={id} className="kb-visually-hidden">Default microphone</label>
       <span className="kb-select kb-select--grow">
-        <select id={id} value={options.deviceId} onChange={(e) => void set({ deviceId: e.target.value })}>
-          <option value="">System default microphone</option>
-          {chosenMissing && <option value={options.deviceId}>Saved microphone (not connected)</option>}
-          {(devices ?? []).map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
-        </select>
-        <Icon name="chevronDown" size={12} className="kb-select__chev" />
+        <Select id={id} label="Default microphone" value={options.deviceId} onValue={deviceId => void set({ deviceId })}
+          options={[{ value: '', label: 'System default microphone' },
+            ...(chosenMissing ? [{ value: options.deviceId, label: 'Saved microphone (not connected)' }] : []),
+            ...(devices ?? []).map((d, i) => ({ value: d.deviceId, label: d.label || 'Microphone ' + (i + 1) }))]} />
+
       </span>
       {denied ? (
         <>

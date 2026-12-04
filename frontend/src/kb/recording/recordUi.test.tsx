@@ -41,9 +41,9 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     const menu = await screen.findByRole('dialog', { name: 'Recording settings' });
     await user.click(within(menu).getByRole('radio', { name: /Mathematics/ }));
     expect(within(bar).getByRole('button', { name: 'Recording folder and sound: Mathematics' })).toBeInTheDocument();
-    expect(within(menu).getByRole('combobox', { name: 'Microphone' })).toHaveValue('');
+    expect(within(menu).getByRole('combobox', { name: 'Microphone' })).toHaveTextContent('System default microphone');
     expect(within(menu).getByText('Not available on this Mac')).toBeInTheDocument();
-    expect(within(menu).getByRole('combobox', { name: 'Translate into' })).toHaveValue('ru');
+    expect(within(menu).getByRole('combobox', { name: 'Translate into' })).toHaveTextContent('Russian');
     await user.click(within(menu).getByRole('radio', { name: 'Transcription' }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'PUT' && c.path === '/settings'
       && typeof c.body === 'object' && c.body !== null && 'native_recording_mode' in c.body

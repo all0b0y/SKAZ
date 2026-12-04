@@ -43,10 +43,12 @@ describe('Graph of connections (v4/v5)', () => {
     services.ui.getState().openGraph();
     const panel = await screen.findByRole('complementary', { name: 'Graph of connections' });
     await within(panel).findByText('22 concepts · 4 folders');
-    await user.selectOptions(within(panel).getByRole('combobox', { name: 'Folder' }), 'math');
+    await user.click(within(panel).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'Mathematics' }));
     expect(await within(panel).findByText('4 concepts · 1 folder')).toBeInTheDocument();
     fake.world.graph = { nodes: [], edges: [] };
-    await user.selectOptions(within(panel).getByRole('combobox', { name: 'Folder' }), '');
+    await user.click(within(panel).getByRole('combobox', { name: 'Folder' }));
+    await user.click(await screen.findByRole('option', { name: 'All folders' }));
     expect(await within(panel).findByText('No connections yet')).toBeInTheDocument();
   });
 

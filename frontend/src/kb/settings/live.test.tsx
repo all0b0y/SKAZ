@@ -126,7 +126,8 @@ describe('Live settings (package 2)', () => {
     expect(within(row(dialog, 'Speech languages')).getByRole('button', { name: 'Russian' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(row(dialog, 'Speech languages')).getByRole('button', { name: 'German' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/speech', body: { languages: ['ru', 'en', 'de'] } })));
-    await user.selectOptions(within(row(dialog, 'Default translation')).getByLabelText('Default translation'), '');
+    await user.click(within(row(dialog, 'Default translation')).getByLabelText('Default translation'));
+    await user.click(await screen.findByRole('option', { name: 'No translation' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/speech', body: { translate_by_default: false } })));
 
     await user.click(within(dialog).getByRole('button', { name: 'Wiki' }));
@@ -284,4 +285,28 @@ describe('First launch, step "Agent" (v21)', () => {
       ['Library/Users/me/Documents/SKAZ', 'ok'],
     ]);
   });
+});
+
+it('searches Wiki languages, saves the first match with Enter and offers that choice in Recent', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  const dialog = await openSettings();
+  await user.click(within(dialog).getByRole('button', { name: 'Wiki' }));
+  const trigger = await within(dialog).findByRole('combobox', { name: 'Wiki language' });
+  await user.click(trigger);
+  const search = await screen.findByRole('combobox', { name: 'Search Wiki language' });
+  expect(search).toHaveFocus();
+  await user.type(search, 'zzz');
+  expect(screen.getByText('No match. Try another name')).toBeVisible();
+  await user.clear(search);
+  await user.type(search, 'port{Enter}');
+  await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+    method: 'PUT', path: '/kb/settings/wiki', body: { wiki_language: 'pt' },
+  })));
+  expect(trigger).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(within(await screen.findByRole('group', { name: 'Recent' })).getByRole('option', { name: 'Portuguese' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(trigger).toHaveFocus();
+  expect(dialog).toBeVisible();
 });

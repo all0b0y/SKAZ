@@ -205,16 +205,8 @@ article[data-wiki-file] .md p {
     min-width: 0;
   }
   .kb-settings__section {
-    display: block;
-    min-width: 0;
+    display: inline-flex;
     width: 100%;
-    height: 30px;
-    border: 1px solid var(--kb-line);
-    background: var(--kb-pane);
-    color: var(--kb-text);
-    font: inherit;
-    border-radius: var(--kb-r-md);
-    padding-inline: var(--kb-sp-6);
   }
   .kb-settings__content {
     min-height: 0;
