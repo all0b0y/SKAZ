@@ -318,7 +318,8 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
     // Click New chat -> open tabs stay in the tab strip while composer switches to New chat.
     await user.click(within(side).getByRole('button', { name: 'New chat' }));
     expect(services.chats.getState().currentId).toBeNull();
-    expect(within(screen.getByRole('tablist', { name: 'Open chats' })).getAllByRole('tab')).toHaveLength(2);
+    expect(within(screen.getByRole('tablist', { name: 'Open chats' })).getAllByRole('tab')).toHaveLength(3);
+    expect(screen.getByRole('tab', { name: 'New chat' })).toHaveAttribute('aria-selected', 'true');
 
     // Switch back to c2; streamed delta arrives and grows c2-a2 at the bottom -> reading position stays at 140!
     await user.click(screen.getByRole('tab', { name: /What did I miss in lecture 8/ }));
@@ -422,4 +423,134 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
     // No stop or delete calls occurred across any of these operations.
     expect(fake.calls.some((c) => c.path.includes('/stop') || c.method === 'DELETE')).toBe(false);
   }, 15_000);
+});
+
+it('both New chat controls focus one local tab beside the active chat and promote it on the first send', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  const side = within(screen.getByRole('region', { name: 'Chats' }));
+  const chat = within(screen.getByRole('region', { name: 'Chat' }));
+  await user.click(await side.findByRole('button', { name: /Why is there a logarithm/ }));
+  await user.click(side.getByRole('button', { name: /Transformer paper review/ }));
+  const list = within(chat.getByRole('tablist', { name: 'Open chats' }));
+  await user.click(list.getByRole('tab', { name: /Why is there a logarithm/ }));
+  await user.click(chat.getByRole('button', { name: 'New chat' }));
+  const editor = chat.getByRole('textbox', { name: 'Message' });
+  expect(editor).toHaveFocus();
+  expect(editor.getAttribute('aria-placeholder')?.match(/@/g)).toHaveLength(1);
+  expect(list.getAllByRole('tab').map(t => t.textContent)).toEqual([
+    'Why is there a logarithm in the loss?', 'New chat', 'Transformer paper review',
+  ]);
+  await user.type(editor, 'Keep this draft');
+  await user.click(list.getByRole('tab', { name: /Transformer/ }));
+  await user.click(side.getByRole('button', { name: 'New chat' }));
+  expect(editor).toHaveFocus();
+  expect(editor).toHaveTextContent('Keep this draft');
+  expect(list.getAllByRole('tab', { name: 'New chat' })).toHaveLength(1);
+  const creations = () => fake.calls.filter(call => call.method === 'POST' && call.path === '/kb/chats');
+  expect(creations()).toHaveLength(0);
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(creations()).toHaveLength(1));
+  await waitFor(() => expect(fake.calls.some(call => call.method === 'POST' && /\/messages$/.test(call.path))).toBe(true));
+  expect(list.getAllByRole('tab')[1]).toHaveAttribute('aria-selected', 'true');
+  expect(list.getAllByRole('tab')).toHaveLength(3);
+});
+
+it('closes a range from the background tab menu and reopens into its original slot', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  const side = within(screen.getByRole('region', { name: 'Chats' }));
+  for (const name of [/Why is there a logarithm/, /Transformer paper review/, /Seminar questions/]) {
+    await user.click(await side.findByRole('button', { name }));
+  }
+  const tabs = within(screen.getByRole('tablist', { name: 'Open chats' }));
+  const first = tabs.getByRole('tab', { name: /Why is there a logarithm/ });
+  await user.pointer({ target: first, keys: '[MouseRight]' });
+  const menu = within(screen.getByRole('menu', { name: /Tab:/ }));
+  expect(menu.getByRole('menuitem', { name: 'Close tabs to the left' })).toHaveAttribute('aria-disabled', 'true');
+  expect(menu.queryByRole('menuitem', { name: /Open in new window/ })).toBeNull();
+  await user.click(menu.getByRole('menuitem', { name: 'Close tabs to the right' }));
+  expect(first).toHaveAttribute('aria-selected', 'true');
+  expect(tabs.getAllByRole('tab')).toHaveLength(1);
+  expect(screen.getByRole('status', { name: '' }).textContent).toContain('2 tabs closed');
+  first.focus();
+  await user.keyboard('{Shift>}{F10}{/Shift}');
+  await user.click(within(screen.getByRole('menu', { name: /Tab:/ })).getByRole('menuitem', { name: /Reopen closed tab/ }));
+  expect(tabs.getAllByRole('tab').map(t => t.textContent)).toEqual(['Why is there a logarithm in the loss?', 'Seminar questions']);
+  expect(fake.calls.some(call => call.method === 'DELETE' || call.path.endsWith('/stop'))).toBe(false);
+});
+
+it('reopens a closed unsent draft beside its chat, with its text and without a server create', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  const side = within(screen.getByRole('region', { name: 'Chats' }));
+  const center = within(screen.getByRole('region', { name: 'Chat' }));
+  await user.click(await side.findByRole('button', { name: /Seminar questions/ }));
+  await user.click(center.getByRole('button', { name: 'New chat' }));
+  await user.type(center.getByRole('textbox', { name: 'Message' }), 'Unsent question');
+  const draft = center.getByRole('tab', { name: 'New chat' });
+  draft.focus();
+  await user.keyboard('{Delete}');
+  const saved = center.getByRole('tab', { name: 'Seminar questions' });
+  expect(saved).toHaveFocus();
+  await user.keyboard('{Shift>}{F10}{/Shift}');
+  const reopen = within(screen.getByRole('menu', { name: /Tab:/ })).getByRole('menuitem', { name: 'Reopen closed tab' });
+  expect(reopen).not.toHaveAttribute('aria-disabled', 'true');
+  await user.click(reopen);
+  expect(center.getByRole('tab', { name: 'New chat' })).toHaveAttribute('aria-selected', 'true');
+  expect(center.getByRole('textbox', { name: 'Message' })).toHaveTextContent('Unsent question');
+  expect(fake.calls.filter(call => call.method === 'POST' && call.path === '/kb/chats')).toHaveLength(0);
+});
+
+it('reopens only the twenty most recent batch closures in their original tab order', async () => {
+  const user = userEvent.setup();
+  const world = chatWorld();
+  const seed = world.chats[0]!;
+  world.chats = Array.from({ length: 22 }, (_, i) => ({ ...seed, id: 'tab-' + i, title: 'Conversation ' + i }));
+  const { services } = renderKb({ world });
+  act(() => { for (const chat of world.chats) { services.chats.getState().open(chat.id); } });
+  const tabs = within(screen.getByRole('tablist', { name: 'Open chats' }));
+  const first = await tabs.findByRole('tab', { name: 'Conversation 0' });
+  await user.pointer({ target: first, keys: '[MouseRight]' });
+  await user.click(screen.getByRole('menuitem', { name: 'Close other tabs' }));
+  expect(tabs.getAllByRole('tab')).toEqual([first]);
+  await user.keyboard('{Meta>}{Shift>}' + 't'.repeat(21) + '{/Shift}{/Meta}');
+  expect(tabs.getAllByRole('tab').map(tab => tab.textContent)).toEqual([
+    'Conversation 0', ...world.chats.slice(2).map(chat => chat.title),
+  ]);
+  expect(tabs.getByRole('tab', { name: 'Conversation 2' })).toHaveFocus();
+});
+
+it.each([true, false])('keeps a closed draft tab closed when its first message finishes creating the chat (another tab open: %s)', async hasSibling => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  let releaseCreate: (() => void) | undefined;
+  const request = fake.bridge.request;
+  fake.bridge.request = async req => {
+    if (req.method === 'POST' && req.path === '/kb/chats') {
+      await new Promise<void>(resolve => { releaseCreate = resolve; });
+    }
+    return request(req);
+  };
+  const side = within(screen.getByRole('region', { name: 'Chats' }));
+  const center = within(screen.getByRole('region', { name: 'Chat' }));
+  if (hasSibling) {
+    await user.click(await side.findByRole('button', { name: /Seminar questions/ }));
+    await user.click(center.getByRole('button', { name: 'New chat' }));
+  }
+  await user.type(center.getByRole('textbox', { name: 'Message' }), 'First question in this chat{Enter}');
+  await waitFor(() => expect(releaseCreate).toBeDefined());
+  await user.click(center.getByRole('button', { name: 'Close tab: New chat' }));
+  await act(async () => { releaseCreate!(); });
+  await waitFor(() => expect(fake.calls.some(call => call.method === 'POST' && call.path.endsWith('/messages'))).toBe(true));
+  const tabs = within(center.getByRole('tablist', { name: 'Open chats' }));
+  expect(tabs.getAllByRole('tab')).toHaveLength(1);
+  const surviving = tabs.getByRole('tab', { name: hasSibling ? 'Seminar questions' : 'New chat' });
+  expect(surviving).toHaveAttribute('aria-selected', 'true');
+  await user.pointer({ target: surviving, keys: '[MouseRight]' });
+  await user.click(screen.getByRole('menuitem', { name: 'Reopen closed tab' }));
+  const log = within(center.getByRole('log', { name: 'Conversation' }));
+  expect(await log.findByText('First question in this chat')).toBeVisible();
+  expect(tabs.getAllByRole('tab')).toHaveLength(2);
+  expect(fake.calls.filter(call => call.method === 'POST' && call.path === '/kb/chats')).toHaveLength(1);
 });

@@ -109,3 +109,157 @@ test('chat selection and opening a cited document keep the contact shadow below 
     await expect(chat).toHaveCSS('box-shadow', shadow);
   }
 });
+
+test('chat tabs keep keyboard focus through their menu, close, reopen and new draft', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const side = page.getByRole('region', { name: 'Chats', exact: true });
+  const center = page.getByRole('region', { name: 'Chat', exact: true });
+  const list = center.getByRole('tablist', { name: 'Open chats' });
+  for (const name of [/Why is there a logarithm/, /Transformer paper review/, /Seminar questions/]) {
+    await side.getByRole('button', { name }).click();
+  }
+  const first = list.getByRole('tab', { name: /Why is there a logarithm/ });
+  await first.press('Shift+F10');
+  const menu = page.getByRole('menu', { name: /Tab:/ });
+  await expect(menu.getByRole('menuitem', { name: 'Close tabs to the left' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(first).toBeFocused();
+  await first.press('Delete');
+  await expect(list.getByRole('tab')).toHaveCount(2);
+  const middle = list.getByRole('tab', { name: /Transformer paper review/ });
+  await expect(middle).toBeFocused();
+  await middle.press('Backspace');
+  await expect(list.getByRole('tab')).toHaveCount(1);
+  const last = list.getByRole('tab', { name: /Seminar questions/ });
+  await expect(last).toBeFocused();
+  await last.press('Shift+F10');
+  await menu.getByRole('menuitem', { name: 'Reopen closed tab' }).click();
+  await expect(middle).toBeFocused();
+  await expect(list.getByRole('tab').first()).toHaveText('Transformer paper review');
+  await center.getByRole('button', { name: 'New chat', exact: true }).click();
+  await expect(center.getByRole('textbox', { name: 'Message' })).toBeFocused();
+  await expect(list.getByRole('tab', { name: 'New chat' })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('keyboard tab navigation interrupts a pointer transition immediately', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const side = page.getByRole('region', { name: 'Chats', exact: true });
+  for (const name of [/Why is there a logarithm/, /Transformer paper review/]) {
+    await side.getByRole('button', { name }).click();
+  }
+  const track = page.getByRole('tablist', { name: 'Open chats' });
+  await track.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished.catch(() => {}))));
+  const left = track.getByRole('tab', { name: /Why is there a logarithm/ });
+  await left.click();
+  const activeEffects = () => track.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length);
+  expect(await activeEffects()).toBeGreaterThan(0);
+  await page.keyboard.press('ArrowRight');
+  await expect(track.getByRole('tab', { name: /Transformer paper review/ })).toBeFocused();
+  expect(await activeEffects()).toBe(0);
+});
+
+test('closing a range fades its tabs together before the remaining tabs move', async ({ page }) => {
+  await openRenderer(page, server.url, 1440, 'light');
+  const side = page.getByRole('region', { name: 'Chats', exact: true });
+  for (const name of [/Why is there a logarithm/, /Transformer paper review/, /Seminar questions/, /What did I miss/]) {
+    await side.getByRole('button', { name }).click();
+  }
+  const track = page.getByRole('tablist', { name: 'Open chats' });
+  await track.getByRole('tab', { name: /Seminar questions/ }).click({ button: 'right' });
+  const command = page.getByRole('menuitem', { name: 'Close tabs to the left' });
+  await command.evaluate(el => el.addEventListener('click', () => requestAnimationFrame(() => {
+    const list = document.querySelector('[role=tablist][aria-label="Open chats"]');
+    const timings = (selector: string) => Array.from(list?.querySelectorAll(selector) ?? []).flatMap(item =>
+      item.getAnimations().map(anim => {
+        const timing = anim.effect?.getTiming();
+        return [timing?.duration, timing?.delay];
+      }));
+    document.body.dataset.tabRange = JSON.stringify({
+      exiting: timings('[data-chat-id][inert]'), moving: timings('[data-chat-id]:not([inert])'),
+    });
+  }), { once: true }));
+  await command.click();
+  await expect(track.getByRole('tab')).toHaveCount(2);
+  await expect(page.locator('body')).toHaveAttribute('data-tab-range', JSON.stringify({
+    exiting: [[140, 0], [140, 0]], moving: [[325, 140], [325, 140]],
+  }));
+});
+
+test('turning motion off during a tab switch settles the conversation and the tab together', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const chats = page.getByRole('region', { name: 'Chats', exact: true });
+  for (const name of [/Why is there a logarithm/, /Transformer paper review/]) {
+    await chats.getByRole('button', { name }).click();
+  }
+  const first = page.getByRole('tab', { name: /Why is there a logarithm/ });
+  await first.click();
+  const log = page.getByRole('log', { name: 'Conversation' });
+  const counts = await log.evaluate(async thread => {
+    const active = () => thread.getAnimations().filter(a => a.playState === 'running').length;
+    const before = active();
+    document.documentElement.dataset.motion = 'off';
+    await new Promise(requestAnimationFrame);
+    return {
+      before, after: active(),
+      tabs: document.querySelector('[role=tablist][aria-label="Open chats"]')?.getAnimations({ subtree: true }).length,
+    };
+  });
+  expect(counts.before).toBeGreaterThan(0);
+  expect(counts.after).toBe(0);
+  expect(counts.tabs).toBe(0);
+});
+
+test('the 820 px tab strip shrinks before offering its overflow menu', async ({ page }) => {
+  await openRenderer(page, server.url, 820, 'light');
+  const chats = page.getByRole('region', { name: 'Chats', exact: true });
+  const track = page.getByRole('tablist', { name: 'Open chats' });
+  for (const name of [/Why is there a logarithm/, /Transformer paper review/]) {
+    await chats.getByRole('button', { name }).click();
+  }
+  await expect(track.getByRole('tab')).toHaveCount(2);
+  const overflow = page.getByRole('button', { name: 'Open tabs' });
+  await expect(overflow).toHaveCount(0, { timeout: 1000 });
+  for (const name of [/Exam preparation/, /Seminar questions/, /What did I miss/]) {
+    await chats.getByRole('button', { name }).click();
+  }
+  await expect(overflow).toHaveText('5');
+  await overflow.press('Enter');
+  await expect(page.getByRole('menu', { name: 'Open tabs' }).getByRole('menuitem')).toHaveCount(5);
+});
+
+test('tab menu rests after a right-click, shows keyboard focus, and dims unavailable commands', async ({ page }) => {
+  for (const theme of ['light', 'dark'] as const) {
+    await openRenderer(page, server.url, 820, theme);
+    const side = page.getByRole('region', { name: 'Chats', exact: true });
+    await side.getByRole('button', { name: /Why is there a logarithm/ }).click();
+    const tab = page.getByRole('tab', { name: /Why is there a logarithm/ });
+    const menu = page.getByRole('menu', { name: /Tab:/ });
+    await tab.click({ button: 'right' });
+    await page.mouse.move(8, 850);
+    await expect(menu.locator('.kb-glide')).toHaveCSS('opacity', '0');
+    await page.keyboard.press('Escape');
+    await expect(tab).toBeFocused();
+    await page.keyboard.press('Shift+F10');
+    const close = menu.getByRole('menuitem', { name: 'Close tab', exact: true });
+    await expect(close).toBeFocused();
+    await expect(close.getByText('Delete', { exact: true })).toBeVisible();
+    await expect(menu.locator('.kb-glide')).toHaveCSS('opacity', '1');
+    for (const name of ['Close tabs to the left', 'Reopen closed tab']) {
+      const command = menu.getByRole('menuitem', { name, exact: true });
+      await expect(command).toBeDisabled();
+      await expect(command).toHaveCSS('opacity', '0.55');
+      await expect(command).toHaveCSS('color', theme === 'light' ? 'rgb(100, 101, 101)' : 'rgb(167, 167, 165)');
+    }
+    await page.keyboard.press('ArrowDown');
+    const next = menu.getByRole('menuitem', { name: 'Close all tabs', exact: true });
+    await expect(next).toBeFocused();
+    const settled = await next.evaluate(row => {
+      const mark = row.closest('[role=menu]')?.querySelector('.kb-glide');
+      return !!mark && !mark.getAnimations().length
+        && Math.abs(mark.getBoundingClientRect().y - row.getBoundingClientRect().y) < 1;
+    });
+    expect(settled, 'the visible keyboard highlight is already on the focused command').toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(tab).toBeFocused();
+  }
+});

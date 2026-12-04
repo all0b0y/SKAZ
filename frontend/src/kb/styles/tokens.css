@@ -27,6 +27,7 @@ html[data-kb-ui] {
   --kb-art-tint: color-mix(in srgb, var(--kb-accent) 6%, transparent);
 
   /* States */
+  --kb-menu-disabled-opacity: 0.55;
   --kb-danger: light-dark(#b3261e, #ff8a80);
   --kb-danger-soft: light-dark(#f5e3de, #473a3b);
   --kb-warn: light-dark(#8a5a00, #f0c060);
@@ -118,6 +119,10 @@ html[data-kb-ui] {
 
   /* Fixed chrome heights */
   --kb-titlebar-h: 38px;
+  --kb-tabs-h: 38px;
+  --kb-tab-h: 34px;
+  --kb-tab-min: 112px;
+  --kb-tab-max: 220px;
   --kb-side-head-h: 64px;
   --kb-side-title-size: 34px;
   --kb-head-h: 46px;

@@ -56,7 +56,7 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   size?: 'sm' | 'md' | 'lg';
   /** Pressed/selected look for toggles (pair with aria-pressed or aria-current). */
   active?: boolean;
-  tooltip?: boolean;
+  tooltip?: boolean | string;
   tooltipPlacement?: Placement;
   badge?: ReactNode;
 }
@@ -88,5 +88,5 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       {badge}
     </button>
   );
-  return tooltip ? <Tooltip text={label} placement={tooltipPlacement}>{button}</Tooltip> : button;
+  return tooltip ? <Tooltip text={typeof tooltip === 'string' ? tooltip : label} placement={tooltipPlacement}>{button}</Tooltip> : button;
 });

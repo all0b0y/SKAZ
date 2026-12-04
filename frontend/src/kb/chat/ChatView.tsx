@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { KbMessage } from '../../api/kb/types.gen';
-import { Banner, Button, Spinner } from '../ui';
+import { Banner, Button, IconButton, Spinner } from '../ui';
 import { Composer } from '../composer/Composer';
 import { ExternalAttachmentDropOverlay, useExternalAttachmentBoundary } from '../composer/attachmentDrafts041/boundary';
 import { NEW_CHAT_DRAFT } from '../composer/attachmentDrafts041/draft';
@@ -28,6 +28,7 @@ import type { ChatsData, ChatsStore } from '../state/chats';
 import { DitherStage } from '../fx/dither/DitherStage';
 import { ChatBackdrop } from '../fx/backdrop/ChatBackdrop';
 import { SelectionProvider } from './select/context';
+import { NEW_CHAT_KEY } from './sideOrder';
 import { useFollowSwitch } from './switchMotion';
 import { ScrollEdges } from './ScrollEdges';
 import { ReplyAnchorRail, ReturnToLatest, useReplyAnchors } from './replyAnchors041';
@@ -117,9 +118,10 @@ function useFirstMessageLeave(chats: ChatsStore, reduced: boolean): LeaveState {
  */
 export function ChatView({ hidden }: { hidden: boolean }) {
   const chatTextSize = usePrefs((s) => s.chatTextSize);
-  const { chats, bridge, composer, library } = useServices();
+  const { chats, bridge, composer, library, ui, newChat } = useServices();
   const currentId = useChats((s) => s.currentId);
   const openTabIds = useChats((s) => s.openTabIds);
+  const canReopen = useChats((s) => !!s.lastClosedTabId);
   const list = useChats((s) => s.list);
   const openChats = useChats((s) => s.chats);
   const open = useChats((s) => (s.currentId ? s.chats[s.currentId] : undefined));
@@ -215,7 +217,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   useLayoutEffect(() => { if (searchInto !== null) { consumeSearch(searchInto); } }, [searchInto, consumeSearch]);
   const questionActions = useQuestionActions(currentId, chat);
   const title = chat?.title ?? summary?.title ?? 'New chat';
-  const tabItems = useMemo<Array<ChatTabItem>>(() => openTabIds.map((id) => {
+  const tabItems = useMemo<Array<ChatTabItem>>(() => (openTabIds.length ? openTabIds : [NEW_CHAT_KEY]).map((id) => {
     const itemSummary = list.find((c) => c.id === id);
     const itemChat = openChats[id]?.chat ?? null;
     const isActive = id === currentId;
@@ -381,11 +383,11 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   // answer (and «Writing an answer…») appears once the thread is on its solid ground again.
   const messages = chat ? (leavingHere ? chat.messages.slice(0, 1) : chat.messages) : [];
 
-  const showTabs = openTabIds.length > 1 || (!currentId && openTabIds.length > 0);
-  const closeTab = (id: string) => {
-    if (id === currentId) { readingAnchor.captureNow(id); }
-    chats.getState().closeTab(id);
-    if (openTabIds.length <= 2) { requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true })); }
+  const closeTabs = (ids: ReadonlyArray<string>, contextId: string) => {
+    const result = chats.getState().closeTabs(ids, contextId);
+    if (!result.closed) { if (contextId === NEW_CHAT_KEY) { newChat(); } return; }
+    if (!result.focusId) { composer.getState().push([]); }
+    if (ids.length > 1) { ui.getState().showToast({ text: ids.length + ' tabs closed · ⇧⌘T reopens' }); }
   };
   return (
     <section ref={scopeRef} className="kb-center" data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
@@ -402,37 +404,34 @@ export function ChatView({ hidden }: { hidden: boolean }) {
             }} />
             <span className="kb-head__spacer" />
           </>
-        ) : showTabs ? (
+        ) : (
           <>
             <ChatTabStrip
               tabs={tabItems}
-              activeId={currentId}
+              activeId={currentId ?? NEW_CHAT_KEY}
               onSelect={(id) => {
                 if (currentId && id !== currentId) { readingAnchor.captureNow(currentId); }
                 chats.getState().selectTab(id);
               }}
-              onClose={closeTab}
+              onClose={(id) => closeTabs([id], id)}
+              onCloseTabs={closeTabs}
+              canReopen={canReopen}
+              onReopen={() => chats.getState().reopenLastTab()}
+              onNewChat={newChat}
+              shortcutsActive={!hidden}
             />
             <h1 className="kb-visually-hidden" ref={titleRef}>{title}</h1>
           </>
-        ) : (
-          <>
-            <h1 className="kb-head__title" ref={titleRef} tabIndex={-1}>
-              {currentId && (activeWorking || activeWaiting) && <i
-                className={`kb-chattabs__dot kb-chattabs__dot--${activeWaiting ? 'waiting' : 'working'}`}
-                aria-label={activeWaiting ? 'Waiting for you' : 'Working'} />}{title}
-            </h1>
-            <span className="kb-head__spacer" />
-          </>
         )}
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
+        <IconButton icon="newChat" size="md" label="New chat" tooltip="New chat ⌘N" onClick={newChat} />
         {summary && <ShareButton label="Share chat" text={async () => {
           const result = await chats.getState().exportChat(summary.id);
           if (!result.ok) { throw new Error(result.error); }
           return result.value.markdown;
         }} />}
         {summary && <ChatMenu chat={summary} onNotice={setNotice} onRename={() => setRenaming(true)}
-          onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}
+          onCloseTab={openTabIds.length <= 1 && currentId ? () => closeTabs([currentId], currentId) : undefined} />}
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
       <div className="kb-chat__workspace">

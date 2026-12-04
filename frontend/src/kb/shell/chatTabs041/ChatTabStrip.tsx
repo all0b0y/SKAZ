@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Icon, IconButton, Menu } from '../../ui';
+import { ContextMenu } from '../../ui/listSelection/ContextMenu';
+import { useTabMotion } from './useTabMotion';
 import type { MenuItem } from '../../ui';
 
 export interface ChatTabItem {
@@ -26,6 +28,11 @@ export interface ChatTabStripProps {
   activeId: string | null;
   onSelect: (chatId: string) => void;
   onClose: (chatId: string) => void;
+  onCloseTabs?: (ids: ReadonlyArray<string>, contextId: string) => void;
+  canReopen?: boolean;
+  onReopen?: () => string | null;
+  onNewChat?: () => void;
+  shortcutsActive?: boolean;
   /** Called after closing the last tab so the host can focus Reopen last chat. */
   onEmptyFocus?: () => void;
   emptyLabel?: string;
@@ -36,18 +43,19 @@ export interface ChatTabStripProps {
   focusSeq?: number;
 }
 
-export function measureTabOverflow(track: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'scrollLeft'> | null): TabOverflowState {
+export function measureTabOverflow(track: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'scrollLeft'> | null,
+  contentWidth = track?.scrollWidth ?? 0, availableWidth = track?.clientWidth ?? 0): TabOverflowState {
   if (!track) {
     return { overflowing: false, canScrollLeft: false, canScrollRight: false };
   }
-  const overflowing = track.scrollWidth > track.clientWidth + 1;
+  const overflowing = contentWidth > availableWidth + 1;
   if (!overflowing) {
     return { overflowing: false, canScrollLeft: false, canScrollRight: false };
   }
   return {
     overflowing: true,
     canScrollLeft: track.scrollLeft > 1,
-    canScrollRight: track.scrollLeft + track.clientWidth < track.scrollWidth - 1,
+    canScrollRight: track.scrollLeft + track.clientWidth < contentWidth - 1,
   };
 }
 
@@ -97,7 +105,7 @@ export function ChatTabStrip({
   tabs,
   activeId,
   onSelect,
-  onClose,
+  onClose, onCloseTabs, onReopen, onNewChat, canReopen = false, shortcutsActive = false,
   onEmptyFocus,
   emptyLabel = 'No open chats',
   overflowMenuLabel = 'Open tabs',
@@ -119,9 +127,56 @@ export function ChatTabStrip({
     canScrollRight: false,
   });
   const [menuOpen, setMenuOpen] = useState(false);
+  const [context, setContext] = useState<{ id: string; x: number; y: number; keyboard: boolean } | null>(null);
+  const lastInput = useTabMotion(trackRef, itemRefs, tabs, activeId);
+  const contextIndex = tabs.findIndex(tab => tab.id === context?.id);
+  const contextTab = tabs[contextIndex];
+  const dismissContext = () => {
+    if (context) { tabRefs.current.get(context.id)?.focus({ preventScroll: true }); }
+    setContext(null);
+  };
+  const closeGroup = useCallback((ids: ReadonlyArray<string>, id: string) => {
+    if (!ids.length) { return; }
+    const survivors = tabs.filter(tab => !ids.includes(tab.id));
+    const focus = survivors.find(tab => tab.id === id) ?? survivors.find(tab => tab.id === activeId) ?? survivors[0];
+    pendingFocusRef.current = focus ? { id: focus.id, empty: false } : { id: null, empty: true };
+    if (onCloseTabs) { onCloseTabs(ids, id); } else { ids.forEach(onClose); }
+  }, [tabs, activeId, onCloseTabs, onClose]);
+  const reopen = useCallback(() => {
+    const id = onReopen?.();
+    if (id) { pendingFocusRef.current = { id, empty: false }; }
+  }, [onReopen]);
+  useEffect(() => {
+    if (!shortcutsActive) { return; }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) { return; }
+      const key = event.key.toLowerCase();
+      if (key === 'n' && !event.altKey && !event.shiftKey && onNewChat) { event.preventDefault(); onNewChat(); }
+      if (key === 't' && event.shiftKey && !event.altKey && canReopen) { event.preventDefault(); reopen(); }
+      if (key === 'w' && event.altKey && !event.shiftKey && activeId) {
+        event.preventDefault();
+        closeGroup(tabs.map(tab => tab.id), activeId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shortcutsActive, activeId, tabs, canReopen, onNewChat, closeGroup, reopen]);
+  const commands: Array<MenuItem> = contextTab ? [
+    { id: 'close', label: 'Close tab', shortcut: 'Delete', onSelect: () => handleCloseClick(contextIndex, contextTab.id) },
+    { id: 'others', label: 'Close other tabs', disabled: tabs.length < 2, onSelect: () => closeGroup(tabs.filter(t => t.id !== contextTab.id).map(t => t.id), contextTab.id) },
+    { id: 'right', label: 'Close tabs to the right', disabled: contextIndex === tabs.length - 1, onSelect: () => closeGroup(tabs.slice(contextIndex + 1).map(t => t.id), contextTab.id) },
+    { id: 'left', label: 'Close tabs to the left', disabled: contextIndex === 0, onSelect: () => closeGroup(tabs.slice(0, contextIndex).map(t => t.id), contextTab.id) },
+    { id: 'all', label: 'Close all tabs', shortcut: '⌥⌘W', onSelect: () => closeGroup(tabs.map(t => t.id), contextTab.id) },
+    { id: 'reopen', label: 'Reopen closed tab', separatorBefore: true, shortcut: '⇧⌘T', disabled: !canReopen, onSelect: reopen },
+  ] : [];
 
   const syncOverflow = useCallback(() => {
-    const next = measureTabOverflow(trackRef.current);
+    const track = trackRef.current;
+    // Measure real tab boxes. Bridge corners and fading, inert tabs can extend scrollWidth.
+    const lastId = tabs.at(-1)?.id;
+    const lastTab = lastId ? itemRefs.current.get(lastId) : undefined;
+    const contentWidth = lastTab?.offsetWidth ? lastTab.offsetLeft + lastTab.offsetWidth : track?.scrollWidth;
+    const next = measureTabOverflow(track, contentWidth, track?.parentElement?.clientWidth || track?.clientWidth);
     setOverflow((prev) =>
       prev.overflowing === next.overflowing &&
       prev.canScrollLeft === next.canScrollLeft &&
@@ -129,7 +184,7 @@ export function ChatTabStrip({
         ? prev
         : next,
     );
-  }, []);
+  }, [tabs]);
 
   const reveal = useCallback((id: string) => {
     const track = trackRef.current;
@@ -222,6 +277,19 @@ export function ChatTabStrip({
     if (tabs.length === 0) {
       return;
     }
+    const tab = tabs[index];
+    if (!tab) { return; }
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault();
+      const bounds = event.currentTarget.getBoundingClientRect();
+      setContext({ id: tab.id, x: bounds.left, y: bounds.bottom, keyboard: true });
+      return;
+    }
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      handleCloseClick(index, tab.id);
+      return;
+    }
     let nextIndex: number | null = null;
     if (event.key === 'ArrowRight') {
       nextIndex = (index + 1) % tabs.length;
@@ -286,6 +354,7 @@ export function ChatTabStrip({
       <div
         ref={trackRef}
         className="kb-chattabs__track"
+        data-overflow={overflow.overflowing || undefined}
         role="tablist"
         aria-label="Open chats"
         onScroll={(event) => {
@@ -314,7 +383,13 @@ export function ChatTabStrip({
               data-active={isActive ? 'true' : 'false'}
               data-chat-id={tab.id}
               onFocus={() => reveal(tab.id)}
+              onContextMenu={event => {
+                event.preventDefault();
+                setContext({ id: tab.id, x: event.clientX, y: event.clientY, keyboard: false });
+              }}
+              onAuxClick={event => { if (event.button === 1) { event.preventDefault(); handleCloseClick(index, tab.id); } }}
             >
+              <span className="kb-chattabs__fill" aria-hidden="true" />
               <button
                 ref={(el) => {
                   if (el) {
@@ -329,6 +404,7 @@ export function ChatTabStrip({
                 role="tab"
                 className="kb-chattabs__tab"
                 aria-selected={isActive}
+                aria-haspopup="menu"
                 tabIndex={tabIndex}
                 title={tab.title}
                 onClick={() => {
@@ -342,7 +418,7 @@ export function ChatTabStrip({
                 {tab.waiting ? (
                   <i className="kb-chattabs__dot kb-chattabs__dot--waiting" aria-label="Waiting for you" />
                 ) : tab.working ? (
-                  <i className="kb-chattabs__dot kb-chattabs__dot--working" aria-label="Working" />
+                  <span className="kb-chattabs__working" aria-label="Working"><i /><i /><i /></span>
                 ) : tab.unread && !isActive ? (
                   <i className="kb-chattabs__dot kb-chattabs__dot--unread" aria-label="New answer" />
                 ) : null}
@@ -361,22 +437,16 @@ export function ChatTabStrip({
         })}
       </div>
 
+      <ContextMenu at={contextTab ? context : null} onClose={dismissContext} label={'Tab: ' + (contextTab?.title ?? '')}
+        items={commands} className="kb-choice-menu kb-chattabs-menu" width={264} keyboard={context?.keyboard ?? lastInput.current.keyboard} />
       {overflow.overflowing && (
         <div className="kb-chattabs__overflow" data-testid="chat-tabs-overflow">
-          <IconButton
-            icon="chevronLeft"
-            label="Scroll tabs left"
-            size="sm"
-            disabled={!overflow.canScrollLeft}
-            onClick={() => scrollByStep(-1)}
-          />
-          <IconButton
-            icon="chevronRight"
-            label="Scroll tabs right"
-            size="sm"
-            disabled={!overflow.canScrollRight}
-            onClick={() => scrollByStep(1)}
-          />
+          <div className="kb-chattabs__scroll-buttons">
+            <IconButton icon="chevronLeft" label="Scroll tabs left" size="sm"
+              disabled={!overflow.canScrollLeft} onClick={() => scrollByStep(-1)} />
+            <IconButton icon="chevronRight" label="Scroll tabs right" size="sm"
+              disabled={!overflow.canScrollRight} onClick={() => scrollByStep(1)} />
+          </div>
           <IconButton
             ref={overflowBtnRef}
             icon="chevronDown"
@@ -394,6 +464,8 @@ export function ChatTabStrip({
             anchorRef={overflowBtnRef}
             label={overflowMenuLabel}
             items={menuItems}
+            className="kb-choice-menu"
+            selectMotion={lastInput.current.keyboard ? 'instant' : 'pointer'}
           />
         </div>
       )}

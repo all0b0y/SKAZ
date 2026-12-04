@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { useServices } from '../state/context';
-import { useMotionLevel } from '../ui/motionLevel';
+import { useMotionLevel, useStillIndicators } from '../ui/motionLevel';
 import { springEasing } from '../ui/ActiveTab';
-import { sideChats, switchDir } from './sideOrder';
+import { useTabInput } from '../shell/chatTabs041/useTabMotion';
+import { NEW_CHAT_KEY, sideChats, switchDir } from './sideOrder';
 
 /** The thread rises this far (× direction) as it comes (decision 25 «content follows the direction»). */
 export const FOLLOW_PX = 12;
@@ -18,17 +19,16 @@ export const TITLE_DELAY_MS = 40;
 const THREAD_SPRING = springEasing(0.32, 0);
 
 /**
- * When the open chat changes, its content follows the tab (decision 25): the thread enters from
- * 12 px × dir below/above (+1 = the new row is below the old one in the side list) with the large
- * spring, after 60 ms; the header title crossfades in 160 ms after 40 ms. At «calm» both only fade
- * (160 ms); at «off» nothing moves. Nothing plays when the chat does not change, when the chat view
- * is hidden, or when the new chat is the one the empty view just created (its burn-out plays).
- * Elements are animated in place — nothing is remounted.
+ * The conversation follows pointer navigation by 12 px, horizontally for the tab strip and
+ * vertically for the sidebar. Keyboard navigation is immediate. First-message promotion keeps
+ * the empty view's existing transition.
  */
 export function useFollowSwitch(currentId: string | null, hidden: boolean,
   thread: RefObject<HTMLElement | null>, title: RefObject<HTMLElement | null>) {
   const { chats } = useServices();
   const level = useMotionLevel();
+  const input = useTabInput();
+  const still = useStillIndicators();
   const before = useRef(currentId);
   const running = useRef<Array<Animation>>([]);
 
@@ -38,17 +38,18 @@ export function useFollowSwitch(currentId: string | null, hidden: boolean,
     if (from === currentId) { return; }
     running.current.forEach((a) => a.cancel());
     running.current = [];
-    if (hidden || level === 'off') { return; }
+    if (hidden || still || input.current.keyboard) { return; }
     const state = chats.getState();
     if (from === null && currentId && state.chats[currentId]?.chat?.messages.length === 0) { return; }
     const t = thread.current;
     const h = title.current;
-    const dir = switchDir(sideChats(state.list).order, from, currentId);
+    const horizontal = input.current.strip;
+    const dir = horizontal ? switchDir(state.openTabIds, from ?? NEW_CHAT_KEY, currentId ?? NEW_CHAT_KEY) : switchDir(sideChats(state.list).order, from, currentId);
     const played: Array<Animation> = [];
     if (t && typeof t.animate === 'function') {
       played.push(level === 'full'
-        ? t.animate([{ opacity: 0, transform: `translateY(${FOLLOW_PX * dir}px)` }, { opacity: 1, transform: 'none' }],
-          { duration: THREAD_SPRING.duration, delay: FOLLOW_DELAY_MS, easing: THREAD_SPRING.easing, fill: 'backwards' })
+        ? t.animate([{ opacity: 0, transform: `translate${horizontal ? 'X' : 'Y'}(${FOLLOW_PX * dir}px)` }, { opacity: 1, transform: 'none' }],
+          { duration: THREAD_SPRING.duration, delay: horizontal ? 0 : FOLLOW_DELAY_MS, easing: THREAD_SPRING.easing, fill: 'backwards' })
         : t.animate([{ opacity: 0 }, { opacity: 1 }], { duration: TITLE_FADE_MS, easing: 'ease-out', fill: 'backwards' }));
     }
     if (h && typeof h.animate === 'function') {
@@ -56,7 +57,7 @@ export function useFollowSwitch(currentId: string | null, hidden: boolean,
         { duration: TITLE_FADE_MS, delay: level === 'full' ? TITLE_DELAY_MS : 0, easing: 'ease-out', fill: 'backwards' }));
     }
     running.current = played;
-  }, [chats, currentId, hidden, level, thread, title]);
+  }, [chats, currentId, hidden, level, still, input, thread, title]);
 
-  useLayoutEffect(() => () => running.current.forEach((a) => a.cancel()), []);
+  useLayoutEffect(() => () => running.current.forEach((a) => a.cancel()), [level, still]);
 }

@@ -8,6 +8,7 @@ import type { KbClient } from '../api/client';
 import { hermesPolicyRefusal, HERMES_POLICY_UNAVAILABLE_TEXT } from '../api/hermesPolicy';
 import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
+import { NEW_CHAT_KEY } from '../chat/sideOrder';
 import { adjacentSelection } from '../shell/chatTabs041';
 import type { CloseResult, ReadingAnchor } from '../shell/chatTabs041';
 import { answerQuestion, decidePermission, isWaitingPart, partsOf, undoPermission } from '../api/permissions';
@@ -69,6 +70,7 @@ export interface ChatsActions {
   open: (id: string | null) => void;
   selectTab: (chatId: string) => boolean;
   closeTab: (chatId: string) => CloseResult;
+  closeTabs: (ids: ReadonlyArray<string>, contextId: string) => CloseResult;
   reopenLastTab: () => string | null;
   setReadingAnchor: (chatId: string, anchor: ReadingAnchor) => void;
   getReadingAnchor: (chatId: string) => ReadingAnchor | undefined;
@@ -341,6 +343,8 @@ export function applyEvents(chat: KbChat, events: Array<KbChatEvent>): KbChat {
 
 export function createChatsStore(client: KbClient): ChatsStore {
   return createStore<ChatsData & ChatsActions>()((set, get, store) => {
+    const closedTabOrders = new Map<string, ReadonlyArray<string>>();
+    let creatingDraft: { closed: boolean } | null = null;
     let beforeSwitch: ((outgoingId: string | null) => void) | null = null;
     const lastSendReceipt = new Map<string, { userId: string; answerId: string }>();
     const feeds = new Map<string, { readers: number; stop: () => void }>();
@@ -511,11 +515,25 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const prevId = get().currentId;
         if (prevId && prevId !== id) { beforeSwitch?.(prevId); }
         if (!id) {
-          set({ currentId: null, allTabsClosed: false });
+          set((s) => {
+            const ids = [...s.openTabIds];
+            if (!ids.includes(NEW_CHAT_KEY)) { ids.splice(prevId ? ids.indexOf(prevId) + 1 : ids.length, 0, NEW_CHAT_KEY); }
+            if (creatingDraft?.closed) { return { currentId: null, openTabIds: ids, allTabsClosed: false }; }
+            const history = s.closedTabHistory.filter(closed => closed !== NEW_CHAT_KEY);
+            closedTabOrders.delete(NEW_CHAT_KEY);
+            return { currentId: null, openTabIds: ids, allTabsClosed: false,
+              closedTabHistory: history, lastClosedTabId: history.at(-1) ?? null };
+          });
           return;
         }
         set((s) => {
-          const nextOpenIds = s.openTabIds.includes(id) ? s.openTabIds : [...s.openTabIds, id];
+          const nextOpenIds = [...s.openTabIds];
+          if (!nextOpenIds.includes(id)) {
+            const after = prevId ?? NEW_CHAT_KEY;
+            const index = nextOpenIds.indexOf(after);
+            nextOpenIds.splice(index < 0 ? nextOpenIds.length : index + 1, 0, id);
+          }
+          closedTabOrders.delete(id);
           const nextHistory = s.closedTabHistory.filter((x) => x !== id);
           return {
             currentId: id,
@@ -531,6 +549,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
       selectTab: (chatId) => {
         const s = get();
         if (!s.openTabIds.includes(chatId)) { return false; }
+        if (chatId === NEW_CHAT_KEY) { get().open(null); return true; }
         if (s.currentId && s.currentId !== chatId) { beforeSwitch?.(s.currentId); }
         if (s.currentId !== chatId || s.allTabsClosed) {
           set({ currentId: chatId, allTabsClosed: false });
@@ -539,37 +558,53 @@ export function createChatsStore(client: KbClient): ChatsStore {
         return true;
       },
 
-      closeTab: (chatId) => {
+      closeTab: (chatId) => get().closeTabs([chatId], chatId),
+
+      closeTabs: (ids, contextId) => {
         const s = get();
-        const adj = adjacentSelection(s.openTabIds, chatId);
-        if (adj.index < 0) {
-          return { closed: false, wasActive: false, nextActiveId: s.currentId, focusId: null };
-        }
-        const wasActive = s.currentId === chatId;
-        if (wasActive) { beforeSwitch?.(chatId); }
-        const nextOpenIds = s.openTabIds.filter((x) => x !== chatId);
-        const nextActiveId = wasActive ? adj.nextActiveId : s.currentId;
-        const nextHistory = [...s.closedTabHistory.filter((x) => x !== chatId), chatId];
-        set({
-          openTabIds: nextOpenIds,
-          currentId: nextActiveId,
-          closedTabHistory: nextHistory,
-          lastClosedTabId: chatId,
-          allTabsClosed: false,
-        });
-        if (wasActive && nextActiveId && !get().chats[nextActiveId]) { void get().load(nextActiveId); }
-        return {
-          closed: true,
-          wasActive,
-          nextActiveId,
-          focusId: adj.focusId,
-        };
+        const removed = new Set(ids);
+        const closing = s.openTabIds.filter(id => removed.has(id));
+        if (!closing.length) { return { closed: false, wasActive: false, nextActiveId: s.currentId, focusId: null }; }
+        const current = s.currentId ?? NEW_CHAT_KEY;
+        const remaining = s.openTabIds.filter(id => !removed.has(id));
+        const first = s.openTabIds.indexOf(contextId);
+        const adjacent = s.openTabIds.slice(first + 1).find(id => !removed.has(id))
+          ?? remaining.at(-1) ?? null;
+        const wasActive = removed.has(current);
+        const next = wasActive ? remaining.includes(contextId) ? contextId : adjacent : current;
+        if (wasActive && s.currentId) { beforeSwitch?.(s.currentId); }
+        const nextActiveId = next === NEW_CHAT_KEY ? null : next;
+        if (creatingDraft && closing.includes(NEW_CHAT_KEY)) { creatingDraft.closed = true; }
+        // A draft awaiting its real ID can be restored even after a fresh empty tab replaces it.
+        const saved = remaining.length || creatingDraft ? closing : closing.filter(id => id !== NEW_CHAT_KEY);
+        for (const id of saved) { closedTabOrders.set(id, s.openTabIds); }
+        const history = [...s.closedTabHistory.filter(id => !removed.has(id)), ...saved].slice(-20);
+        for (const id of closedTabOrders.keys()) { if (!history.includes(id)) { closedTabOrders.delete(id); } }
+        set({ currentId: nextActiveId, openTabIds: remaining.length ? remaining : [NEW_CHAT_KEY], allTabsClosed: false,
+          closedTabHistory: history, lastClosedTabId: history.at(-1) ?? null });
+        if (nextActiveId && !get().chats[nextActiveId]) { void get().load(nextActiveId); }
+        return { closed: true, wasActive, nextActiveId, focusId: remaining.includes(contextId) ? contextId : adjacent };
       },
 
       reopenLastTab: () => {
-        const id = get().lastClosedTabId;
+        const s = get();
+        const id = s.lastClosedTabId;
         if (!id) { return null; }
-        get().open(id);
+        const order = closedTabOrders.get(id) ?? [];
+        const previousIndex = order.indexOf(id);
+        const ids = s.openTabIds.filter(open => open !== id);
+        // A numeric slot alone shifts as a batch is restored in reverse. Use surviving neighbours.
+        const right = order.slice(previousIndex + 1).find(peer => ids.includes(peer));
+        const left = order.slice(0, previousIndex).reverse().find(peer => ids.includes(peer));
+        const position = right ? ids.indexOf(right) : left ? ids.indexOf(left) + 1 : Math.max(0, previousIndex);
+        if (id === NEW_CHAT_KEY && creatingDraft) { creatingDraft.closed = false; }
+        ids.splice(position, 0, id);
+        if (s.currentId) { beforeSwitch?.(s.currentId); }
+        const history = s.closedTabHistory.filter(closed => closed !== id);
+        closedTabOrders.delete(id);
+        const currentId = id === NEW_CHAT_KEY ? null : id;
+        set({ currentId, openTabIds: ids, closedTabHistory: history, lastClosedTabId: history.at(-1) ?? null, allTabsClosed: false });
+        if (currentId && !get().chats[currentId]) { void get().load(currentId); }
         return id;
       },
 
@@ -671,11 +706,11 @@ export function createChatsStore(client: KbClient): ChatsStore {
             ? options.initialAgent ?? get().draftAgent : get().draftAgent ?? options.initialAgent);
           const rules = options.newChat ? null : get().draftSearchRules;
           const scoped = options.draftChatId === null;
-          let activate = !scoped || (get().currentId === null && !get().allTabsClosed);
-          // A new draft can finish in the background if the user leaves while its chat is being created.
-          const unsubscribe = scoped ? store.subscribe((next) => {
-            if (next.currentId !== null || next.allTabsClosed) { activate = false; }
-          }) : undefined;
+          const pending = scoped && !options.newChat ? { closed: false } : null;
+          if (pending) {
+            creatingDraft = pending;
+            if (!get().openTabIds.length && !get().currentId) { get().open(null); }
+          }
           try {
             const chat = await client.call('POST /kb/chats', {
               body: { ...(draft && { engine: draft.engine, model: draft.model, effort: draft.effort }),
@@ -685,16 +720,32 @@ export function createChatsStore(client: KbClient): ChatsStore {
             putChat(chat);
             id = chat.id;
             const prevId = get().currentId;
+            const activate = !scoped || (!pending?.closed && prevId === null && !get().allTabsClosed);
             if (!options.deferOpen && activate && prevId && prevId !== id) { beforeSwitch?.(prevId); }
             // Creation commits before message admission. Move draft ownership even when its tab stays inactive.
             options.onDraftChatCreated?.(id);
             // A chat asked from ⌘K leaves New chat's own agent choice alone.
             set((s) => {
               if (options.deferOpen) { return s; }
-              if (!activate) {
-                return s.allTabsClosed || s.openTabIds.includes(chat.id) ? s : { openTabIds: [...s.openTabIds, chat.id] };
+              if (pending) {
+                for (const [tab, order] of closedTabOrders) {
+                  if (order.includes(NEW_CHAT_KEY)) {
+                    closedTabOrders.set(tab, order.map(peer => peer === NEW_CHAT_KEY ? chat.id : peer));
+                  }
+                }
               }
-              const nextOpenIds = s.openTabIds.includes(chat.id) ? s.openTabIds : [...s.openTabIds, chat.id];
+              if (pending?.closed) {
+                const order = closedTabOrders.get(NEW_CHAT_KEY);
+                if (!order) { return s; } // Already evicted from the bounded history.
+                closedTabOrders.delete(NEW_CHAT_KEY);
+                closedTabOrders.set(chat.id, order);
+                const history = s.closedTabHistory.map(tab => tab === NEW_CHAT_KEY ? chat.id : tab);
+                return { closedTabHistory: history, lastClosedTabId: history.at(-1) ?? null };
+              }
+              const promotesDraft = !options.newChat && s.openTabIds.includes(NEW_CHAT_KEY);
+              const nextOpenIds = promotesDraft ? s.openTabIds.map(tab => tab === NEW_CHAT_KEY ? chat.id : tab)
+                : s.openTabIds.includes(chat.id) ? s.openTabIds : [...s.openTabIds, chat.id];
+              if (!activate) { return s.allTabsClosed ? s : { openTabIds: nextOpenIds }; }
               const nextHistory = s.closedTabHistory.filter((x) => x !== chat.id);
               return {
                 currentId: chat.id,
@@ -709,7 +760,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           } catch (error) {
             return { ok: false, error: errorText(error) };
           } finally {
-            unsubscribe?.();
+            if (pending === creatingDraft) { creatingDraft = null; }
           }
         }
         const chatId = id;
@@ -823,7 +874,8 @@ export function createChatsStore(client: KbClient): ChatsStore {
         lastSendReceipt.delete(chatId);
         const adj = adjacentSelection(get().openTabIds, chatId);
         const wasActive = get().currentId === chatId;
-        const nextCurrentId = wasActive ? adj.nextActiveId : get().currentId;
+        const nextCurrentId = wasActive ? (adj.nextActiveId === NEW_CHAT_KEY ? null : adj.nextActiveId) : get().currentId;
+        closedTabOrders.delete(chatId);
         set((s) => {
           const chats = { ...s.chats };
           delete chats[chatId];

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, m } from 'motion/react';
@@ -35,7 +35,7 @@ const typing = (el: Element | null) => el instanceof HTMLInputElement || el inst
  * stays real DOM focus on the row (arrows still move it), and the highlight follows that focus when
  * it is visible (`:focus-visible`) — a menu opened by the mouse shows nothing until a row is hovered.
  */
-function useGlide(enabled: boolean, open: boolean) {
+function useGlide(enabled: boolean, open: boolean, inputAware: boolean, still: boolean) {
   const level = useMotionLevel();
   const levelRef = useRef<MotionLevel>(level);
   levelRef.current = level;
@@ -59,7 +59,7 @@ function useGlide(enabled: boolean, open: boolean) {
   };
   const stop = () => glideRef.current?.getAnimations?.().forEach((a) => a.cancel());
 
-  const go = (row: HTMLElement) => {
+  const go = (row: HTMLElement, keyboardFocus = false) => {
     const el = glideRef.current;
     const pop = popOf();
     if (!el || !pop || row === cur.current) {
@@ -74,15 +74,16 @@ function useGlide(enabled: boolean, open: boolean) {
     el.style.height = `${to.height}px`;
     el.style.opacity = '1';
     const now = levelRef.current;
-    if (now === 'off') {
+    if (now === 'off' || (inputAware && (still || keyboardFocus))) {
       return;
     }
     if (!from) { play([{ opacity: 0 }, { opacity: 1 }], { duration: GLIDE_FADE_IN_MS, easing: 'ease-out' }); return; }
     if (now === 'full') {
-      play([
+      const frames = inputAware ? [{ transform: glideTransform(from) }, { transform: glideTransform(to) }] : [
         { transform: glideTransform(from), width: `${from.width}px`, height: `${from.height}px` },
         { transform: glideTransform(to), width: `${to.width}px`, height: `${to.height}px` },
-      ], { duration: GLIDE_SPRING.duration, easing: GLIDE_SPRING.easing });
+      ];
+      play(frames, { duration: GLIDE_SPRING.duration, easing: GLIDE_SPRING.easing });
     } else {
       play([{ opacity: 0.2 }, { opacity: 1 }], { duration: GLIDE_FADE_IN_MS, easing: 'ease-out' });
     }
@@ -96,7 +97,7 @@ function useGlide(enabled: boolean, open: boolean) {
     cur.current = null;
     stop();
     el.style.opacity = '0';
-    if (!instant && levelRef.current !== 'off') {
+    if (!instant && levelRef.current !== 'off' && !(inputAware && still)) {
       play([{ opacity: 1 }, { opacity: 0 }], { duration: GLIDE_FADE_OUT_MS, easing: 'ease-out' });
     }
   };
@@ -120,7 +121,7 @@ function useGlide(enabled: boolean, open: boolean) {
   const rest = () => {
     const row = rowOf(document.activeElement);
     if (row && focusVisible(row)) {
-      go(row);
+      go(row, true);
     }
     else {
       hide();
@@ -227,7 +228,7 @@ function useGlide(enabled: boolean, open: boolean) {
     onFocus: (event: { target: EventTarget | null }) => {
       const row = rowOf(event.target);
       if (row && (focusVisible(row) || row === hovered.current)) {
-        go(row);
+        go(row, keyboard.current || row !== hovered.current);
       }
       else if (!row && !hovered.current) {
         hide();
@@ -274,7 +275,7 @@ export function Popover({
   const level = useMotionLevel();
   const still = useStillIndicators();
   const instant = level === 'off' || (selectMotion && (still || selectMotion === 'instant'));
-  const { glideRef, handlers: glideHandlers, reset: resetGlide } = useGlide(glide, open);
+  const { glideRef, handlers: glideHandlers, reset: resetGlide } = useGlide(glide, open, !!selectMotion, still);
   if (!open) {
     resetGlide();
   }
@@ -396,6 +397,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** Muted note after the label (why it is disabled, a count…). */
   note?: string;
+  shortcut?: string;
+  separatorBefore?: boolean;
   onSelect: () => void;
 }
 
@@ -408,10 +411,12 @@ export interface MenuProps {
   placement?: Placement;
   className?: string;
   followThrough?: boolean;
+  width?: number;
+  selectMotion?: 'instant' | 'pointer';
 }
 
 /** Action menu (role="menu"): arrows move, Enter/Space choose, Escape closes and returns focus. */
-export function Menu({ open, onClose, anchorRef, label, items, placement = 'bottom-end', className, followThrough }: MenuProps) {
+export function Menu({ open, onClose, anchorRef, label, items, placement = 'bottom-end', className, followThrough, width, selectMotion }: MenuProps) {
   const id = useId();
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -441,31 +446,34 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
   };
 
   return (
-    <Popover open={open} onClose={onClose} anchorRef={anchorRef} label={label} role="menu" placement={placement} followThrough={followThrough}
+    <Popover open={open} onClose={onClose} anchorRef={anchorRef} label={label} role="menu" placement={placement} followThrough={followThrough} width={width} selectMotion={selectMotion}
       className={className ? `kb-menu ${className}` : 'kb-menu'} onKeyDown={move}>
       <div ref={listRef} className="kb-menu__list">
         {items.map((item) => (
-          <button
-            key={item.id}
-            id={`${id}-${item.id}`}
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            aria-disabled={item.disabled || undefined}
-            className={`kb-menu__item${item.danger ? ' is-danger' : ''}`}
-            onClick={() => {
-              if (item.disabled) {
-                return;
-              }
-              onClose();
-              anchorRef.current?.focus({ preventScroll: true });
-              item.onSelect();
-            }}
-          >
-            {item.icon && <Icon name={item.icon} size={14} />}
-            <span className="kb-menu__label">{item.label}</span>
-            {item.note && <span className="kb-menu__note">{item.note}</span>}
-          </button>
+          <Fragment key={item.id}>
+            {item.separatorBefore && <hr className="kb-menu__separator" />}
+            <button
+              id={`${id}-${item.id}`}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              aria-disabled={item.disabled || undefined}
+              className={`kb-menu__item${item.danger ? ' is-danger' : ''}`}
+              onClick={() => {
+                if (item.disabled) {
+                  return;
+                }
+                onClose();
+                anchorRef.current?.focus({ preventScroll: true });
+                item.onSelect();
+              }}
+            >
+              {item.icon && <Icon name={item.icon} size={14} />}
+              <span className="kb-menu__label">{item.label}</span>
+              {item.shortcut && <kbd className="kb-menu__note" aria-hidden="true">{item.shortcut}</kbd>}
+              {item.note && <span className="kb-menu__note">{item.note}</span>}
+            </button>
+          </Fragment>
         ))}
       </div>
     </Popover>

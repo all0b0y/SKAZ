@@ -74,8 +74,7 @@ async function activityHost({ refusedSend, initialPermission, beforeSwitch, deci
   const { services } = renderKb({ bridge: fake.bridge });
   const side = within(screen.getByRole('region', { name: 'Chats' }));
   await user.click(await side.findByRole('button', { name: lecture }));
-  const heading = screen.getByRole('heading', { name: lecture });
-  expect(within(heading).getByLabelText(initialPermission ? 'Waiting for you' : 'Working')).toBeVisible();
+  expect(within(tab(lecture)).getByLabelText(initialPermission ? 'Waiting for you' : 'Working')).toBeVisible();
   expect(details.length).toBeGreaterThan(0);
   const stopped = details.at(-1)!;
   await beforeSwitch?.(user);

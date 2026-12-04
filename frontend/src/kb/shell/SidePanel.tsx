@@ -34,7 +34,7 @@ const TITLES: Record<Section, string> = {
  * item (v39): it opens from the Wiki section; `graph` stays a section only for a saved choice.
  */
 export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: () => void }) {
-  const { chats, ui } = useServices();
+  const { newChat, ui } = useServices();
   const section = usePrefs((s) => s.section);
   const libraryReady = useLibrary((s) => s.library?.state === 'ready');
   const folderId = useLibrary((s) => s.openFolderId);
@@ -80,7 +80,7 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
           aria-haspopup="dialog" disabled={!libraryReady} data-testid="add-material"
           onClick={() => ui.getState().setAddMaterialOpen(true, folderId ? { folderId, files: [], unreadable: 0 } : undefined)} />}
-        {section === 'chats' && <IconButton icon="plus" label="New chat" size="sm" onClick={() => { ui.getState().showCenter('chat'); chats.getState().open(null); onNavigate?.(); }} />}
+        {section === 'chats' && <IconButton icon="plus" label="New chat" size="sm" onClick={() => { newChat(); onNavigate?.(); }} />}
       </SelectionHeader>
       <div className="kb-side__body" data-section={section} ref={body}>
         {section === 'chats' && <ChatList onNavigate={onNavigate} />}

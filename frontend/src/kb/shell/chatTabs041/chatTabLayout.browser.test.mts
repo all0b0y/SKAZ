@@ -51,7 +51,16 @@ void test('background updates preserve horizontal browsing, explicit selection a
   const last = track.getByRole('tab', { name: /Conversation 13/ });
   const first = track.getByRole('tab', { name: /^Conversation 0\b/ });
   await expect(last).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('button', { name: 'Open tabs' })).toBeVisible();
+  const menuButton = page.getByRole('button', { name: 'Open tabs' });
+  const scrollLeft = page.getByRole('button', { name: 'Scroll tabs left' });
+  await expect(menuButton).toBeVisible();
+  const atScrollButton = () => scrollLeft.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  });
+  assert.equal(await atScrollButton(), false, 'the overflow count is the only pointer control at rest');
+  await menuButton.hover();
+  await expect.poll(atScrollButton).toBe(true);
   const geometry = await track.evaluate((el) => ({ width: el.clientWidth, total: el.scrollWidth }));
   assert.ok(geometry.total > geometry.width * 2);
   await expect.poll(() => isWithinTrack(last)).toBe(true);

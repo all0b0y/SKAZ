@@ -54,6 +54,7 @@ export interface KbServices {
   agentUpdates: AgentUpdatesStore;
   settings: SettingsStore;
   composer: ComposerBus;
+  newChat: () => void;
 }
 
 const Ctx = createContext<KbServices | null>(null);
@@ -79,6 +80,7 @@ export function createServices(
   const client = new KbClient(bridge);
   const ui = createUiStore();
   const chats = createChatsStore(client);
+  const composer = createComposerBus();
   const library = createLibraryStore(client, {
     onForget: (id, { keepPanel }) => {
       // Answers already on screen stop citing it as if it were there (QA D4/B9).
@@ -117,7 +119,12 @@ export function createServices(
     agents,
     agentUpdates: createAgentUpdatesStore(client, agents),
     settings,
-    composer: createComposerBus(),
+    composer,
+    newChat: () => {
+      ui.getState().showCenter('chat');
+      chats.getState().open(null);
+      composer.getState().push([]);
+    },
   };
 }
 
