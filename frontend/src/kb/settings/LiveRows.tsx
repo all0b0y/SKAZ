@@ -5,7 +5,7 @@ import type { KbDecisions, KbProblem, KbSpeechSettings } from '../../api/kb/type
 import type { EngineId, KeyProviderId } from '../api/names';
 import { KbApiError, errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Segmented, Switch } from '../ui';
-import { ENGINE_NAME, ENGINE_ORDER, agentOf, startingChoice } from '../state/agents';
+import { ENGINE_ORDER, agentOf, startingChoice } from '../state/agents';
 import { effortLabel } from '../composer/AgentPicker';
 import { EngineBadge } from '../ui/EngineBadge';
 import { HEALTH_TO_SECTION } from '../state/settings';
@@ -327,30 +327,6 @@ export function LocalDecisionsRow() {
 }
 
 // ---- Models ------------------------------------------------------------------------------------
-
-export function DefaultAgentRow({ label }: { label: string }) {
-  const { agents } = useServices();
-  const data = useAgents((s) => s.agents);
-  const [result, show] = useResult();
-  if (!data) { return <Reading />; }
-  const ready = new Set(data.agents.filter((a) => a.state === 'ready').map((a) => a.id));
-  return (
-    <>
-      <Segmented<EngineId> label={label} size="sm" value={data.default}
-        onChange={(v) => {
-          void (async () => {
-            if (!ready.has(v)) { show({ ok: false, error: `${ENGINE_NAME[v]} isn’t connected — set it up in Accounts & keys.` }); return; }
-            show(await agents.getState().setDefault(v));
-          })();
-        }}
-        options={ENGINE_ORDER.map((e) => ({
-          value: e, name: `${ENGINE_NAME[e]}${ready.has(e) ? '' : ' (not connected)'}`,
-          label: <span className="kb-seg__agent"><EngineBadge engine={e} size={16} />{ENGINE_NAME[e].replace(' Agent', '')}</span>,
-        }))} />
-      {result}
-    </>
-  );
-}
 
 /** The chat model is chosen per chat in the message field (decision 34); here — what each agent uses now. */
 export function ChatModelRow() {

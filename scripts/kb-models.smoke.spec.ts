@@ -52,17 +52,21 @@ async function shot(name: string) {
 /** The picker sits on the label's line at the right edge — or, when the row is too narrow, under it, still at the right edge. */
 async function checkPickerRow(row: Locator, name: string, wide: boolean) {
   // The row reads its setting on open: measure once the picker is there, all boxes at one moment.
-  await expect(row.locator('.kb-picker--field')).toBeVisible();
-  await page.waitForTimeout(100);
-  const { r, text, label, button } = await row.evaluate((el) => {
-    const box = (n: Element) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
-    return { r: box(el), text: box(el.querySelector('.kb-srow__text')!), label: box(el.querySelector('.kb-srow__label')!),
-      button: box(el.querySelector('.kb-picker--field')!) };
+  const picker = row.getByRole('button', { name: /^(Wiki model|Recognition check):/ });
+  await expect(picker).toBeVisible();
+  await expect(picker).toHaveCSS('border-top-width', '0px');
+  const box = await picker.boundingBox();
+  if (!box) { throw new Error('Missing model picker'); }
+  const button = box;
+  const { r, text, label } = await row.evaluate((el) => {
+    const rect = (n: Element) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
+    return { r: rect(el), text: rect(el.querySelector('.kb-srow__text')!), label: rect(el.querySelector('.kb-srow__label')!) };
   });
   if (process.env.SKAZ_DEBUG) { console.log(name, JSON.stringify({ r, text, label, button })); }
   expect(right(button), `${name}: button at the right edge`).toBeGreaterThan(right(r) - 3);
   expect(overlaps(button, text), `${name}: button over the label`).toBe(false);
-  expect(button.width, `${name}: button keeps its width`).toBeGreaterThanOrEqual(Math.min(249, r.width));
+  expect(button.width, `${name}: compact button fits its row`).toBeLessThanOrEqual(r.width);
+  expect(button.width, `${name}: button shows its value`).toBeGreaterThan(30);
   if (wide) {
     // Same line as the label (the v1 complaint: it slid left under the label).
     expect(button.y, `${name}: on the label's line`).toBeLessThan(bottom(label));

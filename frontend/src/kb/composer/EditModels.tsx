@@ -30,12 +30,14 @@ export function EditModelsModal() {
   const id = useId();
   const open = target !== null;
 
-  const list = useMemo(() => (agents ? ENGINE_ORDER.map((e) => agents.agents.find((a) => a.id === e)).filter((a): a is KbAgent => !!a) : []), [agents]);
+  const readyOnly = target?.readyOnly;
+  const list = useMemo(() => ENGINE_ORDER.map(engine => agents?.agents.find(a => a.id === engine))
+    .filter((a): a is KbAgent => !!a && (!readyOnly || a.state === 'ready')), [agents, readyOnly]);
 
   // Opened from the picker on the current agent (or a provider): start there; else the first with models.
   useEffect(() => {
     if (!open) { setPlace(null); setQuery(''); setError(null); return; }
-    if (place) { return; }
+    if (place && list.some(agent => agent.id === place.engine)) { return; }
     const start = list.find((a) => a.id === target?.engine && a.models.length > 0) ?? list.find((a) => a.models.length > 0);
     if (!start) { return; }
     const provider = target?.provider ?? sectionsOf(start)[0]?.provider.id;

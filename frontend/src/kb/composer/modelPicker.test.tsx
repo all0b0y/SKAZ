@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbAgent } from '../../api/kb/types.gen';
 import { renderKb } from '../test/renderKb';
-import { chatWorld, providersOf } from '../test/fixtures';
+import { agent, chatWorld, providersOf } from '../test/fixtures';
 
 // The model picker and "Edit models…" (0.3.1 K2/K4, decisions Q10/Q15): Favorites on top, agents →
 // provider sections → models with human names, hidden ones behind "+ N hidden" and in search.
@@ -46,8 +46,7 @@ function searchableWorld() {
   return w;
 }
 
-function withDisabledRouter() {
-  const w = searchableWorld();
+function withDisabledRouter(w = world()) {
   const hermes = w.agents.agents.find((a) => a.id === 'hermes')!;
   const router = hermes.providers.find((p) => p.id === 'openrouter')!;
   Object.assign(router, { visible: false, shown: 0 });
@@ -56,6 +55,65 @@ function withDisabledRouter() {
 }
 
 describe('Model picker (K4)', () => {
+  it('keeps search focus, unavailable favorites and Escape behavior in a small chat catalog', async () => {
+    const user = userEvent.setup();
+    const w = chatWorld();
+    const codex = w.agents.agents.find(a => a.id === 'codex')!;
+    codex.state = 'signed_out';
+    codex.models[0]!.favorite = true;
+    w.agents.favorites = [{ engine: 'codex', model: codex.models[0]!.id }];
+    renderKb({ world: w });
+    const menu = await openPicker(user);
+    const search = within(menu).getByRole('searchbox', { name: 'Search models' });
+    expect(search).toHaveFocus();
+    const favorites = within(menu).getByRole('group', { name: 'Favorites' });
+    expect(within(favorites).getByRole('menuitemradio', { name: 'GPT-5.6-luna' })).toHaveAttribute('aria-disabled', 'true');
+    const group = within(menu).getByRole('group', { name: 'Codex' });
+    expect(within(group).getByText('not signed in')).toBeInTheDocument();
+    await user.keyboard('Sonnet{Enter}');
+    expect(search).toHaveValue('Sonnet');
+    await user.keyboard('{Escape}');
+    expect(search).toHaveValue('');
+    expect(search).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(menu).not.toBeInTheDocument());
+    expect(screen.getByTestId('agent-picker')).toHaveFocus();
+  });
+
+  it('offers an additional eligible catalog agent using its group and keyboard-selectable model', async () => {
+    const user = userEvent.setup();
+    const w = chatWorld();
+    w.agents.agents.push(agent('opencode', 'OpenCode', 'ready', {
+      models: [
+        model('local-added', 'opencode', 'OpenCode', 'Catalog model', { efforts: ['low', 'high'], default_effort: 'high' }),
+        ...Array.from({ length: 5 }, (_, i) => model('alternative-' + i, 'opencode', 'OpenCode', 'Alternative ' + i)),
+      ],
+    }));
+    const { fake } = renderKb({ world: w });
+    const menu = await openPicker(user);
+    expect(within(menu).getAllByRole('group').map(group => group.getAttribute('aria-label')))
+      .toEqual(['Codex', 'Claude Code', 'Hermes Agent', 'OpenCode']);
+    const entry = within(within(menu).getByRole('group', { name: 'OpenCode' })).getByRole('menuitemradio', { name: 'Catalog model' });
+    expect(entry.textContent).toBe('Catalog model');
+    await user.keyboard('local-added{ArrowDown}');
+    expect(entry).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(fake.world.chats.find(chat => chat.id === 'c1')).toMatchObject({ engine: 'opencode', model: 'local-added', effort: 'high' }));
+    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeVisible();
+    await user.click(screen.getByTestId('agent-picker'));
+    expect(within(await screen.findByRole('menu')).queryByRole('group', { name: 'Recent' })).toBeNull();
+    expect(fake.calls.filter(c => c.method === 'POST' && c.path.endsWith('/messages'))).toHaveLength(0);
+  });
+
+  it('opens the chat model visibility editor with the original catalog including disconnected agents', async () => {
+    const user = userEvent.setup();
+    renderKb({ world: chatWorld() });
+    const menu = await openPicker(user);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Edit models…' }));
+    const editor = await screen.findByRole('dialog', { name: 'Edit models' });
+    expect(within(editor).getByRole('region', { name: 'Hermes Agent' })).toBeVisible();
+  });
+
   it('retains a chat’s saved model, but cannot offer its disabled provider in the list, favorites or search', async () => {
     const user = userEvent.setup();
     const w = withDisabledRouter();
@@ -81,7 +139,7 @@ describe('Model picker (K4)', () => {
 
   it('keeps the saved Wiki model without offering a disabled provider as a new choice', async () => {
     const user = userEvent.setup();
-    const w = withDisabledRouter();
+    const w = withDisabledRouter(searchableWorld());
     w.wiki = { ...w.wiki, wiki_engine: 'hermes', wiki_model: 'openrouter:deepseek-v4', wiki_effort: null };
     const { fake } = renderKb({ world: w });
     await screen.findByRole('navigation', { name: 'Sections' });
@@ -121,7 +179,7 @@ describe('Model picker (K4)', () => {
 
   it('search finds hidden models too (marked hidden) and a hidden one can still be chosen', async () => {
     const user = userEvent.setup();
-    const { fake } = renderKb({ world: searchableWorld() });
+    const { fake } = renderKb({ world: world() });
     const menu = await openPicker(user);
     await user.type(within(menu).getByRole('searchbox', { name: 'Search models' }), 'kimi');
     const found = within(menu).getByRole('menuitemradio', { name: 'Kimi K3, hidden' });
@@ -243,9 +301,9 @@ describe('Edit models (K4)', () => {
     fireEvent.keyDown(window, { key: ',', metaKey: true });
     const settings = await screen.findByRole('dialog', { name: 'Settings' });
     await user.click(within(settings).getByRole('button', { name: /^Models$/ }));
-    const row = within(settings).getByRole('group', { name: 'Models in the picker' });
-    expect(row).not.toHaveTextContent(/ shown/); // models screen v2: just the button, no count
-    await user.click(within(row).getByRole('button', { name: 'Edit models…' }));
+    const selected = within(settings).getByRole('radio', { checked: true, name: 'Claude Code' });
+    await user.click(selected);
+    await user.click(within(await screen.findByRole('menu', { name: 'Chat model for Claude Code' })).getByRole('menuitem', { name: 'Edit models…' }));
     expect(await screen.findByRole('dialog', { name: 'Edit models' })).toBeInTheDocument();
   });
 });

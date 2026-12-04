@@ -25,32 +25,30 @@ describe('Models screen v2', () => {
   if (!region) { throw new Error('Settings content missing'); }
     expect(Array.from(region.querySelectorAll('.kb-sgroup__title')).map((h) => h.textContent)).toEqual(['Chats', 'Wiki', 'Recordings']);
     const rows = Array.from(region.querySelectorAll('.kb-srow')).map((r) => r.getAttribute('data-row'));
-    expect(rows).toEqual(['default-agent', 'chat-model', 'picker-models', 'wiki-model', 'wiki-budget', 'decisions', 'recognition-check']);
+    expect(rows).toEqual(['default-agent', 'wiki-model', 'wiki-budget', 'decisions', 'recognition-check']);
     expect(row(dialog, 'Wiki model')).toBeInTheDocument();
-    expect(row(dialog, 'Chat model')).toBeInTheDocument();
+    expect(row(dialog, 'Default agent')).toHaveTextContent('Opus 5.5');
   });
 
-  it('like the mock-up: Models in the picker is one Edit models… button on the label line, no count', async () => {
+  it('Find a setting still opens the model visibility editor directly', async () => {
+    const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const dialog = await openModels();
-    const picker = row(dialog, 'Models in the picker');
-    const control = picker.querySelector<HTMLElement>('.kb-srow__control');
-  if (!control) { throw new Error('Settings control missing'); }
-    expect(within(control).getByRole('button', { name: 'Edit models…' })).toBeInTheDocument();
-    expect(control.textContent).toBe('Edit models…');
-    expect(picker).not.toHaveTextContent(/ shown/);
+    await user.type(within(dialog).getByRole('searchbox', { name: 'Find a setting' }), 'Models in the picker');
+    await user.click(within(row(dialog, 'Models in the picker')).getByRole('button', { name: 'Edit models…' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit models' })).toBeInTheDocument();
   });
 
-  it('like the mock-up: agent marks in Default agent; Chat model on one line with its mark', async () => {
+  it('marks each ready agent and shows its current chat model within the tile', async () => {
     renderKb({ world: chatWorld() });
     const dialog = await openModels();
     const def = row(dialog, 'Default agent');
-    for (const engine of ['codex', 'claude_code', 'hermes']) {
+    for (const engine of ['codex', 'claude_code']) {
       expect(def.querySelector(`[role="radio"] [data-engine="${engine}"]`)).not.toBeNull();
     }
-    const chat = row(dialog, 'Chat model');
-    expect(chat.querySelector('.kb-srow__control [data-engine="claude_code"]')).not.toBeNull();
-    expect(within(chat).getByText('Opus 5.5 · Medium')).toBeInTheDocument();
+    const selected = within(def).getByRole('radio', { name: 'Claude Code', checked: true });
+    expect(selected).toHaveTextContent('Opus 5.5');
+    expect(selected).toHaveTextContent('2 of 2 models');
   });
 
   it('wiki model: one picker; another agent shows its last choice and gets it back with its reasoning', async () => {

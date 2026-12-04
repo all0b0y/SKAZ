@@ -41,7 +41,7 @@ describe('Live settings (package 2)', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
     const codex = row(dialog, 'Codex');
     expect(await within(codex).findByText(/Connected · 1\.0\.0/)).toBeInTheDocument();
     const hermes = row(dialog, 'Hermes Agent');
@@ -78,12 +78,12 @@ describe('Live settings (package 2)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Models' }));
     const def = row(dialog, 'Default agent');
     await waitFor(() => expect(within(def).getByRole('radio', { name: 'Claude Code' })).toBeChecked());
-    await user.click(within(def).getByRole('radio', { name: 'Hermes Agent (not connected)' }));
-    expect(within(def).getByRole('alert')).toHaveTextContent('isn’t connected');
+    expect(within(def).queryByRole('radio', { name: /Hermes/ })).toBeNull();
     await user.click(within(def).getByRole('radio', { name: 'Codex' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/agents/default', body: { engine: 'codex' } })));
-    expect(row(dialog, 'Chat model')).toHaveTextContent('GPT-5.6-luna');
-    expect(row(dialog, 'Chat model').querySelector('.kb-srow__control [data-engine="codex"]')).not.toBeNull();
+    const tile = within(def).getByRole('radio', { name: 'Codex', checked: true });
+    expect(tile).toHaveTextContent('GPT-5.6-luna');
+    expect(tile.querySelector('[data-engine="codex"]')).not.toBeNull();
 
     // Models screen v2: the wiki model is one picker like the message field's.
     await user.click(within(row(dialog, 'Wiki model')).getByRole('button', { name: /^Wiki model:/ }));
@@ -110,7 +110,7 @@ describe('Live settings (package 2)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Models' }));
     await user.click(await within(row(dialog, 'Wiki decisions')).findByRole('radio', { name: 'OpenRouter · Jev' }));
     expect(within(row(dialog, 'Wiki decisions')).getByRole('alert')).toHaveTextContent('Add an OpenRouter key');
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
     const keyRow = await within(dialog).findByRole('group', { name: 'OpenRouter' });
     await user.click(within(keyRow).getByRole('button', { name: 'Add key…' }));
     await user.type(within(keyRow).getByLabelText('OpenRouter key'), 'sk-or-test');
@@ -221,7 +221,7 @@ describe('Live settings (package 2)', () => {
       reason: "SKAZ checks once that Hermes Agent runs with SKAZ's own Hermes folder before first use. Press Check when you're ready." });
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
     const hermes = row(dialog, 'Hermes Agent');
     expect(hermes).not.toHaveTextContent(/GB|Prepar/);
     // One "Check" (the first check); "look again" makes no sense before it ran.
@@ -243,7 +243,7 @@ describe('Live settings (package 2)', () => {
       reason: "Hermes Agent has to set up its dependencies for SKAZ's own Hermes folder once (a download that can take a few minutes). Press Repair to start it." });
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
     const hermes = row(dialog, 'Hermes Agent');
     expect(within(hermes).queryByRole('button', { name: 'Update' })).not.toBeInTheDocument();
     await user.click(within(hermes).getByRole('button', { name: 'Repair' }));

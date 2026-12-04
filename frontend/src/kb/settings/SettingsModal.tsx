@@ -1,19 +1,22 @@
+import type { KbAgent } from '../../api/kb/types.gen';
+import { AccountGroups, SetupCommand } from './AccountGroups';
+import type { TakeSetupRequest } from './AccountGroups';
+import { AgentTiles } from './AgentTiles';
 import { Select } from '../ui/Select';
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
 import { Banner, Button, Icon, Modal, PathText, Segmented } from '../ui';
-import { usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
+import { usePrefs, useLibrary, useAgents, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
 import type { ThemePref } from '../state/prefs';
 import { useProblems } from '../shell/problems';
 import {
-  AgentRow, AsrRow, BackgroundLinksRow, ChatModelRow, DecisionsRow, DefaultAgentRow, FindLinksNowRow, HealthPlates, KeyRow,
+  AgentRow, AsrRow, BackgroundLinksRow, ChatModelRow, DecisionsRow, FindLinksNowRow, HealthPlates, KeyRow,
   Licenses, LocalDecisionsRow, LocalWhisperRow, NotYet, PrivacyRow, SkillEngineRow, SkillSwitchRow, SonioxConsentRow,
   SpeechLanguagesRow, SpeechModelRow,
   TranslationRow, VersionRow,
   WikiLanguageRow, WikiModelNote, WikiModelRow, WikiSwitchRow,
-  AgentSetupHint,
 } from './LiveRows';
 import { EngineBadge } from '../ui/EngineBadge';
 import { ActivityLogRow } from './ActivityLog';
@@ -43,7 +46,9 @@ import { OpenAlexKeyRow, ScienceJournalRow, ScienceSwitchRow, WeeklyCheckRow } f
  * The control of one settings row: live backend data where the route exists (S3/W2/B7 via
  * `LiveRows`), an honest "Not connected yet" where it does not — never a dummy button.
  */
-function RowControl({ row }: { row: RowDef }) {
+type OpenSetup = (input: 'keyboard' | 'pointer') => void;
+
+function RowControl({ row, onSetup }: { row: RowDef; onSetup: OpenSetup }) {
   const { prefs } = useServices();
   const theme = usePrefs((s) => s.theme);
 
@@ -59,7 +64,7 @@ function RowControl({ row }: { row: RowDef }) {
     case 'key-soniox': return <KeyRow provider="soniox" />;
     case 'local-whisper': return <LocalWhisperRow />;
     case 'local-decisions': return <LocalDecisionsRow />;
-    case 'default-agent': return <DefaultAgentRow label={row.label} />;
+    case 'default-agent': return <AgentTiles label={row.label} onSetup={onSetup} />;
     case 'chat-model': return <ChatModelRow />;
     case 'picker-models': return <PickerModelsRow />;
     case 'wiki-model': return <WikiModelRow label={row.label} />;
@@ -159,7 +164,7 @@ function RowControl({ row }: { row: RowDef }) {
  *  the label's line, like the mock-up — no count beside it. */
 function PickerModelsRow() {
   const openEditModels = useUi((s) => s.openEditModels);
-  return <Button size="sm" icon="editModels" onClick={() => openEditModels()}>Edit models…</Button>;
+  return <Button size="sm" icon="editModels" onClick={() => openEditModels({ readyOnly: true })}>Edit models…</Button>;
 }
 
 const ENGINE_OF_ROW = new Map<string, EngineId>([
@@ -167,18 +172,20 @@ const ENGINE_OF_ROW = new Map<string, EngineId>([
   ['skill-codex', 'codex'], ['skill-claude', 'claude_code'], ['skill-hermes', 'hermes'], ['skill-opencode', 'opencode'],
 ]);
 
-function Row({ row }: { row: RowDef }) {
+function Row({ row, onSetup, account }: { row: RowDef; onSetup: OpenSetup; account?: KbAgent }) {
   const labelId = useId();
   const engine = ENGINE_OF_ROW.get(row.id);
   const searchRow = SEARCH_ROWS.find((id) => id === row.id);
   return (
-    <div className="kb-srow" data-row={row.id} role="group" aria-labelledby={labelId}>
+    <div className="kb-srow" data-row={row.id} data-account={account?.id} role="group" aria-labelledby={labelId}>
+      {account && <EngineBadge engine={account.id} size={18} />}
       <div className="kb-srow__text">
-        <div id={labelId} className="kb-srow__label">{engine && <EngineBadge engine={engine} />}{row.label}</div>
+        <div id={labelId} className="kb-srow__label">{engine && !account && <EngineBadge engine={engine} />}{account?.name ?? row.label}</div>
         {row.hint && <div className="kb-srow__hint">{row.hint}</div>}
         {row.id === 'wiki-model' && <WikiModelNote />}
       </div>
-      <div className="kb-srow__control"><RowControl row={row} /></div>
+      <div className="kb-srow__control"><RowControl row={row} onSetup={onSetup} /></div>
+      {account && <SetupCommand agent={account} />}
       {row.id === 'agent-hermes' && <HermesProviders />}
       {searchRow && <SearchRowList id={searchRow} />}
     </div>
@@ -250,32 +257,41 @@ function SkillsNote() {
   );
 }
 
-function visibleSearchRows(rows: ReadonlyArray<RowDef>, beta: boolean): Array<RowDef> {
-  return rows.filter((row) => beta || (row.id !== 'search-only' && row.id !== 'search-prefer'));
+function visibleSearchRows(rows: ReadonlyArray<RowDef>, beta: boolean, catalog: ReadonlySet<EngineId>): Array<RowDef> {
+  return rows.filter(row => {
+    const engine = ENGINE_OF_ROW.get(row.id);
+    return (!row.id.startsWith('agent-') || !engine || catalog.has(engine))
+      && (beta || (row.id !== 'search-only' && row.id !== 'search-prefer'));
+  });
 }
 
-function SectionBody({ section }: { section: SettingsSection }) {
+function SectionBody({ section, onSetup, takeSetupRequest, catalog }: { section: SettingsSection; onSetup: OpenSetup; takeSetupRequest: TakeSetupRequest; catalog: ReadonlySet<EngineId> }) {
   const { client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
   const me = useSettings((s) => s.me.value);
   if (section === 'skills') { return <ToolsSettings humanizerDetails={<>
     <p>{ROWS.find(row => row.id === 'humanizer')?.hint}</p>
-    <section aria-label="Applies to">{ROWS.filter(row => row.id.startsWith('skill-')).map(row => <Row key={row.id} row={row} />)}</section>
+    <section aria-label="Applies to">{ROWS.filter(row => row.id.startsWith('skill-')).map(row => <Row key={row.id} row={row} onSetup={onSetup} />)}</section>
     <SkillsNote />
   </>} />; }
   if (section === 'me' && isGraphMe(me)) { return <MeGraphSection view={me} />; }
-  const rows = visibleSearchRows(ROWS.filter((r) => r.section === section), beta);
+  const rows = visibleSearchRows(ROWS.filter(r => r.section === section
+    && !(section === 'models' && (r.id === 'chat-model' || r.id === 'picker-models'))
+    && !(section === 'conn' && r.id.startsWith('agent-') && r.id !== 'agent-updates')), beta, catalog);
   return (
     <>
       {section === 'storage' && <StorageBanner />}
       <HealthPlates section={section} />
       {section === 'me' && <MeIntro />}
       {section === 'look' && <PresetGallery />}
+      {section === 'conn' && <AccountGroups takeSetupRequest={takeSetupRequest} renderRow={agent => {
+        const row = ROWS.find(r => r.section === 'conn' && ENGINE_OF_ROW.get(r.id) === agent.id);
+        return row && <Row row={row} account={agent} onSetup={onSetup} />;
+      }} />}
       {groupsOf(rows).map((g, i) => (
         <section key={`${g.title}-${i}`} className="kb-sgroup" aria-label={g.title || undefined}>
           {g.title && <h4 className="kb-sgroup__title">{g.title}</h4>}
-          {section === 'conn' && g.title === 'Agent' && <AgentSetupHint />}
-          {g.rows.map((row) => <Row key={row.id} row={row} />)}
+          {g.rows.map((row) => <Row key={row.id} row={row} onSetup={onSetup} />)}
         </section>
       ))}
       {section === 'models' && (
@@ -316,7 +332,16 @@ export function SettingsModal() {
   }, [open, settings, agents]);
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const results = query.trim() ? visibleSearchRows(searchRows(query), beta) : null;
+  const agentData = useAgents(s => s.agents);
+  const catalog = new Set(agentData?.agents.map(agent => agent.id));
+  const setupRequest = useRef<'pointer' | 'keyboard' | null>(null);
+  const takeSetupRequest = useCallback(() => {
+    const input = setupRequest.current;
+    setupRequest.current = null;
+    return input;
+  }, []);
+  const onSetup: OpenSetup = input => { setupRequest.current = input; setQuery(''); setSection('conn'); };
+  const results = query.trim() ? visibleSearchRows(searchRows(query), beta, catalog) : null;
   const flagged = new Map(problems.map((p) => [p.section, p.tone] as const));
   const updateSeen = !useAgentUpdatesDot();
 
@@ -393,7 +418,7 @@ export function SettingsModal() {
                   <h4 className="kb-sgroup__title">{g.title}</h4>
                   {g.rows.map(({ id }) => {
                     const row = ROWS.find((r) => r.id === id);
-                    return row && <Row key={id} row={row} />;
+                    return row && <Row key={id} row={row} onSetup={onSetup} />;
                   })}
                 </section>
               ))}
@@ -401,7 +426,7 @@ export function SettingsModal() {
           ) : (
             <>
               <h3 className="kb-settings__title">{SECTION_LABEL[section]}</h3>
-              <SectionBody section={section} />
+              <SectionBody section={section} catalog={catalog} takeSetupRequest={takeSetupRequest} onSetup={onSetup} />
             </>
           )}
         </div>

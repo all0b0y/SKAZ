@@ -57,6 +57,8 @@ export function WikiModelRow({ label }: { label: string }) {
   const chosen = value.wiki_engine ? agentOf(agents, value.wiki_engine) : undefined;
   const model = chosen?.models.find((m) => m.id === value.wiki_model);
   const { engine, parts } = described(value, agents);
+  const defaultAgent = !engine && agentOf(agents, agents.default);
+  const buttonText = defaultAgent ? 'Default chat agent · ' + defaultAgent.name : parts.join(' · ');
   return (
     <div className="kb-wiki-pick" aria-busy={busy}>
       {error && <span className="kb-inline-error kb-inline-error--flat" role="alert">{error}</span>}
@@ -72,7 +74,7 @@ export function WikiModelRow({ label }: { label: string }) {
         }}
         settings={{
           menuLabel: label, testId: 'wiki-model-picker', buttonEngine: engine,
-          buttonLabel: `${label}: ${parts.join(', ')}`, buttonText: parts.join(' · '),
+          buttonLabel: `${label}: ${parts.join(', ')}`, buttonText,
           topItems: [{ id: 'default', label: 'Default agent’s own setting', checked: !value.wiki_engine,
             onPick: () => void save({ wiki_engine: null }) }],
         }} />

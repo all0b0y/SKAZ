@@ -125,7 +125,8 @@ describe('Accounts & keys: the shared agent setup hint', () => {
     const dialog = await openAccounts();
     const accounts = within(dialog);
     // The read stays held while the settings modal finishes its entrance animation.
-    await waitFor(() => expect(within(row(dialog, 'Codex')).getByText('Reading…')).toBeVisible());
+    await waitFor(() => expect(accounts.getAllByRole('status').some(el => el.textContent === 'Reading…')).toBe(true));
+    expect(accounts.queryByRole('group', { name: 'Codex' })).toBeNull();
     expect(accounts.queryByText(setupHint)).not.toBeInTheDocument();
     release();
     expect(await accounts.findAllByText(setupHint)).toHaveLength(1);

@@ -38,12 +38,7 @@ describe('Settings → Models → Recognition check (B20)', () => {
     await user.click(within(menu).getByRole('radio', { name: 'High' }));
     await waitFor(() => expect(fake.world.recognition).toEqual({ engine: 'codex', model: 'gpt-5.6-luna-mini', effort: 'high' }));
 
-    // An agent that isn't connected can't be chosen: its item says why and nothing is saved.
-    const hermes = within(menu).getByRole('group', { name: 'Hermes Agent' });
-    expect(hermes).toHaveTextContent(/not (installed|signed in)|unavailable/);
-    const item = within(hermes).getByRole('menuitemradio');
-    expect(item).toHaveAttribute('aria-disabled', 'true');
-    await user.click(item);
+    expect(within(menu).queryByRole('group', { name: 'Hermes Agent' })).toBeNull();
     expect(fake.world.recognition?.engine).toBe('codex');
 
     await user.click(within(menu).getByRole('menuitemradio', { name: 'Off' }));

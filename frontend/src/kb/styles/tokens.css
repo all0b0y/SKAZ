@@ -127,6 +127,8 @@ html[data-kb-ui] {
   --kb-side-title-size: 34px;
   --kb-head-h: 46px;
   --kb-rail-w: 52px;
+  --kb-agent-tile-min: 74px;
+  --kb-agent-tile-ring: inset 0 0 0 1.5px color-mix(in srgb, var(--kb-text) 72%, transparent);
   --kb-followup-max: 220px;
   --kb-toast-w: 320px; /* Content width, before inline padding. */
   --kb-status-strip-h: 32px;

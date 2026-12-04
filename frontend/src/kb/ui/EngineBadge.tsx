@@ -15,7 +15,7 @@ const MARK: Record<EngineId, { src: string; cls: string; name: string }> = {
   opencode: { src: opencodeMark, cls: 'opencode', name: 'OpenCode' },
 };
 
-export type EngineBadgeSize = 16 | 20 | 32;
+export type EngineBadgeSize = 16 | 18 | 20 | 22 | 32;
 
 /**
  * The agent's colour mark on one rounded tile with a hairline ring (the same for all three, so

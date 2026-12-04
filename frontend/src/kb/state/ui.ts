@@ -62,6 +62,7 @@ export interface UiState extends NavState, NavActions, BatchDeletionState {
 }
 
 export interface EditModelsTarget {
+  readyOnly?: boolean;
   engine?: EngineId;
   provider?: string;
 }

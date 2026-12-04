@@ -573,3 +573,95 @@ test('replacing another Undo toast exposes only the currently available batch ac
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(button).toBeVisible();
 });
+
+test('ready-agent tiles keep selection inside the grid and open a compact menu for the selected agent', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Settings/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await dialog.getByRole('button', { name: 'Models', exact: true }).click();
+  const grid = dialog.getByRole('radiogroup', { name: 'Default agent' });
+  await expect(grid.getByRole('radio')).toHaveCount(2);
+  const claude = grid.getByRole('radio', { name: 'Claude Code' });
+  const codex = grid.getByRole('radio', { name: 'Codex' });
+  await codex.click();
+  await expect(codex).toBeChecked();
+  const mark = codex.locator('.kb-agenttile__mark');
+  await expect(mark).toHaveCSS('opacity', '1');
+  expect(await mark.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const tile = el.parentElement!.getBoundingClientRect();
+    return [rect.width, rect.height, tile.right - rect.right, rect.top - tile.top].map(Math.round);
+  })).toEqual([18, 18, 8, 8]);
+  await codex.press('End');
+  await expect(claude).toBeChecked();
+  await expect(claude).toBeFocused();
+  expect(await grid.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
+  await claude.press('Enter');
+  const menu = page.getByRole('menu', { name: 'Chat model for Claude Code' });
+  await expect(menu).toBeVisible();
+  expect(Math.round((await menu.boundingBox())!.width)).toBe(200);
+  await expect(menu.getByRole('menuitemradio', { name: 'Opus 5.5' })).toBeChecked();
+  await menu.getByRole('menuitemradio', { name: 'Sonnet 5.5' }).click();
+  await expect(claude).toContainText('Sonnet 5.5');
+  await expect(claude).toBeFocused();
+});
+
+test('manual setup keeps the catalog command under its agent identity with copy instructions and action', async ({ page }) => {
+  await openRenderer(page, server.url, 820, 'dark');
+  await page.evaluate(async () => {
+    const { world, services } = window.__kbFake;
+    const agent = world.agents.agents.find(a => a.id === 'codex');
+    if (!agent) { throw new Error('Missing fixture agent'); }
+    Object.assign(agent, { state: 'not_installed', installed: false, signed_in: false, action: 'install' });
+    agent.install.manual_command = 'fixture setup';
+    await services.agents.getState().refresh();
+  });
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Settings/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await dialog.getByRole('button', { name: 'Models', exact: true }).click();
+  await dialog.getByRole('button', { name: /More agents/ }).press('Enter');
+  const group = dialog.getByRole('region', { name: 'Set up more agents' });
+  await expect(group).toBeFocused();
+  await expect(group.getByText('Copy a command, run it in Terminal, then press Check.')).toBeVisible();
+  const agent = group.getByRole('group', { name: 'Codex' });
+  const copy = agent.getByRole('button', { name: 'Copy command for Codex' });
+  await expect(copy).toBeVisible();
+  const text = agent.getByText('fixture setup', { exact: true });
+  const command = await text.boundingBox(), label = await agent.getByText('Codex', { exact: true }).boundingBox();
+  expect(command!.y).toBeGreaterThan(label!.y);
+  expect(Math.abs(command!.x - label!.x)).toBeLessThan(14);
+  await expect(agent.getByRole('button', { name: 'Check', exact: true })).toBeVisible();
+});
+
+test('agent selection uses the checked tile’s spring only for full pointer motion', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Settings/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await dialog.getByRole('button', { name: 'Models', exact: true }).click();
+  const grid = dialog.getByRole('radiogroup', { name: 'Default agent' });
+  for (const [level, reduced, name] of [
+    ['full', false, 'Codex'], ['calm', false, 'Claude Code'], ['off', false, 'Codex'], ['full', true, 'Claude Code'],
+  ] as const) {
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    await grid.evaluate((el, level) => {
+      document.documentElement.dataset.motion = level;
+      el.removeAttribute('data-tile-motion');
+      const watch = new MutationObserver(() => {
+        watch.disconnect();
+        const checked = el.querySelector('[aria-checked="true"]');
+        const read = (part: string) => (checked?.querySelector(part)?.getAnimations() ?? []).map(animation => {
+          const effect = animation.effect;
+          const frames = effect ? KeyframeEffect.prototype.getKeyframes.call(effect) : [];
+          return { duration: effect?.getTiming().duration, delay: effect?.getTiming().delay,
+            transforms: frames.some(frame => typeof frame.transform === 'string') };
+        });
+        el.setAttribute('data-tile-motion', JSON.stringify([read('.kb-agenttile__fill'), read('.kb-agenttile__mark')]));
+      });
+      watch.observe(el, { attributes: true, attributeFilter: ['aria-checked'], subtree: true });
+    }, level);
+    await grid.getByRole('radio', { name }).click();
+    const fill = level === 'off' || reduced ? [] : [{ duration: 160, delay: 0, transforms: false }];
+    const mark = level === 'full' && !reduced ? [{ duration: 480, delay: 60, transforms: true }] : [];
+    await expect(grid).toHaveAttribute('data-tile-motion', JSON.stringify([fill, mark]));
+  }
+});
