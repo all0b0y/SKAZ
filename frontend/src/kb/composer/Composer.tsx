@@ -27,7 +27,6 @@ import { QuickQuestions } from './QuickQuestions';
 import { openTarget } from '../state/document';
 import { extensionOf } from '../materials/addItems';
 import { ingestWhenReady } from '../materials/ingestWhenReady';
-import { AgentFix } from '../chat/AgentFix';
 import { useOpenStudy } from '../study/useStudy';
 import { StudyContextChip } from '../study/StudyBlock';
 import { useSelection, useSelectionStore } from '../chat/select/context';
@@ -124,10 +123,11 @@ export function useAgentChoice(chatId: string | null): AgentChoice | null {
  * Message field (v3/v4/v21/v39): text with @-mention and quote tokens, "+" attachments, agent +
  * model + effort, dictation, send/stop. Height grows like text up to five lines, then scrolls.
  */
-export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste }: {
+export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, pickerRequest = 0 }: {
   chatId: string | null;
   placeholder: string;
   active?: boolean;
+  pickerRequest?: number;
   handleImagePaste?: (event: ClipboardEvent<HTMLDivElement>) => boolean;
 }) {
   const services = useServices();
@@ -207,8 +207,6 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const providerBlock = disabledModelReason(agent, choice?.model);
   const agentReady = agent?.state === 'ready';
   const unavailable = `${agent?.name ?? 'The agent'} can’t answer now${agent?.reason ? `: ${agent.reason}` : '.'}`;
-  /** The error is the agent's (not installed, signed out…): it comes with the way to fix it (QA D6). */
-  const agentError = error === unavailable;
 
   const refresh = useCallback(() => {
     const root = editorRef.current;
@@ -505,7 +503,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     const deleted = [...markGone(root, gone), ...initial.attachments.filter((a) => a.materialId && gone.has(a.materialId)).map((a) => a.name)];
     if (deleted.length) { setError(`“${deleted[0]}” was deleted. Remove it from the message to send.`); return; }
     if (providerBlock) { return; }
-    if (!agentReady) { setError(unavailable); return; }
+    if (!agentReady) { return; }
     if (blocked) { return; }
     if (unsaved.length && !inboxId) { setError('Connect the library first.'); return; }
 
@@ -951,7 +949,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             <EffortPicker efforts={model.efforts} value={choice.effort ?? model.default_effort}
               onChange={(effort) => void chooseAgent({ ...choice, effort })} />
           )}
-          <AgentPicker choice={choice} existingChat={chatId !== null} openRequest={pickerOpenSeq}
+          <AgentPicker choice={choice} existingChat={chatId !== null} openRequest={pickerOpenSeq + pickerRequest}
             onChoose={(agent) => void chooseAgent(agent)} />
           {showMic && (bridge.dictate ? (
             <IconButton icon="mic" label={dictation.phase === 'recording' ? 'Stop dictation' : dictation.phase === 'transcribing' ? 'Recognising…' : 'Dictate'}
@@ -972,7 +970,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             </Tooltip>
           ) : (
             <Tooltip text={blocked ? 'The agent is still answering' : providerBlock ? 'The selected provider is disabled' : 'Send (Enter)'} placement="top">
-              <button type="button" className="kb-send" aria-label="Send" aria-disabled={!paneActive || !canSend || sending || blocked || !!blocker || !!providerBlock || undefined}
+              <button type="button" className="kb-send" aria-label="Send" aria-disabled={!paneActive || !canSend || !agentReady || sending || blocked || !!blocker || !!providerBlock || undefined}
                 onClick={() => void submit()} data-busy={sending || undefined}>
                 <Icon name="send" size={14} play={sendPlay} />
               </button>
@@ -985,7 +983,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             {providerBlock || policyRefused ? <> <button type="button" className="kb-linkbtn" onClick={() => setPickerOpenSeq((n) => n + 1)}>
               {providerBlock ? 'Choose a model' : 'Choose another agent'}
             </button></>
-              : agentError && !agentReady && <> <AgentFix agent={agent} /></>}
+              : null}
           </p>
         )}
       </div>

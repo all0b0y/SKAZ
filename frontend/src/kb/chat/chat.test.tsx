@@ -292,6 +292,8 @@ describe('Chats in the side panel', () => {
     if (!card) { throw new Error('Missing interrupt card'); }
     expect(card).toHaveTextContent('ChatGPT subscription limit reached.');
     expect(card).toHaveTextContent(/The limit resets/);
+    expect(card).toHaveTextContent('Still works: Your question is kept.');
+    expect(card).toHaveTextContent('Stopped: This answer.');
     await user.click(within(card).getByRole('button', { name: 'Resume' }));
     await waitFor(() => expect(fake.calls.some((c) => /\/resume$/.test(c.path))).toBe(true));
     // 2026-10-21: the new answer takes the interrupted one's place — no second card piles up.
@@ -413,6 +415,28 @@ describe('Chats in the side panel', () => {
     await user.clear(field);
     await user.type(field, 'L1 vs L2{Enter}');
     expect(await within(centre).findByRole('heading', { name: 'L1 vs L2' })).toBeInTheDocument();
+  });
+
+  it('discloses a selected agent problem under the chat heading before sending and opens the agent picker', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    const chat = world.chats.find(row => row.id === 'c1')!;
+    chat.engine = 'hermes';
+    chat.model = null;
+    const { fake } = renderKb({ world });
+    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+    const centre = screen.getByRole('region', { name: 'Chat' });
+    const details = await within(centre).findByRole('button', { name: /Hermes Agent isn’t installed.*Details/ });
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    await user.click(details);
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    const strip = details.closest<HTMLElement>('[role=status]')!;
+    expect(strip.previousElementSibling?.tagName).toBe('HEADER');
+    expect(strip).toHaveTextContent('Still works: Your draft');
+    expect(strip).toHaveTextContent('Stopped: Answers from Hermes Agent');
+    await user.click(within(strip).getByRole('button', { name: 'Choose another agent' }));
+    expect(await screen.findByRole('menu', { name: 'Agent and model' })).toBeVisible();
+    expect(fake.calls.some(call => call.method === 'POST' && call.path.endsWith('/messages'))).toBe(false);
   });
 
   it('Regenerate with no agent: the reason stays under that answer with the way to fix it, and goes with the chat (QA D6/D10)', async () => {

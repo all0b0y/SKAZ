@@ -23,9 +23,13 @@ describe('Live settings (package 2)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Settings' });
     // The gear opens the section with the problem.
     expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
-    const titles = await within(dialog).findAllByText('Hermes Agent isn’t installed.');
-    const banner = titles.map((t) => t.closest<HTMLElement>('.kb-banner')).find(Boolean);
-    if (!banner) { throw new Error('Health banner missing'); }
+    const toggle = await within(dialog).findByRole('button', { name: /Hermes Agent isn’t installed.*Details/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    const banner = toggle.closest<HTMLElement>('[role="status"]');
+    if (!banner) { throw new Error('Health status missing'); }
+    expect(within(banner).getByText(/Still works:/)).not.toBeVisible();
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(banner).toHaveTextContent('Still works: Codex and Claude Code keep working.');
     expect(banner).toHaveTextContent('Stopped: Chats can’t use Hermes.');
     await user.click(within(banner).getByRole('button', { name: 'Install' }));
@@ -175,6 +179,7 @@ describe('Live settings (package 2)', () => {
     // The plate offers the consent as an explicit action.
     const plate = (await within(dialog).findByText('Sending audio to Soniox is off')).closest<HTMLElement>('.kb-banner');
     if (!plate) { throw new Error('Cloud consent banner missing'); }
+    await user.click(within(plate).getByRole('button', { name: /Details/ }));
     await user.click(within(plate).getByRole('button', { name: 'Allow sending audio to Soniox' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/settings/health/speech-soniox-consent/allow_soniox' })));
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));

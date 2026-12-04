@@ -299,7 +299,11 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
           <Icon name="clock" size={16} className="kb-interrupt__icon" />
           <div className="kb-interrupt__text">
             <b>{FAILURE_TITLE[message.failure.kind] ?? FAILURE_TITLE.other}</b>
-            <p>{message.failure.message}{message.failure.kind === 'limit' ? retryText(message.failure.retry_at) : ''} The answer starts over; your question is kept.</p>
+            <p>{message.failure.message}{message.failure.kind === 'limit' ? retryText(message.failure.retry_at) : ''}</p>
+            <span className="kb-plate__works">
+              <span><Icon name="check" size={12} />Still works: Your question is kept.</span>
+              <span><Icon name="close" size={12} />Stopped: This answer. Resume starts it over.</span>
+            </span>
           </div>
           <Button size="sm" variant="fill" icon="retry" busy={actions.busy === 'resume'} onClick={actions.onResume}>Resume</Button>
         </div>

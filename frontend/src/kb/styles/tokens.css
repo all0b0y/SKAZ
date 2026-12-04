@@ -127,6 +127,8 @@ html[data-kb-ui] {
   --kb-side-title-size: 34px;
   --kb-head-h: 46px;
   --kb-rail-w: 52px;
+  --kb-toast-w: 320px; /* Content width, before inline padding. */
+  --kb-status-strip-h: 32px;
   /* Gap around the inset sheets (centre, document panel) and between them; the resizers live in it.
      Fixed like the rail (not density-scaled) because shell/layout.ts GUTTER does the same maths. */
   --kb-gutter: 8px;

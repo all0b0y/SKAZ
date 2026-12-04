@@ -1,18 +1,9 @@
-import { describe, expect, it, afterEach, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
 import { openTarget } from '../state/document';
-
-/** Freeze the clock at 14:00 today (only Date; timers stay real). */
-function atMidday() {
-  const noon = new Date();
-  noon.setHours(14, 0, 0, 0);
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(noon);
-}
-afterEach(() => { vi.useRealTimers(); });
 
 const openFeed = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole('button', { name: /^Notifications/ }));
@@ -30,17 +21,41 @@ describe('Notification feed', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications'));
   });
 
-  it('by day; "Decide" shows only what waits for a decision; unknown kinds are ordinary items; nothing opens by itself', async () => {
-    atMidday(); // day groups (Today / Yesterday) must not depend on when the suite runs
+  it('by source; "Decide" shows only what waits for a decision; unknown kinds are ordinary items; nothing opens by itself', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const feed = await openFeed(user);
-    expect(await within(feed).findByRole('region', { name: 'Today' })).toBeInTheDocument();
-    expect(within(feed).getByRole('region', { name: 'Yesterday' })).toHaveTextContent('Textbook added to the wiki');
+    expect(await within(feed).findByRole('region', { name: 'Wiki' })).toHaveTextContent('New connection across 3 folders');
+    expect(within(feed).getByRole('region', { name: 'Library' })).toHaveTextContent('Couldn’t open a link');
+    expect(within(feed).getByRole('region', { name: 'Other' })).toHaveTextContent('Textbook added to the wiki');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await user.click(within(feed).getByRole('radio', { name: 'Decide, 4' }));
     await waitFor(() => expect(within(feed).queryByText('Notes ready')).not.toBeInTheDocument());
     expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeInTheDocument();
+  });
+
+  it('announces new feed events after a local toast and takes the bell count only from the feed', async () => {
+    const user = userEvent.setup();
+    const { services, fake } = renderKb({ world: chatWorld(), prefs: { motion: 'off' } });
+    const bell = await screen.findByRole('button', { name: 'Notifications, 5 unread' });
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+    act(() => services.ui.getState().showToast({ text: 'Local save failed', tone: 'problem' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Local save failed');
+    expect(bell).toHaveAccessibleName('Notifications, 5 unread');
+    const template = fake.world.notifications[0];
+    if (!template) { throw new Error('Missing fixture notification'); }
+    fake.world.notifications.push({ ...template, id: 'new-feed-event', seq: ++fake.world.notificationSeq,
+      kind: 'link_failed', title: 'Source stopped responding', requires_action: false, actions: [], subject: null });
+    await act(() => services.notifications.getState().refresh());
+    expect(bell).toHaveAccessibleName('Notifications, 6 unread');
+    const local = screen.getByText('Local save failed').closest<HTMLElement>('[role=alert]');
+    if (!local) { throw new Error('Local alert missing'); }
+    await user.click(within(local).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.getByTestId('toast')).toHaveTextContent('Source stopped responding'));
+    await user.click(within(screen.getByTestId('toast')).getByRole('button', { name: 'Dismiss' }));
+    await act(() => services.notifications.getState().refresh());
+    expect(screen.queryByTestId('toast')).not.toBeInTheDocument();
+    expect(bell).toHaveAccessibleName('Notifications, 6 unread');
   });
 
   it('dismiss removes an item; a quick action decides in place', async () => {

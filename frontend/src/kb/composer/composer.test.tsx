@@ -189,7 +189,7 @@ describe('Message field', () => {
     expect(input).not.toHaveTextContent('draft in A');
   });
 
-  it('no agent: the reason is next to the field with the way to fix it (QA D6)', async () => {
+  it('no agent: the draft stays editable and the status strip offers the fix (QA D6)', async () => {
     const user = userEvent.setup();
     const w = chatWorld();
     w.agents.default = 'hermes';
@@ -197,10 +197,12 @@ describe('Message field', () => {
     const input = await ready();
     await user.click(input);
     await user.keyboard('Why?{Enter}');
-    const error = await screen.findByText(/Hermes Agent can’t answer now: Hermes Agent isn’t installed\./);
+    expect(within(screen.getByTestId('composer')).queryByRole('alert')).not.toBeInTheDocument();
+    const details = await screen.findByRole('button', { name: /Hermes Agent isn’t installed.*Details/ });
+    await user.click(details);
     expect(input).toHaveTextContent('Why?');
     expect(fake.calls.some((c) => c.method === 'POST' && /\/messages$/.test(c.path))).toBe(false);
-    await user.click(within(error).getByRole('button', { name: 'Install in Settings…' }));
+    await user.click(screen.getByRole('button', { name: 'Install in Settings…' }));
     expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
   });
 

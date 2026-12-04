@@ -52,7 +52,7 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
   return (
     <div className="kb-plates">
       {problems.map((p) => (
-        <Banner key={p.id} tone={p.severity} title={p.title}
+        <Banner key={p.id} tone={p.severity} title={p.title} strip={p.severity !== 'progress'} summary={p.reason}
           progress={p.progress !== null ? p.progress * 100 : undefined} progressLabel={p.title}
           actions={p.actions.length || p.id === 'speech-soniox-key' ? (
             <>
@@ -75,7 +75,7 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
               ))}
             </>
           ) : undefined}>
-          {p.reason}
+          {p.severity === 'progress' && p.reason}
           {(p.still_works || p.stopped) && (
             <span className="kb-plate__works">
               {p.still_works && <span><Icon name="check" size={12} />Still works: {p.still_works}</span>}

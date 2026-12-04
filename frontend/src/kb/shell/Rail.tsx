@@ -249,7 +249,7 @@ export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideV
                 attrs={{ 'aria-current': active ? 'page' : undefined }}
                 onClick={() => { prefs.getState().set({ section: item.id, sideOpen: true }); onSection?.(); }}
               >
-                {badge > 0 && <span className="kb-badge" aria-hidden="true">{badge > 99 ? '99+' : badge}</span>}
+                {badge > 0 && <span key={bellPlay} className={bellPlay ? 'kb-badge kb-badge--arrival' : 'kb-badge'} aria-hidden="true">{badge > 99 ? '99+' : badge}</span>}
                 {waits && <span className="kb-dot kb-dot--waiting" aria-hidden="true" data-testid="chats-waiting-dot" />}
               </RailButton>
             </li>

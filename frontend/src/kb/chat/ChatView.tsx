@@ -6,8 +6,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { KbMessage } from '../../api/kb/types.gen';
-import { Banner, Button, IconButton, Spinner } from '../ui';
-import { Composer } from '../composer/Composer';
+import { Banner, Button, Icon, IconButton, Spinner } from '../ui';
+import { Composer, useAgentChoice } from '../composer/Composer';
 import { ExternalAttachmentDropOverlay, useExternalAttachmentBoundary } from '../composer/attachmentDrafts041/boundary';
 import { NEW_CHAT_DRAFT } from '../composer/attachmentDrafts041/draft';
 import { nativeAttachmentIntake } from '../composer/attachmentDrafts041/nativeIntake';
@@ -133,6 +133,8 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   /** Regenerate/Resume failed: the reason stays under that answer, by the button (QA D6). */
   const [actionError, setActionError] = useState<{ id: string; text: string } | null>(null);
   const agents = useAgents((s) => s.agents);
+  const [pickerRequest, setPickerRequest] = useState(0);
+  const selectedAgent = useAgentChoice(currentId);
   const scopeRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
@@ -368,8 +370,9 @@ export function ChatView({ hidden }: { hidden: boolean }) {
 
   const recording = !!(chat?.recording_material_id ?? summary?.recording_material_id);
   const discussFinding = chat?.discuss_finding ?? summary?.discuss_finding ?? null;
-  const engine = chat?.engine ?? summary?.engine;
+  const engine = selectedAgent?.engine;
   const chatAgent = engine ? agentOf(agents, engine) : undefined;
+  const agentTitle = chatAgent?.state === 'not_installed' ? `${chatAgent.name} isn’t installed.` : `${chatAgent?.name} can’t answer now.`;
   const fix = chatAgent && chatAgent.state !== 'ready' ? <AgentFix agent={chatAgent} /> : null;
   // FX §1: the field only behind an empty chat — none selected, or open with no messages yet —
   // and through the first message's burn-out. A chat that already has messages never shows it.
@@ -433,6 +436,19 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         {summary && <ChatMenu chat={summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={openTabIds.length <= 1 && currentId ? () => closeTabs([currentId], currentId) : undefined} />}
       </header>
+      {chatAgent && chatAgent.state !== 'ready' && (
+        <Banner strip key={chatAgent.id} tone="warning" title={agentTitle}
+          summary="This chat can’t send until the agent is ready." actions={<>
+            <Button size="sm" variant="fill" onClick={() => setPickerRequest(n => n + 1)}>Choose another agent</Button>
+            <AgentFix agent={chatAgent} />
+          </>}>
+          {chatAgent.reason && chatAgent.reason !== agentTitle && <span>{chatAgent.reason}</span>}
+          <span className="kb-plate__works">
+            <span><Icon name="check" size={12} />Still works: Your draft and queued messages are kept.</span>
+            <span><Icon name="close" size={12} />Stopped: Answers from {chatAgent.name}.</span>
+          </span>
+        </Banner>
+      )}
       {notice && <p className="kb-notice" role="status">{notice}</p>}
       <div className="kb-chat__workspace">
       <DitherStage className="kb-chat__stage" show={showField} leaving={leavingHere} active={!hidden} reduced={fieldStill} calm={fieldCalm}>
@@ -491,7 +507,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         />
       )}
       </div>
-      <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+      <Composer pickerRequest={pickerRequest} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
         placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>

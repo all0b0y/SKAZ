@@ -28,6 +28,15 @@ export function kindOf(n: Pick<KbNotification, 'kind'>): { icon: IconName; tone:
   return KINDS[n.kind] ?? { icon: 'bell', tone: 'a', open: 'Open' };
 }
 
+/** Group by the recorded destination. Events without a known place stay in Other. */
+export function notificationPlace(n: KbNotification): string {
+  if (n.subject?.type === 'chat') { return 'Chat'; }
+  if (n.subject?.type === 'material') { return 'Library'; }
+  if (n.subject?.type === 'page') { return 'Wiki'; }
+  if (n.kind === 'auto_fixes_offer') { return 'Settings'; }
+  return 'Other';
+}
+
 /** Kinds whose decision window has its own screen; the rest get the generic one. */
 export const DECISION_SCREENS = new Set(['discrepancy', 'doubtful_corrections', 'link_failed', 'excluded_instruction']);
 

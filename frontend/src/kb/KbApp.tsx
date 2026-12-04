@@ -4,7 +4,7 @@ import type { BackendStatus } from '../api/bridge';
 import { LoadingTree } from '../brand/LoadingTree';
 import { Banner, Button, Spinner } from './ui';
 import { MotionProvider } from './ui/motion';
-import { KbServicesProvider, useLibrary, usePrefs, useServices, useUi } from './state/context';
+import { KbServicesProvider, useLibrary, useNotifications, usePrefs, useServices, useUi } from './state/context';
 import type { KbServices } from './state/context';
 import { Shell } from './shell/Shell';
 import { useProblems } from './shell/problems';
@@ -18,6 +18,8 @@ import { DecisionModal } from './notifications/DecisionModal';
 import { SelectionToolbar } from './ui/Selection';
 import { AddMaterialModal } from './materials/AddMaterialModal';
 import { Toast } from './ui/Toast';
+import { useOpenNotification } from './notifications/Feed';
+import { kindOf } from './notifications/kinds';
 import { UiSounds } from './sound/UiSounds';
 import { useStudyPlacement } from './study/useStudy';
 
@@ -224,9 +226,32 @@ function Workspace() {
 
 /** The window's toast (0.3.1 F2–F4: moved / deleted / Undo). */
 function ToastHost() {
-  const toast = useUi((s) => s.toast);
-  const closeToast = useUi((s) => s.closeToast);
-  return <Toast toast={toast} onClose={closeToast} />;
+  const local = useUi((s) => s.toast);
+  const closeLocal = useUi((s) => s.closeToast);
+  const { notifications } = useServices();
+  const items = useNotifications(s => s.items);
+  const open = useOpenNotification();
+  const [pending, setPending] = useState<Array<string>>([]);
+  useEffect(() => notifications.subscribe((next, prev) => {
+    if (next.items === prev.items) { return; }
+    const live = next.items.filter(n => !n.resolved_at && !n.dismissed_at);
+    const liveIds = new Set(live.map(n => n.id));
+    const previousIds = new Set(prev.items.map(n => n.id));
+    const arrivals = prev.load === 'ready' && next.cursor > prev.cursor
+      ? live.filter(n => n.seq > prev.cursor && !previousIds.has(n.id)).reverse() : [];
+    setPending(ids => {
+      const remaining = ids.filter(id => liveIds.has(id));
+      return remaining.length === ids.length && !arrivals.length ? ids : [...remaining, ...arrivals.map(n => n.id)];
+    });
+  }), [notifications]);
+  const saved = items.find(n => n.id === pending[0]);
+  const appearance = saved && kindOf(saved);
+  const recorded = saved && appearance && {
+    id: -saved.seq, text: saved.title, tone: appearance.tone === 'r' ? 'problem' as const : undefined,
+    action: saved.requires_action || saved.subject ? { label: appearance.open, run: () => open(saved) } : undefined,
+  };
+  return <Toast toast={local ?? recorded ?? null} recorded={!local && !!saved}
+    onClose={local ? closeLocal : () => setPending(ids => ids.filter(id => id !== saved?.id))} />;
 }
 
 function QuitAnswer() {

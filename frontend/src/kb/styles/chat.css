@@ -338,10 +338,7 @@
   align-items: flex-start;
   gap: var(--kb-sp-10);
   margin-top: var(--kb-sp-8);
-  padding: var(--kb-sp-10) var(--kb-sp-12);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-lg);
-  background: var(--kb-warn-soft);
+  padding: var(--kb-sp-6) 0;
 }
 .kb-interrupt__icon { color: var(--kb-warn); margin-top: var(--kb-sp-2); }
 .kb-interrupt__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--kb-sp-2); line-height: 1.45; }
@@ -684,6 +681,16 @@
 .kb-allchats { container-type: inline-size; }
 
 /* ---- Notifications feed (decision 17) ---- */
+.kb-feed__place {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--kb-sp-10) var(--kb-sp-8) var(--kb-sp-4);
+  color: var(--kb-muted);
+  font-size: var(--t-xs);
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
 .kb-feed__filter { padding: 0 var(--kb-sp-4) var(--kb-sp-6); }
 .kb-feed__filter .kb-seg { width: 100%; display: flex; }
 .kb-feed__filter .kb-seg__opt { flex: 1; justify-content: center; }

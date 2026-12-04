@@ -214,36 +214,36 @@ tr[data-sel-id]:focus-within > td:first-child { box-shadow: inset 2px 0 0 var(--
 /* Toast. */
 .kb-toast {
   position: fixed;
-  left: 50%;
-  bottom: 20px;
-  translate: -50% 0;
+  left: calc(var(--kb-rail-w) + var(--kb-sp-12));
+  bottom: var(--kb-sp-18);
   z-index: 60;
   display: flex;
+  box-sizing: border-box;
+  width: min(calc(var(--kb-toast-w) + var(--kb-sp-12) + var(--kb-sp-8)), calc(100vw - var(--kb-rail-w) - var(--kb-sp-24)));
   align-items: center;
   gap: var(--kb-sp-10);
-  max-width: min(560px, calc(100vw - 32px));
-  padding: var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-14);
-  background: var(--kb-fill);
-  color: var(--kb-on-fill);
+  padding: var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-12);
+  background: var(--kb-pane);
+  color: var(--kb-text);
   border-radius: var(--kb-r-md);
-  box-shadow: var(--kb-shadow-pop);
+  box-shadow: 0 0 0 1px var(--kb-line), var(--kb-shadow-pop);
   font-size: var(--t-sm);
 }
-/* FX «Stippling»: the arrival shimmer lives OUTSIDE the toast, left of its edge, so it never meets the text. */
+.kb-toast--problem > .kb-icon { color: var(--kb-warn); }
+.kb-toast--done > .kb-icon { color: var(--kb-ok); }
 .kb-fx-stip--toast { position: absolute; right: 100%; top: -20px; width: 40px; height: calc(100% + 40px); pointer-events: none; }
-.kb-toast__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-toast__text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .kb-toast__action, .kb-toast__close {
   border: 0;
+  background: transparent;
+  color: inherit;
   font: inherit;
-  font-size: var(--t-sm);
-  color: var(--kb-on-fill);
-  background: color-mix(in srgb, var(--kb-on-fill) 16%, transparent);
-  border-radius: var(--kb-r-sm);
-  padding: var(--kb-sp-4) var(--kb-sp-10);
+  border-radius: var(--kb-r-xs);
   cursor: pointer;
 }
-.kb-toast__close { background: none; padding: var(--kb-sp-4); display: inline-grid; place-items: center; }
-.kb-toast__action:focus-visible, .kb-toast__close:focus-visible { outline: 2px solid var(--kb-on-fill); outline-offset: 1px; }
+.kb-toast__action { padding: var(--kb-sp-4) var(--kb-sp-6); font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
+.kb-toast__close { display: inline-grid; place-items: center; width: 22px; height: 22px; color: var(--kb-muted); }
+.kb-toast__action:focus-visible, .kb-toast__close:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 1px; }
 
 /* Batch delete window. */
 .kb-batchdel__names { margin: 0 0 var(--kb-sp-4); }

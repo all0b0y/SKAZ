@@ -3,11 +3,11 @@ import { AnimatePresence, m } from 'motion/react';
 import type { KbNotification } from '../../api/kb/types.gen';
 import { Banner, Button, EmptyState, Icon, Segmented, Spinner } from '../ui';
 import { EXIT, SPRING_SMALL } from '../ui/motion';
-import { dayLabel, groupBy, shortTime } from '../ui/time';
+import { groupBy, shortTime } from '../ui/time';
 import { useLibrary, useNotifications, useServices } from '../state/context';
 import { subjectRef } from '../state/document';
 import { pendingDecisions } from '../state/notifications';
-import { kindOf, quickAction } from './kinds';
+import { kindOf, notificationPlace, quickAction } from './kinds';
 import { NAVIGATION_ACTIONS, runNavigation } from './navigation';
 
 type Filter = 'all' | 'decide';
@@ -29,7 +29,7 @@ export function useOpenNotification() {
 }
 
 /**
- * Notifications feed in the left panel (decision 17, variant "Feed"): by day, "Needs a decision"
+ * Notifications feed in the left panel (decision 17, variant "Feed"): by source, "Needs a decision"
  * first in the "Decide" filter, a dismiss cross, actions in place. A decision window opens only on
  * a click (decision 18), never by itself.
  */
@@ -68,7 +68,7 @@ export function NotificationsFeed() {
 
   const pending = pendingDecisions(items);
   const shown = filter === 'decide' ? pending : items;
-  const groups = groupBy(shown, (n) => dayLabel(n.created_at));
+  const groups = groupBy(shown, notificationPlace);
 
   const quick = async (n: KbNotification, action: string) => {
     setBusy(n.id);
@@ -93,7 +93,7 @@ export function NotificationsFeed() {
       )}
       {groups.map((g) => (
         <section key={g.label} aria-label={g.label}>
-          <h3 className="kb-subhead"><span className="kb-subhead__text">{g.label}</span></h3>
+          <h3 className="kb-feed__place">{g.label}<span aria-hidden="true">{g.items.length}</span></h3>
           <ul className="kb-feed__list">
             <AnimatePresence initial={false}>
               {g.items.map((n) => {

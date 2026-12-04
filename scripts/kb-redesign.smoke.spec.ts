@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
+import type { HarnessHandle } from '../frontend/src/kb/test/harness';
 import { openRenderer, rendererServer } from './tools-files041/renderer';
+
+declare const window: Window & { __kbFake: HarnessHandle };
 
 let server: Awaited<ReturnType<typeof rendererServer>>;
 test.beforeAll(async () => { server = await rendererServer(); });
@@ -261,5 +264,115 @@ test('tab menu rests after a right-click, shows keyboard focus, and dims unavail
     expect(settled, 'the visible keyboard highlight is already on the focused command').toBe(true);
     await page.keyboard.press('Escape');
     await expect(tab).toBeFocused();
+  }
+});
+
+test('only a new recorded event travels to the bell when its six seconds expire', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const bell = page.getByRole('button', { name: 'Notifications, 5 unread' });
+  await expect(bell).toBeVisible();
+  const scenarios = ['local', 'full', 'calm', 'off', 'system-reduced'] as const;
+  let unread = 5;
+  for (const scenario of scenarios) {
+    const recorded = scenario !== 'local';
+    const setting = scenario === 'calm' || scenario === 'off' ? scenario : 'full';
+    await page.emulateMedia({ reducedMotion: scenario === 'system-reduced' ? 'reduce' : 'no-preference' });
+    await page.evaluate(motion => window.__kbFake.services.prefs.getState().set({ motion }), setting);
+    if (recorded) { unread++; }
+    const title = recorded ? 'A source update was saved' : 'The local edit was saved';
+    await page.evaluate(async ({ recorded, title }) => {
+      const { world, services } = window.__kbFake;
+      if (!recorded) {
+        services.ui.getState().showToast({ text: title });
+        return;
+      }
+      const sample = world.notifications[0];
+      if (!sample) { throw new Error('Missing fixture notification'); }
+      world.notifications.push({ ...sample, id: 'r042-source-update-' + world.notificationSeq, seq: ++world.notificationSeq, title,
+        kind: 'material_ready', requires_action: false, actions: [], subject: null });
+      await services.notifications.getState().refresh();
+    }, { recorded, title });
+    const text = page.getByText(title, { exact: true });
+    const toast = page.getByRole('status').filter({ has: text });
+    await expect(toast).toBeVisible();
+    await expect(page.getByRole('button', { name: `Notifications, ${unread} unread` })).toBeVisible();
+    // Observe the last frames in the live renderer. Browser geometry includes transforms.
+    const delta = await toast.evaluate(async el => {
+      await new Promise(resolve => { setTimeout(resolve, 750); });
+      const origin = el.getBoundingClientRect();
+      let top = origin.top, left = origin.left, opacity = 1;
+      while (el.isConnected) {
+        const rect = el.getBoundingClientRect();
+        top = Math.min(top, rect.top);
+        left = Math.min(left, rect.left);
+        opacity = Math.min(opacity, Number(getComputedStyle(el).opacity));
+        await new Promise(requestAnimationFrame);
+      }
+      return { x: left - origin.left, y: top - origin.top, opacity };
+    });
+    if (scenario === 'full') {
+      expect(delta.y).toBeLessThan(-100);
+    } else {
+      expect(Math.abs(delta.y)).toBeLessThan(1);
+      expect(Math.abs(delta.x)).toBeLessThan(1);
+      if (scenario === 'off' || scenario === 'system-reduced') { expect(delta.opacity).toBe(1); }
+    }
+    await expect(page.getByRole('button', { name: `Notifications, ${unread} unread` })).toBeVisible();
+  }
+});
+
+test('event and Undo toasts keep 320 CSS pixels of content beside the rail', async ({ page }) => {
+  for (const width of [1440, 820]) {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openRenderer(page, server.url, width, 'light');
+    for (const hasAction of [false, true]) {
+      await page.evaluate(action => {
+        window.__kbFake.services.ui.getState().showToast({
+          text: 'Local edit saved', action: action ? { label: 'Undo', run: () => {} } : undefined,
+        });
+      }, hasAction);
+      const toast = page.getByRole('status').filter({ hasText: 'Local edit saved' });
+      await expect(toast).toBeVisible();
+      const bounds = await toast.evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        const css = getComputedStyle(el);
+        const left = Number.parseFloat(css.paddingLeft), right = Number.parseFloat(css.paddingRight);
+        const border = Number.parseFloat(css.borderLeftWidth) + Number.parseFloat(css.borderRightWidth);
+        return { x: rect.x, outer: rect.width, content: rect.width - left - right - border, left, right, border };
+      });
+      expect(bounds).toEqual({ x: 64, outer: 340, content: 320, left: 12, right: 8, border: 0 });
+      await toast.getByRole('button', { name: 'Dismiss' }).click();
+    }
+  }
+});
+
+test('the time left for a toast action uses the bottom edge or a numeric countdown', async ({ page }) => {
+  await openRenderer(page, server.url, 820, 'dark');
+  for (const setting of ['calm', 'full', 'off', 'system-reduced'] as const) {
+    await page.emulateMedia({ reducedMotion: setting === 'system-reduced' ? 'reduce' : 'no-preference' });
+    await page.evaluate(motion => window.__kbFake.services.prefs.getState().set({ motion }), setting === 'system-reduced' ? 'full' : setting);
+    for (const action of ['Details', 'Undo']) {
+      await page.evaluate(label => window.__kbFake.services.ui.getState().showToast({
+        text: 'Source update', action: { label, run: () => {} },
+      }), action);
+      const toast = page.getByRole('status').filter({ has: page.getByRole('button', { name: action }) });
+      await expect(toast).toBeVisible();
+      const line = toast.locator('.kb-toast__fuse');
+      if (setting === 'off' || setting === 'system-reduced') {
+        await expect(line).toHaveCount(0);
+        await expect(toast.getByText(/^· [1-6] s$/)).toBeVisible();
+      } else {
+        const bounds = await line.evaluate(element => {
+          const card = element.closest('[role="status"]')!.getBoundingClientRect();
+          const rect = element.getBoundingClientRect();
+          // clientWidth is the line's whole track even after some time has elapsed.
+          return { left: rect.left - card.left, bottom: card.bottom - rect.bottom,
+            width: element.clientWidth, cardWidth: card.width, height: rect.height };
+        });
+        expect(bounds).toEqual({ left: 0, bottom: 0, width: 340, cardWidth: 340, height: 2 });
+      }
+      await toast.getByRole('button', { name: 'Dismiss' }).click();
+      await expect(toast).toHaveCount(0);
+    }
   }
 });

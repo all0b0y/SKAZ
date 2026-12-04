@@ -224,6 +224,50 @@ button.kb-chip:active { background: var(--kb-accent-press); }
   flex: none;
 }
 .kb-banner__icon { margin-top: 1px; }
+/* Persistent problems disclose the actions and affected capabilities below the heading. */
+.kb-banner.kb-banner--strip {
+  display: block;
+  flex: none;
+  padding: 0 var(--kb-sp-16);
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 -1px 0 var(--kb-line);
+  font-size: var(--t-sm);
+  animation: kb-strip-in 220ms cubic-bezier(.23,1,.32,1);
+}
+.kb-banner__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--kb-sp-10);
+  width: 100%;
+  min-height: var(--kb-status-strip-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--kb-muted);
+  font: inherit;
+  font-size: var(--t-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.kb-banner__toggle b { color: var(--kb-text); }
+.kb-banner__summary { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kb-banner__toggle[aria-expanded='true'] .kb-banner__summary { white-space: normal; }
+.kb-banner__toggle u { flex: none; text-underline-offset: 3px; }
+.kb-banner--strip .kb-banner__body:not([hidden]) { padding: 0 0 var(--kb-sp-8) var(--kb-sp-24); }
+.kb-banner--strip .kb-plate__works, .kb-interrupt .kb-plate__works { flex-flow: row wrap; gap: var(--kb-sp-4) var(--kb-sp-14); }
+.kb-plate__works .kb-icon:first-child { flex: none; }
+.kb-banner--strip [hidden] { display: none; }
+@keyframes kb-strip-in { from { clip-path: inset(0 0 100%); } to { clip-path: inset(0); } }
+html[data-motion='calm'] .kb-banner--strip { animation: kb-strip-fade 160ms ease-out; }
+@keyframes kb-strip-fade { from { opacity: 0; } to { opacity: 1; } }
+html[data-motion='off'] .kb-banner--strip,
+html:has(:focus-visible) .kb-banner--strip { animation: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion='full'] .kb-badge--arrival { animation: kb-badge-pop 160ms ease-out; }
+}
+@keyframes kb-badge-pop { 50% { transform: scale(1.35); } }
+@media (prefers-reduced-motion: reduce) { html .kb-banner.kb-banner--strip { animation: none; } }
 .kb-banner--warning { background: var(--kb-warn-soft); }
 .kb-banner--warning .kb-banner__icon { color: var(--kb-warn); }
 .kb-banner--error { background: var(--kb-danger-soft); }
@@ -474,19 +518,26 @@ button.kb-chip:active { background: var(--kb-accent-press); }
 /* Toast fuse (stage 6, B4): on a toast with an action, a 2 px line runs down over the toast's life and
    pauses while the toast is held (Toast.tsx owns the one timer; .is-held mirrors it). It runs at calm too
    (a status); at «off» Toast.tsx shows a «· N s» countdown in text instead. */
+.kb-toast__timer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
 .kb-toast__fuse {
   position: absolute;
-  left: var(--kb-sp-10);
-  right: var(--kb-sp-10);
-  bottom: 3px;
-  height: 2px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--kb-on-fill) 55%, transparent);
+  inset: auto 0 0;
+  height: var(--kb-sp-2);
+  background: color-mix(in srgb, currentColor 45%, transparent);
   transform-origin: left center;
   pointer-events: none;
   animation: kb-toast-fuse var(--kb-toast-life, 6s) linear forwards;
 }
-.kb-toast.is-held .kb-toast__fuse { animation-play-state: paused; }
+.kb-toast.is-held .kb-toast__fuse, .kb-toast.is-held .kb-toast__fuse i { animation-play-state: paused; }
+.kb-toast__fuse--calm { display: flex; flex-direction: row-reverse; background: transparent; animation: none; }
+.kb-toast__fuse--calm i { flex: 1; background: currentColor; animation: kb-fuse-step 160ms ease-out both; }
+@keyframes kb-fuse-step { from { opacity: .45; } to { opacity: 0; } }
 @keyframes kb-toast-fuse { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 .kb-toast__countdown { flex: none; font-variant-numeric: tabular-nums; opacity: 0.7; }
 

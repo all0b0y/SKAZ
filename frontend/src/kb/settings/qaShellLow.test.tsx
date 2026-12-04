@@ -63,7 +63,8 @@ describe('QA area A — Low', () => {
     renderKb({ world });
     const dialog = await openSettingsByKey();
     await user.click(within(dialog).getByRole('button', { name: /Recording & speech/ }));
-    await user.click(await within(dialog).findByRole('button', { name: 'Add key…' }));
+    await user.click(await within(dialog).findByRole('button', { name: /No Soniox key.*Details/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add key…' }));
     expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
   });
 

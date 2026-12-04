@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, m } from 'motion/react';
 import { Icon } from './Icon';
 import { EXIT, SPRING_SMALL } from './motion';
-import { useMotionLevel } from './motionLevel';
+import { useMotionLevel, useStillIndicators } from './motionLevel';
 import { ToastStipple } from '../fx/stipple';
 
 export interface ToastData {
@@ -31,8 +31,12 @@ const COUNTDOWN_TICK_MS = 250;
  * whenever it mounts (a new toast, or motion turned back on mid-toast), starts at the time already
  * gone (`animation-delay: -elapsed`), so the line and the timer never drift apart (FIX2 S-L1).
  */
-export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: () => void }) {
+export function Toast({ toast, onClose, recorded = false }: { toast: ToastData | null; onClose: () => void; recorded?: boolean }) {
   const level = useMotionLevel();
+  const still = useStillIndicators();
+  const element = useRef<HTMLDivElement>(null);
+  const flight = useRef<{ id: number; x: number; y: number } | null>(null);
+  const immediate = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const timer = useRef<number | undefined>(undefined);
@@ -46,10 +50,23 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
   /** The toast the timer runs for (until its effect has run, a new toast has its whole life left). */
   const runningFor = useRef<number | null>(null);
 
+  const expire = useRef(() => {});
+  useEffect(() => {
+    expire.current = () => {
+      const source = element.current?.getBoundingClientRect();
+      const bell = recorded && level === 'full' && !still
+        ? document.querySelector('.kb-rail button[data-section="notifications"]')?.getBoundingClientRect() : null;
+      if (toast && source && bell?.width) {
+        flight.current = { id: toast.id, x: bell.x + bell.width / 2 - source.x - source.width / 2,
+          y: bell.y + bell.height / 2 - source.y - source.height / 2 };
+      }
+      onCloseRef.current();
+    };
+  }, [toast, recorded, level, still]);
   const run = () => {
     window.clearTimeout(timer.current);
     since.current = Date.now();
-    timer.current = window.setTimeout(() => onCloseRef.current(), Math.max(0, left.current));
+    timer.current = window.setTimeout(() => expire.current(), Math.max(0, left.current));
   };
   const pause = () => {
     window.clearTimeout(timer.current);
@@ -78,6 +95,8 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
   useEffect(() => {
     // No toast: the one that is fading out owns no timer any more (its handlers go quiet, FIX2 C-L1).
     if (!toast) { runningFor.current = null; return undefined; }
+    flight.current = null;
+    immediate.current = null;
     left.current = TOAST_SHOW_MS;
     holds.current = { pointer: false, focus: false };
     heldRef.current = false;
@@ -87,7 +106,7 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
     return () => window.clearTimeout(timer.current);
   }, [toast?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const countdown = level === 'off' && Boolean(toast?.action);
+  const countdown = still && Boolean(toast?.action);
   useEffect(() => {
     if (!countdown || held) {
       return undefined;
@@ -114,16 +133,21 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
     hold(id, 'focus', false);
   };
 
-  return createPortal(
-    <AnimatePresence>
-      {toast && (
-        <m.div key={toast.id} role="status" aria-live="polite"
-          className={`kb-toast${toast.tone === 'problem' ? ' kb-toast--problem' : ''}${held ? ' is-held' : ''}`}
+  const content = toast && (
+        <m.div key={toast.id} ref={element} role={toast.tone === 'problem' ? 'alert' : 'status'}
+          className={`kb-toast${toast.tone ? ' kb-toast--' + toast.tone : ''}${held ? ' is-held' : ''}`}
           data-testid="toast"
           onMouseEnter={() => hold(toast.id, 'pointer', true)}
           onMouseLeave={() => hold(toast.id, 'pointer', false)}
           onFocus={() => hold(toast.id, 'focus', true)} onBlur={(event) => onBlur(toast.id, event)}
-          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
+          initial={still ? false : level === 'full' ? { opacity: 0, x: -10 } : { opacity: 0 }}
+          animate={{ opacity: 1, x: 0, transition: level === 'full' ? SPRING_SMALL : { duration: still ? 0 : .16 } }}
+          exit="leave" variants={{ leave: () => {
+            const target = flight.current;
+            const move = target?.id === toast.id && level === 'full' && !still;
+            const transition = immediate.current === toast.id || still ? { duration: 0 } : EXIT;
+            return move ? { opacity: 0, x: target.x, y: target.y, scale: .12, transition } : { opacity: 0, transition };
+          } }}>
           {/* A quiet shimmer left of the toast, once per toast (a new id remounts it); only for good news
               (tone 'done') — never a problem, nor a neutral note («Already pinned»). */}
           {toast.tone === 'done' && <ToastStipple />}
@@ -134,27 +158,31 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
             <span className="kb-toast__countdown" aria-hidden="true">· {Math.max(0, Math.ceil(remaining() / 1000))} s</span>
           )}
           {toast.action && (
-            <button type="button" className="kb-toast__action" onClick={() => { const run = toast.action?.run; if (run) { onCloseRef.current(); run(); } }}>
+            <button type="button" className="kb-toast__action" onClick={event => { if (!live(toast.id)) { return; } if (!event.detail) { immediate.current = toast.id; } onCloseRef.current(); toast.action?.run(); }}>
               {toast.action.label}
             </button>
           )}
-          <button type="button" className="kb-toast__close" aria-label="Dismiss" onClick={() => onCloseRef.current()}>
+          <button type="button" className="kb-toast__close" aria-label="Dismiss" onClick={event => { if (!live(toast.id)) { return; } if (!event.detail) { immediate.current = toast.id; } onCloseRef.current(); }}>
             <Icon name="close" size={12} />
           </button>
-          {toast.action && !countdown && <Fuse elapsed={TOAST_SHOW_MS - remaining()} />}
+          {toast.action && !countdown && (
+            <span className="kb-toast__timer" aria-hidden="true">
+              <Fuse key={level} elapsed={TOAST_SHOW_MS - remaining()} calm={level === 'calm'} />
+            </span>
+          )}
         </m.div>
-      )}
-    </AnimatePresence>,
-    document.body,
   );
+  return createPortal(still ? content : <AnimatePresence>{content}</AnimatePresence>, document.body);
 }
 
 /** The fuse line. `elapsed` is read once, when it mounts: later renders must not re-time the running
  *  CSS animation (changing the delay of a running animation would jump it). */
-function Fuse({ elapsed }: { elapsed: number }) {
+function Fuse({ elapsed, calm }: { elapsed: number; calm: boolean }) {
   const [delay] = useState(() => Math.max(0, Math.min(TOAST_SHOW_MS, Math.round(elapsed))));
   return (
-    <i className="kb-toast__fuse" aria-hidden="true"
-      style={{ '--kb-toast-life': `${TOAST_SHOW_MS}ms`, animationDelay: `${-delay}ms` } as CSSProperties} />
+    <i className={calm ? 'kb-toast__fuse kb-toast__fuse--calm' : 'kb-toast__fuse'} aria-hidden="true"
+      style={{ '--kb-toast-life': `${TOAST_SHOW_MS}ms`, animationDelay: `${-delay}ms` } as CSSProperties}>
+      {calm && [1, 2, 3, 4, 5, 6].map(second => <i key={second} style={{ animationDelay: `${second * 1000 - 160 - delay}ms` }} />)}
+    </i>
   );
 }
