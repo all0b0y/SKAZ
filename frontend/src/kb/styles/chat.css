@@ -402,6 +402,59 @@
   container-type: inline-size;
 }
 .kb-composer:focus-within { border-color: color-mix(in srgb, var(--kb-text) 45%, var(--kb-line)); }
+/* Follow-ups share the editor’s measure. The status stays outside the horizontal scroll area. */
+.kb-followups {
+  position: relative; display: flex; align-items: center; flex: none; min-width: 0;
+  gap: var(--kb-sp-8); margin-bottom: var(--kb-sp-6); box-sizing: border-box;
+}
+.kb-followups[hidden], .kb-followups__chips[hidden] { display: none; }
+.kb-followups__chips {
+  display: flex; align-items: center; gap: var(--kb-sp-6); min-width: 0;
+  padding: var(--kb-sp-2); margin: 0; overflow-x: auto; scrollbar-width: none; list-style: none;
+}
+.kb-followups__chips[data-overflow] { mask-image: linear-gradient(90deg, black calc(100% - var(--kb-sp-28)), transparent); }
+.kb-followups__chips li { display: flex; flex: none; }
+.kb-followups__chip {
+  position: relative; display: inline-flex; align-items: center; box-sizing: border-box;
+  gap: var(--kb-sp-6); max-width: var(--kb-followup-max); height: var(--kb-sp-26);
+  padding: 0 var(--kb-sp-10) 0 var(--kb-sp-4);
+  border: 1px solid var(--kb-line); border-radius: var(--kb-r-pill);
+  background: var(--kb-pane); color: var(--kb-text); font: inherit; font-size: var(--t-xs); box-shadow: var(--kb-shadow-raise);
+}
+.kb-followups__chip b {
+  display: inline-grid; place-items: center; width: var(--kb-sp-18); height: var(--kb-sp-18);
+  border-radius: var(--kb-r-pill); background: var(--kb-accent-soft); font-size: .8333em;
+}
+.kb-followups__chip span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kb-followups__chip:hover, .kb-followups__chip[aria-expanded=true] { border-color: color-mix(in srgb, var(--kb-text) 35%, var(--kb-line)); }
+.kb-followups__chip[data-next] { border-color: color-mix(in srgb, var(--kb-text) 55%, var(--kb-line)); }
+.kb-followups__chip[data-next] b { background: var(--kb-text); color: var(--kb-pane); }
+.kb-followups__chip[data-nudge] { border-color: var(--kb-text); }
+.kb-followups__flash { position: absolute; inset: -1px; border: 1px solid var(--kb-text); background: var(--kb-accent-soft); border-radius: inherit; pointer-events: none; animation: kb-followup-flash .9s ease-out both; }
+.kb-followups__flash ~ * { position: relative; }
+@keyframes kb-followup-flash { 0%,35% { opacity: 1; } 100% { opacity: 0; } }
+html[data-motion=calm] .kb-followups__flash { animation-duration: .16s; }
+.kb-followups__flight { position: fixed; z-index: 60; pointer-events: none; }
+.kb-followups__wait { position: relative; overflow: hidden; flex: none; width: var(--kb-sp-12); height: var(--kb-sp-4); }
+.kb-followups__wait::before {
+  content: ''; position: absolute; inset: 0 0 0 calc(-1 * var(--kb-sp-4));
+  background: radial-gradient(circle, var(--kb-muted) 1px, transparent 1.2px) 0 0 / var(--kb-sp-4) var(--kb-sp-4);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion=full] .kb-followups__wait::before { animation: kb-followup-wait 1.2s linear infinite; }
+}
+@keyframes kb-followup-wait { to { transform: translateX(var(--kb-sp-4)); } }
+.kb-followups__status { color: var(--kb-muted); font-size: var(--t-xs); flex: 0 0 auto; max-width: calc(100% - var(--kb-sp-32) - var(--kb-sp-8)); }
+.kb-followups__menu .kb-menu__item > .kb-icon { width: var(--kb-sp-16); color: var(--kb-muted); }
+.kb-followups__menu .kb-menu__item[aria-disabled=true]:not(:first-child) { opacity: .55; }
+.kb-followups__menu .kb-menu__item:first-child {
+  opacity: 1; height: auto; padding: var(--kb-sp-6) var(--kb-sp-8) var(--kb-sp-10);
+  margin-bottom: var(--kb-sp-4); border-radius: 0; border-bottom: 1px solid var(--kb-line);
+  color: var(--kb-text); font-size: var(--t-sm); white-space: normal; line-height: 1.45;
+}
+.kb-followups__menu .kb-menu__item:first-child .kb-menu__label { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-send.is-stop[aria-disabled=true] { opacity: .45; cursor: default; }
+
 /* Quick questions over the field while a recording runs (v39 rec): one row of pills. PANES-SPEC §3: in a
    narrow centre the pills shrink first (ellipsis, full label in the title), and only then the row scrolls. */
 .kb-quick {

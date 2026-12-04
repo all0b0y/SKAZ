@@ -376,3 +376,117 @@ test('the time left for a toast action uses the bottom edge or a numeric countdo
     }
   }
 });
+
+test('follow-up chips match the field width, keep long text reachable, and let an empty Enter send exactly one', async ({ page }) => {
+  await openRenderer(page, server.url, 820, 'dark');
+  const side = page.getByRole('region', { name: 'Chats', exact: true });
+  await side.getByRole('button', { name: /Why is there a logarithm/ }).click();
+  const field = page.getByRole('textbox', { name: 'Message' });
+  await field.fill('Start a held fixture answer');
+  await field.press('Enter');
+  const queue = page.getByRole('region', { name: 'Chat follow-ups' });
+  await expect(page.getByRole('button', { name: 'Stop the answer' })).toBeVisible();
+  for (const text of ['Show how the loss changes when confidence doubles.', 'Compare the curves for two classes.', 'Explain the minimum on the graph.']) {
+    await field.fill(text);
+    await field.press('Enter');
+  }
+  const first = queue.getByRole('button', { name: /^Queued 1 of 3:/ });
+  await expect(first).toHaveCSS('height', '26px');
+  await expect(first).toHaveCSS('max-width', '220px');
+  expect((await queue.boundingBox())!.width).toBe((await page.getByTestId('composer').boundingBox())!.width);
+  const list = queue.getByRole('list');
+  expect(await list.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto')).toBe(true);
+  await expect(list).toHaveCSS('mask-image', /linear-gradient/);
+  await first.press('Enter');
+  const menu = page.getByRole('menu', { name: 'Queued message' });
+  await expect(menu.getByText('Show how the loss changes when confidence doubles.')).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Send — after Stop' })).toBeDisabled();
+  await expect(menu.getByRole('menuitem', { name: 'Send — after Stop' })).toHaveCSS('opacity', '0.55');
+  const muted = await menu.getByRole('menuitem', { name: 'Send — after Stop' }).evaluate(el => getComputedStyle(el).color);
+  await expect(menu.getByRole('menuitem', { name: 'Remove' }).locator('.kb-icon')).toHaveCSS('color', muted);
+  await page.keyboard.press('Escape');
+  await expect(first).toBeFocused();
+  await field.press('Enter');
+  const nudge = queue.getByText(/the answer isn’t interrupted/);
+  await expect(nudge).toBeVisible();
+  expect(await nudge.evaluate(el => {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getClientRects().length;
+  })).toBe(1);
+  await page.getByRole('button', { name: 'Stop the answer' }).click();
+  await expect(queue.getByText('Not sent · Enter sends 1')).toBeVisible();
+  await field.press('Enter');
+  await expect(queue.getByRole('button', { name: /^Queued 1 of 2: Compare/ })).toBeVisible();
+  await expect(page.getByRole('log').getByText('Show how the loss changes when confidence doubles.', { exact: true })).toBeVisible();
+});
+
+test('sending a follow-up by pointer lifts the chip only at full motion', async ({ page }) => {
+  for (const setting of ['full', 'calm', 'off', 'system-reduced', 'keyboard'] as const) {
+    await page.emulateMedia({ reducedMotion: setting === 'system-reduced' ? 'reduce' : 'no-preference' });
+    await openRenderer(page, server.url, 1180, 'light');
+    await page.evaluate(motion => window.__kbFake.services.prefs.getState().set({ motion }),
+      setting === 'calm' || setting === 'off' ? setting : 'full');
+    await page.getByRole('region', { name: 'Chats', exact: true }).getByRole('button', { name: /Why is there a logarithm/ }).click();
+    const field = page.getByRole('textbox', { name: 'Message' });
+    await field.fill('Begin the held turn');
+    await field.press('Enter');
+    const stop = page.getByRole('button', { name: 'Stop the answer' });
+    await expect(stop).toBeVisible();
+    await field.fill('Follow-up for the lecture');
+    await field.press('Enter');
+    const chip = page.getByRole('button', { name: 'Queued 1 of 1: Follow-up for the lecture' });
+    await expect(chip).toBeVisible();
+    const indicator = chip.locator('.kb-followups__wait');
+    const activity = await indicator.evaluate(el => {
+      const style = getComputedStyle(el, '::before');
+      return { animation: style.animationName, duration: style.animationDuration,
+        size: [el.clientWidth, el.clientHeight] };
+    });
+    expect(activity.size).toEqual([12, 4]);
+    if (setting === 'full' || setting === 'keyboard') {
+      expect(activity.animation).toBe('kb-followup-wait');
+      expect(activity.duration).toBe('1.2s');
+    } else { expect(activity.animation).toBe('none'); }
+    const restingBorder = await chip.evaluate(el => getComputedStyle(el).borderTopColor);
+    await field.press('Enter');
+    const nudge = page.getByText('Enter sends after Stop · the answer isn’t interrupted');
+    await expect(nudge).toBeVisible();
+    if (setting === 'off' || setting === 'system-reduced') {
+      await expect(chip).not.toHaveCSS('border-top-color', restingBorder);
+    } else {
+      await chip.evaluate(async el => {
+        const flash = el.getAnimations({ subtree: true }).find(a => 'animationName' in a && a.animationName === 'kb-followup-flash');
+        if (flash) { await flash.finished; }
+      });
+      expect(await chip.evaluate(el => getComputedStyle(el).borderTopColor)).toBe(restingBorder);
+      await expect(nudge).toBeVisible();
+    }
+    await stop.click();
+    await expect(page.getByText('Not sent · Enter sends 1')).toBeVisible();
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const ghost = document.querySelector('.kb-followups__flight');
+        const animation = ghost?.getAnimations()[0];
+        if (!animation?.effect) { return; }
+        const frames = KeyframeEffect.prototype.getKeyframes.call(animation.effect);
+        document.body.dataset.chipFeedback = JSON.stringify({
+          duration: animation.effect.getTiming().duration, spatial: frames.some(f => typeof f.transform === 'string' && f.transform.includes('-28px')),
+          hidden: ghost?.getAttribute('aria-hidden'),
+        });
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true });
+    });
+    if (setting === 'keyboard') { await field.press('Enter'); }
+    else {
+      await chip.click();
+      await page.getByRole('menuitem', { name: 'Send now' }).click();
+    }
+    await expect(chip).toHaveCount(0);
+    const feedback = await page.locator('body').getAttribute('data-chip-feedback');
+    if (setting === 'full' || setting === 'calm') {
+      expect(JSON.parse(feedback ?? 'null')).toEqual({ duration: setting === 'full' ? 240 : 160, spatial: setting === 'full', hidden: 'true' });
+    } else { expect(feedback).toBeNull(); }
+  }
+});

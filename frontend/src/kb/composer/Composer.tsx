@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
+import { Followups } from './Followups';
+import type { Followup } from '../state/composer';
 import { EditLink } from './EditLink';
 import { draftLink } from './inlineLinks';
 import { useMentionDrop } from './MentionDrop';
@@ -182,7 +184,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const answering = background ? background.state === 'answering' : !!streaming;
   // An agent question waits (Q-A2): the field stays free — a message of your own answers it instead.
   const questionWaits = !!streaming && partsOf(streaming).some((p) => p.type === 'question' && p.status === 'pending');
-  const blocked = answering && !questionWaits;
+  const stopPending = useComposerBus(s => s.stopping.get(key));
+  const blocked = Boolean(stopPending) || (answering && !questionWaits);
+  const followups = useComposerBus(s => s.followups.get(key));
+  const [queueNudge, setQueueNudge] = useState<{ chat: string; stopping: boolean; count: number } | null>(null);
   const choice = useAgentChoice(chatId);
   const agents = useAgents((s) => s.agents);
   const folders = useLibrary((s) => s.folders);
@@ -488,12 +493,19 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     chosenAgent(chatChoice(state, chatId), state.draftAgent, services.agents.getState().agents);
   const stillSelected = (state: ChatsData) => state.currentId === chatId && !state.allTabsClosed;
 
-  const submit = async (quick?: QuickAsk, opts?: { textOnly?: boolean }) => {
+  const submit = async (quick?: QuickAsk, opts?: { textOnly?: boolean; followup?: Followup; onFollowupSent?: () => void }) => {
     const textOnly = Boolean(opts?.textOnly);
-    const root = editorRef.current;
+    const row = opts?.followup;
+    const sourceKey = row?.id ?? key;
+    const sourceDraft = () => draftState().getDraft(sourceKey);
+    const updateFiles = (change: (items: ReadonlyArray<DraftAttachment>) => ReadonlyArray<DraftAttachment>) =>
+      draftState().update(sourceKey, change);
+    const root = row?.content ?? editorRef.current;
+    const sendContext = row?.context ?? context;
+    const sendSelection = row ? row.selection : selection;
     const admittedFrom = activation.current;
-    const initial = draftState().getDraft(key);
-    if (!root || !admittedFrom || !canChangeDraft() || initial.sendPhase !== 'idle' || choosingFiles.current.has(key)
+    const initial = sourceDraft();
+    if (!root || !admittedFrom || !canChangeDraft() || draftState().getDraft(key).sendPhase !== 'idle' || choosingFiles.current.has(key)
       || changingAgent.current.has(key) || attachmentSendBlocker(initial.attachments)) { return; }
     const value = serialize(root);
     const text = quick ? (value.text.trim() ? `${QUICK_TEXT[quick]}: ${value.text.trim()}` : QUICK_TEXT[quick]) : value.text;
@@ -504,16 +516,16 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (deleted.length) { setError(`“${deleted[0]}” was deleted. Remove it from the message to send.`); return; }
     if (providerBlock) { return; }
     if (!agentReady) { return; }
-    if (blocked) { return; }
+    if (blocked || services.composer.getState().stopping.has(key) || (row && answering)) { return; }
     if (unsaved.length && !inboxId) { setError('Connect the library first.'); return; }
 
     const initialReadyIds = initialReady.map((a) => a.materialId);
     const initialReadyKeys = initialReady.map((a) => a.key);
     const mayNeedVisual = initialReadyIds.length > 0
       || value.mentions.some((m) => m.type === 'material')
-      || (context.open_material_id !== null && context.open_material_id !== undefined);
+      || (sendContext.open_material_id !== null && sendContext.open_material_id !== undefined);
     const requestKey = admissionKey(text, value, initialReadyIds, initialReadyKeys);
-    const fallback = cachedFallback?.requestKey === requestKey ? cachedFallback : null;
+    const fallback = !row && cachedFallback?.requestKey === requestKey ? cachedFallback : null;
     if (textOnly && (!mayNeedVisual || !fallback?.seam.textOnlyAvailable || resolveComposerSubmitGate({
       requiresVisual: true, seam: fallback.seam, explicitTextOnlyChoice: true,
     }).action !== 'send_text_only')) { return; }
@@ -533,9 +545,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       && sameChoice(choice, currentChoice(chats.getState()))
       && (!choice || !disabledModelProvider(agentOf(services.agents.getState().agents, choice.engine), choice.model));
     const stillAdmitting = () => !leftDraft && activation.current === admittedFrom
-      && editorRef.current === root && root.innerHTML === editorSnapshot && targetCurrent()
-      && latestContext.current === openContext
-      && (selectionStore?.getState().selection ?? null) === selection;
+      && root.innerHTML === editorSnapshot && targetCurrent()
+      && (row ? services.composer.getState().followups.get(key)?.includes(row) :
+        editorRef.current === root && latestContext.current === openContext
+        && (selectionStore?.getState().selection ?? null) === selection);
     let owner = key;
     const submitted: SubmittedDraft = {
       nodes: [], detachedAttachments: null,
@@ -556,6 +569,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       }
     };
 
+    if (row) { draftState().setPosting(row.id, true); }
     // Lock this draft before preflight or material preparation enters its first await.
     draftState().setPosting(key, true);
     setError(null);
@@ -564,11 +578,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         const pre = await client.call('POST /kb/chats/visual-preflight', {
           body: {
             chat_id: chatId, engine: choice.engine, model: choice.model, text,
-            mentions: value.mentions, quotes: value.quotes, attachments: initialReadyIds, context,
+            mentions: value.mentions, quotes: value.quotes, attachments: initialReadyIds, context: sendContext,
           },
         }).catch(() => null); // The server remains authoritative if a preflight result is unavailable.
-        if (!stillAdmitting() || draftState().getDraft(key).attachments !== initial.attachments) { return; }
+        if (!stillAdmitting() || sourceDraft().attachments !== initial.attachments) { return; }
         if (pre?.requires_visual && !pre.supported) {
+          if (row) { setError(`${pre.detail} Edit the queued message in the field to choose how to send it.`); return; }
           const { seam, locator } = seamFromPreflight(pre);
           setFallbacksByDraft((prev) => setDraftFallback(prev, key, {
             seam, draftText: text, attachmentKeys: initialReadyKeys, locator, requestKey,
@@ -580,26 +595,28 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         }
       }
 
-      if (!stillAdmitting() || draftState().getDraft(key).attachments !== initial.attachments) { return; }
+      if (!stillAdmitting() || sourceDraft().attachments !== initial.attachments) { return; }
       // After admission, detach only its snapshot. V2 can finish an admitted paste for its owner
       // while another tab is active, and any later handoff stays in the editor.
-      submitted.nodes = Array.from(root.childNodes);
-      clearEditor(root);
-      lastPaste.current = null;
-      refresh();
+      if (!row) {
+        submitted.nodes = Array.from(root.childNodes);
+        clearEditor(root);
+        lastPaste.current = null;
+        refresh();
+      }
 
       let list = initial.attachments;
       if (unsaved.length && inboxId) {
         const keys = new Set(unsaved.map((a) => a.key));
-        setAttachments((now) => now.map((a) => (keys.has(a.key) ? { ...a, state: 'adding', error: null } : a)));
-        const preparing = draftState().getDraft(key).attachments;
+        updateFiles((now) => now.map((a) => (keys.has(a.key) ? { ...a, state: 'adding', error: null } : a)));
+        const preparing = sourceDraft().attachments;
         const saved = await Promise.all(unsaved.map((a) => saveMaterial('text', a.text, inboxId).then(
           (added) => ({ key: a.key, id: added.id as string | null, ready: added.ready, error: null }),
           (error_: unknown) => ({ key: a.key, id: null, ready: false, error: errorText(error_) }),
         )));
         const byKey = new Map(saved.map((r) => [r.key, r]));
-        const current = draftState().getDraft(key).attachments;
-        setAttachments((now) => now.map((a) => {
+        const current = sourceDraft().attachments;
+        updateFiles((now) => now.map((a) => {
           const r = byKey.get(a.key);
           if (!r || a.state !== 'adding') { return a; }
           return r.id ? { ...a, state: 'ready', materialId: r.id, materialReady: r.ready, error: null }
@@ -607,12 +624,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         }));
         // Preserve completed imports even if the admission that started them has since been cancelled.
         if (current !== preparing) { return; }
-        list = draftState().getDraft(key).attachments;
+        list = sourceDraft().attachments;
       }
-      if (!targetCurrent() || draftState().getDraft(key).attachments !== list || attachmentSendBlocker(list)) { return; }
+      if (!targetCurrent() || sourceDraft().attachments !== list || attachmentSendBlocker(list)) { return; }
       const latestGone = new Set(services.library.getState().gone);
       if (list.some((a) => a.materialId && latestGone.has(a.materialId))) {
-        setAttachments((items) => items.map((a) => a.materialId && latestGone.has(a.materialId)
+        updateFiles((items) => items.map((a) => a.materialId && latestGone.has(a.materialId)
           ? { ...a, state: 'failed', error: 'This material was deleted.' }
           : a));
         return;
@@ -620,11 +637,11 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       const ready = list.filter(isReadyAttachment);
       const sentKeys = new Set(ready.map((item) => item.key));
       const input: KbMessageInput = { text, mentions: value.mentions, quotes: value.quotes, attachments: ready.map((a) => a.materialId) };
-      if (selection) { input.selection = { ...selection, intent: quick ?? 'ask' }; }
+      if (sendSelection) { input.selection = { ...sendSelection, intent: quick ?? 'ask' }; }
       if (textOnly) { input.text_only = true; }
 
       if (activation.current === admittedFrom) { replaySend(); }
-      const result = await chats.getState().send(input, context, {
+      const result = await chats.getState().send(input, sendContext, {
         draftChatId: chatId,
         initialAgent: choice,
         expectedTarget: mayNeedVisual && choice ? choice : undefined,
@@ -633,13 +650,13 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           owner = createdId;
         },
         onAwaitingOutcome: () => {
-          submitted.detachedAttachments = ready;
-          draftState().awaitOutcome(owner, sentKeys);
+          if (!row) { submitted.detachedAttachments = ready; }
+          draftState().awaitOutcome(owner, row ? undefined : sentKeys);
         },
       });
       if (!result.ok) {
         const refusal = result.visualRefusal;
-        if (refusal && refusal.engine === choice?.engine && refusal.model_id === choice.model) {
+        if (!row && refusal && refusal.engine === choice?.engine && refusal.model_id === choice.model) {
           const { seam, locator } = seamFromPreflight(refusal);
           const attachmentKeys = ready.map((item) => item.key);
           setFallbacksByDraft((prev) => setDraftFallback(prev, owner, {
@@ -652,12 +669,16 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         return;
       }
       submitted.nodes = [];
-      if (!submitted.detachedAttachments && sentKeys.size) {
+      if (row) {
+        opts?.onFollowupSent?.();
+        services.composer.getState().updateFollowups(key, rows => rows.filter(item => item.id !== row.id));
+        draftState().update(row.id, () => []);
+      } else if (!submitted.detachedAttachments && sentKeys.size) {
         draftState().update(owner, (items) => items.filter((item) => !sentKeys.has(item.key)));
       }
       submitted.detachedAttachments = null;
-      setFallbacksByDraft((prev) => clearDraftFallback(clearDraftFallback(prev, key), owner));
-      if (input.selection && activation.current === admittedFrom
+      if (!row) { setFallbacksByDraft((prev) => clearDraftFallback(clearDraftFallback(prev, key), owner)); }
+      if (!row && input.selection && activation.current === admittedFrom
         && selectionStore?.getState().selection === selection) { clearSelection(); }
       // New materials are held out of the wiki until the successful send.
       for (const a of ready) {
@@ -680,6 +701,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         }
         restore();
       } finally {
+        if (row) { draftState().setPosting(row.id, false); }
         draftState().setPosting(owner, false);
       }
     }
@@ -696,6 +718,87 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     root.focus({ preventScroll: true });
     insertText(root, card.text);
     refresh();
+  };
+
+  const takeFollowup = (): Followup | null => {
+    const root = editorRef.current;
+    const files = draftState().getDraft(key).attachments;
+    if (!chatId || !root || !canChangeDraft() || choosingFiles.current.has(key) || attachmentSendBlocker(files)) { return null; }
+    const value = serialize(root);
+    const text = value.text.trim() || files.map(item => item.name).join(', ');
+    if (!text) { return null; }
+    const content = root.ownerDocument.createElement('div');
+    content.append(...root.childNodes);
+    clearEditor(root);
+    lastPaste.current = null;
+    const row: Followup = { id: crypto.randomUUID(), text, content, context: openContext(),
+      selection, kind: questionWaits ? 'Clarify' : 'Next' };
+    if (files.length) {
+      draftState().update(row.id, () => files);
+      draftState().update(key, () => []);
+    }
+    if (selection) { clearSelection(); }
+    refresh();
+    return row;
+  };
+
+  const editFollowup = (row: Followup) => {
+    const root = editorRef.current;
+    if (!root || !canChangeDraft() || attachmentSendBlocker(draftState().getDraft(key).attachments)) { return; }
+    // Preserve an existing draft as a chip at this exact position before opening the selected one.
+    const previous = takeFollowup();
+    services.composer.getState().updateFollowups(key, rows =>
+      rows.flatMap(item => item.id === row.id ? previous ? [previous] : [] : [item]));
+    root.replaceChildren(...row.content.childNodes);
+    const files = draftState().getDraft(row.id).attachments;
+    draftState().update(key, () => files);
+    draftState().update(row.id, () => []);
+    if (row.selection) { selectionStore?.getState().set(row.selection); }
+    root.focus({ preventScroll: true });
+    const caret = root.ownerDocument.getSelection();
+    caret?.selectAllChildren(root);
+    caret?.collapseToEnd();
+    refresh();
+  };
+  const removeFollowup = (row: Followup) => {
+    services.composer.getState().updateFollowups(key, rows => rows.filter(item => item.id !== row.id));
+    draftState().update(row.id, () => []);
+    editorRef.current?.focus({ preventScroll: true });
+  };
+
+  const enter = () => {
+    const root = editorRef.current;
+    if (!root || !canChangeDraft()) { return; }
+    const hasInput = !isEmpty(root) || draftState().getDraft(key).attachments.length > 0;
+    const bus = services.composer.getState();
+    const stopping = bus.stopping.get(key);
+    // A reply to a cancelled question could start a new turn. Keep it editable until Stop resolves.
+    if (stopping && (stopping.clarification || questionWaits)) {
+      if (!stopping.clarification) { bus.setStopping(key, { ...stopping, clarification: true }); }
+      return;
+    }
+    if (hasInput) {
+      if (blocked || stopping) {
+        const row = takeFollowup();
+        if (row) { services.composer.getState().updateFollowups(key, rows => [...rows, row]); }
+      } else { void submit(); }
+      return;
+    }
+    const first = services.composer.getState().followups.get(key)?.[0];
+    if (!first) { return; }
+    if (answering || stopping) { setQueueNudge(n => ({ chat: key, stopping: !!stopping, count: (n?.count ?? 0) + 1 })); }
+    else { void submit(undefined, { followup: first }); }
+  };
+
+  const stopAnswer = async (id: string, message: string) => {
+    const bus = services.composer.getState();
+    if (bus.stopping.has(id)) { return; }
+    bus.setStopping(id, { message, clarification: questionWaits });
+    replayStop();
+    try {
+      const result = await chats.getState().stop(id, message);
+      if (!result.ok) { draftState().setError(id, result.error); }
+    } finally { bus.setStopping(id, null); }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -722,9 +825,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     }
     if (popupOpen && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismissMention(); return; }
     if (selection && event.key === 'Escape') { event.preventDefault(); clearSelection(); return; }
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (!event.repeat) { void submit(); }
+      if (!event.repeat) { enter(); }
     }
   };
 
@@ -830,9 +933,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     void chooseFiles();
   };
   const canSend = !empty || attachments.some((a) => a.state === 'ready' || a.text !== undefined);
-  const showMic = dictation.phase !== 'idle' || (!answering && !canSend && !sending);
-  const stopMessage = answering && streaming && !isLocal(streaming.id) && !(questionWaits && canSend)
-    ? streaming.id : null;
+  const showMic = !stopPending && (dictation.phase !== 'idle' || (!answering && !canSend && !sending));
+  const stopMessage = stopPending?.message ?? (answering && streaming && !isLocal(streaming.id) && !(questionWaits && canSend)
+    ? streaming.id : null);
   const focusEditor = useCallback(() => editorRef.current?.focus({ preventScroll: true }), []);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const toggleWiki = (itemKey: string) => {
@@ -866,6 +969,13 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           onContinueTextOnly={() => { void submit(undefined, { textOnly: true }); }}
         />
       )}
+      <Followups key={key} rows={followups ?? []} answering={answering} stopping={!!stopPending}
+        holdClarification={!!stopPending && (stopPending.clarification || questionWaits)}
+        empty={!canSend} canSend={!answering && !stopPending && !sending && !!agentReady && !providerBlock && paneActive}
+        busy={posting || !!blocker} pendingRow={followups?.find(row => draftState().getDraft(row.id).sendPhase === 'posting')?.id}
+        nudge={queueNudge?.chat === key && queueNudge.stopping === !!stopPending ? queueNudge.count : 0}
+        onSend={(row, sent) => void submit(undefined, { followup: row, onFollowupSent: sent })}
+        onEdit={editFollowup} onRemove={removeFollowup} />
       <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {canEdit && mentionDrop.overlay}
         {selection && (
@@ -962,9 +1072,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             </Tooltip>
           ))}
           {!showMic && (stopMessage && chatId ? (
-            <Tooltip text="Stop the answer" placement="top">
-              <button type="button" className="kb-send is-stop" aria-label="Stop the answer"
-                onClick={() => { void (async () => { replayStop(); const r = await chats.getState().stop(chatId, stopMessage); if (!r.ok) { setError(r.error); } })(); }}>
+            <Tooltip text={stopPending ? 'Stopping…' : 'Stop the answer'} placement="top">
+              <button type="button" className="kb-send is-stop" aria-label={stopPending ? 'Stopping…' : 'Stop the answer'}
+                aria-disabled={!!stopPending || undefined} onClick={() => void stopAnswer(chatId, stopMessage)}>
                 <Icon name="stop" size={12} play={stopPlay} />
               </button>
             </Tooltip>

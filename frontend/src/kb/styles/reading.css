@@ -243,7 +243,7 @@ article[data-wiki-file] .md p {
   background: var(--kb-side);
   padding: var(--kb-sp-10) var(--kb-sp-12);
 }
-.kb-composer { width: min(calc(100% - 2 * var(--kb-sp-18)), 48rem); margin-inline: auto; }
+.kb-composer, .kb-followups { width: min(calc(100% - 2 * var(--kb-sp-18)), 48rem); margin-inline: auto; }
 .kb-wiki-engines { border: 0; margin: 0; padding: 0; min-width: 0; }
 .kb-wiki-engines label { display: inline-flex; position: relative; cursor: pointer; margin: var(--kb-sp-4) var(--kb-sp-4) 0 0; }
 .kb-wiki-engines input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -284,7 +284,8 @@ article[data-wiki-file] .md p {
 @media (max-width: 680px) {
   .kb-panel-expand { display: none; }
   .kb-center { min-width: 0; }
-  .kb-composer { width: calc(100% - 12px); padding-inline: var(--kb-sp-6); }
+  .kb-composer, .kb-followups { width: calc(100% - var(--kb-sp-12)); }
+  .kb-composer { padding-inline: var(--kb-sp-6); }
   .kb-composer__bar { gap: var(--kb-sp-2); }
   .kb-picker { padding-inline: var(--kb-sp-4); }
   .kb-titlebar { --kb-titlebar-inset: 8px; }

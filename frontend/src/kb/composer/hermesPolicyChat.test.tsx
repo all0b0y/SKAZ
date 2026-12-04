@@ -214,8 +214,9 @@ it.each(['done', 'failed'] as const)('accepts NEXT during streaming and handles 
   expect(field().queryByRole('alert')).not.toBeInTheDocument();
 
   await user.click(editor());
-  await user.keyboard('NEXT{Enter}');
-  expect(editor()).toHaveTextContent('NEXT');
+  await user.keyboard('NEXT{Enter}LATER');
+  expect(screen.getByRole('button', { name: 'Queued 1 of 1: NEXT' })).toBeVisible();
+  expect(editor()).toHaveTextContent('LATER');
   expect(editor()).not.toHaveAttribute('aria-readonly', 'true');
   expect(posts()).toHaveLength(1);
   expect(field().queryByText('Test lecture')).not.toBeInTheDocument();
@@ -233,10 +234,11 @@ it.each(['done', 'failed'] as const)('accepts NEXT during streaming and handles 
   await open(/Why is there a logarithm/);
 
   expect(field().getByText('Next reference')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Queued 1 of 1: NEXT' })).toBeVisible();
   if (state === 'failed') {
     expect(await field().findByRole('alert')).toHaveTextContent(refusal.message);
     expect(field().getByText('Test lecture')).toBeVisible();
-    expect(editor()).toHaveTextContent(/First question\s*NEXT/);
+    expect(editor()).toHaveTextContent(/First question\s*LATER/);
     await user.click(field().getByRole('button', { name: 'Choose another agent' }));
     await user.click(within(await screen.findByRole('menu', { name: 'Agent and model' }))
       .getByRole('menuitemradio', { name: 'GPT-5.6-luna' }));
@@ -246,9 +248,9 @@ it.each(['done', 'failed'] as const)('accepts NEXT during streaming and handles 
     await waitFor(() => expect(posts()).toHaveLength(2));
     expect(posts().map(({ path }) => path)).toEqual([`/kb/chats/${chatA}/messages`, `/kb/chats/${chatA}/messages`]);
     expect(posts()[0]?.body).toMatchObject({ text: 'First question', attachments: ['m-l5'] });
-    expect(posts()[1]?.body).toMatchObject({ text: 'First question\nNEXT', attachments: ['m-l5', 'm1'], expected_target: { engine: 'codex' } });
+    expect(posts()[1]?.body).toMatchObject({ text: 'First question\nLATER', attachments: ['m-l5', 'm1'], expected_target: { engine: 'codex' } });
   } else {
-    expect(editor().innerHTML).toBe('NEXT');
+    expect(editor().innerHTML).toBe('LATER');
     expect(field().queryByText('Test lecture')).not.toBeInTheDocument();
     expect(field().queryByRole('alert')).not.toBeInTheDocument();
     expect(posts()).toHaveLength(1);
