@@ -6,10 +6,10 @@ import { useServices } from '../state/context';
 import { NotificationsFeed } from '../notifications/Feed';
 import { StudyShelf } from '../study/StudyShelf';
 import { GraphSide, WikiSide } from '../wiki/WikiSide';
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useLibrary, usePrefs } from '../state/context';
 import { RecordControls } from '../recording/RecordControls';
-import { useMotionLevel } from '../ui/motionLevel';
+import { useMotionLevel, useStillIndicators } from '../ui/motionLevel';
 import type { Section } from '../state/prefs';
 import { GUTTER } from './layout';
 import { ExploreSide } from '../explore/ExploreSide';
@@ -39,6 +39,19 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
   const libraryReady = useLibrary((s) => s.library?.state === 'ready');
   const folderId = useLibrary((s) => s.openFolderId);
   const level = useMotionLevel();
+  const still = useStillIndicators();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const keyboard = useRef(false);
+  useEffect(() => {
+    const onKey = () => { keyboard.current = true; };
+    const onPointer = () => { keyboard.current = false; };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
+  }, []);
   const body = useRef<HTMLDivElement | null>(null);
   const shownSection = useRef(section);
   useLayoutEffect(() => {
@@ -47,16 +60,22 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
     }
     shownSection.current = section;
     const el = body.current;
-    if (level !== 'full' || !el || typeof el.animate !== 'function') {
+    if (still || keyboard.current || !el || typeof el.animate !== 'function') {
       return undefined;
     }
-    const fade = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SECTION_FADE_MS, easing: 'ease-out' });
-    return () => fade.cancel();
-  }, [section, level]);
+    const full = level === 'full';
+    const title = heading.current?.animate(full
+      ? [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }]
+      : [{ opacity: 0 }, { opacity: 1 }], {
+      duration: full ? 260 : 180, easing: 'cubic-bezier(.23,1,.32,1)',
+    });
+    const fade = full ? el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SECTION_FADE_MS, easing: 'ease-out' }) : undefined;
+    return () => { title?.cancel(); fade?.cancel(); };
+  }, [section, level, still]);
   return (
     <SelectionHeaderProvider>
     <section id="kb-side" className="kb-side" data-selection-surface="" data-pane="side" aria-label={TITLES[section]} style={{ width: width + GUTTER }}>
-      <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title">{TITLES[section]}</h2>}>
+      <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title" ref={heading}>{TITLES[section]}</h2>}>
         <span className="kb-head__spacer" />
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
           aria-haspopup="dialog" disabled={!libraryReady} data-testid="add-material"

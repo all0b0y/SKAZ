@@ -1,0 +1,63 @@
+import { expect, test } from '@playwright/test';
+import { openRenderer, rendererServer } from './tools-files041/renderer';
+
+let server: Awaited<ReturnType<typeof rendererServer>>;
+test.beforeAll(async () => { server = await rendererServer(); });
+test.afterAll(async () => { await server?.close(); });
+
+test('section navigation shows one ruled newspaper heading and keeps the header action available', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const sections = page.getByRole('navigation', { name: 'Sections' });
+  for (const [section, action] of [['Materials', 'Add material'], ['Chats', 'New chat']]) {
+    await sections.getByRole('button', { name: section, exact: true }).click();
+    const panel = page.getByRole('region', { name: section, exact: true });
+    const heading = panel.getByRole('heading', { name: section, exact: true, level: 2 });
+    await expect(heading).toBeVisible();
+    await expect(heading).toHaveCSS('font-family', /SKAZ Oswald/);
+    await expect(heading).toHaveCSS('font-size', '34px');
+    await expect(heading).toHaveCSS('font-weight', '600');
+    await expect(heading).toHaveCSS('border-bottom-width', '2px');
+    await expect(heading).toHaveCSS('text-transform', 'uppercase');
+    await expect(panel.getByRole('button', { name: action, exact: true })).toBeVisible();
+    expect(await heading.evaluate(async (el) => (await document.fonts.load('600 34px "SKAZ Oswald"', el.textContent ?? '')).length)).toBeGreaterThan(0);
+  }
+});
+
+test('section heading motion respects the input method, motion preference and system setting', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const sections = page.getByRole('navigation', { name: 'Sections' });
+  // Read the browser's actual heading animation on the first frame after navigation.
+  await page.evaluate(() => {
+    document.addEventListener('click', () => {
+      requestAnimationFrame(() => {
+        const heading = document.querySelector('#kb-side h2');
+        const animation = heading?.getAnimations()[0];
+        const effect = animation?.effect;
+        const frames = effect && Object.prototype.isPrototypeOf.call(KeyframeEffect.prototype, effect)
+          ? KeyframeEffect.prototype.getKeyframes.call(effect) : [];
+        document.body.dataset.headingMotion = JSON.stringify({
+          duration: effect?.getTiming().duration ?? 0,
+          moves: frames.some(frame => typeof frame.transform === 'string' && frame.transform.includes('translateY')),
+        });
+      });
+    }, true);
+  });
+  const cases = [
+    { section: 'Materials', motion: 'full', reduced: false, key: false, duration: 260, moves: true },
+    { section: 'Wiki', motion: 'calm', reduced: false, key: false, duration: 180, moves: false },
+    { section: 'Chats', motion: 'off', reduced: false, key: false, duration: 0, moves: false },
+    { section: 'Materials', motion: 'full', reduced: true, key: false, duration: 0, moves: false },
+    { section: 'Wiki', motion: 'full', reduced: false, key: true, duration: 0, moves: false },
+  ];
+  for (const { section, motion, reduced, key, duration, moves } of cases) {
+    await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
+    await page.evaluate(level => {
+      document.documentElement.dataset.motion = level;
+      delete document.body.dataset.headingMotion;
+    }, motion);
+    const button = sections.getByRole('button', { name: section, exact: true });
+    if (key) { await button.press('Enter'); } else { await button.click(); }
+    await expect(page.getByRole('heading', { name: section, exact: true, level: 2 })).toBeVisible();
+    await expect(page.locator('body')).toHaveAttribute('data-heading-motion', JSON.stringify({ duration, moves }));
+  }
+});

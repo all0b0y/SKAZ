@@ -58,6 +58,7 @@ html[data-kb-ui] {
   /* Type: Inter for everything, Unbounded 600/700 for headings */
   --kb-font: 'SKAZ Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --kb-font-display: 'SKAZ Unbounded', 'SKAZ Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --kb-font-newspaper: 'SKAZ Oswald', var(--kb-font-display);
   --kb-font-mono: ui-monospace, Menlo, monospace;
 
   /* Scale Б·14 (app-v27/v28) */
@@ -112,6 +113,8 @@ html[data-kb-ui] {
 
   /* Fixed chrome heights */
   --kb-titlebar-h: 38px;
+  --kb-side-head-h: 64px;
+  --kb-side-title-size: 34px;
   --kb-head-h: 46px;
   --kb-rail-w: 52px;
   /* Gap around the inset sheets (centre, document panel) and between them; the resizers live in it.

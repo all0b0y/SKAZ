@@ -209,12 +209,23 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
 }
 /* The side resizer comes right after the pane and sits back on the pane's gutter. */
 .kb-side + .kb-resizer { margin-left: calc(-1 * var(--kb-gutter)); }
-.kb-head--side { border-bottom: 0; padding: 0 var(--kb-sp-12); }
+.kb-head--side {
+  min-height: var(--kb-side-head-h);
+  height: auto;
+  align-items: flex-end;
+  border-bottom: 0;
+  padding: 0 var(--kb-sp-12) var(--kb-sp-8);
+}
 .kb-side__title {
-  font-family: var(--kb-font-display);
-  font-size: var(--t-md);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  margin: 0;
+  padding-bottom: var(--kb-sp-6);
+  border-bottom: 2px solid var(--kb-text);
+  font-family: var(--kb-font-newspaper);
+  font-size: var(--kb-side-title-size);
+  line-height: .92;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .005em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

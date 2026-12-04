@@ -64,7 +64,8 @@ function auditExtras(): Array<Extra> {
     }
   };
   expectH('.kb-titlebar', 38);
-  expectH('.kb-head', 46);
+  expectH('.kb-head:not(.kb-head--side)', 46);
+  expectH('.kb-head--side', 64);
   expectH('.kb-rail__item', 36);
   for (const el of Array.from(document.querySelectorAll('[data-pane], .kb-popover, .kb-modal, .kb-mentions, .kb-selbar'))) {
     const r = visible.get(el);

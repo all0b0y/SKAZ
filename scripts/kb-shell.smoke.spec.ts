@@ -72,7 +72,8 @@ function auditExtras(): Array<Extra> {
     }
   };
   expectH('.kb-titlebar', 38);
-  expectH('.kb-head', 46);
+  expectH('.kb-head:not(.kb-head--side)', 46);
+  expectH('.kb-head--side', 64);
   // Rail of the v39 summary: 36px icon buttons. The message field grows with its text, so its
   // height is checked as "unchanged between states" by anchors() instead of a fixed number.
   expectH('.kb-rail__item', 36);
