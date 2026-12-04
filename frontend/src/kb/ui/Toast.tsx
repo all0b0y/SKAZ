@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, FocusEvent } from 'react';
+import type { CSSProperties, FocusEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, m } from 'motion/react';
+import { AnimatePresence, m, useIsPresent } from 'motion/react';
+import type { HTMLMotionProps } from 'motion/react';
 import { Icon } from './Icon';
 import { EXIT, SPRING_SMALL } from './motion';
 import { useMotionLevel, useStillIndicators } from './motionLevel';
@@ -15,6 +16,8 @@ export interface ToastData {
   tone?: 'done' | 'problem';
   /** One action (Undo); it closes the toast. */
   action?: { label: string; run: () => void };
+  /** A deferred action can commit when the visible Undo interval expires. */
+  onExpire?: () => void;
 }
 
 /** How long a toast lives (pointer and focus outside it). */
@@ -46,6 +49,7 @@ export function Toast({ toast, onClose, recorded = false }: { toast: ToastData |
   const holds = useRef({ pointer: false, focus: false });
   const heldRef = useRef(false);
   const [held, setHeld] = useState(false);
+  const [dismissed, setDismissed] = useState<number | null>(null);
   const [, setTick] = useState(0);
   /** The toast the timer runs for (until its effect has run, a new toast has its whole life left). */
   const runningFor = useRef<number | null>(null);
@@ -60,7 +64,7 @@ export function Toast({ toast, onClose, recorded = false }: { toast: ToastData |
         flight.current = { id: toast.id, x: bell.x + bell.width / 2 - source.x - source.width / 2,
           y: bell.y + bell.height / 2 - source.y - source.height / 2 };
       }
-      onCloseRef.current();
+      if (toast?.onExpire) { toast.onExpire(); } else { onCloseRef.current(); }
     };
   }, [toast, recorded, level, still]);
   const run = () => {
@@ -133,8 +137,8 @@ export function Toast({ toast, onClose, recorded = false }: { toast: ToastData |
     hold(id, 'focus', false);
   };
 
-  const content = toast && (
-        <m.div key={toast.id} ref={element} role={toast.tone === 'problem' ? 'alert' : 'status'}
+  const content = toast && dismissed !== toast.id && (
+        <ToastCard key={toast.id} element={element} role={toast.tone === 'problem' ? 'alert' : 'status'}
           className={`kb-toast${toast.tone ? ' kb-toast--' + toast.tone : ''}${held ? ' is-held' : ''}`}
           data-testid="toast"
           onMouseEnter={() => hold(toast.id, 'pointer', true)}
@@ -158,11 +162,24 @@ export function Toast({ toast, onClose, recorded = false }: { toast: ToastData |
             <span className="kb-toast__countdown" aria-hidden="true">· {Math.max(0, Math.ceil(remaining() / 1000))} s</span>
           )}
           {toast.action && (
-            <button type="button" className="kb-toast__action" onClick={event => { if (!live(toast.id)) { return; } if (!event.detail) { immediate.current = toast.id; } onCloseRef.current(); toast.action?.run(); }}>
+            <button type="button" className="kb-toast__action" onClick={event => {
+              if (!live(toast.id)) { return; }
+              if (!event.detail) { immediate.current = toast.id; }
+              if (!toast.onExpire) { onCloseRef.current(); }
+              toast.action?.run();
+            }}>
               {toast.action.label}
             </button>
           )}
-          <button type="button" className="kb-toast__close" aria-label="Dismiss" onClick={event => { if (!live(toast.id)) { return; } if (!event.detail) { immediate.current = toast.id; } onCloseRef.current(); }}>
+          <button type="button" className="kb-toast__close" aria-label="Dismiss" onClick={event => {
+            if (!live(toast.id)) { return; }
+            if (!event.detail) { immediate.current = toast.id; }
+            if (toast.onExpire) {
+              holds.current = { pointer: false, focus: false };
+              sync();
+              setDismissed(toast.id);
+            } else { onCloseRef.current(); }
+          }}>
             <Icon name="close" size={12} />
           </button>
           {toast.action && !countdown && (
@@ -170,9 +187,14 @@ export function Toast({ toast, onClose, recorded = false }: { toast: ToastData |
               <Fuse key={level} elapsed={TOAST_SHOW_MS - remaining()} calm={level === 'calm'} />
             </span>
           )}
-        </m.div>
+        </ToastCard>
   );
   return createPortal(still ? content : <AnimatePresence>{content}</AnimatePresence>, document.body);
+}
+
+function ToastCard({ element, ...props }: HTMLMotionProps<'div'> & { element: RefObject<HTMLDivElement> }) {
+  const present = useIsPresent();
+  return <m.div {...props} ref={element} aria-hidden={!present || undefined} {...(present ? {} : { inert: '' })} />;
 }
 
 /** The fuse line. `elapsed` is read once, when it mounts: later renders must not re-time the running

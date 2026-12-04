@@ -5,7 +5,7 @@ import { plural } from '../document/text';
 import { useOpenInObsidian } from '../document/fileActions';
 import { useServices } from '../state/context';
 import { useExportItems } from '../document/exportItems';
-import { BatchDeleteDialog, SelectionBar, ShortcutsPopover, countOf, endItemsDrag, namesList, resultText, runOneByOne, startItemsDrag, useListSelection } from '../ui/listSelection';
+import { BatchDeleteDialog, useHiddenDeletions, SelectionBar, ShortcutsPopover, countOf, endItemsDrag, namesList, resultText, runOneByOne, startItemsDrag, useListSelection } from '../ui/listSelection';
 import type { ListSelection, SelectionAction, SelectionSet } from '../ui/listSelection';
 import type { DragRowProps } from '../materials/materialBatch';
 import { useMakeStudy } from '../study/makeFrom';
@@ -53,24 +53,37 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
   const make = useMakeStudy();
   const obsidian = useOpenInObsidian();
   const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
+  const hiddenIds = useHiddenDeletions('page');
+  const stageDelete = (ids: ReadonlyArray<string>) => {
+    setDeleteIds(null);
+    sel.clear();
+    ui.getState().stageDeletion('page', ids, async selected => {
+      const res = await runOneByOne(selected, id => client.call('DELETE /kb/wiki/pages/{page_id}', { path: { page_id: id } }));
+      for (const id of res.done) { chats.getState().forget({ page: id }); }
+      const right = ui.getState().right;
+      if (right?.kind === 'doc' && right.target.type === 'page' && res.done.includes(right.target.id)) { ui.getState().closeDoc(); }
+      await library.getState().loadContent();
+      ui.getState().showToast({ text: resultText('Deleted', res, 'page'), tone: res.skipped.length ? 'problem' : 'done' });
+    });
+  };
   const byId = new Map(pages.map((p) => [p.id, p]));
   const pick = (ids: ReadonlyArray<string>) => ids.flatMap((id) => {
     const page = byId.get(id);
     return page ? [page] : [];
   });
   const sel = useListSelection({
-    ids: pages.map((p) => p.id),
+    ids: pages.map((p) => p.id), hiddenIds,
     resetKey,
     onOpen,
     onAttach: (ids) => { ask(pick(ids)); sel.clear(); },
-    onDelete: (ids) => setDeleteIds(ids),
+    onDelete: stageDelete,
     onExport: exportMd ? (ids) => exportMd(pick(ids)) : undefined,
   });
   const ids = () => sel.ordered;
   const actions: Array<SelectionAction> = [
     { id: 'ask', label: 'Ask in chat', icon: 'mention', shortcut: '⌘↩', onSelect: () => { ask(pick(ids())); sel.clear(); } },
     { id: 'export', label: 'Export .md', icon: 'export', shortcut: '⌘⇧E', disabled: !exportMd, onSelect: () => exportMd?.(pick(ids())) },
-    { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => setDeleteIds(ids()) },
+    { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => stageDelete(ids()) },
   ];
   const one = sel.ordered.length === 1;
   const refs = () => pick(ids()).map((p) => ({ type: 'page' as const, id: p.id, title: p.title }));
@@ -79,6 +92,7 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
     note: !obsidian.open ? 'In the desktop app' : one ? undefined : 'One page at a time',
     onSelect: () => { const id = sel.ordered[0]; if (id && obsidian.open) { void obsidian.open({ kind: 'page', id }); } },
   },
+  { id: 'preview', label: 'Deletion details…', icon: 'trash', onSelect: () => setDeleteIds(ids()) },
   { id: 'cards', label: 'Make cards from these', icon: 'deck', onSelect: () => { make('cards', refs()); sel.clear(); } },
   { id: 'test', label: 'Make a test from these', icon: 'test', onSelect: () => { make('test', refs()); sel.clear(); } }];
 
@@ -121,20 +135,7 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
         has={{ attach: true, delete: true, export: Boolean(exportMd) }} />
       <BatchDeleteDialog open={deleteIds !== null} onClose={() => setDeleteIds(null)} count={doomed.length} testId="delete-pages"
         title={`Delete ${countOf(doomed.length, 'page')}?`} preview={preview}
-        onDelete={async () => {
-          const res = await runOneByOne(doomed.map((p) => p.id), (id) => client.call('DELETE /kb/wiki/pages/{page_id}', { path: { page_id: id } }));
-          setDeleteIds(null);
-          sel.clear();
-          for (const id of res.done) {
-            chats.getState().forget({ page: id });
-          }
-          const right = ui.getState().right;
-          if (right?.kind === 'doc' && right.target.type === 'page' && res.done.includes(right.target.id)) {
-            ui.getState().closeDoc();
-          }
-          void library.getState().loadContent();
-          ui.getState().showToast({ text: resultText('Deleted', res, 'page'), tone: res.skipped.length ? 'problem' : 'done' });
-        }} />
+        onDelete={async () => stageDelete(deleteIds ?? [])} />
     </>
   );
   return { sel, overlays, dragProps };

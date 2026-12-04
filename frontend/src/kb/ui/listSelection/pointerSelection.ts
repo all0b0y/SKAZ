@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 
 const IGNORE = '[data-sel-ignore], input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"]';
-export interface PointerFeedback { x: number; y: number; width: number; height: number }
+export interface PointerFeedback { hold?: boolean; x: number; y: number; width: number; height: number }
 
 /** Keep pointer feedback inside the surface, away from the open-row bridge. */
 function feedbackBounds(list: HTMLElement) {
@@ -46,9 +46,11 @@ export function usePointerSelection(options: Options) {
   const latest = useRef(options);
   latest.current = options;
   const band = useRef<Band | null>(null);
+  const hold = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
   const suppressClick = useRef(false);
   const [feedback, setFeedback] = useState<PointerFeedback | null>(null);
   const cancel = useCallback(() => {
+    if (hold.current) { window.clearTimeout(hold.current.timer); hold.current = null; }
     const from = band.current;
     band.current = null;
     setFeedback(null);
@@ -66,6 +68,8 @@ export function usePointerSelection(options: Options) {
   useEffect(() => {
     const abort = reset;
     const move = (event: PointerEvent) => {
+      const press = hold.current;
+      if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) { cancel(); }
       const box = band.current;
       if (box && box.pointerId === event.pointerId) {
         const o = latest.current;
@@ -105,6 +109,7 @@ export function usePointerSelection(options: Options) {
       }
     };
     const end = (event: PointerEvent) => {
+      if (hold.current?.id === event.pointerId) { cancel(); }
       if (band.current?.pointerId === event.pointerId) {
         const moved = band.current.moved;
         cancel();
@@ -112,16 +117,19 @@ export function usePointerSelection(options: Options) {
       }
     };
     const cancelled = (event: PointerEvent) => {
-      if (band.current?.pointerId === event.pointerId) {
+      if (hold.current?.id === event.pointerId || band.current?.pointerId === event.pointerId) {
         abort();
       }
     };
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { abort(); } };
+    const cancelHold = () => { if (hold.current) { cancel(); } };
     document.addEventListener('pointermove', move, { capture: true, passive: false });
     document.addEventListener('pointerup', end, true);
     document.addEventListener('pointercancel', cancelled, true);
     window.addEventListener('keydown', key, true);
     window.addEventListener('blur', abort);
+    document.addEventListener('dragstart', cancelHold, true);
+    document.addEventListener('scroll', cancelHold, true);
     return () => {
       abort();
       document.removeEventListener('pointermove', move, true);
@@ -129,6 +137,8 @@ export function usePointerSelection(options: Options) {
       document.removeEventListener('pointercancel', cancelled, true);
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('blur', abort);
+      document.removeEventListener('dragstart', cancelHold, true);
+      document.removeEventListener('scroll', cancelHold, true);
     };
   }, [cancel, reset]);
   useEffect(reset, [options.resetKey, reset]);
@@ -139,7 +149,22 @@ export function usePointerSelection(options: Options) {
     if (!list || !target || !list.contains(target) || event.defaultPrevented || event.button !== 0 || event.isPrimary === false) { return; }
     // Suppression belongs to the completed marquee, not the next real press on a row.
     suppressClick.current = false;
-    if (!o.ids.length || target.closest('[data-sel-id]')
+    const row = target.closest<HTMLElement>('[data-sel-id]');
+    if (row && o.ids.length && !o.selected.size && !event.metaKey && !event.ctrlKey && !event.shiftKey && !target.closest(IGNORE)) {
+      const id = row.dataset.selId;
+      if (!id || !o.can(id)) { return; }
+      cancel();
+      const { pointerId, clientX: x, clientY: y } = event;
+      setFeedback({ hold: true, x, y, width: 0, height: 0 });
+      hold.current = { id: pointerId, x, y, timer: window.setTimeout(() => {
+        cancel();
+        if (!latest.current.ids.includes(id) || !latest.current.can(id)) { return; }
+        suppressClick.current = true;
+        latest.current.onChange(new Set([id]), id, id);
+      }, 330) };
+      return;
+    }
+    if (!o.ids.length || row
       || target.closest(`${IGNORE}, button, a, label, h1, h2, h3, p, thead, [data-sel-keep], [role="separator"], [role="listbox"]`)
       || document.querySelector('.kb-popover, .kb-modal-layer:not([data-closing])') || onScrollbar(target, event.nativeEvent)) { return; }
     reset();

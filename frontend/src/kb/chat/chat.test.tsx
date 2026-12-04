@@ -1,3 +1,4 @@
+import { expireBatchDeletion } from '../test/expireBatchDeletion';
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -631,14 +632,13 @@ describe('Selecting several chats in "All chats" (0.3.1 F4)', () => {
     await user.click(within(rowOf('Compare regularisation')).getByRole('button', { name: /^Compare regularisation/ }));
     await user.keyboard('{/Meta}');
     expect(services.chats.getState().currentId).toBe(before);
-    const bar = within(all).getByRole('toolbar', { name: '2 selected' });
-    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+    const bar = within(all).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
+    await user.click(within(bar).getByRole('button', { name: 'Pin' }));
     await waitFor(() => expect(fake.world.chats.filter((c) => c.pinned).map((c) => c.id)).toEqual(expect.arrayContaining(['c3', 'c6'])));
     await user.click(rowOf('Transformer paper review').querySelector('[data-sel-box]')!);
-    expect(within(all).getByRole('toolbar', { name: '1 selected' })).toBeInTheDocument();
+    expect(within(all).getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ })).toBeInTheDocument();
     await user.type(within(all).getByRole('searchbox', { name: 'Find in chats' }), 'x');
-    await waitFor(() => expect(within(all).queryByRole('toolbar', { name: /selected/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(within(all).queryByRole('toolbar', { name: 'Selection actions' })).not.toBeInTheDocument());
   });
 });
 
@@ -664,37 +664,36 @@ describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
     await tick('Transformer paper review', 'Compare regularisation');
     expect(rowOf('Transformer paper review')).toHaveAttribute('aria-selected', 'true');
     expect(services.chats.getState().currentId).toBe(before);
-    const bar = within(panel).getByRole('toolbar', { name: '2 selected' });
-    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Select all', 'Actions', 'Done']);
-    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+    const bar = within(panel).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
+    expect(within(bar).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(expect.arrayContaining(['Pin', 'Export .md', 'Delete', 'More actions', 'Done']));
+    await user.click(within(bar).getByRole('button', { name: 'More actions' }));
     await user.click(await screen.findByRole('menuitem', { name: /Mark as read/ }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/chats/c3/read')).toBe(true));
     await tick('Transformer paper review', 'Compare regularisation');
-    await user.click(within(within(panel).getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'Actions' }));
+    await user.click(within(within(panel).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ })).getByRole('button', { name: 'More actions' }));
     // Decision 9: a chat saved without its uncited diagrams is counted in the toast.
     fake.world.saveWarnings = { c3: 'Saved without 1 diagram: it has no quotes from your materials.' };
     await user.click(await screen.findByRole('menuitem', { name: /Save to wiki as analyses/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent(
       'Saved 2 chats to the wiki as analyses. 1 saved without diagrams: they have no quotes from your materials.');
     await tick('Transformer paper review', 'Compare regularisation');
-    await user.click(within(within(panel).getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'Actions' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+    await user.click(within(within(panel).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ })).getByRole('button', { name: 'Pin' }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Pinned 2 chats');
     expect(fake.world.chats.filter((c) => c.pinned).map((c) => c.id).sort()).toEqual(['c3', 'c4', 'c5', 'c6']);
     await user.click(within(screen.getByTestId('toast')).getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(fake.world.chats.filter((c) => c.pinned).map((c) => c.id).sort()).toEqual(['c4', 'c5']));
   });
 
-  it('Delete asks once; wiki pages stay; a chat still answering is skipped and the toast says so', async () => {
-    const { user, rowOf, tick, fake } = await chats();
+  it('Deletion details preserve learning-count options; wiki pages stay; a chat still answering is skipped and the toast says so', async () => {
+    const { user, tick, fake } = await chats();
     await tick('Why is there a logarithm', 'What did I miss in lecture 8');
-    within(rowOf('Why is there a logarithm')).getByRole('button').focus();
-    await user.keyboard('{Meta>}{Backspace}{/Meta}');
+    await user.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Deletion details…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete 2 chats?' });
     expect(within(dialog).getByRole('checkbox', { name: /learning counts in Me/ })).toBeChecked();
     expect(dialog).toHaveTextContent('Wiki pages saved from them stay');
     expect(dialog).toHaveTextContent('still answering');
-    await user.click(await within(dialog).findByRole('button', { name: 'Delete 2' }));
+    await expireBatchDeletion(await within(dialog).findByRole('button', { name: 'Delete 2' }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Deleted 1, skipped 1 — “What did I miss in lecture 8” is still answering');
     expect(fake.world.chats.some((c) => c.id === 'c1')).toBe(false);
     expect(fake.world.chats.some((c) => c.id === 'c2')).toBe(true);

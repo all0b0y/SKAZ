@@ -490,3 +490,86 @@ test('sending a follow-up by pointer lifts the chip only at full motion', async 
     } else { expect(feedback).toBeNull(); }
   }
 });
+
+test('batch selection floats below the unchanged Chats header and draws one small check on each picked row', async ({ page }) => {
+  await openRenderer(page, server.url, 820, 'light');
+  const panel = page.getByRole('region', { name: 'Chats', exact: true });
+  const title = panel.getByRole('heading', { name: 'Chats' });
+  const before = await title.boundingBox();
+  const button = panel.getByRole('button', { name: /Transformer paper review/ });
+  await button.click({ modifiers: ['Meta'] });
+  const toolbar = panel.getByRole('toolbar', { name: 'Selection actions' });
+  await expect(toolbar).toHaveText(/1 selected/);
+  const marker = panel.getByRole('row', { selected: true }).locator('.kb-selbox');
+  await expect(marker).toHaveCSS('width', '15px');
+  await expect(marker.locator('svg')).toHaveCSS('width', '10px');
+  await expect(toolbar.getByRole('button', { name: 'Delete' })).toHaveCSS('width', '26px');
+  await expect.poll(() => toolbar.evaluate(el => {
+    const rect = el.getBoundingClientRect();
+    const surface = el.closest('[data-selection-surface]')?.getBoundingClientRect();
+    return surface && [rect.height, rect.left - surface.left, surface.right - rect.right, surface.bottom - rect.bottom].map(Math.round);
+  })).toEqual([34, 8, 16, 14]);
+  expect(await title.boundingBox()).toEqual(before);
+  await button.press('Tab');
+  await expect(toolbar.getByRole('button', { name: 'Pin' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(toolbar).toHaveCount(0);
+  await expect(button).toBeFocused();
+});
+
+test('keyboard selection shows its marker immediately even with full motion', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const panel = page.getByRole('region', { name: 'Chats', exact: true });
+  const button = panel.getByRole('button', { name: /Transformer paper review/ });
+  await button.press('Space');
+  const slot = panel.getByRole('row', { selected: true }).locator('[data-sel-box]');
+  expect(await slot.evaluate(el => ({
+    opacity: getComputedStyle(el).opacity,
+    duration: getComputedStyle(el).transitionDuration,
+  }))).toEqual({ opacity: '1', duration: '0s' });
+  await button.press('Tab');
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+});
+
+test('undoing a batch with the pointer fades the toast in place and keeps the feed count', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const panel = page.getByRole('region', { name: 'Chats', exact: true });
+  const button = panel.getByRole('button', { name: /Transformer paper review/ });
+  await button.click({ modifiers: ['Meta'] });
+  await panel.getByRole('toolbar').getByRole('button', { name: 'Delete' }).click();
+  const toast = page.getByRole('status').filter({ hasText: '1 chat deleted' });
+  await expect(toast).toBeVisible();
+  await toast.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.catch(() => {}))));
+  const trace = toast.evaluate(async el => {
+    await new Promise(resolve => { el.addEventListener('click', resolve, { once: true }); });
+    const first = el.getBoundingClientRect();
+    let fade = false, moves = false;
+    while (el.isConnected) {
+      const current = el.getBoundingClientRect();
+      fade ||= Number(getComputedStyle(el).opacity) < .95;
+      moves ||= Math.abs(current.x - first.x) > 1 || Math.abs(current.y - first.y) > 1;
+      await new Promise(requestAnimationFrame);
+    }
+    return { fade, moves };
+  });
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  expect(await trace).toEqual({ fade: true, moves: false });
+  await expect(button).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Notifications, 5 unread' })).toBeVisible();
+});
+
+test('replacing another Undo toast exposes only the currently available batch action', async ({ page }) => {
+  await openRenderer(page, server.url, 1180, 'light');
+  const panel = page.getByRole('region', { name: 'Chats', exact: true });
+  const button = panel.getByRole('button', { name: /Transformer paper review/ });
+  await button.click({ modifiers: ['Meta'] });
+  await page.evaluate(() => window.__kbFake.services.ui.getState().showToast({
+    text: 'Previous operation', action: { label: 'Undo', run: () => {} },
+  }));
+  await expect(page.getByText('Previous operation', { exact: true })).toBeVisible();
+  await button.press('Meta+Backspace');
+  expect(await page.getByRole('button', { name: 'Undo' }).count()).toBe(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(button).toBeVisible();
+});

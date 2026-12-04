@@ -9,7 +9,7 @@ import { PageChip } from '../document/parts';
 import { plural } from '../document/text';
 import { NameField } from '../library/NameField';
 import { useLibrary, useServices } from '../state/context';
-import { BatchDeleteDialog, ContextMenu, SelectionBar, ShortcutsPopover, countOf, endItemsDrag, namesList, resultText, runOneByOne, startItemsDrag, useListSelection } from '../ui/listSelection';
+import { BatchDeleteDialog, useHiddenDeletions, ContextMenu, SelectionBar, ShortcutsPopover, countOf, endItemsDrag, namesList, resultText, runOneByOne, startItemsDrag, useListSelection } from '../ui/listSelection';
 import type { BatchResult, ListSelection, SelectionAction, SelectionSet } from '../ui/listSelection';
 import type { MenuItem } from '../ui/Popover';
 import { useExportItems } from '../document/exportItems';
@@ -137,27 +137,6 @@ export async function materialsDeletePreview(client: ReturnType<typeof useServic
   );
 }
 
-/** "Delete N materials?" — one window built from the delete previews, then DELETE one by one. */
-export function DeleteMaterialsDialog({ list, open, onClose, onDone }: {
-  list: ReadonlyArray<KbMaterialSummary>; open: boolean; onClose: () => void; onDone: (result: BatchResult) => void;
-}) {
-  const { client, library, ui } = useServices();
-  return (
-    <BatchDeleteDialog open={open} onClose={onClose} count={list.length} testId="delete-materials"
-      title={`Delete ${countOf(list.length, 'material')}?`}
-      preview={() => materialsDeletePreview(client, list)}
-      onDelete={async () => {
-        const res = await runOneByOne(list.map((m) => m.id), (id) => client.call('DELETE /kb/materials/{material_id}', { path: { material_id: id } }));
-        onClose();
-        for (const id of res.done) { void library.getState().forgetMaterial(id); }
-        const opened = ui.getState().docMaterialId;
-        if (opened && res.done.includes(opened)) { ui.getState().closeDoc(); }
-        ui.getState().showToast({ text: resultText('Deleted', res, 'material'), tone: res.skipped.length ? 'problem' : 'done' });
-        onDone(res);
-      }} />
-  );
-}
-
 /**
  * "Move to…" (mockup lib-v1): "Move N materials to", the folders with their counts, "New folder…".
  * A typed new folder is made and the materials go into it in one step (as F1).
@@ -250,10 +229,8 @@ export function materialActions(list: ReadonlyArray<KbMaterialSummary>, run: {
     { id: 'delete', label: `Delete ${countOf(list.length, 'material')}`, icon: 'trash', danger: true, note: '⌘⌫', onSelect: run.remove },
   ];
   return {
-    // Table (full bar, mockup lib-v1 A): Move to… · Ask in chat · Add to wiki · N · ⋯ Export · Delete.
-    full: { bar: [move, ask, ...(toWiki ? [wiki] : []), del], more: [exp, ...study] },
-    // Side panel (compact, lib-v2): Move to… · Ask in chat · ⋯ Add to wiki · N, Export · Delete.
-    compact: { bar: [move, ask, del], more: [wiki, exp, ...study] },
+    full: { bar: [move, exp, del], more: [ask, ...(toWiki ? [wiki] : []), ...study] },
+    compact: { bar: [move, exp, del], more: [ask, wiki, ...study] },
     menu,
   };
 }
@@ -281,18 +258,32 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
     const material = byId.get(id);
     return material ? [material] : [];
   });
+  const { client, ui, library } = useServices();
+  const hiddenIds = useHiddenDeletions('material');
+  const stageDelete = (ids: ReadonlyArray<string>) => {
+    setDeleteIds(null);
+    sel.clear();
+    ui.getState().stageDeletion('material', ids, async selected => {
+      const res = await runOneByOne(selected, id => client.call('DELETE /kb/materials/{material_id}', { path: { material_id: id } }));
+      for (const id of res.done) { await library.getState().forgetMaterial(id); }
+      const opened = ui.getState().docMaterialId;
+      if (opened && res.done.includes(opened)) { ui.getState().closeDoc(); }
+      ui.getState().showToast({ text: resultText('Deleted', res, 'material'), tone: res.skipped.length ? 'problem' : 'done' });
+      sel.restoreFailed(res.skipped.map(item => item.id));
+    });
+  };
   const [moveIds, setMoveIds] = useState<Array<string> | null>(null);
   const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
   const [menu, setMenu] = useState<{ ids: Array<string>; at: { x: number; y: number } } | null>(null);
   const [anchor, setAnchor] = useAnchor();
   const sel = useListSelection({
-    ids: rows.map((m) => m.id),
+    ids: rows.map((m) => m.id), hiddenIds,
     reasonNotSelectable: (id) => { const m = byId.get(id); return m ? materialReason(m) : null; },
     resetKey,
     onOpen,
     onAttach: (ids) => { batch.ask(pick(ids)); },
     onMove: (ids) => openMove(ids),
-    onDelete: (ids) => setDeleteIds(ids),
+    onDelete: stageDelete,
     onExport: exportMd ? (ids) => exportMd(pick(ids)) : undefined,
     onContextMenu: (ids, at) => { if (ids.length) { setMenu({ ids, at }); } },
   });
@@ -313,7 +304,7 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
     ask: () => { batch.ask(pick(ids())); sel.clear(); },
     addToWiki: () => { void batch.addToWiki(pick(ids())).then(sel.clear); },
     exportMd: exportMd ? () => { exportMd(pick(ids())); } : null,
-    remove: () => setDeleteIds(ids()),
+    remove: () => stageDelete(ids()),
     cards: () => { make('cards', pick(ids()).map((m) => ({ type: 'material' as const, id: m.id, title: m.title }))); sel.clear(); },
     test: () => { make('test', pick(ids()).map((m) => ({ type: 'material' as const, id: m.id, title: m.title }))); sel.clear(); },
   });
@@ -340,7 +331,11 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
       ids: rows.filter((m) => m.folder_id === reference?.folder_id).map((m) => m.id) },
   ];
   const barActions = materialActions(selectedList, run(() => sel.ordered))[variant];
-  const menuItems = menu ? materialActions(pick(menu.ids), run(() => menu.ids)).menu : [];
+  const menuItems = menu ? [
+    { id: 'select', label: 'Select', icon: 'check' as const, onSelect: () => sel.choose(menu.ids) },
+    ...materialActions(pick(menu.ids), run(() => menu.ids)).menu,
+  ] : [];
+  const details = { id: 'preview', icon: 'trash' as const, label: 'Deletion details…', onSelect: () => setDeleteIds(sel.ordered) };
 
   const dragProps = (m: KbMaterialSummary): DragRowProps => ({
     draggable: true,
@@ -357,10 +352,12 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
 
   const overlays = (
     <>
-      <SelectionBar selection={sel} sets={sets} hintKey="list-selection" count={sel.selected.size} variant={variant} actions={barActions.bar} more={barActions.more} onClear={sel.clear} />
+      <SelectionBar selection={sel} sets={sets} hintKey="list-selection" count={sel.selected.size} variant={variant} actions={barActions.bar} more={[...barActions.more, details]} onClear={sel.clear} />
       <MoveToMenu open={moveIds !== null} onClose={() => setMoveIds(null)} anchorRef={anchor} count={moveIds?.length ?? 0}
         onPick={(folderId) => { const list = pick(moveIds ?? []); setMoveIds(null); void batch.move(list, folderId).then(keepSkipped); }} />
-      <DeleteMaterialsDialog list={pick(deleteIds ?? [])} open={deleteIds !== null} onClose={() => setDeleteIds(null)} onDone={keepSkipped} />
+      <BatchDeleteDialog open={deleteIds !== null} onClose={() => setDeleteIds(null)} count={deleteIds?.length ?? 0}
+        title="Deletion details" testId="delete-materials" preview={() => materialsDeletePreview(client, pick(deleteIds ?? []))}
+        onDelete={async () => stageDelete(deleteIds ?? [])} />
       {exp.dialog}
       <ContextMenu at={menu?.at ?? null} onClose={() => setMenu(null)} label="Material actions" items={menuItems} />
       <ShortcutsPopover open={sel.shortcutsOpen} onClose={() => sel.setShortcutsOpen(false)} anchorRef={sel.listRef}

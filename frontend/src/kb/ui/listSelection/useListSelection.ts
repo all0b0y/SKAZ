@@ -22,6 +22,7 @@ import type { PointerFeedback } from './pointerSelection';
  *   focus is not in the list. The boxes show only while the list is selecting (`data-selecting`).
  */
 export interface ListSelectionOptions {
+  hiddenIds?: ReadonlySet<string>;
   /** Row ids in display order. */
   ids: ReadonlyArray<string>;
   /** Why a row can't be selected (shown on its box), or null. */
@@ -31,13 +32,14 @@ export interface ListSelectionOptions {
   onDelete?: (ids: Array<string>) => void;
   onMove?: (ids: Array<string>) => void;
   onExport?: (ids: Array<string>) => void;
-  /** Right-click: the row joins (or becomes) the selection; the caller shows its menu at `at`. */
+  /** Context actions apply to the existing selection or the clicked row. Select explicitly enters selection. */
   onContextMenu?: (ids: Array<string>, at: { x: number; y: number }) => void;
   /** Another folder, filter or section: the selection starts over. */
   resetKey?: unknown;
 }
 
 export interface RowSelectionProps {
+  hidden?: boolean;
   'data-sel-id': string;
   role: 'row';
   'aria-selected': boolean;
@@ -48,6 +50,12 @@ export interface RowSelectionProps {
 }
 
 export interface ListSelection {
+  keyboard: boolean;
+  setKeyboard: (active: boolean) => void;
+  focusRow: () => void;
+  invert: () => void;
+  context: { id: string; at: { x: number; y: number } } | null;
+  closeContext: () => void;
   selected: ReadonlySet<string>;
   feedback: PointerFeedback | null;
   selecting: boolean;
@@ -59,6 +67,7 @@ export interface ListSelection {
   ordered: Array<string>;
   focus: string | null;
   toggle: (id: string) => void;
+  restoreFailed: (ids: ReadonlyArray<string>) => void;
   clear: () => void;
   selectAll: () => void;
   deselectAll: () => void;
@@ -75,6 +84,7 @@ export interface ListSelection {
     tabIndex: -1;
     'data-sel-list': '';
     'data-selecting'?: true;
+    'data-selection-keyboard'?: true;
   };
   /** On each list/table of rows. */
   gridProps: { role: 'grid'; 'aria-multiselectable': true };
@@ -136,7 +146,8 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   const opts = useRef(options);
   opts.current = options;
   const [selected, setSelected] = useState<ReadonlySet<string>>(EMPTY);
-  const [choosing, setChoosing] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  const [context, setContext] = useState<ListSelection['context']>(null);
   const [reference, setReference] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -146,7 +157,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   const setListRef = useCallback((el: HTMLElement | null) => { listRef.current = el; }, []);
 
   const reasonOf = useCallback((id: string) => opts.current.reasonNotSelectable?.(id) ?? null, []);
-  const can = useCallback((id: string) => reasonOf(id) === null, [reasonOf]);
+  const can = useCallback((id: string) => !opts.current.hiddenIds?.has(id) && reasonOf(id) === null, [reasonOf]);
   const available = ids.filter(can);
   const availableKey = JSON.stringify(available);
 
@@ -165,7 +176,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   useEffect(() => {
     if (firstReset.current) { firstReset.current = false; return; }
     setSelected(EMPTY);
-    setChoosing(false);
+    setContext(null);
     anchor.current = null;
   }, [resetKey]);
 
@@ -210,16 +221,14 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   const clear = useCallback(() => {
     resetPointer();
     setSelected(EMPTY);
-    setChoosing(false);
+    setContext(null);
     setShortcutsOpen(false);
   }, [resetPointer]);
   const deselectAll = () => {
     setSelected(EMPTY);
-    setChoosing(true);
     anchor.current = null;
   };
   const choose = useCallback((chosen?: ReadonlyArray<string>) => {
-    setChoosing(true);
     if (chosen !== undefined) {
       setSelected(new Set(chosen.filter((id) => opts.current.ids.includes(id) && can(id))));
     }
@@ -231,7 +240,6 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     }
   }, [can]);
   const toggleSet = useCallback((chosen: ReadonlyArray<string>) => {
-    setChoosing(true);
     const allowed = [...new Set(chosen)].filter((id) => opts.current.ids.includes(id) && can(id));
     setSelected((s) => {
       const next = new Set(s);
@@ -291,6 +299,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       if (!selectAllHere()) {
         return;
       }
+      setKeyboard(true);
       event.preventDefault();
       event.stopPropagation();
     };
@@ -299,7 +308,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   }, [selectAllHere]);
 
   // While something is selected: a press outside the rows clears; Esc clears from anywhere.
-  const selecting = choosing || selected.size > 0;
+  const selecting = selected.size > 0;
   useEffect(() => {
     if (!selecting) {
       setReference(null);
@@ -364,6 +373,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
 
   const rowProps = (id: string): RowSelectionProps => ({
     'data-sel-id': id,
+    hidden: options.hiddenIds?.has(id) || undefined,
     role: 'row',
     'aria-selected': selected.has(id),
 
@@ -388,7 +398,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
         setFocus(id);
         return;
       }
-      if (mod || onBox || event.shiftKey || now.size > 0 || choosing) {
+      if (mod || onBox || event.shiftKey || now.size > 0) {
         event.preventDefault();
         event.stopPropagation();
         setFocus(id);
@@ -408,15 +418,17 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       event.preventDefault();
       setFocus(id);
       const now = selectedRef.current;
+      const at = { x: event.clientX, y: event.clientY };
+      if (!handler) { setContext({ id, at }); return; }
       let list: Array<string>;
       if (now.has(id)) {
         list = opts.current.ids.filter((x) => now.has(x));
       }
-      else if (can(id)) { setSelected(new Set([id])); anchor.current = id; list = [id]; }
+      else if (can(id)) { list = [id]; }
       else {
         list = [];
       }
-      handler?.(list, { x: event.clientX, y: event.clientY });
+      handler(list, at);
     },
     onFocus: () => setFocus(id),
   });
@@ -427,12 +439,18 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     if (target.closest(TEXT_ENTRY)) {
       return;
     }
+    setKeyboard(true);
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const inBar = Boolean(target.closest('[data-sel-bar]'));
     const rowEl = target.closest<HTMLElement>('[data-sel-id]');
     // Only rows (and the bar, for Esc/⌘/) are the list: filters and other controls nearby keep their keys.
     if (!rowEl && !inBar && target !== listRef.current) {
+      return;
+    }
+    if (key === 'Tab' && !event.shiftKey && rowEl && selected.size) {
+      const first = controlsRef.current?.querySelector<HTMLButtonElement>('button:not([aria-disabled="true"])');
+      if (first) { event.preventDefault(); first.focus(); }
       return;
     }
     const o = opts.current;
@@ -497,12 +515,21 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     if ((key === 'Backspace' || key === 'Delete') && !event.shiftKey) { run(o.onDelete); }
   };
   const listProps: ListSelection['listProps'] = {
-    ref: setListRef, onKeyDown, onKeyUp, onPointerDownCapture: pointer.emptyDown, tabIndex: -1, 'data-sel-list': '',
+    ref: setListRef, onKeyDown, onKeyUp, onPointerDownCapture: e => { setKeyboard(false); pointer.emptyDown(e); }, tabIndex: -1, 'data-sel-list': '',
   };
   if (selecting) { listProps['data-selecting'] = true; }
+  if (keyboard) { listProps['data-selection-keyboard'] = true; }
 
   return {
-    selected,
+    selected, keyboard, setKeyboard, context,
+    restoreFailed: failed => {
+      if (opts.current.resetKey !== resetKey) { return; }
+      const present = failed.filter(id => opts.current.ids.includes(id) && reasonOf(id) === null);
+      if (present.length) { setSelected(existing => new Set([...existing, ...present])); }
+    },
+    closeContext: () => setContext(null),
+    invert: () => setSelected(new Set(available.filter(id => !selected.has(id)))),
+    focusRow: () => { const id = focus ?? anchor.current; if (id) { moveFocus(id); } },
     feedback: pointer.feedback,
     selecting,
     choose,

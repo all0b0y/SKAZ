@@ -286,12 +286,13 @@ describe('Selecting and dragging materials in the side panel (0.3.1 F3/F4)', () 
     await user.click(within(rowOf('Pasted text')).getByRole('button'));
     await user.click(within(rowOf('Lecture 8')).getByRole('button'));
     await user.keyboard('{/Meta}');
-    const bar = within(panel).getByRole('toolbar', { name: '2 selected' });
-    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Select all', 'Actions', 'Done']);
-    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+    const bar = within(panel).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
+    expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Move to…', 'Export .md', 'Delete', 'More actions', 'Done']);
+    await user.click(within(bar).getByRole('button', { name: 'More actions' }));
     const menu = await screen.findByRole('menu', { name: 'Actions' });
     expect(within(menu).getByRole('menuitem', { name: /This week/ })).toBeInTheDocument();
-    await user.click(within(menu).getByRole('menuitem', { name: /Move to/ }));
+    await user.keyboard('{Escape}');
+    await user.click(within(bar).getByRole('button', { name: 'Move to…' }));
     await user.click(await screen.findByRole('menuitem', { name: /Physics/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Moved 1 material to «Physics»');
     expect(fake.calls.filter((c) => c.method === 'PATCH').map((c) => c.path)).toEqual(['/kb/materials/m3']);

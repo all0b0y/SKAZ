@@ -4,7 +4,7 @@ export {
   ITEMS_MIME, currentDrag, endItemsDrag, markItemsDropped, hasDragFiles, hasDragItems, readDragItems, startItemsDrag, useItemsDrag,
   type DragInfo, type DragItem, type DragItemType,
 } from './dnd';
-export { BatchDeleteDialog, countOf, namesList, resultText, runOneByOne, type BatchResult } from './batch';
+export { BatchDeleteDialog, useHiddenDeletions, countOf, namesList, resultText, runOneByOne, type BatchResult } from './batch';
 export { ContextMenu } from './ContextMenu';
 export { SelectionHeader, SelectionHeaderProvider } from './SelectionHeader';
 export { SelectionFeedback } from './SelectionFeedback';

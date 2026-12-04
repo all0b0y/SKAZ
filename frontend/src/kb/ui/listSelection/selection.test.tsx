@@ -73,7 +73,7 @@ function Switching() {
 }
 
 describe('useListSelection (0.3.1 F2/F5)', () => {
-  it.each(['full', 'calm', 'off'])('holding a row never starts selection; release clicks normally (%s)', (motion) => {
+  it.each(['full', 'calm', 'off'])('holding a row for a third of a second selects it and consumes its release click (%s)', (motion) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const before = document.documentElement.dataset.motion;
     document.documentElement.dataset.motion = motion;
@@ -82,14 +82,16 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       render(<List onOpen={onOpen} />);
       const alpha = screen.getByRole('button', { name: /^Alpha/ });
       fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
-      act(() => { vi.advanceTimersByTime(500); });
+      act(() => { vi.advanceTimersByTime(329); });
       expect(selectedIds()).toEqual([]);
-      expect(screen.queryByRole('toolbar')).toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(selectedIds()).toEqual(['a']);
+      expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeInTheDocument();
       expect(onOpen).not.toHaveBeenCalled();
       fireEvent.pointerUp(alpha, { pointerId: 7 });
       fireEvent.click(alpha, { detail: 1 });
-      expect(selectedIds()).toEqual([]);
-      expect(onOpen).toHaveBeenCalledExactlyOnceWith('a');
+      expect(selectedIds()).toEqual(['a']);
+      expect(onOpen).not.toHaveBeenCalled();
     } finally {
       cleanup();
       if (before === undefined) {
@@ -110,7 +112,7 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
       act(() => { vi.advanceTimersByTime(delay); });
       fireEvent.pointerMove(alpha, { pointerId: 7, clientX: 40, clientY: 30 });
-      expect(selectedIds()).toEqual([]);
+      expect(selectedIds()).toEqual(delay >= 330 ? ['a'] : []);
       const drag = new Event('dragstart', { bubbles: true, cancelable: true });
       alpha.dispatchEvent(drag);
       expect(drag.defaultPrevented).toBe(false);
@@ -130,6 +132,8 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     fireEvent.pointerDown(list, { button: 0, isPrimary: true, pointerId: 7, clientX: 230, clientY: 90 });
     fireEvent.pointerMove(list, { pointerId: 7, clientX: 0, clientY: 0 });
     expect(selectedIds()).toEqual(['a']);
+    fireEvent.scroll(list);
+    expect(document.querySelector('.kb-selection-band')).toBeInTheDocument();
     fireEvent.pointerCancel(list, { pointerId: 8 });
     expect(document.querySelector('.kb-selection-band')).toBeInTheDocument();
     fireEvent.keyDown(list, { key: 'Escape' });
@@ -141,20 +145,18 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('a');
   });
 
-  it('Select enters selection in one step, with no actions until rows are marked; Done restores focus', async () => {
+  it('Space enters selection and Done restores focus to the row', async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
     render(<List onOpen={onOpen} />);
-    await user.click(screen.getByRole('button', { name: 'Select' }));
+    const alpha = screen.getByRole('button', { name: /^Alpha/ });
+    alpha.focus();
+    await user.keyboard(' ');
     const bar = screen.getByRole('toolbar', { name: 'Selection actions' });
-    expect(within(bar).queryByRole('button', { name: 'Actions' })).toBeNull();
-    expect(selectedIds()).toEqual([]);
+    expect(selectedIds()).toEqual(['a']);
     await user.click(within(bar).getByRole('button', { name: 'Done' }));
     expect(screen.queryByRole('toolbar')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Select' })).toHaveFocus();
-    await user.keyboard('{Enter}');
-    await user.click(screen.getByRole('button', { name: /^Alpha/ }));
-    expect(selectedIds()).toEqual(['a']);
+    expect(alpha).toHaveFocus();
     expect(onOpen).not.toHaveBeenCalled();
   });
 
@@ -162,7 +164,8 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     const user = userEvent.setup();
     render(<List />);
     for (let use = 1; use <= 4; use++) {
-      await user.click(screen.getByRole('button', { name: 'Select' }));
+      screen.getByRole('button', { name: /^Alpha/ }).focus();
+      await user.keyboard(' ');
       const bar = screen.getByRole('toolbar', { name: 'Selection actions' });
       if (use <= 3) {
         expect(bar).toHaveAccessibleDescription(/range/);
@@ -171,7 +174,6 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
         expect(bar).not.toHaveAccessibleDescription(/range/);
       }
       if (use === 4) {
-        await user.keyboard(' ');
         expect(selectedIds()).toEqual(['a']);
       }
       await user.click(screen.getByRole('button', { name: 'Done' }));
@@ -181,10 +183,12 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
   it('Select all and action menu widen or narrow without selecting unavailable or foreign IDs', async () => {
     const user = userEvent.setup();
     render(<List />);
-    await user.click(screen.getByRole('button', { name: 'Select' }));
-    await user.click(screen.getByRole('button', { name: 'Select all' }));
+    screen.getByRole('button', { name: /^Alpha/ }).focus();
+    await user.keyboard(' ');
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Select all' }));
     expect(selectedIds()).toEqual(['a', 'b', 'd']);
-    const actions = screen.getByRole('button', { name: 'Actions' });
+    const actions = screen.getByRole('button', { name: 'More actions' });
     await user.click(actions);
     expect(screen.getByRole('menuitem', { name: /Not in this list/ })).toHaveAttribute('aria-disabled', 'true');
     await user.click(screen.getByRole('menuitem', { name: /^Deselect: Ends/ }));
@@ -192,9 +196,10 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     await user.click(actions);
     await user.click(screen.getByRole('menuitem', { name: /^Select: Ends/ }));
     expect(selectedIds()).toEqual(['a', 'b', 'd']);
-    await user.click(screen.getByRole('button', { name: 'Deselect all' }));
+    await user.click(actions);
+    await user.click(screen.getByRole('menuitem', { name: 'Deselect all' }));
     expect(selectedIds()).toEqual([]);
-    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeVisible();
+    expect(screen.queryByRole('toolbar')).toBeNull();
   });
 
   it('removes targets whose eligibility changes without changing their IDs', () => {
@@ -273,17 +278,20 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     await user.click(screen.getByRole('button', { name: /^Bravo/ }));
     expect(selectedIds()).toEqual(['d']);
     expect(onOpen).not.toHaveBeenCalled();
-    expect(screen.getByRole('toolbar', { name: '1 selected' })).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ })).toBeInTheDocument();
   });
 
-  it('right-click selects even without a caller menu, preserves a selected group and skips unavailable rows', () => {
+  it('the context Select command selects, preserves a selected group and skips unavailable rows', () => {
     render(<List />);
     fireEvent.contextMenu(screen.getByRole('button', { name: /^Alpha/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Select' }));
     expect(selectedIds()).toEqual(['a']);
     fireEvent.click(screen.getByRole('button', { name: /^Bravo/ }), { metaKey: true });
     fireEvent.contextMenu(screen.getByRole('button', { name: /^Alpha/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Select' }));
     expect(selectedIds()).toEqual(['a', 'b']);
     fireEvent.contextMenu(screen.getByRole('button', { name: /^Delta/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Select' }));
     expect(selectedIds()).toEqual(['d']);
     fireEvent.contextMenu(screen.getByRole('button', { name: /^Charlie/ }));
     expect(selectedIds()).toEqual(['d']);
@@ -379,10 +387,10 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     const onExport = vi.fn();
     render(<List onExport={onExport} />);
     await user.click(row('Alpha').querySelector('[data-sel-box]')!);
-    const bar = screen.getByRole('toolbar', { name: '1 selected' });
-    expect(within(bar).getAllByRole('button').map((button) => button.textContent)).toEqual(['Select all', 'Actions', 'Done']);
-    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
-    expect(screen.getByRole('menuitem', { name: /Move to/ })).toHaveTextContent('⌘⇧M');
+    const bar = screen.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ });
+    expect(within(bar).getAllByRole('button').map(b => b.getAttribute('aria-label'))).toEqual(['Move to…', 'More actions', 'Done']);
+    await user.click(within(bar).getByRole('button', { name: 'More actions' }));
+    expect(within(bar).getByRole('button', { name: 'Move to…' })).toBeInTheDocument();
     const item = await screen.findByRole('menuitem', { name: /Export \.md/ });
     expect(item).toHaveTextContent('⌘⇧E');
     await user.click(item);
@@ -511,14 +519,13 @@ describe('Finder-like selection (0.3.1 F7, F7-a)', () => {
     render(<WithDialog />);
     await user.click(row('Alpha').querySelector('[data-sel-box]')!);
     await user.click(row('Bravo').querySelector('[data-sel-box]')!);
-    const bar = screen.getByRole('toolbar', { name: '2 selected' });
-    const actions = within(bar).getByRole('button', { name: 'Actions' });
+    const bar = screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
+    const actions = within(bar).getByRole('button', { name: 'More actions' });
     await user.click(actions);
     await user.click(await screen.findByRole('menuitem', { name: /Export \.md/ }));
     expect(onExport).toHaveBeenCalledWith(['a', 'b']);
     expect(selectedIds()).toEqual(['a', 'b']);
-    await user.click(actions);
-    await user.click(await screen.findByRole('menuitem', { name: /Move to/ }));
+    await user.click(within(bar).getByRole('button', { name: 'Move to…' }));
     await user.click(within(screen.getByRole('dialog', { name: 'Move 2 things?' })).getByRole('button', { name: 'Cancel' }));
     expect(selectedIds()).toEqual(['a', 'b']);
   });

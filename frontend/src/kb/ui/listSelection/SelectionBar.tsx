@@ -5,6 +5,9 @@ import { SelectionFeedback } from './SelectionFeedback';
 import { AnimatePresence, m } from 'motion/react';
 import { Icon } from '../Icon';
 import type { IconName } from '../Icon';
+import { useMotionLevel, useStillIndicators } from '../motionLevel';
+import { Tooltip } from '../Tooltip';
+import { ContextMenu } from './ContextMenu';
 import { Menu, Popover } from '../Popover';
 
 import { EXIT, SPRING_SMALL } from '../motion';
@@ -23,7 +26,7 @@ export function SelectionCheckbox({ checked, reason = null, label }: { checked: 
   return (
     <span className="kb-selslot" data-sel-box="" aria-hidden="true" title={reason ?? label ?? (checked ? 'Deselect' : 'Select')}>
       <span className={`kb-selbox${checked ? ' is-on' : ''}${reason ? ' is-off-limits' : ''}`}>
-        {checked && <Icon name="check" size={12} />}
+        {checked && <Icon name="check" size={10} />}
       </span>
     </span>
   );
@@ -60,11 +63,9 @@ export interface SelectionSet {
   ids: ReadonlyArray<string>;
 }
 
-/** A single entry for selection, with all batch actions grouped under one menu. */
-export function SelectionBar({ count, selection, entry = true, sets = [], hintKey, variant = 'full', actions, more = [], onClear }: {
+/** The floating actions belong to their list even when the heading and list scroll separately. */
+export function SelectionBar({ count, selection, sets = [], hintKey, variant = 'full', actions, more = [], onClear }: {
   selection?: ListSelection;
-  /** Show the explicit selection entry for this list. */
-  entry?: boolean;
   sets?: ReadonlyArray<SelectionSet>;
   /** Shared app-session hint budget; standalone examples keep their own budget. */
   hintKey?: string;
@@ -75,20 +76,20 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
   onClear: () => void;
 }) {
   const moreBtn = useRef<HTMLButtonElement | null>(null);
-  const selectBtn = useRef<HTMLButtonElement | null>(null);
-  const restoreEntry = useRef(false);
   const [menu, setMenu] = useState(false);
   const header = useSelectionHeader();
   const owner = useId();
-  const active = count > 0 || Boolean(selection?.selecting);
-  const finish = () => { restoreEntry.current = true; setMenu(false); onClear(); };
-  useLayoutEffect(() => {
-    if (!active && restoreEntry.current) {
-      restoreEntry.current = false;
-      selectBtn.current?.focus({ preventScroll: true });
-    }
-    if (!active && menu) { setMenu(false); }
-  }, [active, menu]);
+  const active = count > 0;
+  const level = useMotionLevel();
+  const still = useStillIndicators();
+  const instant = still || !!selection?.keyboard;
+  const spatial = level === 'full' && !instant;
+  const finish = () => {
+    setMenu(false);
+    selection?.focusRow();
+    onClear();
+  };
+  useLayoutEffect(() => { if (!active) { setMenu(false); } }, [active]);
   const wasActive = useRef(false);
   const localHintUses = useRef(0);
   const [hintUse, setHintUse] = useState(0);
@@ -105,63 +106,63 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
     }
     wasActive.current = active;
   }, [active, hintKey]);
-  const register = header?.setActive;
-  useLayoutEffect(() => {
-    register?.(owner, active);
-    return () => register?.(owner, false);
-  }, [register, owner, active]);
   const available = new Set(selection?.available ?? []);
   const allSelected = count > 0 && count === available.size;
-  const menuActions = [...actions, ...more].map((action) => ({ ...action, note: action.note ?? action.shortcut }));
   const setsInMenu = sets.filter((set) => set.id !== 'all').map((set) => {
     const ids = [...new Set(set.ids)].filter((id) => available.has(id));
     const all = ids.length > 0 && ids.every((id) => selection?.selected.has(id));
     return { id: `selection-set-${set.id}`, label: `${all ? 'Deselect' : 'Select'}: ${set.label}`,
       note: String(ids.length), disabled: ids.length === 0, onSelect: () => selection?.toggleSet(ids) };
   });
+  const all = selection ? [{
+    id: 'selection-all', label: allSelected ? 'Deselect all' : 'Select all',
+    onSelect: allSelected ? finish : selection.selectAll,
+  }, { id: 'selection-invert', label: 'Invert selection', onSelect: selection.invert }] : [];
+  const context = selection?.context;
   const controls = (
-    <div className="kb-selection-controls" data-active={active ? 'true' : undefined} data-sel-keep="">
-      {selection && entry && !active && (
-        <div className="kb-selection-entry" data-sel-keep="">
-          <button ref={selectBtn} type="button" disabled={available.size === 0}
-            onClick={() => selection.choose()}>Select</button>
-        </div>
-      )}
     <div className="kb-selection-barhost" aria-hidden={!active || undefined} {...(active ? {} : { inert: '' })}>
-    <AnimatePresence>
-      {active && (
-        <m.div key="bar" ref={selection?.controlsRef} role="toolbar" aria-label={count ? `${count} selected` : 'Selection actions'}
-          aria-describedby={hintUse ? `${owner}-hint` : undefined} data-sel-bar=""
-          onKeyDown={(event) => { if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); finish(); } }}
-          className={`kb-selbar kb-selbar--${variant}`}
-          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
-          <b className="kb-selbar__count" aria-live="polite">{count > 0 ? `${count} selected` : ''}</b>
-          {selection && <button type="button" className="kb-selbar__btn" disabled={available.size === 0}
-            onClick={allSelected ? selection.deselectAll : selection.selectAll}>{allSelected ? 'Deselect all' : 'Select all'}</button>}
-          {count > 0 && menuActions.length > 0 && (
-            <>
-              <button ref={moreBtn} type="button" className="kb-selbar__btn" data-sel-actions="" aria-haspopup="menu"
-                aria-expanded={menu} onClick={() => setMenu((v) => !v)}>Actions<Icon name="chevronDown" size={12} /></button>
-              <Menu open={menu} onClose={() => setMenu(false)} anchorRef={moreBtn} label="Actions" placement="bottom-end"
-                items={[...menuActions, ...setsInMenu]} />
-            </>
-          )}
-          <button type="button" className="kb-selbar__btn" aria-keyshortcuts="Escape" onClick={finish}>Done</button>
-          {hintUse > 0 && <span id={`${owner}-hint`} className="kb-visually-hidden">
+      <AnimatePresence custom={instant}>
+        {active && <m.div key="bar" ref={selection?.controlsRef} role="toolbar" aria-label="Selection actions"
+          data-sel-bar="" data-sel-keep="" aria-describedby={owner + '-count' + (hintUse ? ' ' + owner + '-hint' : '')}
+          className={'kb-listbar kb-listbar--' + variant}
+          initial={instant ? false : { opacity: 0, y: spatial ? 12 : 0 }}
+          animate={{ opacity: 1, y: 0, transition: instant ? { duration: 0 } : spatial ? SPRING_SMALL : { duration: .16 } }}
+          exit="leave" variants={{ leave: (immediate: boolean) => ({ opacity: 0, y: 0, transition: immediate ? { duration: 0 } : EXIT }) }}
+          onKeyDownCapture={() => selection?.setKeyboard(true)}
+          onPointerDownCapture={() => selection?.setKeyboard(false)}
+          onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); finish(); } }}>
+          <span id={owner + '-count'} className="kb-listbar__count" aria-live="polite">
+            <m.b key={count} initial={instant ? false : { opacity: 0, y: spatial ? 4 : 0 }}
+              animate={{ opacity: 1, y: 0 }} transition={{ duration: instant ? 0 : .16 }}>{count}</m.b> selected
+          </span>
+          {actions.map(action => <Tooltip key={action.id} text={[action.label, action.note ?? action.shortcut].filter(Boolean).join(' · ')} placement="top">
+            <button type="button" className={'kb-listbar__btn' + (action.danger ? ' is-danger' : '')}
+              aria-label={action.label} aria-disabled={action.disabled || undefined} onClick={() => { if (!action.disabled) { action.onSelect(); } }}>
+              <Icon name={action.icon} size={15} />
+            </button>
+          </Tooltip>)}
+          <Tooltip text="More actions" placement="top">
+            <button ref={moreBtn} type="button" data-sel-actions="" className="kb-listbar__btn" aria-label="More actions"
+              aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(v => !v)}><Icon name="more" size={15} /></button>
+          </Tooltip>
+          <Menu open={menu} onClose={() => setMenu(false)} anchorRef={moreBtn} label="Actions" placement="top-end"
+            items={[...more.map(a => ({ ...a, note: a.note ?? a.shortcut })), ...all, ...setsInMenu]} />
+          <Tooltip text="Done" placement="top"><button type="button" className="kb-listbar__btn" aria-label="Done"
+            aria-keyshortcuts="Escape" onClick={finish}><Icon name="close" size={14} /></button></Tooltip>
+          {hintUse > 0 && <span id={owner + '-hint'} className="kb-visually-hidden">
             <kbd aria-label="Shift">⇧</kbd> range · <kbd aria-label="Command">⌘</kbd> add · <kbd>Esc</kbd> done
           </span>}
-        </m.div>
-      )}
-    </AnimatePresence>
-    </div>
+        </m.div>}
+      </AnimatePresence>
     </div>
   );
   return <>
     <SelectionFeedback feedback={selection?.feedback ?? null} />
-    {(entry || active) && (header ? (header.host ? createPortal(controls, header.host) : null) : controls)}
+    {header?.host ? createPortal(controls, header.host) : controls}
+    {selection && context && <ContextMenu at={context.at} onClose={selection.closeContext} label="List actions"
+      items={[{ id: 'select', label: 'Select', icon: 'check', onSelect: () => selection.choose(selection.selected.has(context.id) ? selection.ordered : [context.id]) }]} />}
   </>;
 }
-
 
 const SHORTCUTS: ReadonlyArray<{ text: string; keys: Array<string>; needs?: 'move' | 'attach' | 'delete' | 'export' }> = [
   { text: 'Move focus', keys: ['↑', '↓'] },
@@ -174,7 +175,7 @@ const SHORTCUTS: ReadonlyArray<{ text: string; keys: Array<string>; needs?: 'mov
   { text: 'Attach selection to the chat', keys: ['⌘↩'], needs: 'attach' },
   { text: 'Move to…', keys: ['⌘⇧M'], needs: 'move' },
   { text: 'Export .md', keys: ['⌘⇧E'], needs: 'export' },
-  { text: 'Delete… (asks first)', keys: ['⌘⌫'], needs: 'delete' },
+  { text: 'Delete (Undo available)', keys: ['⌘⌫'], needs: 'delete' },
   { text: 'Show these shortcuts', keys: ['⌘/'] },
 ];
 

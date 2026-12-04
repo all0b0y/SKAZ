@@ -1,3 +1,4 @@
+import { expireBatchDeletion } from '../test/expireBatchDeletion';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -22,12 +23,12 @@ async function ready() {
 }
 
 async function selectionActions(user: ReturnType<typeof userEvent.setup>, bar: HTMLElement) {
-  await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+  await user.click(within(bar).getByRole('button', { name: 'More actions' }));
   return within(await screen.findByRole('menu', { name: 'Actions' }));
 }
 
 describe('All materials (v11, decision 25)', () => {
-  it('puts the selection bar in the header without remounting list rows', async () => {
+  it('keeps selection actions in the list surface without remounting rows', async () => {
     const user = userEvent.setup();
     await ready();
     await user.click(screen.getByTestId('all-materials'));
@@ -38,8 +39,8 @@ describe('All materials (v11, decision 25)', () => {
     await user.keyboard('{Meta>}');
     await user.click(item);
     await user.keyboard('{/Meta}');
-    const bar = within(center).getByRole('toolbar', { name: '1 selected' });
-    expect(bar.closest('header')).toBe(center.querySelector('header'));
+    const bar = within(center).getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ });
+    expect(bar.closest('[data-selection-surface]')).toBe(center);
     expect(within(table).getByRole('button', { name: 'Lecture 8 — entropy' }).closest('tr')).toBe(before);
     await user.click(within(bar).getByRole('button', { name: 'Done' }));
     expect(within(table).getByRole('button', { name: 'Lecture 8 — entropy' }).closest('tr')).toBe(before);
@@ -61,7 +62,7 @@ describe('All materials (v11, decision 25)', () => {
     await user.keyboard('{/Meta}');
     expect(row).toHaveAttribute('aria-selected', 'true');
     expect(row).toHaveAttribute('draggable', 'true');
-    expect(within(center).getByRole('toolbar', { name: '1 selected' }).closest('header')).toBe(center.querySelector('header'));
+    expect(within(center).getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ }).closest('[data-selection-surface]')).toBe(center);
     expect(services.ui.getState().right).toBe(opened);
   });
 
@@ -134,20 +135,18 @@ describe('All materials (v11, decision 25)', () => {
     const row = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
     await user.click(row('Lecture 8 — entropy').querySelector('[data-sel-box]')!);
     await user.click(row('Pasted text: problems').querySelector('[data-sel-box]')!);
-    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /^Move to/ }));
+    await user.click(within(screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ })).getByRole('button', { name: 'Move to…' }));
     await user.click(await screen.findByRole('menuitem', { name: /Machine learning/ }));
     await waitFor(() => expect(r.fake.calls.filter((c) => c.method === 'PATCH' && c.path.startsWith('/kb/materials/'))).toHaveLength(2));
     await waitFor(() => expect(row('Pasted text: problems')).toHaveAttribute('aria-selected', 'false'));
     await user.click(row('Lecture 8 — entropy').querySelector('[data-sel-box]')!);
     await user.click(row('Pasted text: problems').querySelector('[data-sel-box]')!);
-    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /^Add to wiki · 1/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ }))).getByRole('menuitem', { name: /^Add to wiki · 1/ }));
     await waitFor(() => expect(r.fake.calls.filter((c) => c.method === 'POST' && /\/ingest$/.test(c.path))).toHaveLength(1));
     await waitFor(() => expect(row('Lecture 8 — entropy')).toHaveAttribute('aria-selected', 'false'));
     // The queued text is now processing; delete the other, selectable material.
     await user.click(row('Lecture 8 — entropy').querySelector('[data-sel-box]')!);
-    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '1 selected' }))).getByRole('menuitem', { name: /^Delete/ }));
-    const confirm = await screen.findByRole('dialog', { name: 'Delete 1 material?' });
-    await user.click(await within(confirm).findByRole('button', { name: 'Delete 1' }));
+    await expireBatchDeletion(within(screen.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ })).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(r.fake.calls.some((c) => c.method === 'DELETE' && c.path === '/kb/materials/m-lec8')).toBe(true));
   });
 
@@ -159,7 +158,7 @@ describe('All materials (v11, decision 25)', () => {
     const grid = await within(center).findByRole('grid');
     await user.click(within(center).getByRole('checkbox', { name: 'Select all' }));
     const eligible = within(grid).getAllByRole('row').slice(1).filter((row) => !row.querySelector('.is-off-limits'));
-    expect(within(center).getByRole('toolbar', { name: `${eligible.length} selected` })).toBeInTheDocument();
+    expect(within(center).getByRole('toolbar', { name: 'Selection actions', description: new RegExp('^' + eligible.length + ' selected') })).toBeInTheDocument();
     expect(eligible.every((row) => row.getAttribute('aria-selected') === 'true')).toBe(true);
     const pushed: Array<unknown> = [];
     const off = r.services.composer.subscribe((s) => pushed.push(s));
@@ -190,19 +189,16 @@ describe('All materials (v11, decision 25)', () => {
     const row = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
     await user.click(row('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(row('Cross-entropy explained').querySelector('[data-sel-box]')!);
-    const bar = screen.getByRole('toolbar', { name: '2 selected' });
-    const menu = await selectionActions(user, bar);
+    const bar = screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
     if (action === 'move') {
-      await user.click(menu.getByRole('menuitem', { name: /^Move to/ }));
+      await user.click(within(bar).getByRole('button', { name: 'Move to…' }));
       await user.click(await screen.findByRole('menuitem', { name: /Physics/ }));
     } else {
-      await user.click(menu.getByRole('menuitem', { name: /^Delete/ }));
-      const confirm = await screen.findByRole('dialog', { name: 'Delete 2 materials?' });
-      await user.click(await within(confirm).findByRole('button', { name: 'Delete 2' }));
+      await expireBatchDeletion(within(bar).getByRole('button', { name: 'Delete' }));
     }
     expect(await screen.findByTestId('toast')).toHaveTextContent('skipped 1');
     await waitFor(() => expect(row('Pasted text: problems')).toHaveAttribute('aria-selected', 'true'));
-    expect(screen.getByRole('toolbar', { name: '1 selected' })).toBeInTheDocument();
+    expect(screen.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ })).toBeInTheDocument();
   });
 
   it('says "today", "yesterday", else a short date', () => {
@@ -622,15 +618,16 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     expect(rowOf('Pasted text: problems')).toHaveAttribute('aria-selected', 'true');
     expect(rowOf('Cross-entropy explained')).toHaveAttribute('aria-selected', 'true');
     expect(services.ui.getState().right).toBeNull();
-    const bar = screen.getByRole('toolbar', { name: '2 selected' });
+    const bar = screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
     const menu = await selectionActions(user, bar);
     expect(menu.getByRole('menuitem', { name: /^Add to wiki · 1/ })).toBeInTheDocument();
-    await user.click(menu.getByRole('menuitem', { name: /^Move to/ }));
+    await user.keyboard('{Escape}');
+    await user.click(within(bar).getByRole('button', { name: 'Move to…' }));
     await user.click(await screen.findByRole('menuitem', { name: /Physics/ }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Moved 2 materials to «Physics»');
     expect(fake.world.materials.find((m) => m.id === 'm-txt')!.folder_id).toBe('phys');
     expect(fake.world.materials.find((m) => m.id === 'm-ce')!.folder_id).toBe('phys');
-    await waitFor(() => expect(screen.queryByRole('toolbar', { name: /selected/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).not.toBeInTheDocument());
     await user.click(within(screen.getByTestId('toast')).getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(fake.world.materials.find((m) => m.id === 'm-ce')!.folder_id).toBe('ml'));
     expect(fake.world.materials.find((m) => m.id === 'm-txt')!.folder_id).not.toBe('phys');
@@ -647,18 +644,18 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     expect(row).toHaveAttribute('aria-selected', 'false');
   });
 
-  it('⌘⌫ asks once with the consequences, then deletes one by one and reports', async () => {
+  it('shows deletion consequences on request, then deletes one by one after Undo expires', async () => {
     const { user, rowOf, fake } = await table();
     await user.click(rowOf('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Cross-entropy explained').querySelector('[data-sel-box]')!);
-    within(rowOf('Cross-entropy explained')).getByRole('button', { name: 'Cross-entropy explained' }).focus();
-    await user.keyboard('{Meta>}{Backspace}{/Meta}');
-    const dialog = await screen.findByRole('dialog', { name: 'Delete 2 materials?' });
+    const menu = await selectionActions(user, screen.getByRole('toolbar', { name: 'Selection actions' }));
+    await user.click(menu.getByRole('menuitem', { name: 'Deletion details…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Deletion details' });
     expect(dialog).toHaveTextContent('Nothing is removed before you press Delete.');
     // In the table's order (newest first).
     expect(dialog).toHaveTextContent('Cross-entropy explained and Pasted text: problems and their files');
     expect(fake.world.materials.some((m) => m.id === 'm-txt')).toBe(true);
-    await user.click(await within(dialog).findByRole('button', { name: 'Delete 2' }));
+    await expireBatchDeletion(await within(dialog).findByRole('button', { name: 'Delete 2' }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Deleted 2 materials');
     expect(fake.world.materials.some((m) => m.id === 'm-txt' || m.id === 'm-ce')).toBe(false);
     expect(fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/kb/materials/m-ce', '/kb/materials/m-txt']);
@@ -668,7 +665,7 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     const { user, rowOf, services } = await table();
     await user.click(rowOf('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Cross-entropy explained').querySelector('[data-sel-box]')!);
-    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /^Ask in chat/ }));
+    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ }))).getByRole('menuitem', { name: /^Ask in chat/ }));
     expect(services.ui.getState().center).toBe('chat');
     const input = await screen.findByTestId('message-input');
     await waitFor(() => expect([...input.querySelectorAll('.kb-token--mention')].map((t) => t.textContent)).toEqual(
@@ -676,19 +673,20 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     ));
   });
 
-  it('right-click opens the same actions for the row (and the selection it joins)', async () => {
+  it('right-click exposes row actions and selects only on the explicit Select command', async () => {
     const { user, rowOf } = await table();
     fireEvent.contextMenu(within(rowOf('Pasted text: problems')).getByRole('button', { name: 'Pasted text: problems' }), { clientX: 200, clientY: 200 });
     const menu = await screen.findByRole('menu', { name: 'Material actions' });
     expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Move to…⌘⇧M', 'Ask in chat⌘↩', 'Add to wiki · 1', expect.stringMatching(/^Export \.md/),
+      'Select', 'Move to…⌘⇧M', 'Ask in chat⌘↩', 'Add to wiki · 1', expect.stringMatching(/^Export \.md/),
       'Make cards from these', 'Make a test from these', 'Delete 1 material⌘⌫',
     ]);
+    expect(rowOf('Pasted text: problems')).toHaveAttribute('aria-selected', 'false');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Select' }));
     expect(rowOf('Pasted text: problems')).toHaveAttribute('aria-selected', 'true');
-    await user.keyboard('{Escape}');
   });
 
-  it('Actions → Export .md writes the chosen materials into a folder from the chooser (POST /kb/export/items)', async () => {
+  it('Export .md writes the chosen materials into a folder from the chooser (POST /kb/export/items)', async () => {
     const user = userEvent.setup();
     const chooseExportFolder = vi.fn(async () => '/Users/me/Documents/Out');
     const { fake } = renderKb({ world: docWorld(), prefs: { section: 'materials' }, bridge: { chooseExportFolder } });
@@ -698,7 +696,7 @@ describe('Selecting several materials in the table (0.3.1 F2/F4/F5)', () => {
     const rowOf = (name: string) => within(grid).getByRole('button', { name }).closest('tr')!;
     await user.click(rowOf('Pasted text: problems').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Cross-entropy explained').querySelector('[data-sel-box]')!);
-    await user.click((await selectionActions(user, screen.getByRole('toolbar', { name: '2 selected' }))).getByRole('menuitem', { name: /Export \.md/ }));
+    await user.click(within(screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ })).getByRole('button', { name: 'Export .md' }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Exported 2 files to «Out»');
     expect(chooseExportFolder).toHaveBeenCalledTimes(1);
     expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/kb/export/items')?.body).toEqual({
@@ -792,7 +790,7 @@ describe('DOCX and image materials in AllMaterials and AddMaterialModal', () => 
     const imgRow = within(center).getByRole('button', { name: 'Attention Diagram' }).closest('tr')!;
     await user.click(docxRow.querySelector('[data-sel-box]')!);
     await user.click(imgRow.querySelector('[data-sel-box]')!);
-    const bar = within(center).getByRole('toolbar', { name: '2 selected' });
+    const bar = within(center).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
     expect((await selectionActions(user, bar)).getByRole('menuitem', { name: /^Add to wiki · 1/ })).toBeInTheDocument();
   });
 

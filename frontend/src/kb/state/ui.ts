@@ -1,6 +1,8 @@
 import type { EngineId } from '../api/names';
 import { createStore } from 'zustand/vanilla';
 import type { StoreApi } from 'zustand/vanilla';
+import { createBatchDeletion } from './batchDeletion';
+import type { BatchDeletionState } from './batchDeletion';
 import { createNavSlice } from './document';
 import type { NavActions, NavState } from './document';
 import type { ToastData } from '../ui/Toast';
@@ -22,7 +24,7 @@ export type SettingsSection = 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'm
  * The right panel / centre navigation (`openDocument`, `openDoc`, `closeDoc`, `showCenter`, …)
  * is in `./document.ts`; `docMaterialId` stays for the U1 callers.
  */
-export interface UiState extends NavState, NavActions {
+export interface UiState extends NavState, NavActions, BatchDeletionState {
   settingsOpen: boolean;
   settingsSection: SettingsSection;
   /** "Library isn't connected" → the first-launch library step, on its own. */
@@ -67,7 +69,10 @@ export interface EditModelsTarget {
 export type UiStore = StoreApi<UiState>;
 
 export function createUiStore(): UiStore {
-  return createStore<UiState>()((set) => ({
+  let toastId = 0;
+  const nextToastId = () => ++toastId;
+  return createStore<UiState>()((set, get) => ({
+    ...createBatchDeletion(set, get, nextToastId),
     ...createNavSlice(set),
     settingsOpen: false,
     settingsSection: 'look',
@@ -90,7 +95,7 @@ export function createUiStore(): UiStore {
     setSettingsSection: (section) => set({ settingsSection: section }),
     setLibrarySetupOpen: (open) => set({ librarySetupOpen: open }),
     setAddMaterialOpen: (open, preset = null) => set({ addMaterialOpen: open, addMaterialPreset: open ? preset : null }),
-    showToast: (toast) => set((s) => ({ toast: { ...toast, id: (s.toast?.id ?? 0) + 1 } })),
+    showToast: (toast) => set({ toast: { ...toast, id: nextToastId() } }),
     closeToast: () => set({ toast: null }),
     setSearchOpen: (open) => set({ searchOpen: open }),
     openDecision: (id) => set({ decisionId: id }),

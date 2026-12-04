@@ -68,15 +68,17 @@ async function snapshot(name: string) {
 async function nativeDrag(source: Locator, target: Locator, hold = false) {
   await source.scrollIntoViewIfNeeded();
   await target.scrollIntoViewIfNeeded();
-  const start = await source.boundingBox(), end = await target.boundingBox();
-  if (!start || !end) { throw new Error('Native drag endpoints are not visible'); }
+  const start = await source.boundingBox();
+  if (!start) { throw new Error('Native drag endpoints are not visible'); }
   await page.evaluate(() => { window.__selectionNative.length = 0; });
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
   if (hold) {
     await page.waitForTimeout(450);
-    await expect(source).toHaveAttribute('aria-selected', 'false');
+    await expect(source).toHaveAttribute('aria-selected', 'true');
   }
+  const end = await target.boundingBox();
+  if (!end) { throw new Error('The destination folder is hidden'); }
   await page.mouse.move(start.x + start.width / 2 + 12, start.y + start.height / 2, { steps: 2 });
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 8 });
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2);
@@ -137,19 +139,17 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
       await page.mouse.down();
       await page.waitForTimeout(450);
-      await expect(side.getByRole('toolbar')).toHaveCount(0);
-      await expect(first).toHaveAttribute('aria-selected', 'false');
+      await expect(side.getByRole('toolbar')).toHaveCount(1);
+      await expect(first).toHaveAttribute('aria-selected', 'true');
       await expect(button).not.toHaveClass(/is-current/);
       await page.mouse.up();
-      await expect(button).toHaveClass(/is-current/);
-      await side.getByRole('button', { name: 'Select', exact: true }).click();
-      const bar = side.getByRole('toolbar');
-      await expect(bar).toHaveAccessibleName('Selection actions');
-      await expect(bar.getByRole('button', { name: 'Actions', exact: true })).toHaveCount(0);
-      await button.click();
+      await expect(button).not.toHaveClass(/is-current/);
+      await expect(side.getByRole('button', { name: 'Select', exact: true })).toHaveCount(0);
+      const bar = side.getByRole('toolbar', { name: 'Selection actions' });
+      await expect(bar.getByRole('button', { name: 'Delete', exact: true })).toBeVisible();
+      await expect(bar).toHaveAccessibleDescription(/^1 selected/);
       await expect(first).toHaveAttribute('aria-selected', 'true');
-      await expect(bar).toHaveAccessibleName('1 selected');
-      expect(await bar.evaluate((el) => el.closest('header') === el.closest('[data-pane="side"]')?.querySelector('header'))).toBe(true);
+      expect(await bar.evaluate(el => el.closest('header') === null && !!el.closest('[data-selection-surface]'))).toBe(true);
       expect(await first.evaluate((el, before) => el === before, identity)).toBe(true);
 
       const circle = await first.locator('.kb-selslot .kb-selbox').evaluate((el) => ({ radius: Number.parseFloat(getComputedStyle(el).borderTopLeftRadius), width: el.getBoundingClientRect().width }));
@@ -157,7 +157,7 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       await snapshot(`chats-${tag}`);
       await bar.getByRole('button', { name: 'Done' }).click();
       await expect(side.getByRole('toolbar')).toHaveCount(0);
-      await expect(side.getByRole('button', { name: 'Select', exact: true })).toBeFocused();
+      await expect(button).toBeFocused();
       await identity?.dispose();
 
       // Movement takes the actual native HTML DnD path, with its existing payload.
@@ -181,15 +181,15 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       await expect(all.getByRole('grid', { name: 'Materials' })).toBeVisible();
       const tableRows = all.locator('tbody [data-sel-id]');
       await tableRows.first().getByRole('button').first().click({ modifiers: ['Meta'] });
-      await expect(all.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
+      await expect(all.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected/ })).toBeVisible();
       const allBar = all.getByRole('toolbar');
-      await allBar.getByRole('button', { name: 'Select all', exact: true }).click();
+      await allBar.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Select all', exact: true }).click();
       await expect(all.locator('tbody [aria-selected="true"]')).toHaveCount(await tableRows.count());
-      await allBar.getByRole('button', { name: 'Deselect all', exact: true }).click();
-      const zero = all.getByRole('toolbar', { name: 'Selection actions' });
-      await expect(zero).toBeVisible();
-      await expect(zero.getByRole('button', { name: 'Actions', exact: true })).toHaveCount(0);
-      await page.keyboard.press('Escape');
+      await allBar.getByRole('button', { name: 'More actions' }).click();
+      await page.getByRole('menuitem', { name: 'Deselect all', exact: true }).click();
+      await expect(allBar).toHaveCount(0);
+      await expect(page.getByRole('menu', { name: 'Actions' })).toHaveCount(0);
       const tableIds = await tableRows.evaluateAll((rows) => rows.map((r) => r.getAttribute('data-sel-id')));
       const body = (await all.locator('[data-sel-list]').boundingBox())!;
       const top = (await tableRows.first().boundingBox())!;
@@ -210,10 +210,10 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       const card = all.getByRole('grid', { name: 'Materials' }).locator('[data-sel-id="m1"]');
       await card.locator('button.kb-amc').click({ modifiers: ['Meta'] });
       await expect(card).toHaveAttribute('aria-selected', 'true');
-      await expect(all.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
-      expect(await all.getByRole('toolbar').evaluate((el) => el.closest('header') !== null)).toBe(true);
+      await expect(all.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected/ })).toBeVisible();
+      expect(await all.getByRole('toolbar').evaluate((el) => el.closest('header') === null && !!el.closest('[data-selection-surface]'))).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      const overflowing = await page.locator('.kb-selbar').evaluateAll((bars) => bars.filter((b) => {
+      const overflowing = await page.getByRole('toolbar', { name: 'Selection actions' }).evaluateAll((bars) => bars.filter((b) => {
         const r = b.getBoundingClientRect();
         const p = b.closest('[data-pane]')?.getBoundingClientRect();
         return p && (r.left < p.left - 1 || r.right > p.right + 1);
@@ -227,12 +227,12 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       const wiki = page.getByRole('region', { name: 'Wiki', exact: true });
       const concept = wiki.getByRole('grid', { name: 'Concepts' }).locator('button.kb-row').first();
       await concept.click({ modifiers: ['Meta'] });
-      await expect(wiki.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
+      await expect(wiki.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected/ })).toBeVisible();
       await wiki.getByRole('button', { name: /^Notes\s*\d+$/ }).click();
       await wiki.getByRole('grid', { name: 'Notes' }).locator('button.kb-row').first().click({ modifiers: ['Meta'] });
-      await expect(wiki.getByRole('toolbar', { name: '2 selected' })).toBeVisible();
+      await expect(wiki.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected/ })).toBeVisible();
       await expect(wiki.getByRole('toolbar')).toHaveCount(1);
-      expect(await wiki.getByRole('toolbar').evaluate((el) => el.closest('header') !== null)).toBe(true);
+      expect(await wiki.getByRole('toolbar').evaluate((el) => el.closest('header') === null && !!el.closest('[data-selection-surface]'))).toBe(true);
 
       await snapshot(`wiki-${tag}`);
       await page.keyboard.press('Escape');
@@ -242,20 +242,20 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       const chats = page.getByRole('region', { name: 'All chats', exact: true });
       const opened = await page.evaluate(() => window.__kbFake.services.chats.getState().currentId);
       await chats.getByRole('button', { name: /^Transformer paper review/ }).click({ modifiers: ['Meta'] });
-      await expect(chats.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
-      expect(await chats.getByRole('toolbar').evaluate((el) => el.closest('header') !== null)).toBe(true);
+      await expect(chats.getByRole('toolbar', { name: 'Selection actions', description: /^1 selected/ })).toBeVisible();
+      expect(await chats.getByRole('toolbar').evaluate((el) => el.closest('header') === null && !!el.closest('[data-selection-surface]'))).toBe(true);
       expect(await page.evaluate(() => window.__kbFake.services.chats.getState().currentId)).toBe(opened);
       await snapshot(`all-chats-${tag}`);
-      const actions = chats.getByRole('button', { name: 'Actions', exact: true });
-      await expect(actions).toHaveCount(1);
+      const actions = chats.getByRole('button', { name: 'More actions', exact: true });
       await actions.click();
       const menu = page.getByRole('menu', { name: 'Actions', exact: true });
-      await expect(menu).toHaveCount(1);
-      await menu.getByRole('menuitem', { name: /^Delete/ }).click();
-      const confirm = page.getByRole('dialog', { name: /^Delete 1 chat/ });
-      await expect(confirm).toBeVisible();
-      await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await expect(chats.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
+      await expect(menu.getByRole('menuitem', { name: 'Deletion details…' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await chats.getByRole('toolbar').getByRole('button', { name: 'Delete' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(chats.getByRole('button', { name: /^Transformer paper review/ })).toHaveCount(0);
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect(chats.getByRole('button', { name: /^Transformer paper review/ })).toBeVisible();
       expect(errors.slice(firstError)).toEqual([]);
     });
   }

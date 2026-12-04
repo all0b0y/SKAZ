@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
 import { useExportItems } from '../document/exportItems';
-import { BatchDeleteDialog, SelectionBar, ShortcutsPopover, countOf, namesList, resultText, useListSelection } from '../ui/listSelection';
+import { BatchDeleteDialog, useHiddenDeletions, SelectionBar, ShortcutsPopover, countOf, namesList, resultText, useListSelection } from '../ui/listSelection';
 import type { BatchResult, ListSelection, SelectionAction, SelectionSet } from '../ui/listSelection';
 
 /** One chat action as a batch step: ActionResult → throw, so `runOneByOne`-style results keep the reason. */
@@ -36,9 +36,27 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
   const exportMd = exportItems ? (picked: Array<KbChatSummary>) => { exportItems(picked.map((c) => ({ type: 'chat' as const, id: c.id }))); } : null;
   const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
   const [keepExperience, setKeepExperience] = useState(true);
-  const confirmDelete = (ids: Array<string>) => {
-    setKeepExperience(true);
-    setDeleteIds(ids);
+  const hiddenIds = useHiddenDeletions('chat');
+  const stageDelete = (ids: ReadonlyArray<string>, retainCounts = true) => {
+    const doomed = pick(ids);
+    const skipped = doomed.filter(c => c.state === 'answering').map(c => ({ id: c.id, reason: '“' + c.title + '” is still answering' }));
+    const eligible = doomed.filter(c => c.state !== 'answering').map(c => c.id);
+    setDeleteIds(null);
+    sel.clear();
+    if (!eligible.length) {
+      toast(resultText('Deleted', { done: [], skipped }, 'chat'), { done: [], skipped });
+      return;
+    }
+    ui.getState().stageDeletion('chat', eligible, async selected => {
+      const result = await each(selected, async id => {
+        if (chats.getState().list.find(c => c.id === id)?.state === 'answering') {
+          return { ok: false, error: 'Chat is still answering' };
+        }
+        return chats.getState().remove(id, retainCounts);
+      });
+      result.skipped.push(...skipped);
+      toast(resultText('Deleted', result, 'chat'), result);
+    });
   };
   const byId = new Map(list.map((c) => [c.id, c]));
   const pick = (ids: ReadonlyArray<string>) => ids.flatMap((id) => {
@@ -46,9 +64,9 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     return chat ? [chat] : [];
   });
   const sel = useListSelection({
-    ids: list.map((c) => c.id),
+    ids: list.map((c) => c.id), hiddenIds,
     onOpen,
-    onDelete: confirmDelete,
+    onDelete: stageDelete,
     onExport: exportMd ? (ids) => exportMd(pick(ids)) : undefined,
     resetKey,
   });
@@ -93,9 +111,10 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
       id: 'export', label: 'Export .md', icon: 'export', shortcut: '⌘⇧E', disabled: !exportMd,
       onSelect: () => exportMd?.(pick(ids())),
     },
-    { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => confirmDelete(ids()) },
+    { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => stageDelete(ids()) },
   ];
   const more: Array<SelectionAction> = [
+    { id: 'preview', label: 'Deletion details…', icon: 'trash', onSelect: () => { setKeepExperience(true); setDeleteIds(ids()); } },
     { id: 'unpin', label: 'Unpin', icon: 'unpin', onSelect: () => void setPinned(ids(), false) },
     { id: 'read', label: 'Mark as read', icon: 'check', onSelect: () => void markRead(ids()) },
     { id: 'save', label: 'Save to wiki as analyses', icon: 'saveWiki', onSelect: () => void save(ids()) },
@@ -130,17 +149,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
         )}
         options={<label><input type="checkbox" checked={keepExperience}
           onChange={(event) => setKeepExperience(event.currentTarget.checked)} /> Keep anonymous learning counts in Me</label>}
-        onDelete={async () => {
-          const res: BatchResult = { done: [], skipped: [] };
-          for (const c of doomed) {
-            if (c.state === 'answering') { res.skipped.push({ id: c.id, reason: `“${c.title}” is still answering` }); continue; }
-            const r = await chats.getState().remove(c.id, keepExperience);
-            if (r.ok) { res.done.push(c.id); } else { res.skipped.push({ id: c.id, reason: r.error }); }
-          }
-          setDeleteIds(null);
-          sel.clear();
-          toast(resultText('Deleted', res, 'chat'), res);
-        }} />
+        onDelete={async () => stageDelete(doomed.map(c => c.id), keepExperience)} />
     </>
   );
   return { sel, overlays };

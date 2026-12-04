@@ -1,10 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { errorText } from '../../api/client';
+import { useUi } from '../../state/context';
+import type { DeletionKind } from '../../state/batchDeletion';
 import { Banner } from '../Banner';
 import { Button } from '../Button';
 import { Modal } from '../Modal';
 import { Spinner } from '../Status';
+
+export function useHiddenDeletions(kind: DeletionKind) {
+  const batches = useUi(s => s.deletions);
+  return useMemo(() => new Set(batches.filter(b => b.kind === kind).flatMap(b => b.ids)), [batches, kind]);
+}
 
 /** What a batch did: the ids done, and each skipped id with the backend's reason (409 and others). */
 export interface BatchResult { done: Array<string>; skipped: Array<{ id: string; reason: string }> }

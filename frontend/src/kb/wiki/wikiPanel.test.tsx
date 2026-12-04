@@ -1,3 +1,4 @@
+import { expireBatchDeletion } from '../test/expireBatchDeletion';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -101,16 +102,17 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     await user.click(first);
     await user.click(within(otherGroup).getByRole('button', { name: other.title }));
     await user.keyboard('{/Meta}');
-    const bar = within(side).getByRole('toolbar', { name: '2 selected' });
+    const bar = within(side).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
     expect(within(side).getAllByRole('toolbar')).toHaveLength(1);
-    expect(bar.closest('header')).toBe(side.querySelector('header'));
+    expect(bar.closest('[data-selection-surface]')).toBe(side);
+    expect(side.querySelector('header')).not.toContainElement(bar);
     const duplicate = within(recent).getByRole('button', { name: concept.title });
     expect(duplicate.closest('[data-sel-id]')).toHaveAttribute('aria-selected', 'true');
     expect(within(conceptsGrid).getByRole('button', { name: concept.title }).closest('[data-sel-id]')).toBe(firstRow);
     await user.keyboard('{Meta>}');
     await user.click(duplicate);
     await user.keyboard('{/Meta}');
-    expect(within(side).getByRole('toolbar', { name: '1 selected' })).toBeInTheDocument();
+    expect(within(side).getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ })).toBeInTheDocument();
     expect(firstRow).toHaveAttribute('aria-selected', 'false');
     expect(within(side).getByRole('button', { name: 'Index' }).closest('[data-sel-id]')).toBeNull();
   });
@@ -126,11 +128,11 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     await user.click(within(side).getByRole('button', { name: /^Concepts/ }));
     expect(grid.closest('[inert]')).not.toBeNull();
     const visibleCopy = within(recent).getByRole('button', { name: concept.title });
-    expect(within(side).getByRole('button', { name: 'Select' })).toBeEnabled();
+    expect(within(side).queryByRole('button', { name: 'Select' })).toBeNull();
     visibleCopy.focus();
     expect(visibleCopy).toHaveFocus();
     await user.keyboard(' ');
-    expect(within(side).getByRole('toolbar', { name: '1 selected' })).toBeInTheDocument();
+    expect(within(side).getByRole('toolbar', { name: 'Selection actions', description: /^1 selected\b/ })).toBeInTheDocument();
   });
 
   it('Index and Log can’t be selected and say why', async () => {
@@ -139,18 +141,14 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     expect(screen.getByRole('button', { name: 'Log' })).not.toHaveAttribute('aria-selected');
   });
 
-  it('one Actions menu keeps Export and Delete; “Ask in chat” attaches the selected pages as @', async () => {
+  it('the toolbar exposes Export and Delete, and Ask in chat attaches the selected pages as @', async () => {
     const { user, tick, services } = await concepts();
     const titles = within(screen.getByRole('grid', { name: 'Concepts' })).getAllByRole('row').slice(0, 2)
       .map((r) => r.textContent ?? '');
     await tick(titles[0]!, titles[1]!);
-    const bar = screen.getByRole('toolbar', { name: '2 selected' });
-    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Select all', 'Actions', 'Done']);
-    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
-    const menu = await screen.findByRole('menu', { name: 'Actions' });
-    expect(within(menu).getByRole('menuitem', { name: /Export \.md/ })).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: /^Delete/ })).toBeInTheDocument();
-    await user.click(within(menu).getByRole('menuitem', { name: /^Ask in chat/ }));
+    const bar = screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ });
+    expect(within(bar).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Ask in chat', 'Export .md', 'Delete', 'More actions', 'Done']);
+    await user.click(within(bar).getByRole('button', { name: 'Ask in chat' }));
     expect(services.ui.getState().center).toBe('chat');
     const input = await screen.findByTestId('message-input');
     await waitFor(() => {
@@ -160,16 +158,16 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     });
   });
 
-  it('Delete builds one window from the page previews, then deletes one by one', async () => {
+  it('Deletion details collects the page previews and deletes one by one after Undo expires', async () => {
     const { user, grid, tick, fake } = await concepts();
     const titles = within(grid).getAllByRole('row').slice(0, 2).map((r) => r.textContent ?? '');
     await tick(titles[0]!, titles[1]!);
-    await user.click(within(screen.getByRole('toolbar', { name: '2 selected' })).getByRole('button', { name: 'Actions' }));
-    await user.click(await screen.findByRole('menuitem', { name: /^Delete/ }));
+    await user.click(within(screen.getByRole('toolbar', { name: 'Selection actions', description: /^2 selected\b/ })).getByRole('button', { name: 'More actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Deletion details…' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete 2 pages?' });
     expect(fake.calls.filter((c) => c.method === 'GET' && c.path.endsWith('/delete-preview'))).toHaveLength(2);
     expect(dialog).toHaveTextContent('Materials stay');
-    await user.click(await within(dialog).findByRole('button', { name: 'Delete 2' }));
+    await expireBatchDeletion(await within(dialog).findByRole('button', { name: 'Delete 2' }));
     expect(await screen.findByTestId('toast')).toHaveTextContent('Deleted 2 pages');
     expect(fake.calls.filter((c) => c.method === 'DELETE')).toHaveLength(2);
   });

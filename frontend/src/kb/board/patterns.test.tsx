@@ -53,8 +53,9 @@ describe('layer 3 · states are the real ones', () => {
     expect(within(states!).getAllByTestId('chat-waiting').length).toBeGreaterThan(0);
     expect(states!.querySelectorAll('[aria-selected="true"]')).toHaveLength(0);
     await waitFor(() => expect(selected!.querySelectorAll('[aria-selected="true"]')).toHaveLength(2));
-    const bar = within(selected!).getByRole('toolbar', { name: '2 selected' });
-    expect(bar.closest('header')).not.toBeNull();
+    const bar = within(selected!).getByRole('toolbar', { name: 'Selection actions', description: /^2 selected/ });
+    expect(bar.closest('header')).toBeNull();
+    expect(within(selected!).getByRole('heading', { name: 'Chats' })).toBeVisible();
     // EX2 (G2-5): the side list has no "··· Select" button; ⌘/Shift-click and drag select.
     expect(within(states!).queryByRole('button', { name: 'Select items' })).toBeNull();
   }, 15_000);

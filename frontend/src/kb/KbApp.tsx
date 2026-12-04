@@ -129,8 +129,11 @@ function BackendGate({ children }: { children: ReactNode }) {
  * on shutdown — 409 CLOSING), so they hold nothing unsaved in this window.
  */
 function useQuitAnswer() {
-  const { bridge, recording } = useServices();
-  useEffect(() => bridge.onPrepareQuit?.(() => recording.getState().prepareQuit()), [bridge, recording]);
+  const { bridge, recording, ui } = useServices();
+  useEffect(() => bridge.onPrepareQuit?.(() => {
+    ui.getState().cancelDeletions();
+    return recording.getState().prepareQuit();
+  }), [bridge, recording, ui]);
 }
 
 function useSettingsShortcut() {
@@ -226,6 +229,19 @@ function Workspace() {
 
 /** The window's toast (0.3.1 F2–F4: moved / deleted / Undo). */
 function ToastHost() {
+  const deletion = useUi(s => s.deletionToast);
+  const cancelDeletions = useUi(s => s.cancelDeletions);
+  useEffect(() => {
+    // The usual desktop close hides the native window to the tray without unloading this document.
+    const hidden = () => { if (document.hidden) { cancelDeletions(); } };
+    document.addEventListener('visibilitychange', hidden);
+    window.addEventListener('pagehide', cancelDeletions);
+    return () => {
+      document.removeEventListener('visibilitychange', hidden);
+      window.removeEventListener('pagehide', cancelDeletions);
+      cancelDeletions();
+    };
+  }, [cancelDeletions]);
   const local = useUi((s) => s.toast);
   const closeLocal = useUi((s) => s.closeToast);
   const { notifications } = useServices();
@@ -250,8 +266,8 @@ function ToastHost() {
     id: -saved.seq, text: saved.title, tone: appearance.tone === 'r' ? 'problem' as const : undefined,
     action: saved.requires_action || saved.subject ? { label: appearance.open, run: () => open(saved) } : undefined,
   };
-  return <Toast toast={local ?? recorded ?? null} recorded={!local && !!saved}
-    onClose={local ? closeLocal : () => setPending(ids => ids.filter(id => id !== saved?.id))} />;
+  return <Toast toast={deletion ?? local ?? recorded ?? null} recorded={!deletion && !local && !!saved}
+    onClose={deletion ? cancelDeletions : local ? closeLocal : () => setPending(ids => ids.filter(id => id !== saved?.id))} />;
 }
 
 function QuitAnswer() {
