@@ -48,6 +48,11 @@ html[data-kb-ui] {
 
   /* Elevation (popovers, modals, the study card). Ring/inset outlines are not elevation and stay where
      they are. One geometry for both themes (dark used to have a slightly larger card blur). */
+  --kb-reader-contact: light-dark(
+    color-mix(in srgb, var(--kb-scrim) 25%, transparent),
+    color-mix(in srgb, var(--kb-scrim-strong) 65%, transparent)
+  );
+  --kb-shadow-sheet: 0 1px 0 var(--kb-reader-contact), 0 10px 12px -10px var(--kb-reader-contact);
   --kb-shadow-pop: 0 12px 40px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.6));
   --kb-shadow-raise: 0 1px 2px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.4));
   --kb-shadow-card: 0 2px 4px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.45)),

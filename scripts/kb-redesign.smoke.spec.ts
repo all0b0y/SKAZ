@@ -82,3 +82,30 @@ test('Wiki language filters, selects and dismisses inside Settings with its orig
   await expect(language).toBeFocused();
   await expect(settings).toBeVisible();
 });
+
+test('chat selection and opening a cited document keep the contact shadow below both sheets', async ({ page }) => {
+  for (const theme of ['light', 'dark'] as const) {
+    await openRenderer(page, server.url, 1440, theme);
+    const chats = page.getByRole('region', { name: 'Chats', exact: true });
+    const row = chats.getByRole('button', { name: /Why is there a logarithm/ });
+    await chats.getByRole('button', { name: /What did I miss/ }).click();
+    await row.click();
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    const shadow = /0px 1px 0px 0px, .* 0px 10px 12px -10px$/;
+    const chat = page.getByRole('region', { name: 'Chat', exact: true });
+    await expect(chat).toHaveCSS('box-shadow', shadow);
+    await page.getByRole('article', { name: 'Answer' }).getByRole('button', { name: 'Source 1: Lecture 5' }).first().click();
+    await page.getByRole('dialog', { name: 'Lecture 5' }).getByRole('button', { name: /^Open at fragment/ }).click();
+    const reader = page.getByRole('complementary', { name: 'Document' });
+    await expect(reader).toHaveCSS('box-shadow', shadow);
+    await reader.getByRole('button', { name: 'Close document' }).click();
+    await expect(reader).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 360 });
+    const list = chats.locator('.kb-side__scroll');
+    await list.hover();
+    await page.mouse.wheel(0, 340);
+    await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await expect(row).toHaveAttribute('aria-current', 'page');
+    await expect(chat).toHaveCSS('box-shadow', shadow);
+  }
+});

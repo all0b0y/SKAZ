@@ -1,8 +1,4 @@
 :where(.kb-reader-finish, .kb-reader-menu, .kb-reader-citation-preview) {
-  --kb-reader-contact: light-dark(
-    color-mix(in srgb, var(--kb-scrim) 25%, transparent),
-    color-mix(in srgb, var(--kb-scrim-strong) 65%, transparent)
-  );
   --kb-reader-lift: light-dark(
     color-mix(in srgb, var(--kb-scrim) 34%, transparent),
     color-mix(in srgb, var(--kb-scrim-strong) 80%, transparent)
@@ -15,7 +11,7 @@
 
 /* Depth on the opaque sheets and the existing composer field. */
 .kb-reader-finish :is(.kb-center:has(> .kb-head--chat), .kb-doc--doc, .kb-doc--wikifile, .kb-doc--live) {
-  box-shadow: 0 1px 2px var(--kb-reader-contact), 0 4px 10px var(--kb-reader-contact);
+  box-shadow: var(--kb-shadow-sheet);
 }
 
 .kb-reader-finish :is(.kb-head--chat, .kb-reader-header) {
