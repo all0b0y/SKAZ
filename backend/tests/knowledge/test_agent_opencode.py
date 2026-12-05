@@ -49,6 +49,7 @@ from skaz.knowledge.agents.opencode import (
     limits_applied,
     model_options,
     parse_credentials,
+    parse_model_lines,
     parse_models,
     parse_opencode_version,
     provider_allowed,
@@ -490,7 +491,7 @@ def v2_scenario(**overrides: Any) -> dict[str, Any]:
         {"id": "compaction", "name": "Compaction", "mode": "primary", "hidden": True},
         copy.deepcopy(V2_AGENT),
     ], auth_list=json.dumps(V2_CREDENTIALS),
-        model_list={"location": {"directory": "/isolated"}, "data": [copy.deepcopy(V2_MODEL)]},
+        models_list=f"{V2_ID}\n",
         updates=updates)
     plan.update(overrides)
     return plan
@@ -563,6 +564,24 @@ def test_v2_model_variants_ignore_default_and_malformed_entries() -> None:
     assert model_options([model], ("openrouter",))[0].efforts == ("high",)
 
 
+def test_v2_models_listing_keeps_slashed_ids_and_ignores_anything_else() -> None:
+    # The 2.4.5 ``models`` output: sorted ``provider/model`` lines; OpenRouter ids carry ``vendor/``.
+    listing = ("opencode/big-pickle\nopencode/DeepSeek-v4-free\nopenrouter/google/gemini-4-hydrogen\n"
+               "\x1b[90mopenrouter/z-ai/glm-5.4\x1b[0m\n\n  a log line that is not a model\n"
+               "openrouter/z-ai/glm-5.4\n")
+    assert parse_model_lines(listing) == [
+        {"providerID": "opencode", "id": "big-pickle"},
+        {"providerID": "opencode", "id": "DeepSeek-v4-free"},
+        {"providerID": "openrouter", "id": "google/gemini-4-hydrogen"},
+        {"providerID": "openrouter", "id": "z-ai/glm-5.4"},
+    ]
+    options = model_options(parse_model_lines(listing), ("openrouter",))
+    # The free models are OpenCode's own (signed in or not, they refuse every client but its app).
+    assert [(option.id, option.label, option.efforts) for option in options] == [
+        (V2_ID, "google/gemini-4-hydrogen", ()), ("openrouter/z-ai/glm-5.4", "z-ai/glm-5.4", ())]
+    assert parse_model_lines("") == []
+
+
 @pytest.mark.parametrize(("provider", "model_id", "cost", "expected"), [
     ("opencode", "free", [{"input": 0, "output": 0}], True),
     ("opencode", "paid", [{"input": 1, "output": 0}], False),
@@ -579,8 +598,7 @@ async def test_v2_status_models_and_run_use_standalone_and_direct_mcp(tmp_path: 
     mcp = RecordingMcp()
     engine, fake = engine_for(tmp_path, v2_scenario(), mcp=mcp)
     assert await engine.status() == EngineStatus("opencode", installed=True, version="2.3.0", signed_in=True)
-    assert await engine.models() == (
-        ModelOption(V2_ID, "Gemini 4 Hydrogen", ("low", "medium", "high", "xhigh")),)
+    assert await engine.models() == (ModelOption(V2_ID, "google/gemini-4-hydrogen"),)
     events = await drain(engine, turn(model=V2_ID, effort="high"))
     assert isinstance(events[-1], Completed)
     assert [event for event in events if isinstance(event, ToolCall)] == [
@@ -589,7 +607,7 @@ async def test_v2_status_models_and_run_use_standalone_and_direct_mcp(tmp_path: 
     args = [item["argv"] for item in fake.records("start")]
     assert args[:3] == [["--version"], ["debug", "agents", "--standalone"],
                         ["auth", "list", "--format", "json", "--standalone"]]
-    assert ["api", "model.list", "--standalone"] in args
+    assert ["models", "--standalone"] in args
     assert ["session", "delete", PROBE["session_new"]["sessionId"], "--standalone"] in args
     config = json.loads(acp_start(fake)["run_config"])
     assert config["mcp"] == {"skaz": {"type": "remote", "url": "http://127.0.0.1:8765/kb/mcp",
@@ -693,11 +711,10 @@ async def test_v2_run_without_tools_needs_no_mcp_config(tmp_path: Path) -> None:
     assert fake.received("session/new")[0]["params"]["mcpServers"] == []
 
 
-async def test_v2_free_tier_is_refused_from_api_catalogue_before_acp(tmp_path: Path) -> None:
+async def test_v2_free_tier_is_refused_from_the_listing_before_acp(tmp_path: Path) -> None:
     signed = [{"id": "opencode", "name": "OpenCode", "connections": [{"type": "credential"}]}]
-    free = {**V2_MODEL, "providerID": "opencode", "id": "zero-cost", "cost": [{"input": 0, "output": 0}]}
-    engine, fake = engine_for(tmp_path, v2_scenario(auth_list=json.dumps(signed),
-                                                  model_list={"data": [free]}))
-    assert await drain(engine, turn(model="opencode/zero-cost", tools=None)) == [
+    engine, fake = engine_for(tmp_path, v2_scenario(
+        auth_list=json.dumps(signed), models_list="opencode/DeepSeek-v4-free\nopencode/paid-model\n"))
+    assert await drain(engine, turn(model="opencode/DeepSeek-v4-free", tools=None)) == [
         Failed("run-1", "other", FREE_TIER_NOTE)]
     assert not fake.received("initialize")

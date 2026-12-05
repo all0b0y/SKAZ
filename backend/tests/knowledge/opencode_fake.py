@@ -6,7 +6,8 @@ to a JSONL record. Its answers come from the offline probe of the installed Open
 (``fixtures/agents/opencode_acp_probe.json``) or are built from the shapes in that binary's ACP
 source (``tool_call``/``tool_call_update`` from ``Dn``/``xo``/``To``, ``session/request_permission``
 options ``once``/``always``/``reject``). It proves the SKAZ side of the seam only, never a model.
-v2 scenarios use the v2.3.0 shapes from the F5 brief's offline probe and require the new CLI flags.
+v2 scenarios use the v2.3.0 shapes from the F5 brief's offline probe and require the new CLI flags;
+``models --standalone`` prints what the installed 2.4.5 prints (plain ``provider/model`` lines).
 """
 
 from __future__ import annotations
@@ -59,9 +60,11 @@ if args == ["models", "--verbose"]:
     assert not v2, args
     sys.stdout.write(SCENARIO.get("models_verbose", ""))
     sys.exit(SCENARIO.get("models_exit", 0))
-if args == ["api", "model.list", "--standalone"]:
+if args == ["models", "--standalone"]:
+    # 2.4.5 ``cli.models``: waits for the server's plugins, then one ``provider/model`` line per model.
+    # (A one-shot ``api model.list`` lists nothing there: the snapshot precedes that settlement.)
     assert v2, args
-    print(json.dumps(SCENARIO["model_list"]))
+    print(SCENARIO.get("models_list", ""))
     sys.exit(SCENARIO.get("models_exit", 0))
 if args[:2] == ["session", "delete"]:
     assert (args[-1] == "--standalone") == v2, args

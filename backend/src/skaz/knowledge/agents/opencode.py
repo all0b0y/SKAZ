@@ -10,8 +10,10 @@ providers happens in OpenCode itself: ``login`` opens ``opencode auth login`` fo
 Terminal; OpenCode writes the credential to SKAZ's ``auth.json``, which SKAZ never reads.
 
 OpenCode 2.0+ uses ``--standalone`` for short CLI commands (never ACP), ``debug agents`` for the
-resolved policy, JSON ``auth list`` and ``api model.list`` for credentials/catalogue. v2 permissions,
-variants and costs are normalized alongside v1's shapes. Per-turn MCP config sets ``codemode: false``
+resolved policy, JSON ``auth list`` for credentials and ``models`` for the catalogue (plain
+``provider/model`` lines, ids only: no names, variants or costs; checked with 2.4.5, where a one-shot
+``api model.list`` answers before the server's plugins settle and lists nothing). v2 permissions
+are normalized alongside v1's shapes. Per-turn MCP config sets ``codemode: false``
 so SKAZ tools stay directly callable; only instructions are kept between live turns, never MCP tokens.
 v2.3.0 shapes are covered by fakes from the F5 brief's offline probe; no model is called by the tests.
 
@@ -350,6 +352,22 @@ def parse_credentials(text: str) -> tuple[str, ...]:
         if kind in _CREDENTIAL_TYPES and name.strip():
             names.append(name.strip())
     return tuple(dict.fromkeys(names))
+
+
+_MODEL_LINE = re.compile(r"(?P<provider>[a-z0-9][a-z0-9._-]*)/(?P<model>\S+)")
+
+
+def parse_model_lines(text: str) -> list[dict[str, Any]]:
+    """v2 ``models`` output: one ``provider/model`` line per model, sorted, nothing else (2.4.5
+    ``cli.models``: ``model.list`` ids joined with ``/``). A model id may itself hold ``/`` (OpenRouter's
+    ``vendor/model``); the provider id never does. Names, variants and costs are not printed."""
+    models: dict[str, dict[str, str]] = {}
+    for raw in text.splitlines():
+        match = _MODEL_LINE.fullmatch(_ANSI.sub("", raw).strip())
+        if match is not None:
+            models[f"{match['provider']}/{match['model']}"] = {
+                "providerID": match["provider"], "id": match["model"]}
+    return list(models.values())
 
 
 def parse_models(text: str) -> list[dict[str, Any]]:
@@ -839,7 +857,13 @@ class OpenCodeEngine:
             shutil.rmtree(work, ignore_errors=True)
 
     async def models(self) -> Sequence[ModelOption]:
-        """OpenCode's catalogue for the providers signed in in SKAZ's folder, with their efforts."""
+        """OpenCode's catalogue for the providers signed in in SKAZ's folder, with their efforts.
+
+        v2: ``models`` (``cli.models``) waits until the server's plugins have settled and then lists
+        ``provider/model``. A one-shot ``api model.list`` answers with the snapshot of a server that
+        has just started, which is empty before that settlement (checked with 2.4.5: ``data: []``
+        every time, 354 models from ``models``), so it is never asked for the catalogue.
+        """
         located = self._locate("opencode")
         if located is None:
             return ()
@@ -847,11 +871,11 @@ class OpenCodeEngine:
         if not credentials:
             return ()
         standalone = await self._standalone(located)
-        args = ("api", "model.list", *standalone) if standalone else ("models", "--verbose")
+        args = ("models", *standalone) if standalone else ("models", "--verbose")
         code, out = await self._cli(located, *args, timeout=max(self._status_timeout, 60.0))
         if code != 0:
             return ()
-        models = parse_models(out)
+        models = parse_model_lines(out) if standalone else parse_models(out)
         self._free = frozenset(f"{m['providerID']}/{m['id']}" for m in models if free_tier(m))
         return model_options(models, credentials)
 
