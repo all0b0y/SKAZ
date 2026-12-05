@@ -38,6 +38,7 @@ from skaz.knowledge.agents.hermes import (
 )
 from skaz.knowledge.agents.registry import classify
 from skaz.knowledge.install.terminal import TerminalLauncher
+from skaz.knowledge.service import KnowledgeService
 from tests.knowledge.agent_fakes import FakeCli, RecordingMcp, RecordingOpener, hermes_probe
 
 PROBE = hermes_probe()
@@ -166,6 +167,42 @@ async def test_run_streams_over_acp_with_only_skaz_mcp_and_denies_permissions(tm
     assert env["HERMES_MANAGED_DIR"] == str(tmp_path / "data" / "agents" / "hermes-policy")
     assert env["HERMES_HOME"] != str(tmp_path / "home" / ".hermes")
     assert "token" not in " ".join(acp_start(fake)["argv"])
+
+
+async def test_a_disabled_hermes_provider_keeps_the_request_going(
+        tmp_path: Path, service: KnowledgeService) -> None:
+    """A provider switched off in Edit models is never chosen, but it never stops a request either:
+    nothing is asked of Hermes for it (no private handshake), and Hermes' own answer is shown."""
+    from skaz.knowledge.agents.hub import build_agents_hub
+    from skaz.knowledge.agents.model_prefs import Change, ModelPrefs
+
+    disabled = "openrouter:claude-sonnet-5-5"
+    ModelPrefs(service.settings).apply(
+        [Change("provider", "hermes", provider="openrouter", value=False)],
+        default_engine="codex", models={}, names={})
+    fake = FakeCli(tmp_path / "bin", "hermes", scenario(tools_listing=SKAZ_ONLY, updates=UPDATES[:2]))
+    hub = build_agents_hub(
+        tmp_path / "data", settings=service.settings, codex=None,  # type: ignore[arg-type]
+        locate_cli=fake.locate, user_home=tmp_path / "home")
+    engine = hub.registry.engine("hermes")
+    engine.home.mkdir(parents=True, exist_ok=True)  # what ``hermes model`` leaves behind
+    (engine.home / "config.yaml").write_text("model:\n  provider: custom\n")
+    engine.mark_checked()
+
+    refused = await drain(engine, turn(model=disabled, tools=None))
+    assert isinstance(refused[-1], Failed) and refused[-1].unsent
+    assert "provider is disabled in Edit models" in refused[-1].message
+    assert not received(fake, "initialize")
+
+    events = await drain(engine, turn("run-2", tools=None))
+    assert isinstance(events[-1], Completed)
+    assert "run-token" not in json.dumps(fake.records())  # no tool grant for a turn without tools
+    init = received(fake, "initialize")[0]["params"]
+    assert set(init) == {"protocolVersion", "clientCapabilities", "clientInfo"}  # no private handshake
+    assert not received(fake, "session/set_config_option")
+    prompts = [m["params"]["prompt"][0]["text"] for m in received(fake, "session/prompt")]
+    assert prompts[0] == "/tools" and prompts[1].startswith("Instructions from SKAZ:")
+    assert ModelPrefs(service.settings).raw()["providers"] == {"hermes::openrouter": False}
 
 
 async def test_a_request_starting_with_slash_is_never_a_hermes_command(tmp_path: Path) -> None:

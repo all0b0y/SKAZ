@@ -37,6 +37,8 @@ if TYPE_CHECKING:
 
 EngineId = Literal["codex", "claude_code", "hermes", "opencode"]
 FailureKind = Literal["limit", "context_limit", "auth", "incompatible", "network", "cancelled", "other"]
+#: Read-only: chats saved by SKAZ 0.4.2 before the Hermes fallback-policy gate was removed carry this
+#: code. Nothing produces it any more; it stays so those messages still load and render.
 FailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
 HERMES_FALLBACK_POLICY_UNAVAILABLE: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
 Role = Literal["user", "assistant"]

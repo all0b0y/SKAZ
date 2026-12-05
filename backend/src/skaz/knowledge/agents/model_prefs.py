@@ -238,11 +238,6 @@ class ModelPrefs:
             return "SKAZ couldn't verify the model's provider. Choose a model with an enabled provider."
         return None
 
-    def disabled_hermes_fallback_providers(self) -> tuple[str, ...]:
-        prefix = "hermes::"
-        return tuple(sorted(key[len(prefix):] for key, enabled in self.raw()["providers"].items()
-                            if key.startswith(prefix) and not enabled))
-
     def favorites(self, data: Mapping[str, Any] | None = None) -> list[tuple[str, str]]:
         """``(engine, model)`` in the order they were added."""
         out = []
