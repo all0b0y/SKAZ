@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 async function pose(target: Locator) {
   return target.evaluate(el => {
@@ -8,7 +9,7 @@ async function pose(target: Locator) {
 }
 async function sampleAt(target: Locator, time: number) {
   await target.evaluate((el, t) => {
-    const animation = el.getAnimations()[0]; if (!animation) throw new Error('No tab transition');
+    const animation = el.getAnimations()[0]; if (!animation) { throw new Error('No tab transition'); }
     animation.pause(); animation.currentTime = t;
   }, time);
   return pose(target);

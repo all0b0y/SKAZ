@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KbMessage, KbMessagePart, KbWebSearchPart } from '../../api/kb/types.gen';
-import { Icon, type IconName } from '../ui/Icon';
+import { Icon } from '../ui/Icon';
+import type { IconName } from '../ui/Icon';
 import { useMotionLevel } from '../ui/motionLevel';
 import { ConnectIndicator } from '../fx/indicators/ConnectIndicator';
 import { CallSweep } from '../fx/indicators/CallSweep';
@@ -32,11 +33,11 @@ export interface ToolCall {
   durationMs?: number;
 }
 
-const nativeWebCards = (parts: readonly KbMessagePart[]): KbWebSearchPart[] =>
+const nativeWebCards = (parts: ReadonlyArray<KbMessagePart>): Array<KbWebSearchPart> =>
   parts.filter((p): p is KbWebSearchPart => p.type === 'web_search' && p.engine === 'claude_code' && !p.searcher);
 
 /** Native cards from before tool events still count; match new cards only by real message-local IDs. */
-function activityCounts(parts: readonly KbMessagePart[]) {
+function activityCounts(parts: ReadonlyArray<KbMessagePart>) {
   const tools = parts.filter((p) => p.type === 'tool');
   const byId = new Map(tools.flatMap((p) => p.call_id ? [[p.call_id, p] as const] : []));
   const seen = new Set<string>();
@@ -44,22 +45,22 @@ function activityCounts(parts: readonly KbMessagePart[]) {
   let failed = tools.filter((p) => p.status === 'error').length;
   for (const card of nativeWebCards(parts)) {
     const key = card.call_id ? `call:${card.call_id}` : `request:${card.id}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) { continue; }
     seen.add(key);
     const tool = card.call_id ? byId.get(card.call_id) : undefined;
-    if (!tool) n++;
-    if (card.execution === 'error' && tool?.status !== 'error') failed++;
+    if (!tool) { n++; }
+    if (card.execution === 'error' && tool?.status !== 'error') { failed++; }
   }
   return { n, failed };
 }
 
 /** Each outcome is explicit; a stale running checkpoint in a finished answer is unknown. */
-export function callStates(parts: readonly KbMessagePart[], state: KbMessage['state']): ToolCall[] {
-  const out: ToolCall[] = [];
+export function callStates(parts: ReadonlyArray<KbMessagePart>, state: KbMessage['state']): Array<ToolCall> {
+  const out: Array<ToolCall> = [];
   const nativeIds = new Set(nativeWebCards(parts).flatMap((p) => p.call_id ? [p.call_id] : []));
   parts.forEach((part, index) => {
     if (part.type !== 'tool' || part.name.endsWith(WEB_TOOL)
-      || (part.call_id && nativeIds.has(part.call_id))) return;
+      || (part.call_id && nativeIds.has(part.call_id))) { return; }
     const callState: CallState = part.status === 'running' ? (state === 'streaming' ? 'run' : 'unknown') : part.status ?? 'unknown';
     const startedAt = Date.parse(part.started_at ?? '');
     out.push({ index, name: part.name, label: part.label, state: callState,
@@ -73,7 +74,7 @@ export function callStates(parts: readonly KbMessagePart[], state: KbMessage['st
 /** Seconds in 0.1 s steps (floored, so a timer never runs ahead); past a minute m:ss. */
 export function formatSeconds(seconds: number): string {
   const tenths = Math.max(0, Math.floor(Math.round(seconds * 1000) / 100));
-  if (tenths < 600) return `${Math.floor(tenths / 10)}.${tenths % 10} s`;
+  if (tenths < 600) { return `${Math.floor(tenths / 10)}.${tenths % 10} s`; }
   const whole = Math.floor(tenths / 10);
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
@@ -99,7 +100,7 @@ export function Elapsed({ from, to, className, role }: { from: number; to?: numb
   const [, setTick] = useState(0);
   const frozen = to !== undefined && to !== null;
   useEffect(() => {
-    if (frozen) return undefined;
+    if (frozen) { return undefined; }
     const id = setInterval(() => setTick((n) => n + 1), 100);
     return () => clearInterval(id);
   }, [frozen]);
@@ -140,7 +141,7 @@ function startOf(message: KbMessage, firstSeen: number): number {
 }
 
 /** Arrival/fold timing is local UI state only; no tool outcome or duration is inferred here. */
-function useLiveClock(message: KbMessage, calls: ToolCall[]) {
+function useLiveClock(message: KbMessage, calls: Array<ToolCall>) {
   const ref = useRef<{
     firstSeen: number; initial: Set<number>; seen: Map<number, number>;
     wasWorking: boolean; endedAt: number | null;
@@ -159,8 +160,8 @@ function useLiveClock(message: KbMessage, calls: ToolCall[]) {
       clock.seen.set(c.index, now);
     }
   }
-  if (working) clock.wasWorking = true;
-  else if (clock.wasWorking && clock.endedAt === null) clock.endedAt = now;
+  if (working) { clock.wasWorking = true; }
+  else if (clock.wasWorking && clock.endedAt === null) { clock.endedAt = now; }
   return { clock, start: startOf(message, clock.firstSeen) };
 }
 
@@ -182,8 +183,8 @@ function EarlierCallsGroup({
   onOpenChange,
   renderChip,
 }: {
-  earlier: ToolCall[];
-  latest: ToolCall[];
+  earlier: Array<ToolCall>;
+  latest: Array<ToolCall>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   renderChip: (call: ToolCall) => JSX.Element;
@@ -199,10 +200,10 @@ function EarlierCallsGroup({
   // inspects `mouseout.relatedTarget`, which user-event v14 omits).
   useEffect(() => {
     const el = familyRef.current;
-    if (!el) return undefined;
+    if (!el) { return undefined; }
     const onLeave = () => {
       hoveredRef.current = false;
-      if (!focusedRef.current) onOpenChange(false);
+      if (!focusedRef.current) { onOpenChange(false); }
     };
     const release = () => { pointerDownRef.current = false; };
     el.addEventListener('mouseleave', onLeave);
@@ -217,14 +218,14 @@ function EarlierCallsGroup({
 
   useEffect(() => {
     const el = familyRef.current;
-    if (!el || !open) return;
+    if (!el || !open) { return; }
     const doc = el.ownerDocument;
     const dismiss = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
-      if (el.closest('[hidden], [inert]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) { return; }
+      if (el.closest('[hidden], [inert]')) { return; }
       // Focus inside owns the key locally. Hover alone gets the unclaimed key after
       // focused controls and the chat's Find handler have had their turn.
-      if (event.currentTarget === doc && !hoveredRef.current) return;
+      if (event.currentTarget === doc && !hoveredRef.current) { return; }
       event.preventDefault();
       event.stopPropagation();
       focusedRef.current = false;
@@ -244,9 +245,9 @@ function EarlierCallsGroup({
       className="kb-thought__family"
       onBlur={(e) => {
         const next = e.relatedTarget as Node | null;
-        if (next && e.currentTarget.contains(next)) return;
+        if (next && e.currentTarget.contains(next)) { return; }
         focusedRef.current = false;
-        if (!hoveredRef.current) onOpenChange(false);
+        if (!hoveredRef.current) { onOpenChange(false); }
       }}
     >
       <div className="kb-thought__visible">
@@ -260,20 +261,20 @@ function EarlierCallsGroup({
             onOpenChange(true);
           }}
           onMouseDown={(event) => {
-            if (event.button !== 0) return;
+            if (event.button !== 0) { return; }
             pointerDownRef.current = true;
             focusedRef.current = false;
           }}
           onFocus={() => {
             const fromPointer = pointerDownRef.current;
             pointerDownRef.current = false;
-            if (fromPointer) return;
+            if (fromPointer) { return; }
             focusedRef.current = true;
             onOpenChange(true);
           }}
           onClick={(e) => {
-            if (e.detail === 0) focusedRef.current = true;
-            if (!open) onOpenChange(true);
+            if (e.detail === 0) { focusedRef.current = true; }
+            if (!open) { onOpenChange(true); }
           }}
         >
           {earlier.length} {earlier.length === 1 ? 'earlier call' : 'earlier calls'}
@@ -314,20 +315,20 @@ export function ThoughtLine({ message, head }: { message: KbMessage; head: strin
   const unfolded = working || open;
   // Chips are mounted while unfolded and, after folding, until the fold motion ended (C-L6).
   const [kept, setKept] = useState(unfolded);
-  if (unfolded && !kept) setKept(true);
+  if (unfolded && !kept) { setKept(true); }
   // Chips mounted again by an unfold are not arrivals: no fade-in or wipe replay (only their frozen times).
   const remounted = useRef(false);
   const foldAway = () => { remounted.current = true; setKept(false); };
   useEffect(() => {
-    if (unfolded || !kept) return undefined;
+    if (unfolded || !kept) { return undefined; }
     if (level === 'off') { foldAway(); return undefined; }
     const id = setTimeout(foldAway, FOLD_UNMOUNT_MS);
     return () => clearTimeout(id);
   }, [unfolded, kept, level]);
   useEffect(() => {
-    if (!unfolded || calls.length <= RECENT_CALL_LIMIT) setEarlyOpen(false);
+    if (!unfolded || calls.length <= RECENT_CALL_LIMIT) { setEarlyOpen(false); }
   }, [unfolded, calls.length, message.id]);
-  if (!working && n === 0) return null;
+  if (!working && n === 0) { return null; }
   const arrived = !working && clock.endedAt !== null;
   const Summary = calls.length ? 'button' : 'div';
   const hasEarlier = calls.length > RECENT_CALL_LIMIT;
@@ -348,7 +349,7 @@ export function ThoughtLine({ message, head }: { message: KbMessage; head: strin
         </Summary>
       )}
       <div className="kb-thought__fold" data-open={unfolded ? 'true' : 'false'} {...(unfolded ? {} : INERT)}
-        onTransitionEnd={(e) => { if (e.target === e.currentTarget && !unfolded) foldAway(); }}>
+        onTransitionEnd={(e) => { if (e.target === e.currentTarget && !unfolded) { foldAway(); } }}>
         <div className="kb-thought__inner">
           {working && (
             <div className="kb-thought__head">

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbChat, KbMessage, KbStudyPart, KbWebSearchPart } from '../../api/kb/types.gen';
-import { chatMessage, type FakeWorld } from '../test/fakeKb';
+import { chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { ago, chatWorld, deckPart } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { chatOverview, linksIn } from './model';
@@ -23,7 +24,7 @@ const search: KbWebSearchPart = {
 };
 const deck: KbStudyPart = deckPart('st-1', 'c40', 'a1', { title: 'Spaced repetition', save: { status: 'saved', path: 'x', page_id: 'p-d' } });
 
-function messages(): KbMessage[] {
+function messages(): Array<KbMessage> {
   return [
     chatMessage('u1', 1, 'user', ago(10), [{ type: 'text', text: 'How to keep a wiki trustworthy? See https://github.com/karpathy/notes.' }],
       { input: { text: 'How to keep a wiki trustworthy? See https://github.com/karpathy/notes.', mentions: [{ type: 'material', id: 'm2', title: 'Textbook: Information theory, ch. 2' }], quotes: [], attachments: [] } }),

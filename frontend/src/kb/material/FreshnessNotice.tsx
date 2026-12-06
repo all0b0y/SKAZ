@@ -19,11 +19,17 @@ const POLL_MS = 1000;
 
 function checkedLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
-  if (diff === 0) return 'checked today';
-  if (diff === 1) return 'checked yesterday';
+  if (diff === 0) {
+    return 'checked today';
+  }
+  if (diff === 1) {
+    return 'checked yesterday';
+  }
   return `checked ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
 }
 
@@ -43,7 +49,9 @@ function openOutside(url: string) {
 
 function Statements({ mark }: { mark: KbFreshnessMark }) {
   const open = useUi((s) => s.openDocument);
-  if (mark.affected_statements.length === 0) return null;
+  if (mark.affected_statements.length === 0) {
+    return null;
+  }
   return (
     <section className="kb-fresh__claims" aria-label="Claims using this source">
       <h3 className="kb-fresh__claims-head">Claims using this source</h3>
@@ -77,8 +85,8 @@ function MarkBlock({ mark, onDelete, onChanged }: {
     try {
       const res = await maintenance.act(mark.id, { action });
       onChanged(res.mark, res.ingest_job_id);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
@@ -130,7 +138,7 @@ type LinkCheckAttempt = { timer?: ReturnType<typeof setTimeout> };
 export interface FreshnessState {
   /** False until the marks were asked for once: no freshness control may appear before that. */
   asked: boolean;
-  marks: KbFreshnessMark[];
+  marks: Array<KbFreshnessMark>;
   /** The check this session saw, else the stored one; drives the "couldn't check" card. */
   last: KbLinkObservation | null;
   /** The last check could not even be performed: the card owns the retry, the row entry point hides. */
@@ -160,13 +168,17 @@ export function useFreshness(materialId: string | null, onReplaced: () => void):
 
   const load = useCallback(() => {
     // Marks are an extra: when they cannot be read the material simply shows none.
-    if (!materialId) return;
+    if (!materialId) {
+      return;
+    }
     const generation = ++marksGeneration.current;
     maintenance.marks(materialId).then((d) => {
-      if (generation !== marksGeneration.current) return;
+      if (generation !== marksGeneration.current) {
+        return;
+      }
       setData(d);
       setAsked(true);
-    }, () => { if (generation === marksGeneration.current) setAsked(true); });
+    }, () => { if (generation === marksGeneration.current) { setAsked(true); } });
   }, [maintenance, materialId]);
   useEffect(() => {
     setData(null);
@@ -183,7 +195,9 @@ export function useFreshness(materialId: string | null, onReplaced: () => void):
   }, [freshnessClient, load]);
 
   const check = useCallback(async () => {
-    if (!materialId || activeCheck.current) return;
+    if (!materialId || activeCheck.current) {
+      return;
+    }
     // Take ownership before React commits the disabled button.
     const attempt: LinkCheckAttempt = {};
     activeCheck.current = attempt;
@@ -198,7 +212,9 @@ export function useFreshness(materialId: string | null, onReplaced: () => void):
         const result = await (jobId === undefined
           ? freshnessClient.check_links({ material_ids: [materialId] })
           : freshnessClient.link_check(jobId));
-        if (activeCheck.current !== attempt) return;
+        if (activeCheck.current !== attempt) {
+          return;
+        }
         if (result.state === 'running' || result.state === 'queued') {
           setRun((current) => current.phase === 'running' ? current : { phase: 'running' });
           // Schedule the next read only after the current one answered.
@@ -220,10 +236,12 @@ export function useFreshness(materialId: string | null, onReplaced: () => void):
         } else {
           setRun({ phase: 'failed', message: 'The link check could not finish.' });
         }
-      } catch (e) {
-        if (activeCheck.current !== attempt) return;
+      } catch (error) {
+        if (activeCheck.current !== attempt) {
+          return;
+        }
         activeCheck.current = null;
-        setRun({ phase: 'failed', message: errorText(e) });
+        setRun({ phase: 'failed', message: errorText(error) });
       }
     };
     await advance();
@@ -253,7 +271,9 @@ export function FreshnessNotice({ freshness, onDelete }: { freshness: FreshnessS
   const hasContent = checking || marks.length > 0 || (couldNot && last !== null) || note !== null
     || run.phase === 'stopped' || run.phase === 'failed'
     || (showObservation && (observation?.outcome === 'ok' || observation?.outcome === 'suspected_gone'));
-  if (!asked || !hasContent) return null;
+  if (!asked || !hasContent) {
+    return null;
+  }
   const checkButton = (
     <Button size="sm" variant="outline" busy={checking} disabled={checking} onClick={() => void check()}>Check links</Button>
   );

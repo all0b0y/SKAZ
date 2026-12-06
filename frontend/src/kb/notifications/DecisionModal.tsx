@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbCitation, KbCorrection, KbNotification, KbNotificationAction } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { Button, Chip, Icon, IconButton, Modal, Spinner } from '../ui';
@@ -6,9 +7,8 @@ import { CiteChip, useFolderTone } from '../chat/parts';
 import { useNotifications, useServices, useUi } from '../state/context';
 import { subjectRef } from '../state/document';
 import { pendingDecisions } from '../state/notifications';
-import {
-  DECISION_SCREENS, kindOf, LOCAL_ACTIONS, type KbDiscrepancyPayload, type KbDoubtfulPayload, type KbLinkFailedPayload,
-} from './kinds';
+import { DECISION_SCREENS, kindOf, LOCAL_ACTIONS } from './kinds';
+import type { KbDiscrepancyPayload, KbDoubtfulPayload, KbLinkFailedPayload } from './kinds';
 import { NAVIGATION_ACTIONS, runNavigation } from './navigation';
 
 /** Actions after which the notification's material no longer exists (speech/link_failures.py). */
@@ -43,18 +43,18 @@ export function DecisionModal() {
 
   const close = () => ui.getState().openDecision(null);
   const go = (delta: number) => {
-    if (queue.length < 2) return;
+    if (queue.length < 2) { return; }
     const next = queue[(index + delta + queue.length) % queue.length];
-    if (next) ui.getState().openDecision(next.id);
+    if (next) { ui.getState().openDecision(next.id); }
   };
   const openSubject = (n: KbNotification) => {
     const ref = n.subject ? subjectRef(n.subject) : null;
-    if (ref) ui.getState().openDocument(ref);
+    if (ref) { ui.getState().openDocument(ref); }
     close();
   };
 
   const run = async (action: KbNotificationAction) => {
-    if (!current) return;
+    if (!current) { return; }
     if (LOCAL_ACTIONS.has(action.id)) { openSubject(current); return; }
     if (NAVIGATION_ACTIONS.has(action.id)) {
       setBusy(action.id);
@@ -78,15 +78,15 @@ export function DecisionModal() {
     if (!res.ok) { setError(res.error); return; }
     // "Delete" and "Fix address" remove the failed material (a fixed address imports a new one).
     const subject = (current.payload as { material_id?: unknown }).material_id;
-    if (typeof subject === 'string' && GONE_AFTER.has(action.id)) void library.getState().forgetMaterial(subject);
-    else if (current.subject?.type === 'material') void library.getState().loadContent();
+    if (typeof subject === 'string' && GONE_AFTER.has(action.id)) { void library.getState().forgetMaterial(subject); }
+    else if (current.subject?.type === 'material') { void library.getState().loadContent(); }
     const rest = pendingDecisions(notifications.getState().items).filter((n) => n.id !== current.id);
     const next = rest[Math.min(Math.max(0, index), rest.length - 1)];
     ui.getState().openDecision(next ? next.id : null);
   };
 
   const askAgent = () => {
-    if (!current) return;
+    if (!current) { return; }
     const s = current.subject;
     const title = s?.type === 'page' ? String((current.payload as Partial<KbDiscrepancyPayload>).page_title ?? current.title)
       : String((current.payload as { material_title?: string }).material_title ?? current.title);
@@ -184,14 +184,14 @@ function Discrepancy({ payload }: { payload: KbDiscrepancyPayload }) {
 
 function Doubtful({ payload }: { payload: KbDoubtfulPayload }) {
   const { client, ui } = useServices();
-  const [list, setList] = useState<KbCorrection[] | null>(null);
+  const [list, setList] = useState<Array<KbCorrection> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     client.call('GET /kb/materials/{material_id}/corrections', { path: { material_id: payload.material_id } }).then(
-      (all) => { if (live) setList(all.filter((c) => payload.correction_ids.includes(c.id))); },
-      (e: unknown) => { if (live) setError(errorText(e)); },
+      (all) => { if (live) { setList(all.filter((c) => payload.correction_ids.includes(c.id))); } },
+      (error_: unknown) => { if (live) { setError(errorText(error_)); } },
     );
     return () => { live = false; };
   }, [client, payload.material_id, payload.correction_ids]);
@@ -201,8 +201,8 @@ function Doubtful({ payload }: { payload: KbDoubtfulPayload }) {
       const res = await client.call(how === 'accept' ? 'POST /kb/corrections/{correction_id}/accept' : 'POST /kb/corrections/{correction_id}/keep',
         { path: { correction_id: c.id } });
       setList((l) => l?.map((x) => (x.id === c.id ? res.correction : x)) ?? null);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
@@ -248,18 +248,18 @@ function LinkFailed({ payload }: { payload: KbLinkFailedPayload }) {
 
 function Excluded({ notification }: { notification: KbNotification }) {
   const { client } = useServices();
-  const payload = notification.payload as { material_id?: string; material_title?: string; items?: ExcludedItem[] };
+  const payload = notification.payload as { material_id?: string; material_title?: string; items?: Array<ExcludedItem> };
   const [restored, setRestored] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState<number | null>(null);
   const items = payload.items ?? [];
   const restore = async (seg: number) => {
-    if (!payload.material_id) return;
+    if (!payload.material_id) { return; }
     setBusy(seg);
     try {
       await client.call('POST /kb/materials/{material_id}/excluded/{seg}/restore', { path: { material_id: payload.material_id, seg } });
       setRestored((r) => ({ ...r, [seg]: 'Restored — the source is processed again with it.' }));
-    } catch (e) {
-      setRestored((r) => ({ ...r, [seg]: `Couldn’t restore: ${errorText(e)}` }));
+    } catch (error) {
+      setRestored((r) => ({ ...r, [seg]: `Couldn’t restore: ${errorText(error)}` }));
     } finally {
       setBusy(null);
     }

@@ -6,7 +6,7 @@ import { drawSpeech } from './speech';
  * levels. No loop — it repaints only when `levels` changes (`redrawKey`). `data-levels` echoes the
  * store's raw levels (the canvas draws them interpolated across 7 bars), a test hook only.
  */
-export function SpeechBars({ levels }: { levels: readonly number[] }) {
+export function SpeechBars({ levels }: { levels: ReadonlyArray<number> }) {
   return (
     <span className="kb-lvl" aria-hidden="true" data-levels={levels.join(',')}>
       <FxCanvas className="kb-fx-speech" dpr={2} active={false} reduced={false} redrawKey={levels}

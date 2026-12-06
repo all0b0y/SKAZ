@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BridgeRequest } from '../../api/bridge';
 import { renderKb } from '../test/renderKb';
-import { exploreWorld, findingFixture, searchFixture, serveExplore, type ExploreWorld } from './test/fixtures';
+import { exploreWorld, findingFixture, searchFixture, serveExplore } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 const isExplore = (req: BridgeRequest) => req.path.startsWith('/kb/explore/') || req.path === '/kb/settings/weekly-check' || req.path.startsWith('/kb/freshness/weekly-checks/');
 

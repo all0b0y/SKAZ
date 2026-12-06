@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { readFxColors, type FxColors } from './colors';
+import { readFxColors } from './colors';
+import type { FxColors } from './colors';
 import { useFxLoop } from './loop';
 
 export type FxFrame = (ctx: CanvasRenderingContext2D, w: number, h: number, t: number, dt: number, colors: FxColors) => void;
@@ -48,10 +49,10 @@ export function FxCanvas({ className, dpr = 1, active, reduced, onFrame, stillT 
   const paint = useCallback((dt: number, t: number) => {
     const canvas = ref.current;
     const { w, h } = sizeRef.current;
-    if (!canvas || w <= 0 || h <= 0) return;
-    if (ctxRef.current === undefined) ctxRef.current = canvas.getContext('2d');
+    if (!canvas || w <= 0 || h <= 0) { return; }
+    if (ctxRef.current === undefined) { ctxRef.current = canvas.getContext('2d'); }
     const ctx = ctxRef.current;
-    if (!ctx) return;
+    if (!ctx) { return; }
     const bw = Math.max(1, Math.round(w * dpr));
     const bh = Math.max(1, Math.round(h * dpr));
     if (canvas.width !== bw || canvas.height !== bh) { canvas.width = bw; canvas.height = bh; }
@@ -69,10 +70,10 @@ export function FxCanvas({ className, dpr = 1, active, reduced, onFrame, stillT 
 
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas || typeof IntersectionObserver === 'undefined') return undefined;
+    if (!canvas || typeof IntersectionObserver === 'undefined') { return undefined; }
     const io = new IntersectionObserver((entries) => {
       const last = entries[entries.length - 1];
-      if (last) setOnScreen(!!last.isIntersecting);
+      if (last) { setOnScreen(!!last.isIntersecting); }
     });
     io.observe(canvas);
     return () => io.disconnect();
@@ -80,17 +81,17 @@ export function FxCanvas({ className, dpr = 1, active, reduced, onFrame, stillT 
 
   useEffect(() => {
     const canvas = ref.current;
-    if (!canvas) return undefined;
+    if (!canvas) { return undefined; }
     const measure = () => {
       const r = canvas.getBoundingClientRect();
       const w = Math.round(r.width);
       const h = Math.round(r.height);
-      if (w === sizeRef.current.w && h === sizeRef.current.h) return;
+      if (w === sizeRef.current.w && h === sizeRef.current.h) { return; }
       sizeRef.current = { w, h };
       repaint(); // resizing the backing store clears it: draw again now, not on the next tick
     };
     measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
+    if (typeof ResizeObserver === 'undefined') { return undefined; }
     const ro = new ResizeObserver(measure);
     ro.observe(canvas);
     return () => ro.disconnect();
@@ -106,7 +107,7 @@ export function FxCanvas({ className, dpr = 1, active, reduced, onFrame, stillT 
   }, [repaint]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (redrawKey !== undefined) repaint(); }, [redrawKey]);
+  useEffect(() => { if (redrawKey !== undefined) { repaint(); } }, [redrawKey]);
 
   return <canvas ref={ref} className={className ? `kb-fx ${className}` : 'kb-fx'} aria-hidden="true" />;
 }

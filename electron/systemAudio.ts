@@ -5,8 +5,8 @@
 // server, so it is not offered (.dev/docs/CAPTURE-SOURCES-BULK-SPEC.md §1).
 
 export function systemAudioSupported(platform: string, systemVersion: string): boolean {
-  if (platform === 'win32') return true;
-  if (platform !== 'darwin') return false;
+  if (platform === 'win32') { return true; }
+  if (platform !== 'darwin') { return false; }
   const [major = 0, minor = 0] = systemVersion.split('.').map((part) => Number.parseInt(part, 10) || 0);
   return major > 14 || (major === 14 && minor >= 2);
 }
@@ -22,7 +22,7 @@ const MAC_PRIVACY_PANES: Record<PrivacyPane, string> = {
 
 /** Fixed destination for a named pane (macOS only); anything else gets null, never a renderer URL. */
 export function privacySettingsUrl(platform: string, pane: unknown): string | null {
-  if (platform !== 'darwin' || typeof pane !== 'string' || !Object.hasOwn(MAC_PRIVACY_PANES, pane)) return null;
+  if (platform !== 'darwin' || typeof pane !== 'string' || !Object.hasOwn(MAC_PRIVACY_PANES, pane)) { return null; }
   return MAC_PRIVACY_PANES[pane as PrivacyPane];
 }
 
@@ -38,7 +38,7 @@ export function mediaAccessOf(
   read: (kind: 'microphone' | 'screen') => string,
 ): { microphone: MediaAccessStatus; screen: MediaAccessStatus } {
   const one = (kind: 'microphone' | 'screen'): MediaAccessStatus => {
-    if (platform !== 'darwin') return 'unknown';
+    if (platform !== 'darwin') { return 'unknown'; }
     try {
       const value = read(kind);
       return STATUSES.has(value) ? (value as MediaAccessStatus) : 'unknown';

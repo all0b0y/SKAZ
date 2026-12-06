@@ -5,10 +5,10 @@ import { Segmented, Switch, SQUISH_MS } from './Controls';
 
 /* SquishSwitch (stage 6, B10): the knob stretches while it travels (14 → 20 → 14 px); calm/off none. */
 
-interface FakeAnimation { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }
+interface FakeAnimation { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
 function stubAnimate() {
-  const played: FakeAnimation[] = [];
-  (HTMLElement.prototype as unknown as { animate?: unknown }).animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+  const played: Array<FakeAnimation> = [];
+  (HTMLElement.prototype as unknown as { animate?: unknown }).animate = function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
     played.push({ el: this, frames, opts });
     return { cancel: vi.fn(), finish: vi.fn() };
   };
@@ -24,7 +24,7 @@ function Harness({ start = false }: { start?: boolean }) {
   const [on, setOn] = useState(start);
   return <Switch label="Sounds" checked={on} onChange={setOn} />;
 }
-const knobAnims = (played: FakeAnimation[]) => played.filter((a) => a.el.classList.contains('kb-switch__knob'));
+const knobAnims = (played: Array<FakeAnimation>) => played.filter((a) => a.el.classList.contains('kb-switch__knob'));
 
 describe('SquishSwitch (B10)', () => {
   it('nothing plays on the first render', () => {

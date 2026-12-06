@@ -1,6 +1,7 @@
 import { useReducedMotion } from '../ui/motionLevel';
 import type { ReactNode } from 'react';
-import { m, type Transition } from 'motion/react';
+import { m } from 'motion/react';
+import type { Transition } from 'motion/react';
 
 /**
  * First-launch illustrations (decisions 32/33): 118px, "lines" style (outline), drawn with
@@ -10,7 +11,7 @@ import { m, type Transition } from 'motion/react';
 export type ArtStep = 'lang' | 'agent' | 'speech' | 'library' | 'summary';
 export type SummaryTone = 'ok' | 'warn' | 'err';
 
-const LOOP = (duration: number, times: number[], delay = 0): Transition => ({
+const LOOP = (duration: number, times: Array<number>, delay = 0): Transition => ({
   duration, times, delay, repeat: Infinity, ease: 'easeInOut',
 });
 

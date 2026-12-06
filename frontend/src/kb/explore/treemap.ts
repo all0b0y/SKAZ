@@ -14,7 +14,7 @@ export type TreemapRect<T> = T & {
  * Lays out positive-weight items inside `[x, y, w, h]` minimizing aspect ratio distortion.
  */
 export function squarify<T extends WeightedItem>(
-  items: readonly T[],
+  items: ReadonlyArray<T>,
   startX: number,
   startY: number,
   startW: number,
@@ -28,27 +28,27 @@ export function squarify<T extends WeightedItem>(
   const out: Array<TreemapRect<T>> = [];
   const rest = positive.slice();
   const total = rest.reduce((sum, item) => sum + item.weight, 0);
-  if (total <= 0) return [];
+  if (total <= 0) { return []; }
 
   let x = startX;
   let y = startY;
   let w = startW;
   let h = startH;
   const k = (w * h) / total;
-  let row: T[] = [];
+  let row: Array<T> = [];
 
-  const worst = (r: readonly T[], side: number): number => {
-    if (r.length === 0 || side <= 0) return Number.POSITIVE_INFINITY;
+  const worst = (r: ReadonlyArray<T>, side: number): number => {
+    if (r.length === 0 || side <= 0) { return Number.POSITIVE_INFINITY; }
     let sum = 0;
     let maxArea = Number.NEGATIVE_INFINITY;
     let minArea = Number.POSITIVE_INFINITY;
     for (const item of r) {
       const area = item.weight * k;
       sum += area;
-      if (area > maxArea) maxArea = area;
-      if (area < minArea) minArea = area;
+      if (area > maxArea) { maxArea = area; }
+      if (area < minArea) { minArea = area; }
     }
-    if (sum <= 0 || minArea <= 0) return Number.POSITIVE_INFINITY;
+    if (sum <= 0 || minArea <= 0) { return Number.POSITIVE_INFINITY; }
     const sideSq = side * side;
     const sumSq = sum * sum;
     return Math.max((sideSq * maxArea) / sumSq, sumSq / (sideSq * minArea));

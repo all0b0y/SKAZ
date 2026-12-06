@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon, IconButton, Menu, type MenuItem } from '../../ui';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { Icon, IconButton, Menu } from '../../ui';
+import type { MenuItem } from '../../ui';
 
 export interface ChatTabItem {
   id: string;
@@ -20,7 +22,7 @@ export interface TabOverflowState {
 }
 
 export interface ChatTabStripProps {
-  tabs: readonly ChatTabItem[];
+  tabs: ReadonlyArray<ChatTabItem>;
   activeId: string | null;
   onSelect: (chatId: string) => void;
   onClose: (chatId: string) => void;
@@ -35,9 +37,13 @@ export interface ChatTabStripProps {
 }
 
 export function measureTabOverflow(track: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'scrollLeft'> | null): TabOverflowState {
-  if (!track) return { overflowing: false, canScrollLeft: false, canScrollRight: false };
+  if (!track) {
+    return { overflowing: false, canScrollLeft: false, canScrollRight: false };
+  }
   const overflowing = track.scrollWidth > track.clientWidth + 1;
-  if (!overflowing) return { overflowing: false, canScrollLeft: false, canScrollRight: false };
+  if (!overflowing) {
+    return { overflowing: false, canScrollLeft: false, canScrollRight: false };
+  }
   return {
     overflowing: true,
     canScrollLeft: track.scrollLeft > 1,
@@ -49,7 +55,9 @@ export function ensureTabVisible(
   track: Pick<HTMLElement, 'scrollWidth' | 'clientWidth' | 'scrollLeft'> | null,
   item: Pick<HTMLElement, 'offsetLeft' | 'offsetWidth'> & Partial<Pick<HTMLElement, 'scrollIntoView'>> | null,
 ): boolean {
-  if (!track || !item) return false;
+  if (!track || !item) {
+    return false;
+  }
   if (track.scrollWidth > track.clientWidth + 1 && item.offsetWidth > 0) {
     const left = item.offsetLeft;
     const right = left + item.offsetWidth;
@@ -68,9 +76,15 @@ export function ensureTabVisible(
 }
 
 function statusNote(tab: ChatTabItem, isActive: boolean): string | undefined {
-  if (tab.waiting) return 'Waiting';
-  if (tab.working) return 'Working';
-  if (tab.unread && !isActive) return 'New';
+  if (tab.waiting) {
+    return 'Waiting';
+  }
+  if (tab.working) {
+    return 'Working';
+  }
+  if (tab.unread && !isActive) {
+    return 'New';
+  }
   return undefined;
 }
 
@@ -120,21 +134,29 @@ export function ChatTabStrip({
   const reveal = useCallback((id: string) => {
     const track = trackRef.current;
     const item = itemRefs.current.get(id);
-    if (!track || !item) return;
+    if (!track || !item) {
+      return;
+    }
     ensureTabVisible(track, item);
     revealed.current = { id, left: track.scrollLeft };
   }, []);
 
   useLayoutEffect(() => {
-    if (activeId) reveal(activeId);
-    else revealed.current = null;
+    if (activeId) {
+      reveal(activeId);
+    }
+    else {
+      revealed.current = null;
+    }
   }, [activeId, reveal]);
 
   useLayoutEffect(syncOverflow, [tabs, activeId, syncOverflow]);
 
   useLayoutEffect(() => {
     const pending = pendingFocusRef.current;
-    if (!pending) return;
+    if (!pending) {
+      return;
+    }
     pendingFocusRef.current = null;
     if (pending.empty) {
       // Run after commitLayoutEffects finishes so a newly mounted sibling empty state has attached its ref.
@@ -151,7 +173,9 @@ export function ChatTabStrip({
   }, [tabs, menuOpen, onEmptyFocus, reveal]);
 
   useLayoutEffect(() => {
-    if (!focusSeq || !focusTabId) return;
+    if (!focusSeq || !focusTabId) {
+      return;
+    }
     const btn = tabRefs.current.get(focusTabId);
     if (btn) {
       reveal(focusTabId);
@@ -161,12 +185,16 @@ export function ChatTabStrip({
 
   useEffect(() => {
     const track = trackRef.current;
-    if (!track) return undefined;
+    if (!track) {
+      return undefined;
+    }
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       // The header may shrink as its controls mount. Finish revealing the selection only while
       // the track remains where selection/focus put it; manual browsing owns its new position.
       const last = revealed.current;
-      if (last && track.scrollLeft === last.left) reveal(last.id);
+      if (last && track.scrollLeft === last.left) {
+        reveal(last.id);
+      }
       syncOverflow();
     });
     ro?.observe(track);
@@ -174,12 +202,16 @@ export function ChatTabStrip({
   }, [tabs.length, syncOverflow, reveal]);
 
   useEffect(() => {
-    if (!overflow.overflowing && menuOpen) setMenuOpen(false);
+    if (!overflow.overflowing && menuOpen) {
+      setMenuOpen(false);
+    }
   }, [overflow.overflowing, menuOpen]);
 
   const scrollByStep = (dir: -1 | 1) => {
     const track = trackRef.current;
-    if (!track) return;
+    if (!track) {
+      return;
+    }
     const step = Math.max(140, Math.floor(track.clientWidth * 0.6));
     const max = Math.max(0, track.scrollWidth - track.clientWidth);
     track.scrollLeft = Math.max(0, Math.min(max, track.scrollLeft + dir * step));
@@ -187,17 +219,31 @@ export function ChatTabStrip({
   };
 
   const handleTabKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
-    if (tabs.length === 0) return;
+    if (tabs.length === 0) {
+      return;
+    }
     let nextIndex: number | null = null;
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length;
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = tabs.length - 1;
-    if (nextIndex === null) return;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % tabs.length;
+    }
+    else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + tabs.length) % tabs.length;
+    }
+    else if (event.key === 'Home') {
+      nextIndex = 0;
+    }
+    else if (event.key === 'End') {
+      nextIndex = tabs.length - 1;
+    }
+    if (nextIndex === null) {
+      return;
+    }
 
     event.preventDefault();
     const target = tabs[nextIndex];
-    if (!target) return;
+    if (!target) {
+      return;
+    }
     onSelect(target.id);
     reveal(target.id);
     tabRefs.current.get(target.id)?.focus({ preventScroll: true });
@@ -211,7 +257,7 @@ export function ChatTabStrip({
 
   const hasActiveInTabs = activeId !== null && tabs.some((t) => t.id === activeId);
 
-  const menuItems: MenuItem[] = tabs.map((tab) => {
+  const menuItems: Array<MenuItem> = tabs.map((tab) => {
     const isActive = tab.id === activeId;
     return {
       id: tab.id,
@@ -243,7 +289,9 @@ export function ChatTabStrip({
         role="tablist"
         aria-label="Open chats"
         onScroll={(event) => {
-          if (revealed.current?.left !== event.currentTarget.scrollLeft) revealed.current = null;
+          if (revealed.current?.left !== event.currentTarget.scrollLeft) {
+            revealed.current = null;
+          }
           syncOverflow();
         }}
       >
@@ -254,8 +302,12 @@ export function ChatTabStrip({
             <div
               key={tab.id}
               ref={(el) => {
-                if (el) itemRefs.current.set(tab.id, el);
-                else itemRefs.current.delete(tab.id);
+                if (el) {
+                  itemRefs.current.set(tab.id, el);
+                }
+                else {
+                  itemRefs.current.delete(tab.id);
+                }
               }}
               className="kb-chattabs__item"
               role="presentation"
@@ -265,8 +317,12 @@ export function ChatTabStrip({
             >
               <button
                 ref={(el) => {
-                  if (el) tabRefs.current.set(tab.id, el);
-                  else tabRefs.current.delete(tab.id);
+                  if (el) {
+                    tabRefs.current.set(tab.id, el);
+                  }
+                  else {
+                    tabRefs.current.delete(tab.id);
+                  }
                 }}
                 id={`${baseId}-tab-${tab.id}`}
                 type="button"

@@ -32,23 +32,23 @@ describe('Web execution is independent of its permission', () => {
     if (execution === 'done') {
       expect(screen.getByText('Done', { exact: true })).toBeInTheDocument();
       expect(screen.getByText('0 links', { exact: true })).toBeInTheDocument();
-    } else expect(screen.queryByText('Done', { exact: true })).toBeNull();
+    } else { expect(screen.queryByText('Done', { exact: true })).toBeNull(); }
   });
 
   it('running time starts at the stored start; terminal time stays frozen after reopening', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(Date.parse(START) + 2_000);
+    vi.setSystemTime(Date.parse(START) + 2000);
     const running = part({ execution: 'running', started_at: START });
     const { container, show } = view(running);
     expect(container.querySelector('.kb-web__time')).toHaveTextContent('2.0 s');
     act(() => { vi.advanceTimersByTime(500); });
     expect(container.querySelector('.kb-web__time')).toHaveTextContent('2.5 s');
     const globe = container.querySelector('[data-stipple-globe]');
-    show({ ...running, execution: 'done', duration_ms: 2_450,
+    show({ ...running, execution: 'done', duration_ms: 2450,
       links: [{ title: 'Example', url: 'https://example.org', site: 'example.org' }] });
     expect(container.querySelector('[data-stipple-globe]')).toBe(globe);
     expect(globe).toHaveAttribute('data-completion', 'glow');
-    act(() => { vi.advanceTimersByTime(5_000); });
+    act(() => { vi.advanceTimersByTime(5000); });
     expect(container.querySelector('.kb-web__time')).toHaveTextContent('2.4 s');
     expect(container.querySelector('[data-stipple-globe]')).toHaveAttribute('data-completion', 'still');
   });
@@ -57,7 +57,7 @@ describe('Web execution is independent of its permission', () => {
     const { container, show } = view(part({ links: [{ title: 'Example', url: 'https://example.org', site: 'example.org' }] }));
     expect(screen.getByRole('group', { name: 'Search result unknown: entropy' })).toBeInTheDocument();
     expect(screen.queryByText('Done', { exact: true })).toBeNull();
-    show(part({ execution: 'running', started_at: START, duration_ms: 5_000 }), false);
+    show(part({ execution: 'running', started_at: START, duration_ms: 5000 }), false);
     expect(screen.getByRole('group', { name: 'Search result unknown: entropy' })).toBeInTheDocument();
     expect(container.querySelector('[data-stipple-globe], .kb-web__time')).toBeNull();
   });

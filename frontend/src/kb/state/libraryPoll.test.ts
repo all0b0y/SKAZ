@@ -9,7 +9,7 @@ describe('Following a library scan (L4)', () => {
   it('a backend that is down is asked less and less often, not every 1.5 s forever', async () => {
     vi.useFakeTimers();
     const indexing = { state: 'ready', indexing: true } as unknown as KbLibrary;
-    const calls: number[] = [];
+    const calls: Array<number> = [];
     let first = true;
     const client = {
       library: vi.fn(async () => {

@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, m } from 'motion/react';
 import { useMotionLevel, useStillIndicators } from '../motionLevel';
-import { HOLD_MS, type PointerFeedback } from './pointerSelection';
+import { HOLD_MS } from './pointerSelection';
+import type { PointerFeedback } from './pointerSelection';
 
 /** Gesture feedback only; the timer/selected ids, never an animation, decide the outcome. */
 export function SelectionFeedback({ feedback }: { feedback: PointerFeedback | null }) {
@@ -11,16 +12,20 @@ export function SelectionFeedback({ feedback }: { feedback: PointerFeedback | nu
   const pulse = useRef<Animation | null>(null);
   useEffect(() => {
     if (level !== 'full' || still) { pulse.current?.cancel(); pulse.current = null; return; }
-    if (feedback?.kind !== 'hold' || feedback.phase !== 'held') return;
+    if (feedback?.kind !== 'hold' || feedback.phase !== 'held') {
+      return;
+    }
     pulse.current?.cancel();
     const animation = feedback.row.animate?.([{ transform: 'scale(1.025)' }, { transform: 'none' }],
       { duration: 260, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
     pulse.current = animation ?? null;
-    const release = () => { if (pulse.current === animation) pulse.current = null; };
+    const release = () => { if (pulse.current === animation) { pulse.current = null; } };
     void animation?.finished.then(release, release);
   }, [feedback, level, still]);
   useEffect(() => () => { pulse.current?.cancel(); }, []);
-  if (typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') {
+    return null;
+  }
   const hold = feedback?.kind === 'hold' ? feedback : null;
   const ring = (done: boolean) => (
     <svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true">

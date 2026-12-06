@@ -1,5 +1,6 @@
 import { useUi } from '../../state/context';
-import { ReaderHeader, type ReaderHeaderProps } from './ReaderHeader';
+import { ReaderHeader } from './ReaderHeader';
+import type { ReaderHeaderProps } from './ReaderHeader';
 
 type ReaderPanelHeaderProps = Omit<ReaderHeaderProps, 'expanded' | 'onBack' | 'onClose' | 'onToggleExpanded'>;
 

@@ -15,8 +15,10 @@ import { renderKb, storedPrefs } from '../test/renderKb';
 import { DEFAULT_FILTERS, writeFilters } from './filters';
 import { ExploreSection } from './ExploreSection';
 import { exploreState } from './exploreState';
-import { SearchPage, importNote, liveSteps, splitTerms, type SearchPageProps } from './SearchPage';
-import { exploreClients, exploreHarness, exploreWorld, findingFixture, searchFixture, sent, serveExplore, type ExploreWorld } from './test/fixtures';
+import { SearchPage, importNote, liveSteps, splitTerms } from './SearchPage';
+import type { SearchPageProps } from './SearchPage';
+import { exploreClients, exploreHarness, exploreWorld, findingFixture, searchFixture, sent, serveExplore } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
 beforeAll(() => {
@@ -146,7 +148,7 @@ describe('FX-4 — the search page splits only when a paper is open', () => {
     store.getState().setExploreListWidth(520);
     expect(JSON.parse(keep.get(PREFS_KEY)!).exploreListWidth).toBe(520);
     expect(createPrefsStore(storage).getState().exploreListWidth).toBe(520);
-    store.getState().setExploreListWidth(99999);
+    store.getState().setExploreListWidth(99_999);
     expect(store.getState().exploreListWidth).toBe(EXPLORE_LIST_MAX);
     store.getState().setExploreListWidth(1);
     expect(store.getState().exploreListWidth).toBe(EXPLORE_LIST_MIN);
@@ -205,7 +207,7 @@ describe('FX-5 — the live line of steps while a search runs', () => {
   });
 
   it('liveSteps maps each stage to its step (ready still shows the comparison active)', () => {
-    const at = (stage: string) => liveSteps(searchFixture('s', 'S', { stage }) as KbSearch).findIndex((s) => s.on);
+    const at = (stage: string) => liveSteps(searchFixture('s', 'S', { stage })).findIndex((s) => s.on);
     expect(at('plan')).toBe(0);
     expect(at('collect')).toBe(1);
     expect(at('rules')).toBe(1);

@@ -18,7 +18,7 @@ export interface ActivityEntry {
 }
 
 interface ActivitySnapshot {
-  entries: ActivityEntry[];
+  entries: Array<ActivityEntry>;
   capacity: number;
   dropped: number;
 }
@@ -62,7 +62,7 @@ export function ActivityLogRow() {
     setState((s) => ({ ...s, loading: true }));
     try {
       const res = await bridge.request<ActivitySnapshot>({ method: 'GET', path: '/logs', query: { limit: 200 } });
-      if (!res.ok) throw new Error(res.detail);
+      if (!res.ok) { throw new Error(res.detail); }
       setState({ data: res.data, error: null, loading: false });
     } catch (error) {
       setState((s) => ({ data: s.data, error: error instanceof Error && error.message ? error.message : 'Unknown error', loading: false }));

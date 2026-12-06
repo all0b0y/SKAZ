@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { KbDiscussFinding } from '../../api/kb/types.gen';
-import { createExploreClient, type ExploreClient } from '../api/explore';
+import { createExploreClient } from '../api/explore';
+import type { ExploreClient } from '../api/explore';
 import { errorText } from '../api/client';
 import { useOptionalServices } from '../state/context';
 import { Button, Icon } from '../ui';
@@ -28,11 +29,11 @@ export function DiscussPaperBar({
     setBusy(Boolean(finding.importing));
   }, [finding.finding_id, finding.material_id, finding.importing]);
 
-  if (materialId) return null;
+  if (materialId) { return null; }
 
   const add = async () => {
     const client = givenExplore ?? (services ? createExploreClient(services.client) : null);
-    if (!client || busy) return;
+    if (!client || busy) { return; }
     setBusy(true);
     try {
       const res = await client.add_to_materials(finding.finding_id);

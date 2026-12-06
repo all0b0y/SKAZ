@@ -247,7 +247,7 @@ describe('A deleted material leaves every list (user bug 1016-1)', () => {
 });
 
 /** A DataTransfer for jsdom drags: data by type, `types`, and dropped files. */
-function dataTransfer(files: File[] = []) {
+function dataTransfer(files: Array<File> = []) {
   const data = new Map<string, string>();
   return {
     setData: (k: string, v: string) => { data.set(k, v); },

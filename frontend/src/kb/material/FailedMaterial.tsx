@@ -33,8 +33,8 @@ export function FailedMaterial({ material, onDelete, onRetried }: {
     try {
       await client.call('POST /kb/imports/{material_id}/retry', { path: { material_id: material.id } });
       onRetried();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

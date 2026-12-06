@@ -4,7 +4,8 @@
 // exercised by the Electron smoke (kb-shell).
 
 import type { BridgeApi, BridgeRequest, JsonResponse } from '../../api/bridge';
-import { fakeDictate, serveFake, type FakeWorld } from './fakeKb';
+import { fakeDictate, serveFake } from './fakeKb';
+import type { FakeWorld } from './fakeKb';
 import { chatWorld } from './fixtures';
 
 export interface BrowserFake {

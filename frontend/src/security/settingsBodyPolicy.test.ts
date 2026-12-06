@@ -23,11 +23,11 @@ describe('PUT /settings from the renderer', () => {
       { asr: { provider: 'openrouter', model: 'x' } },
       { native_recording_mode: 'transcription', cloud_consent: true },
       { input_device_id: 'mic', openai_transcription_model: 'whisper-1' },
-    ]) expect(put(body), JSON.stringify(body)).toMatch(/not allowed/);
+    ]) { expect(put(body), JSON.stringify(body)).toMatch(/not allowed/); }
   });
 
   it('refuses a body that is not a plain object', () => {
-    for (const body of [null, [], 'cloud_consent', 1]) expect(put(body), String(body)).toMatch(/not allowed|object/);
+    for (const body of [null, [], 'cloud_consent', 1]) { expect(put(body), String(body)).toMatch(/not allowed|object/); }
   });
 
   it('leaves other routes alone', () => {

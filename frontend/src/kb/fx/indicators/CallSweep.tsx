@@ -11,11 +11,11 @@ import { CALL_SWEEP_STILL_T, callSweepPoints, drawCallSweep } from './sweep';
  */
 export function CallSweep({ className }: { className?: string }) {
   const still = useStillIndicators() ?? false;
-  const cache = useRef<{ w: number; h: number; pts: Pt[] } | null>(null);
+  const cache = useRef<{ w: number; h: number; pts: Array<Pt> } | null>(null);
   return (
     <FxCanvas className={className ? `kb-fx-sweep ${className}` : 'kb-fx-sweep'} dpr={1} active reduced={still} stillT={CALL_SWEEP_STILL_T}
       onFrame={(ctx, w, h, t, _dt, colors) => {
-        if (!cache.current || cache.current.w !== w || cache.current.h !== h) cache.current = { w, h, pts: callSweepPoints(w, h) };
+        if (!cache.current || cache.current.w !== w || cache.current.h !== h) { cache.current = { w, h, pts: callSweepPoints(w, h) }; }
         drawCallSweep(ctx, cache.current.pts, w, t, colors);
       }} />
   );

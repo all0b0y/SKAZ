@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BackgroundJobs, POLL_MS, TRAY_SOURCE, trayLine, type JobSummary } from './backgroundJobs';
+import { BackgroundJobs, POLL_MS, TRAY_SOURCE, trayLine } from './backgroundJobs';
+import type { JobSummary } from './backgroundJobs';
 
 const job = (over: Partial<JobSummary> = {}): JobSummary => ({
   owner: 'weekly', state: 'running', stage: 'collect', updated_at: '2026-11-11T10:00:00Z', ...over,
 });
 
-function harness(answers: unknown[]) {
+function harness(answers: Array<unknown>) {
   const getJson = vi.fn(async () => answers.shift() ?? null);
   const blocker = { start: vi.fn(() => 7), stop: vi.fn() };
   const tray = { set: vi.fn() };

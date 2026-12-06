@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useRef, type ReactNode } from 'react';
+import { useRef } from 'react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InlineMarkdown } from '../Markdown';
 import { FindInChatPanel } from './FindInChatPanel';
@@ -52,8 +53,8 @@ function mockScroller() {
   Object.defineProperty(scroll, 'scrollTo', {
     configurable: true,
     value: vi.fn(({ top, left }: ScrollToOptions) => {
-      if (top !== undefined) scroll.scrollTop = top;
-      if (left !== undefined) scroll.scrollLeft = left;
+      if (top !== undefined) { scroll.scrollTop = top; }
+      if (left !== undefined) { scroll.scrollLeft = left; }
     }),
   });
   return scroll;

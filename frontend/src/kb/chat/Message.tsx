@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { copyToClipboard } from '../../lib/clipboard';
 import type { KbAnswerBlockPart, KbAnswerFrame, KbCitation, KbMessage, KbMessageInput, KbMessagePart, KbWikiFixPart } from '../../api/kb/types.gen';
 import { Button, Icon, IconButton, useCopied, useIconPlay } from '../ui';
@@ -24,7 +25,8 @@ import { KnowledgeNotice, usesGeneralKnowledge } from './KnowledgeNotice';
 import { TextOnlyDisclosure } from '../composer/visualFallback041/TextOnlyDisclosure';
 import { NotFromSources } from '../searchRules/NotFromSources';
 import { splitWindow, TimeWindowChip } from '../searchRules/TimeWindow';
-import { QuestionActionsRow, QuestionEditor, type QuestionActions } from './QuestionActions';
+import { QuestionActionsRow, QuestionEditor } from './QuestionActions';
+import type { QuestionActions } from './QuestionActions';
 import { ThoughtLine } from './ThoughtLine';
 import { isMemoryPart } from '../me/api';
 import type { KbMemoryPart } from '../../api/kb/types.gen';
@@ -43,11 +45,11 @@ import { AnswerFrames } from './videoFrames041/AnswerFrames';
 
 /** An inline slot: a run of source citations (one claim) or a wiki page chip. */
 export type InlineSlot =
-  | { type: 'cites'; citations: KbCitation[] }
+  | { type: 'cites'; citations: Array<KbCitation> }
   | Extract<KbMessagePart, { type: 'page' }>;
 
 type Block =
-  | { kind: 'inline'; pieces: Array<string | number>; slots: InlineSlot[] }
+  | { kind: 'inline'; pieces: Array<string | number>; slots: Array<InlineSlot> }
   | { kind: 'connection'; part: Extract<KbMessagePart, { type: 'connection' }> }
   | { kind: 'file'; part: Extract<KbMessagePart, { type: 'file' }> }
   | { kind: 'permission'; part: KbPermissionPart }
@@ -63,8 +65,8 @@ type Block =
  * standing next to each other (only spaces between) are one claim's sources: one slot, so the
  * marks merge duplicates; the spaces before them go, so the number sits on the sentence.
  */
-export function toBlocks(parts: readonly AnyMessagePart[]): Block[] {
-  const out: Block[] = [];
+export function toBlocks(parts: ReadonlyArray<AnyMessagePart>): Array<Block> {
+  const out: Array<Block> = [];
   let run: Extract<Block, { kind: 'inline' }> | null = null;
   let pendingSpace: string | null = null;
   const lastCites = () => {
@@ -73,11 +75,11 @@ export function toBlocks(parts: readonly AnyMessagePart[]): Block[] {
     return slot?.type === 'cites' ? slot : null;
   };
   const flushSpace = () => {
-    if (pendingSpace !== null && run) run.pieces.push(pendingSpace);
+    if (pendingSpace !== null && run) { run.pieces.push(pendingSpace); }
     pendingSpace = null;
   };
   for (const part of parts) {
-    if (part.type === 'tool' || part.type === 'knowledge' || part.type === 'text_only') continue;
+    if (part.type === 'tool' || part.type === 'knowledge' || part.type === 'text_only') { continue; }
     if (part.type === 'file') {
       flushSpace();
       run = null;
@@ -136,7 +138,7 @@ export function toBlocks(parts: readonly AnyMessagePart[]): Block[] {
       if (open) { pendingSpace = null; open.citations.push(part.citation); continue; }
       flushSpace();
       const prev = run.pieces.at(-1);
-      if (typeof prev === 'string') run.pieces[run.pieces.length - 1] = prev.replace(/[ \t]+$/, '');
+      if (typeof prev === 'string') { run.pieces[run.pieces.length - 1] = prev.replace(/[ \t]+$/, ''); }
       run.pieces.push(run.slots.length);
       run.slots.push({ type: 'cites', citations: [part.citation] });
       continue;
@@ -150,36 +152,36 @@ export function toBlocks(parts: readonly AnyMessagePart[]): Block[] {
 }
 
 /** Every citation of an answer in reading order: the numbering of its sources. */
-export function answerCitations(parts: KbMessagePart[]): KbCitation[] {
+export function answerCitations(parts: Array<KbMessagePart>): Array<KbCitation> {
   return parts.flatMap((p) => {
-    if (p.type === 'cite') return [p.citation];
-    if (p.type === 'connection') return p.folders.map((f) => f.citation);
-    if (p.type === 'answer_block') return p.sources.flatMap((s) => (s.type === 'cite' ? [s.citation] : [])); // P1
+    if (p.type === 'cite') { return [p.citation]; }
+    if (p.type === 'connection') { return p.folders.map((f) => f.citation); }
+    if (p.type === 'answer_block') { return p.sources.flatMap((s) => (s.type === 'cite' ? [s.citation] : [])); } // P1
     return [];
   });
 }
 
 /** Plain text of an answer for "Copy": the words, chips as their names. */
-export function plainText(parts: KbMessagePart[]): string {
+export function plainText(parts: Array<KbMessagePart>): string {
   return parts.map((p) => {
-    if (p.type === 'text') return p.text;
-    if (p.type === 'cite') return p.citation.material_title ?? '';
-    if (p.type === 'page') return p.page.title;
-    if (p.type === 'connection') return `\n${p.folders.map((f) => `${f.folder_name}: ${f.text}`).join('\n')}\n${p.inference}\n`;
-    if (p.type === 'answer_block') return p.markdown ? `\n\n${p.markdown}\n\n` : ''; // P1: the block's Markdown
+    if (p.type === 'text') { return p.text; }
+    if (p.type === 'cite') { return p.citation.material_title ?? ''; }
+    if (p.type === 'page') { return p.page.title; }
+    if (p.type === 'connection') { return `\n${p.folders.map((f) => `${f.folder_name}: ${f.text}`).join('\n')}\n${p.inference}\n`; }
+    if (p.type === 'answer_block') { return p.markdown ? `\n\n${p.markdown}\n\n` : ''; } // P1: the block's Markdown
     return '';
   }).join('').trim();
 }
 
-function Parts({ chatId, messageId, parts, working }: { chatId: string; messageId: string; parts: readonly AnyMessagePart[]; working: boolean }) {
+function Parts({ chatId, messageId, parts, working }: { chatId: string; messageId: string; parts: ReadonlyArray<AnyMessagePart>; working: boolean }) {
   const open = useOpenDocument();
   const { ui } = useServices();
   return (
     <>
       {composeBlocks(toBlocks(parts)).map((b, i) => {
-        if (b.kind === 'file') return <ResultFile key={b.part.id} file={b.part} chatId={chatId} messageId={messageId} />;
-        if (b.kind === 'answers') return <AnswerBlocks key={b.parts[0]!.id} parts={b.parts} />; // P1 decision 2
-        if (b.kind === 'connection') return <ConnectionBlock key={i} folders={b.part.folders} inference={b.part.inference} page={b.part.page} />;
+        if (b.kind === 'file') { return <ResultFile key={b.part.id} file={b.part} chatId={chatId} messageId={messageId} />; }
+        if (b.kind === 'answers') { return <AnswerBlocks key={b.parts[0]!.id} parts={b.parts} />; } // P1 decision 2
+        if (b.kind === 'connection') { return <ConnectionBlock key={i} folders={b.part.folders} inference={b.part.inference} page={b.part.page} />; }
         if (b.kind === 'permission') {
           const partId = b.part.id;
           return (
@@ -187,12 +189,12 @@ function Parts({ chatId, messageId, parts, working }: { chatId: string; messageI
               onReview={() => ui.getState().openReview(chatId, partId)} />
           );
         }
-        if (b.kind === 'question') return <QuestionBlock key={b.part.id} chatId={chatId} part={b.part} />;
-        if (b.kind === 'study') return <StudyInChat key={b.part.id} chatId={chatId} part={b.part} />;
-        if (b.kind === 'web') return <WebSearchCard key={b.part.id} chatId={chatId} part={b.part} working={working} />;
-        if (b.kind === 'memory') return <MemoryChip key={b.part.edit_id} part={b.part} />;
-        if (b.kind === 'answer') return <AnswerBlock key={b.part.id} part={b.part} />;
-        if (b.kind === 'fix') return <WikiFixCard key={b.part.id} chatId={chatId} part={b.part} />;
+        if (b.kind === 'question') { return <QuestionBlock key={b.part.id} chatId={chatId} part={b.part} />; }
+        if (b.kind === 'study') { return <StudyInChat key={b.part.id} chatId={chatId} part={b.part} />; }
+        if (b.kind === 'web') { return <WebSearchCard key={b.part.id} chatId={chatId} part={b.part} working={working} />; }
+        if (b.kind === 'memory') { return <MemoryChip key={b.part.edit_id} part={b.part} />; }
+        if (b.kind === 'answer') { return <AnswerBlock key={b.part.id} part={b.part} />; }
+        if (b.kind === 'fix') { return <WikiFixCard key={b.part.id} chatId={chatId} part={b.part} />; }
         return <InlineMarkdown key={i} pieces={b.pieces} slot={(index, key) => <InlinePart key={key} part={b.slots[index]!} />} />;
       })}
     </>
@@ -200,9 +202,9 @@ function Parts({ chatId, messageId, parts, working }: { chatId: string; messageI
 }
 
 function retryText(iso: string | null): string {
-  if (!iso) return '';
+  if (!iso) { return ''; }
   const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return '';
+  if (Number.isNaN(t.getTime())) { return ''; }
   const today = new Date().toDateString() === t.toDateString();
   const time = t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   return today ? ` The limit resets at ${time}.` : ` The limit resets on ${t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${time}.`;
@@ -230,7 +232,7 @@ export interface AnswerActions {
 
 /** One assistant answer: parts, the interruption card, and the actions under it. */
 export function AssistantMessage({ chatId, message, actions, frames = [] }: {
-  chatId: string; message: KbMessage; actions: AnswerActions; frames?: readonly KbAnswerFrame[];
+  chatId: string; message: KbMessage; actions: AnswerActions; frames?: ReadonlyArray<KbAnswerFrame>;
 }) {
   const [copied, setCopied] = useCopied();
   // Feedback motion (animated-icons spec): the ✓ draws itself after a copy, the arrow turns on Regenerate.
@@ -291,7 +293,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
             onClick={async () => {
               const ok = await copyToClipboard(plainText(message.parts));
               setCopied(ok);
-              if (ok) replayCopy();
+              if (ok) { replayCopy(); }
             }} />
           <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
             onClick={() => { replayRegen(); actions.onRegenerate(); }} />
@@ -331,7 +333,7 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
   const refocus = useRef(false);
   // Cancel: the focus goes back to Edit, where the user started.
   useEffect(() => {
-    if (editing || !refocus.current) return;
+    if (editing || !refocus.current) { return; }
     refocus.current = false;
     articleRef.current?.querySelector<HTMLElement>('[aria-label="Edit"]')?.focus();
   }, [editing]);
@@ -342,7 +344,7 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
       {editing && actions ? (
         <QuestionEditor input={input} onCancel={close} onSend={async (next) => {
           const failed = await actions.onEdit(next);
-          if (!failed) close();
+          if (!failed) { close(); }
           return failed;
         }} />
       ) : (
@@ -371,10 +373,10 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
 
 export function renderInput(input: KbMessageInput): ReactNode {
   return inputPieces(input).map((piece, i) => {
-    if (typeof piece === 'string') return splitLinks(piece).map((run, j) => typeof run === 'string' ? run : (
+    if (typeof piece === 'string') { return splitLinks(piece).map((run, j) => typeof run === 'string' ? run : (
       <a key={`link-${i}-${j}`} className="kb-prose-link" href={run.url} title={run.url} target="_blank"
         rel="noopener noreferrer" data-platform={platform(new URL(run.url))}>{run.label}</a>
-    ));
+    )); }
     if (piece.kind === 'mention') {
       const { ref } = piece;
       return <span key={`m${i}`} className="kb-token kb-token--mention" data-icon={ref.type === 'chat' ? 'chat' : ref.type === 'material' ? 'material' : 'page'}>{ref.title}</span>;

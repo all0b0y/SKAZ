@@ -1,9 +1,7 @@
 import { Button, Segmented } from '../ui';
 import { usePrefs, useServices } from '../state/context';
-import {
-  ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf,
-  type AccentPref, type BasePref, type DensityPref, type MotionPref, type SoundsPref,
-} from '../state/appearance';
+import { ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf } from '../state/appearance';
+import type { AccentPref, BasePref, DensityPref, MotionPref, SoundsPref } from '../state/appearance';
 import { DEFAULT_PREFS } from '../state/prefs';
 
 /**

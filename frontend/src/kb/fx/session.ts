@@ -9,7 +9,7 @@ const SLOTS = new WeakMap<object, Map<string, unknown>>();
 export function sessionSlot<T>(owner: object, id: string, init: () => T): { value: T; fresh: boolean } {
   let slots = SLOTS.get(owner);
   if (!slots) { slots = new Map(); SLOTS.set(owner, slots); }
-  if (slots.has(id)) return { value: slots.get(id) as T, fresh: false };
+  if (slots.has(id)) { return { value: slots.get(id) as T, fresh: false }; }
   const value = init();
   slots.set(id, value);
   return { value, fresh: true };

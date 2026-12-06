@@ -43,9 +43,9 @@ const STAGE: Record<string, string> = {
 };
 
 /** The tray line for the running jobs (the most recently updated one), or null when none runs. */
-export function trayLine(jobs: readonly JobSummary[]): string | null {
+export function trayLine(jobs: ReadonlyArray<JobSummary>): string | null {
   const running = jobs.filter((job) => job.state === 'running');
-  if (running.length === 0) return null;
+  if (running.length === 0) { return null; }
   const latest = [...running].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]!;
   const kind = KIND[latest.owner] ?? 'Working in the background';
   const stage = STAGE[latest.stage];
@@ -53,10 +53,10 @@ export function trayLine(jobs: readonly JobSummary[]): string | null {
   return `${kind}${stage ? ` · ${stage}` : ''}${more}`;
 }
 
-function parseJobs(data: unknown): JobSummary[] | null {
-  if (typeof data !== 'object' || data === null) return null;
+function parseJobs(data: unknown): Array<JobSummary> | null {
+  if (typeof data !== 'object' || data === null) { return null; }
   const jobs = (data as { jobs?: unknown }).jobs;
-  if (!Array.isArray(jobs)) return null;
+  if (!Array.isArray(jobs)) { return null; }
   return jobs.filter((job): job is JobSummary =>
     typeof job === 'object' && job !== null
     && typeof (job as JobSummary).owner === 'string'
@@ -73,20 +73,20 @@ export class BackgroundJobs {
   constructor(private readonly deps: BackgroundJobsDeps) {}
 
   start(): void {
-    if (this.timer !== null) return;
+    if (this.timer !== null) { return; }
     this.timer = this.deps.setInterval(() => { void this.poll(); }, POLL_MS);
     void this.poll();
   }
 
   /** Quit: let the Mac sleep again and clear the tray line. */
   stop(): void {
-    if (this.timer !== null) this.deps.clearInterval(this.timer);
+    if (this.timer !== null) { this.deps.clearInterval(this.timer); }
     this.timer = null;
     this.apply(null);
   }
 
   async poll(): Promise<void> {
-    if (this.polling) return;
+    if (this.polling) { return; }
     this.polling = true;
     try {
       const jobs = parseJobs(await this.deps.getJson('/kb/explore/jobs'));

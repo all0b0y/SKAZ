@@ -119,7 +119,7 @@ describe('FIX2 C-L3: a swap never plays across pages, and a second change never 
         act(() => { vi.advanceTimersByTime(100); });
         rerender({ v: other });
         expect(result.current).toMatchObject({ shown: other, phase: 'idle', played: 0 });
-        act(() => { vi.advanceTimersByTime(1_000); });
+        act(() => { vi.advanceTimersByTime(1000); });
         expect(result.current).toMatchObject({ shown: other, phase: 'idle', played: 0 });
       }
     });
@@ -133,7 +133,7 @@ describe('FIX2 C-L3: a swap never plays across pages, and a second change never 
     expect(result.current.phase).toBe('reveal');
     rerender({ v: B1 });
     expect(result.current).toMatchObject({ shown: B1, phase: 'idle' });
-    act(() => { vi.advanceTimersByTime(1_000); });
+    act(() => { vi.advanceTimersByTime(1000); });
     expect(result.current).toMatchObject({ shown: B1, phase: 'idle' });
   });
 
@@ -142,7 +142,7 @@ describe('FIX2 C-L3: a swap never plays across pages, and a second change never 
     const { result, rerender } = renderHook(({ v }) => usePixelSwap<Page>(v, samePage, 'full'), { initialProps: { v: A1 as Page } });
     rerender({ v: A2 });
     rerender({ v: A1 });
-    act(() => { vi.advanceTimersByTime(1_000); });
+    act(() => { vi.advanceTimersByTime(1000); });
     expect(result.current).toMatchObject({ shown: A1, phase: 'idle', played: 0 });
   });
 

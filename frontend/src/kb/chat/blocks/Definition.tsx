@@ -20,5 +20,5 @@ export function DefinitionBlock({ block }: { block: KbDefinitionBlock }) {
   );
 }
 
-export const definitionItems = (block: KbDefinitionBlock): BlockItemData[] =>
+export const definitionItems = (block: KbDefinitionBlock): Array<BlockItemData> =>
   block.example ? [block.definition, block.example] : [block.definition];

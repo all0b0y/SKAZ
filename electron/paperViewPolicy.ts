@@ -43,15 +43,15 @@ export const EMPTY_PAPER_STATE: PaperViewState = {
 
 /** The URL to open, normalised, or null when it must not open in the reader. */
 export function validatePaperUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_URL_CHARS) return null;
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > MAX_URL_CHARS) { return null; }
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  if (parsed.username || parsed.password) return null;
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') { return null; }
+  if (parsed.username || parsed.password) { return null; }
   return parsed.toString();
 }
 
@@ -64,10 +64,10 @@ export function validatePaperBounds(
   window: { width: number; height: number },
   zoom = 1,
 ): PaperRect | null {
-  if (typeof raw !== 'object' || raw === null) return null;
+  if (typeof raw !== 'object' || raw === null) { return null; }
   const r = raw as Record<string, unknown>;
   const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (!finite(r.x) || !finite(r.y) || !finite(r.width) || !finite(r.height)) return null;
+  if (!finite(r.x) || !finite(r.y) || !finite(r.width) || !finite(r.height)) { return null; }
   const factor = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const x = Math.round(r.x * factor);
   const y = Math.round(r.y * factor);
@@ -100,6 +100,6 @@ export function paperPopupTarget(raw: string): string | null {
 
 /** Chromium's «navigation aborted» (a new load replaced the old one) is not a failure worth showing. */
 export function paperLoadError(code: number, description: string): string | null {
-  if (code === -3) return null;
+  if (code === -3) { return null; }
   return description || `Error ${code}`;
 }

@@ -13,7 +13,7 @@ it('keeps the explicit unused snapshot and exposes the repeat check from Materia
   const original = r.fake.requestMock.getMockImplementation()!;
   let kept = false;
   r.fake.requestMock.mockImplementation(async (request) => {
-    if (request.path === '/kb/materials-activity/explore-unused') return { ok: true, status: 200, data: { material_ids: kept ? [] : ['m-txt'] } };
+    if (request.path === '/kb/materials-activity/explore-unused') { return { ok: true, status: 200, data: { material_ids: kept ? [] : ['m-txt'] } }; }
     if (request.path.endsWith('/explore-unused/keep')) { kept = true; return { ok: true, status: 200, data: { ok: true } }; }
     return original(request);
   });
@@ -34,8 +34,8 @@ it('removes only the clicked snapshot after rechecking eligibility, leaving new 
   const original = r.fake.requestMock.getMockImplementation()!;
   let reads = 0;
   r.fake.requestMock.mockImplementation(async (request) => {
-    if (request.path === '/kb/materials-activity/explore-unused') return { ok: true, status: 200,
-      data: { material_ids: ++reads === 1 ? ['m-txt'] : ['m-txt', 'm-pdf'] } };
+    if (request.path === '/kb/materials-activity/explore-unused') { return { ok: true, status: 200,
+      data: { material_ids: ++reads === 1 ? ['m-txt'] : ['m-txt', 'm-pdf'] } }; }
     return original(request);
   });
   await screen.findByTestId('all-materials');
@@ -58,7 +58,7 @@ it('records an opening once for the document, independently of material polling'
 it('orders From Explore after Inbox and uses the shared Add to wiki action without opening the row', async () => {
   const world = docWorld();
   const inbox = world.folders.find((f) => f.name === 'Inbox')!;
-  for (const material of world.materials) if (material.folder_id === inbox.id) material.folder_id = 'fld-inbox';
+  for (const material of world.materials) { if (material.folder_id === inbox.id) { material.folder_id = 'fld-inbox'; } }
   inbox.id = 'fld-inbox';
   world.folders.unshift({ ...world.folders[0]!, id: 'fld-explore', name: 'From Explore', system: true, material_count: 1 });
   const paper = world.materials.find((m) => m.id === 'm-txt')!;
@@ -80,12 +80,12 @@ it('starts the existing topic repeat check and resumes using the latest checkpoi
   const r = renderKb({ world: docWorld(), prefs: { section: 'materials' } });
   const original = r.fake.requestMock.getMockImplementation()!;
   const job = { ...contractFixtures.KbRepeatCheck, id: 'repeat-1', area_id: 'ai', state: 'paused' as const, stop_reason: 'user_pause' as const };
-  const checkpoint = { ...contractFixtures.KbRepeatCheck.checkpoint!, id: 'fresh', revision: 9 };
+  const checkpoint = { ...contractFixtures.KbRepeatCheck.checkpoint, id: 'fresh', revision: 9 };
   r.fake.requestMock.mockImplementation(async (request) => {
-    if (request.path === '/kb/explore/map') return { ok: true, status: 200, data: mapFixture({ areas: [mapFixture().areas[1]!] }) };
-    if (request.path === '/kb/explore/repeat-checks') return { ok: true, status: 200, data: job };
-    if (request.path === '/kb/explore/repeat-checks/repeat-1') return { ok: true, status: 200, data: { ...job, checkpoint } };
-    if (request.path.endsWith('/continue')) return { ok: true, status: 200, data: { ...job, state: 'done' } };
+    if (request.path === '/kb/explore/map') { return { ok: true, status: 200, data: mapFixture({ areas: [mapFixture().areas[1]!] }) }; }
+    if (request.path === '/kb/explore/repeat-checks') { return { ok: true, status: 200, data: job }; }
+    if (request.path === '/kb/explore/repeat-checks/repeat-1') { return { ok: true, status: 200, data: { ...job, checkpoint } }; }
+    if (request.path.endsWith('/continue')) { return { ok: true, status: 200, data: { ...job, state: 'done' } }; }
     return original(request);
   });
   await screen.findByTestId('all-materials');

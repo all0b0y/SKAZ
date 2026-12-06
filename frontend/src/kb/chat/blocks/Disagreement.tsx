@@ -1,7 +1,8 @@
 import type { KbDisagreementBlock } from '../../../api/kb/types.gen';
 import { Icon } from '../../ui';
 import { BlockItem, useBlockScope } from './hover';
-import { itemTag, type BlockItemData } from './sources';
+import { itemTag } from './sources';
+import type { BlockItemData } from './sources';
 
 /** disagreement: what each source says, side by side on equal terms, and what they agree on. */
 export function DisagreementBlock({ block }: { block: KbDisagreementBlock }) {
@@ -29,5 +30,5 @@ export function DisagreementBlock({ block }: { block: KbDisagreementBlock }) {
   );
 }
 
-export const disagreementItems = (block: KbDisagreementBlock): BlockItemData[] =>
+export const disagreementItems = (block: KbDisagreementBlock): Array<BlockItemData> =>
   block.agree ? [...block.sides, block.agree] : block.sides;

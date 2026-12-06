@@ -10,7 +10,7 @@ describe('P2: Where is this from?', () => {
   it('lists each picked item with its sources (open-able) and the agent’s own knowledge; nothing is sent', async () => {
     const { user, chat, fake } = await openAnswer([steps]);
     const block = within(chat).getByRole('region', { name: 'Steps: Leader election' });
-    for (const text of ['Count the microstates', 'Take the logarithm', 'Multiply by k']) await user.click(within(block).getByText(text));
+    for (const text of ['Count the microstates', 'Take the logarithm', 'Multiply by k']) { await user.click(within(block).getByText(text)); }
     await user.click(within(chat).getByRole('button', { name: 'Where is this from?' }));
     const where = within(chat).getByRole('region', { name: 'Where this is from' });
     expect(within(chat).getByRole('button', { name: 'Where is this from?' })).toHaveAttribute('aria-expanded', 'true');

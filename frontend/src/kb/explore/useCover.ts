@@ -14,7 +14,7 @@ export function useCover(store: StoreApi<ExploreState>): (on: boolean) => void {
     release.current = null;
   }, []);
   return useCallback((on: boolean) => {
-    if (on && !release.current) release.current = store.getState().cover();
+    if (on && !release.current) { release.current = store.getState().cover(); }
     else if (!on && release.current) {
       release.current();
       release.current = null;

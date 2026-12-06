@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import { verifyMotion } from './tools-files041/motion';
 import { compare, dialogShadow, shadow, sizes, themes, visibleAndFits } from './tools-files041/shadows';
@@ -18,7 +19,7 @@ const tab = (page: Page, name: string) => page.getByRole('tab', { name: new RegE
 const add = (page: Page) => page.getByRole('button', { name: 'Add MCP', exact: true });
 const sheet = (page: Page) => page.getByRole('tablist', { name: 'Tool type' }).locator('[aria-hidden="true"]').first();
 
-for (const theme of themes) for (const width of sizes) {
+for (const theme of themes) { for (const width of sizes) {
   test('V1 Tools first launch, checks, correction and keyboard ' + theme + ' ' + width, async ({ page }) => {
     await openRenderer(page, server.url, width, theme);
     const settings = await tools(page);
@@ -61,9 +62,9 @@ for (const theme of themes) for (const width of sizes) {
     await openRenderer(page, server.url, width, theme);
     await tools(page);
     for (const kind of ['pill', 'idle', 'dialog']) {
-      if (kind === 'dialog') await add(page).click();
+      if (kind === 'dialog') { await add(page).click(); }
       const target = kind === 'pill' ? sheet(page) : kind === 'idle' ? tab(page, 'Skills') : page.getByRole('dialog', { name: 'Add MCP' });
-      if (kind === 'dialog') await page.screenshot({ path: info.outputPath('dialog-in-settings.png') });
+      if (kind === 'dialog') { await page.screenshot({ path: info.outputPath('dialog-in-settings.png') }); }
       const sample = kind === 'dialog' ? await dialogShadow(page, target) : await shadow(page, target);
       await info.attach(kind + '-actual', { body: sample.raw, contentType: 'image/png' });
       await info.attach(kind + '-shadow', { body: sample.delta, contentType: 'image/png' });
@@ -75,14 +76,14 @@ for (const theme of themes) for (const width of sizes) {
       }
     }
   });
-}
+} }
 
 test('V3 both directions, mid-flight reversal and Reduce Motion', async ({ page }) => {
   await openRenderer(page, server.url, 1440, 'light'); await tools(page);
   await verifyMotion(page, sheet(page), tab);
 });
 
-for (const theme of themes) for (const width of sizes) {
+for (const theme of themes) { for (const width of sizes) {
   test('V4 send, expand sources, preview and download answer file ' + theme + ' ' + width, async ({ page }, info) => {
     await openRenderer(page, server.url, width, theme);
     const body = 'Конспект с буквой ё.\n';
@@ -100,7 +101,7 @@ for (const theme of themes) for (const width of sizes) {
       const file = { type: 'file', id: 'fixture-result', name: 'Итог.txt', mime_type: 'text/plain', size: byteCount };
       h.services.bridge.request = async (req: any) => {
         if (/^\/kb\/chats\/c1\/messages\/[^/]+\/files\/fixture-result$/.test(req.path))
-          return { ok: true, status: 200, data: { ...file, data: encoded } };
+          { return { ok: true, status: 200, data: { ...file, data: encoded } }; }
         const res = await original(req);
         if (req.method === 'POST' && req.path === '/kb/chats/c1/messages' && res.ok) {
           const msg = res.data.assistant;
@@ -114,9 +115,9 @@ for (const theme of themes) for (const width of sizes) {
     const draft = page.getByRole('list', { name: 'Draft attachments' });
     const count = await page.getByRole('article', { name: 'Your question' }).count();
     const remove = page.getByRole('button', { name: 'Remove remove.txt', exact: true });
-    if (!await remove.isVisible()) await page.getByRole('button', { name: /Show all 4 attachments/i }).click();
+    if (!await remove.isVisible()) { await page.getByRole('button', { name: /Show all 4 attachments/i }).click(); }
     await remove.click();
-    if (await page.getByRole('dialog', { name: 'Attachments' }).isVisible()) await page.keyboard.press('Escape');
+    if (await page.getByRole('dialog', { name: 'Attachments' }).isVisible()) { await page.keyboard.press('Escape'); }
     await expect(draft).toBeVisible();
     await expect(page.getByRole('article', { name: 'Your question' })).toHaveCount(count);
     const editor = page.getByRole('textbox', { name: 'Message' });
@@ -125,12 +126,12 @@ for (const theme of themes) for (const width of sizes) {
     await expect(user).toBeVisible();
     await user.getByRole('button', { name: /Show all 3/i }).click({ timeout: 3000 });
     const list = page.getByRole('dialog', { name: /Attached files|Attachments/i });
-    for (const name of ['one.txt', 'two.txt', 'three.txt']) await expect(list.getByText(name, { exact: true })).toBeVisible();
+    for (const name of ['one.txt', 'two.txt', 'three.txt']) { await expect(list.getByText(name, { exact: true })).toBeVisible(); }
     await page.keyboard.press('Escape');
     const answer = page.getByRole('article', { name: 'Answer' }).filter({ hasText: 'Итог.txt' });
     await expect(answer).toContainText(Buffer.byteLength(body) + ' B');
-    const outside: string[] = [];
-    page.on('request', r => { if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== server.url) outside.push(r.url()); });
+    const outside: Array<string> = [];
+    page.on('request', r => { if (/^https?:/.test(r.url()) && new URL(r.url()).origin !== server.url) { outside.push(r.url()); } });
     await answer.getByRole('button', { name: 'Preview', exact: true }).click();
     const preview = page.getByRole('dialog', { name: 'Итог.txt' });
     await expect(preview).toContainText(body.trim());
@@ -143,10 +144,10 @@ for (const theme of themes) for (const width of sizes) {
     await answer.getByText('Download', { exact: true }).click();
     const saved = await download;
     expect(saved.suggestedFilename()).toBe('Итог.txt');
-    expect(fs.readFileSync((await saved.path())!)).toEqual(Buffer.from(body));
+    expect(fs.readFileSync((await saved.path()))).toEqual(Buffer.from(body));
     expect(outside).toEqual([]);
   });
-}
+} }
 
 test('V4 the original remains downloadable when preview is unavailable', async ({ page }) => {
   await openRenderer(page, server.url, 820, 'dark');
@@ -169,7 +170,7 @@ test('V4 the original remains downloadable when preview is unavailable', async (
   await answer.getByText('Download', { exact: true }).click();
   const downloaded = await wait;
   expect(downloaded.suggestedFilename()).toBe('data.bin');
-  expect(fs.readFileSync((await downloaded.path())!)).toEqual(bytes);
+  expect(fs.readFileSync((await downloaded.path()))).toEqual(bytes);
 });
 
 test('V1 an unverified publisher is disclosed before a third-party MCP is added', async ({ page }) => {

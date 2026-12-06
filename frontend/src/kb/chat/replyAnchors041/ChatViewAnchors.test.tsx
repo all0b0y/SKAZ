@@ -38,13 +38,13 @@ function longThread(third: { streaming?: boolean } = {}): KbMessageList {
 type KbMessageList = Array<ReturnType<typeof chatMessage>>;
 
 function mount(opts: { messages?: KbMessageList; streaming?: boolean; secondChat?: boolean; motion?: 'full' | 'off' } = {}) {
-  const frames: FrameRequestCallback[] = [];
+  const frames: Array<FrameRequestCallback> = [];
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const world = chatWorld();
   const chat = world.chats.find(({ id }) => id === 'c1')!;
   chat.messages = opts.messages ?? longThread({ streaming: opts.streaming });
-  if (opts.streaming) chat.state = 'answering';
+  if (opts.streaming) { chat.state = 'answering'; }
   if (opts.secondChat) {
     const second = world.chats.find(({ id }) => id === 'c7')!;
     second.messages = [
@@ -71,7 +71,7 @@ const activeDotIndex = () => dots().findIndex((d) => d.getAttribute('aria-curren
 const returnButton = () => screen.getByRole('button', { name: 'Return to the latest message' });
 
 /** Install the conversation's geometry: content coordinates, the scroller's viewport, a recording scrollTo. */
-function place(scroll: HTMLElement, replies: ReplySpec[], scrollHeight: number) {
+function place(scroll: HTMLElement, replies: Array<ReplySpec>, scrollHeight: number) {
   let height = scrollHeight;
   let top = 0;
   // Browser-true clamping: the scroller can never sit below its content (the stick-to-bottom
@@ -88,7 +88,7 @@ function place(scroll: HTMLElement, replies: ReplySpec[], scrollHeight: number) 
   scroll.scrollTo = scrollTo as unknown as HTMLElement['scrollTo'];
   for (const reply of replies) {
     const node = scroll.querySelector<HTMLElement>(`[data-message-id="${reply.id}"]`);
-    if (!node) throw new Error(`no element for reply ${reply.id}`);
+    if (!node) { throw new Error(`no element for reply ${reply.id}`); }
     Object.defineProperty(node, 'getBoundingClientRect', {
       configurable: true,
       value: () => new DOMRect(0, reply.top - scroll.scrollTop, 300, reply.height ?? 380),
@@ -100,7 +100,7 @@ function place(scroll: HTMLElement, replies: ReplySpec[], scrollHeight: number) 
 /** Move like the browser would: set the position, deliver the scroll event. */
 const land = (top: number) => act(() => { log().scrollTop = top; fireEvent.scroll(log()); });
 
-async function open(replies: ReplySpec[], scrollHeight = 1200) {
+async function open(replies: Array<ReplySpec>, scrollHeight = 1200) {
   fireEvent.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
   const scroll = log();
   await waitFor(() => expect(scroll.querySelector('[data-message-id="a1"]')).not.toBeNull());
@@ -170,7 +170,7 @@ describe('the production ChatView with the B1 reply-anchor mount', () => {
     expect(log().scrollTop).toBe(1300); // the stick follows the grown bottom again (1500 − 200)
     expect(activeDotIndex()).toBe(2);
     expect(screen.queryByRole('button', { name: 'Return to the latest message' })).toBeNull();
-  }, 20000); // two long-poll delivery cycles (fake events arrive on the ~3 s poll)
+  }, 20_000); // two long-poll delivery cycles (fake events arrive on the ~3 s poll)
 
   it('captures a smooth ArrowUp flight through the bottom zone without following a streamed update', async () => {
     const view = mount({ streaming: true, motion: 'full' });
@@ -199,7 +199,7 @@ describe('the production ChatView with the B1 reply-anchor mount', () => {
     view.stream(A3, ' Growth after returning.');
     await waitFor(() => expect(log()).toHaveTextContent('Growth after returning.'), { timeout: 5000 });
     expect(log().scrollTop).toBe(1300);
-  }, 20000);
+  }, 20_000);
 
   it('keeps following when the chosen reply already lands at the clamped bottom', async () => {
     const view = mount({ streaming: true });

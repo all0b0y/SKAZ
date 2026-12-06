@@ -1,4 +1,5 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
@@ -18,7 +19,7 @@ const PRESETS = {
 let app: ElectronApplication;
 let page: Page;
 let close: () => Promise<void>;
-const errors: string[] = [];
+const errors: Array<string> = [];
 
 test.beforeAll(async () => {
   fs.mkdirSync(shots, { recursive: true });

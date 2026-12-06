@@ -19,7 +19,7 @@ export function ToolTabs({ kind, select, counts, prefix }: {
   }, [level]);
 
   function move(to: ToolKind) {
-    if (kind === to) return;
+    if (kind === to) { return; }
     const pill = sheet.current;
     if (pill?.animate && level === 'full' && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
       const pose = new DOMMatrixReadOnly(getComputedStyle(pill).transform);
@@ -30,12 +30,12 @@ export function ToolTabs({ kind, select, counts, prefix }: {
       const frame = (offset: number, progress: number, x: number, y: number, easing: string) => ({
         offset, easing, transform: 'translateX(' + (pose.e + travel * progress) + 'px) scale(' + x + ', ' + y + ')',
       });
-      if (strength > .005) pill.animate([
+      if (strength > .005) { pill.animate([
         frame(0, 0, pose.a, pose.d, 'cubic-bezier(.45,0,.72,.55)'),
         frame(.34, .36, 1 + .14 * strength, 1 - .09 * strength, 'cubic-bezier(.24,.51,.32,1)'),
         frame(.72, 1, 1 - .045 * strength, 1 + .055 * strength, 'cubic-bezier(.2,.7,.35,1)'),
         frame(1, 1, 1, 1, 'linear'),
-      ], { duration: 160 + 120 * strength });
+      ], { duration: 160 + 120 * strength }); }
     }
     select(to);
   }
@@ -44,7 +44,7 @@ export function ToolTabs({ kind, select, counts, prefix }: {
     {(['mcp', 'skill'] as const).map((key, index) => <button type="button" key={key} role="tab"
       id={prefix + key} aria-selected={kind === key} tabIndex={kind === key ? 0 : -1} aria-controls={prefix + 'panel'}
       onClick={() => move(key)} onKeyDown={event => {
-        if (!['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        if (!['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) { return; }
         event.preventDefault();
         const next = event.key === 'Home' ? 'mcp' : event.key === 'End' ? 'skill' : key === 'mcp' ? 'skill' : 'mcp';
         move(next);

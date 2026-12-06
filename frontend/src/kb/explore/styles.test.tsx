@@ -19,7 +19,7 @@ const sources = readdirSync(dir)
 /** The value of one rule's declarations, so a test can say what a selector does and does not do. */
 const rule = (css: string, selector: string): string => {
   const at = css.indexOf(`${selector} {`);
-  if (at < 0) throw new Error(`no rule for ${selector}`);
+  if (at < 0) { throw new Error(`no rule for ${selector}`); }
   return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at));
 };
 
@@ -28,7 +28,7 @@ afterEach(cleanup);
 describe('Explore styles — tokens only (DESIGN-SYSTEM.md, token lint)', () => {
   const audit = auditCss({ 'explore.css': shared, 'explore-v2.css': v2 });
   /** 1px hairlines and offsets above the largest step are not rhythm (as in kb/styles/tokens.lint.test.ts). */
-  const spacingAllowed = (value: string) => value === '1px' || parseFloat(value) > 34;
+  const spacingAllowed = (value: string) => value === '1px' || Number.parseFloat(value) > 34;
 
   it('has no literal colours', () => expect(audit.colors).toEqual([]));
   it('has no font sizes in px', () => expect(audit.fontSizes.filter((t) => !t.value.endsWith('em'))).toEqual([]));
@@ -38,7 +38,7 @@ describe('Explore styles — tokens only (DESIGN-SYSTEM.md, token lint)', () => 
 
   it('uses only tokens that exist (or that the sheet itself defines)', () => {
     const defined = new Set([...tokens.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
-    for (const own of v2.matchAll(/(--kb-ex-[\w-]+)\s*:/g)) defined.add(own[1]);
+    for (const own of v2.matchAll(/(--kb-ex-[\w-]+)\s*:/g)) { defined.add(own[1]); }
     const used = new Set([...(v2 + shared).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]));
     expect([...used].filter((token) => !defined.has(token!))).toEqual([]);
   });
