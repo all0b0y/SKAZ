@@ -22,10 +22,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal, Protocol, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -70,6 +69,9 @@ class ToolInputError(Exception):
 class ToolOutcome:
     text: str
     is_error: bool = False
+    # Populated only after narrowing and size checks. The host can transform JSON without
+    # parsing untrusted text fences; ordinary adapters continue to send only ``text``.
+    data: dict[str, Any] | None = field(default=None, compare=False, repr=False)
 
 
 class _Args(BaseModel):
@@ -169,6 +171,10 @@ class ToolContext:
 
     run_id: str
     engine: EngineId | None = None
+    #: Immutable ceiling on material access for a request made by an external MCP client.
+    client_material_ids: frozenset[str] | None = None
+    allowed_tools: frozenset[str] = frozenset()
+    live: Callable[[], Awaitable[bool]] | None = field(default=None, compare=False, repr=False)
 
 
 #: N7-4: a chat's source scope for one library tool call — (tool, args, context) → (a refusal, or a
@@ -221,6 +227,8 @@ class SkazTool:
     own_data: bool = False
     #: Async tools usually return app-owned control data; external page text needs the data boundary.
     untrusted_result: bool = False
+    #: An async read may need a distinct data boundary and a lossless representation.
+    format_result: Callable[[dict[str, Any]], str] | None = None
 
     @property
     def interactive(self) -> bool:
@@ -630,6 +638,7 @@ def _recent_speech(kb: KnowledgeService, args: RecentSpeechArgs) -> dict[str, An
 
 
 def _get_fragment(kb: KnowledgeService, args: GetFragmentArgs) -> dict[str, Any]:
+    stamp = kb.material_access_stamp()
     record = _material(kb, args.material_id)
     excluded = _excluded(kb, record.id)
     if args.seg in excluded:
@@ -643,7 +652,14 @@ def _get_fragment(kb: KnowledgeService, args: GetFragmentArgs) -> dict[str, Any]
         "previous_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=True),
         "next_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=False),
     }
-    chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_fragment(fragment)], DEFAULT_MAX_OUTPUT_BYTES)
+    if stamp is not None:
+        if kb.material_access_stamp() != stamp:
+            raise ToolInputError("The library changed. Read the fragment again.")
+        # A local navigation address only: no excerpt, credentials or filesystem path in the URL.
+        payload["source_url"] = f"skaz://source/{stamp[0]}/{record.id}/{fragment.seg}"
+    chosen, _ = _fit(
+        "skaz_get_fragment", payload, "fragment", [_fragment(fragment)], DEFAULT_MAX_OUTPUT_BYTES,
+    )
     payload["fragment"] = chosen[0]
     return payload
 
@@ -696,7 +712,9 @@ TOOLS: tuple[SkazTool, ...] = (
     SkazTool(
         "skaz_search",
         "Full-text search over source fragments, wiki blocks and page titles/aliases, with highlighted "
-        "snippets. Returns distinct sources first. Filters: kinds, folder, material_id for passages in one source." + _UNTRUSTED_NOTE,
+        "snippets. Returns distinct sources first. Filters: kinds, folder, material_id for passages "
+        "in one source."
+        + _UNTRUSTED_NOTE,
         SearchArgs, _search,
     ),
     SkazTool(
@@ -784,6 +802,8 @@ class ToolRegistry:
             return ToolOutcome(_describe(error), is_error=True)
         # N7-4: the chat's sources hold on every tool, the interactive ones (study tools) included.
         narrow: ResultNarrowing | None = None
+        if context is not None and context.client_material_ids is not None and self.scope is None:
+            return ToolOutcome("Source restrictions are not available.", is_error=True)
         if self.scope is not None:
             refusal, narrow = await self.scope(name, args, context)
             if refusal is not None:
@@ -815,7 +835,7 @@ class ToolRegistry:
         if size(text) > tool.max_output_bytes:  # handlers fit their lists; this is a last guard
             return ToolOutcome("The result is too large. Ask for less (smaller range or limit).",
                                is_error=True)
-        return ToolOutcome(text)
+        return ToolOutcome(text, data=payload)
 
 
     @staticmethod
@@ -837,12 +857,15 @@ class ToolRegistry:
         except Exception as error:
             log.error("Tool %s failed: %s", tool.name, type(error).__name__)
             return ToolOutcome("SKAZ could not do this right now.", is_error=True)
-        text = (render(tool.name, payload, web=True)
-                if tool.untrusted_result and payload.get("status") == "ok" else
-                json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        if tool.format_result is not None:
+            text = tool.format_result(payload)
+        elif tool.untrusted_result and payload.get("status") == "ok":
+            text = render(tool.name, payload, web=True)
+        else:
+            text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         if size(text) > tool.max_output_bytes:
             return ToolOutcome("The result is too large.", is_error=True)
-        return ToolOutcome(text, is_error=payload.get("status") == "error")
+        return ToolOutcome(text, is_error=payload.get("status") == "error", data=payload)
 
 
 def _describe(error: ValidationError) -> str:

@@ -110,7 +110,7 @@ class PermissionBroker:
             engine=run.engine, kind=kind, page_id=page_id, title=title, preview=dict(preview),
             status="pending", reason=None, auto=False, applied=False, created_at=now, decided_at=None,
         )
-        if kind in GRANTABLE and await disk_call(self.store.granted, run.chat_id, kind):
+        if self._grantable(base) and await disk_call(self.store.granted, run.chat_id, kind):
             record = replace(base, status="allowed", auto=True, decided_at=now)
             await disk_call(self.store.add_permission, record)
             log.info("Permission %s (%s, %s) allowed by the chat's grant", record.id, kind, run.engine)
@@ -137,16 +137,22 @@ class PermissionBroker:
         status = decided.status if decided.status in ("allowed", "denied") else "cancelled"
         return Verdict(status, decided)
 
+    @staticmethod
+    def _grantable(record: PermissionRecord) -> bool:
+        return record.kind in GRANTABLE and record.preview.get('allow_in_chat') is not False
+
     async def decide(self, permission_id: str, decision: Decision,
                      reason: str | None = None) -> PermissionRecord:
         record = await disk_call(self.get, permission_id)
         if record.status != "pending":
             raise PermissionConflict(ALREADY, "ALREADY_DECIDED")
-        if decision == "allow_chat" and record.kind not in GRANTABLE:
+        if decision == "allow_chat" and not self._grantable(record):
             raise PermissionInvalid("Adding a connection requires a separate approval."
                                     if record.kind == "mcp_connect" else
                                     "Each skill installation requires separate approval."
-                                    if record.kind == "skill_install" else ALWAYS_ASKS)
+                                    if record.kind == "skill_install" else
+                                    'This package MCP needs Allow once for the exact call.'
+                                    if record.kind == 'mcp_call' else ALWAYS_ASKS)
         clean = (reason or "").strip()[:MAX_REASON] or None
         future = self._futures.get(permission_id)
         if future is None or future.done():

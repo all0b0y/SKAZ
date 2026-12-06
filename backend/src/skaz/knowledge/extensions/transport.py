@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any
@@ -18,7 +18,7 @@ from ..sources.fetch import MAX_REDIRECTS, Resolver, SafeFetcher, _pinned, liter
 MAX_PACKET = 12 * 1024 * 1024
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26")
 ACCEPT = "application/json, text/event-stream"
-BeforeSend = Callable[[], None]
+BeforeSend = Callable[[], Awaitable[None] | None]
 
 
 def local(url: str) -> bool:
@@ -146,8 +146,8 @@ class Transport:
                     if ip:
                         destination, pinned_headers, extensions = _pinned(current, ip)
                     client.cookies.clear()
-                    if before_send is not None:
-                        before_send()
+                    if before_send is not None and (pending := before_send()) is not None:
+                        await pending
                     async with client.stream(
                         "DELETE" if end_session else "POST" if payload is not None else "GET",
                         destination,

@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.agents.engine import TextDelta
+from skaz.knowledge.agents.engine import AgentEngine, EngineId, TextDelta
 from skaz.knowledge.agents.registry import EngineRegistry
 from skaz.knowledge.permissions.questions import LATE, OWN_WORDS
 
@@ -58,9 +58,11 @@ class Env:
 async def env(kb_app: Any, kb_client: httpx.AsyncClient) -> AsyncIterator[Env]:
     runtime = kb_app.state.runtime
     engine = ToolEngine(runtime)
-    engines: dict[str, Any] = {"codex": engine, "claude_code": ToolEngine(runtime, "claude_code"),
-                               "hermes": ToolEngine(runtime, "hermes")}
-    runtime.kb_agents.registry = EngineRegistry(engines, runtime.kb.settings, cache_s=0.0)  # type: ignore[arg-type]
+    engines: dict[EngineId, AgentEngine] = {
+        "codex": engine, "claude_code": ToolEngine(runtime, "claude_code"),
+        "hermes": ToolEngine(runtime, "hermes"),
+    }
+    runtime.kb_agents.registry = EngineRegistry(engines, runtime.kb.settings, cache_s=0.0)
     library = await connect(kb_client, runtime)
     yield Env(kb_client, runtime, engine, library)
     await runtime.kb_chats.close()

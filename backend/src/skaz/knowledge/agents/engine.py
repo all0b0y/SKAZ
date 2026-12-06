@@ -35,7 +35,9 @@ from .web import WebSearchGate
 if TYPE_CHECKING:
     from ...visual_transport041.authorization import AuthorizedVisualPayload
 
-EngineId = Literal["codex", "claude_code", "hermes", "opencode"]
+BuiltinEngineId = Literal["codex", "claude_code", "hermes", "opencode"]
+EngineId = str  # registered chat engines can have a profile-local id
+ProfileMode = Literal["skaz", "personal"]
 FailureKind = Literal["limit", "context_limit", "auth", "incompatible", "network", "cancelled", "other"]
 FailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
 HERMES_FALLBACK_POLICY_UNAVAILABLE: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
@@ -54,6 +56,8 @@ class EngineStatus:
     reason: str | None = None
     #: The agent itself says how it is fixed (Hermes: ``hermes pm repair``) and SKAZ can run that.
     repairable: bool = False
+    #: A user-approved local command may be launched, without claiming verified provider auth.
+    approved_local: bool = False
 
     @property
     def missing(self) -> bool:
@@ -158,6 +162,10 @@ class AgentTurn:
     session: SessionPlan | None = None
     #: V4: server-authorized visual payloads bound to this turn's engine and model.
     visuals: tuple[AuthorizedVisualPayload, ...] = ()
+    #: Explicit authority of this chat turn; background jobs and old callers stay restricted.
+    profile_mode: ProfileMode = "skaz"
+    #: Owner-chat authority is conferred by SKAZ, not by an ACP peer or an external client.
+    owner_chat: bool = False
 
 
 @dataclass(frozen=True)

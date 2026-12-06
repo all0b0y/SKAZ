@@ -174,6 +174,7 @@ class KnowledgeService:
         self._view_lock = threading.Lock()
         stored = self.library_state.get()
         self._stored: tuple[str, str] | None = (stored.root, stored.library_id) if stored else None
+        self._selection_version = 0
         self._indexing = False
         self._closed = False
         #: Library-relative paths the last full scan could not read (QA E9), and when it ran.
@@ -205,6 +206,15 @@ class KnowledgeService:
     def _publish(self, library: Library | None, reason: str | None) -> None:
         with self._view_lock:
             self._library, self._reason = library, reason
+
+    def material_access_stamp(self) -> tuple[str, int] | None:
+        """Identity for scoped external reads, including switches away and back during one read."""
+        with self._view_lock:
+            if self._library is None or self._stored is None:
+                return None
+            if (str(self._library.root), self._library.library_id) != self._stored:
+                return None
+            return self._library.library_id, self._selection_version
 
     def _set_indexing(self, indexing: bool) -> None:
         with self._view_lock:
@@ -255,21 +265,30 @@ class KnowledgeService:
         self.rescan()
         return self.view()
 
-    def connect(self, path: str | None) -> LibraryView:
+    def connect(self, path: str | None, expected_library_id: str | None = None) -> LibraryView:
         """Create or open a library after the user confirmed the place (FILESYSTEM-LIBRARY-SPEC 4, 12)."""
         base = Path(path).expanduser() if path else self.documents_dir
         if not base.is_absolute():
             raise LibraryConflict("Choose a full folder path.")
-        root = resolve_library_root(base)
+        # A citation carries an identity, not a path or permission to create a library.
+        root = base if expected_library_id is not None else resolve_library_root(base)
         if not self._inside_sandbox(root):
             raise LibraryConflict(SANDBOX_REASON)
         if self._overlaps_data_dir(root):
             raise LibraryConflict(DATA_DIR_REASON)
         with self._state_lock:
-            library = Library.create(root) if read_marker(root) is None else Library.open(root, None)
+            if expected_library_id is not None:
+                marker = read_marker(root)
+                if marker is None or marker.library_id != expected_library_id:
+                    raise LibraryConflict("This is not the library containing the citation. Nothing changed.")
+                library = Library.open(root, expected_library_id)
+            else:
+                library = Library.create(root) if read_marker(root) is None else Library.open(root, None)
             previous = self._stored
             self.library_state.set(str(root), library.library_id)
             with self._view_lock:
+                if self._stored != (str(root), library.library_id):
+                    self._selection_version += 1
                 self._stored = (str(root), library.library_id)
             if previous is not None and previous[1] != library.library_id:
                 # Another library: nothing of the previous one is served under its name, even

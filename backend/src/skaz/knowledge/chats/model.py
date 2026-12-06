@@ -11,7 +11,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Literal, cast
 
-from ..agents.engine import HERMES_FALLBACK_POLICY_UNAVAILABLE, EngineId, FailureCode, FailureKind
+from ..agents.engine import (
+    HERMES_FALLBACK_POLICY_UNAVAILABLE,
+    EngineId,
+    FailureCode,
+    FailureKind,
+    ProfileMode,
+)
 from ..answer_blocks.part import BlockPart, block_from_json, block_to_json
 from .fix_part import WikiFixPart, fix_from_json, fix_to_json
 
@@ -475,3 +481,5 @@ class Chat:
     updated_at: str
     #: 0.4.0 B3: the research task this chat belongs to (read with the chat; never written through it).
     research_task_id: str | None = None
+    client_managed: bool = False
+    profile_mode: ProfileMode = "skaz"

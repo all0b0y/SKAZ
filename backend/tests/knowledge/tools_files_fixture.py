@@ -8,6 +8,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from time import perf_counter_ns
 from typing import Any
 
 import pytest
@@ -20,6 +21,16 @@ SKILL_BYTES = (
 )
 
 
+@dataclass(frozen=True)
+class RecipientExchange:
+    path: str
+    method: str
+    status: int
+    request_bytes: int
+    response_bytes: int
+    elapsed_ns: int
+
+
 @dataclass
 class External:
     url: str = ""
@@ -27,6 +38,7 @@ class External:
     requests: list[str] = field(default_factory=list)
     mode: str = "file"
     tool_name: str = "save_note"
+    exchanges: list[RecipientExchange] = field(default_factory=list)
 
     def result(self, body: dict[str, Any]) -> dict[str, Any]:
         method = body["method"]
@@ -87,18 +99,28 @@ def external() -> Iterator[External]:
             self.wfile.write(data)
 
         def do_POST(self) -> None:
+            started = perf_counter_ns()
             fixture.requests.append(self.path)
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.loads(raw)
+
+            def observed_reply(code: int, data: bytes = b"", **headers: str) -> None:
+                # Actual TCP HTTP body bytes. Time stops when the response is ready, not at peer receipt.
+                fixture.exchanges.append(RecipientExchange(
+                    self.path, body["method"], code, len(raw), len(data), perf_counter_ns() - started,
+                ))
+                self.reply(code, data, **headers)
+
             if self.path.endswith("/redirect"):
-                self.reply(307, Location="/mcp")
+                observed_reply(307, Location="/mcp")
             elif self.path.endswith("/blocked"):
                 # Unsupported scheme. The fixture cannot cause a network request to an outside host.
-                self.reply(307, Location="file:///fixture")
+                observed_reply(307, Location="file:///fixture")
             elif "id" not in body:
-                self.reply(202)
+                observed_reply(202)
             else:
                 result = {"jsonrpc": "2.0", "id": body["id"], "result": fixture.result(body)}
-                self.reply(200, json.dumps(result).encode(), **{"Content-Type": "application/json"})
+                observed_reply(200, json.dumps(result).encode(), **{"Content-Type": "application/json"})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     fixture.url = f"http://127.0.0.1:{server.server_port}"

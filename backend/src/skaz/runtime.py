@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from contextlib import suppress
+from pathlib import Path
 from typing import Any, cast
 
 import httpx
@@ -23,6 +24,7 @@ from .knowledge.agents.hub import build_agents_hub
 from .knowledge.agents.tools import ToolRegistry
 from .knowledge.agents.web_runner import CodexSearch, EngineSearch, WebSearchRunner
 from .knowledge.chats import ChatService
+from .knowledge.chats.history_tool import history_tool
 from .knowledge.chats.store import ChatRepository
 from .knowledge.chats.wiki_fix import WikiFixes
 from .knowledge.decisions.service import DecisionService
@@ -30,6 +32,8 @@ from .knowledge.extensions.service import Extensions
 from .knowledge.extensions.tools import attach as attach_external_tools
 from .knowledge.ingest.service import IngestService
 from .knowledge.mcp import McpServer
+from .knowledge.mcp.client_chats import ClientChats
+from .knowledge.mcp.program_tool import tool as program_tool
 from .knowledge.me.access import SECRETS_DIR, bind_graph, legacy_retired
 from .knowledge.me.adapters import study_observer
 from .knowledge.me.graph import GraphUnavailable, MeGraphStore
@@ -120,6 +124,10 @@ class Runtime:
         #: Agent engines (Codex, Claude Code, Hermes): statuses, installs, sign-in; nothing runs until asked.
         self.kb_agents = build_agents_hub(config.data_dir, settings=self.kb.settings,
                                           codex=self.codex_connection, codex_engine=self.kb_codex,
+                                          personal_codex=CodexEngine(CodexConnection(
+                                              config.data_dir / 'agents' / 'personal' / 'codex',
+                                              personal_home=Path.home()), self.kb_tools,
+                                              waits=self.kb_waits, personal=True),
                                           mcp=McpGrants(self.kb_mcp))
         # Keys live beside the app's own data, not in the OS keychain: see
         # secrets.py for why a keychain item cannot work in the shipped bundle.
@@ -162,6 +170,8 @@ class Runtime:
                                     permissions=self.kb_permissions, questions=self.kb_questions,
                                     study=self.kb_study, web=self.kb_web,
                                     sources=lambda: self.kb_sources)
+        self.kb_mcp.client_chats = ClientChats(self.kb_chats, self.kb_mcp.clients)
+        self.kb_tools.add((program_tool(self.kb_tools, self.kb_chats), history_tool(self.kb_chats)))
         if self.kb_me_graph is None and not legacy_retired(self.kb):
             attach_me_tools(self.kb_chats)
         elif self.kb_me_graph is not None:

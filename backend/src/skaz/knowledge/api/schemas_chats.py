@@ -9,10 +9,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
+from ..agents.engine import ProfileMode
 from ..chats.model import ToolStatus
 from ..store.database import MAX_DB_INT
 from .schemas import KbCitation, KbPageRef
-from .schemas_agents import KbEngineId
+from .schemas_agents import KbChatEngineId
 from .schemas_blocks import KbAnswerBlockPart
 from .schemas_search import KbChatSearchRulesUpdate
 from .schemas_study import KbStudyPart
@@ -36,6 +37,22 @@ MAX_ITEMS = 50
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbFollowupInput(_Request):
+    id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,80}$')
+    answer_id: str = Field(min_length=1, max_length=128)
+    kind: Literal['clarify', 'next']
+    text: str = Field(min_length=1, max_length=16_000)
+
+
+class KbFollowup(BaseModel):
+    id: str
+    answer_id: str
+    kind: Literal['clarify', 'next']
+    text: str
+    state: Literal['waiting', 'queued', 'sending', 'sent', 'held', 'delivering', 'delivered',
+                   'unknown', 'undelivered', 'removed']
 
 
 class KbRef(BaseModel):
@@ -183,7 +200,7 @@ class KbPermissionPart(BaseModel):
     kind: KbPermissionKind
     recipient: str | None = None
     arguments: dict[str, Any] | None = None
-    engine: KbEngineId
+    engine: KbChatEngineId
     #: ``null`` for a page that is still to be created.
     page_id: str | None
     title: str
@@ -217,7 +234,7 @@ class KbQuestionPart(BaseModel):
 
     type: Literal["question"]
     id: str
-    engine: KbEngineId
+    engine: KbChatEngineId
     question: str
     #: Up to 4, the recommended one first.
     options: list[KbQuestionOption]
@@ -289,7 +306,7 @@ class KbMessage(BaseModel):
     role: KbMessageRole
     created_at: str
     #: Agent that wrote an answer (or that a ``system`` switch message names).
-    engine: KbEngineId | None
+    engine: KbChatEngineId | None
     model: str | None
     state: KbMessageState
     #: Sent for every message; the default accepts older responses without a measurement.
@@ -315,7 +332,7 @@ class KbChatSummary(BaseModel):
     id: str
     title: str
     pinned: bool
-    engine: KbEngineId
+    engine: KbChatEngineId
     model: str | None
     effort: str | None
     created_at: str
@@ -334,6 +351,8 @@ class KbChatSummary(BaseModel):
     research_task_id: str | None = None
     #: FX-3: set when this chat was opened by Explore's «Discuss» on a finding.
     discuss_finding: KbDiscussFinding | None = None
+    client_managed: bool = False
+    profile_mode: ProfileMode = "skaz"
 
 
 class KbChat(KbChatSummary):
@@ -343,9 +362,10 @@ class KbChat(KbChatSummary):
 
 
 class KbChatCreate(_Request):
+    profile_mode: ProfileMode = "skaz"
     title: str | None = Field(default=None, max_length=200)
     #: ``null`` = the default agent (Settings → Models).
-    engine: KbEngineId | None = None
+    engine: KbChatEngineId | None = None
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=50)
     recording_material_id: str | None = Field(default=None, max_length=200)
@@ -360,10 +380,15 @@ class KbChatCreate(_Request):
         return value
 
 
+class KbChatProfile(_Request):
+    engine: KbChatEngineId
+    mode: ProfileMode
+
+
 class KbChatLastChoice(_Request):
     """A choice made in the New chat field before the chat exists (models screen v2)."""
 
-    engine: KbEngineId
+    engine: KbChatEngineId
     #: ``null`` = as set in the agent.
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=50)
@@ -372,7 +397,7 @@ class KbChatLastChoice(_Request):
 class KbChatPatch(_Request):
     title: str | None = Field(default=None, max_length=200)
     pinned: bool | None = None
-    engine: KbEngineId | None = None
+    engine: KbChatEngineId | None = None
     #: ``null`` = the agent's default model.
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=50)
@@ -386,7 +411,8 @@ class KbOpenContext(_Request):
 
 
 class KbSendTarget(_Request):
-    engine: KbEngineId
+    engine: KbChatEngineId
+    profile_mode: ProfileMode = "skaz"
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=50)
 
@@ -419,7 +445,7 @@ class KbMessageEdit(_Request):
 
 class KbVisualPreflightRequest(_Request):
     chat_id: str | None = Field(default=None, max_length=200)
-    engine: KbEngineId | None = None
+    engine: KbChatEngineId | None = None
     model: str | None = Field(default=None, max_length=200)
     text: str = Field(default="", max_length=MAX_TEXT)
     mentions: list[KbRef] = Field(default_factory=list, max_length=MAX_ITEMS)
@@ -430,7 +456,7 @@ class KbVisualPreflightRequest(_Request):
 
 
 class KbCompatibleModel(BaseModel):
-    engine: KbEngineId
+    engine: KbChatEngineId
     model_id: str
     label: str
     provider: str
@@ -447,7 +473,7 @@ class KbVisualLocator(BaseModel):
 class KbVisualPreflightResponse(BaseModel):
     requires_visual: bool
     supported: bool
-    engine: KbEngineId
+    engine: KbChatEngineId
     model_id: str | None
     state: Literal["supported", "unsupported", "unverified"]
     reason_code: str | None

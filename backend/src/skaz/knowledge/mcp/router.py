@@ -1,4 +1,4 @@
-"""``POST /kb/mcp``: the MCP endpoint. Mounted WITHOUT the app token; it checks its own per-run bearer.
+"""``POST /kb/mcp``: the MCP endpoint. It checks its own bearer credentials, not the app token.
 
 Not part of the renderer API: hidden from OpenAPI, so ``types.gen.ts`` and
 the Electron route policy never see it. Loopback Host/Origin are enforced by
@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, cast
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .server import MAX_BODY_BYTES, McpReply, McpServer
+from .server import MAX_BODY_BYTES, McpReply, McpServer, RequestId, stream_unauthorized
 
 #: Seconds between keep-alive comments on a call that waits for the user.
 KEEPALIVE_S = 20.0
@@ -25,7 +25,8 @@ router = APIRouter(prefix="/kb/mcp", include_in_schema=False)
 @router.post("")
 async def mcp_post(request: Request) -> Response:
     server = cast(McpServer, request.app.state.runtime.kb_mcp)
-    if not server.authorized(request.headers):
+    scope = await server.request_scope(request.headers)
+    if scope is None:
         # Before reading a byte of the body: an unauthenticated sender can't make SKAZ buffer it.
         reply = await server.handle(headers=request.headers, body=b"")
     else:
@@ -33,17 +34,24 @@ async def mcp_post(request: Request) -> Response:
         too_large = declared is not None and declared.isdigit() and int(declared) > MAX_BODY_BYTES
         body = b"" if too_large else await _bounded_body(request)
         too_large = too_large or len(body) > MAX_BODY_BYTES
-        if not too_large and server.waits_for_user(request.headers, body):
-            return StreamingResponse(_waiting(server.handle(headers=request.headers, body=body)),
-                                     media_type="text/event-stream",
-                                     headers={"Cache-Control": "no-store"})
+        identity = None if too_large else server.waiting_call(request.headers, body, scope)
+        if identity is not None:
+            async def live() -> bool:
+                return await server.request_scope(request.headers) == scope
+
+            return StreamingResponse(
+                _waiting(server.handle(headers=request.headers, body=body), identity, live),
+                media_type="text/event-stream", headers={"Cache-Control": "no-store"},
+            )
         reply = await server.handle(headers=request.headers, body=body, too_large=too_large)
+    headers = {"Cache-Control": "no-store", **reply.headers}
     if reply.body is None:
-        return Response(status_code=reply.status, headers=reply.headers)
-    return JSONResponse(reply.body, status_code=reply.status, headers=reply.headers)
+        return Response(status_code=reply.status, headers=headers)
+    return JSONResponse(reply.body, status_code=reply.status, headers=headers)
 
 
-async def _waiting(reply: Coroutine[Any, Any, McpReply]) -> AsyncIterator[bytes]:
+async def _waiting(reply: Coroutine[Any, Any, McpReply], identity: RequestId,
+                   live: Callable[[], Awaitable[bool]]) -> AsyncIterator[bytes]:
     """The reply of a call that waits for the user, as one SSE message after keep-alive comments.
 
     Hermes 0.22.1 reads its MCP HTTP stream with ``read=300.0`` s (``tools/mcp_tool_transport.py:571``):
@@ -56,7 +64,8 @@ async def _waiting(reply: Coroutine[Any, Any, McpReply]) -> AsyncIterator[bytes]
             done, _pending = await asyncio.wait({task}, timeout=KEEPALIVE_S)
             if not done:
                 yield b": waiting for the user\n\n"
-        body = task.result().body or {}
+        result = task.result()
+        body = stream_unauthorized(identity) if result.status == 401 or not await live() else result.body
         yield b"event: message\ndata: " + json.dumps(body, ensure_ascii=False).encode() + b"\n\n"
     finally:
         if not task.done():

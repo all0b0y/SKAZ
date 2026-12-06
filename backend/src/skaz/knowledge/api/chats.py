@@ -56,9 +56,11 @@ from ..permissions.web_search import WebSearchRecord, WebSearchStore
 from ..service import KnowledgeService
 from ..store.database import MAX_DB_INT
 from ..study.service import StudyService
+from .agents import HubDep, agent_view, read_prefs
 from .chat_frames import list_answer_frames, pin_answer_frame
 from .deps import kb_call
 from .schemas import KbCitation, KbPageRef
+from .schemas_agents import KbAgent
 from .schemas_blocks import answer_block_part
 from .schemas_chats import (
     KbChat,
@@ -70,6 +72,7 @@ from .schemas_chats import (
     KbChatLastChoice,
     KbChatListEvents,
     KbChatPatch,
+    KbChatProfile,
     KbChatSummary,
     KbCitePart,
     KbCompatibleModel,
@@ -78,6 +81,8 @@ from .schemas_chats import (
     KbDiscussFinding,
     KbFailure,
     KbFilePart,
+    KbFollowup,
+    KbFollowupInput,
     KbKnowledgePart,
     KbMemoryPart,
     KbMessage,
@@ -303,6 +308,7 @@ def summary(view: ChatView, discuss: KbDiscussFinding | None = None) -> KbChatSu
         recording_material_id=chat.recording_material_id, folder_ids=list(chat.folder_ids), state=view.state,
         unread=chat.unread, waiting_for_user=view.waiting, research_task_id=chat.research_task_id,
         discuss_finding=discuss,  # FX-3: the Explore paper this chat discusses, if any
+        client_managed=chat.client_managed, profile_mode=chat.profile_mode,
     )
 
 
@@ -436,7 +442,7 @@ async def create_chat(chats: ChatsDep, body: KbChatCreate | None = None) -> KbCh
         initial = request.search_rules.initial(settings)
     view = await chats.create(title=request.title, engine=request.engine, model=request.model,
                               effort=request.effort, recording_material_id=request.recording_material_id,
-                              initial_search_rules=initial)
+                              initial_search_rules=initial, profile_mode=request.profile_mode)
     return await kb_call(full_chat, chats.kb, view, chats.study)
 
 
@@ -533,6 +539,19 @@ async def change_chat(chat_id: str, body: KbChatPatch, chats: ChatsDep) -> KbCha
     return summary(view, await kb_call(discuss_badge, chats.kb.db, chat_id))
 
 
+@router.put("/{chat_id}/profile")
+async def change_profile(chat_id: str, body: KbChatProfile, chats: ChatsDep) -> KbChatSummary:
+    view = await chats.set_profile(chat_id, body.engine, body.mode)
+    return summary(view, await kb_call(discuss_badge, chats.kb.db, chat_id))
+
+
+@router.get("/{chat_id}/profile")
+async def checked_profile(chat_id: str, chats: ChatsDep, hub: HubDep, refresh: bool = False) -> KbAgent:
+    prefs = await read_prefs(hub)
+    view = await chats.personal_status(chat_id, refresh=refresh)
+    return agent_view(hub, view, prefs).model_copy(update={"last_choice": None})
+
+
 @router.delete("/{chat_id}", status_code=204)
 async def delete_chat(chat_id: str, chats: ChatsDep, keep_experience: bool = True) -> None:
     await chats.delete(chat_id, keep_experience=keep_experience)
@@ -548,8 +567,29 @@ async def send_message(chat_id: str, body: KbSend, chats: ChatsDep) -> KbSendRes
     """Starts the answer; follow it with ``GET /kb/chats/{id}/events``."""
     target = body.expected_target
     expected = (target.engine, target.model, target.effort) if target is not None else None
-    user, answer = await chats.send(chat_id, to_input(body), expected_target=expected)
+    user, answer = await chats.send(chat_id, to_input(body), expected_target=expected,
+                                    expected_profile=target.profile_mode if target is not None else 'skaz')
     return await kb_call(_send_result, chats.kb, (user, answer), chats.study)
+
+
+@router.get("/{chat_id}/followups")
+async def list_followups(chat_id: str, chats: ChatsDep) -> list[KbFollowup]:
+    return [KbFollowup.model_validate(row) for row in await kb_call(chats.followups.list, chat_id)]
+
+
+@router.post("/{chat_id}/followups")
+async def post_followup(chat_id: str, body: KbFollowupInput, chats: ChatsDep) -> KbFollowup:
+    return KbFollowup.model_validate(await chats.post_followup(chat_id, body.answer_id, body.id, body.kind, body.text))
+
+
+@router.post("/{chat_id}/followups/{followup_id}/send")
+async def send_followup(chat_id: str, followup_id: str, chats: ChatsDep) -> KbFollowup:
+    return KbFollowup.model_validate(await chats.act_followup(chat_id, followup_id, 'send'))
+
+
+@router.post("/{chat_id}/followups/{followup_id}/remove")
+async def remove_followup(chat_id: str, followup_id: str, chats: ChatsDep) -> KbFollowup:
+    return KbFollowup.model_validate(await chats.act_followup(chat_id, followup_id, 'remove'))
 
 
 @router.get("/{chat_id}/events")

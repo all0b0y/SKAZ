@@ -18,6 +18,9 @@ from . import (
     agent_usage,
     areas,
     card_ranges,
+    chat_followups,
+    chat_profiles,
+    chat_programs,
     chat_summaries,
     chats,
     core,
@@ -29,6 +32,7 @@ from . import (
     library_access,
     maintenance,
     material_activity,
+    mcp_clients,
     repeats,
     research,
     science,
@@ -74,6 +78,10 @@ MODULES: tuple[SchemaModule, ...] = (
     extensions,
     library_access,
     card_ranges,
+    mcp_clients,
+    chat_programs,
+    chat_followups,
+    chat_profiles,
 )
 
 _VERSIONS_SQL = """

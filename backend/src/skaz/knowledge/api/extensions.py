@@ -8,6 +8,8 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...native_io import disk_call
+from ..errors import NameRejected
+from ..extensions.package import MAX_ARCHIVE
 from ..extensions.service import Extensions
 from .chats import ChatRoute
 
@@ -51,6 +53,11 @@ class KbCheckedSource(KbToolSource):
     check_id: str
 
 
+class KbCheckedPackage(KbCheckedSource):
+    url: str
+    mcp_recipient: str
+
+
 class KbConnectSource(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=1, max_length=4096)
@@ -87,6 +94,18 @@ async def list_tools(service: Ext) -> KbToolsSettings:
 @router.post("/settings/tools/check")
 async def check_source(body: KbCheckSource, service: Ext) -> KbCheckedSource:
     return KbCheckedSource.model_validate(await service.check(body.kind, body.url))
+
+
+@router.post("/settings/tools/package/check")
+async def check_package(request: Request, service: Ext) -> KbCheckedPackage:
+    if request.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/zip':
+        raise NameRejected('Send the checked package as application/zip.')
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > MAX_ARCHIVE:
+            raise NameRejected('A ZIP skill package must be at most 512 KiB.')
+        data.extend(chunk)
+    return KbCheckedPackage.model_validate(await service.check_package(bytes(data)))
 
 
 @router.post("/settings/tools", status_code=201)
