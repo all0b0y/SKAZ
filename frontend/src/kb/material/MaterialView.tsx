@@ -38,8 +38,8 @@ const NO_FRAGMENTS: KbMaterial['fragments'] = [];
 
 interface MaterialData {
   material: KbMaterial;
-  corrections: KbCorrection[];
-  jobs: KbJob[];
+  corrections: Array<KbCorrection>;
+  jobs: Array<KbJob>;
 }
 
 const LANG: Record<string, string> = {
@@ -63,10 +63,14 @@ function sizeOf(material: KbMaterial): string | null {
   }
   if (material.kind === 'pdf' || material.kind === 'book') {
     const pages = new Set(material.fragments.map((f) => f.page).filter((p) => p !== null));
-    if (pages.size) return count(pages.size, 'page', 'pages');
+    if (pages.size) {
+      return count(pages.size, 'page', 'pages');
+    }
   }
   if (material.kind === 'image') {
-    if (material.origin?.width && material.origin?.height) return `${material.origin.width} × ${material.origin.height}`;
+    if (material.origin?.width && material.origin?.height) {
+      return `${material.origin.width} × ${material.origin.height}`;
+    }
     return material.origin?.size_bytes ? formatBytes(material.origin.size_bytes) : null;
   }
   const words = material.fragments.reduce((n, f) => n + (f.text.match(/\S+/g)?.length ?? 0), 0);
@@ -94,10 +98,12 @@ function ImageDetails({ material }: { material: KbMaterial }) {
 
 /** One muted line under the title: type · date · size (and the translation, when there is one). */
 function metaLine(material: KbMaterial): string {
-  const parts: string[] = [KIND_LABEL[material.kind]];
+  const parts: Array<string> = [KIND_LABEL[material.kind]];
   parts.push(new Date(material.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
   const size = sizeOf(material);
-  if (size) parts.push(size);
+  if (size) {
+    parts.push(size);
+  }
   if (material.translation?.language) {
     const from = material.languages.map(languageName).join(', ');
     parts.push(from ? `${from} → ${languageName(material.translation.language)}` : `Translated to ${languageName(material.translation.language)}`);
@@ -152,11 +158,13 @@ function useContinuable(material: KbMaterial | null): boolean {
   const id = material?.kind === 'recording' && material.status !== 'recording' && material.status !== 'processing' ? material.id : null;
   const [state, setState] = useState<{ id: string; ok: boolean } | null>(null);
   useEffect(() => {
-    if (!id || phase !== 'idle') return undefined;
+    if (!id || phase !== 'idle') {
+      return undefined;
+    }
     let live = true;
     client.call('GET /kb/recordings/{material_id}', { path: { material_id: id } }).then(
-      (view) => { if (live) setState({ id, ok: view.recording_state === 'paused' || view.recording_state === 'stopped' }); },
-      () => { if (live) setState({ id, ok: false }); },
+      (view) => { if (live) { setState({ id, ok: view.recording_state === 'paused' || view.recording_state === 'stopped' }); } },
+      () => { if (live) { setState({ id, ok: false }); } },
     );
     return () => { live = false; };
   }, [client, id, phase]);
@@ -199,9 +207,9 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
 
   // Decision 24: translation by default when the recording was made with one.
   useEffect(() => { setView('original'); setNote(null); }, [target.id]);
-  useEffect(() => { if (hasTranslation && !target.seg) setView('translation'); }, [hasTranslation, target.id, target.seg]);
+  useEffect(() => { if (hasTranslation && !target.seg) { setView('translation'); } }, [hasTranslation, target.id, target.seg]);
   // A citation is checked against the original words: show them when we jump to a quote.
-  useEffect(() => { if (target.seg) setView('original'); }, [target.seg, nonce]);
+  useEffect(() => { if (target.seg) { setView('original'); } }, [target.seg, nonce]);
   const targetKey = target.seg ? `seg-${target.seg}` : null;
   const originalReady = !targetKey || !hasTranslation || view === 'original';
   useScrollTarget(bodyRef.current, targetKey, nonce, data !== null && originalReady);
@@ -212,7 +220,9 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
     reload();
   };
   const addToWiki = async (notesOnly = false) => {
-    if (!material) return;
+    if (!material) {
+      return;
+    }
     setAdding(true);
     setAddError(null);
     try {
@@ -224,7 +234,7 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
       setAdding(false);
     }
   };
-  const replace = (next: KbMaterial) => { if (data) set({ ...data, material: next }); };
+  const replace = (next: KbMaterial) => { if (data) { set({ ...data, material: next }); } };
   const viewOptions = [
     { value: 'original' as const, label: 'Original' },
     { value: 'translation' as const, label: 'Translation' },

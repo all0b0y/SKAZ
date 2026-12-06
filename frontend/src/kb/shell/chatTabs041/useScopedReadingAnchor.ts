@@ -63,7 +63,9 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
   } = options;
 
   const scopeRef = useRef<ReturnType<typeof createAnchorScope> | null>(null);
-  if (!scopeRef.current) scopeRef.current = createAnchorScope();
+  if (!scopeRef.current) {
+    scopeRef.current = createAnchorScope();
+  }
 
   const boundScope = useMemo<BoundCaptureScope>(
     () => ({ chatId, token: null }),
@@ -127,7 +129,9 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
           suppressScrollTopRef.current = null;
         }
       });
-      if (cur.stickRef) cur.stickRef.current = res.stickToBottom;
+      if (cur.stickRef) {
+        cur.stickRef.current = res.stickToBottom;
+      }
     } else {
       cur.boundScope.token = null;
     }
@@ -139,13 +143,23 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
       const cur = latestRef.current;
       const el = scrollRef.current;
       const scope = scopeRef.current!;
-      if (!cur.chatId || !cur.ready || cur.hidden || cur.pauseCapture || !el) return null;
-      if (boundScope.chatId !== cur.chatId || boundScope.token === null) return null;
-      if (expectedChatId !== undefined && expectedChatId !== cur.chatId) return null;
+      if (!cur.chatId || !cur.ready || cur.hidden || cur.pauseCapture || !el) {
+        return null;
+      }
+      if (boundScope.chatId !== cur.chatId || boundScope.token === null) {
+        return null;
+      }
+      if (expectedChatId !== undefined && expectedChatId !== cur.chatId) {
+        return null;
+      }
       const anchor = scope.captureIfCurrent(cur.chatId, boundScope.token, el, cur.captureOptions);
-      if (!anchor) return null;
+      if (!anchor) {
+        return null;
+      }
       cur.setAnchor(cur.chatId, anchor);
-      if (cur.stickRef) cur.stickRef.current = anchor.stickToBottom;
+      if (cur.stickRef) {
+        cur.stickRef.current = anchor.stickToBottom;
+      }
       return anchor;
     },
     [boundScope, scrollRef],
@@ -166,7 +180,9 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !chatId || !ready || hidden) return undefined;
+    if (!el || !chatId || !ready || hidden) {
+      return undefined;
+    }
     const onScroll = () => {
       const cur = latestRef.current;
       const scope = scopeRef.current!;
@@ -181,12 +197,18 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
       ) {
         return;
       }
-      if (suppressScrollTopRef.current !== null && el.scrollTop === suppressScrollTopRef.current) return;
+      if (suppressScrollTopRef.current !== null && el.scrollTop === suppressScrollTopRef.current) {
+        return;
+      }
       suppressScrollTopRef.current = null;
       const anchor = scope.captureIfCurrent(chatId, boundScope.token, el, cur.captureOptions);
-      if (!anchor) return;
+      if (!anchor) {
+        return;
+      }
       cur.setAnchor(chatId, anchor);
-      if (cur.stickRef) cur.stickRef.current = anchor.stickToBottom;
+      if (cur.stickRef) {
+        cur.stickRef.current = anchor.stickToBottom;
+      }
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);

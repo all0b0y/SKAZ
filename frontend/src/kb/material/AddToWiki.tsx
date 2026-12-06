@@ -17,7 +17,9 @@ export function AddToWiki({ materialId, onAdded }: { materialId: string; onAdded
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const add = async () => {
-    if (pending.current) return;
+    if (pending.current) {
+      return;
+    }
     pending.current = true; setBusy(true); setError(null);
     try {
       await requestWikiIngest(client, materialId);

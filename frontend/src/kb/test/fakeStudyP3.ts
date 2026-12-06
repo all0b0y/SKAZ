@@ -51,7 +51,9 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
   const reviewed = (w: FakeWorld, blockId: string, itemId: string) => {
     const found = findStudy(w, blockId);
     const q = found.part.questions.find((x) => x.id === itemId) ?? fail(404, 'This question is not in the test.');
-    if (!q.response?.review) fail(409, 'Check this answer with the agent first.');
+    if (!q.response?.review) {
+      fail(409, 'Check this answer with the agent first.');
+    }
     return { found, q, response: q.response!, review: q.response!.review! };
   };
   const rescore = (response: KbStudyResponse) => Object.assign(response, scoreOf(response.review!));
@@ -61,21 +63,27 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
       clear: () => void }> = [];
     const seen = new Set<string>();
     const add = (item: { id: string; question: string; unclear?: boolean }, kind: 'card' | 'question', title: string, page: string | null) => {
-      if (!item.unclear || seen.has(item.id)) return;
+      if (!item.unclear || seen.has(item.id)) {
+        return;
+      }
       seen.add(item.id);
       out.push({ item_id: item.id, kind, question: item.question, title, page_id: page, clear: () => { item.unclear = false; } });
     };
     for (const chat of w.chats) {
       for (const message of chat.messages) {
         for (const part of message.parts as ReadonlyArray<{ type: string }>) {
-          if (part.type !== 'study') continue;
+          if (part.type !== 'study') {
+            continue;
+          }
           const study = part as KbStudyPart;
           study.cards.forEach((c) => add(c, 'card', study.title, study.save.page_id));
           study.questions.forEach((q) => add(q, 'question', study.title, study.save.page_id));
         }
       }
     }
-    for (const [pageId, deck] of Object.entries(w.decks ?? {})) deck.cards.forEach((c) => add(c, 'card', deck.title, pageId));
+    for (const [pageId, deck] of Object.entries(w.decks ?? {})) {
+      deck.cards.forEach((c) => add(c, 'card', deck.title, pageId));
+    }
     return out;
   };
   const list = (w: FakeWorld, pageId?: string | null) => {
@@ -83,19 +91,23 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
     return { items, scope: pageId ? 'page' as const : 'library' as const };
   };
   /** P3-d: the pass of each deck block (again / known / skipped, besides the pile the part shows). */
-  const passes = new WeakMap<KbStudyPart, { again: string[]; known: string[]; thrown: string[] }>();
+  const passes = new WeakMap<KbStudyPart, { again: Array<string>; known: Array<string>; thrown: Array<string> }>();
   return {
     'POST /kb/study/{block_id}/pass': [200, (w, { path, body }) => {
       const found = findStudy(w, path.block_id);
       const part = found.part;
-      if (part.kind !== 'deck') fail(409, 'Only cards are studied in a pass.');
+      if (part.kind !== 'deck') {
+        fail(409, 'Only cards are studied in a pass.');
+      }
       const ids = part.cards.map((c) => c.id);
       const queue = (part.pile?.queue ?? ids.slice(part.position)).filter((id) => ids.includes(id));
       const pass = passes.get(part) ?? { again: [], known: [], thrown: [] };
       const grade = (id: string, g: 'good' | 'again') => {
         const card = part.cards.find((c) => c.id === id)!;
         card.graded = g;
-        if (!card.marked_hard) card.group = 'learning';
+        if (!card.marked_hard) {
+          card.group = 'learning';
+        }
         card.state = 'learning';
       };
       let next = queue;
@@ -105,10 +117,14 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
         part.cards.forEach((c) => { c.graded = null; });
       } else if (body.action === 'back') {
         const last = pass.thrown.pop();
-        if (last) next = [last, ...queue.filter((id) => id !== last)];
+        if (last) {
+          next = [last, ...queue.filter((id) => id !== last)];
+        }
       } else {
         const id = body.item_id ?? '';
-        if (!queue.includes(id)) fail(404, 'This card is not on the pile.');
+        if (!queue.includes(id)) {
+          fail(404, 'This card is not on the pile.');
+        }
         next = queue.filter((x) => x !== id);
         if (body.action === 'know') {
           grade(id, 'good');
@@ -128,16 +144,22 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
     }],
     'GET /kb/study/unclear': [200, (w, { query }) => list(w, query?.page_id)],
     'POST /kb/study/unclear/clear': [200, (w, { body }) => {
-      for (const item of marked(w)) if (body.item_ids.includes(item.item_id)) item.clear();
+      for (const item of marked(w)) {
+        if (body.item_ids.includes(item.item_id)) { item.clear();
+      } }
       return list(w);
     }],
     'POST /kb/study/{block_id}/recheck': [200, (w, { path, body }) => {
       const { found, response, review } = reviewed(w, path.block_id, body.item_id);
       const idea = review.ideas.find((i) => i.id === body.idea_id) ?? fail(404, 'This key idea is not in the review.');
-      if (!(response.text ?? '').includes(body.words.trim())) fail(409, 'Select words of your own answer.');
+      if (!(response.text ?? '').includes(body.words.trim())) {
+        fail(409, 'Select words of your own answer.');
+      }
       const agreed = w.recheck ?? { status: 'missing' as const, note: 'Here you name the systems; what the logarithm does is still to add.' };
       idea.recheck = { status: agreed.status, note: agreed.note, words: body.words.trim() };
-      if (agreed.status === 'covered' || (agreed.status === 'partial' && idea.status === 'missing')) idea.status = agreed.status;
+      if (agreed.status === 'covered' || (agreed.status === 'partial' && idea.status === 'missing')) {
+        idea.status = agreed.status;
+      }
       rescore(response);
       return studyChanged(w, found as never);
     }],

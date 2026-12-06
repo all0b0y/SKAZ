@@ -36,7 +36,9 @@ export function exchangeMessages(world: FakeWorld = chatWorld()): {
 } {
   const chat = world.chats.find((c) => c.id === ANSWER_CHAT);
   const [question, answer] = chat?.messages ?? [];
-  if (!question || !answer) throw new Error('chatWorld lost the answered chat c1');
+  if (!question || !answer) {
+    throw new Error('chatWorld lost the answered chat c1');
+  }
   return {
     question,
     answer,
@@ -82,7 +84,7 @@ export function questionStates(): Array<{ label: string; chatId: string; part: K
 }
 
 /** Attachments of the composer pattern (the composer's own draft shape): one ready, one saving, one failed. */
-export function composerAttachments(): Attachment[] {
+export function composerAttachments(): Array<Attachment> {
   const base = { source: 'file' as const, error: null, inWiki: true, materialReady: true };
   return [
     { ...base, key: 'board-att-1', name: 'Information theory ch2.pdf', state: 'ready', materialId: 'm2' },

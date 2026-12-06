@@ -15,13 +15,21 @@ const isDigit = (code: number) => code >= 48 && code <= 57;
 /** `$x$` is math, `$5 and $10` is money: pandoc's rule — no space inside the dollars, no digit after. */
 function singleDollar(cx: InlineContext, pos: number): number {
   const first = cx.char(pos + 1);
-  if (first < 0 || isSpace(first) || first === DOLLAR) return -1;
+  if (first < 0 || isSpace(first) || first === DOLLAR) {
+    return -1;
+  }
   for (let at = pos + 2; at < cx.end; at += 1) {
     const code = cx.char(at);
     if (code === BACKSLASH) { at += 1; continue; }
-    if (code === 10 && cx.char(at + 1) === 10) return -1;
-    if (code !== DOLLAR) continue;
-    if (isSpace(cx.char(at - 1)) || isDigit(cx.char(at + 1))) return -1;
+    if (code === 10 && cx.char(at + 1) === 10) {
+      return -1;
+    }
+    if (code !== DOLLAR) {
+      continue;
+    }
+    if (isSpace(cx.char(at - 1)) || isDigit(cx.char(at + 1))) {
+      return -1;
+    }
     return cx.addElement(cx.elt('InlineMath', pos, at + 1));
   }
   return -1;
@@ -29,27 +37,37 @@ function singleDollar(cx: InlineContext, pos: number): number {
 
 function closed(cx: InlineContext, pos: number, open: number, close: string, type: string): number {
   const at = cx.slice(pos + open, cx.end).indexOf(close);
-  if (at <= 0) return -1;
+  if (at <= 0) {
+    return -1;
+  }
   return cx.addElement(cx.elt(type, pos, pos + open + at + close.length));
 }
 
 /** The opener of a display formula that starts a line, and the closer it waits for. */
 function blockOpener(line: Line): { open: string; close: string } | null {
   const rest = line.text.slice(line.pos);
-  if (rest.startsWith('$$')) return { open: '$$', close: '$$' };
-  if (rest.startsWith('\\[')) return { open: '\\[', close: '\\]' };
+  if (rest.startsWith('$$')) {
+    return { open: '$$', close: '$$' };
+  }
+  if (rest.startsWith('\\[')) {
+    return { open: '\\[', close: '\\]' };
+  }
   return null;
 }
 
 function blockMath(cx: BlockContext, line: Line): boolean {
   const opener = blockOpener(line);
-  if (!opener) return false;
+  if (!opener) {
+    return false;
+  }
   const from = cx.lineStart + line.pos;
   const first = line.text.slice(line.pos + opener.open.length);
   const same = first.indexOf(opener.close);
   if (same >= 0) {
     // One line: only when nothing but spaces follows the closer (else it is inline math in a paragraph).
-    if (first.slice(same + opener.close.length).trim()) return false;
+    if (first.slice(same + opener.close.length).trim()) {
+      return false;
+    }
     cx.addElement(cx.elt('BlockMath', from, from + opener.open.length + same + opener.close.length));
     cx.nextLine();
     return true;
@@ -57,7 +75,9 @@ function blockMath(cx: BlockContext, line: Line): boolean {
   let to = cx.lineStart + line.text.length;
   while (cx.nextLine()) {
     // A blank line ends an unclosed formula: what came so far is shown, nothing after it is swallowed.
-    if (!line.text.trim()) break;
+    if (!line.text.trim()) {
+      break;
+    }
     const at = line.text.indexOf(opener.close);
     if (at >= 0) {
       to = cx.lineStart + at + opener.close.length;
@@ -84,12 +104,16 @@ export const MathExtension: MarkdownConfig = {
     parse(cx, next, pos) {
       if (next === BACKSLASH) {
         const after = cx.char(pos + 1);
-        if (after === 40) return closed(cx, pos, 2, '\\)', 'InlineMath'); // \( … \)
-        if (after === 91) return closed(cx, pos, 2, '\\]', 'DisplayMath'); // \[ … \]
+        if (after === 40) { return closed(cx, pos, 2, '\\)', 'InlineMath'); } // \( … \)
+        if (after === 91) { return closed(cx, pos, 2, '\\]', 'DisplayMath'); } // \[ … \]
         return -1;
       }
-      if (next !== DOLLAR) return -1;
-      if (cx.char(pos + 1) === DOLLAR) return closed(cx, pos, 2, '$$', 'DisplayMath');
+      if (next !== DOLLAR) {
+        return -1;
+      }
+      if (cx.char(pos + 1) === DOLLAR) {
+        return closed(cx, pos, 2, '$$', 'DisplayMath');
+      }
       return singleDollar(cx, pos);
     },
   }],

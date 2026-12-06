@@ -10,7 +10,7 @@ import { ChatTabStrip, type ChatTabItem } from './ChatTabStrip';
 import { ChatTabsEmptyState } from './ChatTabsEmptyState';
 import { createChatTabsStore } from './tabsStore';
 
-const SAMPLE_TABS: ChatTabItem[] = [
+const SAMPLE_TABS: Array<ChatTabItem> = [
   { id: 'notes', title: 'Lecture notes · Karpathy' },
   { id: 'gqa', title: 'GQA discussion', working: true },
   { id: 'papers', title: 'ML papers — comparison', unread: true },
@@ -111,7 +111,7 @@ describe('ChatTabStrip', () => {
       const [focusSeq, setFocusSeq] = useState(0);
       const [focusTabId, setFocusTabId] = useState<string | null>(null);
 
-      const items: ChatTabItem[] = openIds.map((id) => ({
+      const items: Array<ChatTabItem> = openIds.map((id) => ({
         id,
         title: titles[id]!,
         working: id === 'gqa',
@@ -180,7 +180,7 @@ describe('ChatTabStrip', () => {
 
   it('detects real horizontal tab overflow for many tabs and scrolls/opens the overflow menu', async () => {
     const user = userEvent.setup();
-    const manyTabs: ChatTabItem[] = Array.from({ length: 16 }, (_, i) => ({
+    const manyTabs: Array<ChatTabItem> = Array.from({ length: 16 }, (_, i) => ({
       id: `c${i + 1}`,
       title: `Chat topic ${i + 1}`,
       working: i === 12,
@@ -243,7 +243,7 @@ describe('ChatTabStrip', () => {
 
   it('prioritizes waiting over working in both tab indicator and overflow menu', async () => {
     const user = userEvent.setup();
-    const tabs: ChatTabItem[] = [
+    const tabs: Array<ChatTabItem> = [
       { id: 'c1', title: 'Idle chat' },
       { id: 'c2', title: 'Waiting permission chat', working: true, waiting: true, unread: true },
       { id: 'c3', title: 'Unread chat', unread: true },

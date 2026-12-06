@@ -15,10 +15,16 @@ import { useMakeStudy } from '../study/makeFrom';
 export function useAskAboutPages() {
   const { ui, composer } = useServices();
   return (list: ReadonlyArray<Pick<KbPageSummary, 'id' | 'title'>>) => {
-    if (!list.length) return;
+    if (!list.length) {
+      return;
+    }
     const s = ui.getState();
-    if (s.center !== 'chat') s.showCenter('chat');
-    if (s.docExpanded) s.toggleDocExpanded();
+    if (s.center !== 'chat') {
+      s.showCenter('chat');
+    }
+    if (s.docExpanded) {
+      s.toggleDocExpanded();
+    }
     composer.getState().push(list.map((p) => ({ kind: 'mention' as const, ref: { type: 'page' as const, id: p.id, title: p.title } })), { focus: true });
   };
 }
@@ -30,19 +36,19 @@ export function useAskAboutPages() {
  */
 export function usePageSelection({ pages, resetKey, onOpen, sets }: {
   pages: ReadonlyArray<KbPageSummary>;
-  sets?: readonly SelectionSet[];
+  sets?: ReadonlyArray<SelectionSet>;
   resetKey?: unknown;
   onOpen: (id: string) => void;
 }): { sel: ListSelection; overlays: ReactNode; dragProps: (p: KbPageSummary) => DragRowProps } {
   const { client, chats, ui, library } = useServices();
   const exp = useExportItems();
-  const exportMd = exp.run ? (picked: KbPageSummary[]) => { exp.run!(picked.map((p) => ({ type: 'page' as const, id: p.id }))); } : null;
+  const exportMd = exp.run ? (picked: Array<KbPageSummary>) => { exp.run!(picked.map((p) => ({ type: 'page' as const, id: p.id }))); } : null;
   const ask = useAskAboutPages();
   const make = useMakeStudy();
   const obsidian = useOpenInObsidian();
-  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
+  const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
   const byId = new Map(pages.map((p) => [p.id, p]));
-  const pick = (ids: readonly string[]) => ids.map((id) => byId.get(id)).filter((p): p is KbPageSummary => Boolean(p));
+  const pick = (ids: ReadonlyArray<string>) => ids.map((id) => byId.get(id)).filter((p): p is KbPageSummary => Boolean(p));
   const sel = useListSelection({
     ids: pages.map((p) => p.id),
     resetKey,
@@ -52,25 +58,27 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
     onExport: exportMd ? (ids) => exportMd(pick(ids)) : undefined,
   });
   const ids = () => sel.ordered;
-  const actions: SelectionAction[] = [
+  const actions: Array<SelectionAction> = [
     { id: 'ask', label: 'Ask in chat', icon: 'mention', shortcut: '⌘↩', onSelect: () => { ask(pick(ids())); sel.clear(); } },
     { id: 'export', label: 'Export .md', icon: 'export', shortcut: '⌘⇧E', disabled: !exportMd, onSelect: () => exportMd?.(pick(ids())) },
     { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => setDeleteIds(ids()) },
   ];
   const one = sel.ordered.length === 1;
   const refs = () => pick(ids()).map((p) => ({ type: 'page' as const, id: p.id, title: p.title }));
-  const more: SelectionAction[] = [{
+  const more: Array<SelectionAction> = [{
     id: 'obsidian', label: 'Open in Obsidian', icon: 'external', disabled: !obsidian.open || !one,
     note: !obsidian.open ? 'In the desktop app' : one ? undefined : 'One page at a time',
-    onSelect: () => { const id = sel.ordered[0]; if (id && obsidian.open) void obsidian.open({ kind: 'page', id }); },
+    onSelect: () => { const id = sel.ordered[0]; if (id && obsidian.open) { void obsidian.open({ kind: 'page', id }); } },
   },
   { id: 'cards', label: 'Make cards from these', icon: 'deck', onSelect: () => { make('cards', refs()); sel.clear(); } },
   { id: 'test', label: 'Make a test from these', icon: 'test', onSelect: () => { make('test', refs()); sel.clear(); } }];
 
   const doomed = pick(deleteIds ?? []);
   const preview = async () => {
-    const previews: KbPageDeletePreview[] = [];
-    for (const p of doomed) previews.push(await client.call('GET /kb/wiki/pages/{page_id}/delete-preview', { path: { page_id: p.id } }));
+    const previews: Array<KbPageDeletePreview> = [];
+    for (const p of doomed) {
+      previews.push(await client.call('GET /kb/wiki/pages/{page_id}/delete-preview', { path: { page_id: p.id } }));
+    }
     const links = previews.reduce((n, p) => n + p.links_unlinked, 0);
     const notes = previews.reduce((n, p) => n + p.user_notes, 0);
     return (
@@ -92,7 +100,7 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
       startItemsDrag(e.dataTransfer, { items: list.map((x) => ({ type: 'page', id: x.id, title: x.title })), title: p.title, blocked: null }, e.currentTarget);
     },
     // Dropped somewhere that took it (a folder, the message field): the action is done, the selection goes.
-    onDragEnd: (e) => { const took = endItemsDrag(); if (took || (e.dataTransfer && e.dataTransfer.dropEffect !== 'none')) sel.clear(); },
+    onDragEnd: (e) => { const took = endItemsDrag(); if (took || (e.dataTransfer && e.dataTransfer.dropEffect !== 'none')) { sel.clear(); } },
   });
 
   const overlays = (
@@ -108,9 +116,13 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
           const res = await runOneByOne(doomed.map((p) => p.id), (id) => client.call('DELETE /kb/wiki/pages/{page_id}', { path: { page_id: id } }));
           setDeleteIds(null);
           sel.clear();
-          for (const id of res.done) chats.getState().forget({ page: id });
+          for (const id of res.done) {
+            chats.getState().forget({ page: id });
+          }
           const right = ui.getState().right;
-          if (right?.kind === 'doc' && right.target.type === 'page' && res.done.includes(right.target.id)) ui.getState().closeDoc();
+          if (right?.kind === 'doc' && right.target.type === 'page' && res.done.includes(right.target.id)) {
+            ui.getState().closeDoc();
+          }
           void library.getState().loadContent();
           ui.getState().showToast({ text: resultText('Deleted', res, 'page'), tone: res.skipped.length ? 'problem' : 'done' });
         }} />

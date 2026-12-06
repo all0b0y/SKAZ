@@ -10,7 +10,7 @@ import { EMPTY_RULES, SiteList, searchSettingsStore, useSearchSettings } from '.
  */
 
 export type SearchRowId = 'search-beta' | 'search-never' | 'search-only' | 'search-prefer';
-export const SEARCH_ROWS: readonly SearchRowId[] = ['search-beta', 'search-never', 'search-only', 'search-prefer'];
+export const SEARCH_ROWS: ReadonlyArray<SearchRowId> = ['search-beta', 'search-never', 'search-only', 'search-prefer'];
 
 function useRules() {
   const { client } = useServices();
@@ -31,15 +31,21 @@ export function SearchRowControl({ id, label }: { id: SearchRowId; label: string
   if (id === 'search-beta') {
     return <Switch label={label} checked={!!rules?.beta} disabled={!rules} onChange={(beta) => save({ beta })} />;
   }
-  if (id !== 'search-only') return null;
+  if (id !== 'search-only') {
+    return null;
+  }
   return <Switch label={label} checked={!!rules?.only_on} disabled={!rules} onChange={(on) => save({ only_on: on })} />;
 }
 
 /** The row's site list, under its label. */
 export function SearchRowList({ id }: { id: SearchRowId }) {
   const { rules, saving, error, save } = useRules();
-  if (id === 'search-beta') return null;
-  if (!rules) return error ? <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p> : null;
+  if (id === 'search-beta') {
+    return null;
+  }
+  if (!rules) {
+    return error ? <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p> : null;
+  }
   const list = id === 'search-never'
     ? <SiteList label="Blocked sites" sites={rules.never} onChange={(never) => save({ never })} />
     : id === 'search-only'

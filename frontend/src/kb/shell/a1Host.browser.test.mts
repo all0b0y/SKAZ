@@ -35,7 +35,7 @@ async function openHost(t: TestContext, theme: 'light' | 'dark', width: number) 
   const page = await browser.newPage({
     viewport: { width, height: 780 }, reducedMotion: 'reduce', serviceWorkers: 'block',
   });
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   t.after(async () => {
     await page.close();
     assert.deepEqual(errors, []);
@@ -43,7 +43,9 @@ async function openHost(t: TestContext, theme: 'light' | 'dark', width: number) 
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === origin) await route.continue();
+    if (url.origin === origin) {
+      await route.continue();
+    }
     else {
       errors.push('External request: ' + url.origin);
       await route.abort();

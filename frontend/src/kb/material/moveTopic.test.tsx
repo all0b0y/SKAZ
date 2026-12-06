@@ -9,11 +9,15 @@ async function openMove(failure = false) {
   const r = renderKb({ world: docWorld() });
   const original = r.fake.requestMock.getMockImplementation()!;
   r.fake.requestMock.mockImplementation(async (request) => {
-    if (request.path === '/kb/explore/map') return { ok: true, status: 200, data: request.query?.parent_id === 'ai'
-      ? mapFixture({ parent_id: 'ai', breadcrumbs: [roots[0]!], areas: children }) : mapFixture() };
-    if (request.path.endsWith('/topic') && request.method === 'PUT') return failure
-      ? { ok: false, status: 503, detail: 'sensitive provider detail', code: 'not_ready' }
-      : { ok: true, status: 200, data: { material_id: 'm-txt', area_id: 'agents', origin: 'user' } };
+    if (request.path === '/kb/explore/map') {
+      return { ok: true, status: 200, data: request.query?.parent_id === 'ai'
+        ? mapFixture({ parent_id: 'ai', breadcrumbs: [roots[0]!], areas: children }) : mapFixture() };
+    }
+    if (request.path.endsWith('/topic') && request.method === 'PUT') {
+      return failure
+        ? { ok: false, status: 503, detail: 'sensitive provider detail', code: 'not_ready' }
+        : { ok: true, status: 200, data: { material_id: 'm-txt', area_id: 'agents', origin: 'user' } };
+    }
     return original(request);
   });
   await screen.findByRole('navigation', { name: 'Sections' });

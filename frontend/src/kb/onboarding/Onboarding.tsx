@@ -31,7 +31,7 @@ export function summaryLines(
   library: { state: string; root: string | null } | null,
   agents: KbAgents | null = null,
   speech: { settings: KbSpeechSettings | null; keys: KbKeys | null } = { settings: null, keys: null },
-): StatusLine[] {
+): Array<StatusLine> {
   const lib: StatusLine = library?.state === 'ready'
     ? { label: 'Library', tone: 'ok', text: library.root ?? 'Connected' }
     : library?.state === 'unavailable'
@@ -78,7 +78,9 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const keys = useSettings((s) => s.keys.value);
   const { settings } = useServices();
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     void settings.getState().loadSpeech();
     void settings.getState().loadKeys();
   }, [open, settings]);
@@ -92,7 +94,9 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const primary = async () => {
     if (step === 'summary') { onFinish(); return; }
     if (step === 'library' && !libReady) {
-      if (await choice.connect()) next();
+      if (await choice.connect()) {
+        next();
+      }
       return;
     }
     next();
@@ -231,7 +235,7 @@ export function LibrarySetupModal({ open, onClose }: { open: boolean; onClose: (
         <Button onClick={onClose}>Cancel</Button>
         <span className="kb-ob__spacer" />
         <Button variant="fill" busy={choice.busy} disabled={ready && !choice.base}
-          onClick={async () => { if (await choice.connect()) onClose(); }}>
+          onClick={async () => { if (await choice.connect()) { onClose(); } }}>
           {ready ? 'Use this place' : 'Create library'}
         </Button>
       </footer>

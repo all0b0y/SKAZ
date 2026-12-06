@@ -25,7 +25,9 @@ function fragmentsOf(client: KbClient, materialId: string): Promise<Map<number, 
 /** The start of a fragment, cut at a word boundary near `max` characters. */
 export function excerpt(text: string, max = EXCERPT_CHARS): string {
   const flat = text.replace(/\s+/g, ' ').trim();
-  if (flat.length <= max) return flat;
+  if (flat.length <= max) {
+    return flat;
+  }
   const cut = flat.slice(0, max);
   const space = cut.lastIndexOf(' ');
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:—-]+$/, '')}…`;
@@ -38,13 +40,17 @@ export function useFragmentText(materialId: string, seg: number, enabled: boolea
   const { client } = useServices();
   const [value, setValue] = useState<FragmentText>({ state: 'loading' });
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      return undefined;
+    }
     let live = true;
     fragmentsOf(client, materialId).then((map) => {
-      if (!live) return;
+      if (!live) {
+        return;
+      }
       const text = map.get(seg);
       setValue(text ? { state: 'ready', text: excerpt(text) } : { state: 'missing' });
-    }, () => { if (live) setValue({ state: 'missing' }); });
+    }, () => { if (live) { setValue({ state: 'missing' }); } });
     return () => { live = false; };
   }, [client, materialId, seg, enabled]);
   return value;

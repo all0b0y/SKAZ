@@ -14,9 +14,15 @@ export function SelectionHeaderProvider({ children }: { children: ReactNode }) {
   const [owners, setOwners] = useState<ReadonlySet<string>>(new Set());
   const setActive = useCallback((owner: string, active: boolean) => {
     setOwners((old) => {
-      if (old.has(owner) === active) return old;
+      if (old.has(owner) === active) {
+        return old;
+      }
       const next = new Set(old);
-      if (active) next.add(owner); else next.delete(owner);
+      if (active) {
+        next.add(owner);
+      } else {
+        next.delete(owner);
+      }
       return next;
     });
   }, []);

@@ -23,7 +23,7 @@ interface Hit {
   blockId: string | null;
   kind: PageKind;
   title: string;
-  snippet: KbSnippetPart[] | null;
+  snippet: Array<KbSnippetPart> | null;
 }
 
 /**
@@ -35,7 +35,7 @@ function WikiSearch() {
   const { client } = useServices();
   const openDocument = useUi((s) => s.openDocument);
   const [query, setQuery] = useState('');
-  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [hits, setHits] = useState<Array<Hit> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -47,17 +47,23 @@ function WikiSearch() {
     let live = true;
     const timer = window.setTimeout(() => {
       client.call('GET /kb/search', { query: { q, limit: 20 } }).then((r) => {
-        if (!live) return;
-        const out: Hit[] = [];
+        if (!live) {
+          return;
+        }
+        const out: Array<Hit> = [];
         const seen = new Set<string>();
         for (const p of r.pages) {
-          if (seen.has(p.id)) continue;
+          if (seen.has(p.id)) {
+            continue;
+          }
           seen.add(p.id);
           out.push({ key: `p-${p.id}`, pageId: p.id, blockId: null, kind: p.kind, title: p.title,
             snippet: p.matched_alias ? [{ text: p.matched_alias, match: true }] : null });
         }
         for (const b of r.blocks) {
-          if (seen.has(b.page_id)) continue;
+          if (seen.has(b.page_id)) {
+            continue;
+          }
           seen.add(b.page_id);
           out.push({ key: `b-${b.page_id}`, pageId: b.page_id, blockId: b.block_id, kind: b.page_kind, title: b.page_title, snippet: b.snippet });
         }
@@ -171,7 +177,7 @@ function PageRow({ page, sel, drag }: { page: KbPageSummary; sel: ListSelection;
 type PageSelection = Pick<ReturnType<typeof usePageSelection>, 'sel' | 'dragProps'>;
 
 function PageList({ pages, labelledBy, sel, dragProps }: {
-  pages: KbPageSummary[]; labelledBy: string;
+  pages: Array<KbPageSummary>; labelledBy: string;
 } & PageSelection) {
   const host = useRef<HTMLDivElement | null>(null);
   const openId = useOpenPageId();
@@ -193,7 +199,7 @@ function PageList({ pages, labelledBy, sel, dragProps }: {
  * panel's one «The wiki is empty» says it (FIX1 R6).
  */
 function KindSection({ kind, pages, wikiEmpty, sel, dragProps }: {
-  kind: PageSection; pages: KbPageSummary[]; wikiEmpty: boolean;
+  kind: PageSection; pages: Array<KbPageSummary>; wikiEmpty: boolean;
 } & PageSelection) {
   const { prefs } = useServices();
   const open = usePrefs((s) => s.wikiOpen[kind]);
@@ -256,7 +262,9 @@ export function WikiSide() {
   // AnimatedList (stage 6): the rows enter once, on the first load; a page added later fades in alone.
   useListEntrance('wiki', sel.listRef, state.value !== null, pages.map((p) => p.id));
 
-  if (state.load === 'loading' && !state.value) return <div className="kb-side__wait"><Spinner label="Reading the wiki" /></div>;
+  if (state.load === 'loading' && !state.value) {
+    return <div className="kb-side__wait"><Spinner label="Reading the wiki" /></div>;
+  }
   if (state.load === 'error' && !state.value) {
     return (
       <div className="kb-side__pad">
