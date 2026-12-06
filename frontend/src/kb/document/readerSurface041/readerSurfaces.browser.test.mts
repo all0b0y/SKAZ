@@ -5,7 +5,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { contrast, over, parseColor } from '../../ui/color.ts';
 
 let browser: Browser;
-let css: string[];
+let css: Array<string>;
 
 before(async () => {
   const styles = ['tokens', 'base', 'ui', 'shell', 'cite'].map((name) => `../../styles/${name}.css`);
@@ -60,7 +60,7 @@ async function mount(page: Page) {
       </body>
     </html>
   `);
-  for (const content of css) await page.addStyleTag({ content });
+  for (const content of css) { await page.addStyleTag({ content }); }
 }
 
 const black = { r: 0, g: 0, b: 0, a: 1 };
@@ -160,12 +160,12 @@ test('narrow layouts keep every reader and overlay action visible', async (t) =>
       };
     }, width);
     assert.equal(bounds.buttons.length, 6);
-    for (const button of bounds.buttons) assertFits(button, bounds.header);
-    if (width === 320) assert.equal(bounds.header.height, 46, 'The supported narrow pane keeps a single row');
+    for (const button of bounds.buttons) { assertFits(button, bounds.header); }
+    if (width === 320) { assert.equal(bounds.header.height, 46, 'The supported narrow pane keeps a single row'); }
     for (const overlay of bounds.overlays) {
       assert.ok(overlay.box.left >= 0 && overlay.box.right <= width + 20);
       assert.ok(overlay.scrollWidth <= overlay.clientWidth);
-      for (const button of overlay.buttons) assertFits(button, overlay.box);
+      for (const button of overlay.buttons) { assertFits(button, overlay.box); }
     }
   }
 });

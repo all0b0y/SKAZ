@@ -36,7 +36,7 @@ export function SelectionBar({ selection, onClear, onQuick, onWhere, whereOpen =
       </span>
       {onQuick && (
         <button type="button" className="kb-qbtn" aria-disabled={!!disabledReason || undefined} title={disabledReason ?? undefined}
-          onClick={() => { if (!disabledReason) onQuick('explain'); }}>
+          onClick={() => { if (!disabledReason) { onQuick('explain'); } }}>
           <Icon name="help" size={13} />{QUICK_TEXT.explain}
         </button>
       )}
@@ -47,7 +47,7 @@ export function SelectionBar({ selection, onClear, onQuick, onWhere, whereOpen =
       )}
       {onQuick && (
         <button type="button" className="kb-qbtn" aria-disabled={!!disabledReason || undefined} title={disabledReason ?? undefined}
-          onClick={() => { if (!disabledReason) onQuick('wrong'); }}>
+          onClick={() => { if (!disabledReason) { onQuick('wrong'); } }}>
           <Icon name="warning" size={13} />{QUICK_TEXT.wrong}
         </button>
       )}

@@ -49,11 +49,11 @@ const TYPE_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
 /** "Today", "yesterday", else "11 Oct". */
 export function addedLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
+  if (Number.isNaN(d.getTime())) { return ''; }
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
-  if (diff === 0) return 'today';
-  if (diff === 1) return 'yesterday';
+  if (diff === 0) { return 'today'; }
+  if (diff === 1) { return 'yesterday'; }
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
 }
 

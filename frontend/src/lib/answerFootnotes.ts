@@ -24,22 +24,22 @@ export interface Footnote {
   /** 1-based number shown in the text. */
   n: number;
   /** Sources this footnote names, in transcript-label order. */
-  citations: Citation[];
+  citations: Array<Citation>;
 }
 
 export interface AnswerFootnotes {
   /** Answer text with each footnote as MARK_OPEN + n + MARK_CLOSE. */
   text: string;
-  footnotes: Footnote[];
+  footnotes: Array<Footnote>;
   /** Sources of an answer saved without label records, shown as a list. */
-  legacy: Citation[];
+  legacy: Array<Citation>;
 }
 
 /** Label keys one part of a block names, e.g. `P2-5` → P2 P3 P4 P5. */
-function partKeys(part: string, previous: string): { keys: string[]; prefix: string } | null {
+function partKeys(part: string, previous: string): { keys: Array<string>; prefix: string } | null {
   const numbers = [...part.matchAll(/\d{1,4}/g)].map((m) => Number(m[0]));
   const letters = new Set(part.toUpperCase().match(/[SP]/g) ?? []);
-  if (!numbers.length || letters.size > 1) return null;
+  if (!numbers.length || letters.size > 1) { return null; }
   const prefix = [...letters][0] ?? previous;
   if (numbers.length >= 2 && DASH.test(part)) {
     const [first, last] = [Math.min(numbers[0]!, numbers.at(-1)!), Math.max(numbers[0]!, numbers.at(-1)!)];
@@ -48,8 +48,8 @@ function partKeys(part: string, previous: string): { keys: string[]; prefix: str
   return { keys: numbers.map((n) => `${prefix}${n}`), prefix };
 }
 
-export function answerFootnotes(content: string, citations: readonly Citation[] = []): AnswerFootnotes {
-  const byLabel = new Map<string, number[]>();
+export function answerFootnotes(content: string, citations: ReadonlyArray<Citation> = []): AnswerFootnotes {
+  const byLabel = new Map<string, Array<number>>();
   citations.forEach((citation, index) => {
     for (const label of citation.labels ?? []) {
       byLabel.set(label, [...(byLabel.get(label) ?? []), index]);
@@ -58,17 +58,17 @@ export function answerFootnotes(content: string, citations: readonly Citation[] 
   if (!byLabel.size) {
     return { text: tidy(content.replace(LABEL_BLOCK, GAP)), footnotes: [], legacy: [...citations] };
   }
-  const footnotes: Footnote[] = [];
+  const footnotes: Array<Footnote> = [];
   const numberOf = new Map<string, number>();
   const text = content.replace(LABEL_BLOCK, (block) => {
     let prefix = 'S';
-    const marks: number[] = [];
+    const marks: Array<number> = [];
     for (const part of block.slice(1, -1).split(',')) {
       const parsed = partKeys(part, prefix);
-      if (!parsed) continue;
+      if (!parsed) { continue; }
       prefix = parsed.prefix;
       const indexes = [...new Set(parsed.keys.flatMap((key) => byLabel.get(key) ?? []))].sort((a, b) => a - b);
-      if (!indexes.length) continue;
+      if (!indexes.length) { continue; }
       const identity = indexes.join(',');
       let n = numberOf.get(identity);
       if (n === undefined) {
@@ -76,7 +76,7 @@ export function answerFootnotes(content: string, citations: readonly Citation[] 
         numberOf.set(identity, n);
         footnotes.push({ n, citations: indexes.map((i) => citations[i]!) });
       }
-      if (!marks.includes(n)) marks.push(n);
+      if (!marks.includes(n)) { marks.push(n); }
     }
     return marks.length ? marks.map((n) => `${MARK_OPEN}${n}${MARK_CLOSE}`).join('') : GAP;
   });

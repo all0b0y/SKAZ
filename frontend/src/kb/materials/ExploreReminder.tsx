@@ -7,23 +7,23 @@ export function ExploreReminder({ active = true }: { active?: boolean }) {
   const { client, library } = useServices();
   const revision = useLibrary((s) => s.revision);
   const opened = useUi((s) => s.docMaterialId);
-  const [ids, setIds] = useState<string[]>([]);
+  const [ids, setIds] = useState<Array<string>>([]);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   useEffect(() => {
-    if (!active) return;
+    if (!active) { return; }
     let live = true;
     void client.call('GET /kb/materials-activity/explore-unused').then(
-      (result) => { if (live) setIds(result.material_ids); },
-      () => { if (live) setIds([]); },
+      (result) => { if (live) { setIds(result.material_ids); } },
+      () => { if (live) { setIds([]); } },
     );
     return () => { live = false; };
   }, [client, revision, opened, refresh, active]);
 
   const act = async (remove: boolean) => {
-    if (pending.current) return;
+    if (pending.current) { return; }
     const snapshot = [...ids];
     pending.current = true; setBusy(true); setError(null);
     try {
@@ -45,7 +45,7 @@ export function ExploreReminder({ active = true }: { active?: boolean }) {
     } catch (e) { setError(errorText(e)); }
     finally { pending.current = false; setBusy(false); setRefresh((n) => n + 1); }
   };
-  if (!active || (!ids.length && !error)) return null;
+  if (!active || (!ids.length && !error)) { return null; }
   return <div className="kb-side__note kb-muted">
     {ids.length > 0 && <>
       <span>{ids.length} {ids.length === 1 ? 'paper' : 'papers'} from Explore unused for 30 days</span>

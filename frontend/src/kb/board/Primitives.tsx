@@ -29,9 +29,9 @@ function Row({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const FORCED: CellState[] = ['default', 'hover', 'focus', 'pressed'];
-const VARIANTS: ButtonVariant[] = ['fill', 'outline', 'quiet', 'danger'];
-const KINDS: ChipKind[] = ['recording', 'document', 'wiki', 'link', 'video'];
+const FORCED: Array<CellState> = ['default', 'hover', 'focus', 'pressed'];
+const VARIANTS: Array<ButtonVariant> = ['fill', 'outline', 'quiet', 'danger'];
+const KINDS: Array<ChipKind> = ['recording', 'document', 'wiki', 'link', 'video'];
 const noop = () => undefined;
 
 export function Primitives() {

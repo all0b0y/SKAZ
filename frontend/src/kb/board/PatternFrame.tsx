@@ -22,7 +22,7 @@ function Cell({ pattern, cell, look, onDone }: { pattern: BoardPattern; cell: Pa
 
   useOnce(ready, async () => {
     await settle();
-    if (root.current) await cell.act?.(root.current, live.services);
+    if (root.current) { await cell.act?.(root.current, live.services); }
     await settle();
   }, (error) => onDone(error ?? failed.current));
 
@@ -62,17 +62,17 @@ function Scope({ services, children }: { services: KbServices; children: ReactNo
 export function PatternFrame({ id, look }: { id: string; look: BoardLook }) {
   const pattern = patternById(id);
   const left = useRef(pattern?.cells.length ?? 0);
-  const errors = useRef<string[]>([]);
+  const errors = useRef<Array<string>>([]);
   useReportHeight(`pattern:${id}:${look.theme}-${look.size}`, Boolean(pattern?.fixedHeight));
-  useEffect(() => { if (!pattern) markReady([`Unknown pattern “${id}”`]); }, [pattern, id]);
+  useEffect(() => { if (!pattern) { markReady([`Unknown pattern “${id}”`]); } }, [pattern, id]);
 
   if (!pattern) {
     return <main className="kb-board"><p className="kb-board__warn">No pattern “{id}”.</p></main>;
   }
   const cellDone = (error?: string) => {
-    if (error) errors.current.push(error);
+    if (error) { errors.current.push(error); }
     left.current -= 1;
-    if (left.current === 0) markReady(errors.current);
+    if (left.current === 0) { markReady(errors.current); }
   };
   return (
     <MotionProvider>

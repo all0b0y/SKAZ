@@ -40,7 +40,7 @@ export function ScrollEdges({ scrollRef, show }: { scrollRef: RefObject<HTMLElem
   const [edges, setEdges] = useState<Edges>({ top: false, bottom: false });
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !show) return undefined;
+    if (!el || !show) { return undefined; }
     const update = () => setEdges((prev) => {
       const next = scrollEdges(el);
       return next.top === prev.top && next.bottom === prev.bottom ? prev : next;
@@ -51,26 +51,26 @@ export function ScrollEdges({ scrollRef, show }: { scrollRef: RefObject<HTMLElem
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     const watched = new Set<Element>();
     const watchContent = () => {
-      if (!ro) return;
+      if (!ro) { return; }
       const now = new Set<Element>([el, ...Array.from(el.children)]);
-      for (const node of watched) if (!now.has(node)) { ro.unobserve(node); watched.delete(node); }
-      for (const node of now) if (!watched.has(node)) { ro.observe(node); watched.add(node); }
+      for (const node of watched) { if (!now.has(node)) { ro.unobserve(node); watched.delete(node); } }
+      for (const node of now) { if (!watched.has(node)) { ro.observe(node); watched.add(node); } }
     };
     watchContent();
     // Streamed text and new messages change the scroll height: read the layout once per frame at most.
     let frame = 0;
-    const onMutation = (records: MutationRecord[]) => {
-      if (records.some((r) => r.type === 'childList' && r.target === el)) watchContent();
-      if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; update(); });
+    const onMutation = (records: Array<MutationRecord>) => {
+      if (records.some((r) => r.type === 'childList' && r.target === el)) { watchContent(); }
+      if (frame === 0) { frame = requestAnimationFrame(() => { frame = 0; update(); }); }
     };
     const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(onMutation);
     mo?.observe(el, { childList: true, subtree: true, characterData: true });
     return () => {
       el.removeEventListener('scroll', update); ro?.disconnect(); mo?.disconnect();
-      if (frame !== 0) cancelAnimationFrame(frame);
+      if (frame !== 0) { cancelAnimationFrame(frame); }
     };
   }, [scrollRef, show]);
-  if (!show) return null;
+  if (!show) { return null; }
   return (
     <>
       <Edge side="top" on={edges.top} />

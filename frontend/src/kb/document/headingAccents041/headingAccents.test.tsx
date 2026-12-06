@@ -19,10 +19,10 @@ afterEach(() => cleanup());
 const css = () => readFileSync(resolve(__dirname, 'headingAccents.css'), 'utf8');
 
 /** Every text node under `root`, the way `chat/select/items.ts` reads what a user sees. */
-function textNodes(root: Element): string[] {
-  const out: string[] = [];
+function textNodes(root: Element): Array<string> {
+  const out: Array<string> = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node.textContent ?? '');
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) { out.push(node.textContent ?? ''); }
   return out;
 }
 
@@ -114,7 +114,7 @@ describe('headingAccents.css stays scoped and on the existing accent', () => {
 
   it('owns only kb-ham-prefixed classes: no shared selector can pick them up', () => {
     const rules = css().match(/^[^@/][^{]*\{/gm) ?? [];
-    for (const rule of rules) expect(rule.trim()).toMatch(/\.kb-ham/);
+    for (const rule of rules) { expect(rule.trim()).toMatch(/\.kb-ham/); }
   });
 
   it('carries no CSS text of its own — no pseudo-element could ever reach a selection', () => {

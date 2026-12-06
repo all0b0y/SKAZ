@@ -27,7 +27,7 @@ function kindNote(part: KbPermissionPart): string | null {
       ? `${links} ${links === 1 ? 'link' : 'links'} on ${pagesOf(pages)} ${links === 1 ? 'is' : 'are'} removed; the words stay. Sources stay.`
       : pages > 0 ? `Links on ${pagesOf(pages)} are removed; the words stay. Sources stay.` : 'No other page links here. Sources stay.';
   }
-  if (part.kind === 'rename') return pages > 0 ? `Links on ${pagesOf(pages)} follow the new name.` : 'No other page links here.';
+  if (part.kind === 'rename') { return pages > 0 ? `Links on ${pagesOf(pages)} follow the new name.` : 'No other page links here.'; }
   return null;
 }
 /** Changes shown before «Show all N changes». */
@@ -39,14 +39,14 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export const requestTitle = (part: KbPermissionPart) => `${agentName(part.engine)} wants to ${VERB[part.kind]} ${part.title}`;
 
 export function summaryPills(part: KbPermissionPart): Array<{ text: string; tone: '' | 'add' | 'chg' | 'del' }> {
-  if (part.kind === 'delete') return [{ text: 'page removed', tone: 'del' }];
-  if (part.kind === 'rename') return [{ text: 'new name', tone: 'chg' }];
+  if (part.kind === 'delete') { return [{ text: 'page removed', tone: 'del' }]; }
+  if (part.kind === 'rename') { return [{ text: 'new name', tone: 'chg' }]; }
   const { added, changed, removed, user_notes_untouched: untouched } = part.summary;
   const out: Array<{ text: string; tone: '' | 'add' | 'chg' | 'del' }> = [];
-  if (added) out.push({ text: `+${plural(added, 'block', 'blocks')}`, tone: 'add' });
-  if (changed) out.push({ text: `${changed} changed`, tone: 'chg' });
-  if (removed) out.push({ text: `${removed} removed`, tone: 'del' });
-  if (untouched) out.push({ text: 'your notes untouched', tone: '' });
+  if (added) { out.push({ text: `+${plural(added, 'block', 'blocks')}`, tone: 'add' }); }
+  if (changed) { out.push({ text: `${changed} changed`, tone: 'chg' }); }
+  if (removed) { out.push({ text: `${removed} removed`, tone: 'del' }); }
+  if (untouched) { out.push({ text: 'your notes untouched', tone: '' }); }
   return out;
 }
 
@@ -109,11 +109,11 @@ export function DecisionBar({ chatId, part }: { chatId: string; part: KbPermissi
   }, [denying]);
 
   const send = async (decision: KbPermissionDecision['decision'], why?: string) => {
-    if (disabled) return;
+    if (disabled) { return; }
     setError(null);
     const body: KbPermissionDecision = why ? { decision, reason: why } : { decision };
     const res = await chats.getState().decide(chatId, part.id, body);
-    if (!res.ok) setError(res.error);
+    if (!res.ok) { setError(res.error); }
   };
   const cancelDeny = () => { backToDeny.current = true; setDenying(false); };
   const submitDeny = (event: FormEvent) => {
@@ -167,8 +167,8 @@ export function PermissionOutcome({ chatId, part, onOpen }: { chatId: string; pa
   } else if (part.status === 'denied') {
     icon = 'denied';
     state = 'Denied';
-    if (part.kind === 'skill_install' || part.kind === 'mcp_connect') detail = part.reason ?? null;
-    else detail = part.reason ? `Your reason was sent to ${agent}: “${part.reason}”` : `${agent} was told no`;
+    if (part.kind === 'skill_install' || part.kind === 'mcp_connect') { detail = part.reason ?? null; }
+    else { detail = part.reason ? `Your reason was sent to ${agent}: “${part.reason}”` : `${agent} was told no`; }
   } else if (part.status === 'cancelled') {
     icon = 'cancelled';
     state = 'Cancelled';
@@ -186,7 +186,7 @@ export function PermissionOutcome({ chatId, part, onOpen }: { chatId: string; pa
     setError(null);
     const res = await chats.getState().undo(chatId, part.id);
     setBusy(false);
-    if (!res.ok) setError(res.error);
+    if (!res.ok) { setError(res.error); }
   };
 
   return (
@@ -215,7 +215,7 @@ export function PermissionCard({ chatId, part, onOpen, onReview }: {
   chatId: string; part: KbPermissionPart; onOpen?: (pageId: string) => void; onReview?: () => void;
 }) {
   const [all, setAll] = useState(false);
-  if (part.status !== 'pending') return <PermissionOutcome chatId={chatId} part={part} onOpen={onOpen} />;
+  if (part.status !== 'pending') { return <PermissionOutcome chatId={chatId} part={part} onOpen={onOpen} />; }
   const external = part.kind === 'mcp_call' || part.kind === 'mcp_connect' || part.kind === 'skill_install';
   const many = part.changes.length > FIRST && !all;
   const name = requestTitle(part);

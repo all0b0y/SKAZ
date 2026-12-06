@@ -7,7 +7,7 @@ const ramp = (from: number, count: number): Float32Array => {
   return a;
 };
 
-const concat = (parts: Float32Array[]): Float32Array => {
+const concat = (parts: Array<Float32Array>): Float32Array => {
   const total = parts.reduce((n, p) => n + p.length, 0);
   const out = new Float32Array(total);
   let o = 0;
@@ -40,8 +40,8 @@ describe('WindowChunker', () => {
 
   it('never loses or reorders samples across push and flush', () => {
     const c = new WindowChunker(5);
-    const pushed: Float32Array[] = [];
-    const emitted: Float32Array[] = [];
+    const pushed: Array<Float32Array> = [];
+    const emitted: Array<Float32Array> = [];
     let value = 0;
     for (const size of [1, 4, 9, 2, 7, 3]) {
       const frame = ramp(value, size);

@@ -14,7 +14,7 @@ export function TimelineBlock({ block }: { block: KbTimelineBlock }) {
       {block.events.map((event) => {
         let when: ReactNode;
         const at = event.when === null ? timecode(event, sources) : null;
-        if (event.when !== null) when = <span className="kb-blk-tl__when">{event.when}</span>;
+        if (event.when !== null) { when = <span className="kb-blk-tl__when">{event.when}</span>; }
         else if (at && at.citation.available) {
           when = (
             <button type="button" className="kb-blk-tl__when kb-blk-tl__when--tc"
@@ -22,7 +22,7 @@ export function TimelineBlock({ block }: { block: KbTimelineBlock }) {
               {clock(at.ms)}
             </button>
           );
-        } else when = <span className="kb-blk-tl__when">{at ? clock(at.ms) : '—'}</span>;
+        } else { when = <span className="kb-blk-tl__when">{at ? clock(at.ms) : '—'}</span>; }
         return (
           <BlockItem key={event.id} item={event} as="li">
             {when}
@@ -38,4 +38,4 @@ export function TimelineBlock({ block }: { block: KbTimelineBlock }) {
   );
 }
 
-export const timelineItems = (block: KbTimelineBlock): BlockItemData[] => block.events;
+export const timelineItems = (block: KbTimelineBlock): Array<BlockItemData> => block.events;

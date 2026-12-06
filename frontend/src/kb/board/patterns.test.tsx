@@ -17,12 +17,12 @@ describe('layer 3 · pattern registry', () => {
   it('has unique ids a route can carry, and every pattern the brief asks for', () => {
     const ids = PATTERNS.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of ids) expect(id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    for (const id of ids) { expect(id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/); }
     expect(ids).toEqual(expect.arrayContaining([
       'chat-rows', 'chat-exchange', 'composer', 'wiki-page', 'material-rows', 'notification-rows',
       'settings-wiki', 'toast', 'permission', 'question',
     ]));
-    for (const p of PATTERNS) expect(p.cells.length, p.id).toBeGreaterThan(0);
+    for (const p of PATTERNS) { expect(p.cells.length, p.id).toBeGreaterThan(0); }
   });
 });
 
@@ -35,7 +35,7 @@ describe('layer 3 · every pattern mounts on the browser fake', () => {
     expect(container.querySelectorAll('.kb-board__pstage')).toHaveLength(pattern.cells.length);
     // Every cell shows its real component, none is left empty.
     for (const stage of container.querySelectorAll('.kb-board__pstage')) {
-      if (id === 'toast' || id.startsWith('settings-')) continue; // portals to <body>, checked below
+      if (id === 'toast' || id.startsWith('settings-')) { continue; } // portals to <body>, checked below
       expect(stage.childElementCount, `${id}: empty cell`).toBeGreaterThan(0);
     }
   }, 15_000);

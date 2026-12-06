@@ -52,8 +52,8 @@ function mockScroller() {
   Object.defineProperty(scroll, 'scrollTo', {
     configurable: true,
     value: vi.fn(({ top, left }: ScrollToOptions) => {
-      if (top !== undefined) scroll.scrollTop = top;
-      if (left !== undefined) scroll.scrollLeft = left;
+      if (top !== undefined) { scroll.scrollTop = top; }
+      if (left !== undefined) { scroll.scrollLeft = left; }
     }),
   });
   return scroll;

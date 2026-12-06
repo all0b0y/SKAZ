@@ -29,5 +29,5 @@ export function DisagreementBlock({ block }: { block: KbDisagreementBlock }) {
   );
 }
 
-export const disagreementItems = (block: KbDisagreementBlock): BlockItemData[] =>
+export const disagreementItems = (block: KbDisagreementBlock): Array<BlockItemData> =>
   block.agree ? [...block.sides, block.agree] : block.sides;

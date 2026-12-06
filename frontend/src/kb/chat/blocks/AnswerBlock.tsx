@@ -17,8 +17,8 @@ import { AGENT_KEY, blockChips, type BlockChip, type BlockData, type BlockSource
  * is hidden; a block still streaming is a placeholder, a broken one says so (decision 6).
  */
 export function AnswerBlock({ part }: { part: KbAnswerBlockPart }) {
-  if (part.state === 'drawing') return <BlockPlaceholder id={part.id} />;
-  if (part.state === 'broken' || !part.block) return <BrokenBlock part={part} />;
+  if (part.state === 'drawing') { return <BlockPlaceholder id={part.id} />; }
+  if (part.state === 'broken' || !part.block) { return <BrokenBlock part={part} />; }
   return <ReadyBlock part={part} block={part.block} />;
 }
 
@@ -87,12 +87,12 @@ function SourceChip({ chip, lit, onHover }: { chip: BlockChip; lit: boolean; onH
 }
 
 function openSource(source: BlockSource, open: ReturnType<typeof useOpenDocument>): void {
-  if (source.type === 'cite') open(citationRef(source.citation));
-  else if (source.type === 'page') open(pageRef(source.page, source.block_id));
+  if (source.type === 'cite') { open(citationRef(source.citation)); }
+  else if (source.type === 'page') { open(pageRef(source.page, source.block_id)); }
   else {
     // The main process hands window.open to the OS browser for http(s) only.
     const url = safeUrl(source.url);
-    if (url) window.open(url, '_blank', 'noopener');
+    if (url) { window.open(url, '_blank', 'noopener'); }
   }
 }
 
@@ -106,7 +106,7 @@ function CopyBlock({ markdown }: { markdown: string }) {
       onClick={async () => {
         const ok = await copyToClipboard(markdown);
         setCopied(ok);
-        if (ok) replay();
+        if (ok) { replay(); }
       }} />
   );
 }
@@ -142,7 +142,7 @@ function BrokenBlock({ part }: { part: KbAnswerBlockPart }) {
   const [asked, setAsked] = useState<FixState>({ status: 'idle' });
   const error = part.error ?? 'The block data is invalid.';
   const ask = async () => {
-    if (!part.raw || asked.status === 'sending' || asked.status === 'sent') return;
+    if (!part.raw || asked.status === 'sending' || asked.status === 'sent') { return; }
     setAsked({ status: 'sending' });
     const failed = await fix({ messageId, blockId: part.id, raw: part.raw });
     setAsked(failed ? { status: 'failed', error: failed } : { status: 'sent' });
