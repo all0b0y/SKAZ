@@ -29,7 +29,8 @@ export interface WikiLinkFocus {
 
 export type ReaderFocusTarget = 'heading' | 'target' | 'notes' | 'transcript'
   | { blockId: string | null; materialId: string }
-  | { wikiLink: WikiLinkFocus };
+  | { wikiLink: WikiLinkFocus }
+  | { sourceCard: string };
 
 interface ChatCitationFocus {
   chatId: string;
@@ -44,6 +45,7 @@ interface ReaderFocusRequest {
 
 interface ReaderNavigation extends ReaderFocusRequest {
   returnFocus?: ReaderFocusTarget;
+  fullMaterial?: boolean;
   closeFocus?: ChatCitationFocus;
   /** Keep the originating chat citation when switching between linked Notes and Transcript. */
   preserveCloseFocus?: boolean;
@@ -53,7 +55,8 @@ interface ReaderNavigation extends ReaderFocusRequest {
 export type WikiFileName = 'index' | 'log';
 
 export type RightView =
-  | { kind: 'doc'; target: DocTarget; nonce: number; focus?: ReaderFocusRequest; closeFocus?: ChatCitationFocus }
+  | { kind: 'doc'; target: DocTarget; fullMaterial?: boolean; nonce: number; focus?: ReaderFocusRequest; closeFocus?: ChatCitationFocus }
+  | { kind: 'sources'; chatId: string; messageId: string; citations?: ReadonlyArray<KbCitation>; nonce: number; focus?: ReaderFocusRequest; closeFocus: ChatCitationFocus }
   | { kind: 'graph'; focus?: string }
   | { kind: 'live'; materialId: string }
   | { kind: 'wikifile'; name: WikiFileName; nonce: number; focus?: ReaderFocusRequest }
@@ -74,7 +77,7 @@ interface ReaderHistoryEntry {
 }
 
 function isReader(view: RightView): boolean {
-  return view.kind === 'doc' || view.kind === 'wikifile' || view.kind === 'live';
+  return view.kind === 'doc' || view.kind === 'sources' || view.kind === 'wikifile' || view.kind === 'live';
 }
 
 export interface NavState {
@@ -95,6 +98,7 @@ export interface NavState {
 
 export interface NavActions {
   openDocument: (target: DocTarget, navigation?: ReaderNavigation) => void;
+  openSources: (chatId: string, messageId: string, trigger: HTMLButtonElement, citations?: ReadonlyArray<KbCitation>, restore?: boolean) => void;
   /** U1 entry point: open one material. */
   openDoc: (materialId: string) => void;
   /** `focus`: the page to select in the graph ("Show the graph" from a page). */
@@ -124,6 +128,7 @@ const HISTORY = 30;
 function samePlace(a: RightView, b: RightView): boolean {
   if (a.kind !== b.kind) { return false; }
   if (a.kind === 'doc' && b.kind === 'doc') { return a.target.type === b.target.type && a.target.id === b.target.id; }
+  if (a.kind === 'sources' && b.kind === 'sources') { return a.chatId === b.chatId && a.messageId === b.messageId; }
   if (a.kind === 'live' && b.kind === 'live') { return a.materialId === b.materialId; }
   if (a.kind === 'wikifile' && b.kind === 'wikifile') { return a.name === b.name; }
   if (a.kind === 'review' && b.kind === 'review') { return a.partId === b.partId; }
@@ -136,7 +141,7 @@ function samePlace(a: RightView, b: RightView): boolean {
 function pushed({ docHistory, right, docExpanded }: NavState, to: RightView, returnFocus?: ReaderFocusTarget): Array<ReaderHistoryEntry> {
   if (!right || right.kind === 'live' || right.kind === 'study' || samePlace(right, to)) { return docHistory; }
   // Clear the old entry-focus request. Back supplies a new logical destination.
-  const view = right.kind === 'doc' || right.kind === 'wikifile' ? { ...right, focus: undefined } : right;
+  const view = right.kind === 'doc' || right.kind === 'sources' || right.kind === 'wikifile' ? { ...right, focus: undefined } : right;
   return [...docHistory, { view, expanded: docExpanded, returnFocus }].slice(-HISTORY);
 }
 
@@ -173,22 +178,26 @@ export function createNavSlice(set: SetNav): NavState & NavActions {
     docHistory: [],
     openDocument: (target, navigation) => set((s) => {
       const next = show({
-        kind: 'doc', target: normalizeTarget(target), nonce: ++nonce,
+        kind: 'doc', target: normalizeTarget(target), fullMaterial: navigation?.fullMaterial, nonce: ++nonce,
         focus: navigation && { destination: navigation.destination, origin: navigation.origin },
         closeFocus: navigation?.closeFocus ?? (
-          navigation?.preserveCloseFocus && s.right?.kind === 'doc' ? s.right.closeFocus : undefined
+          navigation?.preserveCloseFocus && (s.right?.kind === 'doc' || s.right?.kind === 'sources') ? s.right.closeFocus : undefined
         ),
       }, navigation?.returnFocus)(s);
       if (target.type !== 'page') { return next; }
       return { ...next, recentPages: [target.id, ...s.recentPages.filter((id) => id !== target.id)].slice(0, RECENT_PAGES) };
     }),
+    openSources: (chatId, messageId, trigger, citations, restore) => set(show({
+      kind: 'sources', chatId, messageId, citations, nonce: ++nonce, closeFocus: { chatId, trigger },
+      focus: restore ? undefined : { destination: citations?.[0] ? { sourceCard: citations[0].material_id } : 'heading', origin: trigger },
+    })),
     openDoc: (materialId) => set(show({ kind: 'doc', target: { type: 'material', id: materialId }, nonce: ++nonce })),
     openGraph: (focus) => set(show(focus ? { kind: 'graph', focus } : { kind: 'graph' })),
     goBack: () => set((s) => {
       const back = s.docHistory.at(-1);
       if (!back) { return {}; }
       const { view, expanded, returnFocus } = back;
-      const right = view.kind === 'doc' || view.kind === 'wikifile'
+      const right = view.kind === 'doc' || view.kind === 'sources' || view.kind === 'wikifile'
         ? { ...view, nonce: ++nonce, focus: { destination: returnFocus ?? 'heading' } } : view;
       return {
         right,

@@ -25,6 +25,8 @@ export type SettingsSection = 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'm
  * is in `./document.ts`; `docMaterialId` stays for the U1 callers.
  */
 export interface UiState extends NavState, NavActions, BatchDeletionState {
+  pointerCitation: string | null;
+  focusedCitation: string | null;
   settingsOpen: boolean;
   settingsSection: SettingsSection;
   /** "Library isn't connected" → the first-launch library step, on its own. */
@@ -75,6 +77,8 @@ export function createUiStore(): UiStore {
   return createStore<UiState>()((set, get) => ({
     ...createBatchDeletion(set, get, nextToastId),
     ...createNavSlice(set),
+    pointerCitation: null,
+    focusedCitation: null,
     settingsOpen: false,
     settingsSection: 'look',
     librarySetupOpen: false,

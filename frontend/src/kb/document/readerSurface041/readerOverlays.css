@@ -10,7 +10,7 @@
 }
 
 /* Depth on the opaque sheets and the existing composer field. */
-.kb-reader-finish :is(.kb-center:has(> .kb-head--chat), .kb-doc--doc, .kb-doc--wikifile, .kb-doc--live) {
+.kb-reader-finish :is(.kb-center:has(> .kb-head--chat), .kb-doc--doc, .kb-doc--sources, .kb-doc--wikifile, .kb-doc--live) {
   box-shadow: var(--kb-shadow-sheet);
 }
 
@@ -21,7 +21,7 @@
   box-shadow: inset 0 1px 0 var(--kb-reader-edge), 0 1px 3px var(--kb-reader-contact);
 }
 
-.kb-reader-finish :is(.kb-doc--doc, .kb-doc--wikifile, .kb-doc--live) .kb-doc__body,
+.kb-reader-finish :is(.kb-doc--doc, .kb-doc--wikifile, .kb-doc--live) .kb-doc__body:not(:has(.kb-paper)),
 .kb-reader-finish .kb-center > .kb-chat__workspace {
   background-color: var(--kb-pane);
 }

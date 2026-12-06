@@ -25,12 +25,14 @@ describe('One document navigator for chats and documents', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const answer = await screen.findByRole('article', { name: 'Answer' });
     await user.click(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' })[0]!);
-    await user.click(within(await screen.findByRole('dialog', { name: 'Lecture 5' })).getByRole('button', { name: /^Open at fragment/ }));
+    const card = await screen.findByRole('link', { name: 'Source 1: Lecture 5, 44:00' });
+    expect(card).toHaveFocus();
+    await user.keyboard('{Enter}');
     expect(openTarget(services.ui.getState())).toMatchObject({ type: 'material', id: 'm5', seg: 3 });
     const doc = await screen.findByRole('complementary', { name: 'Document' });
     expect(doc).toHaveAttribute('data-view', 'material');
     expect(await within(doc).findByRole('heading', { level: 2, name: 'Lecture 5 — classifiers' })).toBeInTheDocument();
-    await waitFor(() => expect(doc.querySelector('[data-seg="3"]')).toHaveClass('is-target'));
+    await waitFor(() => expect(doc.querySelector('[data-seg="3"]')).toHaveFocus());
     // A page chip replaces it with the wiki page — the same panel, not a second one.
     await user.click(within(answer).getAllByRole('button', { name: 'Wiki page: Entropy' })[0]!);
     expect(await within(screen.getByRole('complementary', { name: 'Document' })).findByRole('heading', { level: 2, name: 'Entropy' })).toBeInTheDocument();

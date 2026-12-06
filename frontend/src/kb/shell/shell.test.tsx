@@ -225,9 +225,10 @@ describe('Window shell', () => {
 
     await user.click(screen.getByRole('button', { name: /Lecture 8/ }));
     const right = await screen.findByRole('separator', { name: 'Resize document panel' });
+    expect(right).toHaveAttribute('aria-valuenow', '560');
     right.focus();
     await user.keyboard('{ArrowLeft}');
-    expect(storedPrefs().rightWidth).toBe(416);
+    expect(storedPrefs().rightWidth).toBe(576);
   });
 
   it('the side pane owns its gutter (FIX1 S1): its box is the column plus the gutter, the resizer sits on that gutter', async () => {

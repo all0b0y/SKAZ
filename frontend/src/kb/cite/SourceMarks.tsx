@@ -4,22 +4,26 @@ import type { KbCitation } from '../../api/kb/types.gen';
 import { Icon, Popover } from '../ui';
 import { clock } from '../ui/time';
 import { citationRef, useOpenDocument } from '../state/document';
-import { useFold, useServices } from '../state/context';
+import { useLibrary, useServices, useUi } from '../state/context';
+import { useFolderTone } from '../document/parts';
 import { ChipStipple } from '../fx/stipple';
-import { useFragmentText } from './fragments';
+import { excerpt, useFragmentText } from './fragments';
+import { useCitationPair } from './useCitationPair';
 import { claimSources, indexSources } from './sources';
 import type { SourceEntry, SourceIndex } from './sources';
 
 /** The numbering of one answer / one wiki page; marks outside a provider number themselves. */
 const SourcesContext = createContext<SourceIndex | null>(null);
+export type CitationScope = { kind: 'answer'; chatId: string; messageId: string } | { kind: 'page'; pageId: string };
+const ScopeContext = createContext<CitationScope | undefined>(undefined);
 
-export function SourcesProvider({ index, children }: { index: SourceIndex; children: ReactNode }) {
-  return <SourcesContext.Provider value={index}>{children}</SourcesContext.Provider>;
+export function SourcesProvider({ index, scope, children }: { index: SourceIndex; scope?: CitationScope; children: ReactNode }) {
+  return <SourcesContext.Provider value={index}><ScopeContext.Provider value={scope}>{children}</ScopeContext.Provider></SourcesContext.Provider>;
 }
 
 const CLOSE_DELAY_MS = 160;
 
-function where(c: KbCitation): string | null {
+export function where(c: KbCitation): string | null {
   if (c.start_ms !== null) {
     return clock(c.start_ms);
   }
@@ -39,7 +43,8 @@ function where(c: KbCitation): string | null {
  */
 function QuoteItem({ citation: c, onOpen }: { citation: KbCitation; onOpen: (c: KbCitation) => void }) {
   const at = where(c);
-  const fragment = useFragmentText(c.material_id, c.seg, !c.quote);
+  const scope = useContext(ScopeContext);
+  const fragment = useFragmentText(c.material_id, c.seg, !c.quote, scope?.kind === 'answer');
   const action = c.quote ? 'Open at quote' : 'Open at fragment';
   return (
     <div className="kb-srcpop__item">
@@ -52,7 +57,7 @@ function QuoteItem({ citation: c, onOpen }: { citation: KbCitation; onOpen: (c: 
       {c.quote ? <blockquote className="kb-srcpop__quote">{c.quote}</blockquote> : (
         <div className="kb-srcpop__frag" aria-busy={fragment.state === 'loading'}>
           <span className="kb-srcpop__fraglabel">Fragment</span>
-          {fragment.state === 'ready' && <p className="kb-srcpop__fragtext">{fragment.text}</p>}
+          {fragment.state === 'ready' && <p className="kb-srcpop__fragtext">{excerpt(fragment.text)}</p>}
           {fragment.state === 'loading' && <p className="kb-srcpop__fragtext is-wait">Reading the fragment…</p>}
           {fragment.state === 'missing' && <p className="kb-srcpop__fragtext is-wait">The fragment’s text couldn’t be read.</p>}
         </div>
@@ -90,6 +95,12 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
  */
 function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean }) {
   const open = useOpenDocument();
+  const scope = useContext(ScopeContext);
+  const pairScope = scope?.kind === 'answer' ? JSON.stringify(['answer', scope.chatId, scope.messageId]) : scope && 'page-' + scope.pageId;
+  const pair = useCitationPair(row ? undefined : pairScope, entry.key);
+  const [keyboard, setKeyboard] = useState(false);
+  const answerNumber = !row && scope?.kind === 'answer';
+  const openSources = useUi(s => s.openSources);
   const { chats } = useServices();
   const ref = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -117,17 +128,19 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
     <>
       <button
         ref={ref}
+        {...pair}
         type="button"
         className={`${row ? 'kb-srcs__item' : 'kb-cn'}${entry.available ? '' : ' is-gone'}${state !== 'closed' ? ' is-on' : ''}`}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={state !== 'closed'}
         data-source={entry.n}
-        onMouseEnter={peek}
+        onMouseEnter={() => { setKeyboard(false); peek(); }}
         onMouseLeave={leave}
         data-reader-citation={entry.key}
         onFocus={(event) => {
           if (!quiet.current && !event.currentTarget.hasAttribute('data-reader-restoring-focus')) {
+            setKeyboard(event.currentTarget.matches(':focus-visible'));
             peek();
           }
         }}
@@ -135,7 +148,16 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
         onKeyDown={(e) => {
           if (e.key === 'Escape' && state !== 'closed') { e.preventDefault(); e.stopPropagation(); close(); }
         }}
-        onClick={() => { cancel(); setState((s) => (s === 'pinned' ? 'closed' : 'pinned')); }}
+        onClick={event => {
+          cancel();
+          if (answerNumber) {
+            setKeyboard(event.detail === 0);
+            close();
+            openSources(scope.chatId, scope.messageId, event.currentTarget, quotes);
+          } else {
+            setState(s => s === 'pinned' ? 'closed' : 'pinned');
+          }
+        }}
       >
         {row ? (
           <>
@@ -148,7 +170,7 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
         <ChipStipple on={state !== 'closed'} />
       </button>
       <Popover open={state !== 'closed'} onClose={close} anchorRef={ref} label={entry.title}
-        autoFocus={state === 'pinned'} className="kb-srcpop-wrap kb-reader-citation-preview">
+        selectMotion={answerNumber ? keyboard ? 'instant' : 'pointer' : undefined} autoFocus={state === 'pinned'} className="kb-srcpop-wrap kb-reader-citation-preview">
         <div
           ref={popRef}
           onMouseEnter={peek}
@@ -164,7 +186,7 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
             const origin = document.activeElement;
             close();
             open(citationRef(c), {
-              destination: 'target',
+              destination: 'target', fullMaterial: true,
               returnFocus: fromPage && blockId !== undefined ? { blockId, materialId: entry.key } : undefined,
               closeFocus: trigger && chatId ? { trigger, chatId } : undefined,
               origin,
@@ -208,24 +230,37 @@ export function SourcesRow({ index }: { index: SourceIndex }) {
  * The sources under a chat answer (U2-a): folded to "Sources · N" until the user opens them; the
  * choice is kept per answer across restarts. The numbers in the answer's text work either way.
  */
-export function FoldedSourcesRow({ index, foldKey }: { index: SourceIndex; foldKey: string }) {
-  const [folded, setFolded] = useFold(foldKey, true);
-  const listId = useId();
-  if (index.list.length === 0) {
-    return null;
-  }
-  return (
-    <div className="kb-srcs-fold" data-folded={folded || undefined}>
-      <button type="button" className="kb-srcs__toggle" aria-expanded={!folded} aria-controls={listId}
-        onClick={() => setFolded(!folded)}>
-        {`Sources · ${index.list.length}`}
-        <Icon name={folded ? 'chevronDown' : 'chevronUp'} size={12} />
-      </button>
-      {!folded && (
-        <div id={listId} className="kb-srcs kb-srcs--folding" role="group" aria-label="Sources">
-          {index.list.map((entry) => <SourceTrigger key={entry.key} entry={entry} quotes={entry.quotes} row />)}
-        </div>
-      )}
-    </div>
-  );
+export function AnswerSourcesButton({ index, chatId, messageId }: { index: SourceIndex; chatId: string; messageId: string }) {
+  const { ui, folds } = useServices();
+  const button = useRef<HTMLButtonElement>(null);
+  const recent = useLibrary(s => s.materials);
+  const folderMaterials = useLibrary(s => s.folderMaterials);
+  const tone = useFolderTone();
+  const foldKey = 'sources:' + chatId + '/' + messageId;
+  useEffect(() => {
+    const trigger = button.current;
+    if (!trigger) { return; }
+    const owns = (view: ReturnType<typeof ui.getState>['right']) =>
+      view?.kind === 'sources' && view.chatId === chatId && view.messageId === messageId;
+    if (!ui.getState().right && !folds.getState().isFolded(foldKey, true)) {
+      ui.getState().openSources(chatId, messageId, trigger, undefined, true);
+    }
+    return ui.subscribe((state, previous) => {
+      if (owns(previous.right) && !owns(state.right)) { folds.getState().setFolded(foldKey, true); }
+    });
+  }, [ui, folds, chatId, messageId, foldKey]);
+  const open = useUi(s => s.right?.kind === 'sources' && s.right.chatId === chatId && s.right.messageId === messageId);
+  if (!index.list.length) { return null; }
+  return <button type="button" ref={button} className="kb-srcs__toggle kb-paper-toggle" aria-label={'Sources · ' + index.list.length} aria-expanded={open} aria-controls={open ? 'kb-doc' : undefined}
+    onClick={event => {
+      if (open) { ui.getState().closeDoc(); }
+      else { folds.getState().setFolded(foldKey, false); ui.getState().openSources(chatId, messageId, event.currentTarget); }
+    }}>
+    <Icon name="deck" size={13} />{index.list.length} {index.list.length === 1 ? 'source' : 'sources'}
+    <span aria-hidden="true" className="kb-paper-toggle__dots">{index.list.slice(0, 4).map(entry => {
+      const item = recent.find(m => m.id === entry.key) ?? folderMaterials.find(m => m.id === entry.key);
+      const color = tone(item?.folder_id);
+      return color && <i key={entry.key} className="kb-fdot" style={{ background: color }} />;
+    })}</span>
+  </button>;
 }

@@ -1244,6 +1244,13 @@ const ROUTES: FakeRoutes = {
     }
     return matches.map((m) => summaryOf(w, m));
   }],
+  'GET /kb/materials/{material_id}/passage': [200, (w, { path, query }) => {
+    const material = materialView(w, findMaterial(w, path.material_id));
+    const seg = query.seg;
+    if (!seg || !material.fragments.some(f => f.seg === seg)) { return fail(404, 'Fragment not found in this material.'); }
+    return { material_id: material.id, title: material.title, kind: material.kind, illustrated: material.origin?.display_format === 'document',
+      fragments: material.fragments.filter(f => Math.abs(f.seg - seg) <= 2).slice(0, 5) };
+  }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
   'PATCH /kb/materials/{material_id}': [200, (w, { path, body }) => {
     const m = findMaterial(w, path.material_id);

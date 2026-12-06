@@ -24,6 +24,10 @@ import {
 import { quoteAttrs } from '../ui/Selection';
 import type { QuoteSource } from '../ui/Selection';
 import { SourceMarks, SourcesProvider, SourcesRow } from '../cite/SourceMarks';
+import { PaperMast } from '../document/PaperMast';
+import { PaperConnections } from './PaperConnections';
+import { SourceCard } from '../cite/SourceCard';
+import { where } from '../cite/SourceMarks';
 import { indexSources } from '../cite/sources';
 import { OutdatedFootnote, PageFreshnessProvider } from '../material/OutdatedFootnote';
 import { useOpenInObsidian } from '../document/fileActions';
@@ -279,6 +283,10 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
   const sections = groupSections(page.blocks);
   // Numbers follow the reading order of the whole page, collapsed sections included.
   const sources = useMemo(() => indexSources(groupSections(page.blocks).flatMap((s) => s.blocks.flatMap((b) => b.citations))), [page.blocks]);
+  const concept = page.kind === 'concept';
+  const lead = concept ? sections.flatMap(section => section.blocks).find(b => b.kind === 'from_source') : undefined;
+  const standaloneLead = lead && sections.some(section => section.blocks.includes(lead) && section.blocks.length > 1) ? lead : undefined;
+  const pull = concept ? sources.list.flatMap(e => e.quotes).find(c => c.available && c.quote) : undefined;
   const toggle = (key: string) => setCollapsed((s) => {
     const next = new Set(s);
     if (next.has(key)) {
@@ -299,9 +307,12 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
       {sections.length === 0 && !noteOpen && (
         <EmptyState icon="wiki" title="This page has no statements yet" compact />
       )}
-      <SourcesProvider index={sources}>
+      <SourcesProvider index={sources} scope={concept ? { kind: 'page', pageId: page.id } : undefined}>
         <PageFreshnessProvider pageId={page.id}>
+        {standaloneLead && !sections.some(section => section.blocks.includes(standaloneLead) && collapsed.has(section.key)) && <div className="kb-paper-dek"><Block pageId={page.id} block={standaloneLead} label={false} actions={actions} /></div>}
         {sections.map((section) => {
+          const blocks = section.blocks.filter(b => b !== standaloneLead);
+          if (!blocks.length) { return null; }
           const open = !collapsed.has(section.key);
           const title = section.title ?? (section.kind ? CLAIM_LABEL[section.kind] : 'Summary');
           const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
@@ -319,10 +330,12 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
                 {section.kind && !namesItsKind(section) && <ClaimLabel kind={section.kind} />}
               </h3>
               {open && (
-                <div className="kb-psec__body">
-                  {section.blocks.map((b) => (
+                <div className={'kb-psec__body' + (concept && blocks.length === 1 && blocks[0] === lead ? ' kb-paper-dek' : concept && section.blocks.some(b => b.kind === 'from_source') ? ' kb-paper-columns' : '')}>
+                  {blocks.map((b) => (
                     <Block key={b.id} pageId={page.id} block={b} label={section.kind === null && b.kind !== 'from_source' && !isNavigation(b)} actions={actions} />
                   ))}
+                  {pull && blocks.some(b => b.kind === 'from_source') && section === sections.find(group => group.blocks.some(b => b !== lead && b.kind === 'from_source')) &&
+                    <blockquote className="kb-paper-pull"><p>{pull.quote}</p><cite>{[pull.material_title, where(pull)].filter(Boolean).join(' · ')}</cite></blockquote>}
                 </div>
               )}
             </section>
@@ -343,7 +356,11 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
             }} />
         </section>
       )}
-      <SourcesRow index={sources} />
+      {concept && <PaperConnections id={page.id} />}
+      {concept && sources.list.length ? <section className="kb-paper-brief" aria-label="Sources" data-reader-sources>
+        <h3>Sources · {sources.list.length}</h3>
+        {sources.list.map(entry => entry.quotes[0] && <SourceCard key={entry.key} entry={entry} citation={entry.quotes[0]} scope={'page-' + page.id} />)}
+      </section> : <SourcesRow index={sources} />}
       {(page.related.length > 0 || page.mentioned_in.length > 0) && (
         <footer className="kb-pfoot">
           {page.related.length > 0 && (
@@ -468,7 +485,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const { id: transcriptId, checking: checkingTranscript } = useNotesTranscript(shown);
   const targetKey = target.block_id ?? null;
   const focus = useReaderFocus(bodyRef, nonce, shown !== null || state.load === 'error', targetKey, checkingTranscript);
-  useScrollTarget(bodyRef.current, targetKey, nonce, state.load === 'ready', typeof focus === 'object');
+  useScrollTarget(bodyRef, targetKey, nonce, state.load === 'ready', typeof focus === 'object');
   return (
     <>
       <ReaderPanelHeader
@@ -531,7 +548,11 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
         {obsidian.message && <p className="kb-page__notice">{obsidian.message}</p>}
         {finderError && <p className="kb-page__notice" role="alert">{finderError}</p>}
         {shown && (
-          <article className={`kb-doc__article kb-page${expanded ? ' is-wide' : ''}`} data-page-kind={shown.kind}>
+          <article className={`kb-doc__article kb-page${shown.kind === 'concept' ? ' kb-paper kb-paper-concept' : ''}${expanded ? ' is-wide' : ''}`} data-page-kind={shown.kind} aria-label={shown.kind === 'concept' ? 'Wiki page: ' + shown.title : undefined}>
+            {shown.kind === 'concept' && <PaperMast title="Wiki" meta={shown.updated_at ? 'Concept · updated ' + relativeTime(shown.updated_at) : 'Concept'} />}
+            {shown.kind === 'concept' && shown.folder_names.length > 0 && <div className="kb-paper-kicker">
+              {shown.folder_names.map((name, i) => <FolderTag key={name} name={name} tone={tone(shown.folders[i])} />)}
+            </div>}
             {/* G1: the open document's decorative mark — `@` for a wiki page, a star for Notes —
                 ink, never text: the accessible name, copies and exports keep the title's words. */}
             <h2 className={`kb-doc__title ${headingLineClass}`}>
@@ -539,7 +560,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
               <span>{shown.title}</span>
             </h2>
             <div className="kb-page__meta">
-              {shown.folder_names.map((name, i) => <FolderTag key={name} name={name} tone={tone(shown.folders[i])} />)}
+              {shown.kind !== 'concept' && shown.folder_names.map((name, i) => <FolderTag key={name} name={name} tone={tone(shown.folders[i])} />)}
               <span className="kb-doc__meta">
                 {[plural(shown.folder_names.length, 'folder'), plural(shown.sources.length, 'source'),
                   shown.updated_at ? `updated ${relativeTime(shown.updated_at)}` : ''].filter(Boolean).join(' · ')}

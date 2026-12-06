@@ -18,7 +18,7 @@ export const SIDE_MAX = 360;
 export const SIDE_DEFAULT = 248;
 export const RIGHT_MIN = 320;
 export const RIGHT_MAX = 640;
-export const RIGHT_DEFAULT = 400;
+export const RIGHT_DEFAULT = 560;
 /** FX-4: the papers list of a search page while a paper is open — its divider keeps this width. */
 export const EXPLORE_LIST_MIN = 260;
 export const EXPLORE_LIST_MAX = 640;

@@ -82,6 +82,19 @@ html[data-kb-ui] {
   /* Digits/letters inside 16px badges (counters, citation numbers, block avatars): the only text under 12px. */
   --t-badge: 10px;
 
+  /* Reading surfaces. Oswald uses the newspaper's compact measure; body/UI use the normal scale. */
+  --kb-paper-mast: calc(var(--t-base) * 1.571429);
+  --kb-paper-lead: calc(var(--t-base) * 3);
+  --kb-paper-column: calc(var(--t-base) * 1.642857);
+  --kb-paper-brief: calc(var(--t-base) * 1.285714);
+  --kb-paper-long: calc(var(--t-base) * 2.142857);
+  --kb-paper-xlong: calc(var(--t-base) * 1.785714);
+  --kb-paper-concept: calc(var(--t-base) * 4.857143);
+  --kb-paper-material: calc(var(--t-base) * 3.285714);
+  --kb-paper-pull: calc(var(--t-base) * 1.714286);
+  --kb-paper-surface: color-mix(in srgb, var(--kb-pane) 96%, var(--kb-accent));
+  --kb-paper-hover: color-mix(in srgb, var(--kb-accent-soft) 55%, transparent);
+
   /* Radii */
   --kb-r-2xs: 3px;
   --kb-r-xs: 5px;

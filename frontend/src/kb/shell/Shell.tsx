@@ -64,7 +64,9 @@ export function Shell() {
   useStartList(layout.side > 0 ? section : null);
 
   return (
-    <div className="kb-app kb-reader-finish" ref={appRef}>
+    <div className="kb-app kb-reader-finish" ref={appRef}
+      onPointerDownCapture={e => { e.currentTarget.dataset.readerInput = 'pointer'; }}
+      onKeyDownCapture={e => { e.currentTarget.dataset.readerInput = 'keyboard'; }}>
       <TitleBar compactSide={compact ? { open: mobileSide, toggle: () => setNavigationOpen(!mobileSide) } : undefined}
         materialActionsInSidebar={(layout.side > 0 || mobileSide) && section === 'materials'} />
       <div className="kb-body">

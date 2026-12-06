@@ -22,6 +22,7 @@ function destinationIn(panel: HTMLElement, body: HTMLElement, destination: Reade
     const fragment = targetKey ? findScrollTarget(body, targetKey) : null;
     return fragment?.querySelector<HTMLElement>('mark.kb-quote, button.kb-fix.is-quote') ?? fragment;
   }
+  if ('sourceCard' in destination) { return [...body.querySelectorAll<HTMLElement>('[data-source-card]')].find(card => card.dataset.sourceCard === destination.sourceCard); }
   if ('wikiLink' in destination) { return matchingWikiLinks(body, destination.wikiLink)[destination.wikiLink.occurrence] ?? null; }
   const group = destination.blockId === null
     ? body.querySelector('[data-reader-sources]')
@@ -49,7 +50,7 @@ export function useReaderCloseFocus(appRef: RefObject<HTMLElement | null>, right
   useLayoutEffect(() => {
     const closed = previous.current;
     previous.current = right;
-    if (right || closed?.kind !== 'doc' || !closed.closeFocus || document.activeElement !== document.body) { return; }
+    if (right || (closed?.kind !== 'doc' && closed?.kind !== 'sources') || !closed.closeFocus || document.activeElement !== document.body) { return; }
     const { chatId, trigger } = closed.closeFocus;
     const app = appRef.current;
     const chat = app?.querySelector<HTMLElement>('[data-pane="center"][aria-label="Chat"]');
@@ -66,7 +67,7 @@ export function useReaderCloseFocus(appRef: RefObject<HTMLElement | null>, right
 export function useReaderFocus(bodyRef: RefObject<HTMLElement | null>, nonce: number, ready: boolean,
   targetKey: string | null, checkingTranscript = false) {
   const request = useUi(({ right }) =>
-    (right?.kind === 'doc' || right?.kind === 'wikifile') && right.nonce === nonce ? right.focus : undefined);
+    (right?.kind === 'doc' || right?.kind === 'sources' || right?.kind === 'wikifile') && right.nonce === nonce ? right.focus : undefined);
   const handled = useRef<{ nonce: number; waiting: boolean } | null>(null);
   useLayoutEffect(() => {
     const body = bodyRef.current;

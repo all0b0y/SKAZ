@@ -98,8 +98,8 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     const marks = Array.from(doc.querySelectorAll('.kb-block__cites .kb-cn'));
     expect(marks.map((m) => m.getAttribute('aria-label'))).toEqual(['Source 1: Lecture 8 — entropy', 'Source 2: Textbook', 'Source 3: Lecture 5']);
     // The page ends with its sources, each once.
-    const sources = within(doc).getByRole('group', { name: 'Sources' });
-    expect(within(sources).getAllByRole('button').map((b) => b.textContent)).toEqual(['1Lecture 8 — entropy', '2Textbook', '3Lecture 5']);
+    const sources = within(doc).getByRole('region', { name: 'Sources' });
+    expect(within(sources).getAllByRole('link', { name: /^Source / }).map(link => link.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^Source 1: Lecture 8 — entropy,/), expect.stringMatching(/^Source 2: Textbook,/), expect.stringMatching(/^Source 3: Lecture 5,/)]);
     // Related and Mentioned in.
     expect(within(doc).getByRole('heading', { name: 'Related' })).toBeInTheDocument();
     expect(within(doc).getByRole('heading', { name: 'Mentioned in' })).toBeInTheDocument();

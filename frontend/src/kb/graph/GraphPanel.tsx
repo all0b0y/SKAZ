@@ -14,6 +14,7 @@ import { CitationChip, FolderTag, PanelFrameButtons, useFolderTone } from '../do
 import { plural } from '../document/text';
 import { useLoad } from '../document/useLoad';
 import { useLibrary, useServices, useUi } from '../state/context';
+import { readGraph } from './readGraph';
 import { drawGraph, readPalette } from './draw';
 import { createSim, fit, pick, refreshMetadata, toGraph, zoomAt } from './layout';
 import type { Sim, View } from './layout';
@@ -96,9 +97,9 @@ function GraphCanvasPanel() {
   const reduceRef = useRef(reduce);
   useLayoutEffect(() => { reduceRef.current = reduce; }, [reduce]);
   const [folderId, setFolderId] = useState('');
-  const { state, reload } = useLoad<KbGraph>(`graph:${folderId}`, () => client.call('GET /kb/graph', { query: folderId ? { folder_id: folderId } : {} }));
-  const graph = state.value;
   const revision = useLibrary((s) => s.revision);
+  const { state, reload } = useLoad<KbGraph>(`graph:${folderId}`, () => readGraph(client, revision, folderId));
+  const graph = state.value;
   const seenRevision = useRef(revision);
   useEffect(() => {
     if (seenRevision.current !== revision) { seenRevision.current = revision; reload(); }

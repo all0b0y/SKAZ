@@ -98,7 +98,9 @@ test('chat selection and opening a cited document keep the contact shadow below 
     const chat = page.getByRole('region', { name: 'Chat', exact: true });
     await expect(chat).toHaveCSS('box-shadow', shadow);
     await page.getByRole('article', { name: 'Answer' }).getByRole('button', { name: 'Source 1: Lecture 5' }).first().click();
-    await page.getByRole('dialog', { name: 'Lecture 5' }).getByRole('button', { name: /^Open at fragment/ }).click();
+    const card = page.getByRole('link', { name: 'Source 1: Lecture 5, 44:00' });
+    await expect(card).toBeFocused();
+    await card.press('Enter');
     const reader = page.getByRole('complementary', { name: 'Document' });
     await expect(reader).toHaveCSS('box-shadow', shadow);
     await reader.getByRole('button', { name: 'Close document' }).click();
@@ -664,4 +666,81 @@ test('agent selection uses the checked tile’s spring only for full pointer mot
     const mark = level === 'full' && !reduced ? [{ duration: 480, delay: 60, transforms: true }] : [];
     await expect(grid).toHaveAttribute('data-tile-motion', JSON.stringify([fill, mark]));
   }
+});
+
+test('the numbered answer and its paper share a scoped highlight and preserve the keyboard reading position', async ({ page }) => {
+  await openRenderer(page, server.url, 1440, 'light');
+  await page.getByRole('button', { name: /Why is there a logarithm/ }).first().click();
+  const answer = page.getByRole('article', { name: 'Answer' });
+  const number = answer.getByRole('button', { name: 'Source 1: Lecture 5' }).first();
+  const toggle = answer.getByRole('button', { name: 'Sources · 3' });
+  await expect(toggle).toHaveText('3 sources');
+  await toggle.click();
+  const card = page.getByRole('link', { name: 'Source 1: Lecture 5, 44:00' });
+  await number.hover();
+  await expect(card).toHaveCSS('outline-style', 'solid');
+  await card.hover();
+  await expect(number).toHaveCSS('background-color', await card.locator('.kb-paper-number').evaluate(e => getComputedStyle(e).backgroundColor));
+  await toggle.click();
+  await number.press('Enter');
+  await expect(card).toBeFocused();
+  await expect(page.getByRole('dialog', { name: 'Lecture 5' })).toHaveCount(0);
+  expect(await card.evaluate(el => el.closest('article')!.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length)).toBe(0);
+  await page.keyboard.press('Enter');
+  const passage = page.getByRole('region', { name: 'Transcript' }).locator('[data-seg="3"]');
+  await expect(passage).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(number).toBeFocused();
+});
+
+test('the Sources mast sits inside the reader gutter and the newspaper margin', async ({page}) => {
+  await openRenderer(page, server.url, 1440, 'light');
+  await page.getByRole('button', { name: /Why is there a logarithm/ }).first().click();
+  await page.getByRole('article', { name: 'Answer' }).getByRole('button', { name: 'Sources · 3' }).click();
+  const panel = page.getByRole('complementary', { name: 'Document' });
+  await expect(panel.getByRole('heading', { name: 'Sources', exact: true })).toBeVisible();
+  await expect.poll(() => panel.evaluate(el => {
+    const rect = el.getBoundingClientRect(), mast = el.querySelector('.kb-paper-mast')!.getBoundingClientRect();
+    const header = el.querySelector('header')!.getBoundingClientRect();
+    return [rect.width, mast.x - rect.x, mast.y - header.bottom].map(Math.round);
+  })).toEqual([560, 42, 30]);
+});
+
+test('opening Sources beside a single fitted chat tab leaves the tab strip stationary', async ({ page }) => {
+  await openRenderer(page, server.url, 1100, 'light');
+  await page.getByRole('button', { name: /Why is there a logarithm/ }).first().click();
+  await page.getByRole('article', { name: 'Answer' }).getByRole('button', { name: 'Sources · 3' }).click();
+  const strip = page.getByRole('tablist', { name: 'Open chats' });
+  await expect(strip.getByRole('tab')).toHaveCount(1);
+  await expect.poll(() => strip.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test('a late local page image keeps the focused primary passage visible', async ({ page }) => {
+  await openRenderer(page, server.url, 820, 'light');
+  await page.evaluate(() => {
+    const { world, services } = window.__kbFake;
+    const pdf = world.materials.find(m => m.id === 'm2')!;
+    pdf.origin = { type: 'file', url: null, file_name: 'example.pdf', display_format: 'document' };
+    const canvas = document.createElement('canvas');
+    canvas.width = 90;
+    canvas.height = 400;
+    const art = canvas.toDataURL('image/webp');
+    const request = services.bridge.request.bind(services.bridge);
+    services.bridge.request = async req => {
+      if (req.path !== '/kb/materials/m2/display') { return request(req); }
+      await new Promise(resolve => { document.addEventListener('show-local-page', resolve, { once: true }); });
+      return { ok: true, status: 200, data: { format: 'document', page_count: 31, content:
+        '<svg><defs><image id="asset-page" href="' + art + '"/></defs></svg><section data-page="31"><figure data-asset="page"></figure></section>' } };
+    };
+  });
+  await page.getByRole('button', { name: /Why is there a logarithm/ }).first().click();
+  await page.getByRole('article', { name: 'Answer' }).getByRole('button', { name: 'Sources · 3' }).click();
+  await page.getByRole('link', { name: /Source 3: Textbook/ }).press('Enter');
+  const passage = page.getByRole('region', { name: 'Fragments' }).locator('[data-target-key]:focus, mark:focus');
+  await expect(passage).toHaveCount(1);
+  await page.evaluate(() => document.dispatchEvent(new Event('show-local-page')));
+  const image = page.getByRole('img', { name: 'Illustration on page 31' });
+  await expect(image).toBeAttached();
+  await image.evaluate((el: HTMLImageElement) => el.decode());
+  await expect(passage).toBeInViewport();
 });

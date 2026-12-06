@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
+import { PaperMast } from '../document/PaperMast';
+import { MaterialConcepts } from './MaterialConcepts';
 import { MaterialContent } from './MaterialContent';
 import type { KbCorrection, KbCorrectionChange, KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { errorText, KbApiError } from '../api/client';
@@ -215,7 +217,7 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
   useEffect(() => { if (target.seg) { setView('original'); } }, [target.seg, nonce]);
   const targetKey = target.seg ? `seg-${target.seg}` : null;
   const originalReady = !targetKey || !hasTranslation || view === 'original';
-  useScrollTarget(bodyRef.current, targetKey, nonce, data !== null && originalReady);
+  useScrollTarget(bodyRef, targetKey, nonce, data !== null && originalReady);
   useReaderFocus(bodyRef, nonce, data !== null ? originalReady : state.load === 'error', targetKey);
 
   const onCorrection = (change: KbCorrectionChange) => {
@@ -306,15 +308,16 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
               : <Button size="sm" icon="retry" onClick={reload}>Try again</Button>}>{state.error}</Banner>
         )}
         {material && data && (
-          <article className={`kb-doc__article kb-mat${expanded ? ' is-wide' : ''}`} data-material-kind={material.kind}>
+          <article className={`kb-doc__article kb-mat kb-paper kb-paper-material${expanded ? ' is-wide' : ''}`} data-material-kind={material.kind} aria-label={material.title}>
+            <PaperMast title="Material" meta={metaLine(material)} />
             <div className="kb-mat__head">
+              <div className="kb-paper-kicker">{[material.folder_name, KIND_LABEL[material.kind]].filter(Boolean).join(' · ')}</div>
               {/* G1: the open material's decorative `@` — ink, never text: the accessible name,
                   copies and exports keep the title's own words. */}
               <h2 className={`kb-doc__title ${headingLineClass}`}>
                 <HeadingMark kind={documentTitleMark('material')} size="title" />
                 <span>{material.title}</span>
               </h2>
-              <p className="kb-doc__meta">{metaLine(material)}</p>
               <StatusChips material={material} jobs={data.jobs} onAddToWiki={() => void addToWiki()} adding={adding} onJobChanged={reload} />
               {(notesReady || checkable) && (
                 <div className="kb-mat__actions">
@@ -366,10 +369,15 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
               material.status === 'failed' ? null
                 : <p className="kb-muted">{material.status === 'ready' ? 'This material has no text.' : 'The text appears here as soon as it is ready.'}</p>
             ) : (
-              <Transcript material={material} corrections={data.corrections} view={hasTranslation ? view : 'original'}
-                sideBySide={expanded} target={{ seg: target.seg ?? null, quote: target.quote ?? null }}
-                excluded={guard.excludedSegs} repeats={repeatMarks.view} onCorrectionChanged={onCorrection} />
+              <section aria-label={SPEECH.has(material.kind) ? 'Transcript' : 'Fragments'}>
+                <h3 className="kb-paper-section">{SPEECH.has(material.kind) ? 'Transcript' : 'Fragments'}</h3>
+                {material.kind === 'image' && <MaterialContent id={material.id} title={material.title} />}
+                <Transcript material={material} corrections={data.corrections} view={hasTranslation ? view : 'original'}
+                  sideBySide={expanded} target={{ seg: target.seg ?? null, quote: target.quote ?? null }}
+                  excluded={guard.excludedSegs} repeats={repeatMarks.view} onCorrectionChanged={onCorrection} />
+              </section>
             )}
+            {material.wiki.concept_count > 0 && <MaterialConcepts materialId={material.id} />}
             {material.kind === 'web' && material.origin?.url && (
               <p className="kb-arturl">
                 <Icon name="link" size={14} />

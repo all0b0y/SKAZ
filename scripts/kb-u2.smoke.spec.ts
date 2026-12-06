@@ -105,9 +105,8 @@ function railAnchors() {
 const report: Array<{ state: string; panes: Array<PaneViolation>; extras: Array<Extra> }> = [];
 let railBase: Record<string, Array<number>> | null = null;
 
-async function check(state: string) {
-  // No hover tooltip left over from the last click in the picture.
-  await page.mouse.move(2, 300);
+async function check(state: string, keepHover = false) {
+  if (!keepHover) { await page.mouse.move(2, 300); }
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(400);
   const panes = await page.evaluate(auditPanes);
@@ -174,10 +173,10 @@ for (const theme of THEMES) {
       await answer.getByRole('button', { name: /Connection · 3 folders/ }).click();
       await expect(answer.getByText('Agent inference:')).toBeVisible();
       await check(`chat-${tag}`);
-      await answer.getByRole('button', { name: 'Source 1: Lecture 5' }).first().click();
+      await answer.getByRole('button', { name: 'Source 1: Lecture 5' }).first().hover();
       const pop = page.getByRole('dialog', { name: 'Lecture 5' });
       await expect(pop.getByText('44:00')).toBeVisible();
-      await check(`chat-source-${tag}`);
+      await check(`chat-source-${tag}`, true);
       await pop.getByRole('button', { name: /^Open at fragment/ }).click();
       await expect(page.getByRole('complementary', { name: 'Document' }).getByRole('heading', { level: 2 })).toBeVisible();
       await check(`chat-doc-${tag}`);
@@ -282,6 +281,7 @@ for (const theme of THEMES) {
       const consent = dialog.getByRole('switch', { name: 'Send audio to Soniox' });
       await expect(consent).toHaveAttribute('aria-checked', 'false');
       await check(`settings-soniox-consent-off-${tag}`);
+      await plate.getByRole('button', { name: /Details/ }).click();
       await plate.getByRole('button', { name: 'Allow sending audio to Soniox' }).click();
       await expect(plate).toHaveCount(0);
       await expect(consent).toHaveAttribute('aria-checked', 'true');

@@ -167,16 +167,16 @@ describe('Chats in the side panel', () => {
     expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(0);
     const before = first.fake.calls.length;
     await user.click(toggle);
-    expect(within(answer).getByRole('group', { name: 'Sources' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Sources · this answer' })).toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(first.fake.calls.slice(before)).toEqual([]); // folding asks nothing of the backend
+    expect(first.fake.calls.slice(before).every(c => c.method === 'GET' && c.path.endsWith('/passage'))).toBe(true);
     first.unmount();
 
     renderKb({ world: chatWorld(), keepStorage: true });
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
     answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
     expect(within(answer).getByRole('button', { name: 'Sources · 3' })).toHaveAttribute('aria-expanded', 'true');
-    expect(within(answer).getByRole('group', { name: 'Sources' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Sources · this answer' })).toBeInTheDocument();
   });
 
   it('opens a chat: the answer with page and source chips, the connection folded, the tool trail folded', async () => {
@@ -192,16 +192,16 @@ describe('Chats in the side panel', () => {
     expect(openTarget(services.ui.getState())).toMatchObject({ type: 'page', id: 'p-entropy' });
     // A source is a footnote number (v42 A); its popup opens the material at the quote.
     expect(within(answer).queryByRole('button', { name: /^Recording: / })).not.toBeInTheDocument();
-    await user.click(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' })[0]!);
+    await user.hover(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' })[0]!);
     const pop = await screen.findByRole('dialog', { name: 'Lecture 5' });
     expect(within(pop).getByText('44:00')).toBeInTheDocument();
     await user.click(within(pop).getByRole('button', { name: /^Open at fragment/ }));
     expect(openTarget(services.ui.getState())).toMatchObject({ type: 'material', id: 'm5', seg: 3 });
     // The answer ends with its sources, each once, numbered in order of appearance (connection included).
     await user.click(within(answer).getByRole('button', { name: 'Sources · 3' }));
-    const sources = within(answer).getByRole('group', { name: 'Sources' });
-    expect(within(sources).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Source 1: Lecture 5', 'Source 2: Lecture 8', 'Source 3: Textbook: Information theory, ch. 2']);
+    const sources = screen.getByRole('article', { name: 'Sources · this answer' });
+    expect(within(sources).getAllByRole('link', { name: /^Source / }).map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Source 1: Lecture 5, 44:00', 'Source 2: Lecture 8, 43:20', 'Source 3: Textbook: Information theory, ch. 2, p. 31']);
     expect(screen.getByRole('complementary', { name: 'Document' })).toBeInTheDocument();
 
     const pill = within(answer).getByRole('button', { name: /Connection · 3 folders/ });
@@ -469,9 +469,9 @@ describe('Chats in the side panel', () => {
     expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(0);
     await act(async () => { await services.library.getState().forgetMaterial('m5'); });
     await user.click(within(answer).getByRole('button', { name: /^Sources · / }));
-    const sources = within(answer).getByRole('group', { name: 'Sources' });
-    expect(within(sources).getByRole('button', { name: 'Source 1: Lecture 5 (no longer available)' })).toBeInTheDocument();
-    await user.click(within(sources).getByRole('button', { name: /Source 1/ }));
+    const sources = screen.getByRole('article', { name: 'Sources · this answer' });
+    expect(within(sources).getByRole('link', { name: 'Source 1: Lecture 5, 44:00 (no longer available)' })).toBeInTheDocument();
+    await user.click(within(sources).getByRole('link', { name: /Source 1/ }));
     expect(await screen.findByText('This source is no longer available.')).toBeInTheDocument();
   });
 

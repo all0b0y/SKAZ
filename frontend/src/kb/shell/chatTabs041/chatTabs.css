@@ -43,6 +43,9 @@
   border-radius: var(--kb-r-md) var(--kb-r-md) 0 0;
 }
 
+/* Keep the final tab's drawn bridge inside the scrollable strip when the reader narrows it. */
+.kb-chattabs__item:last-child { margin-inline-end: var(--kb-bridge-corner); }
+
 .kb-chattabs__item:not([data-active='true']):hover {
   color: var(--kb-text);
   background: color-mix(in srgb, var(--kb-accent-soft) 60%, transparent);

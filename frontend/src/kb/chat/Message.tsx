@@ -13,7 +13,7 @@ import { useAgentUpdates, useLibrary, useServices } from '../state/context';
 import { updateWait } from '../state/agentUpdates';
 import { InlineMarkdown } from './Markdown';
 import { ConnectionBlock, InlinePart } from './parts';
-import { FoldedSourcesRow, SourcesProvider } from '../cite/SourceMarks';
+import { AnswerSourcesButton, SourcesProvider } from '../cite/SourceMarks';
 import { indexSources } from '../cite/sources';
 import type { AnyMessagePart, KbPermissionPart, KbQuestionPart } from '../api/permissions';
 import { PermissionCard } from './permission';
@@ -280,7 +280,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
       {textOnly && <TextOnlyDisclosure visible />}
       {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}
       <div className="kb-msg__body" {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
-        <SourcesProvider index={sources}>
+        <SourcesProvider index={sources} scope={{ kind: 'answer', chatId, messageId: message.id }}>
           <AnswerSelectScope messageId={message.id}>
             <DiagramFixProvider value={fixDiagram}>
               {timed.window && <TimeWindowChip window={timed.window} disabled={message.state === 'streaming'} />}
@@ -289,7 +289,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
           </AnswerSelectScope>
         </SourcesProvider>
       </div>
-      <FoldedSourcesRow index={sources} foldKey={`sources:${chatId}/${message.id}`} />
+      <AnswerSourcesButton index={sources} chatId={chatId} messageId={message.id} />
       {message.state === 'done' && <AnswerFrames chatId={chatId} frames={frames} />}
       <NotFromSources chatId={chatId} message={message} />
       {/* P3-b: «Clear now» under the chat's last answer that read the «Unclear» marks. */}

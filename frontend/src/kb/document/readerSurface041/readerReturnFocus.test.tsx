@@ -16,7 +16,7 @@ async function pressEnter(user: ReturnType<typeof userEvent.setup>, control: HTM
 
 async function openFromChat(user: ReturnType<typeof userEvent.setup>, source: HTMLElement) {
   await pressEnter(user, source);
-  const jump = await screen.findByRole('button', { name: /^Open at fragment/ });
+  const jump = await reader().findByRole('link', { name: 'Source 1: Lecture 5, 44:00' });
   await waitFor(() => expect(jump).toHaveFocus());
   await user.keyboard('{Enter}');
   await reader().findByRole('heading', { name: 'Lecture 5 — classifiers' });
@@ -61,7 +61,7 @@ it.each([
   const source = (await chat().findAllByRole('button', { name: 'Source 1: ' + lecture }))[0]!;
 
   await pressEnter(user, source);
-  const jump = await screen.findByRole('button', { name: 'Open at quote, 08:12' });
+  const jump = await reader().findByRole('link', { name: 'Source 1: ' + lecture + ', 08:12' });
   await waitFor(() => expect(jump).toHaveFocus());
   await user.keyboard('{Enter}');
   expect(await reader().findByText(quote, { selector: 'mark' })).toHaveFocus();
@@ -81,15 +81,15 @@ it.each([
   expect(source).toHaveAttribute('aria-expanded', 'false');
 });
 
-it('returns to the single selected tab when the Sources-row trigger was unmounted', async () => {
+it('returns to the single selected tab when the originating citation was removed while the reader was open', async () => {
   const user = userEvent.setup();
-  renderKb({ world: chatWorld() });
+  const { fake, services } = renderKb({ world: chatWorld() });
   await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
-  const fold = await chat().findByRole('button', { name: /^Sources · / });
-  await user.click(fold);
-  const source = within(chat().getByRole('group', { name: 'Sources' })).getByRole('button', { name: sourceName });
+  const source = (await chat().findAllByRole('button', { name: sourceName }))[0]!;
   await openFromChat(user, source);
-  await user.click(fold);
+  const current = fake.world.chats.find(c => c.id === 'c1')!;
+  current.messages = current.messages.filter(m => m.id !== 'c1-a1');
+  await act(async () => services.chats.getState().load('c1'));
   expect(source).not.toBeInTheDocument();
   await closeReader(user);
   expect(chat().getByRole('tab', { name: /Why is there a logarithm/, selected: true })).toHaveFocus();
