@@ -29,13 +29,13 @@ export function QuestionBlock({ chatId, part }: { chatId: string; part: KbQuesti
     .sort((a, b) => Number(b.recommended) - Number(a.recommended)), [part.options]);
 
   const send = async (body: KbQuestionAnswer) => {
-    if (busy) return;
+    if (busy) { return; }
     setBusy(true);
     setError(null);
     const res = await chats.getState().answer(chatId, part.id, body);
     setBusy(false);
-    if (!res.ok) setError(res.error);
-    else setPicking(false);
+    if (!res.ok) { setError(res.error); }
+    else { setPicking(false); }
   };
 
   const asked = `${agent} asked: ${part.question}`;
@@ -60,17 +60,17 @@ export function QuestionBlock({ chatId, part }: { chatId: string; part: KbQuesti
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, [contenteditable="true"]')) return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (target.closest('input, textarea, [contenteditable="true"]')) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
     const n = Number(event.key);
-    if (!Number.isInteger(n) || n < 1 || n > Math.min(KEYS, rows.length)) return;
+    if (!Number.isInteger(n) || n < 1 || n > Math.min(KEYS, rows.length)) { return; }
     event.preventDefault();
     void send({ option_index: rows[n - 1]!.index });
   };
   const submitOther = (event: FormEvent) => {
     event.preventDefault();
     const text = other.trim();
-    if (text) void send({ text });
+    if (text) { void send({ text }); }
   };
 
   return (

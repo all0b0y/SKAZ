@@ -11,22 +11,8 @@ import type {
   TrustedMaterialSelection,
 } from './contracts';
 export { createPreloadIntakeBoundary, type PreloadIntakeChannels } from './preloadBoundary';
-import {
-  baseName,
-  classifyMaterialExtension,
-  DOCUMENT_EXTENSIONS,
-  HEADER_SNIFF_BYTES,
-  IMAGE_EXTENSIONS,
-  MATERIAL_EXTENSIONS,
-  MAX_CHOSEN_FILES,
-  MAX_IMAGE_BYTES,
-  sniffImageHeader,
-  SPEECH_EXTENSIONS,
-  verifyHeaderForExtension,
-  type ClassifiedMaterialExtension,
-  type ImageFormat,
-  type IntakeCategory,
-} from './formats';
+import { baseName, classifyMaterialExtension, DOCUMENT_EXTENSIONS, HEADER_SNIFF_BYTES, IMAGE_EXTENSIONS, MATERIAL_EXTENSIONS, MAX_CHOSEN_FILES, MAX_IMAGE_BYTES, sniffImageHeader, SPEECH_EXTENSIONS, verifyHeaderForExtension } from './formats';
+import type { ClassifiedMaterialExtension, ImageFormat, IntakeCategory } from './formats';
 
 export const FILE_CHANGED_MESSAGE =
   'The selected file changed after it was chosen. Choose the file again to preview or add it.';
@@ -56,9 +42,9 @@ export interface NativeIntakeDeps {
   showOpenDialog: (options: {
     title: string;
     defaultPath: string;
-    properties: string[];
-    filters: Array<{ name: string; extensions: string[] }>;
-  }) => Promise<{ canceled: boolean; filePaths: string[] }>;
+    properties: Array<string>;
+    filters: Array<{ name: string; extensions: Array<string> }>;
+  }) => Promise<{ canceled: boolean; filePaths: Array<string> }>;
   realPath: (path: string) => MaybePromise<string | null>;
   statFile: (path: string) => MaybePromise<FileStatResult | null>;
   readHeader: (path: string, maxBytes: number) => MaybePromise<Uint8Array | null>;
@@ -66,7 +52,7 @@ export interface NativeIntakeDeps {
   hashBoundedFile?: (path: string, maxBytes: number) => MaybePromise<BoundedFileFingerprint | null>;
   downloadsDir: string;
   skazDataDir?: string;
-  materialExtensions?: readonly string[];
+  materialExtensions?: ReadonlyArray<string>;
   newId?: () => string;
 }
 
@@ -85,7 +71,7 @@ function isAbsolutePath(rawPath: string): boolean {
 function hasHiddenSegment(rawPath: string): string | null {
   const normalized = rawPath.replace(/\\/g, '/');
   const parts = normalized.split('/').filter((p) => p.length > 0 && p !== '.');
-  if (parts.length === 0) return 'Choose a file to add.';
+  if (parts.length === 0) { return 'Choose a file to add.'; }
   const fileName = parts[parts.length - 1]!;
   if (fileName.startsWith('.')) {
     return "Hidden files (their name starts with a dot) can't be added.";
@@ -101,7 +87,7 @@ function isInsideDir(candidate: string, parentDir: string): boolean {
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
   const c = norm(candidate);
   const d = norm(parentDir);
-  if (!d) return false;
+  if (!d) { return false; }
   return c === d || c.startsWith(`${d}/`);
 }
 
@@ -136,7 +122,7 @@ export class TrustedSelectionStore {
   admit(selection: TrustedMaterialSelection): TrustedMaterialSelection {
     if (this.entries.size >= this.maxEntries) {
       const oldest = this.entries.keys().next().value;
-      if (oldest !== undefined) this.entries.delete(oldest);
+      if (oldest !== undefined) { this.entries.delete(oldest); }
     }
     this.entries.set(selection.selectionId, selection);
     return selection;
@@ -149,9 +135,9 @@ export class TrustedSelectionStore {
       || (this.clipboardEntries.size > 0 && this.clipboardTotalBytes + copy.byteLength > MAX_CLIPBOARD_TOTAL_BYTES)
     ) {
       const oldest = this.clipboardEntries.keys().next().value;
-      if (oldest === undefined) break;
+      if (oldest === undefined) { break; }
       const evicted = this.clipboardEntries.get(oldest);
-      if (evicted) this.clipboardTotalBytes -= evicted.bytes.byteLength;
+      if (evicted) { this.clipboardTotalBytes -= evicted.bytes.byteLength; }
       this.clipboardEntries.delete(oldest);
     }
     this.clipboardEntries.set(selection.selectionId, { selection, bytes: copy });
@@ -160,12 +146,12 @@ export class TrustedSelectionStore {
   }
 
   get(selectionId: string): TrustedMaterialSelection | null {
-    if (typeof selectionId !== 'string' || !selectionId) return null;
+    if (typeof selectionId !== 'string' || !selectionId) { return null; }
     return this.entries.get(selectionId) ?? null;
   }
 
   getClipboard(selectionId: string): ClipboardSelectionEntry | null {
-    if (typeof selectionId !== 'string' || !selectionId) return null;
+    if (typeof selectionId !== 'string' || !selectionId) { return null; }
     return this.clipboardEntries.get(selectionId) ?? null;
   }
 
@@ -179,16 +165,16 @@ export class TrustedSelectionStore {
     maxBytes: number,
   ): Promise<Uint8Array | null> {
     const entry = this.get(selectionId);
-    if (!entry || !deps.readBoundedFile) return null;
+    if (!entry || !deps.readBoundedFile) { return null; }
     const st = await deps.statFile(entry.path);
-    if (!st || !st.isFile || st.size <= 0 || st.size > maxBytes || st.size !== entry.size) return null;
+    if (!st || !st.isFile || st.size <= 0 || st.size > maxBytes || st.size !== entry.size) { return null; }
     const bytes = await deps.readBoundedFile(entry.path, maxBytes);
     if (!bytes || bytes.byteLength === 0 || bytes.byteLength > maxBytes || bytes.byteLength !== entry.size) {
       return null;
     }
     if (entry.sha256) {
       const actual = createHash('sha256').update(bytes).digest('hex');
-      if (actual !== entry.sha256.toLowerCase()) return null;
+      if (actual !== entry.sha256.toLowerCase()) { return null; }
     }
     return bytes;
   }
@@ -205,13 +191,13 @@ async function computeSelectionFingerprint(
 ): Promise<BoundedFileFingerprint | null> {
   if (deps.hashBoundedFile) {
     const fp = await deps.hashBoundedFile(resolvedPath, classified.maxBytes);
-    if (!fp || !Number.isSafeInteger(fp.size) || fp.size <= 0 || fp.size > classified.maxBytes) return null;
-    if (!SHA256_HEX_RE.test(fp.sha256)) return null;
+    if (!fp || !Number.isSafeInteger(fp.size) || fp.size <= 0 || fp.size > classified.maxBytes) { return null; }
+    if (!SHA256_HEX_RE.test(fp.sha256)) { return null; }
     return { size: fp.size, sha256: fp.sha256.toLowerCase(), head: fp.head };
   }
   if (deps.readBoundedFile) {
     const bytes = await deps.readBoundedFile(resolvedPath, classified.maxBytes);
-    if (!bytes || bytes.byteLength === 0 || bytes.byteLength > classified.maxBytes) return null;
+    if (!bytes || bytes.byteLength === 0 || bytes.byteLength > classified.maxBytes) { return null; }
     return {
       size: bytes.byteLength,
       sha256: createHash('sha256').update(bytes).digest('hex'),
@@ -386,7 +372,7 @@ export async function validateDiskSelection(
   deps: NativeIntakeDeps,
 ): Promise<{ ok: true; selection: TrustedMaterialSelection } | { ok: false; rejected: RejectedMaterialSelection }> {
   const outcome = await validateDiskSelectionDraft(rawPath, source, deps);
-  if (!outcome.ok) return outcome;
+  if (!outcome.ok) { return outcome; }
   const selectionId = deps.newId ? deps.newId() : `sel-${randomUUID()}`;
   return {
     ok: true,
@@ -401,9 +387,9 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
   const store = new TrustedSelectionStore();
   let choosing = false;
 
-  const admitMany = async (rawPaths: readonly unknown[], source: SelectionSource): Promise<MaterialIntakeBatch> => {
+  const admitMany = async (rawPaths: ReadonlyArray<unknown>, source: SelectionSource): Promise<MaterialIntakeBatch> => {
     const candidates = rawPaths.slice(0, MAX_CHOSEN_FILES);
-    if (candidates.length === 0) return { accepted: [], rejected: [] };
+    if (candidates.length === 0) { return { accepted: [], rejected: [] }; }
 
     // Bound concurrent disk reads/hashes while preserving deterministic input order for IDs and batch output.
     const outcomes = new Array<DiskSelectionDraft>(candidates.length);
@@ -416,8 +402,8 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
     };
     await Promise.all(Array.from({ length: Math.min(ADMIT_CONCURRENCY, candidates.length) }, () => worker()));
 
-    const accepted: TrustedMaterialSelection[] = [];
-    const rejected: RejectedMaterialSelection[] = [];
+    const accepted: Array<TrustedMaterialSelection> = [];
+    const rejected: Array<RejectedMaterialSelection> = [];
     for (const outcome of outcomes) {
       if (outcome.ok) {
         const selectionId = deps.newId ? deps.newId() : `sel-${randomUUID()}`;
@@ -433,7 +419,7 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
     store,
 
     async chooseMaterialFiles(): Promise<MaterialIntakeBatch> {
-      if (choosing) return { accepted: [], rejected: [] };
+      if (choosing) { return { accepted: [], rejected: [] }; }
       choosing = true;
       try {
         const exts = [...(deps.materialExtensions ?? MATERIAL_EXTENSIONS)];
@@ -448,7 +434,7 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
             { name: 'Audio and video', extensions: [...SPEECH_EXTENSIONS] },
           ],
         });
-        if (result.canceled) return { accepted: [], rejected: [] };
+        if (result.canceled) { return { accepted: [], rejected: [] }; }
         return await admitMany(result.filePaths, 'picker');
       } catch {
         return { accepted: [], rejected: [] };
@@ -458,7 +444,7 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
     },
 
     admitDroppedPaths(rawPaths: unknown): Promise<MaterialIntakeBatch> {
-      if (!Array.isArray(rawPaths)) return Promise.resolve({ accepted: [], rejected: [] });
+      if (!Array.isArray(rawPaths)) { return Promise.resolve({ accepted: [], rejected: [] }); }
       return admitMany(rawPaths, 'drop');
     },
 
@@ -530,7 +516,7 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
 
     async readBoundedPreviewBytes(selectionId: string, maxBytes = MAX_IMAGE_BYTES): Promise<Uint8Array | null> {
       const entry = store.get(selectionId);
-      if (!entry || entry.category !== 'image') return null;
+      if (!entry || entry.category !== 'image') { return null; }
       return store.readBoundedSelectionBytes(selectionId, deps, Math.min(maxBytes, MAX_IMAGE_BYTES));
     },
   };

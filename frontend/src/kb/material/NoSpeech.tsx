@@ -21,7 +21,7 @@ export function NoSpeech({ material, onDelete }: { material: KbMaterial; onDelet
   useEffect(() => {
     let live = true;
     client.call('GET /kb/recordings/{material_id}', { path: { material_id: material.id } }).then(
-      (view) => { if (live) setLength(view.duration_ms ?? null); },
+      (view) => { if (live) { setLength(view.duration_ms ?? null); } },
       () => { /* the length is a detail: without it the message stands */ },
     );
     return () => { live = false; };

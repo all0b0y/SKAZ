@@ -19,7 +19,7 @@ const sources = readdirSync(dir)
 /** The value of one rule's declarations, so a test can say what a selector does and does not do. */
 const rule = (css: string, selector: string): string => {
   const at = css.indexOf(`${selector} {`);
-  if (at < 0) throw new Error(`no rule for ${selector}`);
+  if (at < 0) { throw new Error(`no rule for ${selector}`); }
   return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at));
 };
 
@@ -38,7 +38,7 @@ describe('Explore styles — tokens only (DESIGN-SYSTEM.md, token lint)', () => 
 
   it('uses only tokens that exist (or that the sheet itself defines)', () => {
     const defined = new Set([...tokens.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
-    for (const own of v2.matchAll(/(--kb-ex-[\w-]+)\s*:/g)) defined.add(own[1]);
+    for (const own of v2.matchAll(/(--kb-ex-[\w-]+)\s*:/g)) { defined.add(own[1]); }
     const used = new Set([...(v2 + shared).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]));
     expect([...used].filter((token) => !defined.has(token!))).toEqual([]);
   });

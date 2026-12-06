@@ -203,7 +203,9 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
       .toEqual([['Heat', 'J'], ['a | b', 'K']]);
     expect(doc.querySelector('[data-seg="3"]')).toHaveAttribute('data-quote-seg', '3');
     // The number is the item's own marker: no second bullet in front of it.
-    for (const li of within(doc).getAllByRole('listitem')) expect(li).toHaveClass('kb-mtext__li--glyph');
+    for (const li of within(doc).getAllByRole('listitem')) {
+      expect(li).toHaveClass('kb-mtext__li--glyph');
+    }
   });
 
   it('a scanned PDF says it has no text layer and offers Delete, never "appears as soon as it is ready" (QA B5)', async () => {

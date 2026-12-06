@@ -30,15 +30,15 @@ export function useQuestionActions(chatId: string | null, chat: KbChat | null): 
     waitReason,
     error: error?.id === message.id ? error.text : null,
     onEdit: async (input) => {
-      if (!chatId) return 'This chat is not open.';
+      if (!chatId) { return 'This chat is not open.'; }
       const res = await chats.getState().edit(chatId, message.id, input);
       return res.ok ? null : res.error;
     },
     onResend: () => {
-      if (!chatId || waitReason) return;
+      if (!chatId || waitReason) { return; }
       setError(null);
       void chats.getState().send(questionInput(message), context()).then((res) => {
-        if (!res.ok) setError({ id: message.id, text: res.error });
+        if (!res.ok) { setError({ id: message.id, text: res.error }); }
       });
     },
   });

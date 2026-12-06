@@ -1,13 +1,13 @@
 export interface InlineLink { label: string; url: string }
 
-const services: Record<string, string[]> = {
+const services: Record<string, Array<string>> = {
   YouTube: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'],
   Vimeo: ['vimeo.com'], Dailymotion: ['dailymotion.com', 'dai.ly'],
   TikTok: ['tiktok.com'], VK: ['vk.com', 'vkvideo.ru'], RUTUBE: ['rutube.ru'],
 };
 
 export function webAddress(text: string): URL | null {
-  if (!/^https?:\/\//i.test(text) || /[\s<>\\]/.test(text)) return null;
+  if (!/^https?:\/\//i.test(text) || /[\s<>\\]/.test(text)) { return null; }
   try {
     const url = new URL(text);
     return url.username || url.password ? null : url;
@@ -21,9 +21,9 @@ export function platform(url: URL) {
 
 export function linkLabel(url: URL): string {
   const service = platform(url);
-  if (service) return service;
+  if (service) { return service; }
   const leaf = url.pathname.split('/').filter(Boolean).pop();
-  if (!leaf || /^(?:watch|video|embed|home|index(?:\.html?)?)$/i.test(leaf)) return url.hostname;
+  if (!leaf || /^(?:watch|video|embed|home|index(?:\.html?)?)$/i.test(leaf)) { return url.hostname; }
   try { return decodeURIComponent(leaf); } catch { return leaf; }
 }
 
@@ -38,23 +38,23 @@ export function addressRuns(text: string): Array<string | InlineLink> {
   for (const match of text.matchAll(/https?:\/\/[^\s<>"“”«»]+/gi)) {
     let raw = match[0].replace(/[.,;:!?]+$/, '');
     let extra = (raw.match(/\)/g)?.length ?? 0) - (raw.match(/\(/g)?.length ?? 0);
-    while (extra-- > 0 && raw.endsWith(')')) raw = raw.slice(0, -1);
+    while (extra-- > 0 && raw.endsWith(')')) { raw = raw.slice(0, -1); }
     const url = webAddress(raw);
-    if (!url) continue;
-    if (match.index > start) runs.push(text.slice(start, match.index));
+    if (!url) { continue; }
+    if (match.index > start) { runs.push(text.slice(start, match.index)); }
     runs.push({ label: linkLabel(url), url: raw });
     start = match.index + raw.length;
   }
-  if (start < text.length) runs.push(text.slice(start));
+  if (start < text.length) { runs.push(text.slice(start)); }
   return runs;
 }
 
 export function* inlineLinkMatches(text: string) {
   for (const match of text.matchAll(/\[((?:\\.|[^\[\]\\])*)\]\(<(https?:\/\/[^\s<>]+)>\)/gi)) {
-    if (webAddress(match[2]!)) yield {
+    if (webAddress(match[2]!)) { yield {
       start: match.index, end: match.index + match[0].length,
       link: { label: match[1]!.replace(/\\(.)/g, '$1'), url: match[2]! },
-    };
+    }; }
   }
 }
 

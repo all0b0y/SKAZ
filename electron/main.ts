@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, session, shell, systemPreferences, type Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, session, shell, systemPreferences } from 'electron';
+import type { Tray } from 'electron';
 import path from 'node:path';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
@@ -8,7 +9,8 @@ import { registerIpc } from './ipc';
 import type { NativeLiveClient } from './nativeLive';
 import { CHANNELS } from './channels';
 import { isAllowedExternalUrl } from './ipcPolicy';
-import { captureStatusLine, hasUnsentAudio, quitWarning, type CaptureProtectionState } from './captureProtection';
+import { captureStatusLine, hasUnsentAudio, quitWarning } from './captureProtection';
+import type { CaptureProtectionState } from './captureProtection';
 import { displayMediaGrant, isTrustedMediaCheck, isTrustedMediaRequest } from './permissionPolicy';
 import { isTrustedFrame, validateCaptureState } from './ipcSender';
 import { QuitController } from './quitController';
@@ -70,7 +72,7 @@ if (smokePath) {
   }
 } else {
   const userData = customPath ? path.resolve(customPath) : PROFILE.userData;
-  if (!customPath && PROFILE.name === 'default') migrateLegacyProfile(app.getPath('home'), userData);
+  if (!customPath && PROFILE.name === 'default') { migrateLegacyProfile(app.getPath('home'), userData); }
   const documents = customPath ? path.join(userData, 'Documents') : PROFILE.documents;
   for (const directory of [userData, documents]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -100,7 +102,7 @@ const manager = new BackendManager({
 // Single authority for close/quit: authorize (warn) before any shutdown, keep
 // the backend alive on cancel, and never double-dialog or double-shutdown.
 const rendererSave = new RendererSaveBarrier((id) => {
-  if (!mainWindow || mainWindow.webContents.isDestroyed()) throw new Error('Renderer unavailable');
+  if (!mainWindow || mainWindow.webContents.isDestroyed()) { throw new Error('Renderer unavailable'); }
   mainWindow.webContents.send(CHANNELS.prepareQuit, id);
 });
 
@@ -108,18 +110,18 @@ const rendererSave = new RendererSaveBarrier((id) => {
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
   hiddenToTray = false;
-  if (mainWindow.isMinimized()) mainWindow.restore();
+  if (mainWindow.isMinimized()) { mainWindow.restore(); }
   mainWindow.show();
   mainWindow.focus();
 }
 
 function hideMainWindowToTray(): void {
   const win = mainWindow;
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed()) { return; }
   hiddenToTray = true;
   // Hiding a full screen window on macOS leaves its empty black Space behind: leave full screen first.
   if (win.isFullScreen()) {
-    win.once('leave-full-screen', () => { if (hiddenToTray && !win.isDestroyed()) win.hide(); });
+    win.once('leave-full-screen', () => { if (hiddenToTray && !win.isDestroyed()) { win.hide(); } });
     win.setFullScreen(false);
   } else {
     win.hide();
@@ -128,7 +130,7 @@ function hideMainWindowToTray(): void {
 
 /** Open SKAZ, from the tray or the hint: during a shutdown it counts as a launch, like a Dock click. */
 function openFromTray(): void {
-  if (quitController.onLaunchRequest()) return;
+  if (quitController.onLaunchRequest()) { return; }
   showMainWindow();
   app.focus({ steal: true }); // the user asked for it in the tray: it must not open behind other apps
 }
@@ -162,8 +164,8 @@ const quitController = new QuitController({
   },
   stopBackend: () => manager.stop(),
   quit: () => app.quit(),
-  hideWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide(); },
-  showWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) showMainWindow(); },
+  hideWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.hide(); } },
+  showWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { showMainWindow(); } },
   relaunch: () => app.relaunch(),
   closeToTray: () => trayBehavior.onWindowClose(),
   onShutdownError: (err) => {
@@ -191,7 +193,7 @@ function hardenSession(): void {
   // System audio comes through getDisplayMedia, whose only grant is loopback
   // audio (displayMediaGrant). The authoritative grant is the request handler.
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
-    const d = details as { requestingUrl?: string; mediaTypes?: string[]; isMainFrame?: boolean };
+    const d = details as { requestingUrl?: string; mediaTypes?: Array<string>; isMainFrame?: boolean };
     const granted = isTrustedMediaRequest(
       {
         permission,
@@ -235,7 +237,7 @@ function hardenSession(): void {
 
 /** Tell the page whether its window is in full screen (no traffic lights then), now and on every change. */
 function reportFullScreen(win: BrowserWindow): void {
-  const send = (): void => { if (!win.webContents.isDestroyed()) win.webContents.send(CHANNELS.fullScreen, win.isFullScreen()); };
+  const send = (): void => { if (!win.webContents.isDestroyed()) { win.webContents.send(CHANNELS.fullScreen, win.isFullScreen()); } };
   win.on('enter-full-screen', send);
   win.on('leave-full-screen', send);
   win.webContents.on('did-finish-load', send);
@@ -267,11 +269,11 @@ function createWindow(): void {
   // Block navigation away from the app and any new windows. Only hand safe
   // http/https links to the OS browser; never local/custom schemes from content.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url)) void shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) { void shell.openExternal(url); }
     return { action: 'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url !== EXPECTED_RENDERER_URL) event.preventDefault();
+    if (url !== EXPECTED_RENDERER_URL) { event.preventDefault(); }
   });
 
   if (isDev && RENDERER_DEV_URL) {
@@ -284,7 +286,7 @@ function createWindow(): void {
   // closing quits, the same single dialog guards unsent audio, and the backend is only stopped after the user
   // authorizes the quit.
   mainWindow.on('close', (event) => {
-    if (quitController.onWindowClose()) event.preventDefault();
+    if (quitController.onWindowClose()) { event.preventDefault(); }
   });
   mainWindow.on('show', () => { hiddenToTray = false; }); // whoever showed it (e.g. the update notification)
   mainWindow.on('session-end', () => trayBehavior.onSessionEnd());
@@ -312,7 +314,7 @@ function offerMoveToApplications(): boolean {
     isInApplicationsFolder: process.platform === 'darwin' && app.isInApplicationsFolder(),
     declinedForever: readDeclinedForever(userData),
     customUserData: app.commandLine.hasSwitch('user-data-dir'),
-  })) return false;
+  })) { return false; }
   const choice = dialog.showMessageBoxSync({
     type: 'question',
     message: 'Move SKAZ to the Applications folder?',
@@ -322,8 +324,8 @@ function offerMoveToApplications(): boolean {
     defaultId: 0,
     cancelId: 1,
   });
-  if (choice === 2) writeDeclinedForever(userData);
-  if (choice !== 0) return false;
+  if (choice === 2) { writeDeclinedForever(userData); }
+  if (choice !== 0) { return false; }
   try {
     return app.moveToApplicationsFolder();
   } catch (err) {
@@ -339,16 +341,16 @@ if (!ownsInstance) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (quitController.onLaunchRequest()) return; // shutting down: relaunch once this process has exited
-    if (!mainWindow) return;
+    if (quitController.onLaunchRequest()) { return; } // shutting down: relaunch once this process has exited
+    if (!mainWindow) { return; }
     showMainWindow();
   });
 }
 
 app.whenReady().then(() => {
-  if (!ownsInstance || offerMoveToApplications()) return;
+  if (!ownsInstance || offerMoveToApplications()) { return; }
   hardenSession();
-  if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(APP_ICON);
+  if (process.platform === 'darwin' && !app.isPackaged) { app.dock?.setIcon(APP_ICON); }
   // macOS gates microphone access at the OS level, on top of Chromium's own
   // permission handler. Without this call TCC never shows its dialog, the
   // renderer's getUserMedia fails, and device labels stay empty so the picker
@@ -368,7 +370,7 @@ app.whenReady().then(() => {
       senderId: event.sender.id,
       expectedId: mainWindow?.webContents.id ?? null,
       isMainFrame: event.senderFrame?.parent === null,
-    })) return;
+    })) { return; }
     rendererSave.acknowledge(id, saved);
   });
   ipcMain.on(CHANNELS.captureState, (event, payload: unknown) => {
@@ -377,7 +379,7 @@ app.whenReady().then(() => {
       expectedId: mainWindow?.webContents.id ?? null,
       isMainFrame: event.senderFrame?.parent === null,
     });
-    if (!trusted) return;
+    if (!trusted) { return; }
     const validated = validateCaptureState(payload);
     if (validated) {
       captureState = validated;
@@ -406,7 +408,7 @@ app.whenReady().then(() => {
   backgroundJobs = new BackgroundJobs({
     getJson: async (route) => {
       const handle = manager.getHandle();
-      if (!handle) return null;
+      if (!handle) { return null; }
       try {
         const res = await fetch(`http://127.0.0.1:${handle.port}${route}`, {
           headers: { Authorization: `Bearer ${handle.token}` }, signal: AbortSignal.timeout(10_000),
@@ -432,18 +434,18 @@ app.whenReady().then(() => {
 
   app.on('activate', () => {
     // A Dock click while the hidden window is still shutting down reaches THIS process on macOS.
-    if (quitController.onLaunchRequest()) return;
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
-    else if (hiddenToTray) showMainWindow(); // a Dock click brings the window back from the tray
+    if (quitController.onLaunchRequest()) { return; }
+    if (BrowserWindow.getAllWindows().length === 0) { createWindow(); }
+    else if (hiddenToTray) { showMainWindow(); } // a Dock click brings the window back from the tray
   });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin') { app.quit(); }
 });
 
 app.on('before-quit', (event) => {
-  if (quitController.onBeforeQuit()) event.preventDefault();
+  if (quitController.onBeforeQuit()) { event.preventDefault(); }
 });
 
 app.on('will-quit', () => {

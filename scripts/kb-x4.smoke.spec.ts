@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { auditPanes } from './paneAudit';
 
 // X4 in a real browser on the shared fake backend (frontend/src/kb/test/harness.tsx, as kb-u2):
@@ -17,7 +19,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Fake = {
   world: { chats: Array<{ id: string; state: string }> };
@@ -62,7 +64,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 

@@ -40,16 +40,20 @@ function useGlide(enabled: boolean, open: boolean) {
   const pointerFocus = useRef<HTMLElement | null>(null);
 
   const popOf = () => glideRef.current?.parentElement ?? null;
-  const play = (frames: Keyframe[], options: KeyframeAnimationOptions) => {
+  const play = (frames: Array<Keyframe>, options: KeyframeAnimationOptions) => {
     const el = glideRef.current;
-    if (el && typeof el.animate === 'function') el.animate(frames, options);
+    if (el && typeof el.animate === 'function') {
+      el.animate(frames, options);
+    }
   };
   const stop = () => glideRef.current?.getAnimations?.().forEach((a) => a.cancel());
 
   const go = (row: HTMLElement) => {
     const el = glideRef.current;
     const pop = popOf();
-    if (!el || !pop || row === cur.current) return;
+    if (!el || !pop || row === cur.current) {
+      return;
+    }
     const from = cur.current && cur.current.isConnected ? boxIn(pop, cur.current) : null;
     const to = boxIn(pop, row);
     cur.current = row;
@@ -59,7 +63,9 @@ function useGlide(enabled: boolean, open: boolean) {
     el.style.height = `${to.height}px`;
     el.style.opacity = '1';
     const now = levelRef.current;
-    if (now === 'off') return;
+    if (now === 'off') {
+      return;
+    }
     if (!from) { play([{ opacity: 0 }, { opacity: 1 }], { duration: GLIDE_FADE_IN_MS, easing: 'ease-out' }); return; }
     if (now === 'full') {
       play([
@@ -73,30 +79,42 @@ function useGlide(enabled: boolean, open: boolean) {
 
   const hide = (instant = false) => {
     const el = glideRef.current;
-    if (!el || !cur.current) return;
+    if (!el || !cur.current) {
+      return;
+    }
     cur.current = null;
     stop();
     el.style.opacity = '0';
-    if (!instant && levelRef.current !== 'off') play([{ opacity: 1 }, { opacity: 0 }], { duration: GLIDE_FADE_OUT_MS, easing: 'ease-out' });
+    if (!instant && levelRef.current !== 'off') {
+      play([{ opacity: 1 }, { opacity: 0 }], { duration: GLIDE_FADE_OUT_MS, easing: 'ease-out' });
+    }
   };
 
   const rowOf = (target: EventTarget | null): HTMLElement | null => {
     const pop = popOf();
-    if (!pop || !(target instanceof Element)) return null;
+    if (!pop || !(target instanceof Element)) {
+      return null;
+    }
     const row = target.closest<HTMLElement>(GLIDE_ROW);
     return row && pop.contains(row) ? row : null;
   };
   const usable = (row: HTMLElement) => row.getAttribute('aria-disabled') !== 'true' && !(row as HTMLButtonElement).disabled;
   const focusVisible = (el: Element) => {
-    if (keyboard.current) return true;
+    if (keyboard.current) {
+      return true;
+    }
     try { return el.matches(':focus-visible'); } catch { return false; }
   };
   /** Where the highlight rests without a hovered row: on the keyboard-focused row, or nowhere. A
    *  disabled row the keyboard reached shows it too (focus is always visible, FIX2 C-M2). */
   const rest = () => {
     const row = rowOf(document.activeElement);
-    if (row && focusVisible(row)) go(row);
-    else hide();
+    if (row && focusVisible(row)) {
+      go(row);
+    }
+    else {
+      hide();
+    }
   };
   const typing = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
     || (el instanceof HTMLElement && el.isContentEditable);
@@ -109,8 +127,12 @@ function useGlide(enabled: boolean, open: boolean) {
   const pointTo = (target: HTMLElement) => {
     const active = document.activeElement;
     const pop = popOf();
-    if (!pop || (typing(active) && pop.contains(active))) return;
-    if (active !== target) target.focus({ preventScroll: true });
+    if (!pop || (typing(active) && pop.contains(active))) {
+      return;
+    }
+    if (active !== target) {
+      target.focus({ preventScroll: true });
+    }
     pointerFocus.current = target === pop ? null : target;
   };
 
@@ -119,18 +141,28 @@ function useGlide(enabled: boolean, open: boolean) {
     const row = cur.current;
     const el = glideRef.current;
     const pop = popOf();
-    if (!row || !el || !pop) return;
+    if (!row || !el || !pop) {
+      return;
+    }
     if (!row.isConnected || !pop.contains(row)) {
-      if (hovered.current === row) hovered.current = null;
-      if (pointerFocus.current === row) pointerFocus.current = null;
+      if (hovered.current === row) {
+        hovered.current = null;
+      }
+      if (pointerFocus.current === row) {
+        pointerFocus.current = null;
+      }
       hide(true);
       // A focused row that left drops focus to <body>: keep it in the menu (Escape, arrows still work).
       const active = document.activeElement;
-      if (!active || active === document.body) pop.focus({ preventScroll: true });
+      if (!active || active === document.body) {
+        pop.focus({ preventScroll: true });
+      }
       return;
     }
     if (!usable(row) && !(row === document.activeElement && focusVisible(row))) {
-      if (hovered.current === row) hovered.current = null;
+      if (hovered.current === row) {
+        hovered.current = null;
+      }
       hide(true);
       return;
     }
@@ -148,10 +180,12 @@ function useGlide(enabled: boolean, open: boolean) {
   // the layout effect re-places after every such render, before paint — or below it (an inner
   // component's own state) — one observer for the whole time the menu is open. The observer is
   // never torn down by a render, so no mutation record is dropped.
-  useLayoutEffect(() => { if (enabled) sync(); });
+  useLayoutEffect(() => { if (enabled) { sync(); } });
   useEffect(() => {
     const pop = popOf();
-    if (!enabled || !open || !pop || typeof MutationObserver === 'undefined') return undefined;
+    if (!enabled || !open || !pop || typeof MutationObserver === 'undefined') {
+      return undefined;
+    }
     const obs = new MutationObserver(() => syncRef.current());
     obs.observe(pop, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-disabled', 'disabled'] });
     return () => obs.disconnect();
@@ -159,18 +193,24 @@ function useGlide(enabled: boolean, open: boolean) {
 
   const handlers = enabled ? {
     onPointerOver: (event: { target: EventTarget | null }) => {
-      if (!openRef.current) return;
+      if (!openRef.current) {
+        return;
+      }
       const row = rowOf(event.target);
-      if (!row) return; // gaps, headings, separators: the highlight stays where it is
+      if (!row) { return; } // gaps, headings, separators: the highlight stays where it is
       const pop = popOf();
       if (usable(row)) { hovered.current = row; go(row); pointTo(row); }
-      else { hovered.current = null; if (pop) pointTo(pop); rest(); }
+      else { hovered.current = null; if (pop) { pointTo(pop); } rest(); }
     },
     onPointerLeave: () => {
-      if (!openRef.current) return;
+      if (!openRef.current) {
+        return;
+      }
       hovered.current = null;
       const pop = popOf();
-      if (pop && pointerFocus.current && document.activeElement === pointerFocus.current) pop.focus({ preventScroll: true });
+      if (pop && pointerFocus.current && document.activeElement === pointerFocus.current) {
+        pop.focus({ preventScroll: true });
+      }
       pointerFocus.current = null;
       rest();
     },
@@ -178,8 +218,12 @@ function useGlide(enabled: boolean, open: boolean) {
     onKeyDownCapture: () => { keyboard.current = true; pointerFocus.current = null; },
     onFocus: (event: { target: EventTarget | null }) => {
       const row = rowOf(event.target);
-      if (row && (focusVisible(row) || row === hovered.current)) go(row);
-      else if (!row && !hovered.current) hide();
+      if (row && (focusVisible(row) || row === hovered.current)) {
+        go(row);
+      }
+      else if (!row && !hovered.current) {
+        hide();
+      }
     },
   } : {};
 
@@ -217,7 +261,9 @@ export function Popover({
   const ref = useRef<HTMLDivElement | null>(null);
   const level = useMotionLevel();
   const { glideRef, handlers: glideHandlers, reset: resetGlide } = useGlide(glide, open);
-  if (!open) resetGlide();
+  if (!open) {
+    resetGlide();
+  }
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -226,7 +272,9 @@ export function Popover({
     if (!open) { setPos(null); return undefined; }
     const anchor = anchorRef.current;
     const pop = ref.current;
-    if (!anchor || !pop) return undefined;
+    if (!anchor || !pop) {
+      return undefined;
+    }
     const place = () => {
       const a = anchor.getBoundingClientRect();
       // offsetWidth/Height: the laid-out size, not the size mid entry animation (scale).
@@ -245,10 +293,14 @@ export function Popover({
   }, [open, placement, anchorRef, scope]);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (ref.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      if (ref.current?.contains(target) || anchorRef.current?.contains(target)) {
+        return;
+      }
       onCloseRef.current();
     };
     document.addEventListener('mousedown', onDown);
@@ -256,13 +308,17 @@ export function Popover({
   }, [open, anchorRef]);
 
   useEffect(() => {
-    if (!open || !autoFocus || !ref.current) return;
+    if (!open || !autoFocus || !ref.current) {
+      return;
+    }
     (focusableIn(ref.current)[0] ?? ref.current).focus({ preventScroll: true });
   }, [open, autoFocus]);
 
   const handleKey = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented) {
+      return;
+    }
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -329,13 +385,23 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const root = event.currentTarget;
     const all = Array.from(root.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])'));
-    if (all.length === 0) return;
+    if (all.length === 0) {
+      return;
+    }
     const i = all.indexOf(document.activeElement as HTMLElement);
     let next: HTMLElement | undefined;
-    if (event.key === 'ArrowDown') next = all[(i + 1) % all.length];
-    else if (event.key === 'ArrowUp') next = all[(i - 1 + all.length) % all.length];
-    else if (event.key === 'Home') next = all[0];
-    else if (event.key === 'End') next = all[all.length - 1];
+    if (event.key === 'ArrowDown') {
+      next = all[(i + 1) % all.length];
+    }
+    else if (event.key === 'ArrowUp') {
+      next = all[(i - 1 + all.length) % all.length];
+    }
+    else if (event.key === 'Home') {
+      next = all[0];
+    }
+    else if (event.key === 'End') {
+      next = all[all.length - 1];
+    }
     else if (event.key === 'Tab') { event.preventDefault(); onClose(); return; }
     if (next) { event.preventDefault(); next.focus(); }
   };
@@ -354,7 +420,9 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
             aria-disabled={item.disabled || undefined}
             className={`kb-menu__item${item.danger ? ' is-danger' : ''}`}
             onClick={() => {
-              if (item.disabled) return;
+              if (item.disabled) {
+                return;
+              }
               onClose();
               anchorRef.current?.focus({ preventScroll: true });
               item.onSelect();

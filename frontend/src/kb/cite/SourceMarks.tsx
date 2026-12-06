@@ -18,10 +18,16 @@ export function SourcesProvider({ index, children }: { index: SourceIndex; child
 const CLOSE_DELAY_MS = 160;
 
 function where(c: KbCitation): string | null {
-  if (c.start_ms !== null) return clock(c.start_ms);
-  if (c.page !== null) return `p. ${c.page}`;
+  if (c.start_ms !== null) {
+    return clock(c.start_ms);
+  }
+  if (c.page !== null) {
+    return `p. ${c.page}`;
+  }
   // An article or a pasted text: the paragraph, as the .md label says (QA C13).
-  if (typeof c.index === 'number') return `¶ ${c.index}`;
+  if (typeof c.index === 'number') {
+    return `¶ ${c.index}`;
+  }
   return null;
 }
 
@@ -58,7 +64,7 @@ function QuoteItem({ citation: c, onOpen }: { citation: KbCitation; onOpen: (c: 
 
 function SourcePopup({ entry, quotes, titleId, onOpen }: {
   entry: SourceEntry;
-  quotes: KbCitation[];
+  quotes: Array<KbCitation>;
   titleId: string;
   onOpen: (c: KbCitation) => void;
 }) {
@@ -80,7 +86,7 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
  * Hover or keyboard focus shows the popup; a click pins it (focus moves in); Escape or an outside
  * click closes it and focus comes back to the trigger.
  */
-function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: KbCitation[]; row?: boolean }) {
+function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean }) {
   const open = useOpenDocument();
   const { chats } = useServices();
   const ref = useRef<HTMLButtonElement | null>(null);
@@ -119,9 +125,11 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
         onMouseLeave={leave}
         data-reader-citation={entry.key}
         onFocus={(event) => {
-          if (!quiet.current && !event.currentTarget.hasAttribute('data-reader-restoring-focus')) peek();
+          if (!quiet.current && !event.currentTarget.hasAttribute('data-reader-restoring-focus')) {
+            peek();
+          }
         }}
-        onBlur={(e) => { if (state === 'peek' && !inside(e.relatedTarget)) close(); }}
+        onBlur={(e) => { if (state === 'peek' && !inside(e.relatedTarget)) { close(); } }}
         onKeyDown={(e) => {
           if (e.key === 'Escape' && state !== 'closed') { e.preventDefault(); e.stopPropagation(); close(); }
         }}
@@ -142,8 +150,8 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
         <div
           ref={popRef}
           onMouseEnter={peek}
-          onMouseLeave={() => { if (state === 'peek') leave(); }}
-          onBlur={(e) => { if (state === 'pinned' && !inside(e.relatedTarget) && e.relatedTarget !== ref.current && e.relatedTarget) close(); }}
+          onMouseLeave={() => { if (state === 'peek') { leave(); } }}
+          onBlur={(e) => { if (state === 'pinned' && !inside(e.relatedTarget) && e.relatedTarget !== ref.current && e.relatedTarget) { close(); } }}
         >
           <SourcePopup entry={entry} quotes={quotes} titleId={titleId} onOpen={(c) => {
             const trigger = ref.current;
@@ -171,7 +179,9 @@ export function SourceMarks({ citations }: { citations: ReadonlyArray<KbCitation
   const outer = useContext(SourcesContext);
   const index = useMemo(() => outer ?? indexSources(citations), [outer, citations]);
   const marks = claimSources(citations, index);
-  if (marks.length === 0) return null;
+  if (marks.length === 0) {
+    return null;
+  }
   return (
     <span className="kb-cns">
       {marks.map(({ entry, quotes }) => <SourceTrigger key={entry.key} entry={entry} quotes={quotes} />)}
@@ -181,7 +191,9 @@ export function SourceMarks({ citations }: { citations: ReadonlyArray<KbCitation
 
 /** "Sources 1 [doc] Title …" at the end of a page. */
 export function SourcesRow({ index }: { index: SourceIndex }) {
-  if (index.list.length === 0) return null;
+  if (index.list.length === 0) {
+    return null;
+  }
   return (
     <div className="kb-srcs" role="group" aria-label="Sources" data-reader-sources="">
       <span className="kb-srcs__head" aria-hidden="true">Sources</span>
@@ -197,7 +209,9 @@ export function SourcesRow({ index }: { index: SourceIndex }) {
 export function FoldedSourcesRow({ index, foldKey }: { index: SourceIndex; foldKey: string }) {
   const [folded, setFolded] = useFold(foldKey, true);
   const listId = useId();
-  if (index.list.length === 0) return null;
+  if (index.list.length === 0) {
+    return null;
+  }
   return (
     <div className="kb-srcs-fold" data-folded={folded || undefined}>
       <button type="button" className="kb-srcs__toggle" aria-expanded={!folded} aria-controls={listId}

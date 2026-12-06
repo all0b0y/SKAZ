@@ -7,18 +7,18 @@
 export function mulberry32(seed: number): () => number {
   let a = seed | 0;
   return () => {
-    a = (a + 0x6d2b79f5) | 0;
+    a = (a + 0x6d_2b_79_f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
 }
 
 /** Integer lattice hash → [0, 1). Coordinates are truncated to integers. */
 export function hash2(x: number, y: number): number {
-  let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  let h = (Math.imul(x | 0, 374_761_393) + Math.imul(y | 0, 668_265_263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1_274_126_177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4_294_967_296;
 }
 
 /** Smooth value noise on the integer lattice (smoothstep blend of the four corner hashes), [0, 1). */
@@ -42,7 +42,7 @@ export function fbm(x: number, y: number): number {
 }
 
 /** Ordered-dither thresholds: the standard 4×4 Bayer matrix as (v + 0.5) / 16, row-major. */
-export const BAYER4: readonly number[] = Object.freeze(
+export const BAYER4: ReadonlyArray<number> = Object.freeze(
   [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16),
 );
 

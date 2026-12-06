@@ -61,7 +61,7 @@ describe('save-on-quit lifecycle', () => {
 describe('the window leaves at once when nothing is at risk', () => {
   function quiet(unsent = false) {
     const f = fixture();
-    const order: string[] = [];
+    const order: Array<string> = [];
     const deps = {
       ...f.deps,
       hasUnsentAudio: () => unsent,
@@ -74,7 +74,7 @@ describe('the window leaves at once when nothing is at risk', () => {
 
   it.each(['close', 'quit'] as const)('hides synchronously on %s, before the save ACK, then quits', async (how) => {
     const f = quiet();
-    if (how === 'close') f.controller.onWindowClose(); else f.controller.onBeforeQuit();
+    if (how === 'close') { f.controller.onWindowClose(); } else { f.controller.onBeforeQuit(); }
     expect(f.deps.hideWindow).toHaveBeenCalledTimes(1);
     expect(f.deps.stopBackend).not.toHaveBeenCalled();
     f.resolve(true);
@@ -108,7 +108,7 @@ describe('the window leaves at once when nothing is at risk', () => {
 describe('a launch during the shutdown relaunches after the old process is gone', () => {
   function relaunching() {
     const f = fixture();
-    const order: string[] = [];
+    const order: Array<string> = [];
     const deps = {
       ...f.deps,
       hasUnsentAudio: () => false,

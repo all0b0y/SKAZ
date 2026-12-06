@@ -19,12 +19,12 @@ const STRIP_STILL_T = 1.5;
 export function StippleStrip({ className, value }: { className?: string; value?: number | null }) {
   const progress = value != null && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : null;
   const reduced = useStillIndicators() ?? false;
-  const cache = useRef<{ w: number; pts: Pt[] } | null>(null);
+  const cache = useRef<{ w: number; pts: Array<Pt> } | null>(null);
   return (
     <span className={className ? `kb-stipstrip ${className}` : 'kb-stipstrip'} aria-hidden="true" data-stipple-strip="" data-progress={progress ?? undefined}>
       <FxCanvas className="kb-fx-stip kb-fx-stip--strip" dpr={1} active reduced={reduced} redrawKey={progress} stillT={STRIP_STILL_T}
         onFrame={(ctx, w, h, t, _dt, colors) => {
-          if (!cache.current || cache.current.w !== w) cache.current = { w, pts: stripPoints(w, Math.min(h, STRIP_HEIGHT)) };
+          if (!cache.current || cache.current.w !== w) { cache.current = { w, pts: stripPoints(w, Math.min(h, STRIP_HEIGHT)) }; }
           drawStrip(ctx, cache.current.pts, w, t, colors, progress);
         }} />
     </span>

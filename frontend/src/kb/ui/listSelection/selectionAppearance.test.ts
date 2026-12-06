@@ -13,7 +13,7 @@ describe('Decision 31 selection appearance', () => {
   });
 
   it('highlights selected rows using the theme accent with a distinct checked marker', () => {
-    const painted: string[] = [];
+    const painted: Array<string> = [];
     for (const file of readdirSync(styles).filter((f) => f.endsWith('.css'))) {
       const css = readFileSync(resolve(styles, file), 'utf8');
       for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {

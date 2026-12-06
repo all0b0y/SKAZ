@@ -18,7 +18,7 @@ function feedbackBounds(list: HTMLElement) {
 
 interface Options {
   listRef: RefObject<HTMLElement | null>;
-  ids: readonly string[];
+  ids: ReadonlyArray<string>;
   selected: ReadonlySet<string>;
   can: (id: string) => boolean;
   onChange: (ids: ReadonlySet<string>, focus: string | null, anchor: string | null) => void;
@@ -34,9 +34,13 @@ interface Band {
 
 /** A scrollbar press is not content selection (including non-overlay scrollbars). */
 export function onScrollbar(el: Element, event: PointerEvent): boolean {
-  if (!(el instanceof HTMLElement)) return false;
+  if (!(el instanceof HTMLElement)) {
+    return false;
+  }
   const scrolls = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
-  if (!scrolls || !el.clientWidth) return false;
+  if (!scrolls || !el.clientWidth) {
+    return false;
+  }
   const r = el.getBoundingClientRect();
   return event.clientX - r.left - el.clientLeft >= el.clientWidth || event.clientY - r.top - el.clientTop >= el.clientHeight;
 }
@@ -60,14 +64,18 @@ export function usePointerSelection(options: Options) {
   const suppressClick = useRef(false);
   const [feedback, setFeedback] = useState<PointerFeedback | null>(null);
   const cancel = useCallback(() => {
-    if (timer.current !== null) clearTimeout(timer.current);
+    if (timer.current !== null) {
+      clearTimeout(timer.current);
+    }
     timer.current = null;
     const from = origin.current ?? band.current;
     origin.current = null;
     band.current = null;
     setFeedback(null);
     const list = latest.current.listRef.current;
-    if (from && list?.hasPointerCapture?.(from.pointerId)) list.releasePointerCapture(from.pointerId);
+    if (from && list?.hasPointerCapture?.(from.pointerId)) {
+      list.releasePointerCapture(from.pointerId);
+    }
   }, []);
 
   const reset = useCallback(() => {
@@ -86,7 +94,9 @@ export function usePointerSelection(options: Options) {
         const { bounds, right: edge } = feedbackBounds(list);
         const x = Math.max(bounds.left, Math.min(edge, event.clientX)) - bounds.left + list.scrollLeft;
         const y = Math.max(bounds.top, Math.min(bounds.bottom, event.clientY)) - bounds.top + list.scrollTop;
-        if (!box.moved && Math.hypot(x - box.x, y - box.y) < 4) return;
+        if (!box.moved && Math.hypot(x - box.x, y - box.y) < 4) {
+          return;
+        }
         box.moved = true;
         const left = Math.min(x, box.x), top = Math.min(y, box.y);
         const right = Math.max(x, box.x), bottom = Math.max(y, box.y);
@@ -94,11 +104,15 @@ export function usePointerSelection(options: Options) {
         for (const row of list.querySelectorAll<HTMLElement>('[data-sel-id]')) {
           const id = row.getAttribute('data-sel-id');
           if (!id || !o.ids.includes(id) || !o.can(id) || row.closest('[inert], [hidden]')
-            || row.closest('[data-sel-list]') !== list) continue;
+            || row.closest('[data-sel-list]') !== list) { continue; }
           const r = row.getBoundingClientRect();
-          if (r.width <= 0 || r.height <= 0) continue;
+          if (r.width <= 0 || r.height <= 0) {
+            continue;
+          }
           const rx = r.left - bounds.left + list.scrollLeft, ry = r.top - bounds.top + list.scrollTop;
-          if (rx < right && rx + r.width > left && ry < bottom && ry + r.height > top) next.add(id);
+          if (rx < right && rx + r.width > left && ry < bottom && ry + r.height > top) {
+            next.add(id);
+          }
         }
         const drawX = Math.max(bounds.left, left - list.scrollLeft + bounds.left);
         const drawY = Math.max(bounds.top, top - list.scrollTop + bounds.top);
@@ -111,25 +125,37 @@ export function usePointerSelection(options: Options) {
         return;
       }
       const from = origin.current;
-      if (!from || from.pointerId !== event.pointerId) return;
-      if (timer.current !== null) {
-        if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > MOVE_PX) cancel();
+      if (!from || from.pointerId !== event.pointerId) {
         return;
       }
-      if (!suppressClick.current) return;
+      if (timer.current !== null) {
+        if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > MOVE_PX) {
+          cancel();
+        }
+        return;
+      }
+      if (!suppressClick.current) {
+        return;
+      }
       const o = latest.current;
       const list = o.listRef.current;
       const hit = document.elementFromPoint?.(event.clientX, event.clientY) ?? event.target;
       const row = hit instanceof Element ? hit.closest<HTMLElement>('[data-sel-id]') : null;
       const id = row?.getAttribute('data-sel-id');
-      if (!list || !id || row?.closest('[data-sel-list]') !== list || row.closest('[inert], [hidden]')) return;
+      if (!list || !id || row?.closest('[data-sel-list]') !== list || row.closest('[inert], [hidden]')) {
+        return;
+      }
       const a = o.ids.indexOf(from.id);
       const b = o.ids.indexOf(id);
       if (a < 0) { abort(); return; }
-      if (b < 0) return;
+      if (b < 0) {
+        return;
+      }
       const range = o.ids.slice(Math.min(a, b), Math.max(a, b) + 1);
       o.onChange(new Set([...from.base, ...range].filter((x) => o.ids.includes(x) && o.can(x))), id, from.id);
-      if (!list.hasPointerCapture?.(event.pointerId)) list.setPointerCapture?.(event.pointerId);
+      if (!list.hasPointerCapture?.(event.pointerId)) {
+        list.setPointerCapture?.(event.pointerId);
+      }
       event.preventDefault();
     };
     const end = (event: PointerEvent) => {
@@ -137,12 +163,16 @@ export function usePointerSelection(options: Options) {
         const moved = band.current.moved;
         cancel();
         suppressClick.current = moved;
-      } else if (origin.current?.pointerId === event.pointerId) cancel();
+      } else if (origin.current?.pointerId === event.pointerId) {
+        cancel();
+      }
     };
     const cancelled = (event: PointerEvent) => {
-      if (origin.current?.pointerId === event.pointerId || band.current?.pointerId === event.pointerId) abort();
+      if (origin.current?.pointerId === event.pointerId || band.current?.pointerId === event.pointerId) {
+        abort();
+      }
     };
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') abort(); };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { abort(); } };
     document.addEventListener('pointermove', move, { capture: true, passive: false });
     document.addEventListener('pointerup', end, true);
     document.addEventListener('pointercancel', cancelled, true);
@@ -162,7 +192,7 @@ export function usePointerSelection(options: Options) {
   useEffect(() => {
     const from = origin.current;
     if (from && (!options.ids.includes(from.id) || !options.can(from.id) || !from.row.isConnected
-      || from.row.closest('[inert], [hidden], [aria-hidden="true"]'))) reset();
+      || from.row.closest('[inert], [hidden], [aria-hidden="true"]'))) { reset(); }
   });
 
   const rowDown = (id: string, event: ReactPointerEvent<HTMLElement>) => {
@@ -171,7 +201,7 @@ export function usePointerSelection(options: Options) {
     const o = latest.current;
     const target = event.target instanceof Element ? event.target : null;
     if (event.button !== 0 || event.isPrimary === false || event.metaKey || event.ctrlKey
-      || event.shiftKey || event.altKey || target?.closest(IGNORE) || !o.can(id)) return;
+      || event.shiftKey || event.altKey || target?.closest(IGNORE) || !o.can(id)) { return; }
     const from: Hold = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, id, row: event.currentTarget, base: new Set(o.selected) };
     origin.current = from;
     const list = o.listRef.current;
@@ -182,7 +212,9 @@ export function usePointerSelection(options: Options) {
     timer.current = setTimeout(() => {
       timer.current = null;
       const now = latest.current;
-      if (origin.current !== from || !now.ids.includes(id) || !now.can(id)) return;
+      if (origin.current !== from || !now.ids.includes(id) || !now.can(id)) {
+        return;
+      }
       suppressClick.current = true;
       setFeedback({ kind: 'hold', id, row: from.row, phase: 'held', x, y: from.y });
       now.onChange(new Set([...now.selected, id]), id, id);
@@ -195,7 +227,7 @@ export function usePointerSelection(options: Options) {
     if (!list || !target || !list.contains(target) || event.defaultPrevented || event.button !== 0
       || event.isPrimary === false || !o.ids.length || target.closest('[data-sel-id]')
       || target.closest(`${IGNORE}, button, a, label, h1, h2, h3, p, thead, [data-sel-keep], [role="separator"], [role="listbox"]`)
-      || document.querySelector('.kb-popover, .kb-modal-layer:not([data-closing])') || onScrollbar(target, event.nativeEvent)) return;
+      || document.querySelector('.kb-popover, .kb-modal-layer:not([data-closing])') || onScrollbar(target, event.nativeEvent)) { return; }
     reset();
     const bounds = list.getBoundingClientRect();
     const base = new Set(event.metaKey || event.ctrlKey || event.shiftKey ? o.selected : []);
@@ -207,7 +239,9 @@ export function usePointerSelection(options: Options) {
     event.preventDefault();
   };
   const consumeClick = (event: MouseEvent<HTMLElement>) => {
-    if (!suppressClick.current || event.detail === 0) return false;
+    if (!suppressClick.current || event.detail === 0) {
+      return false;
+    }
     suppressClick.current = false;
     return true;
   };
@@ -215,7 +249,9 @@ export function usePointerSelection(options: Options) {
     if (origin.current && suppressClick.current && timer.current === null) {
       event.preventDefault();
       event.stopPropagation();
-    } else cancel();
+    } else {
+      cancel();
+    }
   };
   return { rowDown, emptyDown, consumeClick, dragStart, reset, feedback };
 }

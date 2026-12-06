@@ -10,10 +10,10 @@ function readPng(base64: string) {
   const height = data.readUInt32BE(20);
   expect(data[24]).toBe(8);
   expect(data[25]).toBe(6);
-  const parts: Buffer[] = [];
+  const parts: Array<Buffer> = [];
   for (let at = 8; at < data.length;) {
     const length = data.readUInt32BE(at);
-    if (data.subarray(at + 4, at + 8).toString() === 'IDAT') parts.push(data.subarray(at + 8, at + 8 + length));
+    if (data.subarray(at + 4, at + 8).toString() === 'IDAT') { parts.push(data.subarray(at + 8, at + 8 + length)); }
     at += 12 + length;
   }
   const raw = inflateSync(Buffer.concat(parts));
@@ -26,7 +26,7 @@ function readPng(base64: string) {
 
 function pixels(image: ReturnType<typeof readPng>) {
   const out: Array<readonly [number, number, number, number]> = [];
-  for (let y = 0; y < image.height; y += 1) for (let x = 0; x < image.width; x += 1) out.push(image.pixel(x, y));
+  for (let y = 0; y < image.height; y += 1) { for (let x = 0; x < image.width; x += 1) { out.push(image.pixel(x, y)); } }
   return out;
 }
 

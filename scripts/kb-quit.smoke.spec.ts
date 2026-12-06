@@ -17,9 +17,9 @@ for (const how of ['window close, "Closing the window quits SKAZ" on', 'Cmd+Q (a
     try {
       const page = await app.firstWindow();
       await expect(page.getByTestId('titlebar')).toBeVisible({ timeout: 60_000 });
-      await page.waitForTimeout(1_500); // the backend is up and idle
+      await page.waitForTimeout(1500); // the backend is up and idle
       const closeQuits = how !== 'Cmd+Q (app.quit)';
-      if (closeQuits) expect(await page.evaluate(() => window.skaz.setCloseQuits!(true))).toBe(true);
+      if (closeQuits) { expect(await page.evaluate(() => window.skaz.setCloseQuits!(true))).toBe(true); }
       const marks = path.join(fs.realpathSync(os.tmpdir()), `skaz-quit-marks-${process.pid}-${Date.now()}.json`);
       const exited = new Promise<void>((resolve) => app.process().once('exit', () => resolve()));
       await app.evaluate(({ BrowserWindow, app: main }, { mode, file }) => {
@@ -30,8 +30,8 @@ for (const how of ['window close, "Closing the window quits SKAZ" on', 'Cmd+Q (a
         const mark = (k: string) => { out[k] ??= Math.round(performance.now() - start); nodeFs.writeFileSync(file, JSON.stringify(out)); };
         win.once('hide', () => mark('hidden'));
         main.once('will-quit', () => mark('willQuit'));
-        if (mode) win.close(); else main.quit();
-        if (!win.isVisible()) mark('hidden');
+        if (mode) { win.close(); } else { main.quit(); }
+        if (!win.isVisible()) { mark('hidden'); }
       }, { mode: closeQuits, file: marks });
       await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('SKAZ did not exit within 15 s')), 15_000))]);
       const out = JSON.parse(fs.readFileSync(marks, 'utf8')) as { hidden?: number; willQuit?: number };
@@ -59,7 +59,7 @@ test(`closing the window keeps SKAZ running in the tray, off the screen within $
     // fade-out animation, ~270 ms, while the window is already ordered out).
     win.once('hide', done);
     win.close();
-    if (!win.isVisible()) done();
+    if (!win.isVisible()) { done(); }
   }));
   const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.isVisible()));
   const backendPhase = (page: Awaited<ReturnType<typeof app.firstWindow>>) => page.evaluate(async () => (await window.skaz.getBackendStatus()).phase);
@@ -70,7 +70,7 @@ test(`closing the window keeps SKAZ running in the tray, off the screen within $
     const exit = new Promise<void>((resolve) => app.process().once('exit', () => { exited = true; resolve(); }));
 
     expect(await closeWindow()).toBeLessThanOrEqual(BUDGET_MS);
-    await page.waitForTimeout(1_500);
+    await page.waitForTimeout(1500);
     expect(exited, 'closing the window quit SKAZ').toBe(false);
     expect(await windows(), 'the window should be hidden, not destroyed').toEqual([false]);
     expect(await backendPhase(page)).toBe('ready');

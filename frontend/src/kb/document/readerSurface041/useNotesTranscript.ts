@@ -11,13 +11,13 @@ export function useNotesTranscript(page: KbPage | null) {
   const sourceId = deleted ? undefined : soleSource;
   const [checked, setChecked] = useState<{ page: KbPage | null; source: string; available: boolean }>();
   useEffect(() => {
-    if (!sourceId) return;
+    if (!sourceId) { return; }
     let current = true;
     void client.call('GET /kb/materials/{material_id}', { path: { material_id: sourceId } }).then(
       (material) => {
-        if (current) setChecked({ page, source: sourceId, available: material.id === sourceId && hasSpeechTranscript(material) });
+        if (current) { setChecked({ page, source: sourceId, available: material.id === sourceId && hasSpeechTranscript(material) }); }
       },
-      () => { if (current) setChecked({ page, source: sourceId, available: false }); },
+      () => { if (current) { setChecked({ page, source: sourceId, available: false }); } },
     );
     return () => { current = false; };
   }, [client, page, sourceId]);

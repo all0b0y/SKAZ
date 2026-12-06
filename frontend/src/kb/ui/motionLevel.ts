@@ -11,20 +11,26 @@ import { useReducedMotion as useSystemReducedMotion } from 'motion/react';
 export type MotionLevel = 'full' | 'calm' | 'off';
 
 function readKnob(): MotionLevel {
-  if (typeof document === 'undefined') return 'full';
+  if (typeof document === 'undefined') {
+    return 'full';
+  }
   const v = document.documentElement.dataset.motion;
   return v === 'calm' || v === 'off' ? v : 'full';
 }
 
 function subscribe(onChange: () => void): () => void {
-  if (typeof MutationObserver === 'undefined') return () => undefined;
+  if (typeof MutationObserver === 'undefined') {
+    return () => undefined;
+  }
   const obs = new MutationObserver(onChange);
   obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
   return () => obs.disconnect();
 }
 
 export function effectiveMotion(knob: MotionLevel, systemReduced: boolean): MotionLevel {
-  if (knob === 'off') return 'off';
+  if (knob === 'off') {
+    return 'off';
+  }
   return systemReduced || knob === 'calm' ? 'calm' : 'full';
 }
 

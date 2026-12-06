@@ -18,7 +18,9 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     const { doc } = await openPage('p-entropy');
     expect(await within(doc).findByRole('heading', { level: 2, name: 'Entropy' })).toBeInTheDocument();
     expect(within(doc).getByText('Concept')).toBeInTheDocument();
-    for (const name of ['Physics', 'Information theory', 'Machine learning']) expect(within(doc).getByText(name)).toBeInTheDocument();
+    for (const name of ['Physics', 'Information theory', 'Machine learning']) {
+      expect(within(doc).getByText(name)).toBeInTheDocument();
+    }
     expect(within(doc).getByText(/3 folders · 3 sources · updated/)).toBeInTheDocument();
     for (const label of ['From sources', 'Connection — agent inference', 'Edited by you']) {
       expect(within(doc).getAllByText(label).length).toBeGreaterThan(0);
@@ -64,7 +66,9 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     expect(await within(doc).findByRole('heading', { level: 2, name: 'Lecture 8 — entropy' })).toBeInTheDocument();
     const mark = await waitFor(() => {
       const el = doc.querySelector('mark.kb-quote');
-      if (!el) throw new Error('no quote yet');
+      if (!el) {
+        throw new Error('no quote yet');
+      }
       return el;
     });
     expect(mark).toHaveTextContent('S equals k times the log of W');

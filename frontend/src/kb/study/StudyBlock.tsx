@@ -31,7 +31,7 @@ const engineOf = (p: KbStudyPart) => (p.engine ?? 'codex') as KbPermissionPart['
 let focusAfterMove: string | null = null;
 const focusKey = (studyId: string, at: StudyPlace) => `${at}:${studyId}`;
 const takeFocus = (studyId: string, at: StudyPlace) => {
-  if (focusAfterMove !== focusKey(studyId, at)) return false;
+  if (focusAfterMove !== focusKey(studyId, at)) { return false; }
   focusAfterMove = null;
   return true;
 };
@@ -82,12 +82,12 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
   const move = async (to: StudyPlace) => {
     setError(null);
     const res = await moveWithFocus(route, part, to);
-    if (!res.ok) setError(res.error);
+    if (!res.ok) { setError(res.error); }
   };
   const startRename = () => { setError(null); setRenaming(true); };
-  useEffect(() => { if (takeFocus(part.id, where)) ref.current?.focus(); }, [part.id, where]);
+  useEffect(() => { if (takeFocus(part.id, where)) { ref.current?.focus(); } }, [part.id, where]);
   useEffect(() => {
-    if (renaming || !refocusTitle.current) return;
+    if (renaming || !refocusTitle.current) { return; }
     refocusTitle.current = false;
     titleRef.current?.focus();
   }, [renaming]);
@@ -98,7 +98,7 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
       aria-label={`${kindLabel(part)}: ${part.title}`} layoutId={`study-${part.id}`}
       initial={reduced ? { opacity: 0 } : false} animate={{ opacity: 1, transition: reduced ? { duration: 0.14, ease: 'linear' } : SPRING_LARGE }}
       transition={SPRING_LARGE}
-      onFocusCapture={() => ui.getState().focusStudy(chatId, part.id)} onKeyDown={(e) => { if (!folded) keys.current?.(e); }}>
+      onFocusCapture={() => ui.getState().focusStudy(chatId, part.id)} onKeyDown={(e) => { if (!folded) { keys.current?.(e); } }}>
       <header className="kb-st-head" data-renaming={renaming || undefined}>
         {where === 'chat' && (
           <IconButton icon={folded ? 'chevronDown' : 'chevronUp'} label={folded ? 'Expand' : 'Collapse'} size="sm"
@@ -106,14 +106,14 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
         )}
         <Icon name={deck ? 'deck' : 'test'} size={15} />
         {/* Keys on the title and its rename field stay there: Space never flips the card, a letter never picks an answer. */}
-        <span className="kb-st-titlewrap" onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}
-          onKeyDownCapture={(e) => { if (renaming && (e.key === 'Enter' || e.key === 'Escape')) refocusTitle.current = true; }}>
+        <span className="kb-st-titlewrap" onKeyDown={(e) => { if (e.key !== 'Escape') { e.stopPropagation(); } }}
+          onKeyDownCapture={(e) => { if (renaming && (e.key === 'Enter' || e.key === 'Escape')) { refocusTitle.current = true; } }}>
           {renaming ? (
             // U3-a: a new title without a new agent run; a saved block renames its page (links follow).
             <RenameForm title={part.title} label={deck ? 'Deck name' : 'Test name'} onCancel={() => setRenaming(false)}
               onSave={async (next) => {
                 const r = await actions.run(() => studyApi.rename(client, part.id, next));
-                if (!r.ok) return r.error;
+                if (!r.ok) { return r.error; }
                 setRenaming(false);
                 return null;
               }} />
@@ -179,7 +179,7 @@ function SaveRow({ chatId, part }: { chatId: string; part: KbStudyPart }) {
     setError(null);
     const res = await actions.run(() => studyApi.save(client, part.id, decision));
     setBusy(null);
-    if (!res.ok) setError(res.error);
+    if (!res.ok) { setError(res.error); }
   };
   const status = part.save.status;
   return (
@@ -245,7 +245,7 @@ export function StudyPlaceholder({ chatId, part }: { chatId: string; part: KbStu
  * A block stored in the retired own window (`window`) is shown here, in the chat.
  */
 export function StudyInChat({ chatId, part }: { chatId: string; part: KbStudyPart }) {
-  if (placeOf(part) === 'panel') return <StudyPlaceholder chatId={chatId} part={part} />;
+  if (placeOf(part) === 'panel') { return <StudyPlaceholder chatId={chatId} part={part} />; }
   return <StudyBlock chatId={chatId} part={part} where="chat" />;
 }
 

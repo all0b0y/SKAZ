@@ -139,18 +139,18 @@ it.each(['reordered', 'removed', 'focus moved'] as const)('returns from the Wiki
   let finish!: () => void;
   const gate = new Promise<void>((resolve) => { finish = resolve; });
   fake.requestMock.mockImplementation(async (request) => {
-    if (request.path === '/kb/wiki/files/index') await gate;
+    if (request.path === '/kb/wiki/files/index') { await gate; }
     return reply(request);
   });
   reader().getByRole('button', { name: 'Back' }).focus();
   await user.keyboard('{Enter}');
   expect(screen.getByRole('complementary', { name: 'Document' })).toHaveFocus();
-  if (scenario === 'focus moved') act(() => conversation().focus());
+  if (scenario === 'focus moved') { act(() => conversation().focus()); }
   await act(async () => { finish(); });
 
   const heading = await reader().findByRole('heading', { name: 'Index' });
   expect(from).not.toBeInTheDocument();
-  if (scenario === 'removed') expect(heading).toHaveFocus();
-  else if (scenario === 'focus moved') expect(conversation()).toHaveFocus();
-  else expect(reader().getByRole('button', { name: lead })).toHaveFocus();
+  if (scenario === 'removed') { expect(heading).toHaveFocus(); }
+  else if (scenario === 'focus moved') { expect(conversation()).toHaveFocus(); }
+  else { expect(reader().getByRole('button', { name: lead })).toHaveFocus(); }
 });

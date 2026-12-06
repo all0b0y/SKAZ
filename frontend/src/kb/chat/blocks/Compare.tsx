@@ -39,5 +39,5 @@ export function CompareBlock({ block, blockId }: { block: KbCompareBlock; blockI
   );
 }
 
-export const compareItems = (block: KbCompareBlock): BlockItemData[] =>
+export const compareItems = (block: KbCompareBlock): Array<BlockItemData> =>
   block.rows.flatMap((row) => row.cells.filter((cell): cell is NonNullable<typeof cell> => cell !== null));

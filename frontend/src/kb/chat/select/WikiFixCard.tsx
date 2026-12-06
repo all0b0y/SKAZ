@@ -22,7 +22,7 @@ export function WikiFixCard({ chatId, part }: { chatId: string; part: KbWikiFixP
   // The click's own answer shows at once; the chat's part_update brings the same.
   const fix = answered && part.status === 'proposed' ? answered : part;
   const apply = async () => {
-    if (!messageId || busy) return;
+    if (!messageId || busy) { return; }
     setBusy(true);
     setError(null);
     try {

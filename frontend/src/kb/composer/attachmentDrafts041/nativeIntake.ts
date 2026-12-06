@@ -31,15 +31,15 @@ async function importDraftSelection(
   selection: TrustedMaterialSelection | ClipboardImageSelection,
   onSaved: () => void,
 ): Promise<AttachmentIntakeResult> {
-  if (!folderId) throw new Error('Connect the library first.');
+  if (!folderId) { throw new Error('Connect the library first.'); }
   const response = await bridge.importSelection({ selectionId: selection.selectionId, folderId, toWiki: false });
-  if (!response.ok) throw new KbApiError(response.status, response.detail, response.code);
+  if (!response.ok) { throw new KbApiError(response.status, response.detail, response.code); }
   const { name } = selection;
   onSaved();
 
   if ('route' in selection && selection.route === 'speech') {
     const item = response.data as KbSpeechMaterial;
-    if (item.status === 'failed') throw new Error('This media import failed. Check the file in Materials.');
+    if (item.status === 'failed') { throw new Error('This media import failed. Check the file in Materials.'); }
     return { id: item.material_id, ready: item.status === 'ready', existing: item.already_in_library, name };
   }
 
@@ -73,14 +73,14 @@ export function nativeAttachmentIntake(
   bridge: NativeIntakeApi | undefined, folderId: string | null, onSaved: () => void,
 ): AttachmentIntake {
   return async ({ file, source }) => {
-    if (!bridge) throw new Error('File drops and image paste are available in the SKAZ desktop chat.');
-    if (!folderId) throw new Error('Connect the library first.');
+    if (!bridge) { throw new Error('File drops and image paste are available in the SKAZ desktop chat.'); }
+    if (!folderId) { throw new Error('Connect the library first.'); }
     if (source === 'clipboard') {
-      if (file.size > MAX_IMAGE_BYTES) throw new Error('The pasted image is larger than 32 MB.');
+      if (file.size > MAX_IMAGE_BYTES) { throw new Error('The pasted image is larger than 32 MB.'); }
       const result = await bridge.validateClipboardImage({
         bytes: await file.arrayBuffer(), mimeType: file.type, suggestedName: file.name === 'image.png' ? undefined : file.name,
       });
-      if (!result.ok) throw new Error(result.reason);
+      if (!result.ok) { throw new Error(result.reason); }
       return importDraftSelection(bridge, folderId, result.selection, onSaved);
     }
 

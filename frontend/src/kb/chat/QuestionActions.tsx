@@ -27,7 +27,7 @@ function WaitingButton({ icon, iconPlay, label, reason, onClick }: {
   icon: IconName; iconPlay?: number; label: string; reason: string | null; onClick: () => void;
 }) {
   const id = useId();
-  if (!reason) return <IconButton icon={icon} iconPlay={iconPlay} label={label} size="sm" onClick={onClick} />;
+  if (!reason) { return <IconButton icon={icon} iconPlay={iconPlay} label={label} size="sm" onClick={onClick} />; }
   return (
     <>
       <Tooltip text={reason}>
@@ -50,7 +50,7 @@ export function QuestionActionsRow({ text, actions, onEdit }: { text: string; ac
         onClick={async () => {
           const ok = await copyToClipboard(text);
           setCopied(ok);
-          if (ok) replayCopy();
+          if (ok) { replayCopy(); }
         }} />
       <WaitingButton icon="pencil" label="Edit" reason={actions.waitReason} onClick={onEdit} />
       <WaitingButton icon="retry" iconPlay={resendPlay} label="Resend" reason={actions.waitReason}
@@ -79,7 +79,7 @@ export function QuestionEditor({ input, onSend, onCancel }: {
 
   useLayoutEffect(() => {
     const root = ref.current;
-    if (!root) return;
+    if (!root) { return; }
     fillEditor(root, input);
     root.focus({ preventScroll: true });
     caretToEnd(root);
@@ -89,16 +89,16 @@ export function QuestionEditor({ input, onSend, onCancel }: {
 
   const send = async () => {
     const root = ref.current;
-    if (!root || sending) return;
+    if (!root || sending) { return; }
     const value = serialize(root);
-    if (!value.text.trim()) return;
+    if (!value.text.trim()) { return; }
     setSending(true);
     setError(null);
     arrow.replay();
     const failed = await onSend({ ...value, attachments: input.attachments });
-    if (!live.current) return;
+    if (!live.current) { return; }
     setSending(false);
-    if (failed) setError(failed);
+    if (failed) { setError(failed); }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -117,7 +117,7 @@ export function QuestionEditor({ input, onSend, onCancel }: {
         onPaste={(event) => {
           // Only plain text comes in, as in the message field.
           event.preventDefault();
-          if (ref.current) insertText(ref.current, event.clipboardData.getData('text/plain'));
+          if (ref.current) { insertText(ref.current, event.clipboardData.getData('text/plain')); }
           setEmpty(!ref.current || !serialize(ref.current).text.trim());
         }} />
       {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}

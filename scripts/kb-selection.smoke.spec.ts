@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Page, type Locator } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Page, Locator } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import type { KbServices } from '../frontend/src/kb/state/context';
 
 // The real renderer/CSS and real Chromium pointer/HTML DnD over the established offline bridge.
@@ -11,15 +13,15 @@ const root = path.resolve(__dirname, '..');
 const shots = process.env.SKAZ_SELECTION_SHOTS ?? path.join(root, '.runtime', 'shots', 'kb-selection');
 interface Harness {
   __kbFake: { services: KbServices; world: { materials: Array<{ id: string; folder_id: string }> } };
-  __selectionScale: string[];
-  __selectionDrags: string[];
+  __selectionScale: Array<string>;
+  __selectionDrags: Array<string>;
   __selectionNative: Array<{ type: string; time: number; prevented: boolean; phase: string | null }>;
 }
 let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const errors: string[] = [];
+const errors: Array<string> = [];
 
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({}, info) => {
@@ -33,11 +35,11 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.setDefaultTimeout(5_000);
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+  page.setDefaultTimeout(5000);
+  page.on('console', (msg) => { if (msg.type() === 'error') { errors.push(msg.text()); } });
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.addInitScript(() => {
-    const scale: string[] = [], drags: string[] = [];
+    const scale: Array<string> = [], drags: Array<string> = [];
     const native: Harness['__selectionNative'] = [];
     Object.assign(window, { __selectionScale: scale, __selectionDrags: drags, __selectionNative: native });
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'dragstart', 'dragover', 'drop', 'dragend']) {
@@ -51,12 +53,12 @@ test.beforeAll(async ({}, info) => {
     const original = Element.prototype.animate;
     Element.prototype.animate = function (this: Element, ...args: Parameters<Element['animate']>) {
       if (this.matches('[data-sel-id]') && Array.isArray(args[0])
-        && args[0].some((frame) => frame.transform === 'scale(1.025)')) scale.push(this.getAttribute('data-sel-id')!);
+        && args[0].some((frame) => frame.transform === 'scale(1.025)')) { scale.push(this.getAttribute('data-sel-id')!); }
       return original.apply(this, args);
     };
     document.addEventListener('dragstart', (event) => {
       const payload = event.dataTransfer?.getData('application/x-skaz-items');
-      if (payload) drags.push(payload);
+      if (payload) { drags.push(payload); }
     });
   });
 });
@@ -72,7 +74,7 @@ async function earlyNativeDrag(source: Locator, target: Locator) {
   await source.scrollIntoViewIfNeeded();
   await target.scrollIntoViewIfNeeded();
   const start = await source.boundingBox(), end = await target.boundingBox();
-  if (!start || !end) throw new Error('Native drag endpoints are not visible');
+  if (!start || !end) { throw new Error('Native drag endpoints are not visible'); }
   await page.evaluate(() => { (window as unknown as Harness).__selectionNative.length = 0; });
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
@@ -113,7 +115,7 @@ test('native material drag timing stays below the hold threshold — repeated da
   }
 });
 
-for (const theme of ['light', 'dark'] as const) for (const width of [1440, 1024, 820]) {
+for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 1024, 820]) {
   for (const motion of ['full', 'calm', 'off'] as const) {
     test(`selection gestures — ${theme} ${width} ${motion}`, async () => {
       const firstError = errors.length;
@@ -199,7 +201,7 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 1024,
       await expect(zero).toBeVisible();
       const actions = await zero.locator('[data-action]').all();
       expect(actions.length).toBeGreaterThan(0);
-      for (const action of actions) await expect(action).toBeDisabled();
+      for (const action of actions) { await expect(action).toBeDisabled(); }
       await page.keyboard.press('Escape');
       const tableIds = await tableRows.evaluateAll((rows) => rows.map((r) => r.getAttribute('data-sel-id')));
       const body = (await all.locator('[data-sel-list]').boundingBox())!;
@@ -260,4 +262,4 @@ for (const theme of ['light', 'dark'] as const) for (const width of [1440, 1024,
       expect(errors.slice(firstError)).toEqual([]);
     });
   }
-}
+} }

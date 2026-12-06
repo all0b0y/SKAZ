@@ -23,15 +23,15 @@ export const effortLabel = (e: string) => EFFORT_LABEL[e] ?? e.charAt(0).toUpper
 
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   // In the search field only ↓ leaves it for the list; the other keys edit the text.
-  if (event.target instanceof HTMLInputElement && event.key !== 'ArrowDown') return;
+  if (event.target instanceof HTMLInputElement && event.key !== 'ArrowDown') { return; }
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'));
-  if (!items.length) return;
+  if (!items.length) { return; }
   const i = items.indexOf(document.activeElement as HTMLElement);
   let next: HTMLElement | undefined;
-  if (event.key === 'ArrowDown') next = items[(i + 1) % items.length];
-  else if (event.key === 'ArrowUp') next = items[(i - 1 + items.length) % items.length];
-  else if (event.key === 'Home') next = items[0];
-  else if (event.key === 'End') next = items[items.length - 1];
+  if (event.key === 'ArrowDown') { next = items[(i + 1) % items.length]; }
+  else if (event.key === 'ArrowUp') { next = items[(i - 1 + items.length) % items.length]; }
+  else if (event.key === 'Home') { next = items[0]; }
+  else if (event.key === 'End') { next = items[items.length - 1]; }
   if (next) { event.preventDefault(); next.focus(); }
 }
 
@@ -56,7 +56,7 @@ function ModelItem({ agent, model, checked, ready, label, onPick, onStar }: {
         title={`${model.id}${label ? ` · ${label}` : ''} · ⇧Click: ${star.toLowerCase()}`}
         onClick={(e) => {
           if (e.shiftKey) { e.preventDefault(); onStar(); return; }
-          if (ready) onPick();
+          if (ready) { onPick(); }
         }}>
         <span className="kb-menu__label">{model.name || model.label}</span>
         {model.tag && <span className="kb-agentmenu__tag">{model.tag}</span>}
@@ -95,13 +95,13 @@ export interface PickerSettingsUse {
   buttonLabel: string;
   buttonText: string;
   buttonEngine: EngineId | null;
-  topItems?: PickerTopItem[];
+  topItems?: Array<PickerTopItem>;
   /** Reasoning of the chosen model, as buttons at the bottom of the menu. */
-  reasoning?: { efforts: string[]; value: string | null; onChange: (effort: string) => void };
+  reasoning?: { efforts: Array<string>; value: string | null; onChange: (effort: string) => void };
   testId: string;
 }
 
-const lastOfAgent = (agents: { agents: KbAgent[] } | null): LastOf => (engine) => agents?.agents.find((a) => a.id === engine)?.last_choice;
+const lastOfAgent = (agents: { agents: Array<KbAgent> } | null): LastOf => (engine) => agents?.agents.find((a) => a.id === engine)?.last_choice;
 
 export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, openRequest = 0 }: {
   choice: AgentChoice | null;
@@ -122,10 +122,10 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const agents = useAgents((s) => s.agents);
   const { agents: agentsStore } = useServices();
   useEffect(() => {
-    if (openRequest > 0) setOpen(true);
+    if (openRequest > 0) { setOpen(true); }
   }, [openRequest]);
   // Opening the menu checks the agents by themselves (throttled in the store).
-  useEffect(() => { if (open) agentsStore.getState().autoCheck('open'); }, [open, agentsStore]);
+  useEffect(() => { if (open) { agentsStore.getState().autoCheck('open'); } }, [open, agentsStore]);
   useEffect(() => { if (!open) { setQuery(''); setExpanded(new Set()); } }, [open]);
   const openSettings = useUi((s) => s.openSettings);
   const openEditModels = useUi((s) => s.openEditModels);
@@ -164,9 +164,9 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const favorites = agents ? favoritesOf(agents) : [];
 
   const lastLabel = (agent: KbAgent): string | null => {
-    if (agent.id === choice?.engine) return null;
+    if (agent.id === choice?.engine) { return null; }
     const remembered = last(agent.id);
-    if (!remembered?.model) return null;
+    if (!remembered?.model) { return null; }
     const m = agent.models.find((x) => x.id === remembered.model);
     return m ? modelName(m) : remembered.model;
   };
@@ -183,13 +183,13 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       </div>
     );
     if (agent.models.length === 0) {
-      if (searching && !matchesModel(query, agent, { id: '', label: '', name: `As set in ${agent.name}`, tag: null, provider: '', provider_label: '' } as KbAgentModel)) return null;
+      if (searching && !matchesModel(query, agent, { id: '', label: '', name: `As set in ${agent.name}`, tag: null, provider: '', provider_label: '' } as KbAgentModel)) { return null; }
       return (
         <div key={agent.id} className="kb-agentmenu__group" role="group" aria-label={agent.name}>
           {head}
           <button type="button" role="menuitemradio" tabIndex={-1} className="kb-menu__item kb-agentmenu__item"
             aria-checked={choice?.engine === agent.id} aria-disabled={!ready || undefined}
-            onClick={() => { if (ready) pick(agent.id, null); }}>
+            onClick={() => { if (ready) { pick(agent.id, null); } }}>
             <span className="kb-menu__label">As set in {agent.name.replace(' Agent', '')}</span>
             {choice?.engine === agent.id && <Icon name="check" size={14} />}
           </button>
@@ -200,13 +200,13 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       const all = section.models;
       if (searching) {
         const found = all.filter((m) => matchesModel(query, agent, m));
-        return { section, shown: found, hidden: [] as KbAgentModel[], searchHidden: found.filter((m) => !shownInPicker(agent, m)) };
+        return { section, shown: found, hidden: [] as Array<KbAgentModel>, searchHidden: found.filter((m) => !shownInPicker(agent, m)) };
       }
-      if (!section.provider.visible && !all.some((m) => isChecked(agent.id, m.id))) return null;
+      if (!section.provider.visible && !all.some((m) => isChecked(agent.id, m.id))) { return null; }
       const shown = all.filter((m) => (section.provider.visible && m.visible) || isChecked(agent.id, m.id));
-      return { section, shown, hidden: all.filter((m) => !shown.includes(m)), searchHidden: [] as KbAgentModel[] };
+      return { section, shown, hidden: all.filter((m) => !shown.includes(m)), searchHidden: [] as Array<KbAgentModel> };
     }).filter((s): s is NonNullable<typeof s> => s !== null && (s.shown.length > 0 || (!searching && s.hidden.length > 0)));
-    if (sections.length === 0) return null;
+    if (sections.length === 0) { return null; }
     const plain = ownProvider(agent);
     return (
       <div key={agent.id} className="kb-agentmenu__group" role="group" aria-label={agent.name}>
@@ -219,7 +219,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
             <div key={key} className="kb-agentmenu__section" data-provider={section.provider.id}>
               {!plain && (
                 <button type="button" tabIndex={-1} role="menuitem" className="kb-menu__item kb-agentmenu__provider" aria-expanded={!isFolded}
-                  onClick={() => { if (isFolded) folded.delete(key); else folded.add(key); setFoldTick((n) => n + 1); }}>
+                  onClick={() => { if (isFolded) { folded.delete(key); } else { folded.add(key); } setFoldTick((n) => n + 1); }}>
                   <ProviderIcon provider={section.provider.id} name={section.provider.label} size={14} />
                   <span className="kb-menu__label">{section.provider.label}</span>
                   <Icon name={isFolded ? 'chevronRight' : 'chevronDown'} size={12} />
@@ -229,7 +229,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
               {!isFolded && more && hidden.map((m) => item(agent, m, 'hidden'))}
               {!isFolded && !searching && hidden.length > 0 && (
                 <button type="button" tabIndex={-1} role="menuitem" className="kb-menu__item kb-agentmenu__more"
-                  onClick={() => setExpanded((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; })}>
+                  onClick={() => setExpanded((s) => { const n = new Set(s); if (n.has(key)) { n.delete(key); } else { n.add(key); } return n; })}>
                   <span className="kb-menu__label">{more ? 'Show fewer' : `+ ${hidden.length} hidden`}</span>
                 </button>
               )}
@@ -325,10 +325,10 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 }
 
 /** Reasoning effort of the chosen model; absent when the model has none (Hermes). */
-export function EffortPicker({ efforts, value, onChange }: { efforts: string[]; value: string | null; onChange: (e: string) => void }) {
+export function EffortPicker({ efforts, value, onChange }: { efforts: Array<string>; value: string | null; onChange: (e: string) => void }) {
   const anchor = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
-  if (efforts.length === 0) return null;
+  if (efforts.length === 0) { return null; }
   const shown = value && efforts.includes(value) ? value : efforts[0]!;
   return (
     <>

@@ -56,7 +56,7 @@ function safeStorage(): Storage | null {
 /** The real capture pipeline when the bridge has the native audio methods (Electron), else none. */
 function defaultCapture(bridge: KbServices['bridge']): CaptureFactory | null {
   const { openNative, sendNativeAudio, endNative, onNativeFailure } = bridge;
-  if (!openNative || !sendNativeAudio || !endNative || !onNativeFailure) return null;
+  if (!openNative || !sendNativeAudio || !endNative || !onNativeFailure) { return null; }
   return () => nativeCapture(bridge as Parameters<typeof nativeCapture>[0]);
 }
 
@@ -72,11 +72,11 @@ export function createServices(
     onForget: (id, { keepPanel }) => {
       // Answers already on screen stop citing it as if it were there (QA D4/B9).
       chats.getState().forget({ material: id });
-      if (keepPanel) return;
+      if (keepPanel) { return; }
       const { right, closeDoc } = ui.getState();
       const shows = right?.kind === 'live' ? right.materialId === id
         : right?.kind === 'doc' && right.target.type === 'material' && right.target.id === id;
-      if (shows) closeDoc();
+      if (shows) { closeDoc(); }
     },
   });
   const recording = createRecordingStore({
@@ -91,7 +91,7 @@ export function createServices(
   const agentStates = (a: KbAgents | null) => a?.agents.map((x) => `${x.id}:${x.state}`).join(',') ?? '';
   agents.subscribe((next, prev) => {
     const loaded = settings.getState().skills;
-    if (agentStates(next.agents) === agentStates(prev.agents) || (!loaded.value && !loaded.error)) return;
+    if (agentStates(next.agents) === agentStates(prev.agents) || (!loaded.value && !loaded.error)) { return; }
     void settings.getState().loadSkills();
   });
   return {
@@ -128,7 +128,7 @@ export function useOptionalServices(): KbServices | null {
 
 export function useServices(): KbServices {
   const value = useContext(Ctx);
-  if (!value) throw new Error('KbServicesProvider is missing');
+  if (!value) { throw new Error('KbServicesProvider is missing'); }
   return value;
 }
 

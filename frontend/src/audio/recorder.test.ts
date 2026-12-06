@@ -11,10 +11,12 @@ class TestWorklet {
   };
   disconnect = vi.fn();
   constructor() { TestWorklet.current = this; }
-  frame(values: number[]) { this.port.onmessage?.({ data: new Float32Array(values) }); }
+  frame(values: Array<number>) { this.port.onmessage?.({ data: new Float32Array(values) }); }
   acknowledge() {
     const request = this.port.postMessage.mock.calls.at(-1)?.[0];
-    if (!request) throw new Error('No barrier requested');
+    if (!request) {
+      throw new Error('No barrier requested');
+    }
     this.port.onmessage?.({ data: request });
   }
 }
@@ -42,7 +44,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function samples(chunk: RecordedChunk): number[] {
+function samples(chunk: RecordedChunk): Array<number> {
   const view = new DataView(chunk.wav);
   return Array.from({ length: (chunk.wav.byteLength - 44) / 2 }, (_, i) => view.getInt16(44 + i * 2, true));
 }
@@ -52,7 +54,7 @@ describe('microphone capture drain', () => {
     let release!: () => void;
     const ready = new Promise<void>((resolve) => { release = resolve; });
     const onReady = vi.fn(() => ready);
-    const chunks: RecordedChunk[] = [];
+    const chunks: Array<RecordedChunk> = [];
     const recorder = new AudioRecorder({ onReady, onChunk: (chunk) => { chunks.push(chunk); } }, { windowSeconds: 0.1 });
     const starting = recorder.start();
     await vi.waitFor(() => expect(onReady).toHaveBeenCalledWith(1000));
@@ -105,11 +107,11 @@ describe('microphone capture drain', () => {
     expect(sample.rms).toBeGreaterThan(0);
     expect(sample.rms).toBeLessThan(sample.peak);
     expect(sample.sampleCount).toBe(3);
-    expect(sample.sampleRate).toBe(1_000);
+    expect(sample.sampleRate).toBe(1000);
   });
 
   it('stops the microphone immediately and shares an in-progress pause drain', async () => {
-    const chunks: RecordedChunk[] = [];
+    const chunks: Array<RecordedChunk> = [];
     const recorder = new AudioRecorder({ onChunk: (chunk) => { chunks.push(chunk); } });
     await recorder.start();
     const worklet = TestWorklet.current;
@@ -124,12 +126,12 @@ describe('microphone capture drain', () => {
     await Promise.all([pausing, stopping, stoppingAgain]);
     expect(recorder.state).toBe('stopped');
     expect(chunks).toHaveLength(1);
-    expect(samples(chunks[0]!)).toEqual([32767, -32768]);
+    expect(samples(chunks[0]!)).toEqual([32_767, -32_768]);
     expect(worklet.port.close).toHaveBeenCalledTimes(1);
   });
 
   it.each(['pause', 'stop'] as const)('preserves frames already in flight when %s begins', async (operation) => {
-    const chunks: RecordedChunk[] = [];
+    const chunks: Array<RecordedChunk> = [];
     const recorder = new AudioRecorder({ onChunk: (chunk) => { chunks.push(chunk); } });
     await recorder.start();
     const worklet = TestWorklet.current;
@@ -139,7 +141,7 @@ describe('microphone capture drain', () => {
     worklet.acknowledge();
     await finishing;
     expect(chunks).toHaveLength(1);
-    expect(samples(chunks[0]!)).toEqual([0, 32767, -32768]);
+    expect(samples(chunks[0]!)).toEqual([0, 32_767, -32_768]);
     expect(chunks[0]).toMatchObject({ sequence: 0, startMs: 0, endMs: 3 });
     expect(recorder.elapsedMs()).toBe(3);
     worklet.frame([1]);
@@ -163,7 +165,7 @@ describe('microphone capture drain', () => {
   });
 
   it('is idempotent when stop is called again after capture has already stopped', async () => {
-    const chunks: RecordedChunk[] = [];
+    const chunks: Array<RecordedChunk> = [];
     const recorder = new AudioRecorder({ onChunk: (chunk) => { chunks.push(chunk); } });
     await recorder.start();
     const worklet = TestWorklet.current;
@@ -183,7 +185,7 @@ describe('microphone capture drain', () => {
   it.each(['pause', 'stop'] as const)('marks incomplete capture and releases the microphone after %s barrier timeout', async (operation) => {
     vi.useFakeTimers();
     try {
-      const chunks: RecordedChunk[] = [];
+      const chunks: Array<RecordedChunk> = [];
       const onError = vi.fn();
       const onCaptureIncomplete = vi.fn();
       const recorder = new AudioRecorder({ onChunk: (chunk) => { chunks.push(chunk); }, onError, onCaptureIncomplete });
@@ -191,13 +193,13 @@ describe('microphone capture drain', () => {
       const worklet = TestWorklet.current;
       worklet.frame([1]);
       const finishing = recorder[operation]();
-      await vi.advanceTimersByTimeAsync(2_001);
+      await vi.advanceTimersByTimeAsync(2001);
       await finishing;
       expect(onCaptureIncomplete).toHaveBeenCalledTimes(1);
       expect(onError).toHaveBeenCalledWith(expect.stringMatching(/capture completeness is unknown/i));
       expect(recorder.state).toBe('stopped');
       expect(trackStop).toHaveBeenCalled();
-      expect(samples(chunks[0]!)).toEqual([32767]);
+      expect(samples(chunks[0]!)).toEqual([32_767]);
       worklet.acknowledge(); // a late ACK cannot restore confidence or resume capture
       await recorder.resume();
       await recorder.stop();

@@ -34,7 +34,9 @@ export function stretchNames(world: FakeWorld, { agent, providersOf }: Helpers):
       for (const part of message.parts as Array<{ type: string; title?: string; save?: { path: string } }>) {
         if (part.type === 'study' && part.title) {
           part.title = `${LONG_DECK} (${part.title})`;
-          if (part.save) part.save.path = part.save.path.replace(/[^/]+\.md$/, `${part.title.replace(':', '')}.md`);
+          if (part.save) {
+            part.save.path = part.save.path.replace(/[^/]+\.md$/, `${part.title.replace(':', '')}.md`);
+          }
         }
       }
     }

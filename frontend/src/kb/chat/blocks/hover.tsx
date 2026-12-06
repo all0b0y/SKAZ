@@ -3,10 +3,10 @@ import { Icon } from '../../ui';
 import { itemKeys, itemTag, type BlockItemData, type BlockSource } from './sources';
 
 /** Who is hovered in one block: an item (its chips light up) or a chip (its items light up). */
-export type BlockHover = { from: 'item'; keys: readonly string[] } | { from: 'chip'; key: string } | null;
+export type BlockHover = { from: 'item'; keys: ReadonlyArray<string> } | { from: 'chip'; key: string } | null;
 
 interface BlockScope {
-  sources: readonly BlockSource[];
+  sources: ReadonlyArray<BlockSource>;
   hover: BlockHover;
   setHover: (hover: BlockHover) => void;
 }
@@ -16,7 +16,7 @@ export const BlockScopeProvider = Scope.Provider;
 
 export function useBlockScope(): BlockScope {
   const scope = useContext(Scope);
-  if (!scope) throw new Error('A block item is drawn outside its block');
+  if (!scope) { throw new Error('A block item is drawn outside its block'); }
   return scope;
 }
 

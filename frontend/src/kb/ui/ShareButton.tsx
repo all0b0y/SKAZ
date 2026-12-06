@@ -16,15 +16,21 @@ export function ShareButton({ label, text, target, size = 'md' }: {
   const [error, setError] = useState('');
   const [play, replay] = useIconPlay();
   const share = async () => {
-    if (busy.current) return;
+    if (busy.current) {
+      return;
+    }
     if (fallback) { setFallback(false); return; }
     busy.current = true;
     setError('');
     replay();
     try {
       const result = bridge.share ? await bridge.share(target ?? { kind: 'text', text: await text() }) : 'unavailable';
-      if (result === 'unavailable') setFallback(true);
-      if (result === 'failed') setError('Couldn’t open sharing for this item.');
+      if (result === 'unavailable') {
+        setFallback(true);
+      }
+      if (result === 'failed') {
+        setError('Couldn’t open sharing for this item.');
+      }
     } catch { setError('Couldn’t prepare this item for sharing.'); }
     finally { busy.current = false; }
   };
@@ -34,7 +40,9 @@ export function ShareButton({ label, text, target, size = 'md' }: {
     <Menu open={fallback} label={label} anchorRef={anchor} onClose={() => setFallback(false)} items={[
       { id: 'copy', label: 'Copy text', icon: 'copy', onSelect: () => {
         void Promise.resolve().then(text).then(copyToClipboard).then((ok) => {
-          if (!ok) setError('Couldn’t copy the text.');
+          if (!ok) {
+            setError('Couldn’t copy the text.');
+          }
         }).catch(() => setError('Couldn’t prepare the text.'));
       } },
     ]} />

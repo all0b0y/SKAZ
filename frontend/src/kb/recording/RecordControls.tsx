@@ -31,7 +31,7 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
   const { recording, library, bridge } = useServices();
   const folders = useLibrary((s) => s.folders);
   const options = useRecording((s) => s.options);
-  const [devices, setDevices] = useState<MediaDeviceInfo[] | null>(null);
+  const [devices, setDevices] = useState<Array<MediaDeviceInfo> | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const supported = bridge.systemAudioSupported === true;
@@ -39,7 +39,7 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
   useEffect(() => {
     let live = true;
     if (!navigator.mediaDevices?.enumerateDevices) { setDevices([]); return undefined; }
-    listInputDevices(browserDiscovery).then((list) => { if (live) setDevices(list); }, () => { if (live) setDevices([]); });
+    listInputDevices(browserDiscovery).then((list) => { if (live) { setDevices(list); } }, () => { if (live) { setDevices([]); } });
     return () => { live = false; };
   }, []);
 
@@ -64,7 +64,7 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
           <NameField label="New folder name" placeholder="Folder name"
             onSubmit={async (name) => {
               const result = await library.getState().createFolder(name);
-              if (result.ok) void set({ folderId: result.value.id });
+              if (result.ok) { void set({ folderId: result.value.id }); }
               return result;
             }}
             onDone={() => setCreating(false)} />
@@ -212,7 +212,7 @@ function RecordBody() {
   const capsuleRef = useRef<HTMLButtonElement | null>(null);
   const ready = library?.state === 'ready';
 
-  useEffect(() => { if (ready && !loaded) void recording.getState().loadOptions(); }, [ready, loaded, recording]);
+  useEffect(() => { if (ready && !loaded) { void recording.getState().loadOptions(); } }, [ready, loaded, recording]);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
   const folderName = folders.find((f) => f.id === options.folderId)?.name ?? folders.find((f) => f.system)?.name ?? 'Inbox';
   const start = () => { void recording.getState().start(); };
@@ -235,10 +235,10 @@ function RecordBody() {
   }
 
   if (live) {
-    const hoverOpen = () => { window.clearTimeout(hoverTimer.current); if (!rowOpenNow.current) setRow(true, true); };
+    const hoverOpen = () => { window.clearTimeout(hoverTimer.current); if (!rowOpenNow.current) { setRow(true, true); } };
     const hoverClose = () => {
       window.clearTimeout(hoverTimer.current);
-      if (rowByHover.current) hoverTimer.current = window.setTimeout(() => { if (rowByHover.current) setRow(false); }, 350);
+      if (rowByHover.current) { hoverTimer.current = window.setTimeout(() => { if (rowByHover.current) { setRow(false); } }, 350); }
     };
     return (
       <span className="kb-capwrap" onMouseEnter={hoverOpen} onMouseLeave={hoverClose} data-testid="record-capsule">
@@ -297,7 +297,7 @@ function RecordBody() {
     <span className="kb-recgo" data-testid="record-capsule">
       <Tooltip text={disabledReason ?? `Record into ${folderName}`} describes>
         <button ref={recordRef} type="button" className="kb-capsule kb-capsule--go" aria-disabled={!ready || phase === 'starting' || undefined}
-          onClick={() => { if (ready && phase === 'idle') startFromButton(); }}>
+          onClick={() => { if (ready && phase === 'idle') { startFromButton(); } }}>
           {phase === 'starting' && !mic.held
             ? <StippleRing className="kb-spinner kb-spinner--inline kb-spinner--onfill" />
             : <Icon name="mic" size={14} play={mic.play} />}
@@ -306,7 +306,7 @@ function RecordBody() {
       </Tooltip>
       <button ref={folderRef} type="button" className="kb-capsule kb-capsule--folder" aria-haspopup="dialog" aria-expanded={menuOpen}
         aria-label={`Recording folder and sound: ${folderName}`} aria-disabled={!ready || undefined}
-        onClick={() => { if (ready) setMenuOpen((v) => !v); }}>
+        onClick={() => { if (ready) { setMenuOpen((v) => !v); } }}>
         <span className="kb-capsule__folder">{folderName}</span>
         <Icon name="chevronDown" size={12} />
       </button>

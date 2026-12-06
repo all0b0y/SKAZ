@@ -11,8 +11,8 @@ const ready = async () => {
 };
 const paste = (input: HTMLElement, text: string) => fireEvent.paste(input, { clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') } });
 type Call = { method: string; path: string; body?: unknown };
-const sentBody = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body as Record<string, unknown> | undefined;
-const textAdds = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.path === '/kb/materials/text');
+const sentBody = (calls: Array<Call>) => calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body as Record<string, unknown> | undefined;
+const textAdds = (calls: Array<Call>) => calls.filter((c) => c.method === 'POST' && c.path === '/kb/materials/text');
 
 const long = (n: number) => 'x'.repeat(n);
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n');
@@ -47,7 +47,7 @@ describe('Long paste becomes an attachment', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    const text = `Notes on entropy.\n\n${long(2_500)}`;
+    const text = `Notes on entropy.\n\n${long(2500)}`;
     paste(input, text);
     const chips = await screen.findByRole('list', { name: 'Draft attachments' });
     await user.click(within(chips).getByRole('button', { name: /^Show the pasted text/ }));
@@ -68,7 +68,7 @@ describe('Long paste becomes an attachment', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    paste(input, long(3_000));
+    paste(input, long(3000));
     await user.click(within(await screen.findByRole('list', { name: 'Draft attachments' })).getByRole('button', { name: /^Show the pasted text/ }));
     await user.click(within(screen.getByRole('dialog', { name: 'Pasted text' })).getByRole('checkbox', { name: 'In wiki' }));
     await user.keyboard('{Escape}');
@@ -101,9 +101,9 @@ describe('Long paste becomes an attachment', () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const input = await ready();
-    paste(input, long(2_001));
+    paste(input, long(2001));
     await user.click(within(await screen.findByRole('list', { name: 'Draft attachments' })).getByRole('button', { name: 'Paste as text' }));
-    expect(input.textContent).toBe(long(2_001));
+    expect(input.textContent).toBe(long(2001));
     expect(screen.queryByRole('list', { name: 'Draft attachments' })).not.toBeInTheDocument();
   });
 
@@ -111,15 +111,15 @@ describe('Long paste becomes an attachment', () => {
     renderKb({ world: chatWorld() });
     const input = await ready();
     input.focus();
-    paste(input, long(2_100));
+    paste(input, long(2100));
     await screen.findByRole('list', { name: 'Draft attachments' });
     fireEvent.keyDown(input, { key: 'z', metaKey: true });
-    expect(input.textContent).toBe(long(2_100));
+    expect(input.textContent).toBe(long(2100));
     expect(screen.queryByRole('list', { name: 'Draft attachments' })).not.toBeInTheDocument();
 
     input.replaceChildren();
     fireEvent.input(input);
-    paste(input, long(2_200));
+    paste(input, long(2200));
     await screen.findByRole('list', { name: 'Draft attachments' });
     fireEvent.input(input); // the user typed something after the paste
     const undo = fireEvent.keyDown(input, { key: 'z', ctrlKey: true });
@@ -131,7 +131,7 @@ describe('Long paste becomes an attachment', () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const input = await ready();
-    paste(input, long(2_345));
+    paste(input, long(2345));
     await user.click(within(await screen.findByRole('list', { name: 'Draft attachments' })).getByRole('button', { name: 'Remove Pasted text · 2,345 characters' }));
     expect(screen.queryByRole('list', { name: 'Draft attachments' })).not.toBeInTheDocument();
   });

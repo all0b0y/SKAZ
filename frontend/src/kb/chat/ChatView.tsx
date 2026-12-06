@@ -38,8 +38,8 @@ import { ChatTabStrip, maxScrollTop, useScopedReadingAnchor, type ChatTabItem } 
 /** What waits for the user in this chat, for the message field's hint (P4, Q-A2): nothing blocks typing. */
 function waitingHint(chat: KbChat | null): string | null {
   const parts = chat?.messages.flatMap((m) => partsOf(m)) ?? [];
-  if (parts.some((p) => p.type === 'question' && p.status === 'pending')) return 'Pick an option above, or just type…';
-  if (parts.some((p) => (p.type === 'permission' || p.type === 'web_search') && p.status === 'pending')) return 'You can keep typing — the request waits';
+  if (parts.some((p) => p.type === 'question' && p.status === 'pending')) { return 'Pick an option above, or just type…'; }
+  if (parts.some((p) => (p.type === 'permission' || p.type === 'web_search') && p.status === 'pending')) { return 'You can keep typing — the request waits'; }
   return null;
 }
 
@@ -50,7 +50,7 @@ function useNotice(): [string | null, (text: string | null, ms?: number) => void
   return [notice, (text: string | null, ms = 5000) => {
     setNotice(text);
     window.clearTimeout(timer.current);
-    if (text !== null) timer.current = window.setTimeout(() => setNotice(null), ms);
+    if (text !== null) { timer.current = window.setTimeout(() => setNotice(null), ms); }
   }];
 }
 
@@ -66,7 +66,7 @@ export const LEAVE_REDUCED_MS = 200;
 
 /** The empty view on screen: '' = the new, not yet created chat; an id = an open chat with no messages; null = none. */
 function emptyViewOf(s: ChatsData): string | null {
-  if (!s.currentId) return '';
+  if (!s.currentId) { return ''; }
   const chat = s.chats[s.currentId]?.chat;
   return chat && chat.messages.length === 0 ? s.currentId : null;
 }
@@ -99,7 +99,7 @@ function useFirstMessageLeave(chats: ChatsStore, reduced: boolean): LeaveState {
         const id = shown;
         store.setState({ leaving: id });
         window.clearTimeout(timer);
-        timer = window.setTimeout(() => { if (store.getState().leaving === id) store.setState({ leaving: null }); },
+        timer = window.setTimeout(() => { if (store.getState().leaving === id) { store.setState({ leaving: null }); } },
           reducedRef.current ? LEAVE_REDUCED_MS : LEAVE_MS);
       }
       shown = next;
@@ -134,7 +134,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   useLayoutEffect(() => {
     const pane = scopeRef.current;
     const stage = pane?.querySelector<HTMLElement>('.kb-chat__stage');
-    if (!pane || !stage || typeof ResizeObserver === 'undefined') return;
+    if (!pane || !stage || typeof ResizeObserver === 'undefined') { return; }
     const resize = () => stage.style.setProperty('--composer-space',
       `${Math.max(0, pane.getBoundingClientRect().bottom - stage.getBoundingClientRect().bottom)}px`);
     const observer = new ResizeObserver(resize);
@@ -161,14 +161,14 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     acceptsTarget: acceptsAttachmentDrop,
   });
   const stopReturnForFind = useCallback((position: ScrollToOptions) => {
-    if (returnLanding.current === null) return;
+    if (returnLanding.current === null) { return; }
     returnLanding.current = null;
     const el = scrollRef.current;
-    if (!el || typeof el.scrollTo !== 'function') return;
+    if (!el || typeof el.scrollTo !== 'function') { return; }
     el.scrollTo(position);
 
     // Chromium can deliver a final compositor update after the instant scroll.
-    const holdPosition = (event: Event) => { if (event.target === el) el.scrollTo(position); };
+    const holdPosition = (event: Event) => { if (event.target === el) { el.scrollTo(position); } };
     const release = () => el.removeEventListener('scroll', holdPosition, true);
     el.addEventListener('scroll', holdPosition, true);
     const frame = requestAnimationFrame(release);
@@ -209,10 +209,10 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   // repeated match inside the same reply; the marker syncs from the viewport as it stands.
   const searchInto = find.isOpen ? find.activeMatch?.messageId ?? null : null;
   const consumeSearch = anchors.consumeSearch;
-  useLayoutEffect(() => { if (searchInto !== null) consumeSearch(searchInto); }, [searchInto, consumeSearch]);
+  useLayoutEffect(() => { if (searchInto !== null) { consumeSearch(searchInto); } }, [searchInto, consumeSearch]);
   const questionActions = useQuestionActions(currentId, chat);
   const title = chat?.title ?? summary?.title ?? 'New chat';
-  const tabItems = useMemo<ChatTabItem[]>(() => openTabIds.map((id) => {
+  const tabItems = useMemo<Array<ChatTabItem>>(() => openTabIds.map((id) => {
     const itemSummary = list.find((c) => c.id === id);
     const itemChat = openChats[id]?.chat ?? null;
     const isActive = id === currentId;
@@ -248,7 +248,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       // Tab persistence and streaming follow use the same decision for each captured position.
       shouldFollow: (el) => {
         const near = nearBottom(el);
-        if (!near) anchorFlight.current = false;
+        if (!near) { anchorFlight.current = false; }
         return near && !anchorFlight.current;
       },
     },
@@ -259,18 +259,18 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const captureNowRef = useRef(readingAnchor.captureNow);
   captureNowRef.current = readingAnchor.captureNow;
   useEffect(() => chats.getState().registerBeforeSwitch((outgoingId) => {
-    if (outgoingId) captureNowRef.current(outgoingId);
+    if (outgoingId) { captureNowRef.current(outgoingId); }
   }), [chats]);
 
   useEffect(() => {
-    if (!currentId) return undefined;
-    if (!chats.getState().chats[currentId]) void chats.getState().load(currentId);
+    if (!currentId) { return undefined; }
+    if (!chats.getState().chats[currentId]) { void chats.getState().load(currentId); }
     return chats.getState().follow(currentId);
   }, [chats, currentId, open?.load]);
 
   const pageVisible = usePageVisible();
   useEffect(() => {
-    if (!hidden && pageVisible && currentId && summary?.unread) void chats.getState().markRead(currentId);
+    if (!hidden && pageVisible && currentId && summary?.unread) { void chats.getState().markRead(currentId); }
   }, [chats, currentId, summary?.unread, hidden, pageVisible]);
 
   // A notice or an error belongs to the chat it was about (QA D10).
@@ -288,7 +288,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   useLayoutEffect(() => {
     const intent = anchors.state.intent;
     const el = scrollRef.current;
-    if (!el || intent.kind === 'none') return;
+    if (!el || intent.kind === 'none') { return; }
     if (intent.kind === 'jumpToReply') {
       returnLanding.current = null;
       anchorFlight.current = !nearBottom(el, intent.top);
@@ -302,14 +302,14 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const captureReadingPosition = readingAnchor.captureNow;
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || !currentId || hidden || find.isOpen) return;
+    if (!el || !currentId || hidden || find.isOpen) { return; }
     const onScrollEnd = () => {
       const landing = returnLanding.current;
       returnLanding.current = null;
       // A manual interruption ends elsewhere. Only a completed return follows the grown bottom.
-      if (landing === null || Math.abs(el.scrollTop - landing) > 1) return;
+      if (landing === null || Math.abs(el.scrollTop - landing) > 1) { return; }
       const bottom = maxScrollTop(el);
-      if (bottom <= landing) return;
+      if (bottom <= landing) { return; }
       el.scrollTop = bottom;
       captureReadingPosition(currentId);
     };
@@ -329,7 +329,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     const closedFindHere = !hidden && findingChat.current !== null && findingChat.current === currentId && !find.isOpen;
     findingChat.current = find.isOpen ? currentId : null;
     const el = scrollRef.current;
-    if (!el || hidden || find.isOpen) return;
+    if (!el || hidden || find.isOpen) { return; }
     // B1: find gave the viewport back — any anchor flight from before it opened is over, and the
     // position A4 restored decides the stick again (A4 owns the restore; B1 clears only its guard).
     if (closedFindHere) { anchorFlight.current = false; stick.current = nearBottom(el); }
@@ -341,7 +341,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   }, [chat?.messages, replyLayoutReady, viewportHeight, leavingHere, currentId, hidden, find.isOpen]);
 
   const act = async (message: KbMessage, what: 'regenerate' | 'resume' | 'save') => {
-    if (!currentId || busy[message.id]) return;
+    if (!currentId || busy[message.id]) { return; }
     setBusy((running) => ({ ...running, [message.id]: what }));
     setActionError(null);
     const s = chats.getState();
@@ -352,12 +352,12 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       delete next[message.id];
       return next;
     });
-    if (chats.getState().currentId !== currentId) return;
-    if (!res.ok && what !== 'save') setActionError({ id: message.id, text: res.error });
-    else if (!res.ok) setNotice(res.error);
+    if (chats.getState().currentId !== currentId) { return; }
+    if (!res.ok && what !== 'save') { setActionError({ id: message.id, text: res.error }); }
+    else if (!res.ok) { setNotice(res.error); }
     else if (what === 'save' && res.value) {
       // Decision 9: what was left out stays readable a little longer than a plain notice.
-      setNotice(savedText(res.value), res.value.warning ? 10000 : undefined);
+      setNotice(savedText(res.value), res.value.warning ? 10_000 : undefined);
       openDoc({ type: 'page', id: res.value.id });
     }
   };
@@ -381,9 +381,9 @@ export function ChatView({ hidden }: { hidden: boolean }) {
 
   const showTabs = openTabIds.length > 1 || (!currentId && openTabIds.length > 0);
   const closeTab = (id: string) => {
-    if (id === currentId) readingAnchor.captureNow(id);
+    if (id === currentId) { readingAnchor.captureNow(id); }
     chats.getState().closeTab(id);
-    if (openTabIds.length <= 2) requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true }));
+    if (openTabIds.length <= 2) { requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true })); }
   };
   return (
     <section ref={scopeRef} className="kb-center" data-pane="center" aria-label="Chat" hidden={hidden} {...attachments.paneHandlers}>
@@ -393,7 +393,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           <>
             <RenameForm title={chat.title} onCancel={() => setRenaming(false)} onSave={async (next) => {
               const r = await chats.getState().rename(chat.id, next);
-              if (!r.ok) return r.error;
+              if (!r.ok) { return r.error; }
               setRenaming(false);
               return null;
             }} />
@@ -405,7 +405,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
               tabs={tabItems}
               activeId={currentId}
               onSelect={(id) => {
-                if (currentId && id !== currentId) readingAnchor.captureNow(currentId);
+                if (currentId && id !== currentId) { readingAnchor.captureNow(currentId); }
                 chats.getState().selectTab(id);
               }}
               onClose={closeTab}
@@ -425,7 +425,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
         {summary && <ShareButton label="Share chat" text={async () => {
           const result = await chats.getState().exportChat(summary.id);
-          if (!result.ok) throw new Error(result.error);
+          if (!result.ok) { throw new Error(result.error); }
           return result.value.markdown;
         }} />}
         {summary && <ChatMenu chat={summary} onNotice={setNotice} onRename={() => setRenaming(true)}
@@ -459,7 +459,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
                     onSave: () => void act(m, 'save'),
                     onCancelSave: async () => {
                       const res = await chats.getState().stop(chat.id, m.id, 'shaping');
-                      if (!res.ok && chats.getState().currentId === chat.id) setNotice(res.error);
+                      if (!res.ok && chats.getState().currentId === chat.id) { setNotice(res.error); }
                     },
                   }} />
                 )))}
@@ -472,7 +472,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           dash; a click jumps to that answer and takes the thread off the streaming bottom. While
           the find panel is open A4 owns the viewport, so the click does nothing until it closes. */}
       <ReplyAnchorRail ids={anchors.state.ids} activeId={anchors.state.activeId}
-        onGoToReply={(id) => { if (!find.isOpen) anchors.goToReply(id); }} />
+        onGoToReply={(id) => { if (!find.isOpen) { anchors.goToReply(id); } }} />
       {/* B1 (decision 04 §4): back to the newest message — only once the user left the bottom;
           its landing's scroll event re-sticks streaming (the explicit return, not a forced pull). */}
       <ReturnToLatest visible={!find.isOpen && anchors.state.showReturn} onReturn={anchors.returnToLatest} />
@@ -481,7 +481,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       {discussFinding && !discussFinding.material_id && (
         <DiscussPaperBar
           finding={discussFinding}
-          onAdded={() => { if (currentId) void chats.getState().load(currentId); }}
+          onAdded={() => { if (currentId) { void chats.getState().load(currentId); } }}
           onOpenMaterial={(id) => openDoc({ type: 'material', id })}
           onNotice={setNotice}
         />

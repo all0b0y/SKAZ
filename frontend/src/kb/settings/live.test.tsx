@@ -145,7 +145,7 @@ describe('Live settings (package 2)', () => {
   it('"Find now" without a ready agent says so next to the button, starts nothing and leads to Accounts & keys (QA A13)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
-    for (const a of world.agents.agents) a.state = 'not_installed';
+    for (const a of world.agents.agents) { a.state = 'not_installed'; }
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
     await user.click(within(dialog).getByRole('button', { name: 'Wiki' }));

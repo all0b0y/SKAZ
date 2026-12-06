@@ -12,17 +12,17 @@ export function useStudyPart(chatId: string, studyId: string): KbStudyPart | nul
   return useChats((s) => findStudy(s.chats[chatId]?.chat?.messages ?? [], studyId));
 }
 
-export function findStudy(messages: ReadonlyArray<{ parts: readonly { type: string }[] }>, studyId: string): KbStudyPart | null {
+export function findStudy(messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string }> }>, studyId: string): KbStudyPart | null {
   for (const m of messages) {
     const part = (m.parts as ReturnType<typeof partsOf>).find((p) => isStudyPart(p) && p.id === studyId);
-    if (part) return part as KbStudyPart;
+    if (part) { return part as KbStudyPart; }
   }
   return null;
 }
 
 /** Every study block of a chat, oldest first. */
-export function studyParts(messages: ReadonlyArray<{ parts: readonly { type: string }[] }>): KbStudyPart[] {
-  return messages.flatMap((m) => (m.parts as ReturnType<typeof partsOf>).filter(isStudyPart) as KbStudyPart[]);
+export function studyParts(messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string }> }>): Array<KbStudyPart> {
+  return messages.flatMap((m) => (m.parts as ReturnType<typeof partsOf>).filter(isStudyPart) as Array<KbStudyPart>);
 }
 
 /**
@@ -33,11 +33,11 @@ export function useOpenStudy(chatId: string | null): KbStudyPart | null {
   const messages = useChats((s) => (chatId ? s.chats[chatId]?.chat?.messages : undefined));
   const focus = useUi((s) => (chatId ? s.studyFocus[chatId] : undefined));
   return useMemo(() => {
-    if (!messages) return null;
+    if (!messages) { return null; }
     const parts = studyParts(messages);
     const away = parts.find((p) => p.place === 'panel');
-    if (away) return away;
-    if (!focus?.on) return null;
+    if (away) { return away; }
+    if (!focus?.on) { return null; }
     return parts.find((p) => p.id === focus.id) ?? null;
   }, [messages, focus]);
 }
@@ -73,20 +73,20 @@ export function useStudyActions(chatId: string, studyId: string): StudyActions {
 export function useStudyRoute(chatId: string): (part: KbStudyPart, to: StudyPlace) => Promise<ActionResult<KbStudyPart>> {
   const { client, chats, ui } = useServices();
   return useCallback(async (part, to) => {
-    if (part.place === to) return { ok: true, value: part };
+    if (part.place === to) { return { ok: true, value: part }; }
     chats.getState().applyPart(chatId, { ...part, place: to });
     ui.getState().focusStudy(chatId, part.id);
     const right = ui.getState().right;
     const shownBeside = right?.kind === 'study' && right.studyId === part.id;
-    if (to === 'panel') ui.getState().openStudy(chatId, part.id);
-    else if (shownBeside) ui.getState().closeDoc();
+    if (to === 'panel') { ui.getState().openStudy(chatId, part.id); }
+    else if (shownBeside) { ui.getState().closeDoc(); }
     try {
       const moved = await studyApi.move(client, part.id, { place: to });
       chats.getState().applyPart(chatId, moved);
       return { ok: true, value: moved };
     } catch (error) {
       chats.getState().applyPart(chatId, part);
-      if (to === 'panel') ui.getState().closeDoc();
+      if (to === 'panel') { ui.getState().closeDoc(); }
       return { ok: false, error: errorText(error) };
     }
   }, [client, chats, ui, chatId]);
@@ -113,7 +113,7 @@ export function useStudyPlacement(): void {
 
   const bringBack = useCallback((chat: string, studyId: string) => {
     const part = findStudy(chats.getState().chats[chat]?.chat?.messages ?? [], studyId);
-    if (!part || part.place !== 'panel') return;
+    if (!part || part.place !== 'panel') { return; }
     chats.getState().applyPart(chat, { ...part, place: 'chat' });
     void studyApi.move(client, studyId, { place: 'chat' }).then(
       (moved) => chats.getState().applyPart(chat, moved),
@@ -125,22 +125,22 @@ export function useStudyPlacement(): void {
   useEffect(() => {
     const before = lastShown.current;
     lastShown.current = right?.kind === 'study' ? { chatId: right.chatId, studyId: right.studyId } : null;
-    if (before && before.studyId !== shownId) bringBack(before.chatId, before.studyId);
+    if (before && before.studyId !== shownId) { bringBack(before.chatId, before.studyId); }
   }, [right, shownId, bringBack]);
 
   // A block that is beside the chat but not shown there: show it. Read the store again — the effect
   // above may just have brought this very block back (its panel was closed or replaced).
   useEffect(() => {
-    if (!chatId || !beside || shownId === beside.id) return;
-    if (findStudy(chats.getState().chats[chatId]?.chat?.messages ?? [], beside.id)?.place !== 'panel') return;
+    if (!chatId || !beside || shownId === beside.id) { return; }
+    if (findStudy(chats.getState().chats[chatId]?.chat?.messages ?? [], beside.id)?.place !== 'panel') { return; }
     ui.getState().openStudy(chatId, beside.id);
   }, [chatId, beside, shownId, ui, chats]);
 
   // A block left in the retired own window: the backend is told it is in the chat, once.
   useEffect(() => {
-    if (!chatId) return;
+    if (!chatId) { return; }
     for (const part of parts) {
-      if (part.place !== 'window' || settled.current.has(part.id)) continue;
+      if (part.place !== 'window' || settled.current.has(part.id)) { continue; }
       settled.current.add(part.id);
       void studyApi.move(client, part.id, { place: 'chat' }).then(
         (moved) => chats.getState().applyPart(chatId, moved),

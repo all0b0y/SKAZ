@@ -3,7 +3,7 @@ import { QuitController, type QuitDeps } from '../../../electron/quitController'
 
 interface Harness {
   controller: QuitController;
-  events: string[];
+  events: Array<string>;
   hasUnsent: { value: boolean };
   confirm: { value: boolean };
   resolveStop: () => void;
@@ -12,7 +12,7 @@ interface Harness {
 }
 
 function makeHarness(opts: { hasUnsent?: boolean; confirm?: boolean } = {}): Harness {
-  const events: string[] = [];
+  const events: Array<string> = [];
   const hasUnsent = { value: opts.hasUnsent ?? false };
   const confirm = { value: opts.confirm ?? false };
   let resolveStop = (): void => undefined;

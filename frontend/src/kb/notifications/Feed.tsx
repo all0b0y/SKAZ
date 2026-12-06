@@ -17,14 +17,14 @@ export function useOpenNotification() {
   const { ui, chats } = useServices();
   return (n: KbNotification) => {
     if (n.requires_action && !n.resolved_at) { ui.getState().openDecision(n.id); return; }
-    if (!n.subject) return;
+    if (!n.subject) { return; }
     if (n.subject.type === 'chat') {
       chats.getState().open(n.subject.id);
       ui.getState().showCenter('chat');
       return;
     }
     const ref = subjectRef(n.subject);
-    if (ref) ui.getState().openDocument(ref);
+    if (ref) { ui.getState().openDocument(ref); }
   };
 }
 
@@ -64,7 +64,7 @@ export function NotificationsFeed() {
       </div>
     );
   }
-  if (load !== 'ready' && items.length === 0) return <div className="kb-side__wait"><Spinner label="Loading notifications" size="sm" /></div>;
+  if (load !== 'ready' && items.length === 0) { return <div className="kb-side__wait"><Spinner label="Loading notifications" size="sm" /></div>; }
 
   const pending = pendingDecisions(items);
   const shown = filter === 'decide' ? pending : items;
@@ -77,7 +77,7 @@ export function NotificationsFeed() {
       ? await runNavigation(services, n, action)
       : await notifications.getState().resolve(n.id, action);
     setBusy(null);
-    if (!res.ok) setRowError({ id: n.id, text: res.error });
+    if (!res.ok) { setRowError({ id: n.id, text: res.error }); }
   };
 
   return (
@@ -128,7 +128,7 @@ export function NotificationsFeed() {
                         <span className="kb-note__actions">
                           <button type="button" className="kb-note__act is-quiet" onClick={async () => {
                             const ok = await bridge.showInFinder!({ kind: 'export', path: String(n.payload.path) }).catch(() => false);
-                            if (!ok) setRowError({ id: n.id, text: 'Finder couldn’t open that folder. It may have been moved or deleted.' });
+                            if (!ok) { setRowError({ id: n.id, text: 'Finder couldn’t open that folder. It may have been moved or deleted.' }); }
                           }}>Show in Finder</button>
                         </span>
                       )}
@@ -138,7 +138,7 @@ export function NotificationsFeed() {
                       {rowError?.id === n.id && <span className="kb-inline-error kb-inline-error--flat" role="alert">{rowError.text}</span>}
                     </div>
                     <button type="button" className="kb-note__x" aria-label={`Dismiss “${n.title}”`}
-                      onClick={async () => { const r = await notifications.getState().dismiss(n.id); if (!r.ok) setRowError({ id: n.id, text: r.error }); }}>
+                      onClick={async () => { const r = await notifications.getState().dismiss(n.id); if (!r.ok) { setRowError({ id: n.id, text: r.error }); } }}>
                       <Icon name="close" size={12} />
                     </button>
                   </m.li>

@@ -73,7 +73,7 @@ export function LibraryPanel() {
     );
   }
   const body = openFolderId ? <FolderView folderId={openFolderId} /> : <Overview />;
-  if (!library.indexing) return body;
+  if (!library.indexing) { return body; }
   return (
     <>
       <p className="kb-side__note kb-muted" data-testid="library-indexing">
@@ -114,7 +114,7 @@ function MaterialRow({ material, tone, meta, sel, drag }: {
 
 /** The side panel's materials list: select several (compact bar), drag rows out (0.3.1 F3/F4). */
 function MaterialList({ items, label, labelledBy, resetKey, toneOf, metaOf }: {
-  items: KbMaterialSummary[];
+  items: Array<KbMaterialSummary>;
   label?: string;
   labelledBy?: string;
   resetKey: unknown;
@@ -228,7 +228,7 @@ function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: s
 
   const remove = async () => {
     const result = await store.getState().deleteFolder(folder.id);
-    if (!result.ok) setError(result.error);
+    if (!result.ok) { setError(result.error); }
   };
 
   return (
@@ -321,15 +321,15 @@ function FolderView({ folderId }: { folderId: string }) {
 
 /** Why the dragged items can't go into a folder (shown on the dimmed folders), or null. */
 function dropBlock(drag: ReturnType<typeof useItemsDrag>): string | null {
-  if (!drag) return null;
-  if (drag.items.some((i) => i.type !== 'material')) return 'Only materials go into folders';
+  if (!drag) { return null; }
+  if (drag.items.some((i) => i.type !== 'material')) { return 'Only materials go into folders'; }
   return drag.blocked;
 }
 
 /** Under "Folders" while a drag that can't land here is in progress: the reason, in words. */
 function DropNote() {
   const why = dropBlock(useItemsDrag());
-  if (!why) return null;
+  if (!why) { return null; }
   return <p className="kb-dropnote" role="status">{why}</p>;
 }
 
@@ -347,19 +347,19 @@ function useFolderDrop(folder: KbFolder) {
   const accepts = (e: DragEvent<HTMLElement>) => (hasDragItems(e.dataTransfer) ? !dropBlock(drag) : hasDragFiles(e.dataTransfer));
   const handlers = {
     onDragOver: (e: DragEvent<HTMLElement>) => {
-      if (!accepts(e)) return;
+      if (!accepts(e)) { return; }
       e.preventDefault();
       e.dataTransfer.dropEffect = hasDragItems(e.dataTransfer) ? 'move' : 'copy';
-      if (!over) setOver(true);
+      if (!over) { setOver(true); }
     },
     onDragLeave: () => setOver(false),
     onDrop: (e: DragEvent<HTMLElement>) => {
       setOver(false);
       if (hasDragItems(e.dataTransfer)) {
         e.preventDefault();
-        if (dropBlock(drag)) return;
+        if (dropBlock(drag)) { return; }
         const items = readDragItems(e.dataTransfer);
-        if (!items || items.some((i) => i.type !== 'material')) return;
+        if (!items || items.some((i) => i.type !== 'material')) { return; }
         const s = library.getState();
         const known = new Map([...s.materials, ...s.folderMaterials].map((m) => [m.id, m]));
         const list = items.map((i) => known.get(i.id)).filter((m): m is KbMaterialSummary => Boolean(m));
@@ -367,7 +367,7 @@ function useFolderDrop(folder: KbFolder) {
         void batch.move(list, folder.id);
         return;
       }
-      if (!hasDragFiles(e.dataTransfer)) return;
+      if (!hasDragFiles(e.dataTransfer)) { return; }
       e.preventDefault();
       const files = Array.from(e.dataTransfer.files ?? []);
       if (bridge.nativeIntake) {

@@ -44,14 +44,14 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
   ) : reason === 'unavailable' ? (
     <span className="kb-inline-error kb-inline-error--flat" role="alert">Obsidian couldn’t be opened for this. Check that the library is connected.</span>
   ) : null;
-  if (!bridge.openInObsidian) return { open: null, message: null };
+  if (!bridge.openInObsidian) { return { open: null, message: null }; }
   return { open: (target) => run(target, false), message };
 }
 
 /** Settings → Storage → Open in Obsidian: the library folder as an Obsidian vault. */
 export function ObsidianRow() {
   const { open, message } = useOpenInObsidian();
-  if (!open) return <span className="kb-muted">Works in the SKAZ desktop app.</span>;
+  if (!open) { return <span className="kb-muted">Works in the SKAZ desktop app.</span>; }
   return (
     <span className="kb-sound">
       <Button size="sm" icon="external" onClick={() => void open({ kind: 'library' })}>Open in Obsidian</Button>

@@ -33,7 +33,7 @@ describe('D: diagrams in chat answers and wiki pages', () => {
     // FIX-2 (migrated: the source and the error were part of the user's text): the request names the
     // stored diagram by its id; the backend reads its source from the answer and gives it to the agent
     // as data, with the error the app reported.
-    const body = sent()[0]!.body as { text: string; quotes: KbQuote[] };
+    const body = sent()[0]!.body as { text: string; quotes: Array<KbQuote> };
     expect(body.text).toContain('```mermaid');
     expect(body.text).not.toContain('A[Loss]');
     const shown = within(chat).getByRole('alert').textContent!.replace('Couldn’t draw this diagram: ', '');

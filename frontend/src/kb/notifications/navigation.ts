@@ -28,18 +28,18 @@ export async function runNavigation(
   const go = (section: 'explore' | 'materials' | 'chats') => {
     services.prefs.getState().set({ section, sideOpen: true });
     const ui = services.ui.getState();
-    if (ui.docExpanded) ui.toggleDocExpanded();
-    if (section === 'materials') ui.showCenter('materials');
-    if (section === 'chats') ui.showCenter('chat');
+    if (ui.docExpanded) { ui.toggleDocExpanded(); }
+    if (section === 'materials') { ui.showCenter('materials'); }
+    if (section === 'chats') { ui.showCenter('chat'); }
   };
   if (action === 'view_check') {
     const checkId = (n.payload as { job_id?: unknown }).job_id;
-    if (typeof checkId !== 'string') return { ok: false, error: 'This check is no longer available.' };
+    if (typeof checkId !== 'string') { return { ok: false, error: 'This check is no longer available.' }; }
     weeklySelection(services.client).setState({ checkId });
   }
   if (action === 'check_novelty') {
     const checkId = (n.payload as { job_id?: unknown }).job_id;
-    if (typeof checkId !== 'string') return { ok: false, error: 'This check is no longer available.' };
+    if (typeof checkId !== 'string') { return { ok: false, error: 'This check is no longer available.' }; }
     try {
       const check = await maintenanceCheck(services.client, checkId);
       if (check.candidate_ids.length === 0) {

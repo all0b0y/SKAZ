@@ -9,11 +9,11 @@ import { ArrowDown } from './glyphs';
  * but blank text between) are composed; anything else is drawn as before. The honest subset: an
  * arrow joins two stacked blocks (a row starts after it); a `link` inside a row is not drawn.
  */
-export interface AnswerRun { kind: 'answers'; parts: KbAnswerBlockPart[] }
+export interface AnswerRun { kind: 'answers'; parts: Array<KbAnswerBlockPart> }
 
 const MAX_BESIDE = 3;
 
-type Composable = { kind: string; part?: unknown; pieces?: ReadonlyArray<string | number>; slots?: readonly unknown[] };
+type Composable = { kind: string; part?: unknown; pieces?: ReadonlyArray<string | number>; slots?: ReadonlyArray<unknown> };
 
 function blank(block: Composable): boolean {
   return block.kind === 'inline' && (block.slots?.length ?? 0) === 0
@@ -25,13 +25,13 @@ function answerOf(block: Composable): KbAnswerBlockPart | null {
 }
 
 /** `blocks` with each composed run of answer blocks folded into one {@link AnswerRun}. */
-export function composeBlocks<B extends Composable>(blocks: readonly B[]): Array<B | AnswerRun> {
+export function composeBlocks<B extends Composable>(blocks: ReadonlyArray<B>): Array<B | AnswerRun> {
   const out: Array<B | AnswerRun> = [];
   for (const block of blocks) {
     const part = answerOf(block);
     if (part && (part.beside || part.link)) {
       let at = out.length - 1;
-      while (at >= 0 && blank(out[at] as Composable)) at -= 1;
+      while (at >= 0 && blank(out[at] as Composable)) { at -= 1; }
       const before = at >= 0 ? out[at]! : null;
       const prev = before && before.kind === 'answers' ? (before as AnswerRun)
         : before && answerOf(before as Composable) ? { kind: 'answers' as const, parts: [answerOf(before as Composable)!] } : null;
@@ -47,17 +47,17 @@ export function composeBlocks<B extends Composable>(blocks: readonly B[]): Array
 }
 
 /** The rows of a run: a `beside` block joins the row before it (up to 3), any other starts a row. */
-export function blockRows(parts: readonly KbAnswerBlockPart[]): KbAnswerBlockPart[][] {
-  const rows: KbAnswerBlockPart[][] = [];
+export function blockRows(parts: ReadonlyArray<KbAnswerBlockPart>): Array<Array<KbAnswerBlockPart>> {
+  const rows: Array<Array<KbAnswerBlockPart>> = [];
   for (const part of parts) {
     const last = rows.at(-1);
-    if (part.beside && last && last.length < MAX_BESIDE) last.push(part);
-    else rows.push([part]);
+    if (part.beside && last && last.length < MAX_BESIDE) { last.push(part); }
+    else { rows.push([part]); }
   }
   return rows;
 }
 
-export function AnswerBlocks({ parts }: { parts: readonly KbAnswerBlockPart[] }) {
+export function AnswerBlocks({ parts }: { parts: ReadonlyArray<KbAnswerBlockPart> }) {
   return (
     <div className="kb-blk-run">
       {blockRows(parts).map((row, i) => (
@@ -79,7 +79,7 @@ export function AnswerBlocks({ parts }: { parts: readonly KbAnswerBlockPart[] })
 }
 
 /** The block an arrow comes from: the one right before `part`. */
-function rowEnd(parts: readonly KbAnswerBlockPart[], part: KbAnswerBlockPart): string | undefined {
+function rowEnd(parts: ReadonlyArray<KbAnswerBlockPart>, part: KbAnswerBlockPart): string | undefined {
   const at = parts.indexOf(part);
   return at > 0 ? parts[at - 1]!.id : undefined;
 }

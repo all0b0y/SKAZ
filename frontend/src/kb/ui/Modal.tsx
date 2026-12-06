@@ -50,10 +50,14 @@ export function Modal(props: ModalProps) {
   // Give focus back on close, right after the commit (React restores the old focus during the
   // commit itself, so this is a passive effect) — never after the exit animation.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     return () => {
       const opener = openerRef.current;
-      if (opener && opener.isConnected) opener.focus({ preventScroll: true });
+      if (opener && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
     };
   }, [open]);
 
@@ -84,20 +88,28 @@ function ModalLayer({
     }
     // AnimatePresence can revive this same layer before its exit finishes.
     layerRef.current?.removeAttribute('inert');
-    const made: Element[] = [];
+    const made: Array<Element> = [];
     for (const child of Array.from(document.body.children)) {
-      if (child === layerRef.current || child.hasAttribute('inert') || child.tagName === 'SCRIPT') continue;
-      if (child.classList.contains('kb-modal-layer') || child.getAttribute('role') === 'tooltip') continue;
+      if (child === layerRef.current || child.hasAttribute('inert') || child.tagName === 'SCRIPT') {
+        continue;
+      }
+      if (child.classList.contains('kb-modal-layer') || child.getAttribute('role') === 'tooltip') {
+        continue;
+      }
       child.setAttribute('inert', '');
       made.push(child);
     }
-    return () => { for (const el of made) el.removeAttribute('inert'); };
+    return () => { for (const el of made) { el.removeAttribute('inert'); } };
   }, [present]);
 
   useEffect(() => {
-    if (!present) return;
+    if (!present) {
+      return;
+    }
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog) {
+      return;
+    }
     const target = initialFocusRef?.current ?? (initialFocus === 'dialog' ? dialog : focusableIn(dialog)[0] ?? dialog);
     target.focus({ preventScroll: true });
   }, [initialFocusRef, initialFocus, present]);
@@ -106,16 +118,28 @@ function ModalLayer({
   // the topmost dialog still closes, as if the focus were in it (QA A32, A29). Inside a dialog
   // its own handler below decides.
   useEffect(() => {
-    if (!present) return undefined;
+    if (!present) {
+      return undefined;
+    }
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
       const active = document.activeElement;
-      if (active && active !== document.body && active.closest('.kb-modal-layer')) return;
+      if (active && active !== document.body && active.closest('.kb-modal-layer')) {
+        return;
+      }
       const layers = Array.from(document.querySelectorAll('.kb-modal-layer:not([data-closing])'));
-      if (layers[layers.length - 1] !== layerRef.current) return;
+      if (layers[layers.length - 1] !== layerRef.current) {
+        return;
+      }
       event.preventDefault();
-      if (dismissOnEscape) onCloseRef.current();
-      else dialogRef.current?.focus({ preventScroll: true });
+      if (dismissOnEscape) {
+        onCloseRef.current();
+      }
+      else {
+        dialogRef.current?.focus({ preventScroll: true });
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -124,12 +148,18 @@ function ModalLayer({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.stopPropagation();
-      if (dismissOnEscape) onCloseRef.current();
+      if (dismissOnEscape) {
+        onCloseRef.current();
+      }
       return;
     }
-    if (event.key !== 'Tab') return;
+    if (event.key !== 'Tab') {
+      return;
+    }
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog) {
+      return;
+    }
     const items = focusableIn(dialog);
     const first = items[0];
     const last = items[items.length - 1];
@@ -156,7 +186,7 @@ function ModalLayer({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1, transition: SPRING_LARGE }}
         exit={{ opacity: 0, transition: EXIT }}
-        onMouseDown={() => { if (dismissOnScrim) onCloseRef.current(); }}
+        onMouseDown={() => { if (dismissOnScrim) { onCloseRef.current(); } }}
         data-testid={testId ? `${testId}-scrim` : undefined}
       />
       <m.div

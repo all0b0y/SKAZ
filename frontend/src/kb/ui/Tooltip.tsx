@@ -27,7 +27,9 @@ function heat() {
 }
 function cool() {
   warmth.open = Math.max(0, warmth.open - 1);
-  if (warmth.open > 0 || !warmth.warm) return;
+  if (warmth.open > 0 || !warmth.warm) {
+    return;
+  }
   window.clearTimeout(warmth.cool);
   warmth.cool = window.setTimeout(() => { warmth.warm = false; warmth.cool = undefined; }, TOOLTIP_WARM_MS);
 }
@@ -79,7 +81,7 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
   const open = entrance !== null;
 
   const reveal = useCallback((how: Entrance) => {
-    if (!openRef.current) heat(); // shown again while open (hover, then focus): counted once
+    if (!openRef.current) { heat(); } // shown again while open (hover, then focus): counted once
     openRef.current = true;
     setEntrance(how);
   }, []);
@@ -87,13 +89,21 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
     anchorRef.current = target;
     window.clearTimeout(timer.current);
     const cold = (): Entrance => (levelRef.current === 'full' ? 'rise' : levelRef.current === 'calm' ? 'fade' : 'none');
-    if (warmth.warm) reveal('none');
-    else if (immediate) reveal(cold());
-    else timer.current = window.setTimeout(() => reveal(cold()), TOOLTIP_WAIT_MS);
+    if (warmth.warm) {
+      reveal('none');
+    }
+    else if (immediate) {
+      reveal(cold());
+    }
+    else {
+      timer.current = window.setTimeout(() => reveal(cold()), TOOLTIP_WAIT_MS);
+    }
   }, [reveal]);
   const hide = useCallback(() => {
     window.clearTimeout(timer.current);
-    if (openRef.current) cool();
+    if (openRef.current) {
+      cool();
+    }
     openRef.current = false;
     setEntrance(null);
     setPos(null);
@@ -101,18 +111,24 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
 
   useEffect(() => () => {
     window.clearTimeout(timer.current);
-    if (openRef.current) cool();
+    if (openRef.current) {
+      cool();
+    }
     openRef.current = false;
   }, []);
   useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') hide(); };
+    if (!open) {
+      return undefined;
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { hide(); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, hide]);
 
   useLayoutEffect(() => {
-    if (!open || !anchorRef.current || !tipRef.current) return;
+    if (!open || !anchorRef.current || !tipRef.current) {
+      return;
+    }
     const a = anchorRef.current.getBoundingClientRect();
     const t = tipRef.current.getBoundingClientRect();
     setPos(placePopup(a, { width: t.width, height: t.height }, placement, boundaryFor(anchorRef.current, { placement, scope: 'window' })));
@@ -124,11 +140,15 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
     onMouseLeave: (event) => { child.props.onMouseLeave?.(event); hide(); },
     onFocus: (event) => {
       child.props.onFocus?.(event);
-      if (event.currentTarget.matches(':focus-visible')) show(event.currentTarget, true);
+      if (event.currentTarget.matches(':focus-visible')) {
+        show(event.currentTarget, true);
+      }
     },
     onBlur: (event) => { child.props.onBlur?.(event); hide(); },
   };
-  if (describes && open) props['aria-describedby'] = id;
+  if (describes && open) {
+    props['aria-describedby'] = id;
+  }
 
   return (
     <>

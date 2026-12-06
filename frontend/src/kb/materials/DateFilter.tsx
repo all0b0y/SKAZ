@@ -19,7 +19,7 @@ export function DateFilter({ window, onChange, now = new Date().getFullYear() }:
     const current = window !== null && window.from === w.from && window.to === w.to;
     return { id: `y${years}`, label: `${label} (${w.from}–${w.to})`, disabled: current, note: current ? 'now' : undefined, onSelect: () => onChange(w) };
   };
-  const items: MenuItem[] = [
+  const items: Array<MenuItem> = [
     choice(2, 'This year and last'), choice(3, 'Last 3 years'), choice(5, 'Last 5 years'), choice(10, 'Last 10 years'),
     { id: 'any', label: 'Any time', disabled: window === null, onSelect: () => onChange(null) },
   ];

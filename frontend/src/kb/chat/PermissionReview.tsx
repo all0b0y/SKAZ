@@ -11,7 +11,7 @@ function usePermissionPart(chatId: string, partId: string): KbPermissionPart | n
     const chat = s.chats[chatId]?.chat;
     for (const m of chat?.messages ?? []) {
       const part = partsOf(m).find((p) => p.type === 'permission' && p.id === partId);
-      if (part) return part as KbPermissionPart;
+      if (part) { return part as KbPermissionPart; }
     }
     return null;
   });

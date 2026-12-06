@@ -15,12 +15,12 @@ export interface ExternalAttachmentBoundaryOptions {
   acceptsTarget?: (target: EventTarget | null) => boolean;
 }
 
-function clipboardImages(clipboard: DataTransfer): File[] {
-  const files: File[] = [];
+function clipboardImages(clipboard: DataTransfer): Array<File> {
+  const files: Array<File> = [];
   for (const item of Array.from(clipboard.items ?? [])) {
-    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
+    if (item.kind !== 'file' || !item.type.startsWith('image/')) { continue; }
     const file = item.getAsFile();
-    if (file) files.push(file);
+    if (file) { files.push(file); }
   }
   return files.length ? files : Array.from(clipboard.files ?? []).filter((file) => file.type.startsWith('image/'));
 }
@@ -43,19 +43,19 @@ export function useExternalAttachmentBoundary({ chatId, store, intake, inWiki, a
 
   useEffect(() => {
     const finish = () => {
-      if (!drag.current) return;
+      if (!drag.current) { return; }
       drag.current = null;
       setOverChat(null);
     };
     const cancel = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !drag.current) return;
+      if (event.key !== 'Escape' || !drag.current) { return; }
       drag.current.cancelled = true;
       setOverChat(null);
     };
     const resumePointer = (event: PointerEvent) => {
       // Normal pointer input resumes after an external drop/cancellation outside the window.
       // A dragenter with no related target can also be the old gesture coming back.
-      if (event.isTrusted && (event.type === 'pointerdown' || event.buttons === 0)) finish();
+      if (event.isTrusted && (event.type === 'pointerdown' || event.buttons === 0)) { finish(); }
     };
     window.addEventListener('keydown', cancel, true);
     window.addEventListener('drop', finish);
@@ -75,8 +75,8 @@ export function useExternalAttachmentBoundary({ chatId, store, intake, inWiki, a
     target instanceof Node && pane.contains(target) && (acceptsTarget?.(target) ?? true);
 
   const track = (event: DragEvent<HTMLElement>) => {
-    if (chatId === null || event.defaultPrevented || !isExternalFileDrag(event.dataTransfer)) return null;
-    if (!insideZone(event.currentTarget, event.target)) return null;
+    if (chatId === null || event.defaultPrevented || !isExternalFileDrag(event.dataTransfer)) { return null; }
+    if (!insideZone(event.currentTarget, event.target)) { return null; }
     const active = drag.current ?? (drag.current = { chatId, cancelled: false, over: true });
     active.over = true;
     return active;
@@ -86,25 +86,25 @@ export function useExternalAttachmentBoundary({ chatId, store, intake, inWiki, a
     onDragEnter: track,
     onDragOver: (event: DragEvent<HTMLElement>) => {
       const active = track(event);
-      if (!active) return;
+      if (!active) { return; }
       event.preventDefault();
       event.dataTransfer.dropEffect = active.cancelled ? 'none' : 'copy';
-      if (!active.cancelled) setOverChat(active.chatId);
+      if (!active.cancelled) { setOverChat(active.chatId); }
     },
     onDragLeave: (event: DragEvent<HTMLElement>) => {
-      if (!drag.current) return;
-      if (insideZone(event.currentTarget, event.relatedTarget)) return;
+      if (!drag.current) { return; }
+      if (insideZone(event.currentTarget, event.relatedTarget)) { return; }
       drag.current.over = false;
       setOverChat(null);
     },
     onDrop: (event: DragEvent<HTMLElement>) => {
-      if (chatId === null || event.defaultPrevented || !isExternalFileDrag(event.dataTransfer)) return;
-      if (!insideZone(event.currentTarget, event.target)) return;
+      if (chatId === null || event.defaultPrevented || !isExternalFileDrag(event.dataTransfer)) { return; }
+      if (!insideZone(event.currentTarget, event.target)) { return; }
       event.preventDefault();
       const previous = drag.current;
       drag.current = null;
       setOverChat(null);
-      if (previous && (!previous.over || previous.cancelled || previous.chatId !== chatId)) return;
+      if (previous && (!previous.over || previous.cancelled || previous.chatId !== chatId)) { return; }
       const files = Array.from(event.dataTransfer.files ?? []);
       void store.getState().addExternal(chatId, 'drop', files, intake, inWiki);
     },
@@ -112,11 +112,11 @@ export function useExternalAttachmentBoundary({ chatId, store, intake, inWiki, a
 
   /** Returns true when an image-only paste replaces ordinary editor paste. Mixed paste keeps both. */
   const handlePaste = (event: PasteEvent): boolean => {
-    if (chatId === null || event.defaultPrevented || !event.clipboardData) return false;
+    if (chatId === null || event.defaultPrevented || !event.clipboardData) { return false; }
     const images = clipboardImages(event.clipboardData);
-    if (!images.length) return false;
+    if (!images.length) { return false; }
     const imageOnly = !event.clipboardData.getData('text/plain');
-    if (imageOnly) event.preventDefault();
+    if (imageOnly) { event.preventDefault(); }
     void store.getState().addExternal(chatId, 'clipboard', images, intake, inWiki);
     return imageOnly;
   };

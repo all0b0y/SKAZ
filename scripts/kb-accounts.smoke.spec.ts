@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 
 // Accounts & keys v3 (confirmed 2026-10-21, .dev/ui-redesign/accounts/accounts-v3.html, frames3/):
 // the real Settings screen on the browser fake (harness `accounts=v3`): Hermes chips, a provider's
@@ -19,7 +21,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (b: Box) => b.x + b.width;
@@ -59,7 +61,7 @@ async function settled(dialog: Locator) {
   let last = '';
   for (let i = 0; i < 40; i += 1) {
     const now = JSON.stringify(await dialog.boundingBox());
-    if (now === last) return;
+    if (now === last) { return; }
     last = now;
     await page.waitForTimeout(60);
   }
@@ -68,16 +70,16 @@ async function settled(dialog: Locator) {
 /** Nothing in a window or the settings pane scrolls sideways or sticks out of its frame. */
 async function checkInside(frame: Locator, name: string) {
   const problems = await frame.evaluate((el) => {
-    const out: string[] = [];
+    const out: Array<string> = [];
     const f = el.getBoundingClientRect();
     const describe = (n: Element) => `${n.tagName.toLowerCase()}.${String((n as HTMLElement).className).split(' ')[0]}`;
     for (const n of Array.from(el.querySelectorAll<HTMLElement>('*'))) {
       const cs = getComputedStyle(n);
-      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) out.push(`${describe(n)} scrolls sideways`);
+      if (cs.display === 'none' || cs.visibility === 'hidden') { continue; }
+      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) { out.push(`${describe(n)} scrolls sideways`); }
       const r = n.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || n.closest('.kb-addprovider__list')) continue;
-      if (r.left < f.left - 1 || r.right > f.right + 1) out.push(`${describe(n)} outside ${Math.round(r.left)}–${Math.round(r.right)}`);
+      if (r.width === 0 || r.height === 0 || n.closest('.kb-addprovider__list')) { continue; }
+      if (r.left < f.left - 1 || r.right > f.right + 1) { out.push(`${describe(n)} outside ${Math.round(r.left)}–${Math.round(r.right)}`); }
     }
     return out;
   });
@@ -102,7 +104,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
@@ -121,7 +123,7 @@ for (const theme of THEMES) {
       await expect(chips).toHaveText(['ChatGPT', 'OpenRouter', 'Add provider']);
       // The chips sit under the Hermes row's text, inside the pane.
       const pane = (await block.boundingBox())!;
-      for (const chip of await chips.all()) expect(right((await chip.boundingBox())!)).toBeLessThanOrEqual(right(pane) + 1);
+      for (const chip of await chips.all()) { expect(right((await chip.boundingBox())!)).toBeLessThanOrEqual(right(pane) + 1); }
       await expect(settings.getByRole('group', { name: 'Codex' }).getByRole('button', { name: 'More for Codex' })).toBeVisible();
       await expect(settings.getByRole('group', { name: 'OpenCode' }).getByRole('button', { name: 'Sign in' })).toBeVisible();
       await checkInside(settings.locator('.kb-settings__content').first(), `normal-${tag}`);
@@ -174,7 +176,7 @@ for (const theme of THEMES) {
       await block.scrollIntoViewIfNeeded();
       await shot(`adding-${tag}`);
       await page.evaluate(() => {
-        const w = (window as unknown as { __kbFake: { world: { hermesProviders: { terminal: { state: string }; providers: unknown[] } } } }).__kbFake.world;
+        const w = (window as unknown as { __kbFake: { world: { hermesProviders: { terminal: { state: string }; providers: Array<unknown> } } } }).__kbFake.world;
         w.hermesProviders.terminal.state = 'done';
         w.hermesProviders.providers.push({ id: 'kimi-coding', name: 'Kimi / Moonshot', order: 2, free_tier: null, credentials: [
           { index: 1, id: 'k1m1', label: 'api-key-1', auth_type: 'api_key', priority: 0, state: 'ready', until: null, detail: null, current: true },

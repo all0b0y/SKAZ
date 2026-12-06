@@ -18,7 +18,7 @@ const ROWS = [
 type Handlers = Pick<ListSelectionOptions, 'onOpen' | 'onAttach' | 'onDelete' | 'onMove' | 'onExport'>;
 
 /** A list the way the app wires it: a button per row that opens, the hook on top. */
-function List(props: Handlers & { resetKey?: string; label?: string; omit?: readonly string[]; busy?: boolean; inertAlpha?: boolean }) {
+function List(props: Handlers & { resetKey?: string; label?: string; omit?: ReadonlyArray<string>; busy?: boolean; inertAlpha?: boolean }) {
   const rows = ROWS.filter((r) => !props.omit?.includes(r.id));
   const sel = useListSelection({
     ids: rows.map((r) => r.id),
@@ -121,8 +121,12 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       fireEvent.pointerUp(alpha, { pointerId: 7 });
     } finally {
       cleanup();
-      if (before === undefined) delete document.documentElement.dataset.motion;
-      else document.documentElement.dataset.motion = before;
+      if (before === undefined) {
+        delete document.documentElement.dataset.motion;
+      }
+      else {
+        document.documentElement.dataset.motion = before;
+      }
       vi.useRealTimers();
     }
   });
@@ -188,14 +192,28 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
         const alpha = screen.getByRole('button', { name: /^Alpha/ });
         fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
         act(() => { vi.advanceTimersByTime(100); });
-        if (how === 'pointercancel') fireEvent.pointerCancel(alpha, { pointerId: 7 });
-        if (how === 'foreign-pointercancel') fireEvent.pointerCancel(alpha, { pointerId: 8 });
-        if (how === 'blur') fireEvent(window, new Event('blur'));
-        if (how === 'Escape') fireEvent.keyDown(document.body, { key: 'Escape' });
-        if (how === 'reset') view.rerender(<List resetKey="two" onOpen={onOpen} />);
-        if (how === 'unmount') view.unmount();
+        if (how === 'pointercancel') {
+          fireEvent.pointerCancel(alpha, { pointerId: 7 });
+        }
+        if (how === 'foreign-pointercancel') {
+          fireEvent.pointerCancel(alpha, { pointerId: 8 });
+        }
+        if (how === 'blur') {
+          fireEvent(window, new Event('blur'));
+        }
+        if (how === 'Escape') {
+          fireEvent.keyDown(document.body, { key: 'Escape' });
+        }
+        if (how === 'reset') {
+          view.rerender(<List resetKey="two" onOpen={onOpen} />);
+        }
+        if (how === 'unmount') {
+          view.unmount();
+        }
         act(() => { vi.advanceTimersByTime(400); });
-        if (how === 'unmount') expect(vi.getTimerCount()).toBe(0);
+        if (how === 'unmount') {
+          expect(vi.getTimerCount()).toBe(0);
+        }
         else {
           expect(selectedIds()).toEqual(how === 'foreign-pointercancel' ? ['a'] : []);
           fireEvent.pointerUp(alpha, { pointerId: 7 });
@@ -260,9 +278,15 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       await user.click(screen.getByRole('menuitem', { name: 'Choose…' }));
       const bar = screen.getByRole('toolbar', { name: 'Choose items' });
       const hint = within(bar).queryByText(/range/);
-      if (use <= 3) expect(hint).toBeInTheDocument();
-      else expect(hint).toBeNull();
-      if (use === 3) expect(hint).toHaveAttribute('data-last-use', 'true');
+      if (use <= 3) {
+        expect(hint).toBeInTheDocument();
+      }
+      else {
+        expect(hint).toBeNull();
+      }
+      if (use === 3) {
+        expect(hint).toHaveAttribute('data-last-use', 'true');
+      }
       if (use === 4) {
         await user.keyboard(' ');
         expect(selectedIds()).toEqual(['a']);
@@ -323,7 +347,9 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       for (const [i, r] of within(grid).getAllByRole('row').entries()) {
         vi.spyOn(r, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20 + i * 30, 210, 25));
       }
-      if (add) fireEvent.click(screen.getByRole('button', { name: /^Alpha/ }), { metaKey: true });
+      if (add) {
+        fireEvent.click(screen.getByRole('button', { name: /^Alpha/ }), { metaKey: true });
+      }
       fireEvent.pointerDown(list, { button: 0, isPrimary: true, pointerId: 17, clientX: 230, clientY: 150, metaKey: add });
       fireEvent.pointerMove(list, { pointerId: 17, clientX: 0, clientY: 25 });
       expect(document.querySelector('.kb-selection-band')).toBeInTheDocument();

@@ -24,10 +24,10 @@ export function ReaderHeader({
   typeLabel, typeIcon, typeStatus, expanded, onClose, onBack, onToggleExpanded, closeLabel = 'Close document', actions, more,
 }: ReaderHeaderProps) {
   useEffect(() => {
-    if (!onBack) return;
+    if (!onBack) { return; }
     const handleBack = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !(event.metaKey || event.ctrlKey)
-        || event.altKey || event.shiftKey || event.key !== '[') return;
+        || event.altKey || event.shiftKey || event.key !== '[') { return; }
       event.preventDefault();
       onBack();
     };

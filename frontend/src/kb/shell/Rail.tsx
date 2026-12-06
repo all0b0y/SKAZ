@@ -40,9 +40,13 @@ export function useBellPlay(): number {
     if (!ready) { before.current = null; return; }
     const was = before.current;
     before.current = unread;
-    if (was === null || unread <= was) return;
+    if (was === null || unread <= was) {
+      return;
+    }
     const now = Date.now();
-    if (movedAt.current !== null && now - movedAt.current < BELL_MIN_GAP_MS) return;
+    if (movedAt.current !== null && now - movedAt.current < BELL_MIN_GAP_MS) {
+      return;
+    }
     movedAt.current = now;
     replay();
   }, [ready, unread, replay]);
@@ -62,7 +66,9 @@ function useRailLabels() {
   const lastPointer = useRef(0);
 
   const set = useCallback((id: string | null) => {
-    if (shownRef.current !== null && id === null) warmUntil.current = Date.now() + LABEL_WARM_MS;
+    if (shownRef.current !== null && id === null) {
+      warmUntil.current = Date.now() + LABEL_WARM_MS;
+    }
     shownRef.current = id;
     setShown(id);
   }, []);
@@ -76,7 +82,9 @@ function useRailLabels() {
   }, [set]);
   const hide = useCallback((id: string) => {
     window.clearTimeout(timer.current);
-    if (shownRef.current === id) set(null);
+    if (shownRef.current === id) {
+      set(null);
+    }
   }, [set]);
 
   /** Focus that no pointer press just caused came from the keyboard (Tab, a dialog closing). */
@@ -93,8 +101,10 @@ function useRailLabels() {
     };
   }, []);
   useEffect(() => {
-    if (shown === null) return undefined;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') set(null); };
+    if (shown === null) {
+      return undefined;
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') { set(null); } };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [shown, set]);
@@ -136,7 +146,7 @@ function RailButton({ id, label, hint, icon, iconPlay, active = false, open = fa
       onClick={onClick}
       onMouseEnter={() => labels.show(id, false)}
       onMouseLeave={() => labels.hide(id)}
-      onFocus={() => { if (labels.fromKeyboard()) labels.show(id, true); }}
+      onFocus={() => { if (labels.fromKeyboard()) { labels.show(id, true); } }}
       onBlur={() => labels.hide(id)}
     >
       <Icon name={icon} size={18} className="kb-rail__icon" play={iconPlay} />
@@ -170,11 +180,15 @@ function useRailMarkY(nav: RefObject<HTMLElement | null>, activeId: string | nul
     };
     measure();
     const el = nav.current;
-    if (!el || activeId === null || typeof ResizeObserver === 'undefined') return undefined;
+    if (!el || activeId === null || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     const list = el.querySelector('.kb-rail__list');
-    if (list) ro.observe(list);
+    if (list) {
+      ro.observe(list);
+    }
     return () => ro.disconnect();
   }, [nav, activeId]);
   return y;

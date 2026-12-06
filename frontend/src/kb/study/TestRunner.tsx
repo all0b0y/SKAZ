@@ -21,8 +21,8 @@ export const optionKey = (i: number): string => String.fromCharCode(65 + i);
 
 /** Which option a key picks: A/B/C… or 1/2/3…; null for any other key. */
 function optionIndex(key: string): number | null {
-  if (/^[a-z]$/i.test(key)) return key.toUpperCase().charCodeAt(0) - 65;
-  if (/^[1-9]$/.test(key)) return Number(key) - 1;
+  if (/^[a-z]$/i.test(key)) { return key.toUpperCase().charCodeAt(0) - 65; }
+  if (/^[1-9]$/.test(key)) { return Number(key) - 1; }
   return null;
 }
 
@@ -44,33 +44,33 @@ export function TestRunner({ part, actions, onError, keys }: {
   const [busy, setBusy] = useState<string | null>(null);
   /** A question looked at again from the result (the attempt is finished; nothing is sent). */
   const [review, setReview] = useState<number | null>(null);
-  useEffect(() => { if (!part.result) setReview(null); }, [part.result]);
+  useEffect(() => { if (!part.result) { setReview(null); } }, [part.result]);
   const total = part.questions.length;
   const index = review ?? Math.min(part.position, Math.max(0, total - 1));
   const question = part.questions[index] ?? null;
   const act = async (what: string, call: () => Promise<KbStudyPart>) => {
-    if (busy) return false;
+    if (busy) { return false; }
     setBusy(what);
     onError(null);
     const res = await actions.run(call);
     setBusy(null);
-    if (!res.ok) onError(res.error);
+    if (!res.ok) { onError(res.error); }
     return res.ok;
   };
   const go = (position: number) => {
     const next = Math.max(0, Math.min(total - 1, position));
     if (review !== null) { setReview(next); return; }
-    if (next === part.position) return;
+    if (next === part.position) { return; }
     actions.optimistic({ ...part, position: next });
     void act('move', () => studyApi.move(client, part.id, { position: next }));
   };
 
   keys.current = (event: React.KeyboardEvent) => {
     const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) { return; }
+    if (event.metaKey || event.ctrlKey || event.altKey) { return; }
     const i = optionIndex(event.key);
-    if (i !== null && pick.current?.(i)) event.preventDefault();
+    if (i !== null && pick.current?.(i)) { event.preventDefault(); }
   };
 
   if (part.result && review === null) {
@@ -79,7 +79,7 @@ export function TestRunner({ part, actions, onError, keys }: {
       onRetake={(mistakes) => void act(mistakes ? 'mistakes' : 'retake', () => studyApi.retake(client, part.id, mistakes))}
       onReview={setReview} />;
   }
-  if (!question) return <div className="kb-st-stage"><p className="kb-st-empty">This test has no questions left.</p></div>;
+  if (!question) { return <div className="kb-st-stage"><p className="kb-st-empty">This test has no questions left.</p></div>; }
 
   const answeredAll = part.questions.every((q) => q.response?.checked || (q.type === 'open' && q.response?.text));
   const last = index === total - 1;
@@ -113,7 +113,7 @@ export function TestRunner({ part, actions, onError, keys }: {
   );
 }
 
-interface AnswerBody { choices?: string[]; text?: string }
+interface AnswerBody { choices?: Array<string>; text?: string }
 
 function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRecheck, onCount, onUnclear, onAsk }: {
   part: KbStudyPart; question: KbStudyQuestion; busy: string | null;
@@ -125,11 +125,11 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
   const [reviewOpen, setReviewOpen] = useState(false);
   const response = question.response;
   const checked = !!response?.checked;
-  const [picked, setPicked] = useState<string[]>(response?.choices ?? []);
+  const [picked, setPicked] = useState<Array<string>>(response?.choices ?? []);
   const [text, setText] = useState(response?.text ?? '');
-  useEffect(() => { if (response?.choices) setPicked(response.choices); }, [response?.choices]);
+  useEffect(() => { if (response?.choices) { setPicked(response.choices); } }, [response?.choices]);
   const choose = (id: string) => {
-    if (checked) return;
+    if (checked) { return; }
     setPicked((now) => (question.type === 'multi' ? (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]) : [id]));
   };
   const agent = agentName((part.engine ?? 'codex') as KbPermissionPart['engine']);
@@ -139,7 +139,7 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
   // The keyboard picks what a click would: nothing once checked or while a request runs.
   pick.current = (index) => {
     const option = options[index];
-    if (!option || checked || busy) return false;
+    if (!option || checked || busy) { return false; }
     choose(option.id);
     return true;
   };

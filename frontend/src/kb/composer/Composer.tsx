@@ -87,7 +87,7 @@ function seamFromPreflight(res: KbVisualPreflightResponse): { seam: VisualFallba
 type Dictation = { phase: 'idle' } | { phase: 'recording'; started: number } | { phase: 'transcribing' };
 
 function chosenAgent(chat: AgentChoice | null, draft: AgentChoice | null, agents: Parameters<typeof startingChoice>[0] | null) {
-  if (chat) return { engine: chat.engine, model: chat.model, effort: chat.effort };
+  if (chat) { return { engine: chat.engine, model: chat.model, effort: chat.effort }; }
   return draft ?? (agents ? startingChoice(agents, agents.default) : null);
 }
 
@@ -132,7 +132,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const [fallbacksByDraft, setFallbacksByDraft] = useState<DraftFallbackMap>({});
   const [pickerOpenSeq, setPickerOpenSeq] = useState(0);
   const chooseModelRef = useRef<HTMLButtonElement | null>(null);
-  const [draftSnapshot, setDraftSnapshot] = useState<{ text: string; mentions: KbRef[]; quotes: KbQuote[] }>({
+  const [draftSnapshot, setDraftSnapshot] = useState<{ text: string; mentions: Array<KbRef>; quotes: Array<KbQuote> }>({
     text: '',
     mentions: [],
     quotes: [],
@@ -154,7 +154,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     && (chats.getState().currentId ?? NEW_CHAT_DRAFT) === key
     && !draftState().getDraft(key).sending;
   const setError = (message: string | null) => draftState().setError(key, message);
-  const setAttachments = (change: (items: readonly DraftAttachment[]) => readonly DraftAttachment[]) =>
+  const setAttachments = (change: (items: ReadonlyArray<DraftAttachment>) => ReadonlyArray<DraftAttachment>) =>
     draftState().update(key, change);
   /** The card of the paste just made: ⌘Z right after it puts the text into the field instead. */
   const lastPaste = useRef<string | null>(null);
@@ -195,7 +195,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
 
   const refresh = useCallback(() => {
     const root = editorRef.current;
-    if (!root) return;
+    if (!root) { return; }
     setEmpty(isEmpty(root));
     const serialized = serialize(root);
     setDraftSnapshot({ text: serialized.text, mentions: serialized.mentions, quotes: serialized.quotes });
@@ -205,12 +205,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   }, []);
 
   useEffect(() => {
-    if (focusTick) editorRef.current?.focus({ preventScroll: true });
+    if (focusTick) { editorRef.current?.focus({ preventScroll: true }); }
   }, [focusTick]);
 
   useLayoutEffect(() => {
     const root = editorRef.current;
-    if (!root) return;
+    if (!root) { return; }
     setEditingLink(null);
     draftKey.current = key;
     lastPaste.current = null;
@@ -218,7 +218,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     drafts.delete(key);
     refresh();
     return () => {
-      if (!isEmpty(root)) drafts.set(key, Array.from(root.childNodes));
+      if (!isEmpty(root)) { drafts.set(key, Array.from(root.childNodes)); }
       clearEditor(root);
       draftKey.current = null;
     };
@@ -227,15 +227,15 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   // Items handed over from elsewhere (selection toolbar, decisions). After the chat switch above, so
   // a hand-off that opens another chat lands in that chat's field (QA D2).
   useEffect(() => {
-    if (!queued || !paneActive) return;
+    if (!queued || !paneActive) { return; }
     const root = editorRef.current;
-    if (!root) return;
+    if (!root) { return; }
     const items = services.composer.getState().take();
     for (const item of items) {
-      if (item.kind === 'quote') insertToken(root, { kind: 'quote', quote: item.quote });
-      else if (item.kind === 'mention') insertToken(root, { kind: 'mention', ref: item.ref });
-      else if (item.kind === 'selection') selectionStore?.getState().set(item.selection); // P3-c: the chip
-      else insertText(root, item.text);
+      if (item.kind === 'quote') { insertToken(root, { kind: 'quote', quote: item.quote }); }
+      else if (item.kind === 'mention') { insertToken(root, { kind: 'mention', ref: item.ref }); }
+      else if (item.kind === 'selection') { selectionStore?.getState().set(item.selection); } // P3-c: the chip
+      else { insertText(root, item.text); }
     }
     refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -245,7 +245,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   // A material deleted while it is referenced here (QA B8): its token is marked and its
   // attachment says so; neither can be sent.
   useEffect(() => {
-    if (editorRef.current) markGone(editorRef.current, gone);
+    if (editorRef.current) { markGone(editorRef.current, gone); }
     draftState().update(key, (list) => (list.some((a) => a.materialId && gone.has(a.materialId) && a.state !== 'failed')
       ? list.map((a) => (a.materialId && gone.has(a.materialId) ? { ...a, state: 'failed', error: 'This material was deleted.' } : a))
       : list));
@@ -255,7 +255,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
 
   const pickMention = (option: MentionOption) => {
     const root = editorRef.current;
-    if (!root || !canChangeDraft()) return;
+    if (!root || !canChangeDraft()) { return; }
     insertToken(root, { kind: 'mention', ref: option.ref }, mention);
     setMention(null);
     setActive(0);
@@ -273,9 +273,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     });
 
   const chooseFiles = async (replaceKey?: string) => {
-    if (!canChangeDraft() || choosingFiles.current.has(key)) return;
+    if (!canChangeDraft() || choosingFiles.current.has(key)) { return; }
     choosingFiles.current.add(key);
-    let files: DraftFile[];
+    let files: Array<DraftFile>;
     try {
       const native = bridge.nativeIntake;
       if (native) {
@@ -295,7 +295,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         files = chosen.map(({ name, path }) => ({
           name,
           load: () => prepareSpeechFile(name, extensionOf(path), async () => {
-            if (!inboxId) throw new Error('Connect the library first.');
+            if (!inboxId) { throw new Error('Connect the library first.'); }
             return saveMaterial('file', path, inboxId);
           }),
         }));
@@ -330,14 +330,14 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const context = openContext();
   const latestContext = useRef(openContext);
   useLayoutEffect(() => { latestContext.current = openContext; }, [openContext]);
-  const admissionKey = (text: string, value: typeof draftSnapshot, ids: readonly string[], keys: readonly string[]) =>
+  const admissionKey = (text: string, value: typeof draftSnapshot, ids: ReadonlyArray<string>, keys: ReadonlyArray<string>) =>
     JSON.stringify([choice?.engine, choice?.model, text, value.mentions, value.quotes, ids, keys, context]);
   const displayedKey = admissionKey(draftSnapshot.text, draftSnapshot, readyAttachmentIds, readyAttachmentKeys);
   const cachedFallback = getDraftFallback(fallbacksByDraft, key);
   const activeFallback = cachedFallback?.requestKey === displayedKey ? cachedFallback : null;
 
   useEffect(() => {
-    if (sending || !paneActive) return;
+    if (sending || !paneActive) { return; }
     if (!hasVisualCandidate || !choice) {
       setFallbacksByDraft((prev) => clearDraftFallback(prev, key));
       return;
@@ -345,7 +345,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     let cancelled = false;
     // Display can wait for a typing pause. Submit checks its own snapshot immediately.
     const timer = window.setTimeout(() => {
-      if (draftState().getDraft(key).sending) return;
+      if (draftState().getDraft(key).sending) { return; }
       void client.call('POST /kb/chats/visual-preflight', {
         body: {
           chat_id: chatId,
@@ -358,7 +358,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           context: openContext(),
         },
       }).then((res) => {
-        if (cancelled) return;
+        if (cancelled) { return; }
         if (!res.requires_visual || res.supported) {
           setFallbacksByDraft((prev) => {
             const refusal = prev[key];
@@ -401,14 +401,14 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   ]);
 
   const chooseAgent = async (next: AgentChoice) => {
-    if (changingAgent.current.has(key) || sameChoice(choice, next)) return;
+    if (changingAgent.current.has(key) || sameChoice(choice, next)) { return; }
     changingAgent.current.add(key);
-    if (paneActive && draftKey.current === key) activation.current = {};
+    if (paneActive && draftKey.current === key) { activation.current = {}; }
     setError(null);
     try {
       const result = await chats.getState().setAgent(chatId, next);
-      if (!result.ok) setError(result.error);
-      else services.agents.getState().noteLastChoice(next.engine, next.model, next.effort);
+      if (!result.ok) { setError(result.error); }
+      else { services.agents.getState().noteLastChoice(next.engine, next.model, next.effort); }
     } finally {
       changingAgent.current.delete(key);
     }
@@ -420,16 +420,16 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const quickReason = blocker ?? (!agentReady ? unavailable : blocked ? 'The agent is still answering' : null);
   const askQuick = async (text: string) => {
     const draft = draftState().getDraft(key);
-    if (!recId || !canChangeDraft() || choosingFiles.current.has(key) || attachmentSendBlocker(draft.attachments) || quickReason) return;
+    if (!recId || !canChangeDraft() || choosingFiles.current.has(key) || attachmentSendBlocker(draft.attachments) || quickReason) { return; }
     draftState().setSending(key, true);
     setError(null);
     const result = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [recId] }, openContext());
     draftState().setSending(key, false);
-    if (!result.ok) setError(result.error);
+    if (!result.ok) { setError(result.error); }
   };
   const prefillQuick = (text: string) => {
     const root = editorRef.current;
-    if (!root || !recId || !paneActive || sending || quickReason) return;
+    if (!root || !recId || !paneActive || sending || quickReason) { return; }
     if (!attachments.some((a) => a.materialId === recId)) {
       setAttachments((list) => [...list, {
         key: attachmentKey(), name: recTitle ?? 'Recording', source: 'existing', state: 'ready',
@@ -457,16 +457,16 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     const admittedFrom = activation.current;
     const initial = draftState().getDraft(key);
     if (!root || !admittedFrom || !canChangeDraft() || choosingFiles.current.has(key)
-      || changingAgent.current.has(key) || attachmentSendBlocker(initial.attachments)) return;
+      || changingAgent.current.has(key) || attachmentSendBlocker(initial.attachments)) { return; }
     const value = serialize(root);
     const text = quick ? (value.text.trim() ? `${QUICK_TEXT[quick]}: ${value.text.trim()}` : QUICK_TEXT[quick]) : value.text;
     const unsaved = initial.attachments.filter((a) => a.text !== undefined && !a.materialId);
     const initialReady = initial.attachments.filter((a) => a.state === 'ready' && a.materialId);
-    if (!text.trim() && !value.mentions.length && !value.quotes.length && !unsaved.length && !initialReady.length) return;
+    if (!text.trim() && !value.mentions.length && !value.quotes.length && !unsaved.length && !initialReady.length) { return; }
     const deleted = [...markGone(root, gone), ...initial.attachments.filter((a) => a.materialId && gone.has(a.materialId)).map((a) => a.name)];
     if (deleted.length) { setError(`“${deleted[0]}” was deleted. Remove it from the message to send.`); return; }
     if (!agentReady) { setError(unavailable); return; }
-    if (blocked) return;
+    if (blocked) { return; }
     if (unsaved.length && !inboxId) { setError('Connect the library first.'); return; }
 
     const initialReadyIds = initialReady.map((a) => a.materialId!);
@@ -478,7 +478,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     const fallback = cachedFallback?.requestKey === requestKey ? cachedFallback : null;
     if (textOnly && (!mayNeedVisual || !fallback?.seam.textOnlyAvailable || resolveComposerSubmitGate({
       requiresVisual: true, seam: fallback.seam, explicitTextOnlyChoice: true,
-    }).action !== 'send_text_only')) return;
+    }).action !== 'send_text_only')) { return; }
     if (!textOnly && fallback?.seam.unsupported && !fallback.fromSend) {
       chooseModelRef.current?.focus();
       return;
@@ -501,9 +501,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       && latestContext.current === openContext
       && (selectionStore?.getState().selection ?? null) === selection;
     let owner = key;
-    let submittedNodes: Node[] = [];
+    let submittedNodes: Array<Node> = [];
     const restore = () => {
-      if (!submittedNodes.length) return;
+      if (!submittedNodes.length) { return; }
       if (draftKey.current === owner && editorRef.current) {
         editorRef.current.prepend(...submittedNodes);
         refresh();
@@ -523,20 +523,20 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             mentions: value.mentions, quotes: value.quotes, attachments: initialReadyIds, context,
           },
         }).catch(() => null); // The server remains authoritative if a preflight result is unavailable.
-        if (!stillAdmitting() || draftState().getDraft(key).attachments !== initial.attachments) return;
+        if (!stillAdmitting() || draftState().getDraft(key).attachments !== initial.attachments) { return; }
         if (pre?.requires_visual && !pre.supported) {
           const { seam, locator } = seamFromPreflight(pre);
           setFallbacksByDraft((prev) => setDraftFallback(prev, key, {
             seam, draftText: text, attachmentKeys: initialReadyKeys, locator, requestKey,
           }));
           window.requestAnimationFrame(() => {
-            if (activation.current === admittedFrom) chooseModelRef.current?.focus();
+            if (activation.current === admittedFrom) { chooseModelRef.current?.focus(); }
           });
           return;
         }
       }
 
-      if (!stillAdmitting() || draftState().getDraft(key).attachments !== initial.attachments) return;
+      if (!stillAdmitting() || draftState().getDraft(key).attachments !== initial.attachments) { return; }
       // After admission, detach only its snapshot. V2 can finish an admitted paste for its owner
       // while another tab is active, and any later handoff stays in the editor.
       submittedNodes = Array.from(root.childNodes);
@@ -557,15 +557,15 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         const current = draftState().getDraft(key).attachments;
         setAttachments((now) => now.map((a) => {
           const r = byKey.get(a.key);
-          if (!r || a.state !== 'adding') return a;
+          if (!r || a.state !== 'adding') { return a; }
           return r.id ? { ...a, state: 'ready', materialId: r.id, materialReady: r.ready, error: null }
             : { ...a, state: 'failed', error: r.error };
         }));
         // Preserve completed imports even if the admission that started them has since been cancelled.
-        if (current !== preparing) return;
+        if (current !== preparing) { return; }
         list = draftState().getDraft(key).attachments;
       }
-      if (!targetCurrent() || draftState().getDraft(key).attachments !== list || attachmentSendBlocker(list)) return;
+      if (!targetCurrent() || draftState().getDraft(key).attachments !== list || attachmentSendBlocker(list)) { return; }
       const latestGone = new Set(services.library.getState().gone);
       if (list.some((a) => a.materialId && latestGone.has(a.materialId))) {
         setAttachments((items) => items.map((a) => a.materialId && latestGone.has(a.materialId)
@@ -578,7 +578,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         ...(selection ? { selection: { ...selection, intent: quick ?? 'ask' } } : {}),
         ...(textOnly ? { text_only: true } : {}) };
 
-      if (activation.current === admittedFrom) replaySend();
+      if (activation.current === admittedFrom) { replaySend(); }
       const result = await chats.getState().send(input, context, {
         draftChatId: chatId,
         initialAgent: choice,
@@ -605,7 +605,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       submittedNodes = [];
       setFallbacksByDraft((prev) => clearDraftFallback(clearDraftFallback(prev, key), owner));
       if (input.selection && activation.current === admittedFrom
-        && selectionStore?.getState().selection === selection) clearSelection();
+        && selectionStore?.getState().selection === selection) { clearSelection(); }
       const sentKeys = new Set(ready.map((item) => item.key));
       draftState().update(owner, (items) => items.filter((item) => !sentKeys.has(item.key)));
       // New materials are held out of the wiki until the successful send.
@@ -631,9 +631,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   /** Put a pasted-text card back into the field as plain text. */
   const pasteAsText = (itemKey: string) => {
     const root = editorRef.current;
-    if (!root || !canChangeDraft()) return;
+    if (!root || !canChangeDraft()) { return; }
     const card = draftState().getDraft(key).attachments.find((a) => a.key === itemKey);
-    if (card?.text === undefined || card.state === 'adding') return;
+    if (card?.text === undefined || card.state === 'adding') { return; }
     lastPaste.current = null;
     setAttachments((list) => list.filter((a) => a.key !== itemKey));
     root.focus({ preventScroll: true });
@@ -642,7 +642,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== editorRef.current || event.nativeEvent.isComposing) return;
+    if (event.target !== editorRef.current || event.nativeEvent.isComposing) { return; }
     if (lastPaste.current && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       pasteAsText(lastPaste.current);
@@ -655,10 +655,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       if (event.key === 'Tab' && !count) { dismissMention(); return; }
       if (event.key === 'Enter' || event.key === 'Tab') {
         event.preventDefault();
-        if (filesAvailable && active === 0) pickFiles();
+        if (filesAvailable && active === 0) { pickFiles(); }
         else {
           const option = mentions.options[active - (filesAvailable ? 1 : 0)];
-          if (option) pickMention(option);
+          if (option) { pickMention(option); }
         }
         return;
       }
@@ -667,7 +667,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (selection && event.key === 'Escape') { event.preventDefault(); clearSelection(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (!event.repeat) void submit();
+      if (!event.repeat) { void submit(); }
     }
   };
 
@@ -692,12 +692,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       return;
     }
     lastPaste.current = null;
-    if (editorRef.current) insertText(editorRef.current, text);
+    if (editorRef.current) { insertText(editorRef.current, text); }
     refresh();
   };
 
   const toggleDictation = async () => {
-    if (!bridge.dictate) return;
+    if (!bridge.dictate) { return; }
     if (dictation.phase === 'recording') {
       const capture = captureRef.current;
       captureRef.current = null;
@@ -705,7 +705,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       try {
         const clip = await capture!.stop();
         const res = await bridge.dictate(clip.wav, speech?.languages[0]);
-        if (!res.ok) throw new Error(res.detail);
+        if (!res.ok) { throw new Error(res.detail); }
         if (draftKey.current === key && editorRef.current && res.data.text.trim()) {
           editorRef.current.focus();
           insertText(editorRef.current, res.data.text.trim());
@@ -720,7 +720,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       }
       return;
     }
-    if (dictation.phase !== 'idle') return;
+    if (dictation.phase !== 'idle') { return; }
     setError(null);
     try {
       captureRef.current = await startCapture();
@@ -732,7 +732,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
 
   // The 2-minute limit stops dictation by itself.
   useEffect(() => {
-    if (dictation.phase !== 'recording') return undefined;
+    if (dictation.phase !== 'recording') { return undefined; }
     const timer = window.setTimeout(() => void toggleDictation(), DICTATION_MAX_S * 1000);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -754,7 +754,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   // A query of several words stays a mention only while something matches; otherwise it is just text.
   const popupOpen = mention !== null && (!mention.query.includes(' ') || filesAvailable || mentions.loading || mentions.options.length > 0);
   const clearTrigger = () => {
-    if (!mention) return;
+    if (!mention) { return; }
     const start = plusTrigger.current === mention.node && mention.start === 1 && mention.node.data.startsWith(' @')
       ? 0 : mention.start;
     mention.node.deleteData(start, mention.end - start);
@@ -762,11 +762,11 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     refresh();
   };
   const dismissMention = () => {
-    if (mention && !mention.query && plusTrigger.current === mention.node) clearTrigger();
+    if (mention && !mention.query && plusTrigger.current === mention.node) { clearTrigger(); }
     setMention(null);
   };
   const pickFiles = () => {
-    if (!mention || !canChangeDraft()) return;
+    if (!mention || !canChangeDraft()) { return; }
     clearTrigger();
     void chooseFiles();
   };
@@ -783,12 +783,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     }
   };
   const removeAttachment = (itemKey: string) => {
-    if (!canChangeDraft()) return;
-    if (lastPaste.current === itemKey) lastPaste.current = null;
+    if (!canChangeDraft()) { return; }
+    if (lastPaste.current === itemKey) { lastPaste.current = null; }
     setAttachments((list) => list.filter((a) => a.key !== itemKey && a.replaceKey !== itemKey));
   };
   const resolveVideo = (itemKey: string, proceed: boolean) => {
-    if (canChangeDraft() && draftState().resolveVideo(key, itemKey, proceed)) focusEditor();
+    if (canChangeDraft() && draftState().resolveVideo(key, itemKey, proceed)) { focusEditor(); }
   };
 
   return (
@@ -841,10 +841,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             data-testid="message-input"
             onClick={(event) => {
               const link = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-url]');
-              if (link && canEdit) setEditingLink(link);
+              if (link && canEdit) { setEditingLink(link); }
             }}
             onInput={() => { lastPaste.current = null; setActive(0); refresh(); }}
-            onKeyUp={(e) => { if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') refresh(); }}
+            onKeyUp={(e) => { if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') { refresh(); } }}
             onMouseUp={refresh}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
@@ -855,7 +855,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         </div>
         {canEdit && editingLink && <EditLink link={{ url: editingLink.dataset.url!, label: editingLink.textContent ?? '' }}
           close={() => setEditingLink(null)} apply={(label, url) => {
-            if (!canChangeDraft() || !editorRef.current?.contains(editingLink)) return;
+            if (!canChangeDraft() || !editorRef.current?.contains(editingLink)) { return; }
             editingLink.replaceWith(url ? draftLink({ label, url }) : document.createTextNode(label));
             setEditingLink(null);
             editorRef.current.focus();
@@ -870,12 +870,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           <IconButton icon="plus" label="Add files or reference" aria-haspopup="listbox" aria-expanded={popupOpen}
             disabled={!canEdit} onMouseDown={(event) => event.preventDefault()} onClick={() => {
               const root = editorRef.current;
-              if (!root) return;
+              if (!root) { return; }
               root.focus();
               if (popupOpen) { dismissMention(); return; }
               if (!mentionAtCaret(root)) {
                 const selection = root.ownerDocument.getSelection();
-                if (selection?.rangeCount && root.contains(selection.focusNode)) selection.collapseToEnd();
+                if (selection?.rangeCount && root.contains(selection.focusNode)) { selection.collapseToEnd(); }
                 plusTrigger.current = insertText(root, '@');
               }
               refresh();
@@ -904,7 +904,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           {!showMic && (stopMessage && chatId ? (
             <Tooltip text="Stop the answer" placement="top">
               <button type="button" className="kb-send is-stop" aria-label="Stop the answer"
-                onClick={async () => { replayStop(); const r = await chats.getState().stop(chatId, stopMessage); if (!r.ok) setError(r.error); }}>
+                onClick={async () => { replayStop(); const r = await chats.getState().stop(chatId, stopMessage); if (!r.ok) { setError(r.error); } }}>
                 <Icon name="stop" size={12} play={stopPlay} />
               </button>
             </Tooltip>

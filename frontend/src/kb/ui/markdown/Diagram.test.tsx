@@ -54,7 +54,9 @@ describe('D: Mermaid diagrams through Pele', () => {
       for (const attr of Array.from(el.attributes)) {
         expect(attr.name.startsWith('on')).toBe(false);
         expect(attr.value).not.toMatch(/javascript:/i);
-        if (/href$|^src$/i.test(attr.name)) expect(attr.value.startsWith('#')).toBe(true);
+        if (/href$|^src$/i.test(attr.name)) {
+          expect(attr.value.startsWith('#')).toBe(true);
+        }
       }
     }
   });

@@ -123,9 +123,9 @@ describe('Window shell', () => {
   });
 
   it('the rail mark re-measures when the items move without a section change (density, text size, window height; FIX1 R1)', async () => {
-    const observers: Array<{ cb: ResizeObserverCallback; els: Element[] }> = [];
+    const observers: Array<{ cb: ResizeObserverCallback; els: Array<Element> }> = [];
     class FakeResizeObserver {
-      els: Element[] = [];
+      els: Array<Element> = [];
       constructor(cb: ResizeObserverCallback) { observers.push({ cb, els: this.els }); }
       observe(el: Element) { this.els.push(el); }
       unobserve() {}
@@ -143,7 +143,7 @@ describe('Window shell', () => {
       Object.defineProperty(chats, 'offsetHeight', { configurable: true, value: 36 });
       const watching = observers.filter((o) => o.els.includes(list));
       expect(watching.length).toBeGreaterThan(0);
-      act(() => { for (const o of watching) o.cb([], {} as ResizeObserver); });
+      act(() => { for (const o of watching) { o.cb([], {} as ResizeObserver); } });
       expect(mark).toHaveAttribute('data-y', String(100 + (36 - 20) / 2));
     } finally {
       vi.unstubAllGlobals();
@@ -152,9 +152,9 @@ describe('Window shell', () => {
 
   it('a section switch crossfades the side panel body in 140 ms (opacity only); nothing at calm', async () => {
     const user = userEvent.setup();
-    const played: Array<{ el: Element; frames: Keyframe[]; opts: KeyframeAnimationOptions }> = [];
+    const played: Array<{ el: Element; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }> = [];
     const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-    proto.animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    proto.animate = function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
       return { cancel() {}, finish() {}, onfinish: null };
     };
@@ -282,8 +282,10 @@ describe('Column layout', () => {
   });
 
   it('never overflows: any window from 820 (the board\'s narrowest screen) to 1800 px, any stored widths, panels open or closed', () => {
-    const widths: number[] = [];
-    for (let w = 820; w <= 1800; w += 37) widths.push(w);
+    const widths: Array<number> = [];
+    for (let w = 820; w <= 1800; w += 37) {
+      widths.push(w);
+    }
     widths.push(960, 1024); // the Electron minimum and the common small screen, exactly
     for (const windowWidth of widths) {
       for (const sideOpen of [true, false]) {
@@ -293,7 +295,9 @@ describe('Column layout', () => {
               const l = computeLayout({ windowWidth, sideOpen, sideWidth, docOpen, docExpanded, rightWidth });
               const tag = JSON.stringify({ windowWidth, sideOpen, docOpen, docExpanded, sideWidth, rightWidth });
               expect(usedWidth(l), tag).toBeLessThanOrEqual(windowWidth);
-              if (l.side > 0) expect(l.side, tag).toBeGreaterThanOrEqual(200);
+              if (l.side > 0) {
+                expect(l.side, tag).toBeGreaterThanOrEqual(200);
+              }
             }
           }
         }

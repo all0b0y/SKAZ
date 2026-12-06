@@ -33,9 +33,9 @@ describe('Empty chat field with reduced motion (FX global rules)', () => {
     expect(stage()).not.toHaveAttribute('data-interactive'); // no crosshair, clicks do nothing
     // The leave timer is held: its length is read from the call, not from the wall clock (quality Q8).
     const real = window.setTimeout.bind(window);
-    const delays: number[] = [];
+    const delays: Array<number> = [];
     const held: Array<() => void> = [];
-    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: Array<unknown>) => {
       if ((delay === LEAVE_REDUCED_MS || delay === LEAVE_MS) && typeof fn === 'function') {
         delays.push(delay);
         held.push(() => (fn as () => void)());

@@ -3,13 +3,13 @@ import { act, render } from '@testing-library/react';
 import { useRef } from 'react';
 import { ActiveTab, REACH_DELAY_MS, springEasing, TUCK_MS, type TabVariant } from './ActiveTab';
 
-interface FakeAnimation { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions; onfinish: (() => void) | null; cancel: () => void; finish: () => void }
+interface FakeAnimation { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions; onfinish: (() => void) | null; cancel: () => void; finish: () => void }
 
 /** jsdom has no Web Animations: record every animate() and let the test finish or cancel it. */
 function stubAnimate() {
-  const played: FakeAnimation[] = [];
+  const played: Array<FakeAnimation> = [];
   const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-  proto.animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+  proto.animate = function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
     const a: FakeAnimation = {
       el: this, frames, opts, onfinish: null,
       cancel: vi.fn(),
@@ -26,7 +26,7 @@ afterEach(() => {
   delete document.documentElement.dataset.motion;
 });
 
-function List({ open, variant = 'bridge', ids = ['a', 'b', 'c'] }: { open: string | null; variant?: TabVariant; ids?: string[] }) {
+function List({ open, variant = 'bridge', ids = ['a', 'b', 'c'] }: { open: string | null; variant?: TabVariant; ids?: Array<string> }) {
   const host = useRef<HTMLUListElement | null>(null);
   return (
     <ul ref={host} className="kb-tabhost" data-testid="host">
@@ -144,7 +144,7 @@ describe('ActiveTab (decisions 24–25)', () => {
       // That row grows: the open row moves down with no React render at all.
       const open = document.querySelector<HTMLElement>('[data-tab-key="a"]')!;
       open.getBoundingClientRect = () => ({ top: 50, left: 0, right: 100, bottom: 80, width: 100, height: 30, x: 0, y: 50, toJSON() {} }) as DOMRect;
-      act(() => { for (const o of watching) o.cb([], {} as ResizeObserver); });
+      act(() => { for (const o of watching) { o.cb([], {} as ResizeObserver); } });
       expect(tab().style.top).toBe('50px');
       // A removed row is no longer watched.
       rerender(<List open="a" ids={['a']} />);

@@ -17,13 +17,13 @@ export type ComposerItem =
   | { kind: 'selection'; selection: Selection };
 
 export interface ComposerBusState {
-  queue: ComposerItem[];
+  queue: Array<ComposerItem>;
   /** Bumped when the composer should take focus. */
   focusTick: number;
-  push: (items: ComposerItem[], options?: { focus?: boolean }) => void;
-  take: () => ComposerItem[];
+  push: (items: Array<ComposerItem>, options?: { focus?: boolean }) => void;
+  take: () => Array<ComposerItem>;
   /** Unsent drafts by chat (`new` = New chat): a draft is never lost or mixed into another question. */
-  drafts: Map<string, Node[]>;
+  drafts: Map<string, Array<Node>>;
   attachmentDrafts: AttachmentDraftStore;
 }
 

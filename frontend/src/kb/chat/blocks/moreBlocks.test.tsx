@@ -28,7 +28,7 @@ const part = (id: string, block: BlockData, extra: Partial<KbAnswerBlockPart> = 
   beside: false, link: null, markdown: `md of ${id}`, ...extra,
 });
 
-const BLOCKS: BlockData[] = [
+const BLOCKS: Array<BlockData> = [
   { kind: 'pros_cons', title: 'Raft', pros: [{ ...it0('p1'), text: 'Simple' }], cons: [{ ...agent('c1'), text: 'Slow writes' }] },
   { kind: 'verdict', title: null, verdict: { ...it0('v'), text: 'Choose Raft', reason: 'It is simpler' } },
   { kind: 'cause_chain', title: null, nodes: [{ ...it0('n1'), label: 'Cause', text: 'Hard to read' }, { ...it0('n2'), label: null, text: 'Bugs' }] },
@@ -51,7 +51,7 @@ const BLOCKS: BlockData[] = [
     { ...it0('t3'), task: 'Write a test', owner: null, owner_is_you: false, due: null }] },
 ];
 
-async function openAnswer(parts: KbMessagePart[]) {
+async function openAnswer(parts: Array<KbMessagePart>) {
   const user = userEvent.setup();
   const world = chatWorld();
   const c1 = world.chats.find((c) => c.id === 'c1')!;
@@ -135,7 +135,7 @@ describe('P1b: Copy as Markdown and the answer', () => {
   });
 
   it('the answer’s Sources count and its Copy include what only blocks cite', () => {
-    const parts: KbMessagePart[] = [
+    const parts: Array<KbMessagePart> = [
       { type: 'text', text: 'Intro ' }, { type: 'cite', citation: LECTURE.citation },
       part('blk-1', BLOCKS[1]!, { markdown: '**Verdict:** Choose Raft [Textbook · p. 31]' }),
       { type: 'text', text: 'End.' },
