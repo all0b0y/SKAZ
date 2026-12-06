@@ -7,7 +7,8 @@ import { ExploreSide } from './ExploreSide';
 import { exploreState } from './exploreState';
 import { TOPICS_CHANGED } from './topicEvents';
 import { weekdayShort } from './types';
-import { exploreHarness, exploreWorld, findingFixture, searchFixture, sent, type ExploreWorld } from './test/fixtures';
+import { exploreHarness, exploreWorld, findingFixture, searchFixture, sent } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
 beforeAll(() => {
@@ -202,7 +203,7 @@ describe('EX3 explore page — the weekly line and the candidates the weekly che
 describe('EX3 explore page — topic actions: Rename, Merge into, Pin (UX-8)', () => {
   /** Opens the topic (a click goes one level deeper, so the tile is only there the first time), then its menu. */
   const openMenu = async (name: string, item: RegExp | string, opened = false) => {
-    if (!opened) fireEvent.click(await tile(name));
+    if (!opened) { fireEvent.click(await tile(name)); }
     const panel = await screen.findByRole('complementary', { name: 'Topic' });
     await within(panel).findByRole('heading', { name });
     fireEvent.click(within(panel).getByRole('button', { name: 'Topic actions' }));

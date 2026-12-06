@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { firstCloseHint, readTrayPrefs, trayMenuTemplate, TrayBehavior, trayPrefsStore, writeTrayPrefs, type TrayPrefs } from './trayBehavior';
+import { firstCloseHint, readTrayPrefs, trayMenuTemplate, TrayBehavior, trayPrefsStore, writeTrayPrefs } from './trayBehavior';
+import type { TrayPrefs } from './trayBehavior';
 import { hasUnsentAudio, captureStatusLine } from './captureProtection';
 
 function behavior(initial: Partial<TrayPrefs> = {}, overrides: { trayAvailable?: boolean; showHint?: () => boolean; writeOk?: boolean } = {}) {
@@ -10,7 +11,7 @@ function behavior(initial: Partial<TrayPrefs> = {}, overrides: { trayAvailable?:
   const hide = vi.fn();
   const showHint = vi.fn(overrides.showHint ?? (() => true));
   const write = vi.fn((next: TrayPrefs) => {
-    if (overrides.writeOk === false) return false;
+    if (overrides.writeOk === false) { return false; }
     Object.assign(prefs, next);
     return true;
   });
@@ -179,9 +180,12 @@ describe('tray menu', () => {
     const quit = vi.fn();
     const items = trayMenuTemplate('Idle', { open, quit });
     expect(items.map((i) => ('label' in i ? i.label : '-'))).toEqual(['Open SKAZ', 'Idle', '-', 'Quit']);
-    const [openItem, status, , quitItem] = items as [{ click: () => void }, { enabled: boolean; click?: unknown }, unknown, { click: () => void }];
+    const [openItem, status, , quitItem] = items;
+    if (!openItem || !status || !quitItem || !('click' in openItem) || !('enabled' in status) || !('click' in quitItem)) {
+      throw new Error('Unexpected tray menu entry types');
+    }
     expect(status.enabled).toBe(false);
-    expect(status.click).toBeUndefined();
+    expect('click' in status ? status.click : undefined).toBeUndefined();
     openItem.click();
     expect(open).toHaveBeenCalledTimes(1);
     expect(quit).not.toHaveBeenCalled();
@@ -200,8 +204,9 @@ describe('first-close hint wording', () => {
   });
 });
 
+const state = (recorderState: 'idle' | 'recording' | 'paused' | 'processing' | 'stopped', pending = 0, failed = 0) => ({ recorderState, pending, failed });
+
 describe('the capture status line of the tray', () => {
-  const state = (recorderState: 'idle' | 'recording' | 'paused' | 'processing' | 'stopped', pending = 0, failed = 0) => ({ recorderState, pending, failed });
 
   it('never claims Idle while audio is at risk', () => {
     const states = [state('recording'), state('processing'), state('idle', 2), state('stopped', 0, 1), state('recording', 3, 1)];

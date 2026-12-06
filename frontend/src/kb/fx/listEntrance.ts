@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { useServices } from '../state/context';
+import type { KbServices } from '../state/context';
 import { useMotionLevel } from '../ui/motionLevel';
 import { springEasing } from '../ui/ActiveTab';
 import { sessionSlot } from './session';
@@ -43,7 +45,7 @@ export const ENTRANCE_LISTS: ReadonlySet<string> = new Set(['chats', 'materials'
 
 interface StartClaim { id: string | null; shown: string | null }
 
-function startClaim(owner: object, shown: string | null): StartClaim {
+function startClaim(owner: KbServices, shown: string | null): StartClaim {
   return sessionSlot<StartClaim>(owner, START_LIST, () => ({ id: shown !== null && ENTRANCE_LISTS.has(shown) ? shown : null, shown })).value;
 }
 
@@ -61,39 +63,41 @@ export function useStartList(shown: string | null): void {
 }
 
 /** True once, for the start list's first load; false for every other list and every later load. */
-function takeStart(owner: object, id: string): boolean {
+function takeStart(owner: KbServices, id: string): boolean {
   const claim = startClaim(owner, null);
-  if (claim.id !== id) return false;
+  if (claim.id !== id) { return false; }
   claim.id = null;
   return true;
 }
 
-function items(host: HTMLElement): HTMLElement[] {
+function items(host: HTMLElement): Array<HTMLElement> {
   const all = [...host.querySelectorAll<HTMLElement>('[data-entrance]')].filter((el) => !el.closest('[inert]'));
   const box = host.getBoundingClientRect();
-  if (box.height <= 0) return all; // no layout (jsdom, a hidden panel): every item, capped below
+  if (box.height <= 0) { return all; } // no layout (jsdom, a hidden panel): every item, capped below
   return all.filter((el) => el.getBoundingClientRect().top < box.bottom);
 }
 
+const delayOf = (i: number) => Math.min(i, ENTRANCE_MAX_STEPS) * ENTRANCE_STEP_MS;
+
+const entranceTiming = (i: number): KeyframeAnimationOptions => ({
+  duration: ENTRANCE_SPRING.duration, easing: ENTRANCE_SPRING.easing, delay: delayOf(i), fill: 'backwards', id: ENTRANCE_ID,
+});
+
 function playEntrance(host: HTMLElement) {
   const list = items(host);
-  const delayOf = (i: number) => Math.min(i, ENTRANCE_MAX_STEPS) * ENTRANCE_STEP_MS;
   const frames = [{ opacity: 0, transform: `translateY(${ENTRANCE_RISE_PX}px)` }, { opacity: 1, transform: 'none' }];
-  const timing = (i: number): KeyframeAnimationOptions => ({
-    duration: ENTRANCE_SPRING.duration, easing: ENTRANCE_SPRING.easing, delay: delayOf(i), fill: 'backwards', id: ENTRANCE_ID,
-  });
-  list.forEach((el, i) => { if (typeof el.animate === 'function') el.animate(frames, timing(i)); });
+  list.forEach((el, i) => { if (typeof el.animate === 'function') { el.animate(frames, entranceTiming(i)); } });
   // The open row's tab (bridge / soft tile) is drawn apart from its row: it comes with that row.
   for (const layer of host.querySelectorAll<HTMLElement>('.kb-tablayer')) {
     const open = layer.parentElement?.querySelector<HTMLElement>('[data-tab-key].is-current');
     const at = open ? list.findIndex((el) => el === open || el.contains(open)) : -1;
-    if (at >= 0 && typeof layer.animate === 'function') layer.animate(frames, timing(at));
+    if (at >= 0 && typeof layer.animate === 'function') { layer.animate(frames, entranceTiming(at)); }
   }
 }
 
 function playArrivals(host: HTMLElement, keys: ReadonlySet<string>) {
   for (const el of host.querySelectorAll<HTMLElement>('[data-entrance]')) {
-    if (!keys.has(el.dataset.entrance ?? '') || typeof el.animate !== 'function') continue;
+    if (!keys.has(el.dataset.entrance ?? '') || typeof el.animate !== 'function') { continue; }
     el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ARRIVAL_FADE_MS, easing: 'ease-out', id: ARRIVAL_ID });
   }
 }
@@ -104,7 +108,7 @@ function playArrivals(host: HTMLElement, keys: ReadonlySet<string>) {
  * @param ready  the list's data has loaded (rows, or an honest empty/error state, are on screen).
  * @param keys   every row key the data holds (not only the rows that are unfolded).
  */
-export function useListEntrance(id: string, host: RefObject<HTMLElement | null>, ready: boolean, keys: readonly string[]): void {
+export function useListEntrance(id: string, host: RefObject<HTMLElement | null>, ready: boolean, keys: ReadonlyArray<string>): void {
   const services = useServices();
   const level = useMotionLevel();
   const signature = keys.join('\n');
@@ -114,16 +118,16 @@ export function useListEntrance(id: string, host: RefObject<HTMLElement | null>,
   const shown = useRef<Set<string> | null>(null);
   useLayoutEffect(() => {
     const el = host.current;
-    if (!ready || !el) return;
+    if (!ready || !el) { return; }
     if (shown.current === null) {
       shown.current = new Set(keys);
-      if (takeStart(services, id) && level === 'full') playEntrance(el);
+      if (takeStart(services, id) && level === 'full') { playEntrance(el); }
       return;
     }
     const known = shown.current;
     const arrived = new Set(keys.filter((k) => !known.has(k)));
     arrived.forEach((k) => known.add(k));
-    if (arrived.size > 0 && level !== 'off') playArrivals(el, arrived);
+    if (arrived.size > 0 && level !== 'off') { playArrivals(el, arrived); }
     // `keys` is read through its signature: a new array with the same rows changes nothing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [services, id, host, ready, signature, level]);

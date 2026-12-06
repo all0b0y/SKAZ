@@ -1,13 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { LOCAL_VIDEO_AUDIO_ONLY_NOTICE } from '../../materials/addItems';
 import { Button } from '../../ui/Button';
 import { Icon } from '../../ui/Icon';
 import { Modal } from '../../ui/Modal';
-import { attachmentSendBlocker, canAddAttachmentToWiki, type DraftAttachment } from './draft';
+import { attachmentSendBlocker, canAddAttachmentToWiki } from './draft';
+import type { DraftAttachment } from './draft';
 import './attachmentDrafts.css';
 
 export interface AttachmentDraftStripProps {
-  items: readonly DraftAttachment[];
+  items: ReadonlyArray<DraftAttachment>;
   onRemove: (key: string) => void;
   onToggleWiki: (key: string) => void;
   renderName?: (item: DraftAttachment) => ReactNode;
@@ -22,23 +24,23 @@ function AttachmentThumbnail({ item }: { item: DraftAttachment }) {
   const [url, setUrl] = useState<{ blob: Blob; src: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
-    if (!blob || typeof URL.createObjectURL !== 'function') return;
+    if (!blob || typeof URL.createObjectURL !== 'function') { return; }
     const src = URL.createObjectURL(blob);
     setUrl({ blob, src });
     return () => URL.revokeObjectURL(src);
   }, [blob]);
 
   const src = url && url.blob === blob && failed !== url.src ? url.src : null;
-  if (src) return (
+  if (src) { return (
     <img className="kb-attachment041-thumb" src={src} alt="" onError={() => setFailed(src)} />
-  );
+  ); }
   return <Icon name={item.source === 'link' ? 'link' : item.source === 'text' ? 'text' : 'materials'} size={16} />;
 }
 
 function attachmentStatus(item: DraftAttachment): string | null {
-  if (item.state === 'failed') return item.error || 'Attachment failed.';
-  if (item.state === 'adding') return 'Preparing…';
-  if (item.state === 'confirming') return 'Awaiting confirmation';
+  if (item.state === 'failed') { return item.error || 'Attachment failed.'; }
+  if (item.state === 'adding') { return 'Preparing…'; }
+  if (item.state === 'confirming') { return 'Awaiting confirmation'; }
   return item.alreadyInLibrary ? 'Already in your library' : null;
 }
 
@@ -58,38 +60,38 @@ export function AttachmentDraftStrip({ items, onRemove, onToggleWiki, renderName
   const hasItems = items.length > 0;
   useLayoutEffect(() => {
     const row = rowRef.current;
-    if (!row || typeof ResizeObserver !== 'function') return;
+    if (!row || typeof ResizeObserver !== 'function') { return; }
     const observer = new ResizeObserver(([entry]) => {
       const width = entry?.contentRect.width ?? 0;
-      if (width) setVisible(width < 360 ? 1 : width < 560 ? 2 : 3);
+      if (width) { setVisible(width < 360 ? 1 : width < 560 ? 2 : 3); }
     });
     observer.observe(row);
     return () => observer.disconnect();
   }, [hasItems]);
 
   useLayoutEffect(() => {
-    if (removedKey.current === null || items.some((item) => item.key === removedKey.current)) return;
+    if (removedKey.current === null || items.some((item) => item.key === removedKey.current)) { return; }
     removedKey.current = null;
-    if (modalOpen) detailsRef.current?.focus({ preventScroll: true });
+    if (modalOpen) { detailsRef.current?.focus({ preventScroll: true }); }
     else if (!opener.current) {
       const first = rowRef.current?.querySelector('button');
-      if (first) first.focus({ preventScroll: true });
-      else focusEditor?.();
+      if (first) { first.focus({ preventScroll: true }); }
+      else { focusEditor?.(); }
     }
   }, [items, modalOpen, focusEditor]);
 
   useEffect(() => {
-    if (modalOpen || !opener.current) return;
+    if (modalOpen || !opener.current) { return; }
     const target = opener.current.isConnected ? opener.current : rowRef.current?.querySelector('button');
     opener.current = null;
-    if (target) target.focus({ preventScroll: true });
-    else focusEditor?.();
+    if (target) { target.focus({ preventScroll: true }); }
+    else { focusEditor?.(); }
   }, [modalOpen, focusEditor]);
 
-  useEffect(() => { if (!items.length) setOverflowOpen(false); }, [items.length]);
+  useEffect(() => { if (!items.length) { setOverflowOpen(false); } }, [items.length]);
   // A video picked from the details dialog needs its next action in the composer.
-  useEffect(() => { if (videoReplacement) setOverflowOpen(false); }, [videoReplacement]);
-  if (!items.length) return null;
+  useEffect(() => { if (videoReplacement) { setOverflowOpen(false); } }, [videoReplacement]);
+  if (!items.length) { return null; }
 
   const ordered = [...items.filter((item) => item.state === 'failed'), ...items.filter((item) => item.state !== 'failed')];
   const hiddenCount = Math.max(0, items.length - visible);
@@ -143,8 +145,8 @@ export function AttachmentDraftStrip({ items, onRemove, onToggleWiki, renderName
     {video && onResolveVideo && (
       <div key={video.key} className="kb-attachment041-confirm" role="group" aria-label={`Import audio from ${video.name}`}
         onKeyDown={(event) => {
-          if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
-          if (event.key !== 'Escape' || readOnly) return;
+          if (event.repeat && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); }
+          if (event.key !== 'Escape' || readOnly) { return; }
           event.preventDefault();
           event.stopPropagation();
           onResolveVideo(video.key, false);
@@ -155,10 +157,10 @@ export function AttachmentDraftStrip({ items, onRemove, onToggleWiki, renderName
         </div>
         <div className="kb-attachment041-confirm-actions">
           <Button size="sm" variant="quiet" disabled={readOnly} onClick={(event) => {
-            if (event.detail < 2) onResolveVideo(video.key, false);
+            if (event.detail < 2) { onResolveVideo(video.key, false); }
           }}>Cancel</Button>
           <Button size="sm" disabled={readOnly} aria-describedby={noticeId} onClick={(event) => {
-            if (event.detail < 2) onResolveVideo(video.key, true);
+            if (event.detail < 2) { onResolveVideo(video.key, true); }
           }}>Import audio</Button>
         </div>
       </div>

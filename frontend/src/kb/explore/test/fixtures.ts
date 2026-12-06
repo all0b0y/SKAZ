@@ -97,10 +97,10 @@ export const findingFixture = (id: string, title: string, extra: Partial<KbFindi
 });
 
 export interface ExploreWorld {
-  areas: KbArea[];
-  materials: Record<string, KbAreaMaterial[]>;
-  searches: KbSearch[];
-  findings: KbFinding[];
+  areas: Array<KbArea>;
+  materials: Record<string, Array<KbAreaMaterial>>;
+  searches: Array<KbSearch>;
+  findings: Array<KbFinding>;
   weekly: KbWeeklySettings;
   weeklyCheck: KbWeeklyCheck;
   unsorted: number;
@@ -143,15 +143,15 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
   const query = (req.query ?? {}) as Record<string, string | number | boolean | undefined>;
   const body = (req.body ?? {}) as Record<string, unknown>;
   const failure = world.failing[`${method} ${path}`];
-  if (failure) return { ok: false, ...failure };
+  if (failure) { return { ok: false, ...failure }; }
 
-  if (method === 'GET' && path === '/kb/explore/searches') return ok({ items: world.searches, parallel_limit: world.parallelLimit });
+  if (method === 'GET' && path === '/kb/explore/searches') { return ok({ items: world.searches, parallel_limit: world.parallelLimit }); }
   if (method === 'GET' && path === '/kb/explore/map') {
     const parent = (query.parent_id as string | undefined) ?? null;
-    const trail: KbArea[] = [];
+    const trail: Array<KbArea> = [];
     for (let id = parent; id;) {
       const a = world.areas.find((x) => x.id === id);
-      if (!a) break;
+      if (!a) { break; }
       trail.unshift(a);
       id = a.parent_id;
     }
@@ -161,25 +161,25 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
     });
   }
   let m = /^\/kb\/explore\/areas\/([^/]+)\/materials$/.exec(path);
-  if (method === 'GET' && m) return ok({ materials: world.materials[m[1]!] ?? [], not_checked_count: 0, next_cursor: null });
-  if (method === 'POST' && /^\/kb\/explore\/areas\/[^/]+\/opened$/.test(path)) return ok(f.KbAcknowledged);
+  if (method === 'GET' && m) { return ok({ materials: world.materials[m[1]!] ?? [], not_checked_count: 0, next_cursor: null }); }
+  if (method === 'POST' && /^\/kb\/explore\/areas\/[^/]+\/opened$/.test(path)) { return ok(f.KbAcknowledged); }
   m = /^\/kb\/explore\/areas\/([^/]+)$/.exec(path);
   if (method === 'PATCH' && m) {
     const area = world.areas.find((a) => a.id === m![1]);
-    if (!area) return { ok: false, status: 404, detail: 'No such topic.' };
+    if (!area) { return { ok: false, status: 404, detail: 'No such topic.' }; }
     Object.assign(area, body);
     return ok(area);
   }
   m = /^\/kb\/explore\/areas\/([^/]+)\/merge$/.exec(path);
   if (method === 'POST' && m) {
     const into = world.areas.find((a) => a.id === body.into_id);
-    if (!into) return { ok: false, status: 404, detail: 'No such topic.' };
+    if (!into) { return { ok: false, status: 404, detail: 'No such topic.' }; }
     world.areas = world.areas.filter((a) => a.id !== m![1]).map((a) => (a.parent_id === m![1] ? { ...a, parent_id: into.id } : a));
     return ok(into);
   }
-  if (method === 'POST' && path === '/kb/explore/topics/sort') return ok({ ...f.KbTopicLabelling, state: 'running', job_id: 'sort-1', done: 0, total: 93 });
-  if (method === 'GET' && path === '/kb/settings/weekly-check') return ok(world.weekly);
-  if (method === 'GET' && /^\/kb\/freshness\/weekly-checks\/[^/]+$/.test(path)) return ok(world.weeklyCheck);
+  if (method === 'POST' && path === '/kb/explore/topics/sort') { return ok({ ...f.KbTopicLabelling, state: 'running', job_id: 'sort-1', done: 0, total: 93 }); }
+  if (method === 'GET' && path === '/kb/settings/weekly-check') { return ok(world.weekly); }
+  if (method === 'GET' && /^\/kb\/freshness\/weekly-checks\/[^/]+$/.test(path)) { return ok(world.weeklyCheck); }
 
   if (method === 'GET' && path === '/kb/explore/findings') {
     const show = (query.show as string | undefined) ?? 'active';
@@ -190,13 +190,13 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
   m = /^\/kb\/explore\/findings\/([^/]+)\/(seen|dismiss|restore|materials|discuss)$/.exec(path);
   if (method === 'POST' && m) {
     const finding = world.findings.find((x) => x.id === m![1]);
-    if (!finding) return { ok: false, status: 404, detail: 'No such paper.' };
+    if (!finding) { return { ok: false, status: 404, detail: 'No such paper.' }; }
     const action = m[2]!;
-    if (action === 'seen' && finding.state === 'new') finding.state = 'seen';
-    if (action === 'dismiss') finding.state = 'dismissed';
-    if (action === 'restore') finding.state = 'seen';
+    if (action === 'seen' && finding.state === 'new') { finding.state = 'seen'; }
+    if (action === 'dismiss') { finding.state = 'dismissed'; }
+    if (action === 'restore') { finding.state = 'seen'; }
     const search = world.searches.find((s) => s.id === finding.run_id);
-    if (search) search.unseen = unseenOf(world, search.id);
+    if (search) { search.unseen = unseenOf(world, search.id); }
     if (action === 'materials') {
       finding.state = 'materials';
       finding.material_id = 'material-added';
@@ -212,7 +212,7 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
   m = /^\/kb\/explore\/searches\/([^/]+)\/name$/.exec(path);
   if (method === 'PUT' && m) {
     const search = world.searches.find((s) => s.id === m![1]);
-    if (!search) return { ok: false, status: 404, detail: 'No such search.' };
+    if (!search) { return { ok: false, status: 404, detail: 'No such search.' }; }
     search.name = String(body.name);
     return ok(search);
   }
@@ -232,8 +232,8 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
   }
   m = /^\/kb\/explore\/runs\/([^/]+)\/(pause|continue)$/.exec(path);
   if (method === 'POST' && m) {
-    const search = world.searches.find((s) => s.id === m![1]);
-    if (!search) return { ok: false, status: 404, detail: 'No such search.' };
+    const search = world.searches.find((s) => s.id === m[1]);
+    if (!search) { return { ok: false, status: 404, detail: 'No such search.' }; }
     search.state = m[2] === 'pause' ? 'paused' : 'running';
     search.stop_reason = m[2] === 'pause' ? 'user_pause' : null;
     return ok({ ...f.KbFunnelRun, id: search.id });
@@ -256,6 +256,6 @@ export function exploreClients(world: ExploreWorld = exploreWorld()) {
 }
 
 /** The requests the fake bridge saw for `METHOD /path` (a string, or a pattern for ids and queries). */
-export function sent(request: { mock: { calls: Array<[BridgeRequest]> } }, method: string, path: string | RegExp): BridgeRequest[] {
+export function sent(request: { mock: { calls: Array<[BridgeRequest]> } }, method: string, path: string | RegExp): Array<BridgeRequest> {
   return request.mock.calls.map(([req]) => req).filter((req) => req.method === method && (typeof path === 'string' ? req.path === path : path.test(req.path)));
 }

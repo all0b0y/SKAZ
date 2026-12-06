@@ -30,8 +30,12 @@ export const ChatTabsEmptyState = forwardRef<HTMLButtonElement, ChatTabsEmptySta
 
     const setRefs = (el: HTMLButtonElement | null) => {
       innerRef.current = el;
-      if (typeof forwardedRef === 'function') forwardedRef(el);
-      else if (forwardedRef) forwardedRef.current = el;
+      if (typeof forwardedRef === 'function') {
+        forwardedRef(el);
+      }
+      else if (forwardedRef) {
+        forwardedRef.current = el;
+      }
     };
 
     return (

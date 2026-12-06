@@ -6,7 +6,7 @@ import { StippleStrip } from './StippleStrip';
 
 const colors: FxColors = { ink: [10, 20, 30], accent: [80, 90, 100] };
 function paints(value?: number | null) {
-  const output: string[] = [];
+  const output: Array<string> = [];
   const ctx = { fillStyle: '', beginPath: vi.fn(), arc: vi.fn(),
     fill: () => output.push(ctx.fillStyle) };
   drawStrip(ctx as unknown as CanvasRenderingContext2D, [[10, 3], [80, 3]], 100, 1.5, colors, value);

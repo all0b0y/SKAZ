@@ -1,5 +1,6 @@
 import { cssColor, toCss } from '../ui/color';
-import { placeLabels, toScreen, type Sim, type View } from './layout';
+import { placeLabels, toScreen } from './layout';
+import type { Sim, View } from './layout';
 
 export interface Palette {
   text: string;
@@ -30,10 +31,12 @@ export function readPalette(el: Element, folderSlot: (folderId: string) => numbe
     accent: v('--kb-accent', '#2c2e31'),
     folder: (id) => {
       const slot = folderSlot(id);
-      return slot === null ? null : slots[slot % 4]!;
+      return slot === null ? null : (slots[slot % 4] ?? null);
     },
   };
 }
+
+const font = (bold: boolean) => `${bold ? 600 : 400} 12px 'SKAZ Inter', -apple-system, system-ui, sans-serif`;
 
 /**
  * One frame: edges (dashed across folders), nodes coloured by their first folder with a ring
@@ -43,7 +46,7 @@ export function drawGraph(ctx: CanvasRenderingContext2D, sim: Sim, state: DrawSt
   const { view, hover, selected } = state;
   const focus = hover ?? null;
   const near = focus ? sim.adj.get(focus) ?? new Set<string>() : null;
-  const lit = (id: string) => !focus || id === focus || near!.has(id);
+  const lit = (id: string) => !focus || id === focus || (near?.has(id) ?? false);
   ctx.clearRect(0, 0, width, height);
 
   for (const { a, b, edge } of sim.edges) {
@@ -89,7 +92,6 @@ export function drawGraph(ctx: CanvasRenderingContext2D, sim: Sim, state: DrawSt
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  const font = (bold: boolean) => `${bold ? 600 : 400} 12px 'SKAZ Inter', -apple-system, system-ui, sans-serif`;
   ctx.font = font(true); // measured bold: a label never grows into its neighbour when it becomes bold
   // Labels that would sit on each other are left out (QA C5); zooming in shows more.
   for (const label of placeLabels(sim, view, focus, selected, (text) => ctx.measureText(text).width, scale)) {

@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { KbServicesProvider } from '../state/context';
 import { ExploreSide } from './ExploreSide';
 import { exploreState } from './exploreState';
-import { exploreHarness, exploreWorld, searchFixture, sent, type ExploreWorld } from './test/fixtures';
+import { exploreHarness, exploreWorld, searchFixture, sent } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 afterEach(cleanup);
 
@@ -27,13 +28,17 @@ function setup(world: ExploreWorld = exploreWorld({ searches: searches() })) {
 
 const rowOf = async (name: RegExp | string) => {
   const button = await screen.findByRole('button', { name: typeof name === 'string' ? new RegExp(name) : name });
-  return button.closest('li') as HTMLElement;
+  const row = button.closest('li');
+  if (!row) { throw new Error('Expected a search list row'); }
+  return row;
 };
 const openMenu = async (name: RegExp | string) => {
   const item = await rowOf(name);
   fireEvent.click(within(item).getByRole('button', { name: 'Search actions' }));
   return item;
 };
+
+const status = async (name: string) => within(await rowOf(new RegExp(name))).getByText(/found…|Waiting|^\+\d+$|0 new|Paused|Failed|Stopped/);
 
 describe('EX3 side list — the map, then the searches with their live status (UX-12)', () => {
   it('starts with «Map of your wiki», current while the map is shown, then the Searches', async () => {
@@ -47,7 +52,6 @@ describe('EX3 side list — the map, then the searches with their live status (U
 
   it('shows what each search is doing: found so far, waiting, +N new, 0 new, paused, failed', async () => {
     setup();
-    const status = async (name: string) => within(await rowOf(new RegExp(name))).getByText(/found…|Waiting|^\+\d+$|0 new|Paused|Failed|Stopped/);
     expect(await status('KV cache compression')).toHaveTextContent('31 found…');
     expect(await status('Business communication')).toHaveTextContent('Waiting');
     expect(await status('Model architectures')).toHaveTextContent('+47');
@@ -218,7 +222,8 @@ describe('EX3 side list — Run again (UX-12)', () => {
     await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/runs')).toHaveLength(1));
     expect(sent(h.request, 'POST', '/kb/explore/runs')[0]!.body).toEqual({ area_id: 'arch', query: '', all_topics: false });
     await waitFor(() => expect(h.store.getState().page.kind).toBe('search'));
-    const page = h.store.getState().page as { kind: 'search'; id: string };
+    const page = h.store.getState().page;
+    if (page.kind !== 'search') { throw new Error('Expected the search to be open'); }
     expect(page.id).not.toBe('run-done');
     expect(h.store.getState().searches.map((s) => s.id)).toContain(page.id);
     // the old search stays

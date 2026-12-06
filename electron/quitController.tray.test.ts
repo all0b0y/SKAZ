@@ -1,14 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import { QuitController, type QuitDeps } from './quitController';
-import { TrayBehavior, type TrayPrefs } from './trayBehavior';
+import { QuitController } from './quitController';
+import type { QuitDeps } from './quitController';
+import { TrayBehavior } from './trayBehavior';
+import type { TrayPrefs } from './trayBehavior';
 
 // Decision 3f′: closing the window keeps SKAZ in the tray; only Quit (tray menu, Cmd+Q) quits, and that quit
 // keeps every guarantee of the quit controller — including when the window is hidden in the tray at the time.
 
 function fixture(options: { unsent?: boolean; closeQuits?: boolean; saved?: boolean; discard?: boolean } = {}) {
-  const order: string[] = [];
+  const order: Array<string> = [];
   const state = { unsent: options.unsent ?? false, saved: options.saved ?? true, discard: options.discard ?? false };
-  let release: () => void = () => undefined;
+  let release: (() => void) | undefined;
   const prefs: TrayPrefs = { closeQuits: options.closeQuits ?? false, hintShown: false };
   const tray = new TrayBehavior({
     prefs: { read: () => ({ ...prefs }), write: (next) => { Object.assign(prefs, next); return true; } },
@@ -27,11 +29,11 @@ function fixture(options: { unsent?: boolean; closeQuits?: boolean; saved?: bool
     relaunch: vi.fn(),
     closeToTray: () => tray.onWindowClose(),
   } satisfies QuitDeps;
-  return { controller: new QuitController(deps), deps, order, state, prefs, tray, releaseStop: () => release() };
+  return { controller: new QuitController(deps), deps, order, state, prefs, tray, releaseStop: () => release?.() };
 }
 
 /** Let the save promise (a resolved async) reach the stop or the warning. */
-const tick = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
+const tick = async () => { for (let i = 0; i < 5; i += 1) { await Promise.resolve(); } };
 
 describe('closing the window', () => {
   it('by default hides to the tray: close prevented, nothing saved, stopped or quit', async () => {
@@ -199,7 +201,7 @@ describe('a controller without a tray', () => {
   });
 
   it('a warning without saveBeforeQuit also brings the window back first', () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const controller = new QuitController({
       hasUnsentAudio: () => true,
       confirmDiscard: () => { order.push('confirm'); return false; },

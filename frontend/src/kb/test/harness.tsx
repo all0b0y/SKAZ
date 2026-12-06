@@ -14,16 +14,22 @@ import '../styles/index.css';
 const params = new URLSearchParams(location.search);
 // `world=study`: chats with a deck and a test, and a saved deck page (0.3.1 S, scripts/kb-s.smoke.spec.ts).
 const world = params.get('world') === 'study' ? studyWorld() : chatWorld();
-if (params.get('hold') === '1') world.hold = true;
+if (params.get('hold') === '1') {
+  world.hold = true;
+}
 // `accounts=v3`: Settings → Accounts & keys as in the confirmed v3 mock-up (scripts/kb-accounts.smoke.spec.ts).
-if (params.get('accounts') === 'v3') accountsWorld(world);
+if (params.get('accounts') === 'v3') {
+  accountsWorld(world);
+}
 // Soniox chosen without the consent to send audio (review B2 #6).
 if (params.get('soniox') === 'off') {
   world.speech.cloud_consent = false;
   syncSpeechConsent(world);
 }
 // `long=1`: long RU/EN agent, provider, model and deck names, and a long save error (U1 layout smoke).
-if (params.get('long') === '1') stretchNames(world, { agent, providersOf });
+if (params.get('long') === '1') {
+  stretchNames(world, { agent, providersOf });
+}
 const fake = createBrowserFake(world);
 if (params.get('long') === '1') {
   const request = fake.bridge.request;

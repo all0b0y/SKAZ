@@ -1,4 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { Button } from '../ui';
@@ -16,11 +17,11 @@ export function ToolSourceDialog({ kind, close }: { kind: ToolKind; close: () =>
   async function submit(event: FormEvent) {
     event.preventDefault();
     const source = url.trim();
-    if (!source || sending.current) return;
+    if (!source || sending.current) { return; }
     try {
       const parsed = new URL(source);
       if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname ||
-          parsed.username || parsed.password || parsed.hash || /\s/.test(source)) throw new Error();
+          parsed.username || parsed.password || parsed.hash || /\s/.test(source)) { throw new Error(); }
     } catch {
       setError('Enter a server or skill URL without credentials.');
       return;
@@ -38,13 +39,13 @@ export function ToolSourceDialog({ kind, close }: { kind: ToolKind; close: () =>
       if (!result.ok) { setError(result.error); return; }
       prefs.getState().set({ section: 'chats' });
       const state = ui.getState();
-      if (state.docExpanded) state.toggleDocExpanded();
+      if (state.docExpanded) { state.toggleDocExpanded(); }
       state.showCenter('chat');
       state.closeSettings();
-    } catch (e) { setError(errorText(e)); }
+    } catch (error_) { setError(errorText(error_)); }
     finally { sending.current = false; setBusy(false); }
   }
-  return <FileToolDialog title={mcp ? 'Add MCP' : 'Add skill'} close={() => { if (!sending.current) close(); }}>
+  return <FileToolDialog title={mcp ? 'Add MCP' : 'Add skill'} close={() => { if (!sending.current) { close(); } }}>
     <form onSubmit={submit}>
       <label>{mcp ? 'MCP server URL' : 'Skill source URL'}<input autoFocus type="text" value={url} disabled={busy}
         aria-invalid={!!error} onChange={e => { setUrl(e.target.value); setError(''); }} /></label>

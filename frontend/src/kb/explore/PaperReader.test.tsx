@@ -25,7 +25,7 @@ function nativeView() {
 
 /** ResizeObserver is not in jsdom: a fake that lets a test say «the slot changed». */
 class FakeResizeObserver {
-  static all: FakeResizeObserver[] = [];
+  static all: Array<FakeResizeObserver> = [];
   observe = vi.fn();
   disconnect = vi.fn();
   constructor(private readonly callback: () => void) { FakeResizeObserver.all.push(this); }

@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import type { KbMessagePart } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
-import { Icon, Menu, type MenuItem } from '../ui';
+import { Icon, Menu } from '../ui';
+import type { MenuItem } from '../ui';
 
 /**
  * N7-5 · «what now» questions: the agent states its time window on the answer's first line
@@ -14,19 +15,29 @@ const WINDOW_LINE = /^\s*(?:\*\*|_)?Looking at (\d{4})\s*[–—-]\s*(\d{4})(?:\
 export interface TimeWindow { from: number; to: number }
 
 /** The window line taken out of the answer's first text part (it is shown as the chip instead). */
-export function splitWindow(parts: readonly KbMessagePart[]): { window: TimeWindow | null; parts: readonly KbMessagePart[] } {
+export function splitWindow(parts: ReadonlyArray<KbMessagePart>): { window: TimeWindow | null; parts: ReadonlyArray<KbMessagePart> } {
   const index = parts.findIndex((p) => p.type === 'text');
   const first = index >= 0 ? parts[index] : undefined;
-  if (!first || first.type !== 'text') return { window: null, parts };
+  if (!first || first.type !== 'text') {
+    return { window: null, parts };
+  }
   const match = WINDOW_LINE.exec(first.text);
-  if (!match) return { window: null, parts };
+  if (!match) {
+    return { window: null, parts };
+  }
   const from = Number(match[1]);
   const to = Number(match[2]);
-  if (!(from >= 1900 && to >= from && to <= 2200)) return { window: null, parts };
+  if (!(from >= 1900 && to >= from && to <= 2200)) {
+    return { window: null, parts };
+  }
   const rest = first.text.slice(match[0].length);
   const next = [...parts];
-  if (rest.trim()) next[index] = { ...first, text: rest };
-  else next.splice(index, 1);
+  if (rest.trim()) {
+    next[index] = { ...first, text: rest };
+  }
+  else {
+    next.splice(index, 1);
+  }
   return { window: { from, to }, parts: next };
 }
 
@@ -39,7 +50,9 @@ export function TimeWindowChip({ window, disabled = false, now = new Date().getF
   const ask = async (text: string) => {
     setError(null);
     const res = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [] }, {});
-    if (!res.ok) setError(res.error);
+    if (!res.ok) {
+      setError(res.error);
+    }
   };
   const choice = (years: number, label: string): MenuItem => {
     const from = now - years + 1;
@@ -49,7 +62,7 @@ export function TimeWindowChip({ window, disabled = false, now = new Date().getF
       onSelect: () => void ask(`Look at ${from}–${now} instead.`),
     };
   };
-  const items: MenuItem[] = [
+  const items: Array<MenuItem> = [
     choice(2, 'This year and last'), choice(3, 'Last 3 years'), choice(5, 'Last 5 years'), choice(10, 'Last 10 years'),
     { id: 'any', label: 'Any time', disabled, onSelect: () => void ask('Answer without a time window this time.') },
   ];

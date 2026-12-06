@@ -7,11 +7,11 @@ import { springEasing } from './ActiveTab';
 
 /* GlideSelect (stage 6, B1): one highlight glides between menu rows under the pointer and the arrow keys. */
 
-interface FakeAnimation { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions; cancel: () => void }
+interface FakeAnimation { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions; cancel: () => void }
 
 function stubAnimate() {
-  const played: FakeAnimation[] = [];
-  (HTMLElement.prototype as unknown as { animate?: unknown }).animate = function animate(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+  const played: Array<FakeAnimation> = [];
+  (HTMLElement.prototype as unknown as { animate?: unknown }).animate = function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
     const a: FakeAnimation = { el: this, frames, opts, cancel: vi.fn() };
     played.push(a);
     return a;
@@ -63,7 +63,7 @@ async function openMenu() {
   return { menu, glide, row };
 }
 
-const glideAnims = (played: FakeAnimation[]) => played.filter((a) => a.el.classList.contains('kb-glide'));
+const glideAnims = (played: Array<FakeAnimation>) => played.filter((a) => a.el.classList.contains('kb-glide'));
 
 describe('GlideSelect (B1)', () => {
   it('a menu has one decorative highlight that sits on the hovered row and fades in from nowhere', async () => {
@@ -159,20 +159,20 @@ describe('GlideSelect (B1)', () => {
       return { left: 0, right: 200, top, bottom: top + height, width: 200, height, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
     });
 
-    function Rows({ rows }: { rows: string[] }) {
+    function Rows({ rows }: { rows: Array<string> }) {
       return (
         <div className="kb-menu__list">
           {rows.map((r) => <button key={r} type="button" role="menuitem" tabIndex={-1} className="kb-menu__item">{r}</button>)}
         </div>
       );
     }
-    function Inner({ next }: { next: string[] }) {
+    function Inner({ next }: { next: Array<string> }) {
       const [mine, setMine] = useState(['Rename', 'Move', 'Delete']);
       return <><Rows rows={mine} /><button type="button" onClick={() => setMine(next)}>change</button></>;
     }
     /** `own`: the rows' state lives under Popover (Popover itself does not re-render), as a picker's
      *  inner component; otherwise in Popover's parent (the model-picker search re-renders Popover). */
-    function Live({ own, next }: { own: boolean; next: string[] }) {
+    function Live({ own, next }: { own: boolean; next: Array<string> }) {
       const ref = useRef<HTMLButtonElement | null>(null);
       const [rows, setRows] = useState(['Rename', 'Move', 'Delete']);
       return (

@@ -13,7 +13,7 @@ describe('Electron IPC policy', () => {
     for (const [method, path] of [
       ['GET', '/settings'], ['PUT', '/settings'], ['GET', '/sessions/a/live'], ['PATCH', '/sessions/a'],
       ['GET', '/kb/recordings/a/live'],
-    ] as const) expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull();
+    ] as const) { expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull(); }
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       expect(validateBridgeRequest({ method, path: '/sessions/a/live' })).not.toBeNull();
       expect(validateBridgeRequest({ method, path: '/kb/recordings/a/live' })).not.toBeNull();
@@ -51,7 +51,7 @@ describe('Electron IPC policy', () => {
       ['POST', '/codex/connection/login'], ['POST', '/codex/connection/logout'],
       ['GET', '/codex/previews'], ['POST', '/codex/previews/p1/apply'],
       ['POST', '/codex/previews/p1/discard'], ['POST', '/codex/shell'], ['GET', '/codex/credentials'],
-    ] as const) expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toMatch(/not allowed/);
+    ] as const) { expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toMatch(/not allowed/); }
   });
 
   it('opens only http and https external links', () => {
@@ -65,7 +65,7 @@ describe('Electron IPC policy', () => {
 
   it('rejects traversal, absolute URLs and control characters', () => {
     for (const path of ['http://evil.test/settings', '/kb/materials/../settings',
-      '/kb/materials/%2e%2e/settings', '/kb/materials/a\\b', '/kb/materials/a\n']) {
+      '/kb/materials/%2e%2e/settings', String.raw`/kb/materials/a\b`, '/kb/materials/a\n']) {
       expect(validateBridgeRequest({ method: 'GET', path })).toMatch(/path/);
     }
   });

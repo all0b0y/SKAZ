@@ -47,7 +47,7 @@ const draws = () => ctx.putImageData.mock.calls.length;
 /** Draws over `ms` of 16-ms ticks starting at `from`. */
 const run = (from: number, ms: number) => {
   const n = draws();
-  for (let now = from; now < from + ms; now += 16) frame(now);
+  for (let now = from; now < from + ms; now += 16) { frame(now); }
   return draws() - n;
 };
 
@@ -76,7 +76,7 @@ describe('ChatBackdrop runtime', () => {
     expect(container.querySelector('.kb-chat__backdrop')).not.toHaveAttribute('data-working');
     // The energy eases down (~6 s) and stays still for 2 s: then no more frames.
     let t = 2000;
-    while (queue.length > 0 && t < 20000) { run(t, 500); t += 500; }
+    while (queue.length > 0 && t < 20_000) { run(t, 500); t += 500; }
     expect(queue).toHaveLength(0);
     expect(t).toBeGreaterThan(2000 + 5000);
     const still = draws();

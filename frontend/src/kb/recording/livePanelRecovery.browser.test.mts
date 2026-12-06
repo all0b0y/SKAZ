@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { expect } from '@playwright/test';
-import { chromium, type Browser } from 'playwright';
-import { createServer, type ViteDevServer } from 'vite';
+import { chromium } from 'playwright';
+import type { Browser } from 'playwright';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 
 let server: ViteDevServer;
 let browser: Browser;
@@ -40,16 +42,16 @@ after(async () => {
 for (const theme of ['light', 'dark']) {
   test(theme + ': keyboard Retry reads the material and Continue resumes the same recording', async (t) => {
     const page = await browser.newPage({ viewport: { width: 768, height: 780 }, reducedMotion: 'reduce' });
-    const errors: string[] = [];
+    const errors: Array<string> = [];
     t.after(async () => {
-      for (const error of errors) t.diagnostic(error);
+      for (const error of errors) { t.diagnostic(error); }
       await page.close();
     });
     page.on('pageerror', (error) => errors.push(error.message));
-    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('console', (message) => { if (message.type() === 'error') { errors.push(message.text()); } });
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
-      if (url.origin === origin) await route.continue();
+      if (url.origin === origin) { await route.continue(); }
       else { errors.push('External request: ' + url.origin); await route.abort(); }
     });
     const response = await page.goto(origin + '/live-panel-fixture?theme=' + theme);
@@ -102,12 +104,12 @@ for (const theme of ['light', 'dark']) {
 test('keeps final speech visible and retries a stopped recording read by keyboard', async (t) => {
   const page = await browser.newPage({ viewport: { width: 768, height: 780 }, reducedMotion: 'reduce' });
   t.after(() => page.close());
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('console', (message) => { if (message.type() === 'error') { errors.push(message.text()); } });
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === origin) await route.continue();
+    if (url.origin === origin) { await route.continue(); }
     else { errors.push('External request: ' + url.origin); await route.abort(); }
   });
   await page.goto(origin + '/live-panel-fixture?lateRead');

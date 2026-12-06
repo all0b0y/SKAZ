@@ -20,7 +20,7 @@ test('Settings Me uses the default graph over the Electron bridge', async ({}, t
     const seeded = await page.evaluate(() => window.skaz.request<{ id: string }>({
       method: 'POST', path: '/kb/chats', body: { title: 'Synthetic retention check' },
     }));
-    if (!seeded.ok) throw new Error('Could not create the isolated chat fixture');
+    if (!seeded.ok) { throw new Error('Could not create the isolated chat fixture'); }
     await page.reload();
     await page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: /Synthetic retention check/ }).first().click();
     const openedChat = page.getByRole('region', { name: 'Chat', exact: true });

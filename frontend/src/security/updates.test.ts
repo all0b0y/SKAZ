@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  CERT_SHA1, DEV_REASON, RELEASES_URL, Updater, compareVersions, installerLaunch, isAllowedUpdateUrl, parseRelease,
-  sha256FromSums, signatureCommands, updateChecksEnabled, type UpdaterDeps, type UpdaterStore,
-} from '../../../electron/updates';
+import { CERT_SHA1, DEV_REASON, RELEASES_URL, Updater, compareVersions, installerLaunch, isAllowedUpdateUrl, parseRelease, sha256FromSums, signatureCommands, updateChecksEnabled } from '../../../electron/updates';
+import type { UpdaterDeps, UpdaterStore } from '../../../electron/updates';
 
 // Fixtures shaped like https://api.github.com/repos/all0b0y/SKAZ/releases/latest. No network here:
 // `fetch` is a fake answering from these, so this proves the rules, not GitHub's behaviour.
@@ -105,18 +103,18 @@ function setup(over: Partial<UpdaterDeps> & { answers?: Array<() => Response>; s
   let store: UpdaterStore = { etag: null, release: null, notified: null };
   const answers = over.answers ?? [() => new Response(JSON.stringify(releaseJson()), { status: 200, headers: { etag: '"e1"' } })];
   const files = new Map<string, number>();
-  const states: string[] = [];
+  const states: Array<string> = [];
   const fetchFake = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     if (u === RELEASES_URL) {
       const next = answers.shift();
-      if (!next) throw new TypeError('offline');
+      if (!next) { throw new TypeError('offline'); }
       void init;
       return next();
     }
-    if (u.endsWith('SHA256SUMS.txt')) return new Response(bodyOf(90), { status: 200 });
-    if (u.endsWith('.dmg') && over.stalls) return new Response(trickle(init?.signal), { status: 200 });
-    if (u.endsWith('.dmg')) return new Response(bodyOf(over.dmgBytes ?? 12), { status: 200 });
+    if (u.endsWith('SHA256SUMS.txt')) { return new Response(bodyOf(90), { status: 200 }); }
+    if (u.endsWith('.dmg') && over.stalls) { return new Response(trickle(init?.signal), { status: 200 }); }
+    if (u.endsWith('.dmg')) { return new Response(bodyOf(over.dmgBytes ?? 12), { status: 200 }); }
     return new Response(null, { status: 404 });
   });
   const deps: UpdaterDeps = {
@@ -215,7 +213,7 @@ describe('Updates — the updater (fakes at fetch, files and processes)', () => 
       const running = updater.prepare();
       await vi.waitFor(() => expect(updater.snapshot.progress).toBeGreaterThan(0));
       clock += 61_000;
-      vi.advanceTimersByTime(5_000);
+      vi.advanceTimersByTime(5000);
       const after = await running;
       expect(after.phase).toBe('failed');
       expect(after.error).toMatch(/stopped receiving data/);

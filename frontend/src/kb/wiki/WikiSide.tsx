@@ -5,12 +5,15 @@ import { Banner, Button, EmptyState, Icon, Spinner } from '../ui';
 import { PAGE_KIND_ICON } from '../document/parts';
 import { useLoad } from '../document/useLoad';
 import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
-import { WIKI_KINDS, type WikiKind } from '../state/prefs';
-import { ActiveTab, type TabVariant } from '../ui/ActiveTab';
+import { WIKI_KINDS } from '../state/prefs';
+import type { WikiKind } from '../state/prefs';
+import { ActiveTab } from '../ui/ActiveTab';
+import type { TabVariant } from '../ui/ActiveTab';
 import type { WikiFileName } from '../state/document';
 import { errorText } from '../api/client';
 import { Snippet } from '../ui/Highlight';
-import { SelectionCheckbox, type ListSelection } from '../ui/listSelection';
+import { SelectionCheckbox } from '../ui/listSelection';
+import type { ListSelection } from '../ui/listSelection';
 import { usePageSelection } from './pageBatch';
 import type { DragRowProps } from '../materials/materialBatch';
 import { WikiTermsButton } from './WikiTermsButton';
@@ -23,7 +26,7 @@ interface Hit {
   blockId: string | null;
   kind: PageKind;
   title: string;
-  snippet: KbSnippetPart[] | null;
+  snippet: Array<KbSnippetPart> | null;
 }
 
 /**
@@ -35,7 +38,7 @@ function WikiSearch() {
   const { client } = useServices();
   const openDocument = useUi((s) => s.openDocument);
   const [query, setQuery] = useState('');
-  const [hits, setHits] = useState<Hit[] | null>(null);
+  const [hits, setHits] = useState<Array<Hit> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -47,24 +50,30 @@ function WikiSearch() {
     let live = true;
     const timer = window.setTimeout(() => {
       client.call('GET /kb/search', { query: { q, limit: 20 } }).then((r) => {
-        if (!live) return;
-        const out: Hit[] = [];
+        if (!live) {
+          return;
+        }
+        const out: Array<Hit> = [];
         const seen = new Set<string>();
         for (const p of r.pages) {
-          if (seen.has(p.id)) continue;
+          if (seen.has(p.id)) {
+            continue;
+          }
           seen.add(p.id);
           out.push({ key: `p-${p.id}`, pageId: p.id, blockId: null, kind: p.kind, title: p.title,
             snippet: p.matched_alias ? [{ text: p.matched_alias, match: true }] : null });
         }
         for (const b of r.blocks) {
-          if (seen.has(b.page_id)) continue;
+          if (seen.has(b.page_id)) {
+            continue;
+          }
           seen.add(b.page_id);
           out.push({ key: `b-${b.page_id}`, pageId: b.page_id, blockId: b.block_id, kind: b.page_kind, title: b.page_title, snippet: b.snippet });
         }
         setHits(out);
         setActive(0);
         setError(null);
-      }, (e: unknown) => { if (live) { setHits([]); setError(errorText(e)); } });
+      }, (error_: unknown) => { if (live) { setHits([]); setError(errorText(error_)); } });
     }, 180);
     return () => { live = false; window.clearTimeout(timer); };
   }, [client, q]);
@@ -86,7 +95,7 @@ function WikiSearch() {
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); setActive((i) => (i + 1) % list.length); }
             else if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); setActive((i) => (i - 1 + list.length) % list.length); }
-            else if (e.key === 'Enter' && list[active]) { e.preventDefault(); open(list[active]!); }
+            else if (e.key === 'Enter' && list[active]) { e.preventDefault(); open(list[active]); }
             else if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); }
           }} />
       </div>
@@ -171,7 +180,7 @@ function PageRow({ page, sel, drag }: { page: KbPageSummary; sel: ListSelection;
 type PageSelection = Pick<ReturnType<typeof usePageSelection>, 'sel' | 'dragProps'>;
 
 function PageList({ pages, labelledBy, sel, dragProps }: {
-  pages: KbPageSummary[]; labelledBy: string;
+  pages: Array<KbPageSummary>; labelledBy: string;
 } & PageSelection) {
   const host = useRef<HTMLDivElement | null>(null);
   const openId = useOpenPageId();
@@ -193,7 +202,7 @@ function PageList({ pages, labelledBy, sel, dragProps }: {
  * panel's one «The wiki is empty» says it (FIX1 R6).
  */
 function KindSection({ kind, pages, wikiEmpty, sel, dragProps }: {
-  kind: PageSection; pages: KbPageSummary[]; wikiEmpty: boolean;
+  kind: PageSection; pages: Array<KbPageSummary>; wikiEmpty: boolean;
 } & PageSelection) {
   const { prefs } = useServices();
   const open = usePrefs((s) => s.wikiOpen[kind]);
@@ -250,13 +259,15 @@ export function WikiSide() {
   const unique = [...new Map(visible.map((p) => [p.id, p])).values()];
   const sets = [{ id: 'all', label: 'All', ids: unique.map((p) => p.id) },
     ...PAGE_SECTIONS.filter((kind) => openKinds[kind]).map((kind) => ({ id: kind, label: LABEL[kind],
-      ids: unique.filter((p) => p.kind === kind).map((p) => p.id) }))];
+      ids: unique.flatMap((p) => p.kind === kind ? [p.id] : []) }))];
   const { sel, overlays, dragProps } = usePageSelection({ pages: unique, sets,
     onOpen: (id) => openDocument({ type: 'page', id }) });
   // AnimatedList (stage 6): the rows enter once, on the first load; a page added later fades in alone.
   useListEntrance('wiki', sel.listRef, state.value !== null, pages.map((p) => p.id));
 
-  if (state.load === 'loading' && !state.value) return <div className="kb-side__wait"><Spinner label="Reading the wiki" /></div>;
+  if (state.load === 'loading' && !state.value) {
+    return <div className="kb-side__wait"><Spinner label="Reading the wiki" /></div>;
+  }
   if (state.load === 'error' && !state.value) {
     return (
       <div className="kb-side__pad">

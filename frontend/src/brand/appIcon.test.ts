@@ -3,11 +3,11 @@ import {
 } from './appIcon';
 import { CROWN_CIRCLES, ROOT_CELLS } from './treeGeometry';
 
-type Fill = { appearance?: string; value: { solid?: string; 'linear-gradient'?: string[] } };
-type Layer = { name: string; 'image-name': string; opacity?: number; 'fill-specializations': Fill[] };
-type Group = { name: string; layers: Layer[] };
+type Fill = { appearance?: string; value: { solid?: string; 'linear-gradient'?: Array<string> } };
+type Layer = { name: string; 'image-name': string; opacity?: number; 'fill-specializations': Array<Fill> };
+type Group = { name: string; layers: Array<Layer> };
 
-const doc = iconDocument() as unknown as { 'fill-specializations': Fill[]; groups: Group[] };
+const doc = iconDocument() as unknown as { 'fill-specializations': Array<Fill>; groups: Array<Group> };
 const group = (name: string) => doc.groups.find((g) => g.name === name)!;
 const solid = (layer: Layer, appearance?: string) =>
   layer['fill-specializations'].find((f) => f.appearance === appearance)?.value.solid;
@@ -45,7 +45,7 @@ describe('SKAZ app icon (decision 38: «Роща + цветные корни»)'
     expect(GROVE).toMatchObject({ scale: 0.72, offset: 190 });
     expect(GROVE_CROWNS.map((c) => c.colour)).toEqual(['blue', 'purple']);
     const [left, right] = GROVE_CROWNS;
-    const centre = (circles: readonly (readonly [number, number, number])[]) =>
+    const centre = (circles: ReadonlyArray<readonly [number, number, number]>) =>
       circles.reduce((sum, [x]) => sum + x, 0) / circles.length;
     const main = centre(CROWN_CIRCLES);
     expect(centre(left!.circles)).toBeCloseTo(main - 190, 0);
@@ -81,20 +81,20 @@ describe('SKAZ app icon (decision 38: «Роща + цветные корни»)'
     expect(opacities[0]).toBeCloseTo(0.62, 2);
     expect(opacities.at(-1)).toBe(1);
     for (const layer of ROOT_LAYERS) {
-      for (const cell of layer.cells) expect(Math.abs(cell.opacity - layer.opacity)).toBeLessThanOrEqual(0.07);
+      for (const cell of layer.cells) { expect(Math.abs(cell.opacity - layer.opacity)).toBeLessThanOrEqual(0.07); }
     }
   });
 
   it('gives Clear and Tinted the light tree, so it stays the brightest shape', () => {
-    for (const g of doc.groups) for (const layer of g.layers) expect(solid(layer, 'tinted')).toBe(solid(layer, 'dark'));
+    for (const g of doc.groups) { for (const layer of g.layers) { expect(solid(layer, 'tinted')).toBe(solid(layer, 'dark')); } }
   });
 
   it('ships an SVG for every layer and nothing else', () => {
     const assets = iconAssets();
     const used = doc.groups.flatMap((g) => g.layers.map((l) => l['image-name']));
     expect(Object.keys(assets).sort()).toEqual([...used].sort());
-    for (const svgText of Object.values(assets)) expect(svgText).toMatch(/^<svg [^>]*viewBox="0 0 1024 1024"/);
+    for (const svgText of Object.values(assets)) { expect(svgText).toMatch(/^<svg [^>]*viewBox="0 0 1024 1024"/); }
     // Icon Composer ignores opacity inside a filled layer; the fade lives on the layer.
-    for (const layer of ROOT_LAYERS) expect(assets[`${layer.name}.svg`]).not.toContain('opacity');
+    for (const layer of ROOT_LAYERS) { expect(assets[`${layer.name}.svg`]).not.toContain('opacity'); }
   });
 });

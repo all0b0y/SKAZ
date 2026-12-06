@@ -23,10 +23,10 @@ export function ChatBackdrop({ working, active, reduced }: ChatBackdropProps) {
   const scene = sceneRef.current;
   const moving = working && !reduced;
   scene.setWorking(moving);
-  if (reduced) scene.energy = 0; // the still frame is the resting one
+  if (reduced) { scene.energy = 0; } // the still frame is the resting one
   const [running, setRunning] = useState(moving);
   // Work started: run the loop again (a render-time update of this component's own state).
-  if (moving && !running) setRunning(true);
+  if (moving && !running) { setRunning(true); }
   const runningRef = useRef(running);
   runningRef.current = running;
   const frameMs = useCallback(() => scene.frameMs, [scene]);
@@ -37,14 +37,14 @@ export function ChatBackdrop({ working, active, reduced }: ChatBackdropProps) {
     const app = host.current?.closest('.kb-app');
     const target = app?.querySelector<HTMLElement>('.kb-chatrow.is-current');
     const canvas = target?.closest('.kb-tabhost')?.querySelector<HTMLCanvasElement>('.kb-tab--bridge:not([hidden]) .kb-tab__backdrop');
-    if (!source || !canvas) return;
+    if (!source || !canvas) { return; }
     const rect = canvas.getBoundingClientRect();
     const origin = source.getBoundingClientRect();
-    if (!rect.width || !rect.height || !origin.height) return;
+    if (!rect.width || !rect.height || !origin.height) { return; }
     canvas.width = Math.ceil(rect.width);
     canvas.height = Math.ceil(rect.height);
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) { return; }
     const w = canvas.width;
     const h = canvas.height;
     const r = Math.min(10, w, h / 2);
@@ -63,10 +63,10 @@ export function ChatBackdrop({ working, active, reduced }: ChatBackdropProps) {
   }, []);
   useLayoutEffect(() => {
     const app = host.current?.closest('.kb-app');
-    if (!app) return;
+    if (!app) { return; }
     const side = app.querySelector('.kb-side');
     const observer = new MutationObserver(paintBridge);
-    if (side) observer.observe(side, { subtree: true, attributes: true, childList: true, attributeFilter: ['hidden', 'class', 'style'] });
+    if (side) { observer.observe(side, { subtree: true, attributes: true, childList: true, attributeFilter: ['hidden', 'class', 'style'] }); }
     app.addEventListener('scroll', paintBridge, true);
     return () => { observer.disconnect(); app.removeEventListener('scroll', paintBridge, true); };
   }, [paintBridge]);

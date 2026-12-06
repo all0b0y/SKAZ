@@ -1,6 +1,8 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbFolder, KbLibrary, KbMaterialSummary } from '../../api/kb/types.gen';
-import { errorText, type KbClient } from '../api/client';
+import { errorText } from '../api/client';
+import type { KbClient } from '../api/client';
 
 export type Load = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -12,20 +14,20 @@ export interface LibraryData {
   library: KbLibrary | null;
   libraryLoad: Load;
   libraryError: string | null;
-  folders: KbFolder[];
+  folders: Array<KbFolder>;
   /** All materials, newest first (for "Recent" and "All materials · N"). */
-  materials: KbMaterialSummary[];
+  materials: Array<KbMaterialSummary>;
   contentLoad: Load;
   contentError: string | null;
   /** Folder currently opened in the side panel, its materials from `/kb/materials?folder_id=`. */
   openFolderId: string | null;
-  folderMaterials: KbMaterialSummary[];
+  folderMaterials: Array<KbMaterialSummary>;
   folderLoad: Load;
   folderError: string | null;
   /** Bumped whenever the set of materials may have changed (reload, deletion): other lists re-read on it. */
   revision: number;
   /** Materials known to be deleted in this window: lists with their own copy (All materials) hide them at once. */
-  gone: string[];
+  gone: Array<string>;
 }
 
 export interface LibraryActions {
@@ -58,9 +60,9 @@ const INDEXING_MAX_BACKOFF_MS = 30_000;
 const newestFirst = (a: KbMaterialSummary, b: KbMaterialSummary) => b.created_at.localeCompare(a.created_at);
 
 /** Inbox first, then by name — the order of the side panel. */
-export function sortFolders(folders: KbFolder[]): KbFolder[] {
+export function sortFolders(folders: Array<KbFolder>): Array<KbFolder> {
   return [...folders].sort((a, b) => {
-    if (a.system !== b.system) return a.system ? -1 : 1;
+    if (a.system !== b.system) { return a.system ? -1 : 1; }
     return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
   });
 }
@@ -74,7 +76,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
      * asked every 1.5 s forever (L4); an answer brings the pace back.
      */
     const followIndexing = (library: KbLibrary, delay = INDEXING_POLL_MS) => {
-      if (!library.indexing || indexingTimer) return;
+      if (!library.indexing || indexingTimer) { return; }
       indexingTimer = setTimeout(() => {
         void (async () => {
           let next: KbLibrary;
@@ -87,7 +89,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
           }
           indexingTimer = null;
           set({ library: next });
-          if (!next.indexing && next.state === 'ready') await get().loadContent();
+          if (!next.indexing && next.state === 'ready') { await get().loadContent(); }
           followIndexing(next);
         })();
       }, delay);
@@ -113,7 +115,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
           const library = await client.library();
           set({ library, libraryLoad: 'ready' });
           followIndexing(library);
-          if (library.state === 'ready') await get().loadContent();
+          if (library.state === 'ready') { await get().loadContent(); }
         } catch (error) {
           set({ libraryLoad: 'error', libraryError: errorText(error) });
         }
@@ -158,7 +160,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
           const library = await client.connectLibrary(path);
           set({ library, libraryLoad: 'ready', libraryError: null });
           followIndexing(library);
-          if (library.state === 'ready') await get().loadContent();
+          if (library.state === 'ready') { await get().loadContent(); }
           return { ok: true, value: library };
         } catch (error) {
           return { ok: false, error: errorText(error) };
@@ -170,7 +172,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
           const library = await client.retryLibrary();
           set({ library, libraryLoad: 'ready', libraryError: null });
           followIndexing(library);
-          if (library.state === 'ready') await get().loadContent();
+          if (library.state === 'ready') { await get().loadContent(); }
           return { ok: true, value: library };
         } catch (error) {
           return { ok: false, error: errorText(error) };
@@ -218,10 +220,10 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
         set({ openFolderId: id, folderMaterials: [], folderLoad: 'loading', folderError: null });
         try {
           const list = await client.materials(id);
-          if (get().openFolderId !== id) return;
+          if (get().openFolderId !== id) { return; }
           set({ folderMaterials: [...list].sort(newestFirst), folderLoad: 'ready' });
         } catch (error) {
-          if (get().openFolderId !== id) return;
+          if (get().openFolderId !== id) { return; }
           set({ folderLoad: 'error', folderError: errorText(error) });
         }
       },

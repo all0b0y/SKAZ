@@ -1,12 +1,7 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
-import {
-  captureReadingAnchor,
-  restoreReadingAnchor,
-  type AnchorCaptureOptions,
-  type AnchorRestoreOptions,
-  type AnchorRestoreResult,
-  type ReadingAnchor,
-} from './readingAnchor';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
+import { captureReadingAnchor, restoreReadingAnchor } from './readingAnchor';
+import type { AnchorCaptureOptions, AnchorRestoreOptions, AnchorRestoreResult, ReadingAnchor } from './readingAnchor';
 
 export interface AdjacentSelection {
   nextActiveId: string | null;
@@ -17,22 +12,24 @@ export interface AdjacentSelection {
 /**
  * Pick the adjacent tab when closing `closingId`: right neighbour first, then left, else null.
  */
-export function adjacentSelection(openIds: readonly string[], closingId: string): AdjacentSelection {
+export function adjacentSelection(openIds: ReadonlyArray<string>, closingId: string): AdjacentSelection {
   const index = openIds.indexOf(closingId);
-  if (index < 0) return { nextActiveId: null, focusId: null, index: -1 };
+  if (index < 0) {
+    return { nextActiveId: null, focusId: null, index: -1 };
+  }
   const nextActiveId = openIds[index + 1] ?? openIds[index - 1] ?? null;
   return { nextActiveId, focusId: nextActiveId, index };
 }
 
 export interface ChatTabsData {
   /** Ordered open tab chat IDs (unique). */
-  openIds: string[];
+  openIds: Array<string>;
   /** Currently visible chat ID in the centre, or null (New chat or all tabs closed). */
   activeId: string | null;
   /** Most recently closed chat ID available for reopening. */
   lastClosedId: string | null;
   /** LIFO stack of closed chat IDs (unique, oldest -> newest). */
-  closedHistory: string[];
+  closedHistory: Array<string>;
   /** True after closing the active last tab until a tab is opened/reopened or New chat starts. */
   allClosed: boolean;
   /** Per-chat reading anchors keyed by chat ID; preserved across tab close/reopen. */
@@ -82,17 +79,17 @@ export interface ChatTabsActions {
 export type ChatTabsStore = StoreApi<ChatTabsData & ChatTabsActions>;
 
 export interface ChatTabsInitial {
-  openIds?: readonly string[];
+  openIds?: ReadonlyArray<string>;
   activeId?: string | null;
   lastClosedId?: string | null;
-  closedHistory?: readonly string[];
+  closedHistory?: ReadonlyArray<string>;
   allClosed?: boolean;
   anchors?: Record<string, ReadingAnchor>;
 }
 
-function dedupe(ids: readonly string[]): string[] {
+function dedupe(ids: ReadonlyArray<string>): Array<string> {
   const seen = new Set<string>();
-  const out: string[] = [];
+  const out: Array<string> = [];
   for (const id of ids) {
     if (id && !seen.has(id)) {
       seen.add(id);
@@ -120,7 +117,9 @@ export function createChatTabsStore(initial: ChatTabsInitial = {}): ChatTabsStor
     anchors: { ...(initial.anchors ?? {}) },
 
     open: (chatId) => {
-      if (!chatId) return;
+      if (!chatId) {
+        return;
+      }
       set((s) => {
         const nextOpenIds = s.openIds.includes(chatId) ? s.openIds : [...s.openIds, chatId];
         const nextHistory = s.closedHistory.filter((id) => id !== chatId);
@@ -136,7 +135,9 @@ export function createChatTabsStore(initial: ChatTabsInitial = {}): ChatTabsStor
 
     select: (chatId) => {
       const s = get();
-      if (!s.openIds.includes(chatId)) return false;
+      if (!s.openIds.includes(chatId)) {
+        return false;
+      }
       if (s.activeId !== chatId || s.allClosed) {
         set({ activeId: chatId, allClosed: false });
       }
@@ -177,7 +178,9 @@ export function createChatTabsStore(initial: ChatTabsInitial = {}): ChatTabsStor
 
     reopenLast: () => {
       const id = get().lastClosedId;
-      if (!id) return null;
+      if (!id) {
+        return null;
+      }
       get().open(id);
       return id;
     },
@@ -211,7 +214,9 @@ export function createChatTabsStore(initial: ChatTabsInitial = {}): ChatTabsStor
     },
 
     setAnchor: (chatId, anchor) => {
-      if (!chatId) return;
+      if (!chatId) {
+        return;
+      }
       set((s) => ({
         anchors: { ...s.anchors, [chatId]: anchor },
       }));
@@ -220,9 +225,13 @@ export function createChatTabsStore(initial: ChatTabsInitial = {}): ChatTabsStor
     getAnchor: (chatId) => get().anchors[chatId],
 
     captureAnchor: (chatId, container, options) => {
-      if (!chatId) return null;
+      if (!chatId) {
+        return null;
+      }
       const anchor = captureReadingAnchor(container, options);
-      if (!anchor) return null;
+      if (!anchor) {
+        return null;
+      }
       get().setAnchor(chatId, anchor);
       return anchor;
     },
@@ -234,7 +243,9 @@ export function createChatTabsStore(initial: ChatTabsInitial = {}): ChatTabsStor
 
     clearAnchor: (chatId) => {
       set((s) => {
-        if (!(chatId in s.anchors)) return s;
+        if (!(chatId in s.anchors)) {
+          return s;
+        }
         const nextAnchors = { ...s.anchors };
         delete nextAnchors[chatId];
         return { anchors: nextAnchors };

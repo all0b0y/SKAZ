@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  DEFAULT_FILTERS, SHOW_LABEL, SORT_LABEL, TYPE_LABEL, YEAR_LABEL, filtersActive, filtersQuery, readFilters, writeFilters,
-  type FindingFilters,
-} from './filters';
+import { DEFAULT_FILTERS, SHOW_LABEL, SORT_LABEL, TYPE_LABEL, YEAR_LABEL, filtersActive, filtersQuery, readFilters, writeFilters } from './filters';
+import type { FindingFilters } from './filters';
 
 /** A Storage that is only a map, so a test controls exactly what was saved. */
 function memory(initial: Record<string, string> = {}) {

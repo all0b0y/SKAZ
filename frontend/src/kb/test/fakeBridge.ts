@@ -3,14 +3,15 @@
 // it proves the UI's handling of answers, not the backend's behaviour.
 import { vi } from 'vitest';
 import type { BridgeRequest, JsonResponse, TextFileSave } from '../../api/bridge';
-import { fakeDictate, serveFake, type FakeWorld } from './fakeKb';
+import { fakeDictate, serveFake } from './fakeKb';
+import type { FakeWorld } from './fakeKb';
 import { baseWorld } from './fixtures';
 
 export { baseWorld, chatWorld, docWorld, unconfiguredWorld, without } from './fixtures';
 
 export function createFakeBridge(initial: FakeWorld = baseWorld()) {
   const world: FakeWorld = structuredClone(initial);
-  const calls: BridgeRequest[] = [];
+  const calls: Array<BridgeRequest> = [];
   const request = vi.fn(async (req: BridgeRequest): Promise<JsonResponse<unknown>> => {
     calls.push(req);
     // Unknown routes answer like the IPC policy in main does for a route it doesn't allow.
@@ -33,7 +34,7 @@ export function createFakeBridge(initial: FakeWorld = baseWorld()) {
       reportCaptureState: vi.fn(),
       onPrepareQuit: vi.fn((listener: () => Promise<boolean>) => {
         quitListener = listener;
-        return () => { if (quitListener === listener) quitListener = null; };
+        return () => { if (quitListener === listener) { quitListener = null; } };
       }),
     },
   };

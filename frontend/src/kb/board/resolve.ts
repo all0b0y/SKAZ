@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
-import { contrast, hueDistance, oklch, parseColor, toHex, type Rgba } from '../ui/color';
+import { contrast, hueDistance, oklch, parseColor, toHex } from '../ui/color';
+import type { Rgba } from '../ui/color';
 
 /**
  * Resolves `--kb-*` colour tokens to real colours the way the app sees them: each token is painted
@@ -7,7 +8,7 @@ import { contrast, hueDistance, oklch, parseColor, toHex, type Rgba } from '../u
  * themselves stay unresolved strings, and color-mix/light-dark only exist after cascade).
  * In jsdom nothing resolves: every value is null and the board shows «—».
  */
-export function useResolvedColors(names: readonly string[]): Map<string, Rgba | null> {
+export function useResolvedColors(names: ReadonlyArray<string>): Map<string, Rgba | null> {
   const [map, setMap] = useState<Map<string, Rgba | null>>(() => new Map());
   const key = names.join('|');
   useLayoutEffect(() => {

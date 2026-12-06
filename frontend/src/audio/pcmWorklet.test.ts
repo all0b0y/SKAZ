@@ -10,8 +10,8 @@ const source = readFileSync(resolve(__dirname, '../../public/pcm-worklet.js'), '
 type Message = Float32Array | { type: 'barrier'; id: number };
 
 function load(sampleRate = 48_000) {
-  const posted: Message[] = [];
-  let Processor!: new () => { process(inputs: Float32Array[][]): boolean; port: { onmessage: ((e: { data: unknown }) => void) | null } };
+  const posted: Array<Message> = [];
+  let Processor!: new () => { process(inputs: Array<Array<Float32Array>>): boolean; port: { onmessage: ((e: { data: unknown }) => void) | null } };
   class AudioWorkletProcessor {
     port = { onmessage: null as ((e: { data: unknown }) => void) | null,
       postMessage: (data: Message) => { posted.push(data); } };
@@ -26,7 +26,9 @@ function load(sampleRate = 48_000) {
   const quantum = new Float32Array(128);
   const render = (count = 1) => {
     for (let i = 0; i < count; i += 1) {
-      for (let s = 0; s < 128; s += 1) quantum[s] = (next++ % 1000) / 1000;
+      for (let s = 0; s < 128; s += 1) {
+        quantum[s] = (next++ % 1000) / 1000;
+      }
       expect(node.process([[quantum]])).toBe(true);
     }
   };

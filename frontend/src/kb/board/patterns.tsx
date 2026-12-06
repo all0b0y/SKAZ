@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import type { KbServices } from '../state/context';
 import { ChatList } from '../chat/ChatList';
-import { AssistantMessage, UserMessage, type AnswerActions } from '../chat/Message';
+import { AssistantMessage, UserMessage } from '../chat/Message';
+import type { AnswerActions } from '../chat/Message';
 import type { QuestionActions } from '../chat/QuestionActions';
 import { PermissionCard } from '../chat/permission';
 import { QuestionBlock } from '../chat/QuestionBlock';
@@ -12,10 +13,10 @@ import { LibraryPanel } from '../library/LibraryPanel';
 import { NotificationsFeed } from '../notifications/Feed';
 import { SettingsModal } from '../settings/SettingsModal';
 import type { SettingsSection } from '../state/ui';
-import { Toast, type ToastData } from '../ui/Toast';
-import {
-  ANSWER_CHAT, COMPOSER_TEXT, composerAttachments, exchangeMessages, permissionStates, questionStates, type BoardWorldId,
-} from '../test/boardWorlds';
+import { Toast } from '../ui/Toast';
+import type { ToastData } from '../ui/Toast';
+import { ANSWER_CHAT, COMPOSER_TEXT, composerAttachments, exchangeMessages, permissionStates, questionStates } from '../test/boardWorlds';
+import type { BoardWorldId } from '../test/boardWorlds';
 
 /**
  * Layer 3 of the design board: product patterns — the real components of the app on fixture data
@@ -58,9 +59,9 @@ export interface BoardPattern {
   cellWidth?: number;
   /** The components are fixed to the window (a modal): the frame has this height instead of growing. */
   fixedHeight?: number;
-  cells: PatternCell[];
+  cells: Array<PatternCell>;
   /** What the pattern can't show on the browser fake, said on the board and in the report. */
-  gaps?: string[];
+  gaps?: Array<string>;
 }
 
 const noop = () => undefined;
@@ -79,7 +80,7 @@ function cmdClick(root: HTMLElement, id: string): void {
 
 const openSettingsAt = (section: SettingsSection) => (s: KbServices) => { s.ui.getState().openSettings(section); };
 
-const settingsPattern = (id: string, section: SettingsSection, title: string, note: string, gaps: string[] = []): BoardPattern => ({
+const settingsPattern = (id: string, section: SettingsSection, title: string, note: string, gaps: Array<string> = []): BoardPattern => ({
   id, title, note, world: 'chat', width: 1040, fixedHeight: 760,
   cells: [{ label: '', prepare: openSettingsAt(section), render: () => <SettingsModal /> }],
   gaps: ['a settings row on its own — rows exist only inside the Settings window (its Row is not exported), so the pattern is the real window at a section.', ...gaps],
@@ -91,7 +92,7 @@ const toasts: Array<{ toast: ToastData }> = [
   { toast: { id: 3, text: 'Couldn’t save the note: the library folder is unavailable.', tone: 'problem' } },
 ];
 
-export const PATTERNS: readonly BoardPattern[] = [
+export const PATTERNS: ReadonlyArray<BoardPattern> = [
   {
     id: 'chat-rows',
     title: 'Chat list rows',

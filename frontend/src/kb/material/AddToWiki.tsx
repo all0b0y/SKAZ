@@ -17,12 +17,14 @@ export function AddToWiki({ materialId, onAdded }: { materialId: string; onAdded
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const add = async () => {
-    if (pending.current) return;
+    if (pending.current) {
+      return;
+    }
     pending.current = true; setBusy(true); setError(null);
     try {
       await requestWikiIngest(client, materialId);
       void library.getState().loadContent(); onAdded?.();
-    } catch (e) { setError(errorText(e)); }
+    } catch (error_) { setError(errorText(error_)); }
     finally { pending.current = false; setBusy(false); }
   };
   return <span className="kb-add-to-wiki" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>

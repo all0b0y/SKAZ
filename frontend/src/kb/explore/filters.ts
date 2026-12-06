@@ -21,10 +21,10 @@ export const DEFAULT_FILTERS: FindingFilters = { free: true, year: 'any', type: 
 const KEY = 'skaz.explore.filters';
 
 function validYear(raw: unknown): YearFilter {
-  if (raw === '1y' || raw === '3y' || raw === 'any') return raw;
+  if (raw === '1y' || raw === '3y' || raw === 'any') { return raw; }
   if (raw && typeof raw === 'object') {
     const r = raw as { from?: unknown; to?: unknown };
-    if (Number.isInteger(r.from) && Number.isInteger(r.to)) return { from: r.from as number, to: r.to as number };
+    if (Number.isInteger(r.from) && Number.isInteger(r.to)) { return { from: r.from as number, to: r.to as number }; }
   }
   return 'any';
 }

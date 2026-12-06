@@ -4,7 +4,7 @@ import { Icon } from '../ui';
 import { rendererOf } from './blocks/registry';
 
 /** A declaration or a validated item's explicit basis, never a guess from missing citations. */
-export function usesGeneralKnowledge(parts: readonly KbMessagePart[]): boolean {
+export function usesGeneralKnowledge(parts: ReadonlyArray<KbMessagePart>): boolean {
   return parts.some((part) => part.type === 'knowledge' || (part.type === 'answer_block'
     && part.state === 'ready' && part.block && rendererOf(part.block).items(part.block).some((item) => item.agent)));
 }

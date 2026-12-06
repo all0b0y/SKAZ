@@ -19,7 +19,7 @@ describe('Wiki processing profile', () => {
     const wiki = within(within(dialog).getByRole('group', { name: 'Wiki model' }));
     await user.click(await wiki.findByRole('button', { name: /^Wiki model:/ }));
     const menu = await screen.findByRole('menu', { name: 'Wiki model' });
-    await user.click(within(within(menu).getByRole('group', { name: 'Codex' })).getByRole('menuitemradio', { name: model.name! }));
+    await user.click(within(within(menu).getByRole('group', { name: 'Codex' })).getByRole('menuitemradio', { name: model.name }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       method: 'PUT', path: '/kb/settings/wiki', body: expect.objectContaining({ wiki_engine: 'codex', wiki_model: model.id }),
     })));

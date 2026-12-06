@@ -28,7 +28,7 @@ interface Route {
 }
 
 // What the renderer (frontend/src/kb) calls. `[^/]+` is a single id/sequence segment.
-const ROUTES: readonly Route[] = [
+const ROUTES: ReadonlyArray<Route> = [
   // Legacy routes the Knowledge Wiki recorder still uses: recording options, the sample clock of
   // the recording's technical session, and its status fallback (audio/nativeWriter.ts). The live
   // text itself comes from GET /kb/recordings/{id}/live.
@@ -303,8 +303,8 @@ export const RENDERER_SETTINGS_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 function settingsBodyError(body: unknown): string | null {
-  if (body === undefined) return null;
-  if (body === null || typeof body !== 'object' || Array.isArray(body)) return 'settings body must be an object';
+  if (body === undefined) { return null; }
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) { return 'settings body must be an object'; }
   const refused = Object.keys(body).filter((key) => !RENDERER_SETTINGS_FIELDS.has(key));
   return refused.length ? `settings field not allowed from the window: ${refused.join(', ')}` : null;
 }
@@ -327,20 +327,20 @@ export function isAllowedExternalUrl(rawUrl: string): boolean {
 
 function hasControlChar(path: string): boolean {
   for (let i = 0; i < path.length; i += 1) {
-    if (path.charCodeAt(i) < 0x20) return true;
+    if (path.charCodeAt(i) < 0x20) { return true; }
   }
   return false;
 }
 
 function validatePath(path: unknown): string | null {
-  if (typeof path !== 'string' || path.length === 0) return 'invalid path';
-  if (!path.startsWith('/')) return 'path must start with "/" (absolute URLs are rejected)';
+  if (typeof path !== 'string' || path.length === 0) { return 'invalid path'; }
+  if (!path.startsWith('/')) { return 'path must start with "/" (absolute URLs are rejected)'; }
   // Reject traversal in raw and percent-encoded forms, plus backslashes. An encoded slash would be
   // decoded by the backend into another route (`/kb/materials/%2F` answered with the list — QA E3).
   if (path.includes('..') || /%2e|%2f|%5c/i.test(path) || path.includes('\\')) {
     return 'path contains traversal or unsafe characters';
   }
-  if (hasControlChar(path)) return 'path contains control characters';
+  if (hasControlChar(path)) { return 'path contains control characters'; }
   return null;
 }
 
@@ -350,10 +350,10 @@ function validatePath(path: unknown): string | null {
  */
 export function validateBridgeRequest(req: BridgeRequestShape): string | null {
   const pathError = validatePath(req.path);
-  if (pathError) return pathError;
+  if (pathError) { return pathError; }
 
   const allowed = ROUTES.some((r) => r.method === req.method && r.pattern.test(req.path));
-  if (!allowed) return `method/path not allowed: ${req.method} ${req.path}`;
+  if (!allowed) { return `method/path not allowed: ${req.method} ${req.path}`; }
 
   if (req.body !== undefined) {
     let serialized: string;
@@ -376,6 +376,6 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
       return `request body too large (${serialized.length} > ${maxChars} chars)`;
     }
   }
-  if (req.method === 'PUT' && req.path === '/settings') return settingsBodyError(req.body);
+  if (req.method === 'PUT' && req.path === '/settings') { return settingsBodyError(req.body); }
   return null;
 }

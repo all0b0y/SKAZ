@@ -20,7 +20,7 @@ describe('Wiki panel: search, Index and Log (B20)', () => {
     await user.type(field, 'entropy');
     const list = await screen.findByRole('listbox', { name: 'Wiki pages found' });
     await waitFor(() => expect(within(list).getAllByRole('option').length).toBeGreaterThan(1));
-    expect(fake.calls.some((c) => c.method === 'GET' && c.path === '/kb/search' && (c.query as Record<string, unknown>).q === 'entropy')).toBe(true);
+    expect(fake.calls.some((c) => c.method === 'GET' && c.path === '/kb/search' && c.query && 'q' in c.query && c.query.q === 'entropy')).toBe(true);
     const options = within(list).getAllByRole('option');
     expect(options[0]).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{ArrowDown}');
@@ -28,7 +28,7 @@ describe('Wiki panel: search, Index and Log (B20)', () => {
     expect(field).toHaveAttribute('aria-activedescendant', within(list).getAllByRole('option')[1]!.id);
     await user.keyboard('{ArrowUp}{Enter}');
     const doc = await screen.findByRole('complementary', { name: 'Document' });
-    expect(await within(doc).findByRole('heading', { level: 2 })).toHaveTextContent(within(list).getAllByRole('option')[0]!.querySelector('.kb-wsearch__title')!.textContent!);
+    expect(await within(doc).findByRole('heading', { level: 2 })).toHaveTextContent(within(list).getAllByRole('option')[0]!.querySelector('.kb-wsearch__title')!.textContent);
     await user.click(field);
     await user.keyboard('{Escape}');
     expect(field).toHaveValue('');
@@ -66,17 +66,22 @@ describe('Wiki panel: search, Index and Log (B20)', () => {
   });
 });
 
+async function concepts() {
+  const user = userEvent.setup();
+  const r = await wikiPanel();
+  // Concepts is the section open by default (decision 24 «Wiki»).
+  expect(screen.getByRole('button', { name: /^Concepts/ })).toHaveAttribute('aria-expanded', 'true');
+  const grid = await screen.findByRole('grid', { name: 'Concepts' });
+  const rowOf = (name: string) => {
+    const row = within(grid).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+    if (!row) { throw new Error(`Expected a row for ${name}`); }
+    return row;
+  };
+  const tick = async (...names: Array<string>) => { for (const n of names) { await user.click(rowOf(n).querySelector('[data-sel-box]')!); } };
+  return { ...r, user, grid, rowOf, tick };
+}
+
 describe('Selecting several wiki pages (0.3.1 F4)', () => {
-  async function concepts() {
-    const user = userEvent.setup();
-    const r = await wikiPanel();
-    // Concepts is the section open by default (decision 24 «Wiki»).
-    expect(screen.getByRole('button', { name: /^Concepts/ })).toHaveAttribute('aria-expanded', 'true');
-    const grid = await screen.findByRole('grid', { name: 'Concepts' });
-    const rowOf = (name: string) => within(grid).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const tick = async (...names: string[]) => { for (const n of names) await user.click(rowOf(n).querySelector('[data-sel-box]')!); };
-    return { ...r, user, grid, rowOf, tick };
-  }
 
   it('shares one Wiki selection across groups and deduplicates Recent without remounting rows', async () => {
     const user = userEvent.setup();
@@ -144,9 +149,11 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     await user.click(within(bar).getByRole('button', { name: 'Ask in chat' }));
     expect(services.ui.getState().center).toBe('chat');
     const input = await screen.findByTestId('message-input');
-    await waitFor(() => expect([...input.querySelectorAll('.kb-token--mention')].map((t) => t.textContent)).toEqual(
-      titles.map((t) => expect.stringContaining(t)),
-    ));
+    await waitFor(() => {
+      const mentions = [...input.querySelectorAll('.kb-token--mention')];
+      expect(mentions).toHaveLength(titles.length);
+      titles.forEach((title, i) => expect(mentions[i]?.textContent).toContain(title));
+    });
   });
 
   it('Delete builds one window from the page previews, then deletes one by one', async () => {
@@ -163,8 +170,9 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
   });
 });
 
+const side = () => screen.getByRole('region', { name: 'Wiki' });
+
 describe('Wiki kind sections fold in place (decisions 24 «Wiki», 27)', () => {
-  const side = () => screen.getByRole('region', { name: 'Wiki' });
 
   it('each kind is a header row with a chevron and a count; Concepts open, the rest folded; no drill-in, no back step', async () => {
     await wikiPanel();
@@ -205,7 +213,7 @@ describe('Wiki kind sections fold in place (decisions 24 «Wiki», 27)', () => {
     await screen.findByRole('heading', { name: 'Sections', level: 3 });
     const empty = ['Concepts', 'Notes', 'Analyses', 'Folder overviews']
       .map((name) => within(side()).getByRole('button', { name: new RegExp(`^${name}\\s*\\d+$`) }))
-      .find((h) => h.textContent!.endsWith('0'));
+      .find((h) => h.textContent.endsWith('0'));
     expect(empty, 'the doc world has a kind with no pages').toBeTruthy();
     await user.click(empty!);
     const body = document.getElementById(empty!.getAttribute('aria-controls')!)!;
@@ -232,7 +240,7 @@ describe('Wiki kind sections fold in place (decisions 24 «Wiki», 27)', () => {
     const user = userEvent.setup();
     await wikiPanel();
     const grid = screen.getByRole('grid', { name: 'Concepts' });
-    const [first, second] = within(grid).getAllByRole('row').map((r) => r.querySelector('button.kb-row') as HTMLElement);
+    const [first, second] = within(grid).getAllByRole('row').map((r) => r.querySelector<HTMLButtonElement>('button.kb-row'));
     const rowsBefore = [...grid.querySelectorAll('[data-tab-key]')];
     await user.click(first!);
     expect(first).toHaveClass('is-current');
