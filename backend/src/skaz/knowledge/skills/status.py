@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from ..agents.engine import EngineId
-from ..agents.registry import ENGINE_NAMES, AgentView
+from ..agents.registry import ENGINE_IDS, AgentView
 
 SkillState = Literal["loaded", "not_loaded", "off"]
 
@@ -27,7 +27,7 @@ def engine_status(enabled: bool, view: AgentView) -> EngineSkillStatus:
     """
     if not enabled:
         return EngineSkillStatus(view.engine, "off", None)
-    name = ENGINE_NAMES[view.engine]
+    name = view.name
     if view.state in ("ready", "signed_out"):
         return EngineSkillStatus(view.engine, "loaded", None)
     if view.state == "not_installed":
@@ -44,4 +44,4 @@ def engine_status(enabled: bool, view: AgentView) -> EngineSkillStatus:
 
 
 def engine_statuses(enabled: bool, views: Sequence[AgentView]) -> list[EngineSkillStatus]:
-    return [engine_status(enabled, view) for view in views]
+    return [engine_status(enabled, view) for view in views if view.engine in ENGINE_IDS]

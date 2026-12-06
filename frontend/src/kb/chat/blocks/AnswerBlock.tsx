@@ -8,7 +8,7 @@ import { useBlockFix } from './blockFix';
 import { BlockScopeProvider } from './hover';
 import type { BlockHover } from './hover';
 import { rendererOf } from './registry';
-import { useAnswerId, useSelectableBlock } from '../select/context';
+import { useSelectableBlock } from '../select/context';
 import { AGENT_KEY, blockChips } from './sources';
 import type { BlockChip, BlockData, BlockSource } from './sources';
 
@@ -140,14 +140,14 @@ type FixState = { status: 'idle' | 'sending' | 'sent' } | { status: 'failed'; er
 
 function BrokenBlock({ part }: { part: KbAnswerBlockPart }) {
   const fix = useBlockFix();
-  const messageId = useAnswerId();
+
   const [shown, setShown] = useState(false);
   const [asked, setAsked] = useState<FixState>({ status: 'idle' });
   const error = part.error ?? 'The block data is invalid.';
   const ask = async () => {
-    if (!part.raw || asked.status === 'sending' || asked.status === 'sent') { return; }
+    if (!fix || !part.raw || asked.status === 'sending' || asked.status === 'sent') { return; }
     setAsked({ status: 'sending' });
-    const failed = await fix({ messageId, blockId: part.id, raw: part.raw });
+    const failed = await fix(part.id, part.raw);
     setAsked(failed ? { status: 'failed', error: failed } : { status: 'sent' });
   };
   return (
@@ -158,7 +158,7 @@ function BrokenBlock({ part }: { part: KbAnswerBlockPart }) {
         <span className="kb-blk__sp" />
         <IconButton icon="table" size="sm" label={shown ? 'Hide the data' : 'Show the data'} aria-expanded={shown}
           onClick={() => setShown((v) => !v)} />
-        {part.raw && (
+        {part.raw && fix && (
           <Button size="sm" busy={asked.status === 'sending'} disabled={asked.status === 'sent'} onClick={() => void ask()}>
             {asked.status === 'sent' ? 'Asked the agent' : 'Ask the agent to fix'}
           </Button>

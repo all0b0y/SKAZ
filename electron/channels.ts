@@ -23,6 +23,8 @@ export const CHANNELS = {
   dictate: 'kb:dictate',
   saveTextFile: 'app:save-text-file',
   share: 'app:share',
+  sourceLink: 'app:source-link',
+  sourceLinkReady: 'app:source-link-ready',
   chooseMaterialFiles: 'app:choose-material-files',
   chooseMaterialBatch: 'app:choose-material-batch',
   droppedMaterialFiles: 'app:dropped-material-files',

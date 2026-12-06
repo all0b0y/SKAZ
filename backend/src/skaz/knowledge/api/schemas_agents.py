@@ -1,11 +1,15 @@
 """Pydantic models of ``/kb/agents`` (area A2). Response models have no defaults (exact TS types)."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 KbEngineId = Literal["codex", "claude_code", "hermes", "opencode"]
+KbChatEngineId = Annotated[str, Field(
+    pattern=r'^(codex|claude_code|hermes|opencode|pi|cursor|omp|grok|acp-[a-f0-9]{12})$',
+)]
+LocalAcpSlot = Literal['pi', 'cursor', 'omp', 'grok']
 #: ``preparing``: Hermes' first check is running (wire name kept; it no longer downloads anything).
 KbAgentState = Literal["ready", "not_installed", "outdated", "signed_out", "unavailable", "preparing"]
 #: ``first_check``: Hermes' one-time check with SKAZ's own folder; ``check``: look at the state again.
@@ -18,6 +22,14 @@ KbInstallState = Literal["running", "succeeded", "failed", "cancelled"]
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbRegisterAcp(_Request):
+    name: str = Field(min_length=1, max_length=100)
+    executable: str = Field(min_length=1, max_length=4096)
+    arguments: list[Annotated[str, Field(max_length=1024)]] = Field(default_factory=list, max_length=24)
+    slot: LocalAcpSlot | None = None
+    confirm_local_execution: StrictBool = False
 
 
 class KbAgentModel(BaseModel):
@@ -62,6 +74,20 @@ class KbAgentInstallInfo(BaseModel):
     checked_on: str
 
 
+class KbManualAgentInstall(BaseModel):
+    """Display text only: neither an installer recipe nor ACP registration."""
+
+    #: The verified target, not a claim about the current host.
+    platform: Literal["darwin"]
+    architecture: Literal["arm64"]
+    docs_url: str
+    checked_on: str
+    #: Copy verbatim when present. ``null`` means no verified command for the current host.
+    command: str | None
+    #: Short instruction, or the explanation when there is no command.
+    message: str
+
+
 class KbAgentFirstRun(BaseModel):
     """Hermes is checked once with SKAZ's own folder (B10); nothing starts until the user asks."""
 
@@ -90,7 +116,8 @@ class KbAgentWebSearch(BaseModel):
 
 
 class KbAgent(BaseModel):
-    id: KbEngineId
+    id: KbChatEngineId
+    personal_profile_available: bool = False
     name: str
     state: KbAgentState
     installed: bool
@@ -105,7 +132,7 @@ class KbAgent(BaseModel):
     models: list[KbAgentModel]
     #: The model chosen inside the agent (Hermes: in SKAZ's own Hermes folder).
     current_model: str | None
-    install: KbAgentInstallInfo
+    install: KbAgentInstallInfo | None
     #: The running install/update/first-check task, if any.
     install_task: str | None
     checked_at: str
@@ -126,15 +153,23 @@ class KbAgent(BaseModel):
     visual_transport_reason: str | None = None
 
 
+class KbAgentWithManualInstall(KbAgent):
+    #: Only offered in the curated missing slots; keep other agent rows unchanged.
+    manual_install: KbManualAgentInstall
+
+
+KbAgentRow = KbAgentWithManualInstall | KbAgent
+
+
 class KbFavoriteModel(BaseModel):
     engine: KbEngineId
     model: str
 
 
 class KbAgents(BaseModel):
-    agents: list[KbAgent]
+    agents: list[KbAgentRow]
     #: Engine for new chats (Settings → Models).
-    default: KbEngineId
+    default: KbChatEngineId
     #: Starred models, in the order they were added (top of the picker).
     favorites: list[KbFavoriteModel]
 
@@ -156,7 +191,7 @@ class KbModelChanges(_Request):
 
 
 class KbAgentDefault(_Request):
-    engine: KbEngineId
+    engine: KbChatEngineId
 
 
 class KbInstallStart(_Request):

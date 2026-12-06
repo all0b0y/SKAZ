@@ -19,18 +19,20 @@ from .engine import (
     AgentEngine,
     AgentEvent,
     AgentTurn,
+    BuiltinEngineId,
     EngineId,
     EngineStatus,
     Failed,
     ModelOption,
 )
 
-ENGINE_IDS: tuple[EngineId, ...] = ("codex", "claude_code", "hermes", "opencode")
+ENGINE_IDS: tuple[BuiltinEngineId, ...] = ("codex", "claude_code", "hermes", "opencode")
 ENGINE_NAMES: dict[EngineId, str] = {"codex": "Codex", "claude_code": "Claude Code", "hermes": "Hermes Agent",
                                      "opencode": "OpenCode"}
 DEFAULT_ENGINE_KEY = "agents.default_engine"
+CHAT_DEFAULT_KEY = "agents.chat_default_engine"
 #: A new library starts with Codex, the engine SKAZ already used (A-n in the report).
-DEFAULT_ENGINE: EngineId = "codex"
+DEFAULT_ENGINE: BuiltinEngineId = "codex"
 #: ``preparing``: Hermes' first check is running (wire name kept from the time it downloaded an
 #: environment; the composer's agent picker reads it).
 AgentState = Literal["ready", "not_installed", "outdated", "signed_out", "unavailable", "preparing"]
@@ -237,8 +239,14 @@ class EngineRegistry:
                    if engine not in engines and engine not in OPTIONAL_ENGINES]
         if missing:
             raise ValueError(f"Engines missing: {missing}")
-        self.engines = {**{engine: AbsentEngine(engine) for engine in OPTIONAL_ENGINES}, **dict(engines)}
+        self.engines: dict[EngineId, AgentEngine] = {
+            engine: AbsentEngine(engine) for engine in OPTIONAL_ENGINES
+        }
+        self.engines.update(engines)
         self.settings = settings
+        # Never enumerated by background checks, default-model settings or sign-in / sign-out actions.
+        self.personal: dict[EngineId, AgentEngine] = {}
+        self._profile_views: dict[EngineId, EngineRegistry] = {}
         self._timeout = check_timeout_s
         self._cache_s = cache_s
         self._cache: dict[EngineId, tuple[float, AgentView]] = {}
@@ -247,16 +255,34 @@ class EngineRegistry:
         self._sign_ins: dict[EngineId, LoginMethod] = {}
 
     def engine(self, engine: EngineId) -> AgentEngine:
-        return self.engines[engine]
+        target = self.engines.get(engine)
+        if target is None:
+            raise EngineUnavailable(engine, 'Unknown agent. Select an available or registered agent.',
+                                    'check')
+        return target
 
-    def default(self) -> EngineId:
+    def name(self, engine: EngineId) -> str:
+        if engine in ENGINE_NAMES:
+            return ENGINE_NAMES[engine]
+        label = getattr(self.engine(engine), 'display_name', None)
+        return label if isinstance(label, str) else engine
+
+    def default(self) -> BuiltinEngineId:
+        """The core default used by Wiki/Explore and other background paths."""
         value = self.settings.get(DEFAULT_ENGINE_KEY)
-        return cast(EngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+        return cast(BuiltinEngineId, value) if value in ENGINE_IDS else DEFAULT_ENGINE
+
+    def chat_default(self) -> EngineId:
+        value = self.settings.get(CHAT_DEFAULT_KEY)
+        return value if isinstance(value, str) and value else self.default()
 
     def set_default(self, engine: EngineId) -> EngineId:
-        if engine not in ENGINE_IDS:
-            raise KnowledgeError("Unknown agent.")
-        self.settings.set(DEFAULT_ENGINE_KEY, engine)
+        self.engine(engine)
+        if engine in ENGINE_IDS:
+            self.settings.set(DEFAULT_ENGINE_KEY, engine)
+            self.settings.set(CHAT_DEFAULT_KEY, None)
+        else:
+            self.settings.set(CHAT_DEFAULT_KEY, engine)
         return engine
 
     def forget(self, engine: EngineId) -> None:
@@ -269,7 +295,8 @@ class EngineRegistry:
         return cached[1] if cached is not None else None
 
     async def view(self, engine: EngineId, *, refresh: bool = False) -> AgentView:
-        async with self._locks[engine]:
+        self.engine(engine)
+        async with self._locks.setdefault(engine, asyncio.Lock()):
             cached = self._cache.get(engine)
             if cached is not None and not refresh and time.monotonic() - cached[0] < self._cache_s:
                 return cached[1]
@@ -281,11 +308,30 @@ class EngineRegistry:
             return view
 
     async def views(self, *, refresh: bool = False) -> list[AgentView]:
-        return list(await asyncio.gather(*(self.view(engine, refresh=refresh) for engine in ENGINE_IDS)))
+        ordered = (*ENGINE_IDS, *(engine for engine in self.engines if engine not in ENGINE_IDS))
+        return list(await asyncio.gather(*(self.view(engine, refresh=refresh) for engine in ordered)))
+
+    def personal_engine(self, engine: EngineId) -> AgentEngine:
+        target = self.personal.get(engine)
+        if target is None:
+            detail = f"This installation cannot connect a personal {self.name(engine)} profile."
+            raise EngineUnavailable(engine, detail + " Choose SKAZ tools only.", "check")
+        return target
+
+    def for_personal_chat(self, engine: EngineId) -> EngineRegistry:
+        target = self.personal_engine(engine)
+        view = self._profile_views.get(engine)
+        if view is None or view.engine(engine) is not target:
+            engines = self.engines.copy()
+            engines[engine] = target
+            view = EngineRegistry(engines, self.settings,
+                                  check_timeout_s=self._timeout, cache_s=self._cache_s)
+            self._profile_views[engine] = view
+        return view
 
     async def _check(self, engine: EngineId) -> AgentView:
         target = self.engines[engine]
-        name = ENGINE_NAMES[engine]
+        name = self.name(engine)
         failed = False
         try:
             async with asyncio.timeout(self._timeout):
@@ -294,6 +340,8 @@ class EngineRegistry:
             failed = True
             status = EngineStatus(engine, installed=False, reason=f"SKAZ couldn't check {name}. Try again.")
         state, action = classify(status, check_failed=failed)
+        if engine not in ENGINE_IDS:
+            state, action = ('ready', None) if status.approved_local else ('unavailable', 'check')
         first_run = _first_run(target)
         if first_run is not None and first_run.needed and state in ("signed_out", "unavailable"):
             state, action = "unavailable", "first_check"
@@ -331,6 +379,10 @@ class EngineRegistry:
         stopped working since fails inside the answer with its own reason. An agent never seen ready, or
         last seen not ready, is checked as before (and refused with its reason).
         """
+        if engine not in ENGINE_IDS:
+            # A local executable can be replaced/revoked after the last catalogue read.
+            await self.require_view(engine, refresh=True)
+            return self.engine(engine)
         last = self.last_view(engine)
         if last is not None and last.state == "ready":
             return self.engines[engine]

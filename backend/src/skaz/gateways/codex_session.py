@@ -52,6 +52,7 @@ def thread_resume_params(start: Mapping[str, Any], thread_id: str) -> dict[str, 
     return {
         "threadId": thread_id, "cwd": start["cwd"],
         **({"model": start["model"]} if start.get("model") else {}),
+        **({"sandbox": start["sandbox"]} if "sandbox" in start else {}),
         "approvalPolicy": start["approvalPolicy"], "config": deepcopy(start["config"]), "excludeTurns": True,
     }
 

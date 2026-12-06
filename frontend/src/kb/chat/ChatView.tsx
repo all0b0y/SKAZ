@@ -124,6 +124,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const openChats = useChats((s) => s.chats);
   const open = useChats((s) => (s.currentId ? s.chats[s.currentId] : undefined));
   const summary = useChats((s) => (s.currentId ? s.list.find((c) => c.id === s.currentId) : undefined));
+  const clientManaged = open?.chat?.client_managed ?? summary?.client_managed ?? false;
   const openDoc = useOpenDocument();
   const [renaming, setRenaming] = useState(false);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -157,7 +158,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const inbox = useLibrary((state) => state.folders.find((folder) => folder.system)?.id ?? null);
   const inWiki = useSettings((state) => state.wiki.value?.auto_add_files_links ?? true);
   const attachments = useExternalAttachmentBoundary({
-    chatId: hidden || posting ? null : draftId,
+    chatId: hidden || posting || clientManaged ? null : draftId,
     store: attachmentDrafts,
     intake: nativeAttachmentIntake(bridge.nativeIntake, inbox, () => { void library.getState().loadContent(); }),
     inWiki,
@@ -449,14 +450,14 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         )}
         {chat && chat.messages.length > 0 && (
           <div className={`kb-chat__messages${enter}`}>
-            {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={questionActions(m)} />
+            {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={clientManaged ? undefined : questionActions(m)} />
               : m.role === 'system' ? <SystemMessage key={m.id} chatId={chat.id} message={m} />
                 : (
                   <AssistantMessage key={m.id} chatId={chat.id} message={m}
                     frames={answerFrames.filter((frame) => frame.message_id === m.id)} actions={{
                     busy: busy[m.id] ?? null,
                     error: actionError?.id === m.id ? actionError.text : null,
-                    fix,
+                    fix, clientManaged,
                     onRegenerate: () => void act(m, 'regenerate'),
                     onResume: () => void act(m, 'resume'),
                     onSave: () => void act(m, 'save'),
@@ -492,8 +493,9 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         />
       )}
       </div>
-      <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
-        placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />
+      {clientManaged ? <p className="kb-notice" role="note">External client chat · Continue from the connected client. For a personal conversation, open a new chat.</p> :
+        <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+          placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>
     </section>

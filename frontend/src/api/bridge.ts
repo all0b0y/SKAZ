@@ -153,6 +153,8 @@ export interface UpdateState {
 export type ObsidianFailure = 'not_installed' | 'unavailable' | 'obsidian_running' | 'obsidian_config';
 
 export interface BridgeApi {
+  /** Receives only canonical, non-secret citation URLs from the operating system. */
+  onSourceLink?(listener: (url: string) => void): () => void;
   share?(item: { kind: 'text'; text: string } | { kind: 'material' | 'page'; id: string }):
     Promise<'opened' | 'unavailable' | 'failed'>;
   /**

@@ -21,6 +21,7 @@ from . import (
     maintenance,
     material_activity,
     materials,
+    mcp_clients,
     me,
     mentions,
     notifications,
@@ -74,4 +75,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     repeats.router,
     study_library.router,
     material_activity.router,
+    mcp_clients.router,
 )

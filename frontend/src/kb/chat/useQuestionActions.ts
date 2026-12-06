@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { KbChat, KbMessage, KbOpenContext } from '../../api/kb/types.gen';
 import { useServices, useUi } from '../state/context';
 import { openTarget } from '../state/document';
-import { isAnswering } from '../state/chats';
+import { chatSendTarget, isAnswering } from '../state/chats';
 import { useOpenStudy } from '../study/useStudy';
 import { questionInput } from './Message';
 import type { QuestionActions } from './QuestionActions';
@@ -36,10 +36,14 @@ export function useQuestionActions(chatId: string | null, chat: KbChat | null): 
       return res.ok ? null : res.error;
     },
     onResend: () => {
-      if (!chatId || waitReason) { return; }
+      if (!chat || chat.id !== chatId || chats.getState().currentId !== chat.id || chat.client_managed || waitReason) { return; }
       setError(null);
-      void chats.getState().send(questionInput(message), context()).then((res) => {
-        if (!res.ok) { setError({ id: message.id, text: res.error }); }
+      // Resend uses the connection shown for this chat, never an old message's or a new chat's default.
+      const { id } = chat;
+      void chats.getState().send(questionInput(message), context(), {
+        draftChatId: id, expectedTarget: chatSendTarget(chat),
+      }).then((res) => {
+        if (!res.ok && chats.getState().currentId === id) { setError({ id: message.id, text: res.error }); }
       });
     },
   });

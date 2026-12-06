@@ -227,6 +227,7 @@ const FAILURE_TITLE = {
 };
 
 export interface AnswerActions {
+  clientManaged?: boolean;
   onRegenerate: () => void;
   onResume: () => void;
   onSave: () => void;
@@ -262,7 +263,9 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
   // N7-5: «Looking at 2024–2026» on the first line becomes a chip whose menu changes the window.
   const timed = useMemo(() => splitWindow(message.parts), [message.parts]);
   // D-12: a diagram of this answer that can't be drawn asks this chat's agent for a fix (diagramFix.ts).
-  const fixDiagram = useDiagramFix(message.id);
+  const origin = useMemo(() => ({ chatId, messageId: message.id, clientManaged: actions.clientManaged }),
+    [chatId, message.id, actions.clientManaged]);
+  const fixDiagram = useDiagramFix(origin);
   const lastUnclear = useLastUnclearAnswer(chatId);
   const refusal = hermesPolicyRefusal(message);
   if (refusal) {
@@ -281,8 +284,8 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
       {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}
       <div className="kb-msg__body" {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
         <SourcesProvider index={sources}>
-          <AnswerSelectScope messageId={message.id}>
-            <DiagramFixProvider value={fixDiagram}>
+          <AnswerSelectScope origin={origin}>
+            <DiagramFixProvider value={origin.clientManaged ? null : fixDiagram}>
               {timed.window && <TimeWindowChip window={timed.window} disabled={message.state === 'streaming'} />}
               <Parts chatId={chatId} messageId={message.id} parts={timed.parts} working={message.state === 'streaming'} />
             </DiagramFixProvider>
@@ -299,21 +302,21 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
           <Icon name="clock" size={16} className="kb-interrupt__icon" />
           <div className="kb-interrupt__text">
             <b>{FAILURE_TITLE[message.failure.kind] ?? FAILURE_TITLE.other}</b>
-            <p>{message.failure.message}{message.failure.kind === 'limit' ? retryText(message.failure.retry_at) : ''} The answer starts over; your question is kept.</p>
+            <p>{message.failure.message}{message.failure.kind === 'limit' ? retryText(message.failure.retry_at) : ''}{!actions.clientManaged && ' The answer starts over; your question is kept.'}</p>
           </div>
-          <Button size="sm" variant="fill" icon="retry" busy={actions.busy === 'resume'} onClick={actions.onResume}>Resume</Button>
+          {!actions.clientManaged && <Button size="sm" variant="fill" icon="retry" busy={actions.busy === 'resume'} onClick={actions.onResume}>Resume</Button>}
         </div>
       )}
       {actions.error && (
         <p className="kb-inline-error kb-inline-error--flat kb-msg__error" role="alert">{actions.error}{actions.fix && <> {actions.fix}</>}</p>
       )}
-      {message.state === 'cancelled' && <p className="kb-msg__note">Stopped. The question is kept — you can regenerate the answer.</p>}
+      {message.state === 'cancelled' && <p className="kb-msg__note">{actions.clientManaged ? 'Stopped. The question is kept.' : 'Stopped. The question is kept — you can regenerate the answer.'}</p>}
       {(message.state === 'done' || message.state === 'cancelled') && (
         <div className="kb-msg__actions" role="group" aria-label="Answer actions">
           <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy'} size="sm"
             onClick={() => { void copyAnswer(); }} />
-          <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
-            onClick={() => { replayRegen(); actions.onRegenerate(); }} />
+          {!actions.clientManaged && <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
+            onClick={() => { replayRegen(); actions.onRegenerate(); }} />}
           {shaping && <Button size="sm" variant="quiet" busy disabled>Shaping for wiki…</Button>}
           {savedPageId ? (
             <IconButton icon="check" label="Saved to wiki — open" size="sm"

@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react';
 import { useStore } from 'zustand';
 import { DiagramSelectProvider } from '../../ui/markdown/Diagram';
 import type { DiagramSelect } from '../../ui/markdown/Diagram';
+import type { AnswerOrigin } from '../answerOrigin';
 import { attachSelection } from './items';
 import type { Attached } from './items';
 import { markDiagram } from './mermaid';
@@ -41,15 +42,20 @@ export function useSelection() {
 interface AnswerScope { messageId: string; store: SelectionStore }
 const AnswerContext = createContext<AnswerScope | null>(null);
 /** The answer a part is drawn in (the «Fix in wiki» card needs it for its route). */
-const AnswerIdContext = createContext<string | null>(null);
-export const useAnswerId = (): string | null => useContext(AnswerIdContext);
+const OriginContext = createContext<AnswerOrigin | null>(null);
+export const useAnswerId = (): string | null => useContext(OriginContext)?.messageId ?? null;
+export function useWritableAnswer(): AnswerOrigin | null {
+  const origin = useContext(OriginContext);
+  return origin?.clientManaged ? null : origin;
+}
 
 /**
  * Wraps one answer's parts: its blocks and diagrams become selectable, addressed by this message's
  * id. Diagrams are drawn by the shared Markdown renderer, so they get the hook through
  * `DiagramSelectProvider` (ui/markdown/Diagram.tsx) rather than knowing about chats.
  */
-export function AnswerSelectScope({ messageId, children }: { messageId: string; children: ReactNode }) {
+export function AnswerSelectScope({ origin, children }: { origin: AnswerOrigin; children: ReactNode }) {
+  const { messageId } = origin;
   const store = useSelectionStore();
   const scope = useMemo(() => (store ? { messageId, store } : null), [messageId, store]);
   const diagram = useMemo<DiagramSelect | null>(() => (scope ? (host, source) => {
@@ -61,13 +67,13 @@ export function AnswerSelectScope({ messageId, children }: { messageId: string; 
       scope.store);
     return () => { detach(); host.removeAttribute('data-block-id'); };
   } : null), [scope]);
-  if (!scope) { return <AnswerIdContext.Provider value={messageId}>{children}</AnswerIdContext.Provider>; }
+  if (!scope) { return <OriginContext.Provider value={origin}>{children}</OriginContext.Provider>; }
   return (
-    <AnswerIdContext.Provider value={messageId}>
+    <OriginContext.Provider value={origin}>
       <AnswerContext.Provider value={scope}>
         <DiagramSelectProvider value={diagram}>{children}</DiagramSelectProvider>
       </AnswerContext.Provider>
-    </AnswerIdContext.Provider>
+    </OriginContext.Provider>
   );
 }
 

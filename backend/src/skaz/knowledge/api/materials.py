@@ -283,13 +283,28 @@ def _passage(kb: KnowledgeService, material_id: str, seg: int) -> KbPassage:
             fragments.append(KbFragment(id=f.id, seg=f.seg, text=text, original_text=f.text if text != f.text else None,
                 page=f.page, index=f.index, start_ms=f.start_ms, end_ms=f.end_ms, speaker=f.speaker,
                 role=f.role, level=f.level, corrections=[e.id for e in fixes]))
-        return KbPassage.model_validate({'material_id': record.id, 'title': record.title, 'kind': record.kind,
-            'illustrated': (record.origin or {}).get('display_format') == 'document', 'fragments': fragments})
+        wiki = wiki_states(kb.db, [record.id]).get(record.id, NOT_IN_WIKI)
+        return KbPassage.model_validate({
+            'material_id': record.id, 'title': record.title, 'kind': record.kind,
+            'illustrated': (record.origin or {}).get('display_format') == 'document',
+            'note_page_id': wiki.note_page_id if wiki.state == 'in_wiki' else None, 'fragments': fragments,
+        })
 
 
 @router.get('/{material_id}/passage')
-async def read_passage(material_id: str, kb: KbDep, seg: Annotated[int, Query(ge=1, le=2**63 - 1)]) -> KbPassage:
-    return await kb_call(_passage, kb, material_id, seg)
+async def read_passage(
+    material_id: str, kb: KbDep, seg: Annotated[int, Query(ge=1, le=2**63 - 1)],
+    library_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+) -> KbPassage:
+    if library_id is None:  # in-app navigation within the open library
+        return await kb_call(_passage, kb, material_id, seg)
+    stamp = kb.material_access_stamp()
+    if stamp is None or stamp[0] != library_id:
+        raise HTTPException(409, 'Open the library that contains this citation.')
+    passage = await kb_call(_passage, kb, material_id, seg)
+    if kb.material_access_stamp() != stamp:
+        raise HTTPException(409, 'The library changed. Open the citation again.')
+    return passage
 
 
 @router.patch("/{material_id}")

@@ -10,12 +10,15 @@ from pathlib import Path
 
 from ...gateways.codex_connection import CodexConnection
 from ...native_io import disk_call
+from ..errors import NameRejected
 from ..install.errors import StepWatch
 from ..install.recipes import RECIPES, Action
 from ..install.runner import Executor
 from ..install.system import LocateFn, locate
 from ..install.tasks import InstallManager
 from ..install.terminal import TerminalLauncher
+from .acp_catalog import ACP_NAMES, LocalAcpCatalog
+from .acp_local import LocalAcpEngine
 from .claude_code import ClaudeCodeEngine
 from .engine import AgentEngine, AgentTurn, EngineId, EngineStatus
 from .hermes import HermesEngine
@@ -38,6 +41,27 @@ class AgentsHub:
     updates: AgentUpdates | None = None
     #: U1: every run of every engine passes it (an update makes the agent's new work wait).
     gate: UpdateGate | None = None
+    local_acp: LocalAcpCatalog | None = None
+    local_work: Path | None = None
+    local_mcp: McpAccessProvider | None = None
+
+    async def register_acp(self, name: str, executable: str, arguments: list[str], slot: str | None) -> str:
+        if self.local_acp is None or self.local_work is None:
+            raise NameRejected('Local ACP registration is not available in this SKAZ installation.')
+        ident = await disk_call(self.local_acp.register, name, executable, arguments, slot)
+        if ident not in self.registry.engines:
+            self.registry.engines[ident] = LocalAcpEngine(ident, ACP_NAMES.get(ident, name.strip()),
+                                                          self.local_acp, self.local_work, self.local_mcp)
+        self.registry.forget(ident)
+        return ident
+
+    async def revoke_acp(self, ident: str) -> None:
+        engine = self.registry.engine(ident)
+        if self.local_acp is None or not isinstance(engine, LocalAcpEngine):
+            raise NameRejected('This is not a registered local ACP command.')
+        await disk_call(self.local_acp.revoke, ident)
+        await engine.revoke_running()
+        self.registry.forget(ident)
 
     def blocked(self, engine: EngineId) -> bool:
         """An update holds ``engine`` now (queued or running): housekeeping that starts the agent outside
@@ -80,6 +104,7 @@ class AgentsHub:
 def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexConnection,
                      mcp: McpAccessProvider | None = None,
                      codex_engine: AgentEngine | None = None,
+                     personal_codex: AgentEngine | None = None,
                      engines: Mapping[EngineId, AgentEngine] | None = None,
                      executor: Executor | None = None, locate_cli: LocateFn | None = None,
                      user_home: Path | None = None) -> AgentsHub:
@@ -88,8 +113,13 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     #: OpenCode's installer puts it in ``~/.opencode/bin``, outside the usual search path.
     opencode_finder: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
     prefs = ModelPrefs(settings)
+    personal: dict[EngineId, AgentEngine] = {}
     if engines is None:
         launcher = TerminalLauncher(agents_dir / "launch")
+        if personal_codex is not None:
+            personal['codex'] = personal_codex
+        personal['claude_code'] = ClaudeCodeEngine(agents_dir / 'personal' / 'claude-code', mcp=mcp,
+                                                   locate_cli=finder, own_folder=False, personal=True)
         engines = {
             # The real Codex engine (A1) when given; the status-only placeholder otherwise.
             "codex": codex_engine or CodexStatusEngine(codex),
@@ -104,6 +134,11 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
                                        refuse_route=partial(prefs.blocked_route, "opencode")),
         }
     registry = EngineRegistry(engines, settings)
+    registry.personal.update(personal)
+    local = LocalAcpCatalog(settings)
+    work = agents_dir / 'acp-local'
+    for key, name in local.names().items():
+        registry.engines[key] = LocalAcpEngine(key, name, local, work, mcp)
 
     async def verify(engine: EngineId) -> EngineStatus:
         return (await registry.view(engine, refresh=True)).status
@@ -157,8 +192,9 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
             model = target.id
         return await disk_call(prefs.blocked_route, target.id, model)
 
-    for target in registry.engines.values():
-        guard(target, gate, refuse_route=partial(refuse_route, target))
+    for target in (*registry.engines.values(), *registry.personal.values()):
+        if not isinstance(target, LocalAcpEngine):
+            guard(target, gate, refuse_route=partial(refuse_route, target))
 
     async def after_update(engine: EngineId) -> None:
         # U1 decision 8 / FIX-1 F3.8: ``hermes update --no-gateway-restart`` leaves running gateways on the
@@ -171,4 +207,4 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     updates = AgentUpdates(registry, installs, gate, home=user_home, after_update=after_update,
                            locate=lambda engine: (opencode_finder if engine == "opencode" else finder)(
                                RECIPES[engine].binary))
-    return AgentsHub(registry, installs, accounts, updates, gate)
+    return AgentsHub(registry, installs, accounts, updates, gate, local, work, mcp)

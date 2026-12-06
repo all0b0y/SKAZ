@@ -1,9 +1,12 @@
 import { useCallback } from 'react';
-import type { KbQuote, KbWikiSettings } from '../../api/kb/types.gen';
+import type { KbWikiSettings } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
+import type { KbServices } from '../state/context';
 import type { DiagramFix } from '../ui/markdown/Diagram';
 import { diagramId } from './select/model';
 import { languageName } from '../settings/Languages';
+import { sendFromAnswer } from './answerOrigin';
+import type { AnswerOrigin } from './answerOrigin';
 
 /**
  * D-12 + decision 10 (2026-10-21): the request «Ask the agent to fix» sends. The UI stays English,
@@ -41,19 +44,19 @@ export function diagramFixRequest(language: FixLanguage): string {
     + ` its source and the error are attached. ${replyIn(language)}`;
 }
 
-/** Sends the fix request for a diagram of the answer `messageId` in the open chat: null when sent, else why not. */
-export function useDiagramFix(messageId: string): DiagramFix {
-  const { chats, settings } = useServices();
-  return useCallback<DiagramFix>(async (source, error) => {
+/** Diagrams and answer blocks use the same chat, language and quotation contract. */
+export function sendRepair({ chats, settings }: KbServices, origin: AnswerOrigin,
+  request: (language: FixLanguage) => string, blockId: string, text: string) {
+  return sendFromAnswer(chats, origin, async (chat) => {
     if (!settings.getState().wiki.value) { await settings.getState().loadWiki(); }
-    const s = chats.getState();
-    const messages = s.currentId ? s.chats[s.currentId]?.chat?.messages ?? [] : [];
-    const language = fixLanguage(settings.getState().wiki.value, messages.some((m) => m.role === 'user'));
-    // The error is the app's own short message (Diagram.tsx); the source stays in the stored answer.
-    const quotes: Array<KbQuote> = s.currentId
-      ? [{ source: 'chat', id: s.currentId, message_id: messageId, block_id: diagramId(source), text: error || 'Unknown error' }]
-      : [];
-    const res = await chats.getState().send({ text: diagramFixRequest(language), mentions: [], quotes, attachments: [] }, {});
-    return res.ok ? null : res.error;
-  }, [chats, settings, messageId]);
+    const language = fixLanguage(settings.getState().wiki.value, chat.messages.some((m) => m.role === 'user'));
+    return { text: request(language), mentions: [], attachments: [],
+      quotes: [{ source: 'chat', id: origin.chatId, message_id: origin.messageId, block_id: blockId, text }] };
+  });
+}
+
+export function useDiagramFix(origin: AnswerOrigin): DiagramFix {
+  const services = useServices();
+  return useCallback<DiagramFix>((source, error) =>
+    sendRepair(services, origin, diagramFixRequest, diagramId(source), error || 'Unknown error'), [services, origin]);
 }

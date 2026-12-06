@@ -1245,6 +1245,15 @@ const ROUTES: FakeRoutes = {
     return matches.map((m) => summaryOf(w, m));
   }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
+  'GET /kb/materials/{material_id}/passage': [200, (w, { path, query }) => {
+    if (query.library_id && query.library_id !== w.library.library_id) { fail(409, 'Open the library that contains this citation.'); }
+    const m = materialView(w, findMaterial(w, path.material_id));
+    const seg = Number(query.seg);
+    if (!m.fragments.some((row) => row.seg === seg)) { fail(404, 'Fragment not found in this material.'); }
+    return { material_id: m.id, title: m.title, kind: m.kind, illustrated: m.origin?.display_format === 'document',
+      note_page_id: m.wiki.state === 'in_wiki' ? m.wiki.note_page_id : null,
+      fragments: m.fragments.filter((row) => Math.abs(row.seg - seg) <= 2) };
+  }],
   'PATCH /kb/materials/{material_id}': [200, (w, { path, body }) => {
     const m = findMaterial(w, path.material_id);
     if (typeof body.title === 'string') {
@@ -1536,7 +1545,8 @@ const ROUTES: FakeRoutes = {
   'POST /kb/chats': [201, (w, { body }) => {
     const engine = body?.engine ?? w.agents.default;
     const a = w.agents.agents.find((x) => x.id === engine);
-    if (!a || a.state !== 'ready') {
+    const personal = body?.profile_mode === 'personal';
+    if (!a || (personal ? !a.personal_profile_available : a.state !== 'ready')) {
       return fail(409, `${a?.name ?? 'This agent'} isn’t ready: ${a?.reason ?? 'unavailable'}`);
     }
     const recording = body?.recording_material_id ?? null;
@@ -1544,6 +1554,7 @@ const ROUTES: FakeRoutes = {
     const c: KbChat = {
       id: `c${w.seq}`, title: body?.title ?? (recording ? w.materials.find((m) => m.id === recording)?.title ?? 'Recording' : 'New chat'),
       pinned: false, engine: a.id, model: body?.model ?? a.current_model, effort: body?.effort ?? 'medium', created_at: at, updated_at: at,
+      profile_mode: personal ? 'personal' : 'skaz',
       last_preview: '', recording_material_id: recording, folder_ids: [], state: 'idle', unread: false, messages: [], cursor: 0,
     };
     if (body?.search_rules) {
@@ -1574,6 +1585,19 @@ const ROUTES: FakeRoutes = {
     return undefined;
   }],
   'GET /kb/chats/{chat_id}': [200, (w, { path }) => structuredClone(findChat(w, path.chat_id))],
+  'GET /kb/chats/{chat_id}/followups': [200, () => []],
+  'GET /kb/chats/{chat_id}/profile': [200, (w, { path }) => {
+    const c = findChat(w, path.chat_id);
+    if (c.client_managed || c.profile_mode !== 'personal') { return fail(409, 'Connect this chat first.'); }
+    return structuredClone(findAgent(w, c.engine));
+  }],
+  'PUT /kb/chats/{chat_id}/profile': [200, (w, { path, body }) => {
+    const c = findChat(w, path.chat_id);
+    if (c.client_managed || c.engine !== body.engine || c.state === 'answering') { return fail(409, 'Connection changed.'); }
+    if (body.mode === 'personal' && !findAgent(w, c.engine).personal_profile_available) { return fail(409, 'Unavailable.'); }
+    if (c.profile_mode !== body.mode) { c.model = null; c.effort = null; }
+    c.profile_mode = body.mode; touchList(w, c); return chatSummary(c);
+  }],
   'PATCH /kb/chats/{chat_id}': [200, (w, { path, body }) => {
     const c = findChat(w, path.chat_id);
     if (typeof body.title === 'string') {
@@ -1588,6 +1612,7 @@ const ROUTES: FakeRoutes = {
         return fail(409, `${a?.name ?? 'This agent'} can’t answer now: ${a?.reason ?? 'unavailable'}`);
       }
       c.engine = a.id;
+      c.profile_mode = 'skaz';
       c.model = body.model ?? a.current_model;
       const sys = chatMessage(`${c.id}-s${++w.seq}`, (c.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [{ type: 'text', text: `Switched to ${a.name}` }], { engine: a.id });
       c.messages.push(sys);

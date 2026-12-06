@@ -9,7 +9,7 @@ import { Icon, IconButton, useIconPlay } from '../ui';
 import { Tooltip } from '../ui/Tooltip';
 import { agentOf, answeringModel, startingChoice } from '../state/agents';
 import { disabledModelProvider, disabledModelReason } from '../state/modelAvailability';
-import { backgroundActivity, isLocal, latestStreamingAnswer } from '../state/chats';
+import { backgroundActivity, chatSendTarget, isLocal, latestStreamingAnswer } from '../state/chats';
 import type { AgentChoice, ChatsData } from '../state/chats';
 import { partsOf } from '../api/permissions';
 import { useAgents, useChats, useComposerBus, useLibrary, useRecording, useServices, useSettings, useUi } from '../state/context';
@@ -24,6 +24,8 @@ import { MentionPopup, useMentions } from './MentionPopup';
 import type { MentionOption } from './MentionPopup';
 import { isLongPaste, PastedCard, pastedName } from './PastedText';
 import { QuickQuestions } from './QuickQuestions';
+import { Followups } from './Followups';
+import { ChatConnection, usePersonalAgent } from './ChatConnection';
 import { openTarget } from '../state/document';
 import { extensionOf } from '../materials/addItems';
 import { ingestWhenReady } from '../materials/ingestWhenReady';
@@ -100,16 +102,20 @@ function seamFromPreflight(res: KbVisualPreflightResponse) {
 type Dictation = { phase: 'idle' } | { phase: 'recording'; started: number } | { phase: 'transcribing' };
 type SubmittedDraft = { nodes: Array<Node>; detachedAttachments: ReadonlyArray<DraftAttachment> | null };
 
-function chosenAgent(chat: AgentChoice | null, draft: AgentChoice | null, agents: Parameters<typeof startingChoice>[0] | null) {
-  if (chat) { return { engine: chat.engine, model: chat.model, effort: chat.effort }; }
-  return draft ?? (agents ? startingChoice(agents, agents.default) : null);
+function chosenAgent(chatId: string | null, chat: AgentChoice | null, draft: AgentChoice | null,
+  agents: Parameters<typeof startingChoice>[0] | null): AgentChoice | null {
+  if (chatId !== null) { return chat ? chatSendTarget(chat) : null; }
+  // Only an existing chat can own a personal connection. A new draft carries model preferences only.
+  if (draft) { return { engine: draft.engine, model: draft.model, effort: draft.effort }; }
+  return agents ? startingChoice(agents, agents.default) : null;
 }
 
 const chatChoice = (state: ChatsData, chatId: string | null) =>
   chatId ? state.list.find((c) => c.id === chatId) ?? state.chats[chatId]?.chat ?? null : null;
 
 function sameChoice(left: AgentChoice | null, right: AgentChoice | null): boolean {
-  return left?.engine === right?.engine && left?.model === right?.model && left?.effort === right?.effort;
+  return left?.engine === right?.engine && left?.model === right?.model && left?.effort === right?.effort
+    && (left?.profile_mode ?? 'skaz') === (right?.profile_mode ?? 'skaz');
 }
 
 /** What the composer offers for a chat: its own agent, or the draft/default one for a new chat. */
@@ -117,7 +123,7 @@ export function useAgentChoice(chatId: string | null): AgentChoice | null {
   const chat = useChats((s) => chatChoice(s, chatId));
   const draft = useChats((s) => s.draftAgent);
   const agents = useAgents((s) => s.agents);
-  return useMemo(() => chosenAgent(chat, draft, agents), [chat, draft, agents]);
+  return useMemo(() => chosenAgent(chatId, chat, draft, agents), [chatId, chat, draft, agents]);
 }
 
 /**
@@ -201,12 +207,16 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const { selection, clear: clearSelection } = useSelection();
   const selectionStore = useSelectionStore();
 
-  const agent = choice ? agentOf(agents, choice.engine) : undefined;
+  const personal = choice?.profile_mode === 'personal';
+  const profile = usePersonalAgent(chatId, choice?.engine, personal && paneActive);
+  const agent = personal ? profile.agent : choice ? agentOf(agents, choice.engine) : undefined;
   // Bug 5: "as set in the agent" (no model) still offers effort — the levels of the model that answers.
   const model = answeringModel(agent, choice?.model);
   const providerBlock = disabledModelReason(agent, choice?.model);
   const agentReady = agent?.state === 'ready';
-  const unavailable = `${agent?.name ?? 'The agent'} can’t answer now${agent?.reason ? `: ${agent.reason}` : '.'}`;
+  const unavailable = chatId && !choice ? 'Wait for this chat’s connection to load.'
+    : personal ? profile.error ?? agent?.reason ?? (agent ? 'Your agent profile is not ready.' : 'Checking your agent profile…')
+    : `${agent?.name ?? 'The agent'} can’t answer now${agent?.reason ? `: ${agent.reason}` : '.'}`;
   /** The error is the agent's (not installed, signed out…): it comes with the way to fix it (QA D6). */
   const agentError = error === unavailable;
 
@@ -429,10 +439,29 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     try {
       const result = await chats.getState().setAgent(chatId, next);
       if (!result.ok) { setError(result.error); }
-      else { services.agents.getState().noteLastChoice(next.engine, next.model, next.effort); }
+      else if (!personal || next.engine !== choice?.engine) { services.agents.getState().noteLastChoice(next.engine, next.model, next.effort); }
     } finally {
       changingAgent.current.delete(key);
     }
+  };
+
+  const changeConnection = async (engine: AgentChoice['engine'], mode: 'skaz' | 'personal') => {
+    if (!canChangeDraft() || answering || sending || changingAgent.current.has(key)) { return 'Finish the current action first.'; }
+    const activeAtStart = activation.current;
+    changingAgent.current.add(key);
+    try {
+      const result = await chats.getState().connectProfile(chatId, engine, mode);
+      if (!result.ok) { return result.error; }
+      if (!chatId && activation.current === activeAtStart && canChangeDraft()) {
+        const root = editorRef.current;
+        if (root) { drafts.set(result.value, Array.from(root.childNodes)); clearEditor(root); }
+        draftState().move(key, result.value);
+        chats.getState().setDraftAgent(null);
+        chats.getState().setDraftSearchRules(null);
+        chats.getState().open(result.value);
+      }
+      return null;
+    } finally { changingAgent.current.delete(key); }
   };
 
   // Quick questions while recording: the recording goes along as an attached material, so the agent
@@ -441,14 +470,14 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const quickReason = blocker ?? providerBlock ?? (!agentReady ? unavailable : blocked ? 'The agent is still answering' : null);
   const askQuick = async (text: string) => {
     const draft = draftState().getDraft(key);
-    if (!recId || !canChangeDraft() || draft.sendPhase !== 'idle' || choosingFiles.current.has(key)
+    if (!recId || !canChangeDraft() || draft.sendPhase !== 'idle' || choosingFiles.current.has(key) || changingAgent.current.has(key)
       || attachmentSendBlocker(draft.attachments) || quickReason) { return; }
     draftState().setPosting(key, true);
     setError(null);
     let owner = key;
     try {
       const result = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [recId] }, openContext(), {
-        draftChatId: chatId, initialAgent: choice,
+        draftChatId: chatId, initialAgent: choice, expectedTarget: chatId && choice ? chatSendTarget(choice) : undefined,
         onDraftChatCreated: (id) => {
           // The preset is a separate question; don't move unsubmitted text or files with it.
           draftState().setPosting(id, true);
@@ -487,7 +516,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
 
   /** `quick`: a quick ask of the selection bar (P2) — its words, then what was typed, if anything. */
   const currentChoice = (state: ChatsData) =>
-    chosenAgent(chatChoice(state, chatId), state.draftAgent, services.agents.getState().agents);
+    chosenAgent(chatId, chatChoice(state, chatId), state.draftAgent, services.agents.getState().agents);
   const stillSelected = (state: ChatsData) => state.currentId === chatId && !state.allTabsClosed;
 
   const submit = async (quick?: QuickAsk, opts?: { textOnly?: boolean }) => {
@@ -533,7 +562,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     });
     const targetCurrent = () => !targetChanged && !changingAgent.current.has(key)
       && sameChoice(choice, currentChoice(chats.getState()))
-      && (!choice || !disabledModelProvider(agentOf(services.agents.getState().agents, choice.engine), choice.model));
+      && (!choice || !disabledModelProvider(personal ? profile.agent : agentOf(services.agents.getState().agents, choice.engine), choice.model));
     const stillAdmitting = () => !leftDraft && activation.current === admittedFrom
       && editorRef.current === root && root.innerHTML === editorSnapshot && targetCurrent()
       && latestContext.current === openContext
@@ -629,7 +658,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       const result = await chats.getState().send(input, context, {
         draftChatId: chatId,
         initialAgent: choice,
-        expectedTarget: mayNeedVisual && choice ? choice : undefined,
+        expectedTarget: (chatId || mayNeedVisual) && choice ? chatSendTarget(choice) : undefined,
         onDraftChatCreated: (createdId) => {
           draftState().move(key, createdId);
           owner = createdId;
@@ -726,7 +755,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (selection && event.key === 'Escape') { event.preventDefault(); clearSelection(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      if (!event.repeat) { void submit(); }
+      if (!event.repeat) {
+        if (blocked && streaming) { composerRef.current?.querySelector<HTMLButtonElement>('.kb-followups__actions button:not(:disabled)')?.focus(); }
+        else { void submit(); }
+      }
     }
   };
 
@@ -870,6 +902,13 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       )}
       <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {canEdit && mentionDrop.overlay}
+        {chatId && !isLocal(chatId) && <Followups key={chatId} chatId={chatId} active={paneActive}
+          answer={streaming && !isLocal(streaming.id) ? streaming.id : null} draft={draftSnapshot.text}
+          plain={!attachments.length && !selection && !draftSnapshot.mentions.length && !draftSnapshot.quotes.length}
+          clear={(submitted) => {
+            const root = editorRef.current;
+            if (draftKey.current === chatId && root && serialize(root).text === submitted) { clearEditor(root); refresh(); }
+          }} />}
         {selection && (
           <SelectionPanel selection={selection} onClear={clearSelection} onQuick={(ask) => void submit(ask)}
             disabledReason={quickReason ?? (sending ? 'Sending…' : null)} />
@@ -943,6 +982,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               refresh();
             }} />
           <ChatSearchButton chatId={chatId} />
+          {choice && agents && <ChatConnection key={`${key}/${choice.engine}`} agents={agents.agents} engine={choice.engine}
+            existing={!!chatId} personal={personal} disabled={!paneActive || answering || sending} change={changeConnection} />}
           <span className="kb-composer__spacer" />
           {dictation.phase === 'recording' && (
             <span className="kb-dictating" role="status"><span className="kb-dictating__dot" aria-hidden="true" />Listening</span>
@@ -951,7 +992,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             <EffortPicker efforts={model.efforts} value={choice.effort ?? model.default_effort}
               onChange={(effort) => void chooseAgent({ ...choice, effort })} />
           )}
-          <AgentPicker choice={choice} existingChat={chatId !== null} openRequest={pickerOpenSeq}
+          <AgentPicker choice={choice} existingChat={chatId !== null} openRequest={pickerOpenSeq} personalAgent={profile.agent}
             onChoose={(agent) => void chooseAgent(agent)} />
           {showMic && (bridge.dictate ? (
             <IconButton icon="mic" label={dictation.phase === 'recording' ? 'Stop dictation' : dictation.phase === 'transcribing' ? 'Recognising…' : 'Dictate'}
@@ -979,13 +1020,16 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             </Tooltip>
           ))}
         </div>
-        {(providerBlock || error) && (
+        {personal && !agentReady && <p className="kb-composer__error" role="status">{unavailable}{' '}
+          {(profile.error || profile.agent) && <button type="button" className="kb-linkbtn" onClick={profile.recheck}>Check personal profile again</button>}
+        </p>}
+        {(providerBlock || (error && !(personal && error === unavailable))) && (
           <p className="kb-composer__error" role="alert">
             {providerBlock ?? error}
             {providerBlock || policyRefused ? <> <button type="button" className="kb-linkbtn" onClick={() => setPickerOpenSeq((n) => n + 1)}>
               {providerBlock ? 'Choose a model' : 'Choose another agent'}
             </button></>
-              : agentError && !agentReady && <> <AgentFix agent={agent} /></>}
+              : !personal && agentError && !agentReady && <> <AgentFix agent={agent} /></>}
           </p>
         )}
       </div>

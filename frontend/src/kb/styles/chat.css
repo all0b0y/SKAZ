@@ -486,6 +486,15 @@
 .kb-tooltip--quote { max-width: 360px; white-space: normal; }
 .kb-composer__bar { display: flex; align-items: center; gap: var(--kb-sp-6); height: 28px; color: var(--kb-muted); min-width: 0; }
 .kb-composer__spacer { flex: 1; }
+.kb-chat-connection { flex-shrink: 1; text-align: left; }
+.kb-profile-options { display: grid; gap: .9rem; max-width: 29rem; padding: 1rem 1.25rem; }
+.kb-profile-options p { margin: 0; line-height: 1.5; }
+.kb-profile-actions { display: flex; justify-content: flex-end; gap: .75rem; flex-wrap: wrap; }
+.kb-followups { padding: .3rem .6rem; }
+.kb-followups ul { max-height: 7rem; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.kb-followups li { overflow-wrap: anywhere; }
+.kb-followups small { color: var(--text-secondary, currentColor); }
+.kb-followups__actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline; }
 .kb-composer__error { color: var(--kb-danger); font-size: var(--t-sm); padding: 0 var(--kb-sp-4); }
 .kb-picker {
   display: inline-flex;

@@ -185,8 +185,13 @@ class _RunTools(CodexTools):
 
     def __init__(self, run: _Run, registry: ToolRegistry, names: Sequence[str], thread_id: str,
                  turn_id: str) -> None:
+        async def live() -> bool:
+            return not run.cancelled and run.rpc is not None and not run.rpc.closed and run.turn_id == turn_id
+
         async def call(name: str, arguments: dict[str, Any]) -> str:
-            outcome = await registry.call(name, arguments, ToolContext(run.run_id, "codex"))
+            outcome = await registry.call(name, arguments, ToolContext(
+                run.run_id, "codex", allowed_tools=frozenset(names), live=live,
+            ))
             run.tool_error = outcome.is_error
             return f"Error: {outcome.text}" if outcome.is_error else outcome.text
 
@@ -228,10 +233,12 @@ class CodexEngine:
                  max_parallel: int = MAX_PARALLEL_RUNS, run_timeout_s: float = RUN_TIMEOUT_S,
                  status_max_age_s: float = STATUS_MAX_AGE_S, waits: RunWaits | None = None,
                  silence_timeout_s: float = SILENCE_TIMEOUT_S,
+                 personal: bool = False,
                  clock: Callable[[], float] = time.monotonic) -> None:
         if max_parallel < 1 or run_timeout_s <= 0 or silence_timeout_s <= 0:
             raise ValueError("Invalid Codex engine limits")
         self._connection = connection
+        self.personal = personal
         self._registry = registry
         self._max_parallel = max_parallel
         self._run_timeout_s = run_timeout_s
@@ -404,6 +411,16 @@ class CodexEngine:
     def run(self, turn: AgentTurn) -> AsyncIterator[AgentEvent]:
         return self._events(turn)
 
+    async def steer(self, run_id: str, text: str) -> bool:
+        run = self._runs.get(run_id)
+        if run is None or run.cancelled or not run.turn_id or not run.thread_id or not run.rpc or run.rpc.closed:
+            return False
+        turn_id = run.turn_id
+        result = await asyncio.wait_for(run.rpc.request("turn/steer", {
+            "threadId": run.thread_id, "expectedTurnId": turn_id, "input": [{"type": "text", "text": text}],
+        }), 5)
+        return result.get("turnId") == turn_id
+
     async def interrupt(self, run_id: str) -> None:
         run = self._runs.get(run_id)
         if run is None:
@@ -433,6 +450,10 @@ class CodexEngine:
 
     async def _events(self, turn: AgentTurn) -> AsyncIterator[AgentEvent]:
         run_id = turn.run_id
+        if self.personal != (turn.profile_mode == 'personal') or (self.personal and turn.tools is None):
+            yield Failed(run_id, 'incompatible', 'This task has no access to the selected profile.',
+                         unsent=True, permanent=True)
+            return
         if run_id in self._runs:
             yield Failed(run_id, "other", "This answer is already running.", unsent=True)
             return
@@ -537,6 +558,13 @@ class CodexEngine:
             cwd=self._connection.cwd, model=turn.model, base_instructions=instructions,
             dynamic_tools=definitions, disabled_features=KB_DISABLED_FEATURES, ephemeral=plan is None,
         )
+        if self.personal:
+            # Keep Codex's own policy for configured MCPs. Never enable shell, approve a native
+            # permission, or use a personal tool as an alternate route to a refused SKAZ action.
+            thread_params.pop('baseInstructions')
+            thread_params.update(developerInstructions=("Use SKAZ tools for library data and changes. "
+                                 "A refused SKAZ operation must not be retried through a personal tool.\n\n"
+                                 + turn.instructions), approvalPolicy='on-request', sandbox='read-only')
         opening = (thread_resume_params(thread_params, plan.session_id) if resume and plan is not None
                    and plan.session_id else thread_params)
         try:

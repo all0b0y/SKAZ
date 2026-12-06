@@ -86,8 +86,9 @@ def _model_page(reply: object) -> tuple[list[dict[str, Any]], str | None]:
 
 
 class CodexConnection:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, personal_home: Path | None = None) -> None:
         self.root = root
+        self.personal_home = personal_home
         self.cwd = root / "work"
         self.binary: str | None = None
         self.location: CodexLocation | None = None
@@ -122,7 +123,8 @@ class CodexConnection:
             (self.root / name).mkdir(mode=0o700, parents=True, exist_ok=True)
         path = self.location.child_path() if self.location else "/usr/bin:/bin"
         return {
-            "HOME": str(self.root / "home"), "CODEX_HOME": str(self.root / "profile"),
+            "HOME": str(self.personal_home or self.root / "home"),
+            "CODEX_HOME": str(self.personal_home / ".codex" if self.personal_home else self.root / "profile"),
             "TMPDIR": str(self.root / "tmp"), "LANG": "en_US.UTF-8", "PATH": path,
         }
 
@@ -135,8 +137,9 @@ class CodexConnection:
         if web_search not in ("disabled", "live"):
             raise ValueError("Unknown Codex web search mode")
         command = [self.binary, "app-server", "--listen", "stdio://",
-                   "-c", 'cli_auth_credentials_store="file"',
                    "-c", 'forced_login_method="chatgpt"', "-c", f'web_search="{web_search}"']
+        if self.personal_home is None:
+            command.extend(("-c", 'cli_auth_credentials_store="file"'))
         for feature in DISABLED_FEATURES:
             command.extend(("-c", f"features.{feature}=false"))
         env = self.environment()
@@ -196,7 +199,8 @@ class CodexConnection:
                         raise ValueError("Model catalog too large")
                     self.view.update(status="connected", models=models, error=None)
                     # SKAZ only signs in after consent, so a connected account proves it.
-                    self._record_consent(True)
+                    if self.personal_home is None:
+                        self._record_consent(True)
             except UnexpectedCodexReply as error:
                 shown = parse_codex_version(str(self.view["version"] or ""))
                 self.view.update(
@@ -208,6 +212,8 @@ class CodexConnection:
             return dict(self.view)
 
     async def login(self, consent: bool) -> str:
+        if self.personal_home is not None:
+            raise ValueError("Sign in using Codex itself, then check this chat again.")
         if consent is not True and not self.consented():
             raise ValueError("Subscription privacy consent is required")
         if self.view["status"] not in ("signed_out", "connected"):
@@ -262,6 +268,8 @@ class CodexConnection:
             self.view["login"] = "idle"
 
     async def logout(self) -> dict[str, Any]:
+        if self.personal_home is not None:
+            raise ValueError("Disconnect this chat instead. SKAZ cannot sign out your personal profile.")
         await self.close()
         async with self._lock:
             async with self.rpc() as rpc:

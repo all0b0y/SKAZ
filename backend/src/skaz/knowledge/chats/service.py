@@ -3,8 +3,8 @@
 * No filter of areas: the agent finds its way through the wiki with the SKAZ
   tools; it is told what is open next to the chat and whether a recording is
   running (decisions 26, 34 and the v3/v4 chat).
-* No queues: chats answer in parallel; one chat answers one question at a
-  time (``ANSWERING``).
+* Chats answer in parallel; a chat has one current answer. Its explicit follow-ups never
+  answer an agent question, approve an operation or start another chat.
 * No silent substitution: the chat's own agent runs, or the request fails with
   the agent's plain reason. Switching the agent writes a ``system`` message and
   the next agent receives the conversation.
@@ -55,6 +55,7 @@ from ..agents.engine import (
     Completed,
     EngineId,
     Failed,
+    ProfileMode,
     SessionBound,
     SessionDeleteDeferred,
     TextDelta,
@@ -66,7 +67,7 @@ from ..agents.engine import (
     session_support,
 )
 from ..agents.last_choice import LastChoice
-from ..agents.registry import ENGINE_NAMES, EngineRegistry, EngineUnavailable
+from ..agents.registry import ENGINE_IDS, ENGINE_NAMES, AgentView, EngineRegistry, EngineUnavailable
 from ..agents.tools import ToolRegistry
 from ..agents.usage_log import RunUsage, UsageLog
 from ..agents.web import NATIVE_WEB, web_instructions, web_support
@@ -116,6 +117,8 @@ from .context import ANSWER_DELIVERY, ContextBuilder, history, instructions
 from .events import ChatEvent, ChatFeed, ListFeed
 from .export import ChatExport, export_chat
 from .fix_part import WikiFixPart
+from .followups import Followups, Kind
+from .history_tool import HISTORY_TOOL, private_history
 from .live import (
     BASE_INSTRUCTIONS,
     COMPACTED_NOTE,
@@ -239,6 +242,7 @@ class _Run:
     engine: AgentEngine
     message: Message
     task: asyncio.Task[None] | None = None
+    profile_mode: ProfileMode = "skaz"
     #: The service is shutting down: a stop here leaves the question resumable.
     closing: bool = False
     deleted: bool = False
@@ -249,6 +253,7 @@ class _Run:
     tool_calls: int = 0
     #: The user (or shutdown) stopped this answer: no reseed starts after it.
     stopping: bool = False
+    finishing: bool = False
     #: N6: the question, the live-session plan and what to record once the answer is ``done``.
     question: Message | None = None
     fresh_user: bool = False
@@ -277,7 +282,24 @@ class _Run:
     #: V4: verified visual payloads authorized for this turn's model/transport only.
     visuals: tuple[AuthorizedVisualPayload, ...] = ()
     visual_library: Path | None = None
+    history_library: tuple[str, int] | None = None
     cited_frames: dict[str, AuthorizedVisualPayload] = field(default_factory=dict)
+
+    @property
+    def session_engine(self) -> str:
+        return f"personal:{self.engine.id}" if self.profile_mode == "personal" else self.engine.id
+
+
+@dataclass(frozen=True)
+class _PreparedSend:
+    chat: Chat
+    engine: AgentEngine
+    user: Message
+    answer: Message
+    prior: list[Message]
+    visuals: tuple[AuthorizedVisualPayload, ...]
+    epoch: str | None
+    title: str | None
 
 
 class ChatService:
@@ -292,6 +314,7 @@ class ChatService:
         self.kb = kb
         self._sources_provider = sources
         self.repo = ChatRepository(kb.db)
+        self.followups = Followups(kb.db)
         self._me_reader = ProjectionReader()
         self.usage_log = UsageLog(kb.db)
         self.summaries = ChatSummaries(kb.db, self.usage_log)
@@ -349,6 +372,7 @@ class ChatService:
         self._frame_pins = FramePinCache()
         #: Chats between "send accepted" and "run started" (also answer ``ANSWERING``).
         self._reserved: set[str] = set()
+        self._manual_followups: set[asyncio.Task[dict[str, Any]]] = set()
         self._closing = False
 
     @property
@@ -365,6 +389,12 @@ class ChatService:
 
     def state_of(self, chat_id: str) -> ChatState:
         return "answering" if chat_id in self._runs or chat_id in self._reserved else "idle"
+
+    def client_changed(self, chat_id: str, *messages: Message) -> None:
+        """Publish the same persisted client-owned transcript to already open desktop windows."""
+        for message in messages:
+            self._feed(chat_id).emit("message", message.id, message=message)
+        self._list.touch(chat_id)
 
     def _waiting_chats(self) -> set[str]:
         """Chats with a pending permission request or question (one query; a worker thread)."""
@@ -431,13 +461,15 @@ class ChatService:
             if run is not None and run.message.id == message_id:
                 run.message = run.message.with_parts(_swap_part(run.message.parts, part))
                 message = run.message
+                visible = self._unpublished_answer(message) if run.finishing else message
             else:
                 stored = await disk_call(self.repo.message, chat_id, message_id)
                 if stored is None:
                     return None
                 message = stored.with_parts(_swap_part(stored.parts, part))
                 await disk_call(self.repo.save_message, message)
-        self._feed(chat_id).emit("message", message.id, message=message)
+                visible = message
+        self._feed(chat_id).emit("message", visible.id, message=visible)
         self._list.touch(chat_id)
         return message
 
@@ -506,6 +538,110 @@ class ChatService:
         """An option picked after the agent stopped waiting: a new question in the chat (Q-A2)."""
         await self.send(chat_id, MessageInput(text=text))
 
+    async def post_followup(
+        self, chat_id: str, answer: str, ident: str, kind: Kind, text: str,
+    ) -> dict[str, Any]:
+        self._require_personal_chat(await self._chat(chat_id))
+        if not text.strip():
+            raise ChatInvalid("Write the follow-up first.")
+        store = self.followups
+        async with store.locks.hold(chat_id):
+            previous = await disk_call(store.get, chat_id, ident)
+            if previous is not None:
+                if (previous['answer_id'], previous['kind'], previous['text']) != (answer, kind, text):
+                    raise ChatConflict("This request already belongs to a different follow-up.",
+                                       "FOLLOWUP_CHANGED")
+                return previous
+            run = self._runs.get(chat_id)
+            if not run or run.message.id != answer or run.stopping or run.finishing or self._closing:
+                raise ChatConflict("That answer has ended. Your draft was not sent.", "ANSWER_ENDED")
+            row = await disk_call(store.add, chat_id, ident, answer, kind, text)
+            if kind == 'clarify' and run.bound and not run.stopping and not run.finishing:
+                return await self._steer(run, row)
+            return row
+
+    async def _steer(self, run: _Run, row: dict[str, Any]) -> dict[str, Any]:
+        method = getattr(run.engine, 'steer', None)
+        if not callable(method) or run.stopping or run.finishing:
+            return row
+        chat, ident, text = run.chat_id, row['id'], row['text']
+        await disk_call(self.followups.state, chat, ident, 'delivering')
+        try:
+            accepted = await cast(Callable[[str, str], Awaitable[bool]], method)(run.run_id, text)
+        except Exception:
+            # The acknowledgement may be lost after dispatch; never retry the input automatically.
+            return await disk_call(self.followups.state, chat, ident, 'unknown')
+        if not accepted:
+            return await disk_call(self.followups.state, chat, ident, 'undelivered')
+        msg = Message(id=row['message_id'], chat_id=chat, seq=0, role='user', state='done',
+                      created_at=utc_now(), parts=(TextPart(text),), input=MessageInput(text=text),
+                      reply_to=run.message.id)
+        (msg,) = await disk_call(self.repo.add_messages, [msg], {'updated_at': msg.created_at})
+        run.absorbed.append(msg)
+        self._feed(chat).emit('message', msg.id, message=msg)
+        return await disk_call(self.followups.state, chat, ident, 'delivered')
+
+    async def act_followup(self, chat: str, ident: str, action: str) -> dict[str, Any]:
+        self._require_personal_chat(await self._chat(chat))
+        async with self.followups.locks.hold(chat):
+            row = await disk_call(self.followups.require, chat, ident)
+            if action == 'remove' and row['state'] in ('waiting', 'queued', 'undelivered', 'held', 'unknown'):
+                return await disk_call(self.followups.state, chat, ident, 'removed')
+            if action == 'send' and row['state'] == 'held' and self.state_of(chat) == 'idle':
+                self._reserve(chat)
+                sending = asyncio.create_task(self._send_held_followup(chat, row))
+                self._manual_followups.add(sending)
+                try:
+                    # Losing the HTTP response does not abandon a turn whose receipt was committed.
+                    return await drain_on_cancel(sending)
+                finally:
+                    self._manual_followups.discard(sending)
+            return row
+
+    async def _send_held_followup(self, chat: str, row: dict[str, Any]) -> dict[str, Any]:
+        try:
+            receipt, prepared = await self._prepare_followup(chat, row)
+            if prepared is not None:
+                prepared = await self._cancel_admitted_followup(prepared)
+        finally:
+            self._reserved.discard(chat)
+        if prepared is not None:
+            self._publish_send(prepared)
+        return receipt
+
+    def _holds_queue(self, run: _Run | None) -> bool:
+        return self._closing or (run is not None and (run.stopping or run.deleted))
+
+    async def _prepare_followup(
+        self, chat: str, row: dict[str, Any], *, after: _Run | None = None,
+    ) -> tuple[dict[str, Any], _PreparedSend | None]:
+        try:
+            await disk_call(self.followups.state, chat, row['id'], 'sending')
+            target = await self._chat(chat)
+            self._require_personal_chat(target)
+            prepared = await self._prepare_send(
+                target, MessageInput(text=row['text']), followup=row, after=after,
+            )
+        except Exception as error:
+            if not self._holds_queue(after):
+                log.warning("Follow-up admission for chat %s failed: %s", chat, error_note(error))
+            # The transaction either saved both messages and its receipt or saved neither.
+            return await disk_call(self.followups.hold_uncommitted_send, chat, row['id']), None
+        return {**row, 'state': 'sent'}, prepared
+
+    async def _cancel_admitted_followup(
+        self, prepared: _PreparedSend, after: _Run | None = None,
+    ) -> _PreparedSend:
+        if not self._holds_queue(after):
+            return prepared
+        # Stop/close won while SQLite was committing. Keep the durable question, but do not
+        # dispatch its assistant. Stop leaves the remaining draft queue held, not auto-replayed.
+        answer = (replace(prepared.answer, state="interrupted", failure=Failure("other", RESTART_REASON))
+                  if self._closing else
+                  replace(prepared.answer, state="cancelled", failure=Failure("cancelled", STOPPED)))
+        await disk_call(self.repo.save_message, answer)
+        return replace(prepared, answer=answer)
+
     async def _answer_question(self, chat: Chat, run: _Run, given: MessageInput) -> tuple[Message, Message]:
         """The user wrote their own message while the agent waits for an answer: it closes the question."""
         if given.selection is not None:  # P2: checked like any question's selection
@@ -547,10 +683,77 @@ class ChatService:
             raise NotFound("Message not found.")
         return message
 
+    @staticmethod
+    def _require_personal_chat(chat: Chat) -> None:
+        if chat.client_managed:
+            raise ChatConflict("Continue this chat from its MCP client, or start a separate personal chat.",
+                               "CLIENT_MANAGED_CHAT")
+
+    def chat_registry(self, chat: Chat) -> EngineRegistry:
+        if chat.profile_mode == "personal":
+            self._require_personal_chat(chat)
+            return self.registry.for_personal_chat(chat.engine)
+        return self.registry
+
+    async def personal_status(self, chat_id: str, *, refresh: bool = False) -> AgentView:
+        chat = await self._chat(chat_id)
+        self._require_personal_chat(chat)
+        if chat.profile_mode != "personal":
+            raise ChatConflict("Connect the personal profile to this chat first.", "PROFILE_NOT_CONNECTED")
+        view = await self.chat_registry(chat).view(chat.engine, refresh=refresh)
+        current = await self._chat(chat_id)
+        if current.profile_mode != "personal" or current.engine != chat.engine or current.client_managed:
+            raise ChatConflict("This chat's connection changed.", "CHAT_TARGET_CHANGED")
+        return view
+
+    async def _admit_engine(self, chat: Chat) -> AgentEngine:
+        current = await self._chat(chat.id)
+        if (current.engine, current.model, current.effort, current.profile_mode) != (
+            chat.engine, chat.model, chat.effort, chat.profile_mode,
+        ):
+            raise ChatConflict("The connection changed. Review it and send again.", "CHAT_TARGET_CHANGED")
+        if current.engine not in ENGINE_IDS and not private_history(current):
+            raise EngineUnavailable(current.engine, 'Local ACP commands are only for owner chats.', 'check')
+        return await self.chat_registry(current).require_known(current.engine)
+
+    async def set_profile(self, chat_id: str, expected: EngineId, mode: ProfileMode) -> ChatView:
+        self._reserve(chat_id)
+        try:
+            chat = await self._chat(chat_id)
+            self._require_personal_chat(chat)
+            if chat.engine != expected:
+                raise ChatConflict("The selected agent changed. Choose the connection again.",
+                                   "CHAT_TARGET_CHANGED")
+            if mode == "personal":
+                self.registry.personal_engine(expected)  # discovery alone must not start a profile
+            if not await disk_call(self.repo.set_profile, chat, mode == "personal"):
+                raise ChatConflict("The chat changed before connecting.", "CHAT_TARGET_CHANGED")
+        finally:
+            self._reserved.discard(chat_id)
+        self._list.touch(chat_id)
+        self._kick_deletions()
+        return await self.summary(chat_id)
+
     def _live(self, messages: Iterable[Message]) -> tuple[Message, ...]:
         """Stored messages with the answer that is streaming right now shown as it is in memory."""
         live = {run.message.id: run.message for run in self._runs.values()}
         return tuple(live.get(message.id, message) for message in messages)
+
+    @staticmethod
+    def _unpublished_answer(message: Message) -> Message:
+        return replace(message, state="streaming", failure=None, work_duration_ms=None)
+
+    def _live_snapshot(self, chat: str, stored: Iterable[Message]) -> tuple[Message, ...]:
+        messages = self._live(stored)
+        run = self._runs.get(chat)
+        if run is None or not run.finishing:
+            return messages
+        # A reopening renderer derives activity from the messages. Keep Stop addressed to the
+        # owning run until its successor is published, even if the successor's write just committed.
+        unpublished = {ident for m in messages if m.id != run.message.id and m.state == 'streaming'
+                       for ident in (m.id, m.reply_to)}
+        return tuple(self._unpublished_answer(m) if m.id == run.message.id else m
+                     for m in messages if m.id not in unpublished)
 
     def _wiki_language(self) -> str | None:
         settings = read_settings(self.kb.settings)
@@ -571,8 +774,14 @@ class ChatService:
 
     async def get(self, chat_id: str) -> ChatView:
         chat = await self._chat(chat_id)
-        messages, waiting = await disk_call(lambda: (self.repo.messages(chat_id), self._waiting_chats()))
-        return self._view(chat, waiting, self._live(messages), self._feed(chat_id).cursor)
+        while True:
+            previous = self._runs.get(chat_id)
+            messages, waiting = await disk_call(lambda: (self.repo.messages(chat_id), self._waiting_chats()))
+            current = self._runs.get(chat_id)
+            if current is None or current is previous or any(m.id == current.message.id for m in messages):
+                live = self._live_snapshot(chat_id, messages)
+                return self._view(chat, waiting, live, self._feed(chat_id).cursor)
+            # The next run was published after the worker read its snapshot. Read with the new owner.
 
     async def summary(self, chat_id: str) -> ChatView:
         chat = await self._chat(chat_id)
@@ -590,12 +799,14 @@ class ChatService:
         chat = await disk_call(self.repo.get, chat_id)
         if chat is None:
             raise NotFound("Chat not found.")
-        messages = self._live(await disk_call(self.repo.messages, chat_id))
+        messages = self._live_snapshot(chat_id, await disk_call(self.repo.messages, chat_id))
         snapshot = [ChatEvent(cursor, "title", None, text=chat.title)]
         snapshot += [ChatEvent(cursor, "message", message.id, message=message) for message in messages]
         return snapshot, cursor
 
-    async def list_events(self, after: int, wait: float, *, limit: int | None = None) -> tuple[list[ChatView], int]:
+    async def list_events(
+        self, after: int, wait: float, *, limit: int | None = None,
+    ) -> tuple[list[ChatView], int]:
         await self._list.wait(after, wait)
         changed = self._list.after(after)
         cursor = self._list.cursor
@@ -609,8 +820,14 @@ class ChatService:
     async def create(self, *, title: str | None = None, engine: EngineId | None = None,
                      model: str | None = None, effort: str | None = None,
                      recording_material_id: str | None = None,
+                     profile_mode: ProfileMode = "skaz",
                      initial_search_rules: ChatRules | None = None) -> ChatView:
-        chosen: EngineId = engine if engine is not None else await disk_call(self.registry.default)
+        if profile_mode == "personal" and engine is None:
+            raise ChatInvalid("Select the installed agent whose profile you want to connect.")
+        chosen: EngineId = engine if engine is not None else await disk_call(self.registry.chat_default)
+        self.registry.engine(chosen)
+        if profile_mode == "personal":
+            self.registry.personal_engine(chosen)
         if engine is None and model is None and effort is None:
             # Bug 5: a chat SKAZ makes itself (a recording's chat) starts from the agent's last choice,
             # as New chat does — its model and effort show in the field and can be changed. A remembered
@@ -622,7 +839,7 @@ class ChatService:
                     model, effort = last
                 except ChatInvalid:
                     pass
-        await self._check_model(chosen, model, effort)
+        await self._check_model(chosen, model, effort, profile_mode)
         folder_ids: tuple[str, ...] = ()
         title_auto = True
         name = (title or "").strip()
@@ -639,15 +856,17 @@ class ChatService:
         now = utc_now()
         chat = Chat(id=new_id("chat"), title=name or DEFAULT_TITLE, title_auto=title_auto, pinned=False,
                     engine=chosen, model=model, effort=effort, recording_material_id=recording_material_id,
-                    folder_ids=folder_ids, unread=False, last_preview="", created_at=now, updated_at=now)
+                    folder_ids=folder_ids, unread=False, last_preview="", created_at=now, updated_at=now,
+                    profile_mode=profile_mode)
         await disk_call(self.repo.create, chat, search_rules=initial_search_rules)
         # An explicit choice; "as set in the agent" in New chat is remembered when it is picked.
-        if model is not None:
+        if model is not None and profile_mode == "skaz":
             await disk_call(LastChoice(self.registry.settings).remember, chosen, model, effort)
         self._list.touch(chat.id)
         return ChatView(chat, "idle", (), self._feed(chat.id).cursor)
 
-    async def _check_model(self, engine: EngineId, model: str | None, effort: str | None) -> None:
+    async def _check_model(self, engine: EngineId, model: str | None, effort: str | None,
+                           profile_mode: ProfileMode = "skaz") -> None:
         """Refuse a model/effort the agent doesn't offer — never skip the check, never pick another one.
 
         ``model=None`` is the agent's default model: the one chosen in the agent
@@ -657,9 +876,12 @@ class ChatService:
         """
         if model is None and effort is None:
             return
-        name = ENGINE_NAMES[engine]
+        name = self.registry.name(engine)
         try:
-            view = await self.registry.known_view(engine)
+            registry = (
+                self.registry.for_personal_chat(engine) if profile_mode == "personal" else self.registry
+            )
+            view = await registry.known_view(engine)
         except Exception as error:
             log.warning("Checking the models of %s failed (%s)", engine, type(error).__name__)
             raise EngineUnavailable(engine, f"SKAZ couldn't check {name}'s models. Try again.",
@@ -686,6 +908,8 @@ class ChatService:
 
     async def patch(self, chat_id: str, changes: Mapping[str, Any]) -> ChatView:
         chat = await self._chat(chat_id)
+        if changes.keys() & {"engine", "model", "effort"}:
+            self._require_personal_chat(chat)
         updates: dict[str, Any] = {}
         notes: list[str] = []
         if "title" in changes:
@@ -697,23 +921,29 @@ class ChatService:
             updates["pinned"] = bool(changes["pinned"])
         engine: EngineId = changes.get("engine") or chat.engine
         engine_changed = engine != chat.engine
+        profile_mode: ProfileMode = "skaz" if engine_changed else chat.profile_mode
+        if engine_changed and chat.profile_mode == "personal" and self.state_of(chat_id) == "answering":
+            raise ChatConflict(ANSWERING, "ANSWERING")
         model = changes.get("model", None if engine_changed else chat.model)
         effort = changes.get("effort", None if engine_changed else chat.effort)
         if engine_changed:
             await self.registry.require(engine)  # 409 with the agent's own reason; nothing is switched
         if engine_changed or model != chat.model or effort != chat.effort:
-            await self._check_model(engine, model, effort)
+            await self._check_model(engine, model, effort, profile_mode)
             updates.update(engine=engine, model=model, effort=effort)
             note = await self._switch_note(chat, engine, model)
             if note is not None:
                 notes.append(note)
-            await disk_call(LastChoice(self.registry.settings).remember, engine, model, effort)
+            if profile_mode == "skaz":
+                await disk_call(LastChoice(self.registry.settings).remember, engine, model, effort)
         if not updates:
             return await self.summary(chat_id)
         now = utc_now()
         system = [Message(id=new_id("msg"), chat_id=chat_id, seq=0, role="system", state="done",
                           created_at=now, parts=(TextPart(note),), engine=engine, model=model, effort=effort)
                   for note in notes]
+        if engine_changed and (run := self._runs.get(chat_id)) is not None:
+            run.history_library = None
         if system:
             updates["updated_at"] = now
             added = await disk_call(self.repo.add_messages, system, updates)
@@ -736,7 +966,7 @@ class ChatService:
             return None
         label = await self._model_label(engine, model)
         if engine != chat.engine:
-            return f"Switched to {ENGINE_NAMES[engine]}" + (f" · {label}" if label else "")
+            return f"Switched to {self.registry.name(engine)}" + (f" · {label}" if label else "")
         return f"Model changed to {label or 'the default model'}"
 
     async def _model_label(self, engine: EngineId, model: str | None) -> str | None:
@@ -873,7 +1103,7 @@ class ChatService:
         return await authorize_visual_turn(
             kb=self.kb,
             sources=self._sources(),
-            registry=self.registry,
+            registry=self.chat_registry(chat),
             engine_id=chat.engine,
             model_id=chat.model,
             given=given,
@@ -894,21 +1124,24 @@ class ChatService:
         given: MessageInput,
     ) -> VisualPreflightOutcome:
         scope = None
+        registry = self.registry
         target_engine: EngineId
         target_model: str | None = model
         if chat_id is not None:
             chat = await self._chat(chat_id)
             target_engine = engine if engine is not None else chat.engine
+            if target_engine == chat.engine:
+                registry = self.chat_registry(chat)
             if target_model is None and engine is None:
                 target_model = chat.model
             scope = await self._visual_scope(chat.id)
         else:
-            target_engine = engine if engine is not None else await disk_call(self.registry.default)
-        await self.registry.require_known(target_engine)
+            target_engine = engine if engine is not None else await disk_call(self.registry.chat_default)
+        await registry.require_known(target_engine)
         return await preflight_visual_turn(
             kb=self.kb,
             sources=self._sources(),
-            registry=self.registry,
+            registry=registry,
             engine_id=target_engine,
             model_id=target_model,
             given=given,
@@ -921,18 +1154,21 @@ class ChatService:
         given: MessageInput,
         *,
         expected_target: tuple[EngineId, str | None, str | None] | None = None,
+        expected_profile: ProfileMode | None = None,
     ) -> tuple[Message, Message]:
         has_text = bool(given.text.strip())
         if not has_text and not given.attachments:
             raise ChatInvalid("Write a message or attach a material.")
         chat = await self._chat(chat_id)
-        if expected_target is not None and (chat.engine, chat.model, chat.effort) != expected_target:
+        self._require_personal_chat(chat)
+        if ((expected_target is not None and (chat.engine, chat.model, chat.effort) != expected_target)
+                or (expected_profile is not None and chat.profile_mode != expected_profile)):
             raise ChatConflict(
                 "The agent selection changed. Review it and send again.", "CHAT_TARGET_CHANGED",
             )
         run = self._runs.get(chat_id)
-        if run is not None and self.questions is not None and \
-                await disk_call(self.questions.waiting_in, chat_id):
+        if (run is not None and not run.finishing and not run.stopping and self.questions is not None
+                and await disk_call(self.questions.waiting_in, chat_id)):
             plan = await disk_call(
                 derive_visual_intent, self.kb, self._sources(), given, await self._visual_scope(chat_id),
             )
@@ -942,49 +1178,80 @@ class ChatService:
                 )
             if not has_text:
                 raise ChatInvalid("Write a reply to the agent’s question.")
+            if self._runs.get(chat_id) is not run or run.finishing or run.stopping:
+                raise ChatConflict(ANSWERING, "ANSWERING")
             return await self._answer_question(chat, run, given)
         self._reserve(chat_id)
+        try:
+            prepared = await self._prepare_send(chat, given)
+        finally:
+            self._reserved.discard(chat_id)
+        self._publish_send(prepared)
+        return prepared.user, prepared.answer
+
+    async def _prepare_send(
+        self, chat: Chat, given: MessageInput, *, followup: dict[str, Any] | None = None,
+        after: _Run | None = None,
+    ) -> _PreparedSend:
+        chat_id = chat.id
         graph = graph_store(self.kb)
         epoch = None
-        try:
-            if graph is not None:
-                with contextlib.suppress(GraphUnavailable):
-                    epoch = await disk_call(graph.source_epoch, "chat")
-            engine = await self.registry.require_known(chat.engine)  # bug 7: no fresh check first
-            prior = await disk_call(self.repo.messages, chat_id)
-            if given.selection is not None:  # P2: only ids that exist in the stored answer
-                checked = await self._checked_selection(prior, given.selection, chat_id)
-                given = replace(given, selection=checked)
-            visuals, text_only_mode = await self._authorize_visuals(chat, given)
-            if not has_text and await disk_call(
-                lambda: any(
-                    self.kb.material_repo.get(material_id) is None for material_id in given.attachments
-                ),
-            ):
-                raise ChatInvalid("An attached material is no longer in the library.")
-            now = utc_now()
-            user = Message(id=new_id("msg"), chat_id=chat_id, seq=0, role="user", state="done",
-                           created_at=now, parts=(TextPart(given.text),), input=given)
-            answer = self._new_answer(chat, user.id, now, text_only=text_only_mode)
-            updates: dict[str, Any] = {"updated_at": now, "last_preview": preview(user.parts),
-                                       "unread": False}
-            if chat.title_auto and not any(message.role == "user" for message in prior):
-                updates["title"] = auto_title(given.text)
-            folders = await disk_call(self._input_folders, given)
-            merged = tuple(dict.fromkeys((*chat.folder_ids, *folders)))
-            if merged != chat.folder_ids:
-                updates["folder_ids"] = merged
+        if graph is not None:
+            with contextlib.suppress(GraphUnavailable):
+                epoch = await disk_call(graph.source_epoch, "chat")
+        engine = await self._admit_engine(chat)
+        prior = await disk_call(self.repo.messages, chat_id)
+        if given.selection is not None:  # P2: only ids that exist in the stored answer
+            checked = await self._checked_selection(prior, given.selection, chat_id)
+            given = replace(given, selection=checked)
+        visuals, text_only_mode = await self._authorize_visuals(chat, given)
+        if not given.text.strip() and await disk_call(
+            lambda: any(self.kb.material_repo.get(material_id) is None for material_id in given.attachments),
+        ):
+            raise ChatInvalid("An attached material is no longer in the library.")
+        now = utc_now()
+        user_id = followup['message_id'] if followup is not None else new_id("msg")
+        user = Message(id=user_id, chat_id=chat_id, seq=0, role="user", state="done", created_at=now,
+                       parts=(TextPart(given.text),), input=given)
+        answer = self._new_answer(chat, user.id, now, text_only=text_only_mode)
+        updates: dict[str, Any] = {"updated_at": now, "last_preview": preview(user.parts), "unread": False}
+        title = None
+        if chat.title_auto and not any(m.role == "user" for m in prior):
+            title = auto_title(given.text)
+            updates["title"] = title
+        folders = await disk_call(self._input_folders, given)
+        merged = tuple(dict.fromkeys((*chat.folder_ids, *folders)))
+        if merged != chat.folder_ids:
+            updates["folder_ids"] = merged
+        if followup is None:
             user, answer = await disk_call(self.repo.add_messages, [user, answer], updates)
-        except BaseException:
-            self._reserved.discard(chat_id)
-            raise
-        feed = self._feed(chat_id)
+        else:
+            if self._holds_queue(after):
+                raise ChatConflict("This follow-up was not sent.", "ANSWER_ENDED")
+            try:
+                user, answer = await disk_call(self.repo.add_messages, [user, answer], updates,
+                                               sent_followup=followup['id'])
+            except Exception:
+                # If the write committed but its acknowledgement was lost, adopt the saved pair, not a replay.
+                saved_user = await disk_call(self.repo.message, chat_id, user.id)
+                saved_answer = await disk_call(self.repo.message, chat_id, answer.id) if saved_user else None
+                if saved_user is None or saved_answer is None:
+                    raise
+                user, answer = saved_user, saved_answer
+        return _PreparedSend(chat, engine, user, answer, prior, visuals, epoch, title)
+
+    def _publish_send(self, prepared: _PreparedSend) -> None:
+        chat, user, answer = prepared.chat, prepared.user, prepared.answer
+        feed = self._feed(chat.id)
         feed.emit("message", user.id, message=user)
         feed.emit("message", answer.id, message=answer)
-        if "title" in updates:
-            feed.emit("title", None, text=updates["title"])
-        self._start(chat, engine, answer, user, prior, visuals=visuals, fresh_user=True, observe_epoch=epoch)
-        return user, answer
+        if prepared.title is not None:
+            feed.emit("title", None, text=prepared.title)
+        if answer.state == "streaming":
+            self._start(chat, prepared.engine, answer, user, prepared.prior, visuals=prepared.visuals,
+                        fresh_user=True, observe_epoch=prepared.epoch)
+        else:
+            self._list.touch(chat.id)
 
     async def regenerate(self, chat_id: str, message_id: str) -> tuple[Message, Message]:
         return await self._ask_again(chat_id, message_id, resume=False)
@@ -994,6 +1261,7 @@ class ChatService:
 
     async def _ask_again(self, chat_id: str, message_id: str, *, resume: bool) -> tuple[Message, Message]:
         chat = await self._chat(chat_id)
+        self._require_personal_chat(chat)
         self._reserve(chat_id)
         try:
             target = await self._message(chat_id, message_id)
@@ -1006,7 +1274,7 @@ class ChatService:
             question = await disk_call(self.repo.message, chat_id, target.reply_to or "")
             if question is None or question.input is None:
                 raise ChatConflict("The question of this answer is no longer in the chat.", "NO_QUESTION")
-            engine = await self.registry.require_known(chat.engine)  # bug 7: no fresh check first
+            engine = await self._admit_engine(chat)
             messages = await disk_call(self.repo.messages, chat_id)
             prior = [message for message in messages if message.seq < question.seq]
             visuals, text_only_mode = await self._authorize_visuals(chat, question.input)
@@ -1031,12 +1299,13 @@ class ChatService:
         records, later questions) and it is answered again by the chat's current agent and model.
         Saved wiki pages stay. The question keeps what was open when it was first asked."""
         chat = await self._chat(chat_id)
+        self._require_personal_chat(chat)
         self._reserve(chat_id)
         try:
             target = await self._message(chat_id, message_id)
             if target.role != "user":
                 raise ChatInvalid("Only your own question can be edited.")
-            engine = await self.registry.require_known(chat.engine)  # bug 7: no fresh check first
+            engine = await self._admit_engine(chat)
             messages = await disk_call(self.repo.messages, chat_id)
             prior = [message for message in messages if message.seq < target.seq]
             context = target.input.context if target.input is not None else given.context
@@ -1120,8 +1389,10 @@ class ChatService:
         has_linked_frames = any(item.linked_frame is not None for item in visuals)
         run = _Run(
             chat.id, answer.id, engine, answer, saved_at=now, started_at=now, visuals=visuals,
+            profile_mode=chat.profile_mode,
             fresh_user=fresh_user, observe_epoch=observe_epoch,
             visual_library=self.kb.library_root if has_linked_frames else None,
+            history_library=self.kb.material_access_stamp() if private_history(chat) else None,
         )
         self._runs[chat.id] = run
         self._reserved.discard(chat.id)
@@ -1143,6 +1414,8 @@ class ChatService:
             dropped.add(ASK_TOOL)
         if self.web is None or (chat.engine in NATIVE_WEB and not skaz_web):
             dropped.add(WEB_TOOL)
+        if not private_history(chat):
+            dropped.add(HISTORY_TOOL)
         return tuple(spec for spec in self.tools.specs() if spec.name not in dropped)
 
     def _graph_projection(self, graph: MeGraphStore, question: Message, given: MessageInput,
@@ -1354,6 +1627,10 @@ class ChatService:
                         await self._tool_result(run, event)
                     elif isinstance(event, SessionBound):
                         await self._bound(run, event)
+                        if callable(getattr(run.engine, 'steer', None)):
+                            async with self.followups.locks.hold(chat.id):
+                                for row in await disk_call(self.followups.waiting, chat.id, run.message.id):
+                                    await self._steer(run, row)
                     elif isinstance(event, Compacted):
                         await self._compacted(run)
                     elif isinstance(event, Completed | Failed):
@@ -1427,7 +1704,7 @@ class ChatService:
         ):
             # A legacy conversation with no observed exposure keeps its existing tool definitions.
             proposed = replace(now, tools=tuple(tool for tool in now.tools if tool != SKILL_READER))
-        decision = plan_session(session, run.engine.id, support, history_keys, proposed,
+        decision = plan_session(session, run.session_engine, support, history_keys, proposed,
                                 enabled_external_skills=enabled_external_skills)
         assert decision is not None
         if decision.replace and await disk_call(self.sessions.drop, chat.id):
@@ -1463,7 +1740,8 @@ class ChatService:
             earlier = history(prior) if decision is None else tuple(turn for _, turn in entries)
             # A long chat: what left the history window, retold by this chat's own agent (slice 5);
             # never on a live continue — the agent compacts its own conversation (decision 13).
-            summary = await self.summaries.for_turn(chat.id, earlier, run.engine, chat.model, chat.effort)
+            if chat.profile_mode == "skaz" and chat.engine in ENGINE_IDS:
+                summary = await self.summaries.for_turn(chat.id, earlier, run.engine, chat.model, chat.effort)
             messages: tuple[TurnMessage, ...] = (*earlier, TurnMessage("user", request))
         else:
             before = run.session.context if run.session is not None else None
@@ -1475,7 +1753,8 @@ class ChatService:
         return AgentTurn(run_id=run.run_id, messages=messages, instructions=told, tools=tools,
                          web=gate, model=chat.model, effort=chat.effort, history_summary=summary,
                          session=decision.plan if decision is not None else None,
-                         visuals=run.visuals)
+                         visuals=run.visuals, profile_mode=chat.profile_mode,
+                         owner_chat=private_history(chat))
 
     async def _bound(self, run: _Run, event: SessionBound) -> None:
         """The agent took this turn into a session: remember it at once (a crash mid-answer then still
@@ -1484,7 +1763,7 @@ class ChatService:
             if run.decision is None or run.context is None:
                 return  # a stateless turn: nothing to keep
             await disk_call(
-                self.sessions.bind, run.chat_id, run.engine.id, event.session_id, run.message.model,
+                self.sessions.bind, run.chat_id, run.session_engine, event.session_id, run.message.model,
                 event.turn_id, run.decision.plan, run.context,
             )
             run.bound = event
@@ -1647,6 +1926,10 @@ class ChatService:
             busy = {run.bound.session_id for run in self._runs.values() if run.bound is not None}
             engines = cast(Mapping[str, AgentEngine], self.registry.engines)
             for entry in pending:
+                if entry.engine.startswith("personal:"):
+                    # Drop SKAZ's reference, not a thread or configuration in the user's terminal profile.
+                    await disk_call(self.sessions.deleted, entry.engine, entry.session_id)
+                    continue
                 engine = engines.get(entry.engine)
                 deleter = getattr(engine, "delete_session", None)
                 if entry.session_id in busy or not callable(deleter) or \
@@ -1838,6 +2121,10 @@ class ChatService:
 
     async def _finish(self, run: _Run, terminal: Completed | Failed | None,
                       work_ended_at: float | None) -> None:
+        run.finishing = True
+        # Wait for the in-flight delivery receipt before recording this session's held messages.
+        async with self.followups.locks.hold(run.chat_id):
+            pass
         work_duration_ms = (round((work_ended_at - run.started_at) * 1000)
                             if work_ended_at is not None else None)
         state, failure = _outcome(terminal)
@@ -1863,6 +2150,7 @@ class ChatService:
         await self._log_usage(run, state, terminal)
         if state == "done" and not run.deleted:
             await self._record(run, message)  # a failed/stopped answer records nothing (its turn is the tail)
+        persisted = False
         try:
             if not run.deleted:
                 chat = await disk_call(self.repo.get, run.chat_id)
@@ -1896,17 +2184,47 @@ class ChatService:
                 if (state == "done" and not self._closing and not run.deleted
                         and run.visual_library is not None):
                     self._frame_pins.add(run.visual_library, run.chat_id, message.id, run.visuals)
+                persisted = True
         except Exception as error:
             log.error("Saving the end of chat answer %s failed: %s", run.run_id, error_note(error))
         finally:
-            if self._runs.get(run.chat_id) is run:
-                del self._runs[run.chat_id]
-        if not run.deleted:
-            self._feed(run.chat_id).emit("state", message.id, message=message)
-            self._list.touch(run.chat_id)
-        elif run.bound is not None:
-            # A deleted chat's answer held its session until now: a pass may have skipped it as busy.
-            self._kick_deletions()
+            await drain_on_cancel(self._publish_finish(run, message, persisted=persisted))
+
+    async def _publish_finish(self, run: _Run, message: Message, *, persisted: bool) -> None:
+        chat = run.chat_id
+        ready: _PreparedSend | None = None
+        try:
+            if not run.deleted:
+                async with self._parts.hold(message.id), self.followups.locks.hold(chat):
+                    # No late part edit may disappear between the final save and the handoff.
+                    if persisted and run.message is not message:
+                        latest = run.message
+                        await disk_call(self.repo.save_message, latest)
+                        message = latest
+                    normal = persisted and message.state == 'done' and not self._holds_queue(run)
+                    following = await disk_call(self.followups.finish, chat, message.id, normal)
+                    if following is not None:
+                        row = await disk_call(self.followups.require, chat, following)
+                        prepared = None
+                        if not self._holds_queue(run):
+                            _, prepared = await self._prepare_followup(chat, row, after=run)
+                        if prepared is None or self._holds_queue(run):
+                            await disk_call(self.followups.finish, chat, message.id, False)
+                        if prepared is not None and not run.deleted:
+                            ready = await self._cancel_admitted_followup(prepared, run)
+        finally:
+            # Keep ownership through the durable handoff. Publish end and start together so neither
+            # the event feed nor admission can observe an idle slot between these turns.
+            if self._runs.get(chat) is run:
+                del self._runs[chat]
+            if not run.deleted:
+                self._feed(chat).emit("state", message.id, message=message)
+                if ready is not None:
+                    self._publish_send(ready)
+                else:
+                    self._list.touch(chat)
+            elif run.bound is not None:
+                self._kick_deletions()  # a pass may have skipped the live session while the chat was busy
 
     async def _log_usage(self, run: _Run, state: str, terminal: Completed | Failed | None) -> None:
         """One ``agent_usage`` row per answer; a failure to write it never touches the answer."""
@@ -1968,9 +2286,21 @@ class ChatService:
 
     def run_input(self, ref: RunRef) -> MessageInput | None:
         run = self._runs.get(ref.chat_id)
-        if run and run.run_id == ref.run_id and not run.stopping and not run.closing and run.question:
+        if (run and run.run_id == ref.run_id and not (run.stopping or run.closing or run.finishing)
+                and run.question):
             return run.question.input
         return None
+
+    def history_origin(self, run_id: str) -> tuple[str, int] | None:
+        """Resolve identity from the admitted run, never from tool arguments."""
+        ref = self.run_ref(run_id)
+        if ref is None or self.run_input(ref) is None:
+            return None
+        run = self._runs[ref.chat_id]
+        if (run.question is None or run.deleted or run.history_library is None
+                or run.history_library != self.kb.material_access_stamp()):
+            return None
+        return run.chat_id, run.question.seq
 
     def run_ref(self, run_id: str) -> RunRef | None:
         """The chat answer an agent run belongs to (tools learn their chat this way)."""
@@ -2010,7 +2340,8 @@ class ChatService:
         runs = list(self._runs.values())
         for run in runs:
             run.closing = True
-        await asyncio.gather(*(self._close_run(run) for run in runs), return_exceptions=True)
+        await asyncio.gather(*(self._close_run(run) for run in runs), *self._manual_followups,
+                             return_exceptions=True)
         if self._delete_timer is not None:
             self._delete_timer.cancel()
             self._delete_timer = None
@@ -2135,7 +2466,7 @@ class ChatService:
         if failure.kind != "limit" or failure.transient:
             raise AnalysisRefused(failure.message)
         settings = await disk_call(read_settings, self.kb.settings)
-        alternate = cast(EngineId, settings.engine or self.registry.default())
+        alternate = settings.engine or self.registry.default()
         limit = f"Chat model reached its limit. {failure.message}"
         if alternate in await disk_call(read_engine_pauses, self.kb.settings):
             raise ChatConflict(limit + " The wiki agent is paused on a quota limit.", "ENGINE_LIMIT")

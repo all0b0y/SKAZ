@@ -61,7 +61,12 @@ describe('Quick questions while recording (v39 rec)', () => {
     await user.keyboard('my draft');
     await user.click(within(await screen.findByRole('group', { name: GROUP })).getByRole('button', { name: 'Summary so far' }));
     await waitFor(() => expect(sent(fake.calls)).toHaveLength(1));
-    expect(sent(fake.calls)[0]).toMatchObject({ path: '/kb/chats/c1/messages', body: { text: 'Summarise the recording so far.', attachments: ['m1'] } });
+    const chat = fake.world.chats.find((row) => row.id === 'c1')!;
+    expect(sent(fake.calls)[0]).toMatchObject({ path: '/kb/chats/c1/messages', body: {
+      text: 'Summarise the recording so far.', attachments: ['m1'], expected_target: {
+        engine: chat.engine, model: chat.model, effort: chat.effort, profile_mode: 'skaz',
+      },
+    } });
     expect(input.textContent).toBe('my draft');
   });
 

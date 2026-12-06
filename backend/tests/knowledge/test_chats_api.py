@@ -18,7 +18,15 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.agents.engine import AgentTurn, EngineId, Failed, ModelOption, ToolCall, ToolResult
+from skaz.knowledge.agents.engine import (
+    AgentTurn,
+    EngineId,
+    Failed,
+    FailureCode,
+    ModelOption,
+    ToolCall,
+    ToolResult,
+)
 from skaz.knowledge.agents.fake import FakeEngine, Gate, ScriptItem
 from skaz.knowledge.agents.tools import TOOL_NAMES
 from skaz.knowledge.answer_blocks.registry import BLOCKS
@@ -87,6 +95,70 @@ async def test_chat_routes_require_the_token(kb_app: Any) -> None:
         assert (await anonymous.get("/kb/chats")).status_code == 401
         assert (await anonymous.post("/kb/chats", json={})).status_code == 401
         assert (await anonymous.get("/kb/mentions")).status_code == 401
+
+
+async def test_personal_profile_is_bound_to_one_chat_and_one_agent(env: Env) -> None:
+    personal = FakeEngine('codex', script=text('Personal profile.'))
+    env.chats.registry.personal['codex'] = personal
+    first = await env.chat(engine='codex')
+    second = await env.chat(engine='codex')
+    path = f"/kb/chats/{first['id']}/profile"
+    assert first['profile_mode'] == second['profile_mode'] == 'skaz'
+    assert (await env.client.get(path)).status_code == 409
+    picked = await env.client.put(path, json={'engine': 'codex', 'mode': 'personal'})
+    assert picked.status_code == 200 and picked.json()['profile_mode'] == 'personal'
+    assert (await env.client.get(f"/kb/chats/{first['id']}" )).json()['profile_mode'] == 'personal'
+    profile = await env.client.get(path)
+    assert profile.status_code == 200 and profile.json()['state'] == 'ready'
+    assert (await env.client.get(f"/kb/chats/{second['id']}/profile")).status_code == 409
+    stale = await env.client.post(f"/kb/chats/{first['id']}/messages", json={
+        'text': 'not for my personal profile', 'expected_target': {'engine': 'codex', 'profile_mode': 'skaz'},
+    })
+    assert stale.status_code == 409 and not personal.turns
+    await env.answered(first['id'], 'one', expected_target={'engine': 'codex', 'profile_mode': 'personal'})
+    await env.answered(second['id'], 'two')
+    assert len(personal.turns) == 1 and personal.turns[0].profile_mode == 'personal'
+    assert [turn.profile_mode for turn in env.agents.engines['codex'].turns] == ['skaz']
+    assert (await env.chat(engine='codex'))['profile_mode'] == 'skaz'
+    switched = await env.client.patch(f"/kb/chats/{first['id']}", json={'engine': 'claude_code'})
+    assert switched.status_code == 200 and switched.json()['profile_mode'] == 'skaz'
+    assert (await env.client.put(path, json={'engine': 'codex', 'mode': 'personal'})).status_code == 409
+    back = await env.client.patch(f"/kb/chats/{first['id']}", json={'engine': 'codex'})
+    assert back.json()['profile_mode'] == 'skaz' and len(personal.turns) == 1
+    assert (await env.client.get(path)).status_code == 409
+
+
+@pytest.mark.parametrize("stop", [True, False])
+async def test_followups_belong_to_one_answer_and_stop_holds_the_queue(env: Env, stop: bool) -> None:
+    gate = asyncio.Event()
+    engine = env.agents.engines["codex"]
+    env.agents.scripts['codex'] = lambda _turn: [Gate(gate), *text("Answer to this turn.")]
+    chat_id = (await env.chat())["id"]
+    other = (await env.chat())["id"]
+    answer = (await env.ask(chat_id, "Find a passage"))["assistant"]["id"]
+    path = f"/kb/chats/{chat_id}/followups"
+    request = {"answer_id": answer, "id": "next-1", "kind": "next", "text": "Explain it next"}
+    queued = await env.client.post(path, json=request)
+    assert queued.status_code == 200 and queued.json()["state"] == "queued"
+    assert (await env.client.post(path, json=request)).json() == queued.json()
+    assert (await env.client.get(f"/kb/chats/{other}/followups")).json() == []
+    assert (await env.client.post(f"/kb/chats/{other}/followups", json=request)).status_code == 409
+    clarify = {**request, "id": "clarify-1", "kind": "clarify", "text": "Use only lecture two"}
+    assert (await env.client.post(path, json=clarify)).json()["state"] == "waiting"
+    if stop:
+        assert (await env.client.post(f"/kb/chats/{chat_id}/messages/{answer}/stop")).status_code == 200
+    gate.set()
+    await finished(env.chats)
+    rows = {r["id"]: r for r in (await env.client.get(path)).json()}
+    assert rows["clarify-1"]["state"] == "undelivered"
+    assert rows["next-1"]["state"] == ("held" if stop else "sent")
+    if stop:
+        assert len(engine.turns) <= 1
+        assert (await env.client.post(f"{path}/next-1/send")).json()["state"] == "sent"
+        await finished(env.chats)
+    assert (await env.client.post(f"{path}/next-1/send")).json()["state"] == "sent"
+    messages = (await env.client.get(f"/kb/chats/{chat_id}")).json()["messages"]
+    assert sum(m["role"] == "user" and m["input"]["text"] == request["text"] for m in messages) == 1
 
 
 async def test_new_chat_has_its_draft_search_rules_before_the_first_answer(env: Env) -> None:
@@ -481,7 +553,7 @@ async def test_a_model_check_that_fails_refuses_instead_of_skipping(env: Env) ->
 
 
 async def test_hermes_policy_refusal_is_terminal_and_keeps_the_message(env: Env) -> None:
-    code = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
+    code: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
     message = "This version of Hermes can’t exclude disabled providers. Your request wasn’t sent."
     attempts: list[AgentTurn] = []
 

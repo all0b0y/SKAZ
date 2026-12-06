@@ -14,6 +14,7 @@ from ..index.search import fts_query
 from ..logsafe import error_note
 from ..permissions.search_rules import ChatRules
 from ..store.database import KnowledgeDatabase
+from .followups import Followups
 from .model import (
     Chat,
     Failure,
@@ -37,10 +38,14 @@ RESTART_REASON = "SKAZ was closed before the answer finished."
 #: Bug 1 (2026-10-26): tests and decks opened from the wiki live beside the chat only. Their blocks
 #: belong to this one SKAZ-owned thread, which is never listed, counted or found as a chat.
 WIKI_STUDY_CHAT_ID = "chat-wiki-study"
+HISTORY_SCAN = 32
 
 
 #: 0.4.0 B3: a research task's chat says so (``KbChatSummary.research_task_id``).
-_CHAT_SELECT = ("chat_threads.*, (SELECT research_tasks.id FROM research_tasks"
+_CHAT_SELECT = ("chat_threads.*, EXISTS(SELECT 1 FROM chat_personal_profiles p"
+                " WHERE p.chat_id=chat_threads.id AND p.engine=chat_threads.engine) AS uses_profile,"
+                " EXISTS(SELECT 1 FROM mcp_client_chats c WHERE c.chat_id=chat_threads.id)"
+                " AS client_managed, (SELECT research_tasks.id FROM research_tasks"
                  " WHERE research_tasks.chat_id = chat_threads.id) AS research_task_id")
 
 
@@ -51,7 +56,8 @@ def _chat(row: sqlite3.Row) -> Chat:
         recording_material_id=row["recording_material_id"], folder_ids=tuple(json.loads(row["folder_ids"])),
         unread=bool(row["unread"]), last_preview=row["last_preview"], created_at=row["created_at"],
         updated_at=row["updated_at"],
-        research_task_id=row["research_task_id"] if "research_task_id" in row.keys() else None  # noqa: SIM118,
+        research_task_id=row["research_task_id"], client_managed=bool(row["client_managed"]),
+        profile_mode="personal" if row["uses_profile"] else "skaz",
     )
 
 
@@ -83,7 +89,8 @@ class ChatRepository:
 
     # -- chats ----------------------------------------------------------------
 
-    def create(self, chat: Chat, *, search_rules: ChatRules | None = None) -> None:
+    def create(self, chat: Chat, *, search_rules: ChatRules | None = None,
+               client_binding: tuple[str, str] | None = None) -> None:
         with self.db.write() as connection:
             connection.execute(
                 "INSERT INTO chat_threads(id, title, title_auto, pinned, engine, model, effort, "
@@ -94,6 +101,16 @@ class ChatRepository:
                  chat.last_preview, chat.created_at, chat.updated_at),
             )
             self._index_title(connection, chat.id, chat.title)
+            if chat.profile_mode == "personal":
+                connection.execute("INSERT INTO chat_personal_profiles VALUES (?,?)", (chat.id, chat.engine))
+            if client_binding is not None:
+                client_id, library_id = client_binding
+                bound = connection.execute(
+                    "INSERT INTO mcp_client_chats SELECT ?, id, library_id FROM mcp_client_grants "
+                    "WHERE id=? AND library_id=? AND chat_control=1", (chat.id, client_id, library_id),
+                )
+                if bound.rowcount != 1:
+                    raise ValueError("The client no longer has chat access.")
             if search_rules is not None and not search_rules.is_default:
                 data = search_rules.to_json()
                 if search_rules.sources_only or search_rules.sources or search_rules.excluded:
@@ -101,6 +118,23 @@ class ChatRepository:
                 connection.execute(
                     "INSERT INTO chat_search_rules(chat_id, rules, updated_at) VALUES (?, ?, ?)",
                     (chat.id, _dump(data), chat.created_at))
+
+    def set_profile(self, chat: Chat, personal: bool) -> bool:
+        """Compare and change the binding, model and session in one transaction. Never touch the CLI."""
+        with self.db.write() as connection:
+            row = connection.execute(f"SELECT {_CHAT_SELECT} FROM chat_threads WHERE id=?",
+                                     (chat.id,)).fetchone()
+            if row is None or row['client_managed'] or row['engine'] != chat.engine:
+                return False
+            if bool(row['uses_profile']) == personal:
+                return True
+            if personal:
+                connection.execute("INSERT INTO chat_personal_profiles VALUES (?,?)", (chat.id, chat.engine))
+            else:
+                connection.execute("DELETE FROM chat_personal_profiles WHERE chat_id=?", (chat.id,))
+            connection.execute("DELETE FROM agent_sessions WHERE chat_id=?", (chat.id,))
+            connection.execute("UPDATE chat_threads SET model=NULL, effort=NULL WHERE id=?", (chat.id,))
+            return True
 
     def get(self, chat_id: str) -> Chat | None:
         with self.db.read() as connection:
@@ -218,7 +252,8 @@ class ChatRepository:
 
     # -- messages ---------------------------------------------------------------
 
-    def add_messages(self, messages: Sequence[Message], chat_update: Mapping[str, Any]) -> list[Message]:
+    def add_messages(self, messages: Sequence[Message], chat_update: Mapping[str, Any], *,
+                     sent_followup: str | None = None) -> list[Message]:
         """Insert messages (numbered after the chat's last one) and update their chat, in one transaction."""
         if not messages:
             return []
@@ -232,6 +267,8 @@ class ChatRepository:
                 added.append(message)
                 self._insert(connection, message)
             self._set_chat(connection, chat_id, chat_update)
+            if sent_followup is not None:
+                Followups.mark_sent(connection, chat_id, sent_followup, messages[0].id)
         return added
 
     def rewrite_from(self, question: Message, answer: Message,
@@ -305,6 +342,20 @@ class ChatRepository:
             row = connection.execute("SELECT * FROM chat_messages WHERE chat_id = ? AND id = ?",
                                      (chat_id, message_id)).fetchone()
         return _message(row) if row else None
+
+    def authored_history(self, chat_id: str, before: int, message_id: str | None,
+                         ) -> list[tuple[str, int, str | None]]:
+        """Only original text, not attachments/quotes/replies, in a bounded page of this chat."""
+        base = ("SELECT m.id,m.seq,json_extract(m.input, '$.text') AS original FROM chat_messages m "
+                "WHERE m.chat_id=? AND m.seq<? AND m.role='user' "
+                "AND NOT EXISTS(SELECT 1 FROM mcp_client_chats c WHERE c.chat_id=m.chat_id)")
+        with self.db.read() as connection:
+            if message_id is not None:
+                rows = connection.execute(base + " AND m.id=?", (chat_id, before, message_id)).fetchall()
+            else:
+                rows = connection.execute(base + " ORDER BY m.seq DESC LIMIT ?",
+                                          (chat_id, before, HISTORY_SCAN + 1)).fetchall()
+        return [(row['id'], row['seq'], row['original']) for row in rows]
 
     def interrupt_streaming(self) -> int:
         """At startup: answers that were streaming when SKAZ stopped become "interrupted" (resumable)."""

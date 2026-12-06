@@ -4,6 +4,7 @@ import type { KbExternalItem, KbToolsSettings } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { useServices, useSettings } from '../state/context';
 import { Button, Icon } from '../ui';
+import { McpClients } from './McpClients';
 import { ToolSourceDialog } from './ToolSourceDialog';
 import { ToolTabs } from './ToolTabs';
 import type { ToolKind } from './ToolTabs';
@@ -115,6 +116,7 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
         </div>;
       })}
       <p className="kb-shint">{mcp ? 'Active connections still follow each chat’s permissions.' : 'Skills do not grant permissions or run bundled scripts.'}</p>
+      {mcp && <McpClients />}
     </section>
     {adding && <ToolSourceDialog kind={kind} close={() => setAdding(false)} />}
   </div>;

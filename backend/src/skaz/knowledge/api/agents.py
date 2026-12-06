@@ -1,7 +1,9 @@
-"""``/kb/agents``: the three agent engines — status, models, default, install/update, sign-in."""
+"""``/kb/agents``: the agent catalogue, chat choice, and desktop-only setup."""
 from __future__ import annotations
 
 import asyncio
+import platform
+import sys
 from collections.abc import Mapping
 from typing import Annotated, Any, cast
 
@@ -10,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ...gateways.codex_connection import MIN_CODEX_VERSION
 from ...native_io import disk_call
 from ..agents.claude_code import MIN_CLAUDE_VERSION
-from ..agents.engine import EngineId
+from ..agents.engine import BuiltinEngineId, EngineId
 from ..agents.hermes import CHECKING_NOTE, MIN_HERMES_VERSION
 from ..agents.hub import AgentsHub
 from ..agents.last_choice import LastChoice
@@ -34,16 +36,21 @@ from .schemas_agents import (
     KbAgentLoginResult,
     KbAgentModel,
     KbAgentProvider,
+    KbAgentRow,
     KbAgents,
     KbAgentSignIn,
     KbAgentWebSearch,
+    KbAgentWithManualInstall,
+    KbChatEngineId,
     KbEngineId,
     KbFavoriteModel,
     KbInstallLine,
     KbInstallStage,
     KbInstallStart,
     KbInstallTask,
+    KbManualAgentInstall,
     KbModelChanges,
+    KbRegisterAcp,
 )
 
 router = APIRouter(prefix="/kb/agents", tags=["kb"])
@@ -52,6 +59,14 @@ MIN_VERSIONS: dict[EngineId, str] = {
     "hermes": dotted(MIN_HERMES_VERSION), "opencode": dotted(MIN_OPENCODE_VERSION),
 }
 MAX_WAIT_S = 25.0
+# Static display text checked on 2026-12-03. Do not feed these strings to the installer or an adapter.
+_MANUAL_INSTALL = {
+    "pi": ("curl -fsSL https://pi.dev/install.sh | sh", "https://docs.pi.dev/latest/quickstart"),
+    "cursor": ("curl https://cursor.com/install -fsS | bash",
+               "https://docs.grok.com/build/agents-window/help/ai-features/self-hosted-machines"),
+    "omp": ("curl -fsSL https://omp.sh/install | sh", "https://github.com/can1357/oh-my-pi#install"),
+    "grok": ("curl -fsSL https://x.ai/cli/unified/install.sh | bash", "https://docs.grok.com/build/overview"),
+}
 
 
 def get_hub(request: Request) -> AgentsHub:
@@ -70,6 +85,21 @@ def _install_info(recipe: Recipe) -> KbAgentInstallInfo:
                               checked_on=recipe.checked_on)
 
 
+def _manual_install(engine: EngineId) -> KbManualAgentInstall | None:
+    entry = _MANUAL_INSTALL.get(engine)
+    if entry is None:
+        return None
+    command, docs_url = entry
+    supported = sys.platform == "darwin" and platform.machine().lower() == "arm64"
+    return KbManualAgentInstall(
+        platform="darwin", architecture="arm64", docs_url=docs_url, checked_on="2026-12-03",
+        command=command if supported else None,
+        message=("Copy this command and run it yourself in Terminal. Installing does not register it in SKAZ."
+                 if supported else "No installation command has been verified for this platform. "
+                 "Only macOS on Apple silicon (arm64) has been checked."),
+    )
+
+
 #: Key of each agent's last chat choice inside the data :func:`read_prefs` returns.
 LAST_CHOICES = "_last_chat"
 
@@ -84,9 +114,15 @@ def agent_view(hub: AgentsHub, view: AgentView, prefs: Mapping[str, Any] | None 
     remembered = prefs.get(LAST_CHOICES) if prefs is not None else None
     choices = remembered if isinstance(remembered, dict) else LastChoice(hub.registry.settings).all()
     last = choices.get(view.engine)
-    return KbAgent(
+    recipe = hub.installs.recipes.get(view.engine)
+    manual = _manual_install(view.engine) if status.missing else None
+    row_type = KbAgentWithManualInstall if manual is not None else KbAgent
+    manual_fields = {"manual_install": manual} if manual is not None else {}
+    return row_type(
         id=view.engine, name=view.name, state=state, installed=status.installed, version=status.version,
-        min_version=MIN_VERSIONS[view.engine], signed_in=status.signed_in, incompatible=status.incompatible,
+        personal_profile_available=status.installed and view.engine in hub.registry.personal,
+        min_version=MIN_VERSIONS.get(view.engine, 'ACP 1'), signed_in=status.signed_in,
+        incompatible=status.incompatible,
         reason=CHECKING_NOTE if state == "preparing" else status.reason, action=action,
         first_run=(KbAgentFirstRun(checked=first.checked, note=first.note) if first is not None else None),
         models=[KbAgentModel(id=m.option.id, label=m.option.label, efforts=list(m.option.efforts),
@@ -100,13 +136,14 @@ def agent_view(hub: AgentsHub, view: AgentView, prefs: Mapping[str, Any] | None 
         visible=listed.visible,
         providers=[KbAgentProvider(id=p.id, label=p.label, visible=p.visible, shown=p.shown, total=p.total)
                    for p in listed.providers],
-        current_model=view.current_model, install=_install_info(hub.installs.recipes[view.engine]),
+        current_model=view.current_model, install=_install_info(recipe) if recipe is not None else None,
         install_task=running.id if running else None, checked_at=view.checked_at,
         questions="native" if view.engine in NATIVE_QUESTIONS else "skaz",
         last_choice=KbAgentLastChoice(model=last[0], effort=last[1]) if last is not None else None,
         web_search=_web_search(hub, view.engine),
         visual_transport=_visual_transport(hub, view.engine)[0],
         visual_transport_reason=_visual_transport(hub, view.engine)[1],
+        **manual_fields,
     )
 
 
@@ -136,7 +173,7 @@ def task_view(task: InstallTask, after: int) -> KbInstallTask:
     lines = task.after(after)
     cursor = lines[-1].seq if lines else max(after, 0)
     return KbInstallTask(
-        id=task.id, engine=task.engine, action=task.action, state=task.state,
+        id=task.id, engine=cast(BuiltinEngineId, task.engine), action=task.action, state=task.state,
         lines=[KbInstallLine(seq=line.seq, text=line.text, at=line.at) for line in lines], cursor=cursor,
         dropped=task.dropped, reason=task.reason, version=task.version, install=_install_info(task.recipe),
         started_at=task.started_at, finished_at=task.finished_at,
@@ -157,19 +194,22 @@ async def read_prefs(hub: AgentsHub) -> dict[str, Any]:
 @router.get("")
 async def list_agents(hub: HubDep) -> KbAgents:
     views = await hub.registry.views()
-    default = await disk_call(hub.registry.default)  # a database read: off the event loop
+    default = await disk_call(hub.registry.chat_default)
     prefs = ModelPrefs(hub.registry.settings)
     data = await read_prefs(hub)
     favorites = prefs.favorites(data)
     return KbAgents(agents=[agent_view(hub, view, data) for view in views], default=default,
-                    favorites=[KbFavoriteModel(engine=engine, model=model)
+                    favorites=[KbFavoriteModel(engine=cast(BuiltinEngineId, engine), model=model)
                                for engine, model in favorites if engine in MIN_VERSIONS
-                               and prefs.blocked_route(cast(EngineId, engine), model, data) is None])
+                               and prefs.blocked_route(engine, model, data) is None])
 
 
 @router.put("/default")
 async def set_default_agent(body: KbAgentDefault, hub: HubDep) -> KbAgents:
-    await disk_call(hub.registry.set_default, body.engine)
+    try:
+        await disk_call(hub.registry.set_default, body.engine)
+    except KnowledgeError as error:
+        raise _http(error) from error
     # The default agent is always in the picker (0.3.1 K2).
     await disk_call(ModelPrefs(hub.registry.settings).apply, [Change("agent", body.engine, value=True)],
                     default_engine=body.engine, models={}, names={})
@@ -194,9 +234,32 @@ async def change_models(body: KbModelChanges, hub: HubDep) -> KbAgents:
 
 
 @router.post("/{engine}/check")
-async def check_agent(engine: KbEngineId, hub: HubDep) -> KbAgent:
-    view = await hub.registry.view(engine, refresh=True)
+async def check_agent(engine: KbChatEngineId, hub: HubDep) -> KbAgentRow:
+    try:
+        view = await hub.registry.view(engine, refresh=True)
+    except KnowledgeError as error:
+        raise _http(error) from error
     return agent_view(hub, view, await read_prefs(hub))
+
+
+@router.post('/acp', status_code=201)
+async def register_acp(body: KbRegisterAcp, hub: HubDep) -> KbAgent:
+    """The app bearer and an explicit desktop confirmation are required; never called by a tool."""
+    if not body.confirm_local_execution:
+        raise HTTPException(422, 'Confirm the local executable and its exact arguments before registration.')
+    try:
+        ident = await hub.register_acp(body.name, body.executable, body.arguments, body.slot)
+        return await check_agent(ident, hub)
+    except KnowledgeError as error:
+        raise _http(error) from error
+
+
+@router.delete('/acp/{engine}', status_code=204)
+async def revoke_acp(engine: KbChatEngineId, hub: HubDep) -> None:
+    try:
+        await hub.revoke_acp(engine)
+    except KnowledgeError as error:
+        raise _http(error) from error
 
 
 @router.post("/{engine}/install", status_code=202)
@@ -236,7 +299,7 @@ async def login_agent(engine: KbEngineId, hub: HubDep,
         outcome = await hub.registry.login(engine, consent=bool(body and body.consent))
     except EngineUnavailable as error:
         raise _http(error) from error
-    return KbAgentLoginResult(engine=outcome.engine, method=outcome.method, url=outcome.url,
+    return KbAgentLoginResult(engine=engine, method=outcome.method, url=outcome.url,
                               message=outcome.message)
 
 
@@ -245,7 +308,7 @@ async def sign_in_progress(engine: KbEngineId, hub: HubDep,
                            wait: Annotated[float, Query(ge=0, le=MAX_WAIT_S)] = 0) -> KbAgentSignIn:
     """The sign-in started from SKAZ (no agent command runs): waits up to ``wait`` s while it is open."""
     view = await hub.registry.wait_sign_in(engine, wait)
-    return KbAgentSignIn(engine=view.engine, method=view.method, state=view.state)
+    return KbAgentSignIn(engine=engine, method=view.method, state=view.state)
 
 
 @router.post("/{engine}/logout")

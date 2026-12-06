@@ -109,7 +109,9 @@ export class KbClient {
   }
 
   library(): Promise<KbLibrary> { return this.call('GET /kb/library'); }
-  connectLibrary(path: string | null): Promise<KbLibrary> { return this.call('POST /kb/library', { body: { path } }); }
+  connectLibrary(path: string | null, expectedLibraryId?: string): Promise<KbLibrary> {
+    return this.call('POST /kb/library', { body: expectedLibraryId ? { path, expected_library_id: expectedLibraryId } : { path } });
+  }
   retryLibrary(): Promise<KbLibrary> { return this.call('POST /kb/library/retry'); }
 
   folders(query: Partial<KbEndpoints['GET /kb/folders']['query']> = { limit: 50 }): Promise<Array<KbFolder>> {

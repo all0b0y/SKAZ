@@ -17,6 +17,8 @@ export interface DocTarget {
   type: 'page' | 'material';
   id: string;
   block_id?: string | null;
+  /** Portable citations belong to one library, never the material with the same id in another. */
+  libraryId?: string;
   seg?: number | null;
   quote?: string | null;
 }
@@ -123,7 +125,10 @@ const HISTORY = 30;
 /** Same place in the right panel (a re-open of the same document is not a step back). */
 function samePlace(a: RightView, b: RightView): boolean {
   if (a.kind !== b.kind) { return false; }
-  if (a.kind === 'doc' && b.kind === 'doc') { return a.target.type === b.target.type && a.target.id === b.target.id; }
+  if (a.kind === 'doc' && b.kind === 'doc') {
+    return a.target.type === b.target.type && a.target.id === b.target.id
+      && a.target.libraryId === b.target.libraryId && a.target.seg === b.target.seg;
+  }
   if (a.kind === 'live' && b.kind === 'live') { return a.materialId === b.materialId; }
   if (a.kind === 'wikifile' && b.kind === 'wikifile') { return a.name === b.name; }
   if (a.kind === 'review' && b.kind === 'review') { return a.partId === b.partId; }
@@ -147,6 +152,7 @@ function materialOf(right: RightView | null): string | null {
 /** Clean a target: unknown or empty optional parts become absent, so equality is stable. */
 export function normalizeTarget(target: DocTarget): DocTarget {
   const out: DocTarget = { type: target.type, id: target.id };
+  if (target.libraryId) { out.libraryId = target.libraryId; }
   if (target.block_id) { out.block_id = target.block_id; }
   if (typeof target.seg === 'number' && Number.isInteger(target.seg) && target.seg > 0) { out.seg = target.seg; }
   if (target.quote && target.quote.trim()) { out.quote = target.quote; }

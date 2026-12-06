@@ -106,8 +106,10 @@ export interface PickerSettingsUse {
 
 const lastOfAgent = (agents: { agents: Array<KbAgent> } | null): LastOf => (engine) => agents?.agents.find((a) => a.id === engine)?.last_choice;
 
-export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, openRequest = 0 }: {
+export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, openRequest = 0, personalAgent }: {
   choice: AgentChoice | null;
+  /** Checked for this chat only; do not install it in the application-wide catalog. */
+  personalAgent?: KbAgent;
   onChoose: (choice: AgentChoice) => void;
   existingChat: boolean;
   /** Default: each agent's last chat choice (models screen v2). */
@@ -122,7 +124,9 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [, setFoldTick] = useState(0);
-  const agents = useAgents((s) => s.agents);
+  const managed = useAgents((s) => s.agents);
+  const agents = managed && personalAgent ? { ...managed, agents: managed.agents.map((a) =>
+    a.id === personalAgent.id ? personalAgent : a) } : managed;
   const { agents: agentsStore } = useServices();
   useEffect(() => {
     if (openRequest > 0) { setOpen(true); }
@@ -145,7 +149,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 
   const last = lastOf ?? lastOfAgent(agents);
   const pick = (engine: EngineId, model: string | null) => {
-    const agent = agentsStore.getState().agents?.agents.find((a) => a.id === engine);
+    const agent = personalAgent?.id === engine ? personalAgent : agentsStore.getState().agents?.agents.find((a) => a.id === engine);
     if (agent?.state !== 'ready') { return; }
     const m = agent.models.find((x) => x.id === model);
     if (model && (!m || !providerEnabled(agent, m.provider))) { return; }
@@ -156,7 +160,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
         : m?.default_effort ?? null;
     setOpen(false);
     anchor.current?.focus({ preventScroll: true });
-    onChoose({ engine, model, effort });
+    onChoose({ engine, model, effort, ...(personalAgent?.id === engine && { profile_mode: 'personal' }) });
   };
   const star = (engine: EngineId, model: KbAgentModel) => {
     void agentsStore.getState().changeModels([{ kind: 'favorite', engine, model: model.id, value: !model.favorite }]);
