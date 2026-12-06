@@ -11,7 +11,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
       { method: 'PUT', path: '/kb/materials/m1/notes' },
       { method: 'POST', path: '/kb/materials/m1/notes/extra' },
       { method: 'POST', path: '/kb/materials/m1/notes-all' },
-    ]) expect(validateBridgeRequest(request)).not.toBeNull();
+    ]) { expect(validateBridgeRequest(request)).not.toBeNull(); }
   });
   it('allows exactly the library, folder, material and notification calls the shell makes', () => {
     const allowed: Array<[string, string]> = [
@@ -156,10 +156,10 @@ const routesIn = (text: string) => [...text.matchAll(ROUTE)].map((m) => `${m[1]}
 const generatedRoutes = new Set(routesIn(readFileSync(`${repoRoot}/frontend/src/api/kb/types.gen.ts`, 'utf8')));
 const backendRoutes = generatedRoutes;
 
-function sourceFiles(dir: string): string[] {
+function sourceFiles(dir: string): Array<string> {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return name === 'test' ? [] : sourceFiles(path);
+    if (statSync(path).isDirectory()) { return name === 'test' ? [] : sourceFiles(path); }
     return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
   });
 }
@@ -374,7 +374,7 @@ describe('Electron IPC policy — «Я» (Me, N6)', () => {
     ] as const) {
       expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull();
     }
-    expect(validateBridgeRequest({ method: 'PUT', path: '/kb/me/skills/profile', body: { text: 'x'.repeat(2_200) } })).toBeNull();
+    expect(validateBridgeRequest({ method: 'PUT', path: '/kb/me/skills/profile', body: { text: 'x'.repeat(2200) } })).toBeNull();
   });
 
   it('refuses neighbours: other methods, list-wide deletes, uppercase or multi-segment ids, non-digit versions', () => {

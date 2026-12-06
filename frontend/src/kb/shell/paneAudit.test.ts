@@ -12,7 +12,9 @@ const realRect = Element.prototype.getBoundingClientRect;
 function stubBoxes() {
   Element.prototype.getBoundingClientRect = function rect(this: Element) {
     const box = this.getAttribute('data-box');
-    if (!box) return realRect.call(this);
+    if (!box) {
+      return realRect.call(this);
+    }
     const [left, right] = box.split(',').map(Number) as [number, number];
     return { left, right, top: 0, bottom: 30, width: right - left, height: 30, x: left, y: 0, toJSON() {} } as DOMRect;
   };

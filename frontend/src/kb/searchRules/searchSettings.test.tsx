@@ -13,7 +13,10 @@ const openSettings = async () => {
   return screen.findByRole('dialog', { name: 'Settings' });
 };
 type Call = { method: string; path: string; body?: unknown };
-const lastPut = (calls: Call[]) => [...calls].reverse().find((c) => c.method === 'PUT' && c.path === '/kb/settings/search')?.body as Record<string, unknown> | undefined;
+const lastPut = (calls: Array<Call>) => {
+  const body = [...calls].reverse().find((c) => c.method === 'PUT' && c.path === '/kb/settings/search')?.body;
+  return typeof body === 'object' && body !== null ? body : undefined;
+};
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
 describe('site names', () => {
@@ -37,7 +40,7 @@ describe('Settings → Search (N7)', () => {
     const dialog = await openSettings();
     const nav = within(dialog).getByRole('navigation', { name: 'Settings sections' });
     const items = within(nav).getAllByRole('button').map((b) => b.textContent);
-    expect(items[items.length - 1]).toBe('Search');
+    expect(items.at(-1)).toBe('Search');
     await user.click(within(nav).getByRole('button', { name: 'Search' }));
     expect(within(dialog).getByRole('heading', { name: 'Search', level: 3 })).toBeInTheDocument();
 
@@ -53,21 +56,21 @@ describe('Settings → Search (N7)', () => {
     expect(within(blocked).getByText('quora.com')).toBeInTheDocument();
     await user.click(within(never).getByRole('button', { name: 'Remove pinterest.com' }));
     await waitFor(() => expect(within(blocked).queryByText('pinterest.com')).toBeNull());
-    await waitFor(() => expect(lastPut(fake.calls)?.never).toEqual(['quora.com']));
+    await waitFor(() => expect(lastPut(fake.calls)).toHaveProperty('never', ['quora.com']));
 
     // «Only these sites»: a switch beside the label; the list stays editable (muted) while it is off.
     const only = row(dialog, 'Only these sites');
     const toggle = within(only).getByRole('switch', { name: 'Only these sites' });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
-    await waitFor(() => expect(lastPut(fake.calls)?.only_on).toBe(true));
+    await waitFor(() => expect(lastPut(fake.calls)).toHaveProperty('only_on', true));
 
     const prefer = row(dialog, 'Preferred sites');
     expect(prefer).toHaveTextContent('Google Scholar can’t be searched directly');
     await user.click(within(prefer).getByRole('button', { name: 'Add site' }));
     await user.type(within(prefer).getByRole('textbox', { name: 'Add to preferred sites' }), 'not a site{Enter}');
     expect(within(prefer).getByRole('alert')).toHaveTextContent('Write it like example.com.');
-    expect(lastPut(fake.calls)?.prefer).toEqual([]);
+    expect(lastPut(fake.calls)).toHaveProperty('prefer', []);
   });
 
   it('saves a typed site when leaving the field without pressing Enter', async () => {
@@ -81,7 +84,7 @@ describe('Settings → Search (N7)', () => {
     await user.click(await within(only).findByRole('button', { name: 'Add site' }));
     await user.type(within(only).getByRole('textbox', { name: 'Add to only these sites' }), 'https://www.Example.org/evidence');
     await user.click(within(dialog).getByRole('heading', { name: 'Search', level: 3 }));
-    await waitFor(() => expect(lastPut(fake.calls)?.only).toEqual(['example.org']));
+    await waitFor(() => expect(lastPut(fake.calls)).toHaveProperty('only', ['example.org']));
     expect(within(only).getByText('example.org')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     const reopened = await openSettings();
@@ -102,7 +105,7 @@ describe('Settings → Search (N7)', () => {
     await user.click(await within(group).findByRole('button', { name: 'Add site' }));
     await user.type(within(group).getByRole('textbox'), 'https://www.Example.org/evidence');
     await user.click(within(group).getByRole('button', { name: 'Add' }));
-    await waitFor(() => expect(lastPut(fake.calls)?.[key]).toEqual(['example.org']));
+    await waitFor(() => expect(lastPut(fake.calls)).toHaveProperty(key, ['example.org']));
     expect(within(group).getByText('example.org')).toBeInTheDocument();
     expect(fake.calls.filter((c) => c.method === 'PUT' && c.path === '/kb/settings/search')).toHaveLength(1);
   });
@@ -121,7 +124,9 @@ describe('Settings → Search (N7)', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'PUT' && req.path === '/kb/settings/search') await held;
+      if (req.method === 'PUT' && req.path === '/kb/settings/search') {
+        await held;
+      }
       return request(req);
     });
     try {
@@ -195,9 +200,9 @@ describe('Settings → Search (N7)', () => {
     expect(within(dialog).getByRole('group', { name: 'Preferred sites' })).toBeInTheDocument();
 
     await user.click(within(beta).getByRole('switch', { name: 'Beta search features' }));
-    await waitFor(() => expect(lastPut(fake.calls)?.beta).toBe(false));
-    expect(lastPut(fake.calls)?.only).toEqual(['arxiv.org']);
-    expect(lastPut(fake.calls)?.prefer).toEqual(['acm.org']);
+    await waitFor(() => expect(lastPut(fake.calls)).toHaveProperty('beta', false));
+    expect(lastPut(fake.calls)).toHaveProperty('only', ['arxiv.org']);
+    expect(lastPut(fake.calls)).toHaveProperty('prefer', ['acm.org']);
     expect(within(dialog).queryByRole('group', { name: 'Only these sites' })).toBeNull();
     expect(within(dialog).queryByRole('group', { name: 'Preferred sites' })).toBeNull();
   });

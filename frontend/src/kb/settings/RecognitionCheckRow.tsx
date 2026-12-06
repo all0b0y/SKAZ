@@ -37,11 +37,11 @@ export function RecognitionCheckRow({ label }: { label: string }) {
     try {
       set(await client.call('PUT /kb/settings/recognition', { body: { engine: next.engine, model: next.model ?? null, effort: next.effort ?? null } }));
       setError(null);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     }
   };
-  const chosen = value.engine !== 'same_as_wiki' && value.engine !== 'off' ? agentOf(agents, value.engine as EngineId) : undefined;
+  const chosen = value.engine !== 'same_as_wiki' && value.engine !== 'off' ? agentOf(agents, value.engine) : undefined;
   const model = chosen?.models.find((m) => m.id === value.model);
   const words = value.engine === 'same_as_wiki' ? ['Same as wiki model'] : value.engine === 'off' ? ['Off']
     : [ENGINE_NAME[value.engine as EngineId].replace(' Agent', ''), model ? modelName(model) : value.model ?? 'agent’s own setting',

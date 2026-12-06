@@ -7,7 +7,8 @@ import { ExploreSide } from './ExploreSide';
 import { exploreState } from './exploreState';
 import { TOPICS_CHANGED } from './topicEvents';
 import { weekdayShort } from './types';
-import { exploreHarness, exploreWorld, findingFixture, searchFixture, sent, type ExploreWorld } from './test/fixtures';
+import { exploreHarness, exploreWorld, findingFixture, searchFixture, sent } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
 beforeAll(() => {
@@ -100,7 +101,13 @@ describe('EX3 explore page — the find bar is the one place a search starts (UX
     expect(within(bar()).getByText('2 topics')).toBeInTheDocument();
     fireEvent.click(find());
     await waitFor(() => expect(runs(h.request)).toHaveLength(2));
-    expect(runs(h.request).map((r) => (r.body as { area_id: string }).area_id)).toEqual(['ml', 'agents']);
+    const areas = runs(h.request).map(({ body }) => {
+      if (typeof body !== 'object' || body === null || !('area_id' in body)) {
+        throw new Error('Explore run request is missing its area');
+      }
+      return body.area_id;
+    });
+    expect(areas).toEqual(['ml', 'agents']);
     expect(h.services.ui.getState().toast).toMatchObject({ text: '2 searches started — they run side by side; switch between them on the left.' });
     await waitFor(() => expect(h.store.getState().page).toMatchObject({ kind: 'search' }));
     expect(h.store.getState().multi).toEqual([]);
@@ -199,15 +206,16 @@ describe('EX3 explore page — the weekly line and the candidates the weekly che
   });
 });
 
+/** Opens the topic (a click goes one level deeper, so the tile is only there the first time), then its menu. */
+const openMenu = async (name: string, item: RegExp | string, opened = false) => {
+  if (!opened) { fireEvent.click(await tile(name)); }
+  const panel = await screen.findByRole('complementary', { name: 'Topic' });
+  await within(panel).findByRole('heading', { name });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Topic actions' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+};
+
 describe('EX3 explore page — topic actions: Rename, Merge into, Pin (UX-8)', () => {
-  /** Opens the topic (a click goes one level deeper, so the tile is only there the first time), then its menu. */
-  const openMenu = async (name: string, item: RegExp | string, opened = false) => {
-    if (!opened) fireEvent.click(await tile(name));
-    const panel = await screen.findByRole('complementary', { name: 'Topic' });
-    await within(panel).findByRole('heading', { name });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Topic actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: item }));
-  };
 
   it('has no «New topic» or «New subtopic» anywhere: new topics come from a material\'s menu', async () => {
     setup();
@@ -285,26 +293,27 @@ describe('EX3 explore page — topic actions: Rename, Merge into, Pin (UX-8)', (
   });
 });
 
+async function openPaper() {
+  const world = exploreWorld({
+    searches: [searchFixture('run-1', 'Model architectures', { area_id: 'arch' })],
+    findings: [findingFixture('f1', 'RailS: Load Balancing', { run_id: 'run-1' })],
+  });
+  const h = setup(world);
+  await tile('Machine learning');
+  localStorage.setItem('skaz.explore.filters', JSON.stringify({ free: false }));
+  act(() => { void h.store.getState().refresh().then(() => h.store.getState().showSearch('run-1')); });
+  fireEvent.click(await screen.findByRole('button', { name: /RailS/ }));
+  return h;
+}
+
 describe('EX3 explore page — Discuss opens the chat itself', () => {
-  async function openPaper() {
-    const world = exploreWorld({
-      searches: [searchFixture('run-1', 'Model architectures', { area_id: 'arch' })],
-      findings: [findingFixture('f1', 'RailS: Load Balancing', { run_id: 'run-1' })],
-    });
-    const h = setup(world);
-    await tile('Machine learning');
-    localStorage.setItem('skaz.explore.filters', JSON.stringify({ free: false }));
-    act(() => { void h.store.getState().refresh().then(() => h.store.getState().showSearch('run-1')); });
-    fireEvent.click(await screen.findByRole('button', { name: /RailS/ }));
-    return h;
-  }
 
   it('switches to Chats, shows the chat and not All materials, collapses an expanded document, and opens the chat', async () => {
     const h = await openPaper();
     const open = vi.fn();
     const loadList = vi.fn(async () => undefined);
-    h.services.chats.setState({ open, loadList } as never);
-    h.services.ui.setState({ docExpanded: true, center: 'materials' } as never);
+    h.services.chats.setState({ open, loadList });
+    h.services.ui.setState({ docExpanded: true, center: 'materials' });
     fireEvent.click(within(screen.getByRole('region', { name: 'Paper' })).getByRole('button', { name: 'Discuss' }));
     await waitFor(() => expect(open).toHaveBeenCalledWith('chat-discuss'));
     expect(h.services.prefs.getState()).toMatchObject({ section: 'chats', sideOpen: true });
@@ -315,24 +324,26 @@ describe('EX3 explore page — Discuss opens the chat itself', () => {
   });
 });
 
-describe('EX3 explore page — the paper view steps aside for everything drawn over it', () => {
-  const view = () => ({ show: vi.fn(async () => true), bounds: vi.fn(async () => true), hide: vi.fn(async () => true), navigate: vi.fn(async () => true), onState: vi.fn(() => () => undefined) });
+const view = () => ({ show: vi.fn(async () => true), bounds: vi.fn(async () => true), hide: vi.fn(async () => true), navigate: vi.fn(async () => true), onState: vi.fn(() => () => undefined) });
 
-  async function openPaperWithView(side = false) {
-    const paper = view();
-    (window as unknown as { skaz: unknown }).skaz = { paperReader: paper };
-    localStorage.setItem('skaz.explore.filters', JSON.stringify({ free: false }));
-    const world = exploreWorld({
-      searches: [searchFixture('run-1', 'Model architectures', { area_id: 'arch' })],
-      findings: [findingFixture('f1', 'RailS: Load Balancing', { run_id: 'run-1' })],
-    });
-    const h = setup(world, { side });
-    await tile('Machine learning');
-    act(() => { void h.store.getState().refresh().then(() => h.store.getState().showSearch('run-1')); });
-    fireEvent.click(await screen.findByRole('button', { name: /RailS/ }));
-    await waitFor(() => expect(paper.show).toHaveBeenCalled());
-    return { ...h, paper };
-  }
+async function openPaperWithView(side = false) {
+  const paper = view();
+  Object.defineProperty(window, 'skaz', { configurable: true, writable: true, value: { paperReader: paper } });
+  localStorage.setItem('skaz.explore.filters', JSON.stringify({ free: false }));
+  const world = exploreWorld({
+    searches: [searchFixture('run-1', 'Model architectures', { area_id: 'arch' })],
+    findings: [findingFixture('f1', 'RailS: Load Balancing', { run_id: 'run-1' })],
+  });
+  const h = setup(world, { side });
+  await tile('Machine learning');
+  act(() => { void h.store.getState().refresh().then(() => h.store.getState().showSearch('run-1')); });
+  fireEvent.click(await screen.findByRole('button', { name: /RailS/ }));
+  await waitFor(() => expect(paper.show).toHaveBeenCalled());
+  return { ...h, paper };
+}
+
+describe('EX3 explore page — the paper view steps aside for everything drawn over it', () => {
+
 
   it('shows the paper while nothing covers it', async () => {
     const { paper } = await openPaperWithView();
@@ -357,7 +368,8 @@ describe('EX3 explore page — the paper view steps aside for everything drawn o
 
   it('hides it while a dialog of the side list is open', async () => {
     const { paper } = await openPaperWithView(true);
-    const item = (await screen.findByRole('button', { name: /Model architectures/ })).closest('li') as HTMLElement;
+    const item = (await screen.findByRole('button', { name: /Model architectures/ })).closest('li');
+    if (!item) { throw new Error('Topic list item missing'); }
     paper.hide.mockClear();
     paper.show.mockClear();
     fireEvent.click(within(item).getByRole('button', { name: 'Search actions' }));

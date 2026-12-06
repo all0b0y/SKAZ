@@ -1,8 +1,7 @@
-import {
-  useCallback, useEffect, useMemo, useRef, useState,
-  type KeyboardEvent, type MouseEvent, type FocusEvent, type RefObject, type PointerEvent as ReactPointerEvent, type DragEvent as ReactDragEvent,
-} from 'react';
-import { onScrollbar, usePointerSelection, type PointerFeedback } from './pointerSelection';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, MouseEvent, FocusEvent, RefObject, PointerEvent as ReactPointerEvent, DragEvent as ReactDragEvent } from 'react';
+import { onScrollbar, usePointerSelection } from './pointerSelection';
+import type { PointerFeedback } from './pointerSelection';
 
 /**
  * Selecting several rows of one list (0.3.1 F2/F4/F5, contract in PLAN-0.3.1 «Контракт F2–F5»).
@@ -24,16 +23,16 @@ import { onScrollbar, usePointerSelection, type PointerFeedback } from './pointe
  */
 export interface ListSelectionOptions {
   /** Row ids in display order. */
-  ids: readonly string[];
+  ids: ReadonlyArray<string>;
   /** Why a row can't be selected (shown on its box), or null. */
   reasonNotSelectable?: (id: string) => string | null;
   onOpen?: (id: string) => void;
-  onAttach?: (ids: string[]) => void;
-  onDelete?: (ids: string[]) => void;
-  onMove?: (ids: string[]) => void;
-  onExport?: (ids: string[]) => void;
+  onAttach?: (ids: Array<string>) => void;
+  onDelete?: (ids: Array<string>) => void;
+  onMove?: (ids: Array<string>) => void;
+  onExport?: (ids: Array<string>) => void;
   /** Right-click: the row joins (or becomes) the selection; the caller shows its menu at `at`. */
-  onContextMenu?: (ids: string[], at: { x: number; y: number }) => void;
+  onContextMenu?: (ids: Array<string>, at: { x: number; y: number }) => void;
   /** Another folder, filter or section: the selection starts over. */
   resetKey?: unknown;
 }
@@ -53,18 +52,18 @@ export interface ListSelection {
   selected: ReadonlySet<string>;
   feedback: PointerFeedback | null;
   selecting: boolean;
-  choose: (ids?: readonly string[]) => void;
-  toggleSet: (ids: readonly string[]) => void;
-  available: readonly string[];
+  choose: (ids?: ReadonlyArray<string>) => void;
+  toggleSet: (ids: ReadonlyArray<string>) => void;
+  available: ReadonlyArray<string>;
   reference: string | null;
   /** Selected ids in list order. */
-  ordered: string[];
+  ordered: Array<string>;
   focus: string | null;
   toggle: (id: string) => void;
   clear: () => void;
   selectAll: () => void;
   /** What an action applies to: the selection, else the focused row (if selectable). */
-  targets: () => string[];
+  targets: () => Array<string>;
   reasonOf: (id: string) => string | null;
   rowProps: (id: string) => RowSelectionProps;
   /** On the element holding every row: keys, and the place rows are looked up for focus. */
@@ -89,7 +88,9 @@ const EMPTY: ReadonlySet<string> = new Set();
 const TEXT_ENTRY = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"]';
 
 function rowElement(list: HTMLElement | null, id: string): HTMLElement | null {
-  if (!list) return null;
+  if (!list) {
+    return null;
+  }
   return Array.from(list.querySelectorAll<HTMLElement>('[data-sel-id]')).find((el) =>
     el.getAttribute('data-sel-id') === id && el.closest('[data-sel-list]') === list
     && !el.closest('[inert], [hidden], [aria-hidden="true"]')) ?? null;
@@ -104,15 +105,31 @@ const OPEN_LAYER = '.kb-popover, .kb-modal-layer:not([data-closing])';
 let hovered: Element | null = null;
 let tracking = false;
 function trackPointer() {
-  if (tracking || typeof document === 'undefined') return;
+  if (tracking || typeof document === 'undefined') {
+    return;
+  }
   tracking = true;
   document.addEventListener('pointerover', (event) => { hovered = event.target instanceof Element ? event.target : null; }, true);
-  document.addEventListener('pointerout', (event) => { if (!event.relatedTarget) hovered = null; }, true);
+  document.addEventListener('pointerout', (event) => { if (!event.relatedTarget) { hovered = null; } }, true);
 }
 
 function focusTarget(row: HTMLElement): HTMLElement {
   return row.querySelector<HTMLElement>('button:not([data-sel-ignore] button), a[href], [tabindex="0"]') ?? row;
 }
+
+function isSelectionElement(target: EventTarget | null): target is Element {
+  return target !== null && 'nodeType' in target && target.nodeType === Node.ELEMENT_NODE
+    && 'closest' in target && typeof target.closest === 'function';
+}
+
+// Space on a focused button would "click" it on key up: the toggle above already happened.
+const onKeyUp = (event: KeyboardEvent<HTMLElement>) => {
+  const target = event.target;
+  if (!isSelectionElement(target)) { return; }
+  if (event.key === ' ' && target.closest('[data-sel-id]') && !target.closest(TEXT_ENTRY)) {
+    event.preventDefault();
+  }
+};
 
 export function useListSelection(options: ListSelectionOptions): ListSelection {
   const { ids, resetKey } = options;
@@ -135,7 +152,9 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
 
   // Rows that left the list (deleted, moved out, filtered) leave the selection too.
   useEffect(() => {
-    const present = new Set<string>(JSON.parse(availableKey));
+    const parsed: unknown = JSON.parse(availableKey);
+    if (!Array.isArray(parsed)) { throw new Error('Invalid selectable IDs'); }
+    const present = new Set(parsed.filter((id): id is string => typeof id === 'string'));
     setSelected((s) => {
       const keep = [...s].filter((id) => present.has(id) && can(id));
       return keep.length === s.size ? s : new Set(keep);
@@ -166,40 +185,53 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   });
 
   const toggle = useCallback((id: string) => {
-    if (!can(id)) return;
+    if (!can(id)) {
+      return;
+    }
     anchor.current = id;
     setSelected((s) => {
       const next = new Set(s);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
       return next;
     });
   }, [can]);
-  const add = useCallback((list: string[]) => {
+  const add = useCallback((list: Array<string>) => {
     const ok = list.filter(can);
-    if (!ok.length) return;
+    if (!ok.length) {
+      return;
+    }
     setSelected((s) => (ok.every((id) => s.has(id)) ? s : new Set([...s, ...ok])));
   }, [can]);
+  const { reset: resetPointer } = pointer;
   const clear = useCallback(() => {
-    pointer.reset();
+    resetPointer();
     setSelected(EMPTY);
     setChoosing(false);
     setShortcutsOpen(false);
-  }, [pointer.reset]);
-  const choose = useCallback((chosen?: readonly string[]) => {
+  }, [resetPointer]);
+  const choose = useCallback((chosen?: ReadonlyArray<string>) => {
     setChoosing(true);
-    if (chosen !== undefined) setSelected(new Set(chosen.filter((id) => opts.current.ids.includes(id) && can(id))));
+    if (chosen !== undefined) {
+      setSelected(new Set(chosen.filter((id) => opts.current.ids.includes(id) && can(id))));
+    }
     const current = focusRef.current;
     const id = current && opts.current.ids.includes(current) && can(current) ? current : opts.current.ids.find(can);
     const row = id ? rowElement(listRef.current, id) : null;
-    if (row) focusTarget(row).focus({ preventScroll: true });
+    if (row) {
+      focusTarget(row).focus({ preventScroll: true });
+    }
   }, [can]);
-  const toggleSet = useCallback((chosen: readonly string[]) => {
+  const toggleSet = useCallback((chosen: ReadonlyArray<string>) => {
     setChoosing(true);
     const allowed = [...new Set(chosen)].filter((id) => opts.current.ids.includes(id) && can(id));
     setSelected((s) => {
       const next = new Set(s);
       const remove = allowed.length > 0 && allowed.every((id) => s.has(id));
-      for (const id of allowed) { if (remove) next.delete(id); else next.add(id); }
+      for (const id of allowed) { if (remove) { next.delete(id); } else { next.add(id); } }
       return next;
     });
   }, [can]);
@@ -208,13 +240,17 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   }, [can]);
   const selectAllHere = useCallback(() => {
     const list = opts.current.ids.filter(can);
-    if (!list.length) return false;
+    if (!list.length) {
+      return false;
+    }
     setSelected(new Set(list));
     return true;
   }, [can]);
   const targets = useCallback(() => {
     const now = selectedRef.current;
-    if (now.size) return opts.current.ids.filter((id) => now.has(id));
+    if (now.size) {
+      return opts.current.ids.filter((id) => now.has(id));
+    }
     const f = focusRef.current;
     return f && can(f) && opts.current.ids.includes(f) ? [f] : [];
   }, [can]);
@@ -223,7 +259,9 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     const list = opts.current.ids;
     const a = list.indexOf(from);
     const b = list.indexOf(to);
-    if (a < 0 || b < 0) return [to];
+    if (a < 0 || b < 0) {
+      return [to];
+    }
     return list.slice(Math.min(a, b), Math.max(a, b) + 1);
   }, []);
 
@@ -231,13 +269,23 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   useEffect(() => {
     trackPointer();
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'a') return;
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== 'a') {
+        return;
+      }
       const list = listRef.current;
-      if (!list || !hovered || !list.contains(hovered)) return;
+      if (!list || !hovered || !list.contains(hovered)) {
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(TEXT_ENTRY) || target?.closest('.kb-popover, .kb-modal-layer')) return;
-      if (document.querySelector(OPEN_LAYER)) return;
-      if (!selectAllHere()) return;
+      if (target?.closest(TEXT_ENTRY) || target?.closest('.kb-popover, .kb-modal-layer')) {
+        return;
+      }
+      if (document.querySelector(OPEN_LAYER)) {
+        return;
+      }
+      if (!selectAllHere()) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
     };
@@ -248,27 +296,49 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   // While something is selected: a press outside the rows clears; Esc clears from anywhere.
   const selecting = choosing || selected.size > 0;
   useEffect(() => {
-    if (!selecting) setReference(null);
-    else setReference((value) => value ?? focusRef.current ?? opts.current.ids.find(can) ?? null);
+    if (!selecting) {
+      setReference(null);
+    }
+    else {
+      setReference((value) => value ?? focusRef.current ?? opts.current.ids.find(can) ?? null);
+    }
   }, [selecting, can]);
   useEffect(() => {
-    if (!selecting) return undefined;
+    if (!selecting) {
+      return undefined;
+    }
     const onDown = (event: PointerEvent) => {
       const list = listRef.current;
       const target = event.target instanceof Element ? event.target : null;
-      if (!list || !target) return;
+      if (!list || !target) {
+        return;
+      }
       const row = target.closest('[data-sel-id]');
-      if (row && list.contains(row)) return;
-      if (target.closest(KEEP)) return;
-      if (document.querySelector(OPEN_LAYER)) return;
-      if (onScrollbar(target, event)) return;
+      if (row && list.contains(row)) {
+        return;
+      }
+      if (target.closest(KEEP)) {
+        return;
+      }
+      if (document.querySelector(OPEN_LAYER)) {
+        return;
+      }
+      if (onScrollbar(target, event)) {
+        return;
+      }
       clear();
     };
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented) {
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
-      if (target && (listRef.current?.contains(target) || target.closest(TEXT_ENTRY) || target.closest(KEEP))) return;
-      if (document.querySelector(OPEN_LAYER)) return;
+      if (target && (listRef.current?.contains(target) || target.closest(TEXT_ENTRY) || target.closest(KEEP))) {
+        return;
+      }
+      if (document.querySelector(OPEN_LAYER)) {
+        return;
+      }
       clear();
     };
     document.addEventListener('pointerdown', onDown, true);
@@ -282,7 +352,9 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   const moveFocus = (id: string) => {
     setFocus(id);
     const row = rowElement(listRef.current, id);
-    if (row) focusTarget(row).focus({ preventScroll: false });
+    if (row) {
+      focusTarget(row).focus({ preventScroll: false });
+    }
   };
 
   const rowProps = (id: string): RowSelectionProps => ({
@@ -297,8 +369,11 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
         event.stopPropagation();
         return;
       }
-      const target = event.target as HTMLElement;
-      if (target.closest('[data-sel-ignore]')) return;
+      const target = event.target;
+      if (!isSelectionElement(target)) { return; }
+      if (target.closest('[data-sel-ignore]')) {
+        return;
+      }
       const onBox = Boolean(target.closest('[data-sel-box]'));
       const mod = event.metaKey || event.ctrlKey;
       const now = selectedRef.current;
@@ -322,34 +397,49 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     },
     onContextMenu: (event) => {
       const handler = opts.current.onContextMenu;
-      if ((event.target as Element).closest(`[data-sel-ignore], ${TEXT_ENTRY}`) || (!handler && !can(id))) return;
+      const target = event.target;
+      if (!isSelectionElement(target) || target.closest(`[data-sel-ignore], ${TEXT_ENTRY}`) || (!handler && !can(id))) {
+        return;
+      }
       event.preventDefault();
       setFocus(id);
       const now = selectedRef.current;
-      let list: string[];
-      if (now.has(id)) list = opts.current.ids.filter((x) => now.has(x));
+      let list: Array<string>;
+      if (now.has(id)) {
+        list = opts.current.ids.filter((x) => now.has(x));
+      }
       else if (can(id)) { setSelected(new Set([id])); anchor.current = id; list = [id]; }
-      else list = [];
+      else {
+        list = [];
+      }
       handler?.(list, { x: event.clientX, y: event.clientY });
     },
     onFocus: () => setFocus(id),
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement;
-    if (!listRef.current?.contains(target)) return; // a portal (menu, tooltip) of something inside
-    if (target.closest(TEXT_ENTRY)) return;
+    const target = event.target;
+    if (!isSelectionElement(target) || !listRef.current?.contains(target)) { return; } // a portal (menu, tooltip) of something inside
+    if (target.closest(TEXT_ENTRY)) {
+      return;
+    }
     const meta = event.metaKey || event.ctrlKey;
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
     const inBar = Boolean(target.closest('[data-sel-bar]'));
     const rowEl = target.closest<HTMLElement>('[data-sel-id]');
     // Only rows (and the bar, for Esc/⌘/) are the list: filters and other controls nearby keep their keys.
-    if (!rowEl && !inBar && target !== listRef.current) return;
+    if (!rowEl && !inBar && target !== listRef.current) {
+      return;
+    }
     const o = opts.current;
-    const run = (handler: ((ids: string[]) => void) | undefined) => {
-      if (!handler) return false;
+    const run = (handler: ((ids: Array<string>) => void) | undefined) => {
+      if (!handler) {
+        return false;
+      }
       const list = targets();
-      if (!list.length) return false;
+      if (!list.length) {
+        return false;
+      }
       event.preventDefault();
       event.stopPropagation();
       handler(list);
@@ -364,14 +454,19 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       return;
     }
     if (meta && key === '/') { event.preventDefault(); setShortcutsOpen((v) => !v); return; }
-    if (inBar) return;
+    if (inBar) {
+      return;
+    }
     const current = rowEl?.getAttribute('data-sel-id') ?? focusRef.current;
     if (!meta && (key === 'ArrowDown' || key === 'ArrowUp')) {
       const list = o.ids;
-      if (!list.length) return;
+      if (!list.length) {
+        return;
+      }
       event.preventDefault();
       const i = current ? list.indexOf(current) : -1;
-      const next = list[i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + (key === 'ArrowDown' ? 1 : -1)))]!;
+      const next = list[i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + (key === 'ArrowDown' ? 1 : -1)))];
+      if (next === undefined) { return; }
       if (event.shiftKey) {
         add([...(current ? [current] : []), next]);
         anchor.current = anchor.current ?? current;
@@ -389,17 +484,18 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       if (current && o.onOpen) { event.preventDefault(); o.onOpen(current); }
       return;
     }
-    if (!meta) return;
+    if (!meta) {
+      return;
+    }
     if (key === 'a' && !event.shiftKey) { event.preventDefault(); selectAll(); return; }
     if (key === 'm' && event.shiftKey) { run(o.onMove); return; }
     if (key === 'e' && event.shiftKey) { run(o.onExport); return; }
     if ((key === 'Backspace' || key === 'Delete') && !event.shiftKey) { run(o.onDelete); }
   };
-  // Space on a focused button would "click" it on key up: the toggle above already happened.
-  const onKeyUp = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement;
-    if (event.key === ' ' && target.closest('[data-sel-id]') && !target.closest(TEXT_ENTRY)) event.preventDefault();
+  const listProps: ListSelection['listProps'] = {
+    ref: setListRef, onKeyDown, onKeyUp, onPointerDownCapture: pointer.emptyDown, tabIndex: -1, 'data-sel-list': '',
   };
+  if (selecting) { listProps['data-selecting'] = true; }
 
   return {
     selected,
@@ -417,7 +513,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     targets,
     reasonOf,
     rowProps,
-    listProps: { ref: setListRef, onKeyDown, onKeyUp, onPointerDownCapture: pointer.emptyDown, tabIndex: -1, 'data-sel-list': '', ...(selecting ? { 'data-selecting': true as const } : {}) },
+    listProps,
     gridProps: { role: 'grid', 'aria-multiselectable': true },
     listRef,
     controlsRef,

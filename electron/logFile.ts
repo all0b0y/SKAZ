@@ -31,8 +31,8 @@ const BACKEND_LEVEL = /^(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\b/;
 const PY_WARNING = /\b\w*Warning\b|^\s*warnings\.warn\(/;
 
 function normaliseLevel(raw: string): LogLevel {
-  if (raw === 'WARN') return 'WARNING';
-  if (raw === 'CRITICAL') return 'ERROR';
+  if (raw === 'WARN') { return 'WARNING'; }
+  if (raw === 'CRITICAL') { return 'ERROR'; }
   return raw as LogLevel;
 }
 
@@ -61,21 +61,21 @@ export class AppLog {
     } catch {
       return; // no file yet
     }
-    if (size < MAX_LOG_BYTES) return;
+    if (size < MAX_LOG_BYTES) { return; }
 
     const oldest = `${this.file}.${MAX_LOG_FILES - 1}`;
-    if (existsSync(oldest)) rmSync(oldest, { force: true });
+    if (existsSync(oldest)) { rmSync(oldest, { force: true }); }
     for (let i = MAX_LOG_FILES - 2; i >= 1; i -= 1) {
       const from = `${this.file}.${i}`;
-      if (existsSync(from)) renameSync(from, `${this.file}.${i + 1}`);
+      if (existsSync(from)) { renameSync(from, `${this.file}.${i + 1}`); }
     }
     renameSync(this.file, `${this.file}.1`);
   }
 
   write(level: LogLevel, source: string, message: string): void {
-    if (LEVEL_ORDER[level] < LEVEL_ORDER[MIN_LEVEL]) return;
+    if (LEVEL_ORDER[level] < LEVEL_ORDER[MIN_LEVEL]) { return; }
     const text = message.replace(/\s+$/, '');
-    if (!text) return;
+    if (!text) { return; }
     const line = `${new Date().toISOString()} ${level} [${source}] ${text}\n`;
     try {
       mkdirSync(this.dir, { recursive: true });
@@ -94,7 +94,7 @@ export class AppLog {
   writeBackendChunk(chunk: string, stream: 'stdout' | 'stderr'): void {
     for (const raw of chunk.split('\n')) {
       const line = raw.trim();
-      if (!line) continue;
+      if (!line) { continue; }
       const matched = BACKEND_LEVEL.exec(line);
       const level = matched
         ? normaliseLevel(matched[1]!)

@@ -31,11 +31,12 @@ describe('design board frame', () => {
 
   it('renders each button variant in every forced state plus disabled and busy', () => {
     const { container } = render(<BoardFrame theme="light" size="m" tokensCss={tokensCss} cssFiles={cssFiles} />);
-    const row = container.querySelector('[data-board-row="Button fill · md"]') as HTMLElement;
+    const row = container.querySelector<HTMLElement>('[data-board-row="Button fill · md"]');
+    if (!row) { throw new Error('Board row missing'); }
     const forced = [...row.querySelectorAll('[data-force]')].map((el) => el.getAttribute('data-force'));
     expect(forced).toEqual(['hover', 'focus', 'pressed']);
     expect(within(row).getAllByRole('button')).toHaveLength(7);
-    expect(within(row).getAllByRole('button').filter((b) => (b as HTMLButtonElement).disabled)).toHaveLength(1);
+    expect(within(row).getAllByRole('button').filter((button) => 'disabled' in button && button.disabled === true)).toHaveLength(1);
   });
 
   it('lists hand-written values from the CSS it is given (drift)', () => {

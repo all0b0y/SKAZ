@@ -33,7 +33,9 @@ describe('safeSvg: animation elements and image-set()', () => {
   it('treats image-set( and -webkit-image-set( like url(', () => {
     const out = safeSvg(svg)!;
     for (const el of [out, ...Array.from(out.querySelectorAll('*'))]) {
-      for (const attr of Array.from(el.attributes)) expect(attr.value).not.toMatch(/image-set\(|evil\.example/i);
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.value).not.toMatch(/image-set\(|evil\.example/i);
+      }
     }
     expect(out.querySelector('#r')?.getAttribute('width')).toBe('5');
   });

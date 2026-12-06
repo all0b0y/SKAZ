@@ -38,14 +38,14 @@ export const undoMeEdit = (client: KbClient, editId: string): Promise<KbMeSkillD
   client.call('POST /kb/me/edits/{edit_id}/undo', { path: { edit_id: editId } });
 
 /** A message part is an agent's edit of «Я». */
-export const isMemoryPart = (part: { type: string }): part is KbMemoryPart => (part as { type: string }).type === 'memory';
+export const isMemoryPart = (part: { type: string }): part is KbMemoryPart => (part).type === 'memory';
 
 /** The built-in «Я» skills whose additions read «Remembered: …» (N6-ME-API.md). */
 const REMEMBERED_IN = new Set(['profile', 'how-to-work', 'search']);
 
 /** The chip's line: «Remembered: <summary>» for an addition to a built-in, «Updated skill "<title>"» otherwise. */
 export function memoryChipText(part: KbMemoryPart): string {
-  if (part.skill_id === 'me-graph') return 'Saved to Me';
+  if (part.skill_id === 'me-graph') { return 'Saved to Me'; }
   const remembered = REMEMBERED_IN.has(part.skill_id) && (part.action === 'append' || part.action === 'create');
   return remembered ? `Remembered: ${part.summary}` : `Updated skill “${part.skill_title}”`;
 }

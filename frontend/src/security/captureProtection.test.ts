@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { hasUnsentAudio, type CaptureProtectionState } from '../../../electron/captureProtection';
+import { hasUnsentAudio } from '../../../electron/captureProtection';
+import type { CaptureProtectionState } from '../../../electron/captureProtection';
 
 const state = (over: Partial<CaptureProtectionState> = {}): CaptureProtectionState => ({
   recorderState: 'idle',

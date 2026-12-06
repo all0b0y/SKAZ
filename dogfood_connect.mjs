@@ -11,14 +11,14 @@ if (cmd === 'shot') {
   await page.screenshot({ path: out, fullPage: false });
   console.log('saved', out);
 } else if (cmd === 'html') {
-  const html = await page.evaluate(() => document.getElementById('root')?.innerHTML?.slice(0, 20000) ?? 'no root');
+  const html = await page.evaluate(() => document.getElementById('root')?.innerHTML?.slice(0, 20_000) ?? 'no root');
   console.log(html);
 } else if (cmd === 'text') {
   const text = await page.evaluate(() => document.body.innerText);
   console.log(text);
 } else if (cmd === 'a11y') {
   const snapshot = await page.accessibility.snapshot();
-  console.log(JSON.stringify(snapshot, null, 1).slice(0, 20000));
+  console.log(JSON.stringify(snapshot, null, 1).slice(0, 20_000));
 } else if (cmd === 'info') {
   console.log('url', page.url());
   console.log('title', await page.title());

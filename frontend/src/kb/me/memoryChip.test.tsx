@@ -3,7 +3,8 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
-import { chatMessage, type FakeWorld } from '../test/fakeKb';
+import { chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { createFakeBridge } from '../test/fakeBridge';
 import { agentEdit, freshMe } from '../test/fakeMe';
 import type { KbMessagePart } from '../../api/kb/types.gen';
@@ -29,20 +30,21 @@ function rememberedWorld(): FakeWorld {
     chatMessage('c1-u2', 3, 'user', c1.updated_at, [{ type: 'text', text: 'Give me an example first, always.' }]),
     chatMessage('c1-a2', 4, 'assistant', c1.updated_at, [
       { type: 'text', text: 'Noted. Here is an example: ' },
-      remembered as unknown as KbMessagePart,
+      remembered,
       { type: 'text', text: 'a coin toss has one bit of entropy.' },
-      updated as unknown as KbMessagePart,
+      updated,
     ]),
   );
   c1.cursor = 4;
   return w;
 }
 
+const part = (p: Partial<KbMemoryPart>): KbMemoryPart => ({
+  type: 'memory', edit_id: 'e', skill_id: 'profile', skill_title: 'Profile', action: 'append', summary: 'exam in January', undone: false, ...p,
+});
+
 describe('Chat: an agent’s edit of «Я» is a chip with Undo (N6 decision 7)', () => {
   it('chip text: «Remembered: …» for an addition to a built-in, «Updated skill "…"» otherwise', () => {
-    const part = (p: Partial<KbMemoryPart>): KbMemoryPart => ({
-      type: 'memory', edit_id: 'e', skill_id: 'profile', skill_title: 'Profile', action: 'append', summary: 'exam in January', undone: false, ...p,
-    });
     expect(memoryChipText(part({}))).toBe('Remembered: exam in January');
     expect(memoryChipText(part({ skill_id: 'how-to-work', action: 'create' }))).toBe('Remembered: exam in January');
     expect(memoryChipText(part({ skill_id: 'search', action: 'append' }))).toBe('Remembered: exam in January');
@@ -52,8 +54,8 @@ describe('Chat: an agent’s edit of «Я» is a chip with Undo (N6 decision 7)'
   });
 
   it('a memory part is its own block, never an inline chip, and stays out of Copy', () => {
-    const memory = { type: 'memory', edit_id: 'e', skill_id: 'profile', skill_title: 'Profile', action: 'append', summary: 's', undone: false };
-    const parts = [{ type: 'text', text: 'A ' }, memory, { type: 'text', text: 'B' }] as unknown as KbMessagePart[];
+    const memory: KbMemoryPart = { type: 'memory', edit_id: 'e', skill_id: 'profile', skill_title: 'Profile', action: 'append', summary: 's', undone: false };
+    const parts: Array<KbMessagePart> = [{ type: 'text', text: 'A ' }, memory, { type: 'text', text: 'B' }];
     expect(toBlocks(parts).map((b) => b.kind)).toEqual(['inline', 'memory', 'inline']);
     expect(plainText(parts)).toBe('A B');
   });
@@ -95,7 +97,8 @@ describe('Chat: an agent’s edit of «Я» is a chip with Undo (N6 decision 7)'
   it('a part the backend already marked undone shows Undone with no button', async () => {
     const user = userEvent.setup();
     const world = rememberedWorld();
-    const part = world.chats.find((c) => c.id === 'c1')!.messages.at(-1)!.parts[1] as unknown as KbMemoryPart;
+    const part = world.chats.find((c) => c.id === 'c1')?.messages.at(-1)?.parts[1];
+    if (part?.type !== 'memory') { throw new Error('Fixture memory chip missing'); }
     part.undone = true;
     renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
@@ -105,9 +108,11 @@ describe('Chat: an agent’s edit of «Я» is a chip with Undo (N6 decision 7)'
   });
 });
 
+const system = (text: string) => chatMessage('s1', 5, 'system', '2026-10-26T10:00:00Z', [{ type: 'text', text }], { engine: 'codex', model: null });
+
+const services = () => createServices(createFakeBridge(chatWorld()).bridge, null, { capture: null });
+
 describe('Chat: "History compressed" is a thin divider (N6 decision 13)', () => {
-  const system = (text: string) => chatMessage('s1', 5, 'system', '2026-10-26T10:00:00Z', [{ type: 'text', text }], { engine: 'codex', model: null });
-  const services = () => createServices(createFakeBridge(chatWorld()).bridge, null, { capture: null });
 
   it('the compaction notice renders as a separator line, not a note', () => {
     render(<KbServicesProvider services={services()}><SystemMessage chatId="c1" message={system(COMPACTED_NOTE)} /></KbServicesProvider>);

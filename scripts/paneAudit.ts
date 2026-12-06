@@ -18,7 +18,7 @@ export interface PaneViolation {
   pane_box: { left: number; right: number };
 }
 
-export function auditPanes(): PaneViolation[] {
+export function auditPanes(): Array<PaneViolation> {
   const ALLOWED_SCROLLERS = '.scroll-row, .md__table, .md__code, pre, .cm-scroller, .cm-md-table-wrap, table';
   const TOL = 1;
   const describe = (el: Element) => {
@@ -27,20 +27,20 @@ export function auditPanes(): PaneViolation[] {
     const label = el.getAttribute('aria-label');
     return `${el.tagName.toLowerCase()}${cls}${label ? `[aria-label="${label.slice(0, 30)}"]` : ''}`;
   };
-  const out: PaneViolation[] = [];
+  const out: Array<PaneViolation> = [];
   for (const pane of Array.from(document.querySelectorAll<HTMLElement>('[data-pane]'))) {
     const state = pane.getAttribute('data-state');
-    if (state === 'closed') continue;
+    if (state === 'closed') { continue; }
     const p = pane.getBoundingClientRect();
-    if (p.width < 2) continue;
+    if (p.width < 2) { continue; }
     const paneBox = { left: p.left, right: p.right };
     for (const el of Array.from(pane.querySelectorAll<HTMLElement>('*'))) {
       const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { continue; }
       // A deliberate overlay that reaches out of its column (the rail's sliding name) is not a spill.
-      if (el.closest('[data-overlay]')) continue;
+      if (el.closest('[data-overlay]')) { continue; }
       const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
+      if (r.width === 0 || r.height === 0) { continue; }
       // Clip by every scrolling/clipping ancestor below the column.
       let left = r.left;
       let right = r.right;
@@ -52,7 +52,7 @@ export function auditPanes(): PaneViolation[] {
         if (acs.overflowX !== 'visible') { left = Math.max(left, ar.left); right = Math.min(right, ar.right); }
         if (acs.overflowY !== 'visible') { top = Math.max(top, ar.top); bottom = Math.min(bottom, ar.bottom); }
       }
-      if (right - left <= 0 || bottom - top <= 0) continue;
+      if (right - left <= 0 || bottom - top <= 0) { continue; }
       if (left < p.left - TOL || right > p.right + TOL) {
         out.push({ pane: pane.dataset.pane!, kind: 'spill', selector: describe(el), box: { left, right }, pane_box: paneBox });
       }
@@ -63,8 +63,8 @@ export function auditPanes(): PaneViolation[] {
       if (ownText && r.width > 2 && cs.textOverflow !== 'ellipsis' && !el.closest(ALLOWED_SCROLLERS)) {
         for (let a = el.parentElement; a && a !== pane; a = a.parentElement) {
           const acs = getComputedStyle(a);
-          if (acs.overflowX === 'visible') continue;
-          if (acs.textOverflow === 'ellipsis') break;
+          if (acs.overflowX === 'visible') { continue; }
+          if (acs.textOverflow === 'ellipsis') { break; }
           const ar = a.getBoundingClientRect();
           const scrolls = acs.overflowX === 'auto' || acs.overflowX === 'scroll';
           if (r.left < ar.left - TOL || (!scrolls && r.right > ar.right + TOL)) {
@@ -95,7 +95,7 @@ export function auditPanes(): PaneViolation[] {
   const seen = new Set<string>();
   return out.filter((v) => {
     const key = `${v.pane}|${v.kind}|${v.selector}`;
-    if (seen.has(key)) return false;
+    if (seen.has(key)) { return false; }
     seen.add(key);
     return true;
   });

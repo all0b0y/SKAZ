@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { useSelectionHeader } from './SelectionHeader';
 import { SelectionFeedback } from './SelectionFeedback';
 import { AnimatePresence, m } from 'motion/react';
-import { Icon, type IconName } from '../Icon';
+import { Icon } from '../Icon';
+import type { IconName } from '../Icon';
 import { Menu, Popover } from '../Popover';
 import { Tooltip } from '../Tooltip';
 import { EXIT, SPRING_SMALL } from '../motion';
@@ -56,7 +57,7 @@ export interface SelectionSet {
   id: string;
   label: string;
   shortLabel?: string;
-  ids: readonly string[];
+  ids: ReadonlyArray<string>;
 }
 
 /**
@@ -68,7 +69,7 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
   selection?: ListSelection;
   /** The "Select items" button before a selection starts (EX2, G2-5: the side Chats list has none). */
   entry?: boolean;
-  sets?: readonly SelectionSet[];
+  sets?: ReadonlyArray<SelectionSet>;
   /** Shared app-session hint budget; standalone examples keep their own budget. */
   hintKey?: string;
   count: number;
@@ -90,8 +91,12 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
   useLayoutEffect(() => {
     if (active && !wasActive.current) {
       const uses = (hintKey ? hintUsesByKey.get(hintKey) ?? 0 : localHintUses.current) + 1;
-      if (hintKey) hintUsesByKey.set(hintKey, Math.min(4, uses));
-      else localHintUses.current = Math.min(4, uses);
+      if (hintKey) {
+        hintUsesByKey.set(hintKey, Math.min(4, uses));
+      }
+      else {
+        localHintUses.current = Math.min(4, uses);
+      }
       setHintUse(uses <= 3 ? uses : 0);
     }
     wasActive.current = active;
@@ -186,12 +191,12 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
 
 /** "⌘⇧M" → "Meta+Shift+M" for aria-keyshortcuts. */
 function keyshortcuts(s: string): string {
-  const map: Record<string, string> = { '⌘': 'Meta', '⇧': 'Shift', '⌫': 'Backspace', '↩': 'Enter' };
-  const parts = [...s].map((ch) => map[ch] ?? ch.toUpperCase());
+  const modifiers = new Map([['⌘', 'Meta'], ['⇧', 'Shift'], ['⌫', 'Backspace'], ['↩', 'Enter']]);
+  const parts = Array.from(s, (ch) => modifiers.get(ch) ?? ch.toUpperCase());
   return parts.join('+');
 }
 
-const SHORTCUTS: ReadonlyArray<{ text: string; keys: string[]; needs?: 'move' | 'attach' | 'delete' | 'export' }> = [
+const SHORTCUTS: ReadonlyArray<{ text: string; keys: Array<string>; needs?: 'move' | 'attach' | 'delete' | 'export' }> = [
   { text: 'Move focus', keys: ['↑', '↓'] },
   { text: 'Extend selection', keys: ['⇧↑', '⇧↓'] },
   { text: 'Select a range', keys: ['⇧ Click'] },
@@ -217,7 +222,7 @@ export function ShortcutsPopover({ open, onClose, anchorRef, has }: {
     <Popover open={open} onClose={onClose} anchorRef={anchorRef} label="Keyboard shortcuts" placement="bottom-start" width={330} className="kb-shortcuts">
       <h4 className="kb-shortcuts__head">Selecting with the keyboard <kbd className="kb-kbd">⌘/</kbd></h4>
       <dl className="kb-shortcuts__list">
-        {SHORTCUTS.filter((s) => !s.needs || has[s.needs]).map((s) => (
+        {SHORTCUTS.map((s) => s.needs && !has[s.needs] ? null : (
           <div key={s.text} className="kb-shortcuts__row">
             <dt>{s.text}</dt>
             <dd>{s.keys.map((k) => <kbd key={k} className="kb-kbd">{k}</kbd>)}</dd>

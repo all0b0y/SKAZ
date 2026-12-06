@@ -4,9 +4,12 @@
  * smoothing (the 1-bit look, and ~9× fewer pixels to compute than the css-px canvas).
  */
 import type { FxColors } from '../colors';
-import { emptyMask, FIELD_ALPHA, renderDither, wordmarkMask, type FieldAlpha, type FieldMask } from './field';
-import { burstAlive, connectBurst, drawOverlay, edgeAlive, MAIN_BURST, type BurstOptions, type FxBurst, type FxEdge } from './graph';
-import { generateNodes, MAIN_NODES, nodeCells, type FxNode, type NodeOptions } from './nodes';
+import { emptyMask, FIELD_ALPHA, renderDither, wordmarkMask } from './field';
+import type { FieldAlpha, FieldMask } from './field';
+import { burstAlive, connectBurst, drawOverlay, edgeAlive, MAIN_BURST } from './graph';
+import type { BurstOptions, FxBurst, FxEdge } from './graph';
+import { generateNodes, MAIN_NODES, nodeCells } from './nodes';
+import type { FxNode, NodeOptions } from './nodes';
 
 export interface DitherSceneOptions {
   /** Css px per cell. */
@@ -37,7 +40,7 @@ export function needsRelayout(base: { w: number; h: number } | null, w: number, 
 
 /** The mask with `rows` rows: cropped at the bottom, or extended with ground (0) rows. */
 export function fitMask(mask: FieldMask, rows: number): FieldMask {
-  if (rows === mask.rows) return mask;
+  if (rows === mask.rows) { return mask; }
   const m = new Float32Array(mask.cols * rows);
   m.set(mask.m.subarray(0, Math.min(mask.m.length, m.length)));
   return { cols: mask.cols, rows, cell: mask.cell, m };
@@ -51,15 +54,15 @@ interface Layout {
   /** The word mask as laid out; `mask` is it fitted to the current height. */
   base: FieldMask;
   mask: FieldMask;
-  nodes: FxNode[];
+  nodes: Array<FxNode>;
   cells: Uint8Array;
   ov: Float32Array;
 }
 
 export class DitherScene {
   private layout: Layout | null = null;
-  private edges: FxEdge[] = [];
-  private bursts: FxBurst[] = [];
+  private edges: Array<FxEdge> = [];
+  private bursts: Array<FxBurst> = [];
   private off: HTMLCanvasElement | null = null;
   private offCtx: CanvasRenderingContext2D | null = null;
   private image: ImageData | null = null;
@@ -74,7 +77,7 @@ export class DitherScene {
 
   /** A click at css px (x, y): links grow from it. Ignored before the first frame or while leaving. */
   click(x: number, y: number): void {
-    if (!this.layout || this.outT0 !== null) return;
+    if (!this.layout || this.outT0 !== null) { return; }
     this.edges.push(...connectBurst(this.layout.nodes, x, y, this.t, this.opts.burst));
     this.bursts.push({ x, y, t0: this.t });
   }
@@ -92,7 +95,7 @@ export class DitherScene {
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, colors: FxColors, family: string, leaving: boolean, driftT = t): void {
     this.t = t;
     const layout = this.ensureLayout(w, h, family);
-    if (!layout || !this.offCtx || !this.off) return;
+    if (!layout || !this.offCtx || !this.off) { return; }
     let out: number | null = null;
     if (leaving) {
       // The first leaving frame starts the burn-out; the links and lit nodes go at once.
@@ -132,7 +135,7 @@ export class DitherScene {
       this.off = document.createElement('canvas');
       this.offCtx = this.off.getContext('2d');
     }
-    if (!this.offCtx) return null;
+    if (!this.offCtx) { return null; }
     const mask = (this.opts.word ? wordmarkMask(w, h, cell, this.opts.word, family) : null) ?? emptyMask(cols, rows, cell);
     const nodes = generateNodes(mask, w, h, this.opts.nodes);
     this.off.width = cols;

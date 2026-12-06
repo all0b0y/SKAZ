@@ -27,10 +27,10 @@ describe('Shared Markdown renderer (H4)', () => {
       const px = (el: Element) => {
         const value = getComputedStyle(el).fontSize;
         const token = /var\((--[\w-]+)\)/.exec(value)?.[1];
-        return parseFloat(token ? rootStyle.getPropertyValue(token) : value);
+        return Number.parseFloat(token ? rootStyle.getPropertyValue(token) : value);
       };
       const sizes = ['h3', 'h4', 'h5', 'h6'].map((t) => px(root.querySelector(t)!));
-      const body = parseFloat(rootStyle.getPropertyValue('--t-base'));
+      const body = Number.parseFloat(rootStyle.getPropertyValue('--t-base'));
       expect(sizes).toEqual([22, 19, 16.5, 15]);
       expect(Math.min(...sizes)).toBeGreaterThan(body);
     } finally {

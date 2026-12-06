@@ -25,7 +25,7 @@ function nativeView() {
 
 /** ResizeObserver is not in jsdom: a fake that lets a test say «the slot changed». */
 class FakeResizeObserver {
-  static all: FakeResizeObserver[] = [];
+  static all: Array<FakeResizeObserver> = [];
   observe = vi.fn();
   disconnect = vi.fn();
   constructor(private readonly callback: () => void) { FakeResizeObserver.all.push(this); }
@@ -39,7 +39,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => ({
     ...box, left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height, toJSON: () => ({}),
-  }) as DOMRect);
+  }));
 });
 afterEach(() => {
   cleanup();
@@ -50,7 +50,7 @@ afterEach(() => {
 
 const withBridge = () => {
   const view = nativeView();
-  (window as unknown as { skaz: unknown }).skaz = { paperReader: view.api };
+  Object.defineProperty(window, 'skaz', { configurable: true, writable: true, value: { paperReader: view.api } });
   return view;
 };
 
@@ -204,7 +204,7 @@ describe('EX3 paper reader — outside the app (a browser preview, tests)', () =
   });
 
   it('copes with a window that has the bridge but no paper reader (an older app)', () => {
-    (window as unknown as { skaz: unknown }).skaz = {};
+    Object.defineProperty(window, 'skaz', { configurable: true, writable: true, value: {} });
     render(<PaperReader url={URL_A} covered={false} />);
     expect(screen.getByRole('link', { name: 'Open in browser' })).toBeInTheDocument();
   });

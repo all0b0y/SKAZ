@@ -41,7 +41,7 @@ export const isPermissionPart = (p: { type: string }): p is KbPermissionPart => 
 export const isQuestionPart = (p: { type: string }): p is KbQuestionPart => p.type === 'question';
 
 /** The parts of a message, seen with the phase-P part types. */
-export const partsOf = (m: { parts: readonly KbMessagePart[] }): readonly AnyMessagePart[] => m.parts;
+export const partsOf = (m: { parts: ReadonlyArray<KbMessagePart> }): ReadonlyArray<AnyMessagePart> => m.parts;
 
 /** A permission, a question or a web search still waits for the user's answer. */
 export function isWaitingPart(p: AnyMessagePart): boolean {

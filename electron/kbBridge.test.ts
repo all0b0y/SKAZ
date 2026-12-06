@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeWavPcm16Mono } from '../frontend/src/audio/wav';
 import { MATERIAL_EXTENSIONS } from '../frontend/src/api/bridge';
-import { kbBridgeHandlers, saveFileName, validateDictation, validateSaveText, type KbBridgeDeps } from './kbBridge';
+import { kbBridgeHandlers, saveFileName, validateDictation, validateSaveText } from './kbBridge';
+import type { KbBridgeDeps } from './kbBridge';
 
 const clip = (seconds: number, rate = 16_000) => encodeWavPcm16Mono(new Float32Array(Math.round(seconds * rate)), rate);
 
@@ -15,8 +16,8 @@ function deps(over: Partial<KbBridgeDeps> = {}): KbBridgeDeps {
     fileSize: (path: string) => (path.includes('gone') ? null : 1234),
     realPath: (path: string) => (path.includes('gone') ? null : path),
     readHeader: (path: string) => {
-      if (path.endsWith('.pdf')) return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
-      if (path.endsWith('.mp3')) return new Uint8Array([0x49, 0x44, 0x33]);
+      if (path.endsWith('.pdf')) { return new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]); }
+      if (path.endsWith('.mp3')) { return new Uint8Array([0x49, 0x44, 0x33]); }
       return null;
     },
     documentsDir: '/Users/me/Documents',
@@ -111,9 +112,9 @@ describe('Electron preload — the three new methods use their own channels', ()
   it('exposes dictate, saveTextFile and chooseMaterialFiles over ipcRenderer.invoke', async () => {
     vi.resetModules();
     const invoke = vi.fn(async () => ({ ok: true }));
-    let exposed: Record<string, (...args: unknown[]) => unknown> = {};
+    let exposed: Record<string, (...args: Array<unknown>) => unknown> = {};
     vi.doMock('electron', () => ({
-      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, (...args: unknown[]) => unknown>) => { exposed = api; } },
+      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, (...args: Array<unknown>) => unknown>) => { exposed = api; } },
       ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn(), send: vi.fn() },
       webUtils: { getPathForFile: () => '' },
     }));
@@ -136,12 +137,12 @@ describe('Electron preload — the three new methods use their own channels', ()
 
   it('passes the window full-screen state to the page as a boolean, and unsubscribes', async () => {
     vi.resetModules();
-    const handlers: Record<string, (event: unknown, ...args: unknown[]) => void> = {};
+    const handlers: Record<string, (event: unknown, ...args: Array<unknown>) => void> = {};
     const removeListener = vi.fn();
-    let exposed: Record<string, (...args: unknown[]) => unknown> = {};
+    let exposed: Record<string, (...args: Array<unknown>) => unknown> = {};
     vi.doMock('electron', () => ({
-      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, (...args: unknown[]) => unknown>) => { exposed = api; } },
-      ipcRenderer: { invoke: vi.fn(), on: (ch: string, h: (event: unknown, ...args: unknown[]) => void) => { handlers[ch] = h; }, removeListener, send: vi.fn() },
+      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, (...args: Array<unknown>) => unknown>) => { exposed = api; } },
+      ipcRenderer: { invoke: vi.fn(), on: (ch: string, h: (event: unknown, ...args: Array<unknown>) => void) => { handlers[ch] = h; }, removeListener, send: vi.fn() },
       webUtils: { getPathForFile: () => '' },
     }));
     const proc = process as unknown as { getSystemVersion?: () => string };
@@ -149,7 +150,7 @@ describe('Electron preload — the three new methods use their own channels', ()
     proc.getSystemVersion = () => '15.0.0';
     await import('./preload');
     proc.getSystemVersion = had;
-    const seen: boolean[] = [];
+    const seen: Array<boolean> = [];
     const off = exposed.onFullScreen!((on: boolean) => seen.push(on)) as () => void;
     handlers['app:full-screen']!({}, true);
     handlers['app:full-screen']!({}, 'yes');

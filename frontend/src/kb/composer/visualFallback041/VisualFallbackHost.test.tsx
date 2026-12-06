@@ -7,7 +7,8 @@ import { createServices } from '../../state/context';
 import { PREFS_KEY } from '../../state/prefs';
 import { createFakeBridge } from '../../test/fakeBridge';
 import { agent, chatWorld } from '../../test/fixtures';
-import { fragment, materialWiki, type FakeWorld } from '../../test/fakeKb';
+import { fragment, materialWiki } from '../../test/fakeKb';
+import type { FakeWorld } from '../../test/fakeKb';
 import type { JsonResponse } from '../../../api/bridge';
 import type {
   KbVisualPreflightRequest,
@@ -142,7 +143,7 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
   localStorage.setItem(PREFS_KEY, JSON.stringify({ onboardingDone: true }));
   const world = visualTestWorld();
   const fake = createFakeBridge(world);
-  const preflightCalls: KbVisualPreflightRequest[] = [];
+  const preflightCalls: Array<KbVisualPreflightRequest> = [];
   const sentBodies: Array<Record<string, unknown>> = [];
   const attemptedBodies: Array<Record<string, unknown>> = [];
   let shouldRejectOnce = Boolean(rejectNextSend);
@@ -154,7 +155,7 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
       const body = req.body as KbVisualPreflightRequest;
       preflightCalls.push(body);
       const held = beforePreflight?.(body);
-      if (held) await held;
+      if (held) { await held; }
       const chat = body.chat_id ? world.chats.find((c) => c.id === body.chat_id) : null;
       const engine = body.engine ?? chat?.engine ?? 'opencode';
       const modelId = body.model ?? chat?.model ?? 'opencode/big-pickle';
@@ -244,7 +245,7 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
       const body = (req.body ?? {}) as Record<string, unknown>;
       attemptedBodies.push(body);
       const held = beforeSend?.(req.path);
-      if (held) await held;
+      if (held) { await held; }
       if (rendererFailure === 'late' && !body.text_only) {
         const refusal = {
           detail: 'The page renderer stopped.', code: 'VISUAL_UNSUPPORTED',
@@ -252,7 +253,7 @@ function renderVisualHost({ rejectNextSend, beforePreflight, beforeSend, rendere
           reason_code: 'missing_payload', title: 'PDF pages are unavailable',
           locator: { material_id: 'm-pdf-text', source_kind: 'pdf', label: 'Inflation Report · Page 2',
             page: 2, timestamp_ms: null },
-          text_only_available: !(body.attachments as string[]).includes('m-photo-notext'),
+          text_only_available: !(body.attachments as Array<string>).includes('m-photo-notext'),
           compatible_models: [], draft_preserved: true,
         };
         const response = new Response(JSON.stringify(refusal), { status: 422 });
@@ -562,7 +563,7 @@ function pauseOnce() {
   const pending = new Promise<void>((resolve) => { release = resolve; });
   return {
     wait: () => {
-      if (entered) return undefined;
+      if (entered) { return undefined; }
       entered = true;
       return pending;
     },

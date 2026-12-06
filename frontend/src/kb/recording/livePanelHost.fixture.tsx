@@ -19,8 +19,8 @@ if (lateRead) {
   fake.world.liveTail = '';
   fake.world.settings.native_recording_mode = 'transcription';
 }
-const readPaths: string[] = [];
-const writes: string[] = [];
+const readPaths: Array<string> = [];
+const writes: Array<string> = [];
 let callbacks: CaptureCallbacks;
 let starts = 0;
 let recoverRead = false;
@@ -42,7 +42,7 @@ const services = createServices({
       if (lateRead && (readPaths.length === 1 || recoverRead)) {
         const detail = fake.world.materials.find((material) => material.id === id)!;
         detail.fragments = [fragment(id, 1, 'A sentence from material detail.', { start_ms: 1000 })];
-        if (recoverRead) detail.fragments.push({ ...finalFragment(id), text: 'The authoritative final sentence.' });
+        if (recoverRead) { detail.fragments.push({ ...finalFragment(id), text: 'The authoritative final sentence.' }); }
         return fake.bridge.request<T>(req);
       }
       return { ok: false, status: 503, detail: 'The recording could not be read.' };
@@ -60,7 +60,7 @@ declare global {
       failRecognition: () => void;
       addFinalFragment: () => void;
       recoverRead: () => void;
-      observed: () => { id: string | null; readPaths: string[]; writes: string[]; starts: number };
+      observed: () => { id: string | null; readPaths: Array<string>; writes: Array<string>; starts: number };
     };
   }
 }

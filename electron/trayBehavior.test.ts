@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { firstCloseHint, readTrayPrefs, trayMenuTemplate, TrayBehavior, trayPrefsStore, writeTrayPrefs, type TrayPrefs } from './trayBehavior';
+import { firstCloseHint, readTrayPrefs, trayMenuTemplate, TrayBehavior, trayPrefsStore, writeTrayPrefs } from './trayBehavior';
+import type { TrayPrefs } from './trayBehavior';
 import { hasUnsentAudio, captureStatusLine } from './captureProtection';
 
 function behavior(initial: Partial<TrayPrefs> = {}, overrides: { trayAvailable?: boolean; showHint?: () => boolean; writeOk?: boolean } = {}) {
@@ -10,7 +11,7 @@ function behavior(initial: Partial<TrayPrefs> = {}, overrides: { trayAvailable?:
   const hide = vi.fn();
   const showHint = vi.fn(overrides.showHint ?? (() => true));
   const write = vi.fn((next: TrayPrefs) => {
-    if (overrides.writeOk === false) return false;
+    if (overrides.writeOk === false) { return false; }
     Object.assign(prefs, next);
     return true;
   });

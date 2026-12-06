@@ -1,9 +1,17 @@
-import { expect, test, chromium, type Browser, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { auditPanes } from './paneAudit';
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { KbServices } from '../frontend/src/kb/state/context';
+
+declare const window: Window & {
+  __kbFake: { world: FakeWorld; services: KbServices; };
+};
 
 // X4 in a real browser on the shared fake backend (frontend/src/kb/test/harness.tsx, as kb-u2):
 // quick questions over the message field while a recording runs (v39 rec), and a long paste that
@@ -17,15 +25,8 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
-type Fake = {
-  world: { chats: Array<{ id: string; state: string }> };
-  services: {
-    recording: { setState: (s: Record<string, unknown>) => void };
-    ui: { getState: () => { openLive: (id: string) => void } };
-  };
-};
 
 async function open(theme: 'light' | 'dark') {
   await page.setViewportSize({ width: 1440, height: 860 });
@@ -46,7 +47,8 @@ async function check(name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -62,7 +64,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
@@ -76,14 +78,14 @@ for (const theme of THEMES) {
     await open(theme);
     // The recording's own chat, idle, with the live panel on the right (as Record leaves it).
     await page.evaluate(() => {
-      const fake = (window as unknown as { __kbFake: Fake }).__kbFake;
+      const fake = window.__kbFake;
       fake.world.chats.find((c) => c.id === 'c2')!.state = 'idle';
     });
     await page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: /What did I miss in lecture 8/ }).click();
     const group = page.getByRole('group', { name: 'Quick questions about the recording' });
     await expect(group).toHaveCount(0);
     await page.evaluate(() => {
-      const fake = (window as unknown as { __kbFake: Fake }).__kbFake;
+      const fake = window.__kbFake;
       fake.services.recording.setState({ phase: 'recording', materialId: 'm1', title: 'Lecture 8 — entropy', elapsedMs: 761_000 });
       fake.services.ui.getState().openLive('m1');
     });

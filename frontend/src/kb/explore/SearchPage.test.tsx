@@ -1,15 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KbFinding } from '../../api/kb/types.gen';
-import { DEFAULT_FILTERS, writeFilters, type FindingFilters } from './filters';
-import { SearchPage, STOP_TEXT, lowerFirst, type SearchPageProps } from './SearchPage';
-import { exploreClients, exploreWorld, findingFixture, searchFixture, sent, type ExploreWorld } from './test/fixtures';
+import { DEFAULT_FILTERS, writeFilters } from './filters';
+import type { FindingFilters } from './filters';
+import { SearchPage, STOP_TEXT, lowerFirst } from './SearchPage';
+import type { SearchPageProps } from './SearchPage';
+import { exploreClients, exploreWorld, findingFixture, searchFixture, sent } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 const PAID_SENTENCE = (reason: string) =>
   `This article is paid. I think it's useful because ${reason}. You can check it yourself; if you get it, add it to your materials.`;
 
 /** The papers of run-1: two new, one seen, one paid, one with no abstract, one hidden before, one unchecked. */
-function papers(): KbFinding[] {
+function papers(): Array<KbFinding> {
   const base = { run_id: 'run-1' };
   return [
     findingFixture('f1', 'RailS: Load Balancing for All-to-All Communication', { ...base, wiki_refs: [{ page_id: 'p-moe', title: 'MoE — смесь экспертов', block_id: null }], new_line: 'Conventional load-balancing methods fail on Rail topologies' }),
@@ -24,7 +27,7 @@ function papers(): KbFinding[] {
 
 function setup(over: { world?: Partial<ExploreWorld>; search?: Partial<ReturnType<typeof searchFixture>>; props?: Partial<SearchPageProps>; filters?: Partial<FindingFilters> | null } = {}) {
   // Free only is the default; most tests read the paid paper too, so they start with it off.
-  if (over.filters !== null) writeFilters({ ...DEFAULT_FILTERS, free: false, ...over.filters });
+  if (over.filters !== null) { writeFilters({ ...DEFAULT_FILTERS, free: false, ...over.filters }); }
   const search = searchFixture('run-1', 'Model architectures', { area_id: 'arch', ...over.search });
   const world = exploreWorld({ searches: [search], findings: papers(), ...over.world });
   const h = exploreClients(world);

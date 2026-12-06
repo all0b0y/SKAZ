@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { useServices } from '../state/context';
 import { useMotionLevel } from '../ui/motionLevel';
 import { springEasing } from '../ui/ActiveTab';
@@ -29,21 +30,21 @@ export function useFollowSwitch(currentId: string | null, hidden: boolean,
   const { chats } = useServices();
   const level = useMotionLevel();
   const before = useRef(currentId);
-  const running = useRef<Animation[]>([]);
+  const running = useRef<Array<Animation>>([]);
 
   useLayoutEffect(() => {
     const from = before.current;
     before.current = currentId;
-    if (from === currentId) return;
+    if (from === currentId) { return; }
     running.current.forEach((a) => a.cancel());
     running.current = [];
-    if (hidden || level === 'off') return;
+    if (hidden || level === 'off') { return; }
     const state = chats.getState();
-    if (from === null && currentId && state.chats[currentId]?.chat?.messages.length === 0) return;
+    if (from === null && currentId && state.chats[currentId]?.chat?.messages.length === 0) { return; }
     const t = thread.current;
     const h = title.current;
     const dir = switchDir(sideChats(state.list).order, from, currentId);
-    const played: Animation[] = [];
+    const played: Array<Animation> = [];
     if (t && typeof t.animate === 'function') {
       played.push(level === 'full'
         ? t.animate([{ opacity: 0, transform: `translateY(${FOLLOW_PX * dir}px)` }, { opacity: 1, transform: 'none' }],

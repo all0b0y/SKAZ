@@ -36,13 +36,13 @@ export function longPoll<C>(
       const started = now();
       try {
         const result = await step(cursor, WAIT_S, signal);
-        if (signal.aborted) return;
+        if (signal.aborted) { return; }
         cursor = result.cursor;
         errorDelay = ERROR_MIN_MS;
-        if (result.done) return;
-        if (!result.changed && now() - started < QUICK_MS) await sleep(IDLE_MS, signal);
+        if (result.done) { return; }
+        if (!result.changed && now() - started < QUICK_MS) { await sleep(IDLE_MS, signal); }
       } catch {
-        if (signal.aborted) return;
+        if (signal.aborted) { return; }
         await sleep(errorDelay, signal);
         errorDelay = Math.min(ERROR_MAX_MS, errorDelay * 2);
       }

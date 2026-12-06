@@ -10,21 +10,26 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import {
-  documentTitleMark, headingLineClass, HeadingMark, type HeadingMarkKind,
-} from './headingAccents';
+import { documentTitleMark, headingLineClass, HeadingMark } from './headingAccents';
+import type { HeadingMarkKind } from './headingAccents';
 
 afterEach(() => cleanup());
 
 const css = () => readFileSync(resolve(__dirname, 'headingAccents.css'), 'utf8');
 
 /** Every text node under `root`, the way `chat/select/items.ts` reads what a user sees. */
-function textNodes(root: Element): string[] {
-  const out: string[] = [];
+function textNodes(root: Element): Array<string> {
+  const out: Array<string> = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node.textContent ?? '');
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) { out.push(node.textContent ?? ''); }
   return out;
 }
+
+const pathsOf = (kind: HeadingMarkKind) => {
+  const { container } = render(<HeadingMark kind={kind} />);
+  const svg = container.querySelector('svg')!;
+  return svg.innerHTML;
+};
 
 describe('HeadingMark renders ink, not text', () => {
   for (const kind of ['at', 'slashes', 'star'] as const) {
@@ -52,11 +57,6 @@ describe('HeadingMark renders ink, not text', () => {
   }
 
   it('each kind is its own drawing, so a wiring cannot silently show the wrong sign', () => {
-    const pathsOf = (kind: HeadingMarkKind) => {
-      const { container } = render(<HeadingMark kind={kind} />);
-      const svg = container.querySelector('svg')!;
-      return svg.innerHTML;
-    };
     const at = pathsOf('at'), slashes = pathsOf('slashes'), star = pathsOf('star');
     expect(at).toContain('<circle');
     expect(at).not.toBe(slashes);
@@ -114,7 +114,7 @@ describe('headingAccents.css stays scoped and on the existing accent', () => {
 
   it('owns only kb-ham-prefixed classes: no shared selector can pick them up', () => {
     const rules = css().match(/^[^@/][^{]*\{/gm) ?? [];
-    for (const rule of rules) expect(rule.trim()).toMatch(/\.kb-ham/);
+    for (const rule of rules) { expect(rule.trim()).toMatch(/\.kb-ham/); }
   });
 
   it('carries no CSS text of its own — no pseudo-element could ever reach a selection', () => {

@@ -1,21 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbChatEvent } from '../../api/kb/types.gen';
-import { serveFake, type FakeWorld } from '../test/fakeKb';
+import { serveFake } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { agentControlsWorld, chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { openTarget } from '../state/document';
 import { applyEvents } from '../state/chats';
-import type { AnyMessagePart, KbChatEventP, KbChatSummaryP, KbPermissionPart } from '../api/permissions';
+import type { KbPermissionPart } from '../api/permissions';
 import { permissionPart } from '../test/fixtures';
 
 const post = (w: FakeWorld, path: string, body?: unknown) => serveFake(w, { method: 'POST', path, body });
 const partIn = (w: FakeWorld, chatId: string, id: string) =>
-  w.chats.find((c) => c.id === chatId)!.messages.flatMap((m) => m.parts as AnyMessagePart[]).find((p) => 'id' in p && p.id === id);
-const listed = (w: FakeWorld, chatId: string) =>
-  ((serveFake(w, { method: 'GET', path: '/kb/chats' }) as { data: KbChatSummaryP[] }).data).find((c) => c.id === chatId)!;
-const events = (w: FakeWorld, chatId: string) => w.chatEvents[chatId] as unknown as KbChatEventP[];
+  w.chats.find((c) => c.id === chatId)!.messages.flatMap((m) => m.parts).find((p) => 'id' in p && p.id === id);
+function listed(w: FakeWorld, chatId: string) {
+  const res = serveFake(w, { method: 'GET', path: '/kb/chats' });
+  if (!res?.ok || !Array.isArray(res.data)) { throw new Error('Missing chat list fixture response'); }
+  const row: unknown = res.data.find((chat: unknown) => typeof chat === 'object' && chat !== null
+    && 'id' in chat && chat.id === chatId);
+  if (typeof row !== 'object' || row === null || !('waiting_for_user' in row)) {
+    throw new Error('Missing waiting flag in chat fixture response');
+  }
+  return row;
+}
+const events = (w: FakeWorld, chatId: string) => {
+  const events = w.chatEvents[chatId];
+  if (!events) { throw new Error('Missing fixture chat events'); }
+  return events;
+};
 
 describe('Fake backend: permission and question routes of the phase-P contract', () => {
   it('decide: allow applies once, a second decision is 409; the chat stops waiting; a part_update event carries the whole part', () => {
@@ -166,9 +178,11 @@ describe('Chat events: part_update', () => {
     const w = agentControlsWorld();
     const chat = structuredClone(w.chats.find((c) => c.id === 'c8')!);
     const before = chat.messages[0];
-    const part = { ...(chat.messages[1]!.parts[1] as unknown as KbPermissionPart), status: 'allowed' as const };
-    const next = applyEvents(chat, [{ seq: 9, type: 'part_update', message_id: 'c8-a1', part } as unknown as KbChatEvent]);
-    expect((next.messages[1]!.parts as AnyMessagePart[]).map((p) => p.type)).toEqual(['text', 'permission']);
+    const prior = chat.messages[1]?.parts[1];
+    if (prior?.type !== 'permission') { throw new Error('Missing fixture permission'); }
+    const part: KbPermissionPart = { ...prior, status: 'allowed' };
+    const next = applyEvents(chat, [{ seq: 9, type: 'part_update', message_id: 'c8-a1', part }]);
+    expect((next.messages[1]!.parts).map((p) => p.type)).toEqual(['text', 'permission']);
     expect(next.messages[1]!.parts[1]).toMatchObject({ id: 'perm-edit', status: 'allowed' });
     expect(next.messages[0]).toBe(before);
     expect(next.cursor).toBe(9);
@@ -244,7 +258,7 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     const { messages: _m, cursor: _c, ...summary } = c3;
     void _m; void _c;
     fake.world.listCursor += 1;
-    fake.world.listChanges.push({ seq: fake.world.listCursor, chat: { ...summary, waiting_for_user: true } as KbChatSummaryP });
+    fake.world.listChanges.push({ seq: fake.world.listCursor, chat: { ...summary, waiting_for_user: true } });
     await waitFor(() => expect(within(side()).getByRole('button', { name: /Compare regularisation/ })).toHaveTextContent('Waiting for you'), { timeout: 6000 });
     expect(screen.getByRole('button', { name: 'Chats, waiting for you' })).toBeInTheDocument();
   }, 10_000);
@@ -258,7 +272,8 @@ const ASKED = 'Codex asked: Where shall we start reviewing “Lecture 8”?';
 describe('Agent question in the chat', () => {
   it('rows 1–4 with descriptions, the recommended one first and marked; a click answers by the option’s own index', async () => {
     const world = agentControlsWorld();
-    const q = world.chats.find((c) => c.id === 'c9')!.messages[1]!.parts[0] as unknown as { options: Array<{ recommended: boolean }> };
+    const q = world.chats.find((c) => c.id === 'c9')?.messages[1]?.parts[0];
+    if (q?.type !== 'question') { throw new Error('Missing fixture question'); }
     q.options[0]!.recommended = false;
     q.options[2]!.recommended = true; // «Quick 10» is the agent's recommendation here
     const user = userEvent.setup();
@@ -316,7 +331,8 @@ describe('Agent question in the chat', () => {
 
   it('a waiting permission lets you type but says the request waits; a cancelled question is one quiet line', async () => {
     const world = agentControlsWorld();
-    const q = world.chats.find((c) => c.id === 'c9')!.messages[1]!.parts[0] as unknown as { status: string };
+    const q = world.chats.find((c) => c.id === 'c9')?.messages[1]?.parts[0];
+    if (q?.type !== 'question') { throw new Error('Missing fixture question'); }
     q.status = 'cancelled';
     const user = userEvent.setup();
     renderKb({ world });
@@ -332,11 +348,11 @@ describe('Permission card uses what the backend tells beyond the first contract 
   it('shows the page path, the new title, real link counts, and no Undo when the change can no longer be undone', async () => {
     const user = userEvent.setup();
     const w = agentControlsWorld();
-    const parts = (id: string) => w.chats.find((c) => c.id === id)!.messages[1]!.parts as AnyMessagePart[];
-    parts('c8')[1] = permissionPart('perm-ren', { kind: 'rename', title: 'Spike', page_id: 'p-spike', path: 'Wiki/Concepts/Spike.md', new_title: 'Action potential', linking_pages: 3 }) as never;
+    const parts = (id: string) => w.chats.find((c) => c.id === id)!.messages[1]!.parts;
+    parts('c8')[1] = permissionPart('perm-ren', { kind: 'rename', title: 'Spike', page_id: 'p-spike', path: 'Wiki/Concepts/Spike.md', new_title: 'Action potential', linking_pages: 3 });
     Object.assign(parts('c11')[0]!, { linking_pages: 2, links_unlinked: 5 });
-    parts('c10')[0] = permissionPart('perm-auto', { status: 'allowed', auto: true, undoable: false, title: 'Cross-entropy', page_id: 'p-xent' }) as never;
-    parts('c10')[1] = permissionPart('perm-auto2', { status: 'allowed', auto: true, undoable: true, title: 'Boltzmann', page_id: 'p-boltz' }) as never;
+    parts('c10')[0] = permissionPart('perm-auto', { status: 'allowed', auto: true, undoable: false, title: 'Cross-entropy', page_id: 'p-xent' });
+    parts('c10')[1] = permissionPart('perm-auto2', { status: 'allowed', auto: true, undoable: true, title: 'Boltzmann', page_id: 'p-boltz' });
     renderKb({ world: w });
     await user.click(await within(side()).findByRole('button', { name: /Entropy — edit/ }));
     const card = await within(centre()).findByRole('region', { name: /Codex wants to rename/ });

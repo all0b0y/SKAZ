@@ -1,5 +1,6 @@
 import { Icon, IconButton } from '../../ui';
-import { itemsLabel, type Selection } from './model';
+import { itemsLabel } from './model';
+import type { Selection } from './model';
 
 /** The quick asks of the selection bar that send a message (texts from answer-blocks-v3.html). */
 export type QuickAsk = 'explain' | 'wrong';
@@ -36,7 +37,7 @@ export function SelectionBar({ selection, onClear, onQuick, onWhere, whereOpen =
       </span>
       {onQuick && (
         <button type="button" className="kb-qbtn" aria-disabled={!!disabledReason || undefined} title={disabledReason ?? undefined}
-          onClick={() => { if (!disabledReason) onQuick('explain'); }}>
+          onClick={() => { if (!disabledReason) { onQuick('explain'); } }}>
           <Icon name="help" size={13} />{QUICK_TEXT.explain}
         </button>
       )}
@@ -47,7 +48,7 @@ export function SelectionBar({ selection, onClear, onQuick, onWhere, whereOpen =
       )}
       {onQuick && (
         <button type="button" className="kb-qbtn" aria-disabled={!!disabledReason || undefined} title={disabledReason ?? undefined}
-          onClick={() => { if (!disabledReason) onQuick('wrong'); }}>
+          onClick={() => { if (!disabledReason) { onQuick('wrong'); } }}>
           <Icon name="warning" size={13} />{QUICK_TEXT.wrong}
         </button>
       )}

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { HttpMethod } from '../../api/bridge';
-import { serveFake, type FakeWorld } from '../test/fakeKb';
+import { serveFake } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { baseWorld } from '../test/fakeBridge';
 import { studyWorld } from '../test/fixtures';
 import { renderKb, storedPrefs } from '../test/renderKb';
@@ -14,11 +15,20 @@ import { renderKb, storedPrefs } from '../test/renderKb';
 
 const call = (w: FakeWorld, method: HttpMethod, path: string) => serveFake(w, { method, path });
 
+const studyPageIds = (rows: unknown) => {
+  if (!Array.isArray(rows)) { throw new Error('Missing study-library rows'); }
+  return rows.map((row: unknown) => {
+    if (typeof row !== 'object' || row === null || !('page_id' in row)) {
+      throw new Error('Missing page ID in study-library row');
+    }
+    return row.page_id;
+  });
+};
+
 function worldWithTests(): FakeWorld {
   const w = studyWorld();
   const deck = w.pages.find((p) => p.id === 'p-deck')!;
-  w.pages.push({ ...deck, id: 'p-test', kind: 'test', title: 'Second law check', blocks: [] });
-  w.pages.push({ ...deck, id: 'p-old', kind: 'test', title: 'Old midterm', blocks: [] });
+  w.pages.push({ ...deck, id: 'p-test', kind: 'test', title: 'Second law check', blocks: [] }, { ...deck, id: 'p-old', kind: 'test', title: 'Old midterm', blocks: [] });
   w.studyShelf = {
     'p-old': { opened_at: '2026-01-01T10:00:00Z', archived_at: '2026-03-02T10:00:00Z', archived_by: 'auto', suggest_archive: false },
   };
@@ -35,12 +45,23 @@ async function studyPanel(world = worldWithTests()) {
 describe('Fake backend: the /kb/study-library routes', () => {
   it('lists decks and tests apart from the wiki pages, and answers 404 for a wiki page', () => {
     const w = worldWithTests();
-    const listed = (call(w, 'GET', '/kb/study-library') as { data: { decks: Array<{ page_id: string }>; tests: Array<{ page_id: string }>; archived: Array<{ page_id: string }> } }).data;
-    expect(listed.decks.map((d) => d.page_id)).toEqual(['p-deck']);
-    expect(listed.tests.map((t) => t.page_id)).toEqual(['p-test']);
-    expect(listed.archived.map((t) => t.page_id)).toEqual(['p-old']);
-    const pages = (call(w, 'GET', '/kb/wiki/pages') as { data: Array<{ kind: string }> }).data;
-    expect(pages.filter((p) => p.kind === 'deck' || p.kind === 'test')).toEqual([]);
+    const shelf = call(w, 'GET', '/kb/study-library');
+    if (!shelf?.ok || typeof shelf.data !== 'object' || shelf.data === null) {
+      throw new Error('Missing study-library response');
+    }
+    const { data } = shelf;
+    expect(studyPageIds('decks' in data ? data.decks : undefined)).toEqual(['p-deck']);
+    expect(studyPageIds('tests' in data ? data.tests : undefined)).toEqual(['p-test']);
+    expect(studyPageIds('archived' in data ? data.archived : undefined)).toEqual(['p-old']);
+    const pages = call(w, 'GET', '/kb/wiki/pages');
+    if (!pages?.ok || !Array.isArray(pages.data)) { throw new Error('Missing wiki pages response'); }
+    const studyPages = pages.data.filter((row: unknown) => {
+      if (typeof row !== 'object' || row === null || !('kind' in row) || typeof row.kind !== 'string') {
+        throw new Error('Missing kind in wiki page row');
+      }
+      return row.kind === 'deck' || row.kind === 'test';
+    });
+    expect(studyPages).toEqual([]);
     const concept = w.pages.find((p) => p.kind !== 'deck' && p.kind !== 'test')!;
     expect(call(w, 'POST', `/kb/study-library/${concept.id}/archive`)).toMatchObject({ ok: false, status: 404 });
   });

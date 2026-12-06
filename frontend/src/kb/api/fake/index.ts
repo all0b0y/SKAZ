@@ -5,9 +5,10 @@ import { createFakeFreshnessClient } from './freshness';
 import { createFakeMaintenanceClient } from './maintenance';
 import { createFakeRepeatsClient } from './repeats';
 import { createFakeScienceClient } from './science';
-import { scenes, type ExploreScene, type SceneName } from './scenes';
+import { scenes } from './scenes';
+import type { ExploreScene, SceneName } from './scenes';
 
-function answer<A extends unknown[], T>(value: T | undefined, fallback: (...args: A) => Promise<T>): (...args: A) => Promise<T> {
+function answer<A extends Array<unknown>, T>(value: T | undefined, fallback: (...args: A) => Promise<T>): (...args: A) => Promise<T> {
   return value === undefined ? fallback : async () => structuredClone(value);
 }
 

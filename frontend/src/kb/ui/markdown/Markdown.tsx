@@ -1,7 +1,9 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment } from 'react';
+import type { ReactNode } from 'react';
 import { MathView } from './MathView';
 import { DiagramView, fenceCode, isMermaidFence } from './Diagram';
-import { markdownParser, mathSource, type SyntaxNode } from './parser';
+import { markdownParser, mathSource } from './parser';
+import type { SyntaxNode } from './parser';
 import { headingLineClass } from '../../document/headingAccents041/headingAccents';
 
 /**
@@ -58,51 +60,73 @@ function isContentChild(parent: SyntaxNode, child: SyntaxNode): boolean {
 }
 
 /** The slots at offsets `from`…`to` (both ends included) that aren't placed yet, marked placed. */
-function take(ctx: Ctx, from: number, to: number): Slot[] {
+function take(ctx: Ctx, from: number, to: number): Array<Slot> {
   const out = ctx.slots.filter((s) => s.at >= from && s.at <= to && !ctx.done.has(s.id));
-  for (const s of out) ctx.done.add(s.id);
+  for (const s of out) {
+    ctx.done.add(s.id);
+  }
   return out;
 }
 
 /** Source text `from`…`to` with the slots that stand inside it (at `to` too, unless `openEnd`). */
 function text(ctx: Ctx, from: number, to: number, key: string, openEnd = false): ReactNode {
   const slots = ctx.slot ? take(ctx, from, openEnd ? to - 1 : to) : [];
-  if (!slots.length) return ctx.src.slice(from, to);
-  const out: ReactNode[] = [];
+  if (!slots.length) {
+    return ctx.src.slice(from, to);
+  }
+  const out: Array<ReactNode> = [];
   let last = from;
   for (const s of slots) {
-    if (s.at > last) out.push(ctx.src.slice(last, s.at));
+    if (s.at > last) {
+      out.push(ctx.src.slice(last, s.at));
+    }
     out.push(ctx.slot!(s.index, `${key}-s${s.id}`));
     last = s.at;
   }
-  if (to > last) out.push(ctx.src.slice(last, to));
+  if (to > last) {
+    out.push(ctx.src.slice(last, to));
+  }
   return <Fragment key={key}>{out}</Fragment>;
 }
 
 /** Slots that stand between blocks (after a blank line): their own paragraph. */
 function between(ctx: Ctx, from: number, to: number, key: string): ReactNode {
   const slots = ctx.slot ? take(ctx, from, to) : [];
-  if (!slots.length) return null;
+  if (!slots.length) {
+    return null;
+  }
   return <p key={key}>{slots.map((s) => ctx.slot!(s.index, `${key}-s${s.id}`))}</p>;
 }
 
-function children(node: SyntaxNode, ctx: Ctx, inline: boolean): ReactNode[] {
-  const out: ReactNode[] = [];
+function children(node: SyntaxNode, ctx: Ctx, inline: boolean): Array<ReactNode> {
+  const out: Array<ReactNode> = [];
   let pos = node.from;
   let child = node.firstChild;
   while (child) {
-    if (inline && child.from >= pos) out.push(text(ctx, pos, child.from, `t${pos}`));
-    else if (!inline && child.from > pos) out.push(between(ctx, pos, child.from - 1, `g${pos}`));
-    if (isContentChild(node, child)) out.push(render(child, ctx));
+    if (inline && child.from >= pos) {
+      out.push(text(ctx, pos, child.from, `t${pos}`));
+    }
+    else if (!inline && child.from > pos) {
+      out.push(between(ctx, pos, child.from - 1, `g${pos}`));
+    }
+    if (isContentChild(node, child)) {
+      out.push(render(child, ctx));
+    }
     pos = child.to;
     child = child.nextSibling;
   }
   // A slot right after `**bold**` belongs after it, in the parent: marked spans don't take their end.
-  if (inline) out.push(text(ctx, pos, node.to, `t${pos}`, MARKED.has(node.name)));
-  else if (node.name === 'Document') out.push(between(ctx, pos, node.to, `g${pos}`));
+  if (inline) {
+    out.push(text(ctx, pos, node.to, `t${pos}`, MARKED.has(node.name)));
+  }
+  else if (node.name === 'Document') {
+    out.push(between(ctx, pos, node.to, `g${pos}`));
+  }
   if (inline && node.name.includes('Heading')) {
     const first = out.findIndex((part) => part !== '');
-    if (typeof out[first] === 'string') out[first] = out[first].trimStart();
+    if (typeof out[first] === 'string') {
+      out[first] = out[first].trimStart();
+    }
   }
   return out.filter((part) => part !== '' && part !== null);
 }
@@ -110,7 +134,7 @@ function children(node: SyntaxNode, ctx: Ctx, inline: boolean): ReactNode[] {
 /** An ordered list keeps the number it starts at ("3. three" stays 3). */
 function listStart(node: SyntaxNode, src: string): number | undefined {
   const mark = node.firstChild?.getChild('ListMark');
-  const n = mark ? Number.parseInt(src.slice(mark.from, mark.to), 10) : NaN;
+  const n = mark ? Number.parseInt(src.slice(mark.from, mark.to), 10) : Number.NaN;
   return Number.isFinite(n) && n !== 1 ? n : undefined;
 }
 
@@ -122,7 +146,9 @@ export function safeUrl(raw: string): string | null {
 }
 
 function ExternalLink({ href, label, className }: { href: string | null; label: ReactNode; className?: string }) {
-  if (!href) return <>{label}</>;
+  if (!href) {
+    return <>{label}</>;
+  }
   // The main process hands window.open to the OS browser for http(s) only.
   return <a href={href} title={href} className={className} rel="noreferrer noopener"
     onClick={(e) => { e.preventDefault(); window.open(href, '_blank', 'noopener'); }}>{label}</a>;
@@ -143,12 +169,18 @@ function hasHeadingTitle(node: SyntaxNode, src: string): boolean {
     case 'Image': return imageDescription(src.slice(node.from, node.to)).trim().length > 0;
     case 'InlineMath': case 'DisplayMath': return mathSource(src.slice(node.from, node.to)).length > 0;
   }
-  if (!INLINE.has(node.name)) return true;
+  if (!INLINE.has(node.name)) {
+    return true;
+  }
 
   let pos = node.from;
   for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (src.slice(pos, child.from).trim()) return true;
-    if (isContentChild(node, child) && hasHeadingTitle(child, src)) return true;
+    if (src.slice(pos, child.from).trim()) {
+      return true;
+    }
+    if (isContentChild(node, child) && hasHeadingTitle(child, src)) {
+      return true;
+    }
     pos = child.to;
   }
   return src.slice(pos, node.to).trim().length > 0;
@@ -162,9 +194,13 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
     case 'Document': return inner();
     case 'Paragraph': return <p key={key}>{inner()}</p>;
     case 'ATXHeading1': case 'SetextHeading1': {
-      if (ctx.mainHeadingMark == null || node.parent?.name !== 'Document') return <h3 key={key}>{inner()}</h3>;
+      if (ctx.mainHeadingMark == null || node.parent?.name !== 'Document') {
+        return <h3 key={key}>{inner()}</h3>;
+      }
       // Preserve source chips at a bare opener as a standalone block, like chips between paragraphs.
-      if (!hasHeadingTitle(node, ctx.src)) return between(ctx, node.from, node.to, key);
+      if (!hasHeadingTitle(node, ctx.src)) {
+        return between(ctx, node.from, node.to, key);
+      }
       return <h3 key={key} className={headingLineClass}>{ctx.mainHeadingMark}<span>{inner()}</span></h3>;
     }
     case 'ATXHeading2': case 'SetextHeading2': return <h4 key={key}>{inner()}</h4>;
@@ -188,14 +224,18 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
     case 'Escape': return slice.slice(1);
     case 'FencedCode': case 'CodeBlock': {
       // D: a closed ```mermaid fence is drawn (Pele); one still streaming stays code.
-      if (isMermaidFence(node, ctx.src)) return <DiagramView key={key} source={fenceCode(node, ctx.src)} />;
+      if (isMermaidFence(node, ctx.src)) {
+        return <DiagramView key={key} source={fenceCode(node, ctx.src)} />;
+      }
       const code = node.getChildren('CodeText').map((c) => ctx.src.slice(c.from, c.to)).join('\n');
       return <pre key={key} className="md__code"><code>{code}</code></pre>;
     }
     case 'Link': {
       const url = node.getChild('URL');
       const own = url && ctx.inAppLink ? ctx.inAppLink(ctx.src.slice(url.from, url.to), inner(), key) : null;
-      if (own) return own;
+      if (own) {
+        return own;
+      }
       return <ExternalLink key={key} className={ctx.linkClassName} href={url ? safeUrl(ctx.src.slice(url.from, url.to)) : null} label={inner()} />;
     }
     case 'URL': case 'Autolink': {
@@ -223,10 +263,14 @@ export function MarkdownView({ pieces, className, ...options }: MarkdownOptions 
   className: string;
 }) {
   let src = '';
-  const slots: Slot[] = [];
+  const slots: Array<Slot> = [];
   for (const piece of pieces) {
-    if (typeof piece === 'number') slots.push({ at: src.length, index: piece, id: slots.length });
-    else src += piece;
+    if (typeof piece === 'number') {
+      slots.push({ at: src.length, index: piece, id: slots.length });
+    }
+    else {
+      src += piece;
+    }
   }
   const ctx: Ctx = { ...options, src, slots, done: new Set() };
   const body = render(markdownParser.parse(src).topNode, ctx);

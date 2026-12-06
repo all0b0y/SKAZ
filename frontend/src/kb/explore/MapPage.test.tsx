@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KbAreaMap } from '../../api/kb/types.gen';
-import { MapPage, type MapPageProps } from './MapPage';
-import { exploreClients, exploreWorld, searchFixture, sent, wikiArea, type ExploreWorld } from './test/fixtures';
+import { MapPage } from './MapPage';
+import type { MapPageProps } from './MapPage';
+import { exploreClients, exploreWorld, searchFixture, sent, wikiArea } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
 const BOX = { w: 800, h: 500 };
@@ -28,7 +30,7 @@ function setup(world: ExploreWorld = exploreWorld(), over: Partial<MapPageProps>
 }
 
 const tile = (name: RegExp | string) => screen.findByRole('button', { name: typeof name === 'string' ? new RegExp(`^${name}`) : name });
-const area = (el: HTMLElement) => parseFloat(el.style.width) * parseFloat(el.style.height);
+const area = (el: HTMLElement) => Number.parseFloat(el.style.width) * Number.parseFloat(el.style.height);
 
 describe('EX3 map page — the wiki as tiles, sized by its concepts (UX-13)', () => {
   it('draws one tile per topic with the concepts and materials it gives the wiki', async () => {

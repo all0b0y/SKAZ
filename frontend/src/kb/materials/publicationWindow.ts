@@ -39,14 +39,15 @@ export function useDatedMaterials(window: YearWindow | null): DatedState {
       const unknown = new Set<string>();
       let cursor: string | null | undefined;
       for (let page = 0; page < MAX_PAGES; page += 1) {
-        const res: KbDatedMaterials = await freshness.filter_dates({ dates: windowDates({ from, to }), ...(cursor ? { cursor } : {}) });
-        for (const m of res.materials) inside.add(m.material_id);
-        for (const m of res.unknown_date) unknown.add(m.material_id);
+        const dates = windowDates({ from, to });
+        const res: KbDatedMaterials = await freshness.filter_dates(cursor ? { dates, cursor } : { dates });
+        for (const m of res.materials) { inside.add(m.material_id); }
+        for (const m of res.unknown_date) { unknown.add(m.material_id); }
         cursor = res.next_cursor;
-        if (!cursor) break;
+        if (!cursor) { break; }
       }
-      if (live) setState({ load: 'ready', ids: { inside, unknown } });
-    })().catch((e: unknown) => { if (live) setState({ load: 'error', error: errorText(e) }); });
+      if (live) { setState({ load: 'ready', ids: { inside, unknown } }); }
+    })().catch((error: unknown) => { if (live) { setState({ load: 'error', error: errorText(error) }); } });
     return () => { live = false; };
   }, [freshness, from, to]);
   return state;

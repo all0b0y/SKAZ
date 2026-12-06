@@ -3,7 +3,7 @@ const { app } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const requested = process.env.SKAZ_PROFILE_SMOKE_HOME;
-if (!requested || !path.isAbsolute(requested)) throw new Error('An isolated smoke home is required.');
+if (!requested || !path.isAbsolute(requested)) { throw new Error('An isolated smoke home is required.'); }
 const home = fs.realpathSync(requested);
 for (const [key, value] of Object.entries({
   home, appData: path.join(home, 'Library/Application Support'), documents: path.join(home, 'Documents'),

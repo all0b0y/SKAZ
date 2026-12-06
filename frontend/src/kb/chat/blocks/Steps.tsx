@@ -18,4 +18,4 @@ export function StepsBlock({ block }: { block: KbStepsBlock }) {
   );
 }
 
-export const stepsItems = (block: KbStepsBlock): BlockItemData[] => block.steps;
+export const stepsItems = (block: KbStepsBlock): Array<BlockItemData> => block.steps;

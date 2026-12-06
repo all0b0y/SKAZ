@@ -4,7 +4,8 @@ import type {} from '../frontend/src/api/bridge';
 
 const instruction = 'When introducing a term, give one example.';
 
-test('Settings Me uses the default graph over the Electron bridge', async ({}, testInfo) => {
+test('Settings Me uses the default graph over the Electron bridge', async () => {
+  const testInfo = test.info();
   test.setTimeout(90_000);
   const { app, close } = await launchIsolatedSmoke('skaz-me-graph-');
   try {
@@ -20,7 +21,7 @@ test('Settings Me uses the default graph over the Electron bridge', async ({}, t
     const seeded = await page.evaluate(() => window.skaz.request<{ id: string }>({
       method: 'POST', path: '/kb/chats', body: { title: 'Synthetic retention check' },
     }));
-    if (!seeded.ok) throw new Error('Could not create the isolated chat fixture');
+    if (!seeded.ok) { throw new Error('Could not create the isolated chat fixture'); }
     await page.reload();
     await page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: /Synthetic retention check/ }).first().click();
     const openedChat = page.getByRole('region', { name: 'Chat', exact: true });

@@ -28,9 +28,9 @@ function executeWrapper(requested, setPath) {
     console: { error() {}, log() {} },
     process: { env: { SKAZ_OPTIN_SMOKE_USER_DATA: requested } },
     require(specifier) {
-      if (specifier === 'electron') return { app };
-      if (specifier === 'node:fs') return fs;
-      if (specifier === 'node:path') return path;
+      if (specifier === 'electron') { return { app }; }
+      if (specifier === 'node:fs') { return fs; }
+      if (specifier === 'node:path') { return path; }
       if (specifier.endsWith(path.join('dist', 'main', 'main.js'))) {
         productionImported = true;
         return {};
@@ -43,7 +43,7 @@ function executeWrapper(requested, setPath) {
   return { exits, productionImported };
 }
 
-test('refuses before production import when the session directory cannot be created', () => {
+void test('refuses before production import when the session directory cannot be created', () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'skaz-optin-refuse-'));
   try {
     fs.writeFileSync(path.join(profile, 'session'), 'not a directory');
@@ -59,12 +59,12 @@ test('refuses before production import when the session directory cannot be crea
   }
 });
 
-test('refuses before production import when Electron rejects userData relocation', () => {
+void test('refuses before production import when Electron rejects userData relocation', () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'skaz-optin-userdata-refuse-'));
   try {
     assert.doesNotThrow(() => {
       const result = executeWrapper(profile, (name, value, paths) => {
-        if (name === 'userData') throw new Error('relocation rejected');
+        if (name === 'userData') { throw new Error('relocation rejected'); }
         paths.set(name, value);
       });
       assert.deepEqual(result.exits, [97]);

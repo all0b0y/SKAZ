@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Icon } from '../ui';
 import { useServices } from '../state/context';
 import type { ObsidianFailure } from '../../api/bridge';
@@ -19,8 +20,9 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
   const [state, setState] = useState<{ reason: ObsidianFailure; target: ObsidianTarget } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async (target: ObsidianTarget, restart: boolean) => {
+    if (!bridge.openInObsidian) { return; }
     setBusy(true);
-    const result = await (restart ? bridge.openInObsidian!(target, { restart: true }) : bridge.openInObsidian!(target))
+    const result = await (restart ? bridge.openInObsidian(target, { restart: true }) : bridge.openInObsidian(target))
       .catch(() => ({ ok: false as const, reason: 'unavailable' as const }));
     setBusy(false);
     setState(result.ok ? null : { reason: result.reason, target });
@@ -31,10 +33,10 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
       Obsidian isn’t installed on this Mac.{' '}
       <a className="kb-link" href={OBSIDIAN_DOWNLOAD} target="_blank" rel="noreferrer noopener">Download Obsidian<Icon name="external" size={12} /></a>
     </span>
-  ) : reason === 'obsidian_running' ? (
+  ) : state?.reason === 'obsidian_running' ? (
     <span className="kb-obsidian-ask" role="alert">
       <span className="kb-muted">Obsidian is open and doesn’t know the library yet. To add it as a vault, Obsidian has to close and open again.</span>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(state!.target, true)}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(state.target, true)}>
         {busy ? 'Restarting Obsidian…' : 'Restart Obsidian and open'}
       </Button>
       <Button size="sm" variant="quiet" disabled={busy} onClick={() => setState(null)}>Cancel</Button>
@@ -44,14 +46,14 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
   ) : reason === 'unavailable' ? (
     <span className="kb-inline-error kb-inline-error--flat" role="alert">Obsidian couldn’t be opened for this. Check that the library is connected.</span>
   ) : null;
-  if (!bridge.openInObsidian) return { open: null, message: null };
+  if (!bridge.openInObsidian) { return { open: null, message: null }; }
   return { open: (target) => run(target, false), message };
 }
 
 /** Settings → Storage → Open in Obsidian: the library folder as an Obsidian vault. */
 export function ObsidianRow() {
   const { open, message } = useOpenInObsidian();
-  if (!open) return <span className="kb-muted">Works in the SKAZ desktop app.</span>;
+  if (!open) { return <span className="kb-muted">Works in the SKAZ desktop app.</span>; }
   return (
     <span className="kb-sound">
       <Button size="sm" icon="external" onClick={() => void open({ kind: 'library' })}>Open in Obsidian</Button>

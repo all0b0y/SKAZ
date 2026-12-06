@@ -33,7 +33,7 @@ export function TitleBar({ materialActionsInSidebar = false, compactSide }: { ma
         <RecordControls />
         <Tooltip text={ready ? 'Add files, links or text' : 'Connect the library first'} describes>
           <button type="button" className="kb-pill" aria-disabled={!ready || undefined} data-testid="add-material"
-            aria-haspopup="dialog" onClick={() => { if (ready) setAddOpen(true); }}>
+            aria-haspopup="dialog" onClick={() => { if (ready) { setAddOpen(true); } }}>
             <Icon name="plus" size={14} />Material
           </button>
         </Tooltip>
