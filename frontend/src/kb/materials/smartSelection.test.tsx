@@ -12,7 +12,7 @@ describe('Material smart selections use actual metadata', () => {
     try {
       const user = userEvent.setup();
       const world = docWorld();
-      for (const material of world.materials) material.created_at = new Date(2026, 9, 23, 12).toISOString();
+      for (const material of world.materials) { material.created_at = new Date(2026, 9, 23, 12).toISOString(); }
       const eligible = world.materials.filter((m) => m.status !== 'recording' && m.wiki_state !== 'processing');
       eligible[0]!.created_at = new Date(2026, 9, 26, 0).toISOString();
       eligible[1]!.created_at = new Date(2026, 9, 28, 11).toISOString();

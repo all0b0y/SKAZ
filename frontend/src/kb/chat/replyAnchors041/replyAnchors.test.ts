@@ -1,22 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  ACTIVE_PIN_SLACK_PX,
-  ANCHOR_TOP_OFFSET_PX,
-  NO_INTENT,
-  RETURN_VISIBLE_SLACK_PX,
-  STICK_SLACK_PX,
-  anchorTargetTop,
-  distanceToBottom,
-  initialAnchorState,
-  isAtBottom,
-  reduceAnchors,
-  shouldShowReturn,
-  type AnchorMeasurement,
-  type AnchorState,
-  type ReplyId,
-  type ScrollViewState,
-} from './replyAnchors';
+import { ACTIVE_PIN_SLACK_PX, ANCHOR_TOP_OFFSET_PX, NO_INTENT, RETURN_VISIBLE_SLACK_PX, STICK_SLACK_PX, anchorTargetTop, distanceToBottom, initialAnchorState, isAtBottom, reduceAnchors, shouldShowReturn } from './replyAnchors';
+import type { AnchorMeasurement, AnchorState, ReplyId, ScrollViewState } from './replyAnchors';
 
 // B1 — SKAZ 0.4.1, decision 04: the reply-anchor state machine, pure. Thresholds follow the
 // accepted unified mock: reading line +90, jump offset 75, last-answer pin < 20, stick < 40,

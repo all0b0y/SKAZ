@@ -112,7 +112,7 @@ const done: KbFunnelRun = { ...searching, state: 'done', stage: 'ready', stop_re
 const baseFinding: KbFinding = f.KbFinding;
 const pageRef = (page_id: string, title: string) => ({ page_id, title, block_id: null });
 const selfCheck = pageRef('page-self-check', 'Self-check loops');
-function find(id: string, title: string, label: KbFinding['label'], channel: KbFinding['channel'], authors: string[],
+function find(id: string, title: string, label: KbFinding['label'], channel: KbFinding['channel'], authors: Array<string>,
   year: number, reason: string, options: Partial<KbFinding> = {}): KbFinding {
   const publication = { ...baseFinding.work.publication, year, date: `${year}-10-15` };
   return { ...baseFinding, id, label, channel, reason, task_id: 'task-rag', area_id: rag.id, area_path: ['AI', 'RAG'],

@@ -1,7 +1,9 @@
 import type { Citation } from '../../api/types';
 import { formatTimecode } from '../../lib/time';
-import { answerFootnotes, MARK_CLOSE, MARK_OPEN, type Footnote } from '../../lib/answerFootnotes';
-import { MarkdownView, type InAppLink } from './markdown/Markdown';
+import { answerFootnotes, MARK_CLOSE, MARK_OPEN } from '../../lib/answerFootnotes';
+import type { Footnote } from '../../lib/answerFootnotes';
+import { MarkdownView } from './markdown/Markdown';
+import type { InAppLink } from './markdown/Markdown';
 
 const MARK = new RegExp(`${MARK_OPEN}(\\d+)${MARK_CLOSE}`, 'g');
 const QUOTE_PREVIEW = 90;
@@ -22,17 +24,21 @@ function piecesOf(text: string): Array<string | number> {
   const out: Array<string | number> = [];
   let last = 0;
   for (const match of text.matchAll(MARK)) {
-    if (match.index > last) out.push(text.slice(last, match.index));
+    if (match.index > last) {
+      out.push(text.slice(last, match.index));
+    }
     out.push(Number(match[1]));
     last = match.index + match[0].length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) {
+    out.push(text.slice(last));
+  }
   return out;
 }
 
 export function AnswerMarkdown({ content, citations, activeSessionId, onCite, inAppLink }: {
   content: string;
-  citations?: Citation[];
+  citations?: Array<Citation>;
   activeSessionId: string | null;
   onCite: (citation: Citation) => void;
   inAppLink?: InAppLink;
@@ -41,7 +47,9 @@ export function AnswerMarkdown({ content, citations, activeSessionId, onCite, in
   const byNumber = new Map(footnotes.map((f) => [f.n, f]));
   const mark = (n: number, key: string) => {
     const footnote = byNumber.get(n);
-    if (!footnote) return null;
+    if (!footnote) {
+      return null;
+    }
     const title = footnoteTitle(footnote, activeSessionId);
     return <sup key={key} className="footnote">
       <button type="button" className="footnote__ref tabular" title={title} aria-label={`Source ${n}: ${title}`}

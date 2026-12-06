@@ -21,4 +21,4 @@ export function CauseChainBlock({ block }: { block: KbCauseChainBlock }) {
   );
 }
 
-export const causeChainItems = (block: KbCauseChainBlock): BlockItemData[] => block.nodes;
+export const causeChainItems = (block: KbCauseChainBlock): Array<BlockItemData> => block.nodes;

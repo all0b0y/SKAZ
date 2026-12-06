@@ -23,17 +23,17 @@ export interface NavigationKeyInput {
  * the keys belong to the browser, the OS or that handler, not to anchor navigation.
  */
 export function navigationDirection(event: NavigationKeyInput): 'previous' | 'next' | null {
-  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
-  if (event.defaultPrevented) return null;
-  if (event.key === 'ArrowUp') return 'previous';
-  if (event.key === 'ArrowDown') return 'next';
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) { return null; }
+  if (event.defaultPrevented) { return null; }
+  if (event.key === 'ArrowUp') { return 'previous'; }
+  if (event.key === 'ArrowDown') { return 'next'; }
   return null;
 }
 
 /** Is this event target a field the user is typing into? Anchor navigation must not touch it. */
 export function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (target.closest('input, textarea, select, [contenteditable="true"]') !== null) return true;
+  if (!(target instanceof Element)) { return false; }
+  if (target.closest('input, textarea, select, [contenteditable="true"]') !== null) { return true; }
   return target instanceof HTMLElement && target.isContentEditable === true;
 }
 

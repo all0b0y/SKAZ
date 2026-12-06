@@ -67,7 +67,9 @@ export class SystemAudioUnavailable extends Error {
       : reason === 'unsupported' ? 'System audio capture is not supported on this system.'
         : 'System audio could not be started.');
     this.name = 'SystemAudioUnavailable';
-    if (cause !== undefined) (this as { cause?: unknown }).cause = cause;
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
   }
 }
 
@@ -87,20 +89,24 @@ async function openMicrophone(deviceId: string | undefined): Promise<MediaStream
   try {
     return await navigator.mediaDevices.getUserMedia(microphoneConstraints(deviceId));
   } catch (error) {
-    const name = (error as { name?: string }).name;
-    if (!deviceId || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) throw error;
+    const name = typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined;
+    if (!deviceId || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) {
+      throw error;
+    }
     return navigator.mediaDevices.getUserMedia(microphoneConstraints(undefined));
   }
 }
 
 /** Opens whole-system loopback audio. Any picture track is dropped at once. */
 async function openSystemAudio(): Promise<MediaStream> {
-  if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') throw new SystemAudioUnavailable('unsupported');
+  if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') {
+    throw new SystemAudioUnavailable('unsupported');
+  }
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({ audio: { ...RAW_AUDIO }, video: false });
   } catch (error) {
-    const name = (error as { name?: string }).name;
+    const name = typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined;
     throw new SystemAudioUnavailable(
       name === 'NotAllowedError' || name === 'SecurityError' ? 'denied'
         : name === 'NotSupportedError' || name === 'TypeError' ? 'unsupported' : 'failed',
@@ -131,7 +137,7 @@ interface BarrierMessage {
   id: number;
 }
 
-const BARRIER_TIMEOUT_MS = 2_000;
+const BARRIER_TIMEOUT_MS = 2000;
 
 export class AudioRecorder {
   private context: AudioContext | null = null;
@@ -144,7 +150,7 @@ export class AudioRecorder {
 
   private timeline: SampleTimeline | null = null;
   private chunker: WindowChunker | null = null;
-  private sampleRate = 48000;
+  private sampleRate = 48_000;
   private sequence = 0;
 
   private _state: RecorderState = 'idle';
@@ -179,7 +185,9 @@ export class AudioRecorder {
   }
 
   async start(sources: CaptureSources = {}, prepared?: Awaited<ReturnType<typeof acquireSources>>): Promise<void> {
-    if (['recording', 'processing', 'paused'].includes(this._state)) return;
+    if (['recording', 'processing', 'paused'].includes(this._state)) {
+      return;
+    }
     this._state = 'processing';
     this.stopRequested = false;
     this.stopPromise = null;
@@ -188,7 +196,9 @@ export class AudioRecorder {
       this.micStream = streams.mic;
       this.systemStream = streams.system;
       this.micDeviceId = sources.deviceId;
-      if (this.stopRequested) throw new Error('Recording start was cancelled.');
+      if (this.stopRequested) {
+        throw new Error('Recording start was cancelled.');
+      }
       // A continued session keeps its original PCM clock even if the device changes.
       this.context = new AudioContext(this.options.sampleRate === undefined
         ? undefined : { sampleRate: this.options.sampleRate });
@@ -197,9 +207,13 @@ export class AudioRecorder {
       this.chunker = new WindowChunker(Math.max(1, Math.round((this.options.windowSeconds ?? WINDOW_SECONDS) * this.sampleRate)));
 
       await this.context.audioWorklet.addModule(WORKLET_URL);
-      if (this.stopRequested) throw new Error('Recording start was cancelled.');
+      if (this.stopRequested) {
+        throw new Error('Recording start was cancelled.');
+      }
       await this.callbacks.onReady?.(this.sampleRate);
-      if (this.stopRequested) throw new Error('Recording start was cancelled.');
+      if (this.stopRequested) {
+        throw new Error('Recording start was cancelled.');
+      }
       // Mono down-mix at the worklet input: connected sources are summed there,
       // and a stereo loopback contributes (L+R)/2 instead of only its left side.
       this.worklet = new AudioWorkletNode(this.context, 'pcm-forwarder', {
@@ -207,7 +221,9 @@ export class AudioRecorder {
       });
       this.worklet.port.onmessage = (event: MessageEvent<Float32Array | BarrierMessage>) => {
         const data = event.data;
-        if (data instanceof Float32Array) this.onFrame(data);
+        if (data instanceof Float32Array) {
+          this.onFrame(data);
+        }
         else if (data?.type === 'barrier') {
           this.barrierWaiters.get(data.id)?.();
           this.barrierWaiters.delete(data.id);
@@ -218,10 +234,10 @@ export class AudioRecorder {
 
       this.sequence = 0;
       this._state = 'recording';
-    } catch (err) {
+    } catch (error) {
       await this.teardown();
       this._state = this.stopRequested ? 'stopped' : 'idle';
-      throw err;
+      throw error;
     }
   }
 
@@ -240,8 +256,12 @@ export class AudioRecorder {
     let nextMic: MediaStream | null = null;
     let nextSystem: MediaStream | null = null;
     try {
-      if (replaceMic) nextMic = await openMicrophone(sources.deviceId);
-      if (addSystem) nextSystem = await openSystemAudio();
+      if (replaceMic) {
+        nextMic = await openMicrophone(sources.deviceId);
+      }
+      if (addSystem) {
+        nextSystem = await openSystemAudio();
+      }
     } catch (error) {
       stopTracks(nextMic);
       throw error;
@@ -258,20 +278,28 @@ export class AudioRecorder {
       this.micSource = null;
       this.micDeviceId = sources.deviceId;
     }
-    if (dropSystem) this.releaseSystemAudio();
-    if (nextSystem) this.systemStream = nextSystem;
+    if (dropSystem) {
+      this.releaseSystemAudio();
+    }
+    if (nextSystem) {
+      this.systemStream = nextSystem;
+    }
     this.attachSources();
   }
 
   /** Creates graph nodes and end-of-track handling for streams that have none yet. */
   private attachSources(): void {
-    if (!this.context) return;
+    if (!this.context) {
+      return;
+    }
     if (this.micStream && !this.micSource) {
       const stream = this.micStream;
       this.micSource = this.context.createMediaStreamSource(stream);
       stream.getAudioTracks().forEach((track) => {
         track.addEventListener('ended', () => {
-          if (this.micStream !== stream || this._state === 'stopped' || this._state === 'idle') return;
+          if (this.micStream !== stream || this._state === 'stopped' || this._state === 'idle') {
+            return;
+          }
           this.callbacks.onError?.('Microphone disconnected; captured audio is being flushed');
           void this.stop().finally(() => this.callbacks.onDisconnected?.());
         });
@@ -282,7 +310,9 @@ export class AudioRecorder {
       this.systemSource = this.context.createMediaStreamSource(stream);
       stream.getAudioTracks().forEach((track) => {
         track.addEventListener('ended', () => {
-          if (this.systemStream !== stream || this._state === 'stopped' || this._state === 'idle') return;
+          if (this.systemStream !== stream || this._state === 'stopped' || this._state === 'idle') {
+            return;
+          }
           this.releaseSystemAudio();
           this.callbacks.onSystemAudioLost?.();
         });
@@ -291,7 +321,9 @@ export class AudioRecorder {
   }
 
   private connectSources(): void {
-    if (!this.worklet) return;
+    if (!this.worklet) {
+      return;
+    }
     this.micSource?.connect(this.worklet);
     this.systemSource?.connect(this.worklet);
   }
@@ -309,16 +341,20 @@ export class AudioRecorder {
   }
 
   private onFrame(frame: Float32Array): void {
-    if ((this._state !== 'recording' && !this.draining) || !this.chunker) return;
+    if ((this._state !== 'recording' && !this.draining) || !this.chunker) {
+      return;
+    }
     this.timeline?.accept(frame.length);
 
     let sum = 0;
     let peak = 0;
     for (let i = 0; i < frame.length; i += 1) {
-      const v = frame[i]!;
+      const v = frame[i] ?? Number.NaN;
       sum += v * v;
       const abs = Math.abs(v);
-      if (abs > peak) peak = abs;
+      if (abs > peak) {
+        peak = abs;
+      }
     }
     const rms = Math.min(1, Math.sqrt(sum / Math.max(1, frame.length)));
     const clampedPeak = Math.min(1, peak);
@@ -332,12 +368,16 @@ export class AudioRecorder {
 
     for (const window of this.chunker.push(frame)) {
       const accepted = this.emitWindow(window);
-      if (!accepted) break;
+      if (!accepted) {
+        break;
+      }
     }
   }
 
   private emitWindow(samples: Float32Array): boolean {
-    if (!this.timeline) return false;
+    if (!this.timeline) {
+      return false;
+    }
     const { startMs, endMs } = this.timeline.rangeFor(samples.length);
     const wav = encodeWavPcm16Mono(samples, this.sampleRate);
     const accepted = this.callbacks.onChunk({
@@ -352,21 +392,31 @@ export class AudioRecorder {
   }
 
   async pause(): Promise<void> {
-    if (this._state !== 'recording') return;
+    if (this._state !== 'recording') {
+      return;
+    }
     this._state = 'processing';
     await this.drainCapture();
-    if (!this.stopRequested) this._state = 'paused';
+    if (!this.stopRequested) {
+      this._state = 'paused';
+    }
   }
 
   async resume(): Promise<void> {
-    if (this._state !== 'paused') return;
+    if (this._state !== 'paused') {
+      return;
+    }
     this.connectSources();
     this._state = 'recording';
   }
 
   async stop(): Promise<void> {
-    if (this.stopPromise) return this.stopPromise;
-    if (this._state === 'idle' || this._state === 'stopped') return;
+    if (this.stopPromise) {
+      return this.stopPromise;
+    }
+    if (this._state === 'idle' || this._state === 'stopped') {
+      return;
+    }
     this.stopRequested = true;
     this._state = 'processing';
     // Stop the physical inputs immediately; still accept queued PCM up to the barrier.
@@ -386,7 +436,9 @@ export class AudioRecorder {
   }
 
   private drainCapture(): Promise<void> {
-    if (this.drainPromise) return this.drainPromise;
+    if (this.drainPromise) {
+      return this.drainPromise;
+    }
     this.draining = true;
     this.disconnectSources();
     this.drainPromise = this.awaitWorkletBarrier().then(async (complete) => {
@@ -408,13 +460,20 @@ export class AudioRecorder {
 
   /** Emit whatever partial window remains as a final short chunk. */
   private flushTail(): void {
-    if (!this.chunker) return;
+    if (!this.chunker) {
+      return;
+    }
     const tail = this.chunker.flush();
-    if (tail && tail.length > 0) this.emitWindow(tail);
+    if (tail && tail.length > 0) {
+      this.emitWindow(tail);
+    }
   }
 
   private awaitWorkletBarrier(): Promise<boolean> {
-    if (!this.worklet) return Promise.resolve(true);
+    const worklet = this.worklet;
+    if (!worklet) {
+      return Promise.resolve(true);
+    }
     const id = ++this.barrierId;
     return new Promise((resolve) => {
       const finish = (complete: boolean) => {
@@ -425,7 +484,7 @@ export class AudioRecorder {
       const timer = window.setTimeout(() => finish(false), BARRIER_TIMEOUT_MS);
       this.barrierWaiters.set(id, () => finish(true));
       try {
-        this.worklet!.port.postMessage({ type: 'barrier', id });
+        worklet.port.postMessage({ type: 'barrier', id });
       } catch {
         finish(false);
       }
@@ -439,7 +498,9 @@ export class AudioRecorder {
       this.disconnectSources();
       stopTracks(this.micStream);
       stopTracks(this.systemStream);
-      if (this.context && this.context.state !== 'closed') await this.context.close();
+      if (this.context && this.context.state !== 'closed') {
+        await this.context.close();
+      }
     } finally {
       this.worklet = null;
       this.micSource = null;

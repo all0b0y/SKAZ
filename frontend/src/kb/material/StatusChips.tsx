@@ -1,29 +1,34 @@
 import type { KbJob, KbMaterial, KbMaterialWiki } from '../../api/kb/types.gen';
 import { useEffect, useState } from 'react';
 import { errorText } from '../api/client';
-import { Button, Icon, type IconName } from '../ui';
+import { Button, Icon } from '../ui';
+import type { IconName } from '../ui';
 import { plural } from '../document/text';
 import { useServices, useUi } from '../state/context';
 import { isWithoutSpeech, NO_SPEECH_REASON } from './NoSpeech';
 import { StippleStrip } from '../fx/stipple';
 import { enginePauseText } from './enginePause';
 
-const STEP_LABEL: Record<string, string> = {
-  reading: 'Reading the material',
-  checking_recognition: 'Checking recognition',
-  writing_notes: 'Writing notes',
-  concepts: 'Updating concepts',
-  saving: 'Saving to the wiki',
-};
+const STEP_LABEL = new Map([
+  ['reading', 'Reading the material'],
+  ['checking_recognition', 'Checking recognition'],
+  ['writing_notes', 'Writing notes'],
+  ['concepts', 'Updating concepts'],
+  ['saving', 'Saving to the wiki'],
+]);
 
 /** Steps whose backend label carries live progress ("part 3 of 4 · 14 sections", C1-f). */
 const LIVE_STEPS = new Set(['writing_notes', 'concepts']);
 
 /** What a running job is doing now, in words; unknown steps fall back to the job's own label. */
 export function stepLabel(job: KbJob): string {
-  if (job.step && LIVE_STEPS.has(job.step) && job.label) return job.label;
-  const known = job.step ? STEP_LABEL[job.step] : undefined;
-  if (known) return known;
+  if (job.step && LIVE_STEPS.has(job.step) && job.label) {
+    return job.label;
+  }
+  const known = job.step ? STEP_LABEL.get(job.step) : undefined;
+  if (known) {
+    return known;
+  }
   return job.label || 'Processing';
 }
 
@@ -31,11 +36,15 @@ export function stepLabel(job: KbJob): string {
 function useElapsed(startedAt: string | null | undefined): string | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!startedAt) return undefined;
+    if (!startedAt) {
+      return undefined;
+    }
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [startedAt]);
-  if (!startedAt) return null;
+  if (!startedAt) {
+    return null;
+  }
   const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
@@ -49,7 +58,7 @@ function RunningPill({ job }: { job: KbJob }) {
   return <Pill tone="run">{elapsed ? `${stepLabel(job)} · ${elapsed}` : stepLabel(job)}</Pill>;
 }
 
-const SPEECH: ReadonlyArray<KbMaterial['kind']> = ['recording', 'audio', 'video', 'video_link'];
+const SPEECH = new Set<KbMaterial['kind']>(['recording', 'audio', 'video', 'video_link']);
 const NO_IMAGE_WIKI_REASON = 'Images are stored without OCR, so there is no text to add.';
 /** `KbMaterialWiki.error_code`: the agent can't work until it is fixed in Settings → Accounts & keys. */
 const AGENT_UNAVAILABLE = 'AGENT_UNAVAILABLE';
@@ -63,7 +72,9 @@ function EnginePauseNotice({ job, onChanged }: { job: KbJob; onChanged?: () => v
   const [busy, setBusy] = useState<'continue' | 'stop' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pause = job.engine_pause;
-  if (!pause) return null;
+  if (!pause) {
+    return null;
+  }
   const text = enginePauseText(pause);
   // This app-owned explanation is present only when the paused material has no checkpoints.
   const restartAt = job.error?.indexOf('Continue starts this material over.') ?? -1;
@@ -78,8 +89,8 @@ function EnginePauseNotice({ job, onChanged }: { job: KbJob; onChanged?: () => v
         await client.call('POST /kb/jobs/{job_id}/cancel', { path: { job_id: job.id } });
       }
       onChanged?.();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }
@@ -117,7 +128,7 @@ export function Pill({ tone, icon, children, onClick, label, wrap }: {
   return <span className={`kb-pst kb-pst--${tone}${wrap ? ' kb-pst--wrap' : ''}`} role="status">{body}</span>;
 }
 
-const IMPORTED: ReadonlyArray<KbMaterial['kind']> = ['audio', 'video', 'video_link'];
+const IMPORTED = new Set<KbMaterial['kind']>(['audio', 'video', 'video_link']);
 
 /** H5: an import that recognises speech can be stopped from here (it used to spin with no way out). */
 function StopImport({ materialId }: { materialId: string }) {
@@ -129,8 +140,8 @@ function StopImport({ materialId }: { materialId: string }) {
     setError(null);
     try {
       await client.call('POST /kb/imports/{material_id}/cancel', { path: { material_id: materialId } });
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -144,14 +155,14 @@ function StopImport({ materialId }: { materialId: string }) {
 /** Processing strip (v10, decision 24): what is done, what runs now, links into the wiki. */
 export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged }: {
   material: KbMaterial;
-  jobs: KbJob[];
+  jobs: Array<KbJob>;
   onAddToWiki: () => void;
   adding: boolean;
   onJobChanged?: () => void;
 }) {
   const openSettings = useUi((s) => s.openSettings);
   const { prefs } = useServices();
-  const speech = SPEECH.includes(material.kind);
+  const speech = SPEECH.has(material.kind);
   const first = speech
     ? 'Recognised'
     : material.kind === 'web'
@@ -177,7 +188,7 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
     <div className="kb-pipe" aria-label="Processing">
       {material.status === 'recording' && <Pill tone="run">Recording</Pill>}
       {material.status === 'processing' && <Pill tone="run">{speech ? 'Recognising…' : 'Reading…'}</Pill>}
-      {material.status === 'processing' && IMPORTED.includes(material.kind) && <StopImport materialId={material.id} />}
+      {material.status === 'processing' && IMPORTED.has(material.kind) && <StopImport materialId={material.id} />}
       {material.status === 'failed' && <Pill tone="error" icon="warning">{speech ? 'Recognition failed' : 'Couldn’t read'}</Pill>}
       {material.status === 'ready' && (silent ? <Pill tone="warn" icon="warning">No speech recognised</Pill>
         : <Pill tone="done" icon="check">{first}</Pill>)}

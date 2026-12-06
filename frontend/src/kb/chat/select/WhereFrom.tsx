@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { KbMessage, KbMessagePart } from '../../../api/kb/types.gen';
-import { Icon, IconButton, type IconName } from '../../ui';
+import { Icon, IconButton } from '../../ui';
+import type { IconName } from '../../ui';
 import { safeUrl } from '../../ui/markdown/Markdown';
 import { citationRef, pageRef, useOpenDocument } from '../../state/document';
 import { useChats } from '../../state/context';
 import { clock } from '../../ui/time';
 import type { BlockSource } from '../blocks/sources';
-import { diagramId, type Selection } from './model';
-import { SelectionBar, type QuickAsk } from './SelectionBar';
+import { diagramId } from './model';
+import type { Selection } from './model';
+import { SelectionBar } from './SelectionBar';
+import type { QuickAsk } from './SelectionBar';
 
 /**
  * P2 decision 3: «Where is this from?» is answered by SKAZ itself, without the agent: the sources of
@@ -18,27 +21,24 @@ import { SelectionBar, type QuickAsk } from './SelectionBar';
 
 export interface WhereRow {
   label: string;
-  sources: BlockSource[];
+  sources: Array<BlockSource>;
   /** The agent's own knowledge, not from the user's materials. */
   agent: boolean;
 }
 
-type Node = Record<string, unknown>;
-
-function findItem(node: unknown, id: string, top = true): Node | null {
+function findItem(node: unknown, id: string, top = true): object | null {
   if (Array.isArray(node)) {
     for (const child of node) {
       const found = findItem(child, id, false);
-      if (found) return found;
+      if (found) { return found; }
     }
     return null;
   }
-  if (!node || typeof node !== 'object') return null;
-  const n = node as Node;
-  if (!top && n.id === id) return n;
-  for (const value of Object.values(n)) {
+  if (!node || typeof node !== 'object') { return null; }
+  if (!top && 'id' in node && node.id === id) { return node; }
+  for (const value of Object.values(node)) {
     const found = findItem(value, id, false);
-    if (found) return found;
+    if (found) { return found; }
   }
   return null;
 }
@@ -46,61 +46,66 @@ function findItem(node: unknown, id: string, top = true): Node | null {
 /** Every `src` index under an item (a compare row's cells too), and whether any rests on the agent. */
 function collect(node: unknown, src: Set<number>, agent: { on: boolean }): void {
   if (Array.isArray(node)) { node.forEach((child) => collect(child, src, agent)); return; }
-  if (!node || typeof node !== 'object') return;
-  const n = node as Node;
-  if (Array.isArray(n.src)) (n.src as unknown[]).forEach((i) => { if (typeof i === 'number') src.add(i); });
-  if (n.agent === true) agent.on = true;
-  Object.entries(n).forEach(([key, value]) => { if (key !== 'src') collect(value, src, agent); });
+  if (!node || typeof node !== 'object') { return; }
+  if ('src' in node && Array.isArray(node.src)) { node.src.forEach((i: unknown) => { if (typeof i === 'number') { src.add(i); } }); }
+  if ('agent' in node && node.agent === true) { agent.on = true; }
+  Object.entries(node).forEach(([key, value]) => { if (key !== 'src') { collect(value, src, agent); } });
 }
 
 /** A closed ```mermaid fence (as `chats/selection.py` reads it). */
 const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*mermaid[ \t]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/gim;
 
 /** The cites standing right after a diagram's closing fence (the agent is told to put them there). */
-function diagramCites(parts: readonly KbMessagePart[], blockId: string): BlockSource[] | null {
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i]!;
-    if (part.type !== 'text') continue;
+function diagramCites(parts: ReadonlyArray<KbMessagePart>, blockId: string): Array<BlockSource> | null {
+  for (const [i, part] of parts.entries()) {
+    if (part.type !== 'text') { continue; }
     const fence = [...part.text.matchAll(FENCE)].find((m) => diagramId(m[2] ?? '') === blockId);
-    if (!fence) continue;
+    if (!fence) { continue; }
     // Only cites right after the fence (nothing but spaces between) belong to the diagram.
-    if (part.text.slice(fence.index + fence[0].length).trim()) return [];
-    const out: BlockSource[] = [];
+    if (part.text.slice(fence.index + fence[0].length).trim()) { return []; }
+    const out: Array<BlockSource> = [];
     for (const next of parts.slice(i + 1)) {
-      if (next.type === 'cite') out.push({ type: 'cite', citation: next.citation });
-      else if (next.type === 'page') out.push({ type: 'page', page: next.page, block_id: next.block_id, available: next.available ?? true });
-      else if (next.type === 'text' && !next.text.trim()) continue;
-      else break;
+      if (next.type === 'cite') { out.push({ type: 'cite', citation: next.citation }); }
+      else if (next.type === 'page') { out.push({ type: 'page', page: next.page, block_id: next.block_id, available: next.available ?? true }); }
+      else if (next.type === 'text' && !next.text.trim()) { continue; }
+      else { break; }
     }
     return out;
   }
   return null;
 }
 
-export function whereRows(message: KbMessage | undefined, selection: Selection): WhereRow[] | null {
-  if (!message) return null;
+export function whereRows(message: KbMessage | undefined, selection: Selection): Array<WhereRow> | null {
+  if (!message) { return null; }
   if (selection.kind === 'diagram') {
     const cites = diagramCites(message.parts, selection.block_id);
     return cites === null ? null : [{ label: 'The whole diagram', sources: cites, agent: false }];
   }
   const part = message.parts.find((p) => p.type === 'answer_block' && p.id === selection.block_id);
-  if (!part || part.type !== 'answer_block' || !part.block) return null;
+  if (!part || part.type !== 'answer_block' || !part.block) { return null; }
   return selection.items.map((item) => {
     const node = findItem(part.block, item.id);
     const src = new Set<number>();
     const agent = { on: false };
     collect(node, src, agent);
-    return { label: item.label, agent: agent.on, sources: [...src].map((i) => part.sources[i]).filter((s): s is BlockSource => !!s) };
+    const sources: Array<BlockSource> = [];
+    for (const index of src) {
+      const source = part.sources[index];
+      if (source) { sources.push(source); }
+    }
+    return { label: item.label, agent: agent.on, sources };
   });
 }
 
-function describe(source: BlockSource): { label: string; meta: string | null; icon: IconName; available: boolean } {
+interface SourceDescription { label: string; meta: string | null; icon: IconName; available: boolean }
+
+function describe(source: BlockSource): SourceDescription {
   if (source.type === 'cite') {
     const c = source.citation;
     const meta = c.start_ms !== null ? clock(c.start_ms) : c.page !== null ? `p. ${c.page}` : null;
     return { label: c.material_title ?? 'Source', meta, icon: c.start_ms !== null ? 'play' : 'pdf', available: c.available };
   }
-  if (source.type === 'page') return { label: source.page.title, meta: 'wiki', icon: 'concept', available: source.available };
+  if (source.type === 'page') { return { label: source.page.title, meta: 'wiki', icon: 'concept', available: source.available }; }
   return { label: source.title || source.site || source.url, meta: source.site, icon: 'web', available: true };
 }
 
@@ -108,13 +113,13 @@ function SourceLink({ source }: { source: BlockSource }) {
   const open = useOpenDocument();
   const d = describe(source);
   const text = <><Icon name={d.icon} size={12} /><span className="kb-where__label">{d.label}</span>{d.meta && <span className="kb-where__meta">{d.meta}</span>}</>;
-  if (!d.available) return <span className="kb-where__src is-gone" aria-label={`${d.label}: no longer available`}>{text}</span>;
+  if (!d.available) { return <span className="kb-where__src is-gone" aria-label={`${d.label}: no longer available`}>{text}</span>; }
   const go = () => {
-    if (source.type === 'cite') open(citationRef(source.citation));
-    else if (source.type === 'page') open(pageRef(source.page, source.block_id));
+    if (source.type === 'cite') { open(citationRef(source.citation)); }
+    else if (source.type === 'page') { open(pageRef(source.page, source.block_id)); }
     else {
       const url = safeUrl(source.url);
-      if (url) window.open(url, '_blank', 'noopener');
+      if (url) { window.open(url, '_blank', 'noopener'); }
     }
   };
   return (
@@ -163,10 +168,15 @@ export function SelectionPanel({ selection, onClear, onQuick, disabledReason }: 
   disabledReason: string | null;
 }) {
   const [where, setWhere] = useState(false);
-  const key = `${selection.message_id}/${selection.block_id}/${selection.items.map((i) => i.id).join(',')}`;
-  useEffect(() => { setWhere(false); }, [selection.message_id, selection.block_id]);
+  const block = `${selection.message_id}/${selection.block_id}`;
+  const [last, setLast] = useState(selection);
+  const key = `${block}/${selection.items.map((i) => i.id).join(',')}`;
+  if (last.message_id !== selection.message_id || last.block_id !== selection.block_id) {
+    setLast(selection);
+    setWhere(false);
+  }
   // P3-c: a test question asks in the field below; its own quick asks and sources are for answer items.
-  if (selection.kind === 'study') return <SelectionBar selection={selection} onClear={onClear} />;
+  if (selection.kind === 'study') { return <SelectionBar selection={selection} onClear={onClear} />; }
   return (
     <>
       <SelectionBar selection={selection} onClear={onClear} onQuick={onQuick} disabledReason={disabledReason}

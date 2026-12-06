@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(__dirname, '../../..');
 
-function filesUnder(dir: string, ext: RegExp): string[] {
+function filesUnder(dir: string, ext: RegExp): Array<string> {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
-    if (name === '__pycache__' || name === 'node_modules') return [];
+    if (name === '__pycache__' || name === 'node_modules') { return []; }
     return statSync(full).isDirectory() ? filesUnder(full, ext) : ext.test(name) ? [full] : [];
   });
 }

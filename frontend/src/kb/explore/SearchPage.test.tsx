@@ -1,15 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KbFinding } from '../../api/kb/types.gen';
-import { DEFAULT_FILTERS, writeFilters, type FindingFilters } from './filters';
-import { SearchPage, STOP_TEXT, lowerFirst, type SearchPageProps } from './SearchPage';
-import { exploreClients, exploreWorld, findingFixture, searchFixture, sent, type ExploreWorld } from './test/fixtures';
+import { DEFAULT_FILTERS, writeFilters } from './filters';
+import type { FindingFilters } from './filters';
+import { SearchPage, STOP_TEXT, lowerFirst } from './SearchPage';
+import type { SearchPageProps } from './SearchPage';
+import { exploreClients, exploreWorld, findingFixture, searchFixture, sent } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 const PAID_SENTENCE = (reason: string) =>
   `This article is paid. I think it's useful because ${reason}. You can check it yourself; if you get it, add it to your materials.`;
 
 /** The papers of run-1: two new, one seen, one paid, one with no abstract, one hidden before, one unchecked. */
-function papers(): KbFinding[] {
+function papers(): Array<KbFinding> {
   const base = { run_id: 'run-1' };
   return [
     findingFixture('f1', 'RailS: Load Balancing for All-to-All Communication', { ...base, wiki_refs: [{ page_id: 'p-moe', title: 'MoE — смесь экспертов', block_id: null }], new_line: 'Conventional load-balancing methods fail on Rail topologies' }),
@@ -24,11 +27,11 @@ function papers(): KbFinding[] {
 
 function setup(over: { world?: Partial<ExploreWorld>; search?: Partial<ReturnType<typeof searchFixture>>; props?: Partial<SearchPageProps>; filters?: Partial<FindingFilters> | null } = {}) {
   // Free only is the default; most tests read the paid paper too, so they start with it off.
-  if (over.filters !== null) writeFilters({ ...DEFAULT_FILTERS, free: false, ...over.filters });
+  if (over.filters !== null) { writeFilters({ ...DEFAULT_FILTERS, free: false, ...over.filters }); }
   const search = searchFixture('run-1', 'Model architectures', { area_id: 'arch', ...over.search });
   const world = exploreWorld({ searches: [search], findings: papers(), ...over.world });
   const h = exploreClients(world);
-  const toast = vi.fn();
+  const toast = vi.fn<NonNullable<SearchPageProps['toast']>>();
   const props: SearchPageProps = {
     search, scopeName: 'Model architectures', explore: h.clients.explore, parallelLimit: 3,
     listWidth: 380, onListWidth: vi.fn(), onStarted: vi.fn(),
@@ -40,7 +43,13 @@ function setup(over: { world?: Partial<ExploreWorld>; search?: Partial<ReturnTyp
 }
 
 const row = (title: RegExp | string) => screen.findByRole('button', { name: typeof title === 'string' ? new RegExp(title) : title });
-const listitem = (title: string) => screen.getByRole('button', { name: new RegExp(title) }).closest('[role="listitem"]') as HTMLElement;
+function paperItem(button: HTMLElement) {
+  const item = button.closest<HTMLElement>('[role="listitem"]');
+  if (!item) { throw new Error('Missing paper list item'); }
+  return item;
+}
+
+const listitem = (title: string) => paperItem(screen.getByRole('button', { name: new RegExp(title) }));
 const reader = () => screen.getByRole('region', { name: 'Paper' });
 
 beforeEach(() => { localStorage.clear(); });
@@ -55,7 +64,7 @@ describe('EX3 search page — a paper in the list (UX-6)', () => {
 
   it('shows title, «year · type · source · Free», and the real abstract', async () => {
     setup();
-    const item = (await row(/RailS/)).closest('[role="listitem"]') as HTMLElement;
+    const item = paperItem(await row(/RailS/));
     expect(within(item).getByText('RailS: Load Balancing for All-to-All Communication')).toBeInTheDocument();
     expect(item).toHaveTextContent('2026 · Journal article · Fixture Journal · Free');
     expect(within(item).getByText('Abstract of RailS: Load Balancing for All-to-All Communication.')).toBeInTheDocument();
@@ -336,10 +345,12 @@ describe('EX3 search page — Not for me (UX-2)', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /RailS/ })).not.toBeInTheDocument());
     // the paper closes with the list, which has the whole page again (FX-4)
     expect(screen.queryByRole('region', { name: 'Paper' })).not.toBeInTheDocument();
-    const toast = h.toast.mock.calls.at(-1)![0] as { text: string; action: { label: string; run: () => void } };
+    const toast = h.toast.mock.calls.at(-1)?.[0];
+    if (!toast?.action) { throw new Error('Expected a toast action'); }
+    const { action } = toast;
     expect(toast.text).toBe('Hidden. Show → Not for me brings it back.');
     expect(toast.action.label).toBe('Undo');
-    act(() => toast.action.run());
+    act(() => action.run());
     await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/findings/f1/restore')).toHaveLength(1));
     expect(await row(/RailS/)).toBeInTheDocument();
   });
@@ -348,7 +359,7 @@ describe('EX3 search page — Not for me (UX-2)', () => {
     const h = setup({ filters: { show: 'dismissed' } });
     const hidden = await screen.findByRole('button', { name: /Hidden before/ });
     expect(screen.queryByRole('button', { name: /RailS/ })).not.toBeInTheDocument();
-    const item = hidden.closest('[role="listitem"]') as HTMLElement;
+    const item = paperItem(hidden);
     fireEvent.click(within(item).getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/findings/f6/restore')).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Hidden before/ })).not.toBeInTheDocument());
@@ -363,13 +374,15 @@ describe('EX3 search page — Not for me (UX-2)', () => {
   });
 });
 
+const open = async (over: Partial<KbFinding> = {}) => {
+  const h = setup({ world: { findings: [findingFixture('paid', 'A paid study', { run_id: 'run-1', access: 'paid', read_url: 'https://publisher.example/p', ...over })] } });
+  fireEvent.click(await row(/A paid study/));
+  return h;
+};
+
+const note = () => within(reader()).getByText(/This article is paid/);
+
 describe('EX3 search page — a paid paper (UX-3)', () => {
-  const open = async (over: Partial<KbFinding> = {}) => {
-    const h = setup({ world: { findings: [findingFixture('paid', 'A paid study', { run_id: 'run-1', access: 'paid', read_url: 'https://publisher.example/p', ...over })] } });
-    fireEvent.click(await row(/A paid study/));
-    return h;
-  };
-  const note = () => within(reader()).getByText(/This article is paid/);
 
   it('says exactly: «This article is paid. I think it\'s useful because … You can check it yourself; if you get it, add it to your materials.»', async () => {
     await open({ new_line: 'It gives the first formal bound on expert load imbalance' });
@@ -550,10 +563,11 @@ describe('EX3 search page — the funnel «found → fit → new» and its Steps
   });
 });
 
+const stopped = (stop_reason: string, extra: Partial<ReturnType<typeof searchFixture>> = {}) => setup({
+  search: { state: 'paused', stop_reason, checkpoint_id: 'cp-1', checkpoint_revision: 4, ...extra }, world: { findings: [] },
+});
+
 describe('EX3 search page — a search that stopped says why and what you can do', () => {
-  const stopped = (stop_reason: string, extra: Record<string, unknown> = {}) => setup({
-    search: { state: 'paused', stop_reason, checkpoint_id: 'cp-1', checkpoint_revision: 4, ...extra }, world: { findings: [] },
-  });
 
   it.each([
     ['decision_model_required', true, false],
@@ -660,13 +674,14 @@ describe('EX3 search page — empty and failing lists tell the truth', () => {
   });
 });
 
+const view = () => ({ show: vi.fn(async () => true), bounds: vi.fn(async () => true), hide: vi.fn(async () => true), navigate: vi.fn(async () => true), onState: vi.fn(() => () => undefined) });
+
 describe('EX3 search page — the paper view', () => {
-  const view = () => ({ show: vi.fn(async () => true), bounds: vi.fn(async () => true), hide: vi.fn(async () => true), navigate: vi.fn(async () => true), onState: vi.fn(() => () => undefined) });
-  afterEach(() => { delete (window as { skaz?: unknown }).skaz; });
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   it('opens the paper\'s page in the native view over the slot, and hides it while something covers it', async () => {
     const paper = view();
-    (window as unknown as { skaz: unknown }).skaz = { paperReader: paper };
+    vi.stubGlobal('skaz', { paperReader: paper });
     const h = setup();
     fireEvent.click(await row(/RailS/));
     await waitFor(() => expect(paper.show).toHaveBeenCalledWith('https://arxiv.org/html/f1', expect.objectContaining({ width: expect.any(Number) })));
@@ -680,7 +695,7 @@ describe('EX3 search page — the paper view', () => {
 
   it('hides the view when the paper is closed', async () => {
     const paper = view();
-    (window as unknown as { skaz: unknown }).skaz = { paperReader: paper };
+    vi.stubGlobal('skaz', { paperReader: paper });
     setup();
     fireEvent.click(await row(/RailS/));
     await waitFor(() => expect(paper.show).toHaveBeenCalled());

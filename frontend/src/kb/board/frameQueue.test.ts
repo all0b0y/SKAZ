@@ -4,7 +4,7 @@ import { AT_ONCE, STALL_MS, useFrameQueue } from './frameQueue';
 import { markReady, SETTLE_MS } from './live';
 
 const list = (prefix: string, n = 8) => Array.from({ length: n }, (_, i) => `#${prefix}-${i}`);
-const loaded = (may: (hash: string) => boolean, order: readonly string[]) => order.filter(may).length;
+const loaded = (may: (hash: string) => boolean, order: ReadonlyArray<string>) => order.filter(may).length;
 
 /** What a frame posts to the canvas when it is done (live.ts markReady). */
 function ready(hash: string | undefined, origin = window.location.origin) {
@@ -55,7 +55,7 @@ describe('board canvas · frame queue (B3)', () => {
     rerender({ order: b });
     // No render of the new order may hand out more than AT_ONCE addresses.
     expect(seen.length).toBeGreaterThan(0);
-    for (const [first, n] of seen) expect([first, n]).toEqual([b[0], AT_ONCE]);
+    for (const [first, n] of seen) { expect([first, n]).toEqual([b[0], AT_ONCE]); }
     // And the readies of the earlier canvas don't open frames of this one.
     ready(a[3]);
     expect(loaded(result.current, b)).toBe(AT_ONCE);
@@ -93,7 +93,12 @@ describe('board canvas · frame queue (B3)', () => {
 
   it('a frame says which address is ready (live.ts markReady)', () => {
     const postMessage = vi.fn();
-    const parent = vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage } as unknown as Window);
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const frameWindow = iframe.contentWindow;
+    if (!frameWindow) { throw new Error('Missing test frame window'); }
+    frameWindow.postMessage = postMessage;
+    const parent = vi.spyOn(window, 'parent', 'get').mockReturnValue(frameWindow);
     window.history.replaceState(null, '', '#design-board/pattern?id=toast&theme=dark');
     try {
       markReady();
@@ -101,6 +106,7 @@ describe('board canvas · frame queue (B3)', () => {
       expect(postMessage).toHaveBeenCalledWith({ kbBoard: 'ready', hash: '#design-board/pattern?id=toast&theme=dark' }, window.location.origin);
     } finally {
       parent.mockRestore();
+      iframe.remove();
       window.history.replaceState(null, '', '#');
       delete document.documentElement.dataset.boardReady;
     }

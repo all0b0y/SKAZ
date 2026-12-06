@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type ChildProcessModule from 'node:child_process';
 
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
@@ -7,12 +8,12 @@ class FakeChild extends EventEmitter {
   exitCode: number | null = null;
   kill = vi.fn(() => true);
 }
-const children: FakeChild[] = [];
+const children: Array<FakeChild> = [];
 const spawnEnvs: Array<Record<string, string | undefined>> = [];
 
 vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  const spawn = vi.fn((_command: string, _args: string[], options: { env?: Record<string, string | undefined> }) => {
+  const actual = await importOriginal<typeof ChildProcessModule>();
+  const spawn = vi.fn((_command: string, _args: Array<string>, options: { env?: Record<string, string | undefined> }) => {
     spawnEnvs.push(options.env ?? {});
     const child = new FakeChild();
     children.push(child);
@@ -47,8 +48,8 @@ describe('BackendManager checkout provenance', () => {
     const manager = new BackendManager({ repoRoot: '/release-checkout', dataDir: '/tmp/skaz-restart-test' });
     try {
       await manager.start();
-      if (packaged) expect(spawnEnvs.at(-1)).not.toHaveProperty('PYTHONPATH');
-      else expect(spawnEnvs.at(-1)?.PYTHONPATH).toBe('/release-checkout/backend/src');
+      if (packaged) { expect(spawnEnvs.at(-1)).not.toHaveProperty('PYTHONPATH'); }
+      else { expect(spawnEnvs.at(-1)?.PYTHONPATH).toBe('/release-checkout/backend/src'); }
     } finally {
       children.at(-1)?.emit('exit', 0, null);
       Object.assign(app, { isPackaged: false });
@@ -75,7 +76,7 @@ describe('BackendManager.restart', () => {
 
     health.mockImplementation(async () => ({ ok: true, json: async () => ({ status: 'ok' }) }));
     expect(await manager.restart()).toBe(true);
-    await vi.waitFor(() => expect(manager.getStatus().phase).toBe('ready'), { timeout: 3_000 });
+    await vi.waitFor(() => expect(manager.getStatus().phase).toBe('ready'), { timeout: 3000 });
     expect(manager.getStatus().hint).toBeUndefined();
     expect(children).toHaveLength(2);
 
@@ -92,10 +93,10 @@ describe('BackendManager.restart', () => {
   it('stopping on quit reports quitting, never an error, even when the process exits on SIGTERM', async () => {
     const { BackendManager } = await import('./backend');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 'ok' }) })));
-    const seen: string[] = [];
+    const seen: Array<string> = [];
     const manager = new BackendManager({ repoRoot: '/repo', dataDir: '/tmp/skaz-restart-test', onStatus: (s) => seen.push(s.phase) });
     void manager.start();
-    await vi.waitFor(() => expect(manager.getStatus().phase).toBe('ready'), { timeout: 3_000 });
+    await vi.waitFor(() => expect(manager.getStatus().phase).toBe('ready'), { timeout: 3000 });
     const child = children.at(-1)!;
     child.kill.mockImplementation(() => { queueMicrotask(() => child.emit('exit', null, 'SIGTERM')); return true; });
     await manager.stop();

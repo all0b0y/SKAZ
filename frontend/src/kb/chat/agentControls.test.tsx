@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbChatEvent } from '../../api/kb/types.gen';
-import { serveFake, type FakeWorld } from '../test/fakeKb';
+import { serveFake } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { agentControlsWorld, chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import { openTarget } from '../state/document';
@@ -12,10 +13,10 @@ import { permissionPart } from '../test/fixtures';
 
 const post = (w: FakeWorld, path: string, body?: unknown) => serveFake(w, { method: 'POST', path, body });
 const partIn = (w: FakeWorld, chatId: string, id: string) =>
-  w.chats.find((c) => c.id === chatId)!.messages.flatMap((m) => m.parts as AnyMessagePart[]).find((p) => 'id' in p && p.id === id);
+  w.chats.find((c) => c.id === chatId)!.messages.flatMap((m) => m.parts).find((p) => 'id' in p && p.id === id);
 const listed = (w: FakeWorld, chatId: string) =>
-  ((serveFake(w, { method: 'GET', path: '/kb/chats' }) as { data: KbChatSummaryP[] }).data).find((c) => c.id === chatId)!;
-const events = (w: FakeWorld, chatId: string) => w.chatEvents[chatId] as unknown as KbChatEventP[];
+  ((serveFake(w, { method: 'GET', path: '/kb/chats' }) as { data: Array<KbChatSummaryP> }).data).find((c) => c.id === chatId)!;
+const events = (w: FakeWorld, chatId: string) => w.chatEvents[chatId] as unknown as Array<KbChatEventP>;
 
 describe('Fake backend: permission and question routes of the phase-P contract', () => {
   it('decide: allow applies once, a second decision is 409; the chat stops waiting; a part_update event carries the whole part', () => {
@@ -168,7 +169,7 @@ describe('Chat events: part_update', () => {
     const before = chat.messages[0];
     const part = { ...(chat.messages[1]!.parts[1] as unknown as KbPermissionPart), status: 'allowed' as const };
     const next = applyEvents(chat, [{ seq: 9, type: 'part_update', message_id: 'c8-a1', part } as unknown as KbChatEvent]);
-    expect((next.messages[1]!.parts as AnyMessagePart[]).map((p) => p.type)).toEqual(['text', 'permission']);
+    expect((next.messages[1]!.parts).map((p) => p.type)).toEqual(['text', 'permission']);
     expect(next.messages[1]!.parts[1]).toMatchObject({ id: 'perm-edit', status: 'allowed' });
     expect(next.messages[0]).toBe(before);
     expect(next.cursor).toBe(9);
@@ -332,7 +333,7 @@ describe('Permission card uses what the backend tells beyond the first contract 
   it('shows the page path, the new title, real link counts, and no Undo when the change can no longer be undone', async () => {
     const user = userEvent.setup();
     const w = agentControlsWorld();
-    const parts = (id: string) => w.chats.find((c) => c.id === id)!.messages[1]!.parts as AnyMessagePart[];
+    const parts = (id: string) => w.chats.find((c) => c.id === id)!.messages[1]!.parts as Array<AnyMessagePart>;
     parts('c8')[1] = permissionPart('perm-ren', { kind: 'rename', title: 'Spike', page_id: 'p-spike', path: 'Wiki/Concepts/Spike.md', new_title: 'Action potential', linking_pages: 3 }) as never;
     Object.assign(parts('c11')[0]!, { linking_pages: 2, links_unlinked: 5 });
     parts('c10')[0] = permissionPart('perm-auto', { status: 'allowed', auto: true, undoable: false, title: 'Cross-entropy', page_id: 'p-xent' }) as never;

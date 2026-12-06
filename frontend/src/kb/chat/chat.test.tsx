@@ -87,9 +87,9 @@ describe('The open chat runs into its window (decisions 24–25)', () => {
 
   it('the thread follows the direction of the switch; the title crossfades; the same chat plays nothing', async () => {
     const user = userEvent.setup();
-    const played: Array<{ el: Element; frames: Keyframe[] }> = [];
+    const played: Array<{ el: Element; frames: Array<Keyframe> }> = [];
     const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-    proto.animate = function animate(this: HTMLElement, frames: Keyframe[]) {
+    proto.animate = function animate(this: HTMLElement, frames: Array<Keyframe>) {
       played.push({ el: this, frames });
       return { cancel() {}, finish() {}, onfinish: null };
     };
@@ -220,7 +220,7 @@ describe('Chats in the side panel', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && /\/messages$/.test(req.path)) await held;
+      if (req.method === 'POST' && /\/messages$/.test(req.path)) { await held; }
       return real(req);
     });
     const input = screen.getByTestId('message-input');
@@ -248,7 +248,7 @@ describe('Chats in the side panel', () => {
     await within(centre).findByRole('article', { name: 'Answer' });
     const real = fake.requestMock.getMockImplementation()!;
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && /\/messages$/.test(req.path)) throw new Error('Codex is signed out.');
+      if (req.method === 'POST' && /\/messages$/.test(req.path)) { throw new Error('Codex is signed out.'); }
       return real(req);
     });
     const before = within(centre).getAllByRole('article', { name: 'Your question' }).length;
@@ -551,7 +551,7 @@ describe('Answer text', () => {
     const parts = after.messages[1]!.parts;
     expect(parts.filter((p) => p.type === 'page').every((p) => p.type === 'page' && p.available === false)).toBe(true);
     const conn = parts.find((p) => p.type === 'connection');
-    if (conn?.type !== 'connection') throw new Error('connection expected');
+    if (conn?.type !== 'connection') { throw new Error('connection expected'); }
     expect(conn.folders.find((f) => f.citation.material_id === 'm1')!.citation.available).toBe(false);
     expect(conn.folders.filter((f) => f.citation.material_id !== 'm1').every((f) => f.citation.available)).toBe(true);
     expect(after.messages[0]).toBe(chat.messages[0]);
@@ -577,7 +577,7 @@ describe('Answer text', () => {
     ]);
     expect(blocks).toHaveLength(1);
     const run = blocks[0]!;
-    if (run.kind !== 'inline') throw new Error('inline run expected');
+    if (run.kind !== 'inline') { throw new Error('inline run expected'); }
     expect(run.pieces).toEqual(['One clear recommendation.', 0, ' Next claim', 1]);
     expect(run.slots.map((s) => (s.type === 'cites' ? s.citations.map((x) => x.seg) : s.type))).toEqual([[1, 1, 2], [2]]);
   });
@@ -614,7 +614,7 @@ describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
     const panel = side();
     await within(panel).findByRole('region', { name: 'Pinned' });
     const rowOf = (name: string) => within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const tick = async (...names: string[]) => { for (const n of names) await user.click(rowOf(n).querySelector('[data-sel-box]')!); };
+    const tick = async (...names: Array<string>) => { for (const n of names) { await user.click(rowOf(n).querySelector('[data-sel-box]')!); } };
     return { ...r, user, panel, rowOf, tick };
   }
 

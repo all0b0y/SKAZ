@@ -1,16 +1,16 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbChat, KbChatEvent, KbChatSummary, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis, KbVisualPreflightResponse } from '../../api/kb/types.gen';
 import type { EngineId } from '../api/names';
 import type { KbChatSearchRules } from '../api/searchRules';
-import { errorText, KbApiError, type KbClient } from '../api/client';
+import { errorText, KbApiError } from '../api/client';
+import type { KbClient } from '../api/client';
 import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
-import { adjacentSelection, type CloseResult, type ReadingAnchor } from '../shell/chatTabs041';
-import {
-  answerQuestion, decidePermission, isWaitingPart, partsOf, undoPermission,
-  type AnyMessagePart, type KbChatEventP, type KbChatSummaryP, type KbPermissionDecision, type KbPermissionPart,
-  type KbQuestionAnswer, type KbQuestionPart,
-} from '../api/permissions';
+import { adjacentSelection } from '../shell/chatTabs041';
+import type { CloseResult, ReadingAnchor } from '../shell/chatTabs041';
+import { answerQuestion, decidePermission, isWaitingPart, partsOf, undoPermission } from '../api/permissions';
+import type { AnyMessagePart, KbChatSummaryP, KbPermissionDecision, KbPermissionPart, KbQuestionAnswer, KbQuestionPart } from '../api/permissions';
 
 export interface OpenChat {
   chat: KbChat | null;
@@ -29,18 +29,18 @@ export interface AgentChoice {
 }
 
 export interface ChatsData {
-  list: KbChatSummary[];
+  list: Array<KbChatSummary>;
   listLoad: Load;
   listError: string | null;
   listCursor: number;
   /** Chat in the centre; null = a new, not yet created chat (or all tabs closed). */
   currentId: string | null;
   /** Ordered open chat tab IDs (unique). */
-  openTabIds: string[];
+  openTabIds: Array<string>;
   /** Most recently closed tab chat ID available for reopening. */
   lastClosedTabId: string | null;
   /** LIFO stack of closed tab chat IDs (oldest -> newest). */
-  closedTabHistory: string[];
+  closedTabHistory: Array<string>;
   /** True after closing the last open tab until a tab is opened/reopened or New chat starts. */
   allTabsClosed: boolean;
   /** Per-chat reading anchors keyed by chat ID; preserved across tab close/reopen. */
@@ -110,6 +110,14 @@ export interface ChatsActions {
 
 export type ChatsStore = StoreApi<ChatsData & ChatsActions>;
 
+async function act<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
 const byUpdated = (a: KbChatSummary, b: KbChatSummary) => b.updated_at.localeCompare(a.updated_at);
 
 function summaryOf(chat: KbChat): KbChatSummary {
@@ -119,10 +127,10 @@ function summaryOf(chat: KbChat): KbChatSummary {
 }
 
 export function latestStreamingAnswer(chat: Pick<KbChat, 'messages'> | null) {
-  if (!chat) return null;
+  if (!chat) { return null; }
   for (let i = chat.messages.length - 1; i >= 0; i--) {
-    const message = chat.messages[i]!;
-    if (message.role === 'assistant' && message.state === 'streaming') return message;
+    const message = chat.messages[i];
+    if (message?.role === 'assistant' && message.state === 'streaming') { return message; }
   }
   return null;
 }
@@ -138,7 +146,7 @@ export function isAnswering(chat: Pick<KbChat, 'messages'> | null): boolean {
  */
 export const LOCAL_ID = 'local-';
 export const isLocal = (id: string) => id.startsWith(LOCAL_ID);
-function withoutLocal(messages: KbMessage[]): KbMessage[] {
+function withoutLocal(messages: Array<KbMessage>): Array<KbMessage> {
   return messages.some((m) => isLocal(m.id)) ? messages.filter((m) => !isLocal(m.id)) : messages;
 }
 let localSeq = 0;
@@ -154,9 +162,9 @@ function localPair(chat: KbChat, input: KbMessageInput): [KbMessage, KbMessage] 
   ];
 }
 
-function upsertMessage(messages: KbMessage[], message: KbMessage): KbMessage[] {
+function upsertMessage(messages: Array<KbMessage>, message: KbMessage): Array<KbMessage> {
   const i = messages.findIndex((m) => m.id === message.id);
-  if (i < 0) return [...messages, message].sort((a, b) => a.seq - b.seq);
+  if (i < 0) { return [...messages, message].sort((a, b) => a.seq - b.seq); }
   const next = messages.slice();
   next[i] = message;
   return next;
@@ -182,15 +190,15 @@ export function forgetInChat(chat: KbChat, gone: Gone): KbChat {
       let next = part;
       if (part.type === 'cite') {
         const citation = cite(part.citation);
-        if (citation !== part.citation) next = { ...part, citation };
+        if (citation !== part.citation) { next = { ...part, citation }; }
       } else if (part.type === 'connection') {
         const folders = part.folders.map((f) => { const citation = cite(f.citation); return citation === f.citation ? f : { ...f, citation }; });
         const page = gone.page && part.page?.id === gone.page ? null : part.page;
-        if (page !== part.page || folders.some((f, i) => f !== part.folders[i])) next = { ...part, folders, page };
+        if (page !== part.page || folders.some((f, i) => f !== part.folders[i])) { next = { ...part, folders, page }; }
       } else if (part.type === 'page' && gone.page && part.page.id === gone.page && part.available !== false) {
         next = { ...part, available: false };
       }
-      if (next !== part) changed = true;
+      if (next !== part) { changed = true; }
       return next;
     });
     return parts.some((p, i) => p !== m.parts[i]) ? { ...m, parts } : m;
@@ -199,18 +207,19 @@ export function forgetInChat(chat: KbChat, gone: Gone): KbChat {
 }
 
 /** Replace a part by its identity; tool call ids are local to one explicitly addressed answer. */
-export function replacePart(messages: KbMessage[], part: AnyMessagePart, messageId?: string | null): KbMessage[] | null {
+export function replacePart(messages: Array<KbMessage>, part: AnyMessagePart, messageId?: string | null): Array<KbMessage> | null {
   const tool = part.type === 'tool';
   const id = tool ? part.call_id : 'id' in part ? part.id : null;
-  if (!id || (tool && !messageId)) return null;
+  if (!id || (tool && !messageId)) { return null; }
   for (let i = 0; i < messages.length; i += 1) {
-    const m = messages[i]!;
-    if (messageId && m.id !== messageId) continue;
+    const m = messages[i];
+    if (!m) { continue; }
+    if (messageId && m.id !== messageId) { continue; }
     const at = partsOf(m).findIndex((p) => tool ? p.type === 'tool' && p.call_id === id
       : p.type === part.type && 'id' in p && p.id === id);
-    if (at < 0) continue;
+    if (at < 0) { continue; }
     const parts = m.parts.slice();
-    parts[at] = part as KbMessage['parts'][number];
+    parts[at] = part;
     const next = messages.slice();
     next[i] = { ...m, parts };
     return next;
@@ -222,7 +231,7 @@ function pendingPermissionIds(chat: KbChat | null | undefined): ReadonlySet<stri
   const ids = new Set<string>();
   for (const message of chat?.messages ?? []) {
     for (const part of message.parts) {
-      if (part.type === 'permission' && part.status === 'pending') ids.add(part.id);
+      if (part.type === 'permission' && part.status === 'pending') { ids.add(part.id); }
     }
   }
   return ids.size ? ids : undefined;
@@ -266,13 +275,13 @@ export function backgroundActivity(open: OpenChat | undefined) {
  * Apply long-poll events to a chat. A `message` event is a full snapshot; `delta` appends text;
  * `part_update` (0.3.1 P) replaces the part with the same id.
  */
-export function applyEvents(chat: KbChat, events: KbChatEvent[]): KbChat {
+export function applyEvents(chat: KbChat, events: Array<KbChatEvent>): KbChat {
   let messages = chat.messages;
   let title = chat.title;
   for (const event of events) {
-    const e = event as KbChatEventP;
+    const e = event;
     if (e.type === 'part_update') {
-      if (e.part) messages = replacePart(messages, e.part, e.message_id) ?? messages;
+      if (e.part) { messages = replacePart(messages, e.part, e.message_id) ?? messages; }
       continue;
     }
     if (e.type === 'removed') {
@@ -280,27 +289,28 @@ export function applyEvents(chat: KbChat, events: KbChatEvent[]): KbChat {
       continue;
     }
     if (e.type === 'title') {
-      if (e.text) title = e.text;
+      if (e.text) { title = e.text; }
       continue;
     }
     if ((e.type === 'message' || e.type === 'state') && e.message) {
       // The backend's copy of a question just sent replaces the one shown at once (bug 7).
-      if (e.message.role === 'user') messages = withoutLocal(messages);
+      if (e.message.role === 'user') { messages = withoutLocal(messages); }
       messages = upsertMessage(messages, e.message);
       continue;
     }
     const i = messages.findIndex((m) => m.id === e.message_id);
-    if (i < 0) continue;
-    const m = messages[i]!;
+    if (i < 0) { continue; }
+    const m = messages[i];
+    if (!m) { continue; }
     let next: KbMessage = m;
     if (e.type === 'delta' && e.text) {
       const parts = m.parts.slice();
-      const last = parts[parts.length - 1];
-      if (last && last.type === 'text') parts[parts.length - 1] = { type: 'text', text: last.text + e.text };
-      else parts.push({ type: 'text', text: e.text });
+      const last = parts.at(-1);
+      if (last && last.type === 'text') { parts[parts.length - 1] = { type: 'text', text: last.text + e.text }; }
+      else { parts.push({ type: 'text', text: e.text }); }
       next = { ...m, parts };
     } else if (e.type === 'part' && e.part) {
-      next = { ...m, parts: [...m.parts, e.part as KbMessage['parts'][number]] };
+      next = { ...m, parts: [...m.parts, e.part] };
     } else if (e.type === 'state' && e.text) {
       next = { ...m, state: e.text as KbMessage['state'] };
     }
@@ -334,13 +344,13 @@ export function createChatsStore(client: KbClient): ChatsStore {
      * regenerate, resume) is returned as it was created, and the long poll may already show more of
      * it (C-19): a copy already here is the same or newer, so it stays.
      */
-    const merge = (id: string, messages: KbMessage[], created?: KbMessage) => {
+    const merge = (id: string, messages: Array<KbMessage>, created?: KbMessage) => {
       const open = get().chats[id];
-      if (!open?.chat) return;
+      if (!open?.chat) { return; }
       // The backend's copy of a question replaces the one shown at once in the same update (bug 7).
       let next = messages.some((m) => m.role === 'user') ? withoutLocal(open.chat.messages) : open.chat.messages;
-      for (const m of messages) next = upsertMessage(next, m);
-      if (created && !next.some((m) => m.id === created.id)) next = upsertMessage(next, created);
+      for (const m of messages) { next = upsertMessage(next, m); }
+      if (created && !next.some((m) => m.id === created.id)) { next = upsertMessage(next, created); }
       const chat = { ...open.chat, messages: next, state: isAnswering({ messages: next }) ? 'answering' as const : 'idle' as const };
       const activity = created ? undefined : open.backgroundActivity;
       set((s) => ({ chats: { ...s.chats, [id]: { ...open, chat, backgroundActivity: activity } },
@@ -349,9 +359,9 @@ export function createChatsStore(client: KbClient): ChatsStore {
     /** A part the backend answered with: in place in its chat; the list's waiting mark follows. */
     const putPart = (chatId: string, part: AnyMessagePart) => {
       const open = get().chats[chatId];
-      if (!open?.chat) return;
+      if (!open?.chat) { return; }
       const messages = replacePart(open.chat.messages, part);
-      if (!messages) return;
+      if (!messages) { return; }
       const chat = { ...open.chat, messages };
       const waiting = waitingOf(chat, open.stalePermissionIds);
       set((s) => ({
@@ -362,17 +372,9 @@ export function createChatsStore(client: KbClient): ChatsStore {
     const supersedeQuestions = (chatId: string) => {
       const open = get().chats[chatId];
       for (const m of open?.chat?.messages ?? []) {
-        for (const p of partsOf(m)) if (p.type === 'question' && p.status === 'pending') putPart(chatId, { ...p, status: 'superseded' });
+        for (const p of partsOf(m)) { if (p.type === 'question' && p.status === 'pending') { putPart(chatId, { ...p, status: 'superseded' }); } }
       }
     };
-    const act = async <T,>(fn: () => Promise<T>): Promise<ActionResult<T>> => {
-      try {
-        return { ok: true, value: await fn() };
-      } catch (error) {
-        return { ok: false, error: errorText(error) };
-      }
-    };
-
     return {
       list: [],
       listLoad: 'idle',
@@ -402,7 +404,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
 
       startListPoll: () => longPoll(async (cursor, wait, signal) => {
         const res = await client.call('GET /kb/chats/events', { query: { after: cursor, wait } });
-        if (signal.aborted) return { cursor, changed: false };
+        if (signal.aborted) { return { cursor, changed: false }; }
         if (res.chats.length) {
           set((s) => {
             const byId = new Map(s.list.map((c) => [c.id, c]));
@@ -430,9 +432,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
                     title: c.title,
                     pinned: c.pinned,
                     unread: c.unread,
-                    ...(useSummary
-                      ? { state: c.state, waiting_for_user: (c as KbChatSummaryP).waiting_for_user }
-                      : {}),
+                    ...(useSummary && { state: c.state, waiting_for_user: (c).waiting_for_user }),
                   },
                 };
               }
@@ -446,7 +446,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
 
       open: (id) => {
         const prevId = get().currentId;
-        if (prevId && prevId !== id) beforeSwitch?.(prevId);
+        if (prevId && prevId !== id) { beforeSwitch?.(prevId); }
         if (!id) {
           set({ currentId: null, allTabsClosed: false });
           return;
@@ -462,17 +462,17 @@ export function createChatsStore(client: KbClient): ChatsStore {
             allTabsClosed: false,
           };
         });
-        if (!get().chats[id]) void get().load(id);
+        if (!get().chats[id]) { void get().load(id); }
       },
 
       selectTab: (chatId) => {
         const s = get();
-        if (!s.openTabIds.includes(chatId)) return false;
-        if (s.currentId && s.currentId !== chatId) beforeSwitch?.(s.currentId);
+        if (!s.openTabIds.includes(chatId)) { return false; }
+        if (s.currentId && s.currentId !== chatId) { beforeSwitch?.(s.currentId); }
         if (s.currentId !== chatId || s.allTabsClosed) {
           set({ currentId: chatId, allTabsClosed: false });
         }
-        if (!get().chats[chatId]) void get().load(chatId);
+        if (!get().chats[chatId]) { void get().load(chatId); }
         return true;
       },
 
@@ -483,7 +483,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           return { closed: false, wasActive: false, nextActiveId: s.currentId, focusId: null };
         }
         const wasActive = s.currentId === chatId;
-        if (wasActive) beforeSwitch?.(chatId);
+        if (wasActive) { beforeSwitch?.(chatId); }
         const nextOpenIds = s.openTabIds.filter((x) => x !== chatId);
         const nextActiveId = wasActive ? adj.nextActiveId : s.currentId;
         const nextHistory = [...s.closedTabHistory.filter((x) => x !== chatId), chatId];
@@ -494,7 +494,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           lastClosedTabId: chatId,
           allTabsClosed: false,
         });
-        if (wasActive && nextActiveId && !get().chats[nextActiveId]) void get().load(nextActiveId);
+        if (wasActive && nextActiveId && !get().chats[nextActiveId]) { void get().load(nextActiveId); }
         return {
           closed: true,
           wasActive,
@@ -505,13 +505,13 @@ export function createChatsStore(client: KbClient): ChatsStore {
 
       reopenLastTab: () => {
         const id = get().lastClosedTabId;
-        if (!id) return null;
+        if (!id) { return null; }
         get().open(id);
         return id;
       },
 
       setReadingAnchor: (chatId, anchor) => {
-        if (!chatId) return;
+        if (!chatId) { return; }
         set((s) => ({
           readingAnchors: { ...s.readingAnchors, [chatId]: anchor },
         }));
@@ -521,7 +521,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
 
       clearReadingAnchor: (chatId) => {
         set((s) => {
-          if (!(chatId in s.readingAnchors)) return s;
+          if (!(chatId in s.readingAnchors)) { return s; }
           const next = { ...s.readingAnchors };
           delete next[chatId];
           return { readingAnchors: next };
@@ -531,7 +531,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
       registerBeforeSwitch: (listener) => {
         beforeSwitch = listener;
         return () => {
-          if (beforeSwitch === listener) beforeSwitch = null;
+          if (beforeSwitch === listener) { beforeSwitch = null; }
         };
       },
 
@@ -552,13 +552,14 @@ export function createChatsStore(client: KbClient): ChatsStore {
 
       follow: (id) => longPoll(async (_cursor, wait, signal) => {
         const open = get().chats[id];
-        if (!open?.chat) return { cursor: 0, changed: false };
+        if (!open?.chat) { return { cursor: 0, changed: false }; }
         const after = open.chat.cursor;
         const res = await client.call('GET /kb/chats/{chat_id}/events', { path: { chat_id: id }, query: { after, wait } });
-        if (signal.aborted) return { cursor: after, changed: false };
+        if (signal.aborted) { return { cursor: after, changed: false }; }
         const now = get().chats[id];
-        if (!now?.chat) return { cursor: res.cursor, changed: false };
-        const fresh = res.events.filter((e) => e.seq > now.chat!.cursor);
+        if (!now?.chat) { return { cursor: res.cursor, changed: false }; }
+        const current = now.chat;
+        const fresh = res.events.filter((e) => e.seq > current.cursor);
         if (fresh.length) {
           const chat = applyEvents(now.chat, fresh);
           // A replay of the same streaming answer can update its text without advancing activity.
@@ -586,29 +587,29 @@ export function createChatsStore(client: KbClient): ChatsStore {
           let activate = !scoped || (get().currentId === null && !get().allTabsClosed);
           // A new draft can finish in the background if the user leaves while its chat is being created.
           const unsubscribe = scoped ? store.subscribe((next) => {
-            if (next.currentId !== null || next.allTabsClosed) activate = false;
+            if (next.currentId !== null || next.allTabsClosed) { activate = false; }
           }) : undefined;
           try {
             const chat = await client.call('POST /kb/chats', {
-              body: { ...(draft ? { engine: draft.engine, model: draft.model, effort: draft.effort } : {}),
-                ...(rules ? { search_rules: { web: rules.web, sources_only: rules.sources_only,
-                  sources: rules.sources.map((s) => s.id), excluded: rules.excluded.map((s) => s.id), as_global: false } } : {}) },
+              body: { ...(draft && { engine: draft.engine, model: draft.model, effort: draft.effort }),
+                ...(rules && { search_rules: { web: rules.web, sources_only: rules.sources_only,
+                  sources: rules.sources.map((s) => s.id), excluded: rules.excluded.map((s) => s.id), as_global: false } }) },
             });
             putChat(chat);
             id = chat.id;
             const prevId = get().currentId;
-            if (activate && prevId && prevId !== id) beforeSwitch?.(prevId);
+            if (activate && prevId && prevId !== id) { beforeSwitch?.(prevId); }
             // Creation commits before message admission. Move draft ownership even when its tab stays inactive.
             options.onDraftChatCreated?.(id);
             // A chat asked from ⌘K leaves New chat's own agent choice alone.
             set((s) => {
               if (!activate) {
-                return s.allTabsClosed || s.openTabIds.includes(id!) ? s : { openTabIds: [...s.openTabIds, id!] };
+                return s.allTabsClosed || s.openTabIds.includes(chat.id) ? s : { openTabIds: [...s.openTabIds, chat.id] };
               }
-              const nextOpenIds = s.openTabIds.includes(id!) ? s.openTabIds : [...s.openTabIds, id!];
-              const nextHistory = s.closedTabHistory.filter((x) => x !== id);
+              const nextOpenIds = s.openTabIds.includes(chat.id) ? s.openTabIds : [...s.openTabIds, chat.id];
+              const nextHistory = s.closedTabHistory.filter((x) => x !== chat.id);
               return {
-                currentId: id,
+                currentId: chat.id,
                 openTabIds: nextOpenIds,
                 closedTabHistory: nextHistory,
                 lastClosedTabId: nextHistory.at(-1) ?? null,
@@ -628,16 +629,17 @@ export function createChatsStore(client: KbClient): ChatsStore {
         // A microtask, not now: the click that sent it finishes its own render first (the Send arrow,
         // Resend's turn), then the question shows — still before the next frame.
         queueMicrotask(() => {
-          const shown = get().chats[chatId]?.chat;
-          if (settled || !shown) return;
+          const open = get().chats[chatId];
+          const shown = open?.chat;
+          if (settled || !shown) { return; }
           const messages = [...withoutLocal(shown.messages), ...localPair(shown, input)];
-          set((s) => ({ chats: { ...s.chats, [chatId]: { ...s.chats[chatId]!, chat: { ...shown, messages, state: 'answering' } } } }));
+          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...shown, messages, state: 'answering' } } } }));
         });
         const dropLocal = () => {
           const open = get().chats[chatId];
-          if (!open?.chat) return;
+          if (!open?.chat) { return; }
           const messages = withoutLocal(open.chat.messages);
-          if (messages === open.chat.messages) return;
+          if (messages === open.chat.messages) { return; }
           const chat = { ...open.chat, messages, state: isAnswering({ messages }) ? 'answering' as const : 'idle' as const };
           set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat } } }));
         };
@@ -645,9 +647,9 @@ export function createChatsStore(client: KbClient): ChatsStore {
           const res = await client.call('POST /kb/chats/{chat_id}/messages', {
             path: { chat_id: chatId },
             body: { text: input.text, mentions: input.mentions, quotes: input.quotes, attachments: input.attachments, context,
-              ...(input.selection ? { selection: input.selection } : {}),
-              ...(input.text_only ? { text_only: true } : {}),
-              ...(options.expectedTarget ? { expected_target: options.expectedTarget } : {}) },
+              ...(input.selection && { selection: input.selection }),
+              ...(input.text_only && { text_only: true }),
+              ...(options.expectedTarget && { expected_target: options.expectedTarget }) },
           });
           settled = true;
           // Q-A2: a message of your own closes a waiting question (its part_update confirms it).
@@ -661,28 +663,29 @@ export function createChatsStore(client: KbClient): ChatsStore {
           dropLocal(); // the field gets the text back (Composer)
           return {
             ok: false, error: errorText(error),
-            ...(error instanceof KbApiError && error.visualRefusal ? { visualRefusal: error.visualRefusal } : {}),
+            ...(error instanceof KbApiError && error.visualRefusal && { visualRefusal: error.visualRefusal }),
           };
         }
       },
 
       stop: (chatId, messageId, intent = 'answer') => act(async () => {
-        if (isLocal(messageId)) return; // not started on the backend yet: nothing to stop there
+        if (isLocal(messageId)) { return; } // not started on the backend yet: nothing to stop there
         const m = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/stop', { path: { chat_id: chatId, message_id: messageId } });
         // Shaping settles through Save. The Stop snapshot can predate newer answer events.
-        if (intent === 'answer') merge(chatId, [m]);
+        if (intent === 'answer') { merge(chatId, [m]); }
       }),
       edit: (chatId, messageId, input) => act(async () => {
         const res = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/edit', {
           path: { chat_id: chatId, message_id: messageId },
           body: { text: input.text, mentions: input.mentions, quotes: input.quotes, attachments: input.attachments,
-            ...(input.text_only ? { text_only: true } : {}) },
+            ...(input.text_only && { text_only: true }) },
         });
         const open = get().chats[chatId];
-        if (open?.chat) {
+        const current = open?.chat;
+        if (current) {
           // What followed the question is gone (the `removed` events say the same to other windows).
-          const kept = open.chat.messages.filter((m) => m.seq <= res.user.seq || m.id === res.assistant.id);
-          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...open.chat!, messages: kept } } } }));
+          const kept = current.messages.filter((m) => m.seq <= res.user.seq || m.id === res.assistant.id);
+          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...current, messages: kept } } } }));
         }
         merge(chatId, [res.user], res.assistant);
       }),
@@ -694,9 +697,10 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const res = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/resume', { path: { chat_id: chatId, message_id: messageId } });
         // The new answer takes the interrupted one's place (2026-10-21; `removed` tells other windows).
         const open = get().chats[chatId];
-        if (open?.chat) {
-          const kept = open.chat.messages.filter((m) => m.id !== messageId);
-          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...open.chat!, messages: kept } } } }));
+        const current = open?.chat;
+        if (current) {
+          const kept = current.messages.filter((m) => m.id !== messageId);
+          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...current, messages: kept } } } }));
         }
         merge(chatId, [], res.assistant);
       }),
@@ -704,7 +708,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const ref = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/save', { path: { chat_id: chatId, message_id: messageId } });
         const open = get().chats[chatId];
         const m = open?.chat?.messages.find((x) => x.id === messageId);
-        if (m) merge(chatId, [{ ...m, saved_page_id: ref.id }]);
+        if (m) { merge(chatId, [{ ...m, saved_page_id: ref.id }]); }
         return ref;
       }),
       saveChat: (chatId) => act(() => client.call('POST /kb/chats/{chat_id}/save', { path: { chat_id: chatId } })),
@@ -742,10 +746,10 @@ export function createChatsStore(client: KbClient): ChatsStore {
             readingAnchors: nextAnchors,
           };
         });
-        if (wasActive && nextCurrentId && !get().chats[nextCurrentId]) void get().load(nextCurrentId);
+        if (wasActive && nextCurrentId && !get().chats[nextCurrentId]) { void get().load(nextCurrentId); }
       }),
       markRead: async (chatId) => {
-        if (!get().list.find((c) => c.id === chatId)?.unread) return;
+        if (!get().list.find((c) => c.id === chatId)?.unread) { return; }
         patchSummary(chatId, { unread: false });
         try {
           await client.call('POST /kb/chats/{chat_id}/read', { path: { chat_id: chatId } });
@@ -775,7 +779,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         if (permissionNeedsDetail(state, chatId, partId) || !pendingPermissionIds(state.chats[chatId]?.chat)?.has(partId)) {
           throw new Error('This permission request is no longer available.');
         }
-        if (state.permissionDecisionsInFlight[partId]) throw new Error('A decision for this request is being sent.');
+        if (state.permissionDecisionsInFlight[partId]) { throw new Error('A decision for this request is being sent.'); }
         set({ permissionDecisionsInFlight: { ...state.permissionDecisionsInFlight, [partId]: body.decision } });
         try {
           const part = await decidePermission(client, partId, body);
@@ -806,7 +810,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const chats: Record<string, OpenChat> = {};
         for (const [id, open] of Object.entries(s.chats)) {
           const chat = open.chat ? forgetInChat(open.chat, gone) : null;
-          if (chat !== open.chat) changed = true;
+          if (chat !== open.chat) { changed = true; }
           chats[id] = chat === open.chat ? open : { ...open, chat };
         }
         return changed ? { chats } : {};

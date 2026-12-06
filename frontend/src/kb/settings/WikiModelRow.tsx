@@ -10,14 +10,14 @@ import { Button } from '../ui';
 const short = (engine: EngineId) => ENGINE_NAME[engine].replace(' Agent', '');
 
 /** "Codex, GPT-5.6-luna-mini, High" — what the wiki jobs will use, in words. */
-function described(wiki: KbWikiSettings, agents: KbAgents): { engine: EngineId | null; parts: string[] } {
-  if (!wiki.wiki_engine) return { engine: null, parts: ['Default agent’s own setting'] };
+function described(wiki: KbWikiSettings, agents: KbAgents): { engine: EngineId | null; parts: Array<string> } {
+  if (!wiki.wiki_engine) { return { engine: null, parts: ['Default agent’s own setting'] }; }
   const agent = agentOf(agents, wiki.wiki_engine);
   const model = agent?.models.find((m) => m.id === wiki.wiki_model);
   const parts = [short(wiki.wiki_engine)];
-  if (!wiki.wiki_model) parts.push('agent’s own setting');
-  else parts.push(model ? modelName(model) : wiki.wiki_model);
-  if (wiki.wiki_model && wiki.wiki_effort) parts.push(effortLabel(wiki.wiki_effort));
+  if (!wiki.wiki_model) { parts.push('agent’s own setting'); }
+  else { parts.push(model ? modelName(model) : wiki.wiki_model); }
+  if (wiki.wiki_model && wiki.wiki_effort) { parts.push(effortLabel(wiki.wiki_effort)); }
   return { engine: wiki.wiki_engine, parts };
 }
 
@@ -42,7 +42,7 @@ export function WikiModelRow({ label }: { label: string }) {
       </span>
     );
   }
-  if (!wiki.value || !agents) return <span className="kb-muted" role="status">Reading…</span>;
+  if (!wiki.value || !agents) { return <span className="kb-muted" role="status">Reading…</span>; }
   const value = wiki.value;
   const save = async (next: KbWikiSettingsUpdate) => {
     setBusy(true);
@@ -79,7 +79,7 @@ export function WikiModelRow({ label }: { label: string }) {
         <div className="kb-wiki-effort">
           <span>Reasoning</span>
           <EffortPicker efforts={model.efforts} value={value.wiki_effort ?? model.default_effort}
-            onChange={(effort) => { if (!busy) void save({ wiki_effort: effort }); }} />
+            onChange={(effort) => { if (!busy) { void save({ wiki_effort: effort }); } }} />
         </div>
       )}
     </div>
@@ -90,7 +90,7 @@ export function WikiModelRow({ label }: { label: string }) {
 export function WikiModelNote() {
   const wiki = useSettings((s) => s.wiki.value);
   const agents = useAgents((s) => s.agents);
-  if (!wiki || !agents) return null;
+  if (!wiki || !agents) { return null; }
   const chosen = wiki.wiki_engine ? agentOf(agents, wiki.wiki_engine) : undefined;
   if (chosen && wiki.wiki_model && !chosen.models.some((m) => m.id === wiki.wiki_model)) {
     return (

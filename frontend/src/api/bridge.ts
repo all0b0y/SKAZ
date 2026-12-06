@@ -163,7 +163,7 @@ export interface BridgeApi {
   /** Native save dialog for a text file; `saved: false` when the user cancelled. */
   saveTextFile?(file: TextFileSave): Promise<{ saved: boolean; path?: string }>;
   /** Native chooser for material files (PDF, DOCX, text, images, audio, video); empty when cancelled. */
-  chooseMaterialFiles?(): Promise<MaterialFileChoice[]>;
+  chooseMaterialFiles?(): Promise<Array<MaterialFileChoice>>;
   /** Scoped 0.4.1 intake boundary for V2 (native picker batch, drop via webUtils, clipboard validation, selection import & HEIC preview). */
   nativeIntake?: NativeIntakeApi;
   /** Native PCM lifecycle, authenticated and bounded in Electron main. */

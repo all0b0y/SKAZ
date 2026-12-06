@@ -31,8 +31,8 @@ afterEach(() => vi.useRealTimers());
 describe('Call times are measured by the backend and survive reopening', () => {
   it('a call already running when opened counts from its actual start, not when it appeared on screen', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(START + 3_000);
-    const running = { ...tool('c', 'running'), started_at: new Date(START + 1_000).toISOString() };
+    vi.setSystemTime(START + 3000);
+    const running = { ...tool('c', 'running'), started_at: new Date(START + 1000).toISOString() };
     const { container } = render(<ThoughtLine message={message(running, 'streaming')} head={null} />);
     expect(container.querySelector('.kb-call__time')).toHaveTextContent('2.0 s');
     act(() => { vi.advanceTimersByTime(500); });
@@ -40,7 +40,7 @@ describe('Call times are measured by the backend and survive reopening', () => {
   });
 
   it('a completed call reopened later shows only its stored duration, never a new stopwatch', async () => {
-    const complete = { ...tool('c', 'done'), started_at: new Date(START).toISOString(), duration_ms: 2_450 };
+    const complete = { ...tool('c', 'done'), started_at: new Date(START).toISOString(), duration_ms: 2450 };
     const { container } = render(<ThoughtLine message={message(complete, 'done')} head={null} />);
     await userEvent.setup().click(screen.getByRole('button'));
     expect(container.querySelector('.kb-call__time')).toHaveTextContent('2.4 s');

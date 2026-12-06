@@ -35,7 +35,8 @@ function readLegend(legend: HTMLElement): Array<[string, Array<[string, string]>
   return Array.from(legend.querySelectorAll<HTMLElement>('[data-legend-group]')).map((group) => [
     within(group).getByRole('heading').textContent ?? '',
     within(group).getAllByRole('term').map((dt) => {
-      const dd = dt.nextElementSibling as HTMLElement;
+      const dd = dt.nextElementSibling;
+      if (!dd) { throw new Error('Missing definition'); }
       expect(dd.tagName).toBe('DD');
       expect(dd).toHaveAttribute('title', dd.textContent);
       return [dt.querySelector('.kb-visually-hidden')?.textContent ?? '', dd.textContent ?? ''];
@@ -83,7 +84,7 @@ describe('Wiki terms: the legend on “?” (wiki-terms v1, variant A)', () => {
     help.focus();
     await user.keyboard('{Enter}');
     let legend = await screen.findByRole('dialog', { name: 'What the wiki labels mean' });
-    await waitFor(() => expect(legend).toContainElement(document.activeElement as HTMLElement));
+    await waitFor(() => expect(legend.contains(document.activeElement)).toBe(true));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'What the wiki labels mean' })).not.toBeInTheDocument());
     expect(help).toHaveFocus();
@@ -120,14 +121,15 @@ describe('Wiki terms: the legend on “?” (wiki-terms v1, variant A)', () => {
   });
 });
 
+async function openSettings() {
+  const r = renderKb({ world: docWorld() });
+  await screen.findByRole('navigation', { name: 'Sections' });
+  fireEvent.keyDown(window, { key: ',', metaKey: true });
+  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  return { ...r, dialog };
+}
+
 describe('Settings → Wiki → Help → Wiki terms', () => {
-  async function openSettings() {
-    const r = renderKb({ world: docWorld() });
-    await screen.findByRole('navigation', { name: 'Sections' });
-    fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-    return { ...r, dialog };
-  }
 
   it('the long list is gone; the last group “Help” has one row whose “Show…” opens the same legend', async () => {
     const user = userEvent.setup();

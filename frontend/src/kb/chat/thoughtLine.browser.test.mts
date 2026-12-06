@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { after, before, test, type TestContext } from 'node:test';
-import { chromium, expect, type Browser, type Page } from '@playwright/test';
-import { createServer, type ViteDevServer } from 'vite';
+import { after, before, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { chromium, expect } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import type { FakeWorld } from '../test/fakeKb';
 
 declare global {
@@ -34,11 +37,11 @@ after(async () => {
 
 async function openChat(t: TestContext, longHistory = false, reducedMotion: 'reduce' | 'no-preference' = 'no-preference') {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, reducedMotion });
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/*', (route) => {
-    if (new URL(route.request().url()).origin === origin) return route.continue();
+    if (new URL(route.request().url()).origin === origin) { return route.continue(); }
     errors.push('External request: ' + route.request().url());
     return route.abort();
   });
@@ -196,7 +199,7 @@ test('a mounted full-motion answer follows live media preference changes on each
     await trigger.hover();
     await expect(chip).toHaveCSS('animation-name', preference === 'reduce' ? 'none' : 'kb-early-chip-in');
     await expect(chip).toHaveCSS('animation-delay', preference === 'reduce' ? '0s' : '0.04s');
-    if (preference === 'reduce') await expect(page.locator('.kb-thought__earlier-fold')).toHaveCSS('transition-property', 'opacity');
+    if (preference === 'reduce') { await expect(page.locator('.kb-thought__earlier-fold')).toHaveCSS('transition-property', 'opacity'); }
     await page.mouse.move(0, 0);
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   }

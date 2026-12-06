@@ -6,7 +6,7 @@ import { chatWorld } from '../test/fixtures';
 import type { FakeWorld } from '../test/fakeKb';
 
 type Call = { method: string; path: string; body?: unknown };
-const sent = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path));
+const sent = (calls: Array<Call>) => calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path));
 const GROUP = 'Quick questions about the recording';
 
 async function setup(world: FakeWorld = chatWorld()) {

@@ -26,7 +26,7 @@ export interface PersistenceQueueState {
   inFlight: number | null;
   completed: number;
   duplicates: number;
-  failed: PersistenceFailure[];
+  failed: Array<PersistenceFailure>;
   /** Chunks refused for good: past the protected slots, or after such a gap (they can never be stored in order). */
   droppedCount: number;
   /** Recording time those chunks covered. */
@@ -54,7 +54,7 @@ export interface PersistenceQueueOptions {
 const DEFAULT_MAX_PENDING = 64;
 const DEFAULT_MAX_ATTEMPTS = 4;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-const backoff = (attempt: number): number => Math.min(8_000, 250 * 2 ** (attempt - 1));
+const backoff = (attempt: number): number => Math.min(8000, 250 * 2 ** (attempt - 1));
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
 function validateAck(chunk: AudioChunk, ack: PersistedAudioAck): void {
@@ -71,7 +71,7 @@ function validateAck(chunk: AudioChunk, ack: PersistedAudioAck): void {
 
 /** Bounded raw-WAV FIFO. Bytes leave after a validated backend receipt; transient PCM is not archived. */
 export class PersistenceQueue {
-  private readonly items: QueueItem[] = [];
+  private readonly items: Array<QueueItem> = [];
   private current: QueueItem | null = null;
   private processing = false;
   private blocked = false;
@@ -126,7 +126,9 @@ export class PersistenceQueue {
       this.protectedOverflow += 1;
       this.items.push({ chunk, attempts: 0 });
       this.emit();
-      if (firstOverflow) this.options.onBlocked?.();
+      if (firstOverflow) {
+        this.options.onBlocked?.();
+      }
       return false;
     }
     this.items.push({ chunk, attempts: 0 });
@@ -136,16 +138,24 @@ export class PersistenceQueue {
   }
 
   retryFailed(): void {
-    if (!this.blocked) return;
+    if (!this.blocked) {
+      return;
+    }
     this.blocked = false;
-    if (this.items[0]) this.items[0].attempts = 0;
+    if (this.items[0]) {
+      this.items[0].attempts = 0;
+    }
     this.emit();
     void this.run();
   }
 
   drain(): Promise<boolean> {
-    if (this.blocked) return Promise.resolve(false);
-    if (!this.processing && this.retainedRawCount() === 0) return Promise.resolve(true);
+    if (this.blocked) {
+      return Promise.resolve(false);
+    }
+    if (!this.processing && this.retainedRawCount() === 0) {
+      return Promise.resolve(true);
+    }
     return new Promise((resolve) => this.drainWaiters.push(resolve));
   }
 
@@ -155,11 +165,15 @@ export class PersistenceQueue {
 
   private settle(saved: boolean): void {
     const waiters = this.drainWaiters.splice(0);
-    for (const resolve of waiters) resolve(saved);
+    for (const resolve of waiters) {
+      resolve(saved);
+    }
   }
 
   private async run(): Promise<void> {
-    if (this.processing || this.blocked) return;
+    if (this.processing || this.blocked) {
+      return;
+    }
     this.processing = true;
     while (this.items.length > 0 && !this.blocked) {
       const item = this.items.shift()!;
@@ -174,7 +188,9 @@ export class PersistenceQueue {
           validateAck(item.chunk, ack);
           this.lastError = null;
           this.completed += 1;
-          if (ack.duplicate) this.duplicates += 1;
+          if (ack.duplicate) {
+            this.duplicates += 1;
+          }
           this.options.onStored?.(item.chunk, ack);
           stored = true;
         } catch (error) {

@@ -4,9 +4,8 @@ import errorUrl from '../../assets/sounds/error.wav';
 import materialsUrl from '../../assets/sounds/materials.wav';
 import { isLive } from '../recording/recordingStore';
 import { useServices } from '../state/context';
-import {
-  answerDone, answerRunning, finished, materialDone, materialRunning, shouldPlay, type SoundEvent, type Tracked, type UiSound,
-} from './soundRules';
+import { answerDone, answerRunning, finished, materialDone, materialRunning, shouldPlay } from './soundRules';
+import type { SoundEvent, Tracked, UiSound } from './soundRules';
 
 /**
  * Plays the three UI sounds (Settings → Appearance → Sounds). Watches the stores the app already
@@ -26,7 +25,7 @@ export function UiSounds() {
     let answers = new Map<string, Tracked>();
     let materials = new Map<string, Tracked>();
     const lastPlayed: Partial<Record<UiSound, number>> = {};
-    const play = (events: SoundEvent[]) => {
+    const play = (events: Array<SoundEvent>) => {
       for (const e of events) {
         const rec = recording.getState();
         const ok = shouldPlay(e.sound, {
@@ -36,7 +35,7 @@ export function UiSounds() {
           capturingSystemAudio: isLive(rec.phase) && rec.options.systemAudio,
         });
         const now = Date.now();
-        if (!ok || now - (lastPlayed[e.sound] ?? 0) < REPEAT_MS) continue;
+        if (!ok || now - (lastPlayed[e.sound] ?? 0) < REPEAT_MS) { continue; }
         lastPlayed[e.sound] = now;
         try {
           const audio = new Audio(URLS[e.sound]);

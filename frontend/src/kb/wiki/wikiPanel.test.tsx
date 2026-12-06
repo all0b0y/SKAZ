@@ -28,7 +28,7 @@ describe('Wiki panel: search, Index and Log (B20)', () => {
     expect(field).toHaveAttribute('aria-activedescendant', within(list).getAllByRole('option')[1]!.id);
     await user.keyboard('{ArrowUp}{Enter}');
     const doc = await screen.findByRole('complementary', { name: 'Document' });
-    expect(await within(doc).findByRole('heading', { level: 2 })).toHaveTextContent(within(list).getAllByRole('option')[0]!.querySelector('.kb-wsearch__title')!.textContent!);
+    expect(await within(doc).findByRole('heading', { level: 2 })).toHaveTextContent(within(list).getAllByRole('option')[0]!.querySelector('.kb-wsearch__title')!.textContent);
     await user.click(field);
     await user.keyboard('{Escape}');
     expect(field).toHaveValue('');
@@ -74,7 +74,7 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     expect(screen.getByRole('button', { name: /^Concepts/ })).toHaveAttribute('aria-expanded', 'true');
     const grid = await screen.findByRole('grid', { name: 'Concepts' });
     const rowOf = (name: string) => within(grid).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const tick = async (...names: string[]) => { for (const n of names) await user.click(rowOf(n).querySelector('[data-sel-box]')!); };
+    const tick = async (...names: Array<string>) => { for (const n of names) { await user.click(rowOf(n).querySelector('[data-sel-box]')!); } };
     return { ...r, user, grid, rowOf, tick };
   }
 
@@ -205,7 +205,7 @@ describe('Wiki kind sections fold in place (decisions 24 «Wiki», 27)', () => {
     await screen.findByRole('heading', { name: 'Sections', level: 3 });
     const empty = ['Concepts', 'Notes', 'Analyses', 'Folder overviews']
       .map((name) => within(side()).getByRole('button', { name: new RegExp(`^${name}\\s*\\d+$`) }))
-      .find((h) => h.textContent!.endsWith('0'));
+      .find((h) => h.textContent.endsWith('0'));
     expect(empty, 'the doc world has a kind with no pages').toBeTruthy();
     await user.click(empty!);
     const body = document.getElementById(empty!.getAttribute('aria-controls')!)!;

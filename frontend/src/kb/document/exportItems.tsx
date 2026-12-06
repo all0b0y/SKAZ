@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { errorText } from '../api/client';
 import { Button, Modal } from '../ui';
 import { useServices } from '../state/context';
@@ -14,12 +14,12 @@ const folderName = (path: string) => path.split('/').filter(Boolean).pop() ?? pa
  * library; a non-empty one only after a yes), then `POST /kb/export/items` writes one file per item.
  * `run` is null where the host can't choose a folder (outside the desktop app).
  */
-export function useExportItems(): { run: ((items: ExportRef[]) => void) | null; dialog: ReactNode } {
+export function useExportItems() {
   const { bridge, client, ui } = useServices();
-  const [confirm, setConfirm] = useState<{ path: string; entries: number; items: ExportRef[] } | null>(null);
+  const [confirm, setConfirm] = useState<{ path: string; entries: number; items: Array<ExportRef> } | null>(null);
   const toast = ui.getState().showToast;
 
-  const write = async (path: string, items: ExportRef[], overwrite: boolean) => {
+  const write = async (path: string, items: Array<ExportRef>, overwrite: boolean) => {
     try {
       const res = await client.call('POST /kb/export/items', { body: { path, items, overwrite } });
       const result = { done: res.written.map((w) => w.id), skipped: res.skipped.map((s) => ({ id: s.id, reason: s.reason })) };
@@ -28,17 +28,17 @@ export function useExportItems(): { run: ((items: ExportRef[]) => void) | null; 
         text: res.skipped.length ? `${resultText('Exported', result, 'file')} · in «${where}»` : `Exported ${countOf(res.written.length, 'file')} to «${where}»`,
         tone: res.skipped.length ? 'problem' : 'done',
         action: bridge.showInFinder && res.written.length
-          ? { label: 'Show in Finder', run: () => void bridge.showInFinder!({ kind: 'export', path }).catch(() => false) } : undefined,
+          ? { label: 'Show in Finder', run: () => void bridge.showInFinder?.({ kind: 'export', path }).catch(() => false) } : undefined,
       });
     } catch (error) {
       toast({ text: `Couldn’t export: ${errorText(error)}`, tone: 'problem' });
     }
   };
 
-  const run = async (items: ExportRef[]) => {
-    if (!items.length || !bridge.chooseExportFolder) return;
+  const run = async (items: Array<ExportRef>) => {
+    if (!items.length || !bridge.chooseExportFolder) { return; }
     const path = await bridge.chooseExportFolder().catch(() => null);
-    if (!path) return;
+    if (!path) { return; }
     try {
       const target = await client.call('GET /kb/export/target', { query: { path } });
       if (target.reason) { toast({ text: target.reason, tone: 'problem' }); return; }
@@ -65,5 +65,5 @@ export function useExportItems(): { run: ((items: ExportRef[]) => void) | null; 
       )}
     </Modal>
   );
-  return { run: bridge.chooseExportFolder ? (items) => void run(items) : null, dialog };
+  return { run: bridge.chooseExportFolder ? (items: Array<ExportRef>) => void run(items) : null, dialog };
 }

@@ -12,7 +12,7 @@ export function NewCardsRow({ label }: { label: string }) {
   useEffect(() => {
     let live = true;
     studyApi.settings(client).then((s) => { if (live) { setSaved(s.new_per_day); setValue(String(s.new_per_day)); } },
-      (e: unknown) => { if (live) setError(errorText(e)); });
+      (error_: unknown) => { if (live) { setError(errorText(error_)); } });
     return () => { live = false; };
   }, [client]);
   const save = async () => {
@@ -27,8 +27,8 @@ export function NewCardsRow({ label }: { label: string }) {
       setSaved(s.new_per_day);
       setValue(String(s.new_per_day));
       setError(null);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     }
   };
   return (

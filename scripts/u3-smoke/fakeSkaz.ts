@@ -9,12 +9,12 @@ import { docWorld } from '../../frontend/src/kb/test/fixtures';
 
 const world = docWorld();
 const native = fakeNative();
-const unknown: string[] = [];
+const unknown: Array<string> = [];
 
 const skaz = {
   request: async (req: BridgeRequest): Promise<JsonResponse<unknown>> => {
     const answer = serveFake(world, req);
-    if (answer) return answer;
+    if (answer) { return answer; }
     if (req.method === 'POST' && req.path === '/kb/chats/visual-preflight') {
       const body = req.body as KbVisualPreflightRequest | undefined;
       // U3 opens materials beside an empty composer. This context alone has no visual intent.
@@ -47,7 +47,7 @@ const skaz = {
   chooseStorageRoot: async () => null,
   // "+ Material" → choose on the computer: a document with audio and video (QA B11 layout).
   chooseMaterialFiles: async () => [
-    { path: '/Users/me/Downloads/good.pdf', name: 'good.pdf', size: 3_000 },
+    { path: '/Users/me/Downloads/good.pdf', name: 'good.pdf', size: 3000 },
     { path: '/Users/me/Downloads/speech.wav', name: 'speech.wav', size: 223_000 },
     { path: '/Users/me/Downloads/clip.mp4', name: 'clip.mp4', size: 67_000 },
   ],

@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { auditPanes } from './paneAudit';
 
 // X6 in a real browser on the shared fake backend (frontend/src/kb/test/harness.tsx, as kb-u2/x4):
@@ -18,7 +20,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 const SEMINAR = 'Seminar Assignment 2 - The Maplewood Boardroom Dilemma';
 const BLACKROCK = 'BlackRock Investment Stewardship Report 2025';
@@ -26,29 +28,33 @@ const BLACKROCK = 'BlackRock Investment Stewardship Report 2025';
 type Cite = { material_id: string; seg: number; available: boolean; material_title: string; start_ms: null; end_ms: null; page: number; quote: string };
 type Fake = {
   world: {
-    chats: Array<{ id: string; messages: Array<{ parts: unknown[] }> }>;
-    pages: Array<{ id: string; title: string; blocks: Array<{ citations: Cite[]; text: string; title: string | null }>; sources: string[] }>;
+    chats: Array<{ id: string; messages: Array<{ parts: Array<unknown> }> }>;
+    pages: Array<{ id: string; title: string; blocks: Array<{ citations: Array<Cite>; text: string; title: string | null }>; sources: Array<string> }>;
   };
   services: { ui: { getState: () => { openDocument: (t: { type: 'page'; id: string }) => void } } };
 };
 
+declare const window: Window & { __kbFake: Fake };
+
 /** The user's screenshot, as data: a chat answer and a wiki page citing one seminar file many times. */
 async function seed() {
   await page.evaluate(({ SEMINAR, BLACKROCK }) => {
-    const fake = (window as unknown as { __kbFake: Fake }).__kbFake;
-    const q = (material_id: string, material_title: string, seg: number, p: number, quote: string): Cite => ({
-      material_id, seg, available: true, material_title, start_ms: null, end_ms: null, page: p, quote,
+    const fake = window.__kbFake;
+    const q = (material_id: 'm1' | 'm2', seg: number, p: number, quote: string): Cite => ({
+      material_id, seg, available: true, material_title: material_id === 'm2' ? SEMINAR : BLACKROCK, start_ms: null, end_ms: null, page: p, quote,
     });
-    const a = q('m2', SEMINAR, 1, 1, 'Your team acts as Senior Strategic Consultants and must present one clear recommendation to the Board of Trustees.');
-    const b = q('m2', SEMINAR, 2, 1, 'Option STAY: remain with BlackRock and influence the low-carbon transition through engagement at scale.');
-    const c = q('m2', SEMINAR, 3, 1, 'Option LEAVE: move the mandate to another manager whose commitments match the fund’s 2040 net-zero target.');
-    const d = q('m2', SEMINAR, 4, 2, 'If you recommend leaving, you must name the alternative asset manager and justify the choice.');
-    const f = q('m1', BLACKROCK, 1, 14, 'In 2025 the firm withdrew from the Net Zero Asset Managers initiative and revised several climate commitments.');
-    const g = q('m2', SEMINAR, 5, 1, 'Maplewood Pension Fund, established in 2004, manages €400 million and has historically entrusted its portfolio to BlackRock.');
-    const h = q('m1', BLACKROCK, 2, 3, 'Texas removed BlackRock from its list of firms boycotting energy companies in June 2025.');
+    const a = q('m2', 1, 1, 'Your team acts as Senior Strategic Consultants and must present one clear recommendation to the Board of Trustees.');
+    const b = q('m2', 2, 1, 'Option STAY: remain with BlackRock and influence the low-carbon transition through engagement at scale.');
+    const c = q('m2', 3, 1, 'Option LEAVE: move the mandate to another manager whose commitments match the fund’s 2040 net-zero target.');
+    const d = q('m2', 4, 2, 'If you recommend leaving, you must name the alternative asset manager and justify the choice.');
+    const f = q('m1', 1, 14, 'In 2025 the firm withdrew from the Net Zero Asset Managers initiative and revised several climate commitments.');
+    const g = q('m2', 5, 1, 'Maplewood Pension Fund, established in 2004, manages €400 million and has historically entrusted its portfolio to BlackRock.');
+    const h = q('m1', 2, 3, 'Texas removed BlackRock from its list of firms boycotting energy companies in June 2025.');
     const cite = (x: Cite) => ({ type: 'cite', citation: x });
     const text = (t: string) => ({ type: 'text', text: t });
-    fake.world.chats.find((x) => x.id === 'c1')!.messages[1]!.parts = [
+    const message = fake.world.chats.find((x) => x.id === 'c1')?.messages[1];
+    if (!message) { throw new Error('Missing seed answer'); }
+    message.parts = [
       text('Короче, это **групповая презентация в роли консультантов**, а не реферат. Нужно убедить совет пенсионного фонда: **оставаться с BlackRock или уходить к другому управляющему**. '),
       cite(a), cite(a),
       text('\n\n**Что конкретно делать**\n\n- **STAY — остаться:** доказывать, что через масштаб BlackRock можно эффективнее влиять на компании. '),
@@ -65,14 +71,15 @@ async function seed() {
     const maple = structuredClone(entropy);
     maple.id = 'p-maple';
     maple.title = 'The Maplewood Boardroom Dilemma';
-    const block = structuredClone(entropy.blocks[1]!);
-    const at = (id: string, title: string, body: string, cites: Cite[]) => ({ ...structuredClone(block), id, title, text: body, citations: cites });
+    const block = entropy.blocks[1];
+    if (!block) { throw new Error('Missing seed page block'); }
+    const at = (id: string, title: string, body: string, cites: Array<Cite>) => ({ ...structuredClone(block), id, title, text: body, citations: cites });
     maple.blocks = [
       at('mb1', 'Case and decision', 'The Maplewood Boardroom Dilemma is a seminar assignment built around a fictional European institutional fund, Maplewood Pension Fund. Established in 2004, the fund manages €400 million and has historically entrusted its portfolio to BlackRock. Participants take the role of Senior Strategic Consultants advising the fund.', [g, g, g, a, a, a, a]),
       at('mb2', 'Case and decision', 'The case presents BlackRock’s 2025 removal from the Texas fossil fuel blacklist and major rollbacks in its climate commitments as the developments prompting Maplewood’s Board of Trustees to call an extraordinary meeting.', [g, h, f, g, g, g, g]),
-    ] as never;
+    ];
     maple.sources = ['m2', 'm1'];
-    fake.world.pages.push(maple as never);
+    fake.world.pages.push(maple);
   }, { SEMINAR, BLACKROCK });
 }
 
@@ -82,19 +89,19 @@ async function open(theme: 'light' | 'dark', query = '') {
   await page.goto(`${base}/src/kb/test/harness.html${query}`);
   await page.evaluate(() => localStorage.clear());
   await page.goto(`${base}/src/kb/test/harness.html${query}`);
-  if (query.includes('onboarding=1')) return;
+  if (query.includes('onboarding=1')) { return; }
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible({ timeout: 30_000 });
   await seed();
 }
 
 /** Every agent mark on screen is the bundled image at its size, no letters. */
-async function marks(expected: number[], root: Locator = page.locator('body')) {
+async function marks(expected: Array<number>, root: Locator = page.locator('body')) {
   // Wait for the bundled images to decode before measuring them.
   await expect.poll(() => root.locator('.kb-engine:visible img').evaluateAll((imgs) =>
-    imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
+    imgs.every((img) => 'complete' in img && img.complete === true && 'naturalWidth' in img && typeof img.naturalWidth === 'number' && img.naturalWidth > 0))).toBe(true);
   const got = await root.locator('.kb-engine:visible').evaluateAll((els) => els.map((el) => ({
     size: Math.round(el.getBoundingClientRect().width), text: el.textContent ?? '',
-    loaded: (el.querySelector('img') as HTMLImageElement | null)?.naturalWidth ?? 0,
+    loaded: el.querySelector('img')?.naturalWidth ?? 0,
   })));
   expect(got.map((m) => m.size)).toEqual(expected);
   for (const m of got) { expect(m.text).toBe(''); expect(m.loaded).toBeGreaterThan(0); }
@@ -110,8 +117,8 @@ async function check(name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
-  info.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
     configFile: false,
@@ -126,7 +133,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
@@ -173,7 +180,7 @@ for (const theme of THEMES) {
 
   test(`wiki page: numbers at the end of each claim, Sources at the end of the page — 1440 ${theme}`, async () => {
     await open(theme);
-    await page.evaluate(() => (window as unknown as { __kbFake: Fake }).__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-maple' }));
+    await page.evaluate(() => window.__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-maple' }));
     const doc = page.getByRole('complementary', { name: 'Document' });
     await expect(doc.getByRole('heading', { level: 2, name: 'The Maplewood Boardroom Dilemma' })).toBeVisible();
     await expect(doc.locator('.kb-block__cites .kb-cn')).toHaveText(['1', '1', '2']);

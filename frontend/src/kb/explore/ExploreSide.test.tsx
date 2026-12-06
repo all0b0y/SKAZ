@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { KbServicesProvider } from '../state/context';
 import { ExploreSide } from './ExploreSide';
 import { exploreState } from './exploreState';
-import { exploreHarness, exploreWorld, searchFixture, sent, type ExploreWorld } from './test/fixtures';
+import { exploreHarness, exploreWorld, searchFixture, sent } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 afterEach(cleanup);
 

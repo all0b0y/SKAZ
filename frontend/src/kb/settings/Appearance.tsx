@@ -1,9 +1,7 @@
 import { Button, Segmented } from '../ui';
 import { usePrefs, useServices } from '../state/context';
-import {
-  ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf,
-  type AccentPref, type BasePref, type DensityPref, type MotionPref, type SoundsPref,
-} from '../state/appearance';
+import { ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf } from '../state/appearance';
+import type { AccentPref, BasePref, DensityPref, MotionPref, SoundsPref } from '../state/appearance';
 import { DEFAULT_PREFS } from '../state/prefs';
 
 /**
@@ -24,7 +22,7 @@ export function PresetGallery() {
     <section className="kb-sgroup kb-looks" aria-label="Presets">
       <div className="kb-looks__head">
         <h4 className="kb-sgroup__title">Presets</h4>
-        <span className="kb-looks__current" data-testid="look-current">{current === 'custom' ? 'Custom' : PRESETS.find((p) => p.id === current)!.label}</span>
+        <span className="kb-looks__current" data-testid="look-current">{current === 'custom' ? 'Custom' : PRESETS.find((p) => p.id === current)?.label}</span>
         <Button size="sm" variant="quiet" disabled={isDefault}
           onClick={() => prefs.getState().set({ ...DEFAULT_LOOK, theme: DEFAULT_PREFS.theme, textSize: DEFAULT_PREFS.textSize, motion: DEFAULT_PREFS.motion, sounds: DEFAULT_PREFS.sounds })}>
           Reset to default

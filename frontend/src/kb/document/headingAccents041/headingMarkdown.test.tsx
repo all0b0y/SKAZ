@@ -27,7 +27,7 @@ describe('G1 audit finding 1: incomplete main headings', () => {
     '# ![](https://example.invalid/diagram.png)',
     '[![](https://example.invalid/diagram.png)](https://example.invalid)\n===',
     '# ` `',
-    '# \\( \\)',
+    String.raw`# \( \)`,
   ])('%j does not create a heading from inline content that renders empty', (source) => {
     const { container } = render(<InlineMarkdown pieces={[source]} slot={noSlot} />);
     expect(container.querySelector('h3, [data-ham]')).toBeNull();

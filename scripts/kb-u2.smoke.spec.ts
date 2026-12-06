@@ -1,9 +1,12 @@
-import { expect, test, chromium, type Browser, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
-import { auditPanes, type PaneViolation } from './paneAudit';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
+import { auditPanes } from './paneAudit';
+import type { PaneViolation } from './paneAudit';
 
 // U2 (package 2 interface) in a real browser on the shared fake backend (frontend/src/kb/test/
 // browserFake.ts — the same fixtures as the component tests, in the API-B2 shapes). The package-2
@@ -23,43 +26,43 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 interface Extra { kind: 'small-text' | 'empty-icon' | 'header-height' | 'offscreen' | 'chip-cut'; selector: string; detail: string }
 
 /** Text under 12px (counter digits excepted), empty icons, fixed chrome heights, nothing off screen. */
-function auditExtras(): Extra[] {
-  const out: Extra[] = [];
+function auditExtras(): Array<Extra> {
+  const out: Array<Extra> = [];
   const describe = (el: Element) => `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.')}`;
   const visible = (el: Element) => {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) return false;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { return false; }
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
   for (const el of Array.from(document.querySelectorAll('body *'))) {
-    if (!visible(el) || el.closest('.kb-visually-hidden') || el instanceof SVGElement) continue;
+    if (!visible(el) || el.closest('.kb-visually-hidden') || el instanceof SVGElement) { continue; }
     const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
-    if (!own) continue;
+    if (!own) { continue; }
     const size = parseFloat(getComputedStyle(el).fontSize);
-    if (size < 12 && !el.closest('.kb-badge, .kb-count, .kb-cn')) out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent!.trim().slice(0, 30)}”` });
+    if (size < 12 && !el.closest('.kb-badge, .kb-count, .kb-cn')) { out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent.trim().slice(0, 30)}”` }); }
   }
   // Static Lucide icons are `svg.kb-icon`; animated-icons glyphs are a `div.kb-icon--lib` around their svg.
   for (const svg of Array.from(document.querySelectorAll('svg.kb-icon, .kb-icon--lib > svg'))) {
-    if (visible(svg) && svg.childElementCount === 0) out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' });
+    if (visible(svg) && svg.childElementCount === 0) { out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' }); }
   }
   const expectH = (sel: string, h: number) => {
     for (const el of Array.from(document.querySelectorAll(sel))) {
-      if (!visible(el)) continue;
+      if (!visible(el)) { continue; }
       const got = Math.round(el.getBoundingClientRect().height);
-      if (got !== h) out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` });
+      if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
   expectH('.kb-titlebar', 38);
   expectH('.kb-head', 46);
   expectH('.kb-rail__item', 36);
   for (const el of Array.from(document.querySelectorAll('[data-pane], .kb-popover, .kb-modal, .kb-mentions, .kb-selbar'))) {
-    if (!visible(el)) continue;
+    if (!visible(el)) { continue; }
     const r = el.getBoundingClientRect();
     if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.top < -1) {
       out.push({ kind: 'offscreen', selector: describe(el), detail: JSON.stringify({ l: r.left, r: r.right, t: r.top, b: r.bottom }) });
@@ -67,21 +70,21 @@ function auditExtras(): Extra[] {
   }
   // A source chip keeps its time/page in view and stays inside its pane (long titles shorten instead).
   for (const chip of Array.from(document.querySelectorAll('.kb-chip, .kb-srcs__item'))) {
-    if (!visible(chip)) continue;
+    if (!visible(chip)) { continue; }
     const pane = chip.closest('[data-pane]');
     const c = chip.getBoundingClientRect();
     const p = pane?.getBoundingClientRect();
     const meta = chip.querySelector('.kb-chip__meta')?.getBoundingClientRect();
     if ((p && c.right > p.right + 1) || (meta && meta.right > c.right + 1)) {
-      out.push({ kind: 'chip-cut', selector: describe(chip), detail: `${chip.textContent!.trim().slice(0, 40)} → ${Math.round(c.right)} / ${Math.round(p?.right ?? 0)}` });
+      out.push({ kind: 'chip-cut', selector: describe(chip), detail: `${chip.textContent.trim().slice(0, 40)} → ${Math.round(c.right)} / ${Math.round(p?.right ?? 0)}` });
     }
   }
   return out;
 }
 
 /** Rail icons: must not move between states. */
-function railAnchors(): Record<string, number[]> {
-  const out: Record<string, number[]> = {};
+function railAnchors(): Record<string, Array<number>> {
+  const out: Record<string, Array<number>> = {};
   for (const el of Array.from(document.querySelectorAll('.kb-rail [data-section] .kb-rail__icon'))) {
     const r = el.getBoundingClientRect();
     out[el.closest('[data-section]')!.getAttribute('data-section')!] = [Math.round(r.left), Math.round(r.top)];
@@ -89,8 +92,8 @@ function railAnchors(): Record<string, number[]> {
   return out;
 }
 
-const report: Array<{ state: string; panes: PaneViolation[]; extras: Extra[] }> = [];
-let railBase: Record<string, number[]> | null = null;
+const report: Array<{ state: string; panes: Array<PaneViolation>; extras: Array<Extra> }> = [];
+let railBase: Record<string, Array<number>> | null = null;
 
 async function check(state: string) {
   // No hover tooltip left over from the last click in the picture.
@@ -140,7 +143,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 

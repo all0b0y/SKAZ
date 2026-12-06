@@ -38,10 +38,12 @@ function installLayout(scroll: HTMLElement, boxMap: Record<string, { top: number
   });
   const origRect = HTMLElement.prototype.getBoundingClientRect;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this === scroll) return new DOMRect(0, 0, 400, 240);
+    if (this === scroll) {
+      return new DOMRect(0, 0, 400, 240);
+    }
     const id = this.getAttribute?.('data-message-id');
     if (id && boxMap[id]) {
-      const b = boxMap[id]!;
+      const b = boxMap[id];
       return new DOMRect(0, b.top - currentTop, 380, b.height);
     }
     return origRect.call(this);
@@ -155,7 +157,7 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
     const scroll = screen.getByRole('log', { name: 'Conversation' });
     await waitFor(() => expect(scroll.querySelector('[data-message-id="c1-a4"]')).not.toBeNull());
 
-    const boxMap: Record<string, { top: number; height: number }> = {
+    const boxMap = {
       'c1-a1': { top: 100, height: 220 },
       'c1-a2': { top: 380, height: 220 },
       'c1-a3': { top: 660, height: 220 },
@@ -270,7 +272,7 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
       timeout: 4500,
     });
     expect(services.chats.getState().currentId).toBe('c2');
-  }, 15000);
+  }, 15_000);
 
   it('keeps open tabs intact when starting New chat and preserves reading anchor across ongoing streamed growth', async () => {
     const user = userEvent.setup();
@@ -327,7 +329,7 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
     layout.setHeight(1400);
     await waitFor(() => expect(scroll).toHaveTextContent('and much more streamed text.'), { timeout: 4500 });
     expect(scroll.scrollTop).toBe(140);
-  }, 15000);
+  }, 15_000);
 
   it('updates inactive tab & overflow indicators from list events without reopening, and protects active streams from stale summaries', async () => {
     const user = userEvent.setup();
@@ -419,5 +421,5 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
 
     // No stop or delete calls occurred across any of these operations.
     expect(fake.calls.some((c) => c.path.includes('/stop') || c.method === 'DELETE')).toBe(false);
-  }, 15000);
+  }, 15_000);
 });

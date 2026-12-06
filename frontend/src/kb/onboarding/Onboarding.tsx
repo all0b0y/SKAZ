@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState } from 'react';
+import type { ReactNode } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Button, Icon, Modal, PathText } from '../ui';
 import { EXIT, SPRING_LARGE } from '../ui/motion';
@@ -7,7 +8,8 @@ import type { KbAgents, KbKeys, KbSpeechSettings } from '../../api/kb/types.gen'
 import { AgentCards } from '../settings/AgentCard';
 import { AsrRow, KeyRow, LocalWhisperRow, SonioxConsentRow, SpeechLanguagesRow, TranslationRow } from '../settings/LiveRows';
 import { LibraryPlace, useLibraryChoice } from './LibraryStep';
-import { StepArt, type SummaryTone } from './StepArt';
+import { StepArt } from './StepArt';
+import type { SummaryTone } from './StepArt';
 
 export const STEPS = ['lang', 'agent', 'speech', 'library', 'summary'] as const;
 export type Step = (typeof STEPS)[number];
@@ -31,7 +33,7 @@ export function summaryLines(
   library: { state: string; root: string | null } | null,
   agents: KbAgents | null = null,
   speech: { settings: KbSpeechSettings | null; keys: KbKeys | null } = { settings: null, keys: null },
-): StatusLine[] {
+): Array<StatusLine> {
   const lib: StatusLine = library?.state === 'ready'
     ? { label: 'Library', tone: 'ok', text: library.root ?? 'Connected' }
     : library?.state === 'unavailable'
@@ -78,7 +80,9 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const keys = useSettings((s) => s.keys.value);
   const { settings } = useServices();
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      return;
+    }
     void settings.getState().loadSpeech();
     void settings.getState().loadKeys();
   }, [open, settings]);
@@ -92,7 +96,9 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const primary = async () => {
     if (step === 'summary') { onFinish(); return; }
     if (step === 'library' && !libReady) {
-      if (await choice.connect()) next();
+      if (await choice.connect()) {
+        next();
+      }
       return;
     }
     next();
@@ -110,7 +116,7 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
             <li key={s} className={`kb-ob__step${current ? ' is-current' : ''}${done ? ' is-done' : ''}`}
               aria-current={current ? 'step' : undefined} data-step={s}>
               <span className="kb-ob__num" aria-hidden="true">{done ? <Icon name="check" size={11} /> : i + 1}</span>
-              <span>{LABELS[s as Exclude<Step, 'summary'>]}</span>
+              <span>{LABELS[s]}</span>
               {done && <span className="kb-visually-hidden"> (done)</span>}
             </li>
           );
@@ -231,7 +237,7 @@ export function LibrarySetupModal({ open, onClose }: { open: boolean; onClose: (
         <Button onClick={onClose}>Cancel</Button>
         <span className="kb-ob__spacer" />
         <Button variant="fill" busy={choice.busy} disabled={ready && !choice.base}
-          onClick={async () => { if (await choice.connect()) onClose(); }}>
+          onClick={async () => { if (await choice.connect()) { onClose(); } }}>
           {ready ? 'Use this place' : 'Create library'}
         </Button>
       </footer>

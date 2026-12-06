@@ -9,7 +9,7 @@ import type { ReplyId } from './replyAnchors';
 
 export interface ReplyAnchorRailProps {
   /** The ordered assistant reply ids; each becomes one dot, in order. */
-  ids: readonly ReplyId[];
+  ids: ReadonlyArray<ReplyId>;
   /** The reply the user is reading: its dot is the longer dash and carries `aria-current`. */
   activeId: ReplyId | null;
   onGoToReply: (id: ReplyId) => void;
@@ -18,7 +18,7 @@ export interface ReplyAnchorRailProps {
 }
 
 export function ReplyAnchorRail({ ids, activeId, onGoToReply, label = 'Answers in this chat' }: ReplyAnchorRailProps) {
-  if (ids.length === 0) return null;
+  if (ids.length === 0) { return null; }
   return (
     <nav className="kb-anchor-rail" aria-label={label}>
       {ids.map((id, i) => (

@@ -7,7 +7,7 @@ import './fragmentRoles.css';
 const BULLET_GLYPH = /^(?:[•●▪◦‣■□►➢✓✔○◆◇]|\d{1,9}[.)]\s)/;
 
 /** Cells of one pipe-table row (`| a | b |`); escaped pipes stay in the cell. */
-export function tableCells(row: string): string[] {
+export function tableCells(row: string): Array<string> {
   const inner = row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
   return inner.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
 }
@@ -33,7 +33,7 @@ function TableBlock({ text, attrs }: { text: string; attrs: FragmentAttrs }) {
 export type FragmentAttrs = { className: string } & Record<string, string | number | undefined>;
 
 interface Props {
-  fragments: readonly KbFragment[];
+  fragments: ReadonlyArray<KbFragment>;
   attrs: (fragment: KbFragment) => FragmentAttrs;
   children: (fragment: KbFragment) => ReactNode;
 }
@@ -68,12 +68,14 @@ function Block({ fragment, attrs, children }: { fragment: KbFragment; attrs: Fra
  * the role only chooses the element, so quoting and corrections work the same everywhere.
  */
 export function FragmentBlocks({ fragments, attrs, children }: Props) {
-  const out: ReactNode[] = [];
+  const out: Array<ReactNode> = [];
   for (let i = 0; i < fragments.length; ) {
     const fragment = fragments[i]!;
     if (fragment.role === 'list_item') {
-      const items: KbFragment[] = [];
-      while (i < fragments.length && fragments[i]!.role === 'list_item') items.push(fragments[i++]!);
+      const items: Array<KbFragment> = [];
+      while (i < fragments.length && fragments[i]!.role === 'list_item') {
+        items.push(fragments[i++]!);
+      }
       out.push(
         <ul key={`list-${fragment.id}`} className="kb-mtext__list">
           {items.map((item) => {

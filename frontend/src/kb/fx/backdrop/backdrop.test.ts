@@ -2,12 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { BAYER4 } from '../noise';
 import { FX_REST_MS } from '../loop';
 import type { Rgb } from '../colors';
-import {
-  accentCell, BACKDROP_ACCENT_GAIN, BACKDROP_BLOBS, BACKDROP_CELL, BACKDROP_INK_ALPHA, BACKDROP_WORK_ALPHA, backdropFrameMs,
-  backdropGrid, backdropLevel, blobAt, blobRadius, CHAT_COLUMN, clearFactor, columnBand, columnFactor, driftRate, easeEnergy,
-  ENERGY_DOWN, ENERGY_UP, flowRate, inkTint, patchFalloff, patchLevel, renderBackdrop, SETTLE_S, WORKING_FRAME_MS,
-  type BackdropState,
-} from './backdrop';
+import { accentCell, BACKDROP_ACCENT_GAIN, BACKDROP_BLOBS, BACKDROP_CELL, BACKDROP_INK_ALPHA, BACKDROP_WORK_ALPHA, backdropFrameMs, backdropGrid, backdropLevel, blobAt, blobRadius, CHAT_COLUMN, clearFactor, columnBand, columnFactor, driftRate, easeEnergy, ENERGY_DOWN, ENERGY_UP, flowRate, inkTint, patchFalloff, patchLevel, renderBackdrop, SETTLE_S, WORKING_FRAME_MS } from './backdrop';
+import type { BackdropState } from './backdrop';
 import { BackdropScene } from './scene';
 
 /*
@@ -27,7 +23,7 @@ function reference(w: number, h: number, s: BackdropState, ink: Rgb, accent: Rgb
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const lv = backdropLevel(c * BACKDROP_CELL + 1.5, r * BACKDROP_CELL + 1.5, w, h, s);
-      if (lv <= BAYER4[(r & 3) * 4 + (c & 3)]!) continue;
+      if (lv <= BAYER4[(r & 3) * 4 + (c & 3)]!) { continue; }
       const tinted = accentCell(c, r);
       const k = tinted ? 1 : s.energy * Math.min(1, lv * 2.2);
       const o = (r * cols + c) * 4;
@@ -110,9 +106,9 @@ describe('backdrop: patches', () => {
 describe('backdrop: accent dots and tint', () => {
   it('30 % of the cells are accent, chosen per 2×2 clump by a stable hash', () => {
     let n = 0;
-    for (let r = 0; r < 200; r++) for (let c = 0; c < 200; c++) if (accentCell(c, r)) n++;
-    expect(n / 40000).toBeGreaterThan(0.27);
-    expect(n / 40000).toBeLessThan(0.33);
+    for (let r = 0; r < 200; r++) { for (let c = 0; c < 200; c++) { if (accentCell(c, r)) { n++; } } }
+    expect(n / 40_000).toBeGreaterThan(0.27);
+    expect(n / 40_000).toBeLessThan(0.33);
     for (let r = 0; r < 40; r += 2) {
       for (let c = 0; c < 40; c += 2) {
         const v = accentCell(c, r);
@@ -136,7 +132,7 @@ describe('backdrop: energy', () => {
     expect(easeEnergy(1, 0, 0.1)).toBeCloseTo(1 - ENERGY_DOWN * 0.1, 12);
     expect(easeEnergy(0.3, 1, 0)).toBe(0.3);
     let e = 0;
-    for (let t = 0; t < 2.5; t += 0.066) e = easeEnergy(e, 1, 0.066);
+    for (let t = 0; t < 2.5; t += 0.066) { e = easeEnergy(e, 1, 0.066); }
     expect(e).toBe(1);
     let steps = 0;
     while (e > 0 && steps < 1000) { e = easeEnergy(e, 0, 0.066); steps++; }
@@ -161,7 +157,7 @@ describe('backdrop: energy', () => {
     expect(s.target).toBe(1);
     expect(s.frameMs).toBe(WORKING_FRAME_MS);
     const d0 = s.driftT;
-    for (let i = 0; i < 40; i++) s.step(0.066);
+    for (let i = 0; i < 40; i++) { s.step(0.066); }
     expect(s.energy).toBe(1);
     // At full energy the patches drift ×1.75 and the noise flows at 0.054 per second.
     const d1 = s.driftT;
@@ -177,7 +173,7 @@ describe('backdrop: energy', () => {
     expect(s.energy).toBe(0);
     expect(s.settled).toBe(false);
     expect(s.frameMs).toBe(FX_REST_MS);
-    for (let i = 0; i < Math.floor(SETTLE_S / 0.066); i++) s.step(0.066);
+    for (let i = 0; i < Math.floor(SETTLE_S / 0.066); i++) { s.step(0.066); }
     expect(s.settled).toBe(false);
     s.step(0.1);
     expect(s.settled).toBe(true);
@@ -201,7 +197,7 @@ describe('backdrop: renderBackdrop', () => {
       const ref = reference(w, h, s, INK, ACCENT);
       expect(px.length).toBe(ref.length);
       let diff = 0;
-      for (let i = 0; i < px.length; i++) if (px[i] !== ref[i]) diff++;
+      for (let i = 0; i < px.length; i++) { if (px[i] !== ref[i]) { diff++; } }
       expect(diff).toBe(0);
     }
   });
@@ -214,7 +210,7 @@ describe('backdrop: renderBackdrop', () => {
     let accentDots = 0;
     for (let i = 0; i < g.cols * g.rows; i++) {
       const a = px[i * 4 + 3]!;
-      if (!a) continue;
+      if (!a) { continue; }
       alphas.add(a);
       if (g.accent[i]) {
         accentDots++;
@@ -244,8 +240,8 @@ describe('backdrop: renderBackdrop', () => {
         for (let c = 0; c < g.cols; c++) {
           const x = c * BACKDROP_CELL + 1.5;
           const lit = px[(r * g.cols + c) * 4 + 3]! > 0;
-          if (x > band.left + 30 && x < band.right - 30) { inside++; if (lit) insideLit++; }
-          else if (x > band.right + 60) { outside++; if (lit) outsideLit++; }
+          if (x > band.left + 30 && x < band.right - 30) { inside++; if (lit) { insideLit++; } }
+          else if (x > band.right + 60) { outside++; if (lit) { outsideLit++; } }
         }
       }
     }
@@ -261,8 +257,8 @@ describe('backdrop: renderBackdrop', () => {
     expect(work.lit).toBeGreaterThan(rest.lit);
     let tinted = 0;
     for (let i = 0; i < work.g.cols * work.g.rows; i++) {
-      if (!work.px[i * 4 + 3] || work.g.accent[i]) continue;
-      if (work.px[i * 4] !== INK[0]) tinted++;
+      if (!work.px[i * 4 + 3] || work.g.accent[i]) { continue; }
+      if (work.px[i * 4] !== INK[0]) { tinted++; }
       expect(work.px[i * 4 + 3]).toBeGreaterThan(Math.round(255 * BACKDROP_INK_ALPHA));
     }
     expect(tinted).toBeGreaterThan(0);
