@@ -80,7 +80,7 @@ describe('QA area A — Low', () => {
     renderKb({ world: unconfiguredWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 3; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 3; i += 1) { await user.click(within(dialog).getByRole('button', { name: 'Skip' })); }
     await within(dialog).findByRole('heading', { name: 'Ready to start' });
     await user.click(within(dialog).getByRole('button', { name: 'Back' }));
     expect(within(dialog).getByRole('heading', { name: 'Where should the library live?' })).toBeInTheDocument();

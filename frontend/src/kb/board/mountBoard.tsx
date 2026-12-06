@@ -39,11 +39,11 @@ export function mountBoard(container: HTMLElement): void {
   const html = document.documentElement;
   html.dataset.kbUi = '';
   // A screen is the app itself: none of the board's page rules (html[data-board]) apply to it.
-  if (route.kind === 'screen') html.dataset.boardScreen = route.id;
-  else html.dataset.board = route.kind;
-  if (route.kind === 'pattern') html.dataset.boardPattern = route.id;
-  if (route.kind !== 'canvas') applyLook(html, route);
-  if (route.kind === 'canvas') Object.assign(window, { __kbBoardIndex: boardIndex() });
+  if (route.kind === 'screen') { html.dataset.boardScreen = route.id; }
+  else { html.dataset.board = route.kind; }
+  if (route.kind === 'pattern') { html.dataset.boardPattern = route.id; }
+  if (route.kind !== 'canvas') { applyLook(html, route); }
+  if (route.kind === 'canvas') { Object.assign(window, { __kbBoardIndex: boardIndex() }); }
   document.title = route.kind === 'screen' ? `SKAZ · screen ${route.id}` : 'SKAZ · design board';
   // Another board address typed into the same tab: start over (the look lives on <html>).
   window.addEventListener('hashchange', () => window.location.reload());

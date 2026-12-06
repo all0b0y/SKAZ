@@ -10,7 +10,7 @@ function behavior(initial: Partial<TrayPrefs> = {}, overrides: { trayAvailable?:
   const hide = vi.fn();
   const showHint = vi.fn(overrides.showHint ?? (() => true));
   const write = vi.fn((next: TrayPrefs) => {
-    if (overrides.writeOk === false) return false;
+    if (overrides.writeOk === false) { return false; }
     Object.assign(prefs, next);
     return true;
   });

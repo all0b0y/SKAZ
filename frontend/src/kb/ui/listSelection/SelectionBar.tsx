@@ -56,7 +56,7 @@ export interface SelectionSet {
   id: string;
   label: string;
   shortLabel?: string;
-  ids: readonly string[];
+  ids: ReadonlyArray<string>;
 }
 
 /**
@@ -68,7 +68,7 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
   selection?: ListSelection;
   /** The "Select items" button before a selection starts (EX2, G2-5: the side Chats list has none). */
   entry?: boolean;
-  sets?: readonly SelectionSet[];
+  sets?: ReadonlyArray<SelectionSet>;
   /** Shared app-session hint budget; standalone examples keep their own budget. */
   hintKey?: string;
   count: number;
@@ -90,8 +90,12 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
   useLayoutEffect(() => {
     if (active && !wasActive.current) {
       const uses = (hintKey ? hintUsesByKey.get(hintKey) ?? 0 : localHintUses.current) + 1;
-      if (hintKey) hintUsesByKey.set(hintKey, Math.min(4, uses));
-      else localHintUses.current = Math.min(4, uses);
+      if (hintKey) {
+        hintUsesByKey.set(hintKey, Math.min(4, uses));
+      }
+      else {
+        localHintUses.current = Math.min(4, uses);
+      }
       setHintUse(uses <= 3 ? uses : 0);
     }
     wasActive.current = active;
@@ -191,7 +195,7 @@ function keyshortcuts(s: string): string {
   return parts.join('+');
 }
 
-const SHORTCUTS: ReadonlyArray<{ text: string; keys: string[]; needs?: 'move' | 'attach' | 'delete' | 'export' }> = [
+const SHORTCUTS: ReadonlyArray<{ text: string; keys: Array<string>; needs?: 'move' | 'attach' | 'delete' | 'export' }> = [
   { text: 'Move focus', keys: ['↑', '↓'] },
   { text: 'Extend selection', keys: ['⇧↑', '⇧↓'] },
   { text: 'Select a range', keys: ['⇧ Click'] },

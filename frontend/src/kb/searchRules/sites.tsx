@@ -30,28 +30,36 @@ export const fullSettings = (rules: KbSearchSettings | null | undefined): Search
  */
 export function siteOf(text: string): string | null {
   let raw = text.trim().toLowerCase();
-  if (!raw || /\s/.test(raw)) return null;
+  if (!raw || /\s/.test(raw)) {
+    return null;
+  }
   raw = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
   raw = raw.split('/')[0]!.split('?')[0]!.split('#')[0]!.split(':')[0]!;
   raw = raw.replace(/^\*\./, '').replace(/^\.+/, '').replace(/\.+$/, '').replace(/^www\./, '');
-  if (!raw.includes('.') || raw.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))) return null;
-  if (/^[\d.]+$/.test(raw)) return null;
+  if (!raw.includes('.') || raw.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))) {
+    return null;
+  }
+  if (/^[\d.]+$/.test(raw)) {
+    return null;
+  }
   return /^[\p{L}\p{N}.-]+$/u.test(raw) ? raw : null;
 }
 
 /** «arxiv.org +3» */
-export function sitesShort(sites: readonly string[], shown = 1): string {
-  if (sites.length <= shown) return sites.join(', ');
+export function sitesShort(sites: ReadonlyArray<string>, shown = 1): string {
+  if (sites.length <= shown) {
+    return sites.join(', ');
+  }
   return `${sites.slice(0, shown).join(', ')} +${sites.length - shown}`;
 }
 
 export interface SiteListProps {
   /** Accessible name of the list («Blocked sites»). */
   label: string;
-  sites: readonly string[];
+  sites: ReadonlyArray<string>;
   /** Sites from Settings shown dashed, without a remove button (a chat can't lift a global Never). */
-  inherited?: readonly string[];
-  onChange: (sites: string[]) => void;
+  inherited?: ReadonlyArray<string>;
+  onChange: (sites: Array<string>) => void;
   disabled?: boolean;
   /** Muted (e.g. «Only these sites» while the switch is off) — still editable. */
   dim?: boolean;
@@ -63,16 +71,20 @@ export function SiteList({ label, sites, inherited = [], onChange, disabled = fa
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
-  useEffect(() => { if (adding) input.current?.focus(); }, [adding]);
+  useEffect(() => { if (adding) { input.current?.focus(); } }, [adding]);
 
   const add = () => {
-    if (disabled) return;
+    if (disabled) {
+      return;
+    }
     const site = siteOf(text);
     if (!site) { setProblem('Write it like example.com.'); return; }
     setProblem(null);
     setText('');
     setAdding(false);
-    if (!sites.includes(site) && !inherited.includes(site)) onChange([...sites, site]);
+    if (!sites.includes(site) && !inherited.includes(site)) {
+      onChange([...sites, site]);
+    }
   };
 
   return (
@@ -106,9 +118,9 @@ export function SiteList({ label, sites, inherited = [], onChange, disabled = fa
                   if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); add(); }
                   if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setAdding(false); setText(''); setProblem(null); }
                 }}
-                onBlur={() => { if (text.trim()) add(); else { setAdding(false); setProblem(null); } }} />
+                onBlur={() => { if (text.trim()) { add(); } else { setAdding(false); setProblem(null); } }} />
               <Button size="sm" variant="quiet" disabled={disabled}
-                onMouseDown={(e) => { if (e.button === 0) e.preventDefault(); }} onClick={add}>Add</Button>
+                onMouseDown={(e) => { if (e.button === 0) { e.preventDefault(); } }} onClick={add}>Add</Button>
             </>
           ) : (
             <button type="button" className="kb-site-add" disabled={disabled} onClick={() => setAdding(true)}>
@@ -154,7 +166,9 @@ export function searchSettingsStore(client: KbClient): StoreApi<SearchSettingsSt
       error: null,
       saving: false,
       load: async () => {
-        if (get().saving) return;
+        if (get().saving) {
+          return;
+        }
         const read = ++readVersion;
         const version = revision;
         try {
@@ -164,7 +178,9 @@ export function searchSettingsStore(client: KbClient): StoreApi<SearchSettingsSt
             set({ rules: next, error: null });
           }
         } catch (e) {
-          if (read === readVersion && version === revision) set({ error: errorText(e) });
+          if (read === readVersion && version === revision) {
+            set({ error: errorText(e) });
+          }
         }
       },
       save: async (next) => {

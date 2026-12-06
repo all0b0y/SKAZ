@@ -29,21 +29,21 @@ export function ExportRow() {
   const runningPath = phase.kind === 'running' ? phase.path : null;
 
   useEffect(() => {
-    if (!runningId || !runningPath) return undefined;
+    if (!runningId || !runningPath) { return undefined; }
     let live = true;
     const path = runningPath;
     const timer = window.setInterval(() => {
       client.call('GET /kb/jobs/{job_id}', { path: { job_id: runningId } }).then((job) => {
-        if (!live) return;
+        if (!live) { return; }
         if (job.state === 'running') { setPhase({ kind: 'running', path, job }); return; }
-        if (job.state === 'done') setPhase({ kind: 'done', path, text: job.journal.at(-1)?.message ?? 'Exported.' });
-        else setPhase({ kind: 'error', text: job.error ?? 'The export didn’t finish.' });
-      }, (error: unknown) => { if (live) setPhase({ kind: 'error', text: `SKAZ lost track of the export: ${errorText(error)}` }); });
+        if (job.state === 'done') { setPhase({ kind: 'done', path, text: job.journal.at(-1)?.message ?? 'Exported.' }); }
+        else { setPhase({ kind: 'error', text: job.error ?? 'The export didn’t finish.' }); }
+      }, (error: unknown) => { if (live) { setPhase({ kind: 'error', text: `SKAZ lost track of the export: ${errorText(error)}` }); } });
     }, 1000);
     return () => { live = false; window.clearInterval(timer); };
   }, [client, runningId, runningPath]);
 
-  if (!bridge.chooseExportFolder) return <span className="kb-muted">Export works in the SKAZ desktop app.</span>;
+  if (!bridge.chooseExportFolder) { return <span className="kb-muted">Export works in the SKAZ desktop app.</span>; }
 
   const start = async (path: string, overwrite: boolean) => {
     try {
@@ -56,7 +56,7 @@ export function ExportRow() {
   };
   const choose = async () => {
     const path = await bridge.chooseExportFolder!().catch(() => null);
-    if (!path) return;
+    if (!path) { return; }
     setPhase({ kind: 'checking' });
     try {
       const target = await client.call('GET /kb/export/target', { query: { path } });

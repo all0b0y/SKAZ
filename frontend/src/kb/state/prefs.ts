@@ -26,7 +26,7 @@ export const EXPLORE_LIST_MAX = 640;
 export const EXPLORE_LIST_DEFAULT = 380;
 
 /** The wiki side panel's kind sections, in their order (decision 27). */
-export const WIKI_KINDS = ['concept', 'note', 'analysis', 'folder', 'deck', 'test'] as const satisfies readonly PageKind[];
+export const WIKI_KINDS = ['concept', 'note', 'analysis', 'folder', 'deck', 'test'] as const satisfies ReadonlyArray<PageKind>;
 export type WikiKind = (typeof WIKI_KINDS)[number];
 /** Which kind sections of the wiki side panel are unfolded (decision 24 «Wiki»). */
 export type WikiOpen = Readonly<Record<WikiKind, boolean>>;
@@ -72,8 +72,8 @@ export const DEFAULT_PREFS: Prefs = {
 const clamp = (n: unknown, lo: number, hi: number, fallback: number): number =>
   typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback;
 
-const oneOf = <T extends string>(v: unknown, all: readonly T[], fallback: T): T =>
-  typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : fallback;
+const oneOf = <T extends string>(v: unknown, all: ReadonlyArray<T>, fallback: T): T =>
+  typeof v === 'string' && (all as ReadonlyArray<string>).includes(v) ? (v as T) : fallback;
 
 /** Each kind's fold: a stored boolean, or its default (anything else is ignored). */
 function readWikiOpen(v: unknown): WikiOpen {
@@ -88,7 +88,7 @@ export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
     const text = storage?.getItem(PREFS_KEY);
     if (text) {
       const parsed: unknown = JSON.parse(text);
-      if (parsed && typeof parsed === 'object') raw = parsed as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') { raw = parsed as Record<string, unknown>; }
     }
   } catch {
     raw = {};

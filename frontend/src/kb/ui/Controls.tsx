@@ -30,10 +30,14 @@ export function Switch({ checked, onChange, label, disabled = false, describedBy
   const knob = useRef<HTMLSpanElement | null>(null);
   const was = useRef(checked);
   useLayoutEffect(() => {
-    if (was.current === checked) return;
+    if (was.current === checked) {
+      return;
+    }
     was.current = checked;
     const el = knob.current;
-    if (level !== 'full' || !el || typeof el.animate !== 'function') return;
+    if (level !== 'full' || !el || typeof el.animate !== 'function') {
+      return;
+    }
     const from = checked ? 0 : TRAVEL;
     const to = checked ? TRAVEL : 0;
     el.getAnimations?.().forEach((a) => a.cancel());
@@ -85,15 +89,21 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
   const was = useRef(value);
   useLayoutEffect(() => {
     const prev = was.current;
-    if (prev === value) return;
+    if (prev === value) {
+      return;
+    }
     was.current = value;
     const el = ind.current;
     const fromBtn = buttons.current.get(prev);
     const toBtn = buttons.current.get(value);
-    if (level !== 'full' || !el || !fromBtn || !toBtn || typeof el.animate !== 'function') return;
+    if (level !== 'full' || !el || !fromBtn || !toBtn || typeof el.animate !== 'function') {
+      return;
+    }
     const fromW = fromBtn.offsetWidth;
     const toW = toBtn.offsetWidth;
-    if (!fromW || !toW) return;
+    if (!fromW || !toW) {
+      return;
+    }
     const dx = fromBtn.offsetLeft - toBtn.offsetLeft;
     const dy = fromBtn.offsetTop - toBtn.offsetTop;
     el.getAnimations?.().forEach((a) => a.cancel());
@@ -105,10 +115,14 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
   }, [value, level]);
   const enabled = options.filter((o) => !o.disabled && !disabled);
   const move = (dir: 1 | -1, from: T) => {
-    if (enabled.length === 0) return;
+    if (enabled.length === 0) {
+      return;
+    }
     const i = enabled.findIndex((o) => o.value === from);
     const next = enabled[(i + dir + enabled.length) % enabled.length];
-    if (!next) return;
+    if (!next) {
+      return;
+    }
     onChange(next.value);
     // Focus moves now, with the choice, like native radios: the button already exists (only its
     // tabIndex changes on re-render), so a later frame would only let the next key start from the
@@ -123,7 +137,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
           <button
             key={o.value}
             id={`${group}-${o.value}`}
-            ref={(el) => { if (el) buttons.current.set(o.value, el); else buttons.current.delete(o.value); }}
+            ref={(el) => { if (el) { buttons.current.set(o.value, el); } else { buttons.current.delete(o.value); } }}
             type="button"
             role="radio"
             aria-checked={selected}

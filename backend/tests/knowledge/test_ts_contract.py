@@ -80,8 +80,8 @@ def test_ts_rendering_of_schema_shapes() -> None:
         }},
     }
     text = module.render(spec)
-    assert "tags?: (string | null)[];" in text
+    assert "tags?: Array<string | null>;" in text
     assert 'mode: "a";' in text and "map: Record<string, number>;" in text
     assert '"x-y": boolean;' in text
     assert "Unused" not in text and "/other" not in text
-    assert "response: Out[];" in text
+    assert "response: Array<Out>;" in text

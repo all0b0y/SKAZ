@@ -36,7 +36,7 @@ export function PageChip({ page, blockId, available = true }: { page: KbPageRef;
 
 /** An inline slot of an answer: one claim's source numbers, or a wiki page chip. */
 export function InlinePart({ part }: { part: InlineSlot }): ReactNode {
-  if (part.type === 'cites') return <SourceMarks citations={part.citations} />;
+  if (part.type === 'cites') { return <SourceMarks citations={part.citations} />; }
   return <PageChip page={part.page} blockId={part.block_id} available={part.available !== false} />;
 }
 
@@ -52,7 +52,7 @@ export function useFolderTone(): (folderId: string) => number {
 
 function hash(text: string): number {
   let h = 0;
-  for (let i = 0; i < text.length; i += 1) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < text.length; i += 1) { h = (h * 31 + text.charCodeAt(i)) >>> 0; }
   return h;
 }
 
@@ -60,7 +60,7 @@ function hash(text: string): number {
  * "Connection · N folders" (v4): folded into one pill; unfolded — a row per folder with its
  * formula/claim and source chip, the last row the agent's inference (italic, labelled) and the page.
  */
-export function ConnectionBlock({ folders, inference, page }: { folders: KbConnectionFolder[]; inference: string; page: KbPageRef | null }) {
+export function ConnectionBlock({ folders, inference, page }: { folders: Array<KbConnectionFolder>; inference: string; page: KbPageRef | null }) {
   const [open, setOpen] = useState(false);
   const tone = useFolderTone();
   const n = folders.length;

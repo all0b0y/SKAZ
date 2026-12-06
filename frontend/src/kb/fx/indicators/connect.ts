@@ -7,22 +7,22 @@ import { rgba, type FxColors, type Rgb } from '../colors';
 
 export const CONNECT_W = 84;
 export const CONNECT_H = 16;
-export const CONNECT_NODES: readonly (readonly [number, number])[] = [[5, 9], [20, 4], [33, 12], [48, 5], [62, 11], [77, 6]];
-export const CONNECT_EDGES: readonly (readonly [number, number])[] = [[0, 1], [1, 2], [2, 3], [1, 3], [3, 4], [4, 5]];
+export const CONNECT_NODES: ReadonlyArray<readonly [number, number]> = [[5, 9], [20, 4], [33, 12], [48, 5], [62, 11], [77, 6]];
+export const CONNECT_EDGES: ReadonlyArray<readonly [number, number]> = [[0, 1], [1, 2], [2, 3], [1, 3], [3, 4], [4, 5]];
 /** The reduced-motion still frame: two edges done, the third being drawn. */
 export const CONNECT_STILL_T = 2.4;
 
 export interface ConnectState {
   /** Per edge: drawn fraction 0..1. */
-  progress: number[];
+  progress: Array<number>;
   /** Per edge: being drawn now (0 < p < 1). */
-  current: boolean[];
+  current: Array<boolean>;
   /** Per node: reached by a finished edge. */
-  lit: boolean[];
+  lit: Array<boolean>;
 }
 
-type Nodes = readonly (readonly [number, number])[];
-type Edges = readonly (readonly [number, number])[];
+type Nodes = ReadonlyArray<readonly [number, number]>;
+type Edges = ReadonlyArray<readonly [number, number]>;
 
 /**
  * The pure state of a «Connecting nodes» graph at time t (s): the cycle runs over the edges + 2
@@ -52,12 +52,12 @@ export function drawConnectGraph(ctx: CanvasRenderingContext2D, t: number, color
   };
   edges.forEach(([a, b], i) => {
     const p = s.progress[i]!;
-    if (p <= 0) return;
+    if (p <= 0) { return; }
     const [x0, y0] = nodes[a]!;
     const [x1, y1] = nodes[b]!;
     const len = Math.hypot(x1 - x0, y1 - y0);
     const style = s.current[i] ? rgba(colors.accent, 0.95) : rgba(colors.ink, 0.6);
-    for (let d = 0; d <= len * p; d += 2) dot(x0 + ((x1 - x0) * d) / len, y0 + ((y1 - y0) * d) / len, style);
+    for (let d = 0; d <= len * p; d += 2) { dot(x0 + ((x1 - x0) * d) / len, y0 + ((y1 - y0) * d) / len, style); }
   });
   nodes.forEach(([x, y], i) => {
     ctx.fillStyle = s.lit[i] ? rgba(colors.accent, 0.95) : rgba(colors.ink, 0.55);
@@ -109,10 +109,10 @@ export function markResolve(td: number): MarkResolve {
 /** Paint the «answer ready» frame. */
 export function drawMarkResolve(ctx: CanvasRenderingContext2D, td: number, colors: FxColors): void {
   const r = markResolve(td);
-  if (r.alpha <= 0) return;
+  if (r.alpha <= 0) { return; }
   const [ir, ig, ib] = colors.ink;
   const [ar, ag, ab] = colors.accent;
   const c: Rgb = [ir + (ar - ir) * r.mix, ig + (ag - ig) * r.mix, ib + (ab - ib) * r.mix];
   ctx.fillStyle = rgba(c, r.alpha);
-  for (const [x, y] of r.nodes) ctx.fillRect(Math.round(x - 2), Math.round(y - 2), 4, 4);
+  for (const [x, y] of r.nodes) { ctx.fillRect(Math.round(x - 2), Math.round(y - 2), 4, 4); }
 }

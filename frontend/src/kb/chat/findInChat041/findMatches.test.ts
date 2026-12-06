@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { findChatMatches, moveChatMatch, retainChatMatch, type RenderedChatRun } from './findMatches';
 
 describe('current chat matches', () => {
-  const runs: RenderedChatRun[] = [
+  const runs: Array<RenderedChatRun> = [
     { messageId: 'question', text: 'Как работает ' },
     { messageId: 'question', text: 'KV' },
     { messageId: 'question', text: '  Cache?' },
@@ -21,7 +21,7 @@ describe('current chat matches', () => {
   });
 
   it('keeps diacritics and maps canonical spellings to original UTF-16 offsets', () => {
-    const source: RenderedChatRun[] = [
+    const source: Array<RenderedChatRun> = [
       { messageId: 'a', text: '💡е' }, { messageId: 'a', text: '\u0308лка елка İКЭШ' },
     ];
     expect(findChatMatches(source, 'Ёлка')[0]?.ranges).toEqual([

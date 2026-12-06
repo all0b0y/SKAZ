@@ -21,9 +21,13 @@ const LIVE_STEPS = new Set(['writing_notes', 'concepts']);
 
 /** What a running job is doing now, in words; unknown steps fall back to the job's own label. */
 export function stepLabel(job: KbJob): string {
-  if (job.step && LIVE_STEPS.has(job.step) && job.label) return job.label;
+  if (job.step && LIVE_STEPS.has(job.step) && job.label) {
+    return job.label;
+  }
   const known = job.step ? STEP_LABEL[job.step] : undefined;
-  if (known) return known;
+  if (known) {
+    return known;
+  }
   return job.label || 'Processing';
 }
 
@@ -31,11 +35,15 @@ export function stepLabel(job: KbJob): string {
 function useElapsed(startedAt: string | null | undefined): string | null {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!startedAt) return undefined;
+    if (!startedAt) {
+      return undefined;
+    }
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [startedAt]);
-  if (!startedAt) return null;
+  if (!startedAt) {
+    return null;
+  }
   const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
@@ -63,7 +71,9 @@ function EnginePauseNotice({ job, onChanged }: { job: KbJob; onChanged?: () => v
   const [busy, setBusy] = useState<'continue' | 'stop' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pause = job.engine_pause;
-  if (!pause) return null;
+  if (!pause) {
+    return null;
+  }
   const text = enginePauseText(pause);
   // This app-owned explanation is present only when the paused material has no checkpoints.
   const restartAt = job.error?.indexOf('Continue starts this material over.') ?? -1;
@@ -144,7 +154,7 @@ function StopImport({ materialId }: { materialId: string }) {
 /** Processing strip (v10, decision 24): what is done, what runs now, links into the wiki. */
 export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged }: {
   material: KbMaterial;
-  jobs: KbJob[];
+  jobs: Array<KbJob>;
   onAddToWiki: () => void;
   adding: boolean;
   onJobChanged?: () => void;

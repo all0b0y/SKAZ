@@ -10,7 +10,7 @@ export interface AddMaterialPreset {
   /** Files the drop couldn't read (no path): said in the window. */
   unreadable: number;
   /** Native intake rejections surfaced when the modal opens. */
-  rejected?: string[];
+  rejected?: Array<string>;
 }
 
 export type SettingsSection = 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';

@@ -56,13 +56,13 @@ export function lowerFirst(text: string): string {
 
 /** FX-2: how much of the paper actually went to Materials — said in the toast and the reader's note. */
 export function importNote(content: KbFinding['imported_content']): string {
-  if (content === 'abstract_only') return ' (abstract only)';
-  if (content === 'link_only') return ' (link only)';
+  if (content === 'abstract_only') { return ' (abstract only)'; }
+  if (content === 'link_only') { return ' (link only)'; }
   return '';
 }
 
 /** FX-5: the words field of «Edit words and search again» — commas separate the terms that go out. */
-export function splitTerms(text: string): string[] {
+export function splitTerms(text: string): Array<string> {
   return text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean);
 }
 
@@ -116,7 +116,7 @@ export interface SearchPageProps {
 export function SearchPage(props: SearchPageProps) {
   const { search, explore, onChanged, onCovered, toast } = props;
   const [filters, setFiltersState] = useState<FindingFilters>(() => readFilters());
-  const [rows, setRows] = useState<KbFinding[] | null>(null);
+  const [rows, setRows] = useState<Array<KbFinding> | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   /** The paper being read. It is kept on its own: the list is filtered, and opening a paper changes its state. */
   const [open, setOpen] = useState<KbFinding | null>(null);
@@ -140,14 +140,14 @@ export function SearchPage(props: SearchPageProps) {
     const mine = ++generation.current;
     try {
       const res = await explore.search_findings(filtersQuery(search.id, filters));
-      if (mine !== generation.current) return;
+      if (mine !== generation.current) { return; }
       const list = res.groups.flatMap((g) => g.findings);
       setRows(list);
       // A paper the user is reading takes each fresh state the list reads (an import that landed, FX-2).
       setOpen((now) => (now ? list.find((f) => f.id === now.id) ?? now : now));
       setFailed(null);
     } catch (error) {
-      if (mine === generation.current) setFailed(exploreIssue(error).message);
+      if (mine === generation.current) { setFailed(exploreIssue(error).message); }
     }
   }, [explore, search.id, filters]);
 
@@ -162,7 +162,7 @@ export function SearchPage(props: SearchPageProps) {
   const openImporting = open !== null && (open.state === 'importing' || open.importing === true);
   const anyImporting = openImporting || (rows ?? []).some((f) => f.state === 'importing' || f.importing === true);
   useEffect(() => {
-    if (search.state !== 'running' && !anyImporting) return undefined;
+    if (search.state !== 'running' && !anyImporting) { return undefined; }
     const timer = window.setInterval(() => {
       void load();
       if (openImporting && openId !== null) {
@@ -181,7 +181,7 @@ export function SearchPage(props: SearchPageProps) {
   };
 
   const act = async (action: () => Promise<void>) => {
-    if (busy) return;
+    if (busy) { return; }
     setBusy(true);
     try { await action(); } catch (error) { toast({ text: exploreIssue(error).message, tone: 'problem' }); } finally { setBusy(false); }
   };
@@ -197,7 +197,7 @@ export function SearchPage(props: SearchPageProps) {
    * else just the link. A big import continues in the background; the button says Importing… until then.
    * F6: it can land in a folder the user picked; From Explore is where it goes by default. */
   const addToMaterials = (f: KbFinding, targetFolderId?: string, targetFolderName?: string) => {
-    if (busy || adding !== null) return;
+    if (busy || adding !== null) { return; }
     setAdding(f.id);
     void act(async () => {
       try {
@@ -230,7 +230,7 @@ export function SearchPage(props: SearchPageProps) {
   const moveMaterial = (f: KbFinding, folderId: string, folderName: string) => {
     const move = props.onMoveMaterial;
     const materialId = f.material_id;
-    if (!move || !materialId) return;
+    if (!move || !materialId) { return; }
     void act(async () => {
       await move(materialId, folderId);
       setMaterialFolders((prev) => ({ ...prev, [f.id]: folderName }));
@@ -241,7 +241,7 @@ export function SearchPage(props: SearchPageProps) {
   /** FX-5: an empty answer is a words problem — the edited words start a new run and open it here. */
   const searchAgain = (text: string) => {
     const words = text.trim();
-    if (!words) return;
+    if (!words) { return; }
     void act(async () => {
       const started = await explore.start({
         area_id: search.area_id, query: words,
@@ -253,8 +253,8 @@ export function SearchPage(props: SearchPageProps) {
 
   const dismiss = (f: KbFinding) => act(async () => {
     const next = await explore.dismiss(f.id);
-    if (filters.show === 'dismissed') replace(next); else setRows((old) => old?.filter((x) => x.id !== f.id) ?? old);
-    if (open?.id === f.id) setOpen(null);
+    if (filters.show === 'dismissed') { replace(next); } else { setRows((old) => old?.filter((x) => x.id !== f.id) ?? old); }
+    if (open?.id === f.id) { setOpen(null); }
     onChanged();
     toast({ text: 'Hidden. Show → Not for me brings it back.', action: { label: 'Undo', run: () => void explore.restore(f.id).then(() => { void load(); onChanged(); }) } });
   });
@@ -262,7 +262,7 @@ export function SearchPage(props: SearchPageProps) {
   const restore = (f: KbFinding) => act(async () => {
     await explore.restore(f.id);
     setRows((old) => old?.filter((x) => x.id !== f.id) ?? old);
-    if (open?.id === f.id) setOpen(null);
+    if (open?.id === f.id) { setOpen(null); }
     onChanged();
   });
 
@@ -270,17 +270,17 @@ export function SearchPage(props: SearchPageProps) {
     const talk = await explore.discuss(f.id);
     const matId = talk.material_id ?? f.material_id ?? null;
     replace({ ...f, discuss_chat_id: talk.chat_id, ...(matId ? { material_id: matId } : {}) });
-    if (matId) props.onDiscuss(talk.chat_id, { id: matId, title: f.work.title });
-    else props.onDiscuss(talk.chat_id);
+    if (matId) { props.onDiscuss(talk.chat_id, { id: matId, title: f.work.title }); }
+    else { props.onDiscuss(talk.chat_id); }
   });
 
   const openInBrowser = (f: KbFinding) => {
     const url = pageUrl(f);
-    if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    if (url) { window.open(url, '_blank', 'noopener,noreferrer'); }
   };
 
   const resume = () => act(async () => {
-    if (!search.checkpoint_id || search.checkpoint_revision === null) return;
+    if (!search.checkpoint_id || search.checkpoint_revision === null) { return; }
     await explore.resume(search.id, { checkpoint_id: search.checkpoint_id, revision: search.checkpoint_revision });
     onChanged();
   });
@@ -411,10 +411,10 @@ function Empty({ search, filters, onClear, onShowPaid, onAgain }: {
   const [words, setWords] = useState(() => search.terms?.join(', ') || search.query);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (words.trim()) onAgain(words);
+    if (words.trim()) { onAgain(words); }
   };
-  if (search.state === 'running' || search.state === 'queued') return <p className="kb-ex-muted kb-ex-pad">Papers appear here as they are checked.</p>;
-  if (search.state === 'paused' || search.state === 'error') return <p className="kb-ex-muted kb-ex-pad">Nothing to show yet.</p>;
+  if (search.state === 'running' || search.state === 'queued') { return <p className="kb-ex-muted kb-ex-pad">Papers appear here as they are checked.</p>; }
+  if (search.state === 'paused' || search.state === 'error') { return <p className="kb-ex-muted kb-ex-pad">Nothing to show yet.</p>; }
   /** FX-5: the words this search went out with — its English terms, or the request as typed. */
   const searched = search.terms?.length ? search.terms.join(' · ') : search.query;
   /** An empty answer is a words problem (FX-5): say the words, offer to edit them and search again. */
@@ -518,7 +518,7 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
   }, [folderMenuOpen, moveMenuOpen, onCovered]);
 
   const otherFolders = folders.filter((x) => x.id !== 'fld-explore');
-  const addItems = useMemo<MenuItem[]>(() => [
+  const addItems = useMemo<Array<MenuItem>>(() => [
     {
       id: 'fld-explore', label: 'From Explore', icon: 'inbox',
       note: targetFolder.id === 'fld-explore' ? 'Current' : undefined,
@@ -533,7 +533,7 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
       onSelect: () => { setNewFolderName(''); setCreateError(null); setCreatingFolder(true); },
     }] : []),
   ], [otherFolders, targetFolder.id, onPickFolder, onAdd, onCreateFolder]);
-  const moveItems = useMemo<MenuItem[]>(() => [
+  const moveItems = useMemo<Array<MenuItem>>(() => [
     {
       id: 'fld-explore', label: 'From Explore', icon: 'inbox',
       note: folderName === 'From Explore' ? 'Current' : undefined,
@@ -550,11 +550,11 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
   const submitNewFolder = (event: FormEvent) => {
     event.preventDefault();
     const name = newFolderName.trim();
-    if (!name || busy || importing || creating || !onCreateFolder) return;
+    if (!name || busy || importing || creating || !onCreateFolder) { return; }
     const mine = ++createGeneration.current;
     setCreating(true);
     onCreateFolder(name).then((created) => {
-      if (mine !== createGeneration.current) return;
+      if (mine !== createGeneration.current) { return; }
       setCreating(false);
       if (!created) { setCreateError('Couldn’t create the folder. Try another name.'); return; }
       setCreatingFolder(false);
@@ -563,7 +563,7 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
       onPickFolder(created.id, created.name);
       onAdd(created.id, created.name);
     }).catch(() => {
-      if (mine !== createGeneration.current) return;
+      if (mine !== createGeneration.current) { return; }
       setCreating(false); setCreateError('Couldn’t create the folder. Try another name.');
     });
   };
@@ -651,7 +651,7 @@ function Filters({ filters, onChange, onCovered }: { filters: FindingFilters; on
   useEffect(() => { onCovered(menu !== null); }, [menu, onCovered]);
   const pick = (patch: Partial<FindingFilters>) => { onChange({ ...filters, ...patch }); setMenu(null); };
   const year0 = new Date().getFullYear();
-  const items = useMemo<Record<FilterKey, MenuItem[]>>(() => ({
+  const items = useMemo<Record<FilterKey, Array<MenuItem>>>(() => ({
     year: [
       { id: 'any', label: 'Any year', onSelect: () => pick({ year: 'any' }) },
       { id: '1y', label: 'Last 12 months', onSelect: () => pick({ year: '1y' }) },

@@ -6,7 +6,7 @@ import { longPoll } from './poll';
 
 export interface NotificationsData {
   /** Not dismissed, newest first (by `created_at`). */
-  items: KbNotification[];
+  items: Array<KbNotification>;
   cursor: number;
   unread: number;
   requiresAction: number;
@@ -29,17 +29,17 @@ export type NotificationsStore = StoreApi<NotificationsData & NotificationsActio
 const newestFirst = (a: KbNotification, b: KbNotification) => b.created_at.localeCompare(a.created_at) || b.seq - a.seq;
 
 /** The ones waiting for a decision, in feed order (the ‹ › order of the decision window). */
-export function pendingDecisions(items: KbNotification[]): KbNotification[] {
+export function pendingDecisions(items: Array<KbNotification>): Array<KbNotification> {
   return items.filter((n) => n.requires_action && !n.resolved_at);
 }
 
 export function createNotificationsStore(client: KbClient): NotificationsStore {
   return createStore<NotificationsData & NotificationsActions>()((set, get) => {
-    const merge = (incoming: KbNotification[], replace: boolean) => {
+    const merge = (incoming: Array<KbNotification>, replace: boolean) => {
       const byId = new Map((replace ? [] : get().items).map((n) => [n.id, n]));
       for (const n of incoming) {
-        if (n.dismissed_at) byId.delete(n.id);
-        else byId.set(n.id, n);
+        if (n.dismissed_at) { byId.delete(n.id); }
+        else { byId.set(n.id, n); }
       }
       return [...byId.values()].sort(newestFirst);
     };
@@ -59,7 +59,7 @@ export function createNotificationsStore(client: KbClient): NotificationsStore {
       error: null,
 
       refresh: async () => {
-        if (get().load !== 'ready') set({ load: 'loading' });
+        if (get().load !== 'ready') { set({ load: 'loading' }); }
         try {
           apply(0, await client.notifications());
         } catch (error) {
@@ -113,7 +113,7 @@ export function createNotificationsStore(client: KbClient): NotificationsStore {
 
       markRead: async () => {
         const top = Math.max(0, ...get().items.map((n) => n.seq));
-        if (get().unread === 0 || top === 0) return;
+        if (get().unread === 0 || top === 0) { return; }
         set({ unread: 0 });
         try {
           await client.call('POST /kb/notifications/read', { body: { up_to_seq: top } });

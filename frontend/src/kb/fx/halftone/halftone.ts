@@ -31,10 +31,10 @@ const STRIPES: ReadonlyArray<readonly [number, number, boolean]> = [
 ];
 
 /** The art's dots for a canvas of w × h css px; `s` scales the drawing (1 = 200 × 116 in the demo). */
-export function halftoneDots(w: number, h: number, s = 1): HalftoneDot[] {
-  if (w <= 0 || h <= 0 || s <= 0) return [];
+export function halftoneDots(w: number, h: number, s = 1): Array<HalftoneDot> {
+  if (w <= 0 || h <= 0 || s <= 0) { return []; }
   const sp = STEP * s;
-  const sheets: Sheet[] = [
+  const sheets: Array<Sheet> = [
     { cx: w / 2 - 26 * s, cy: h / 2 + 5 * s, w: 64 * s, h: 84 * s, a: -0.16, v: 0.1 },
     { cx: w / 2 + 26 * s, cy: h / 2 + 4 * s, w: 64 * s, h: 84 * s, a: 0.14, v: 0.12 },
     { cx: w / 2, cy: h / 2, w: 70 * s, h: 90 * s, a: 0, v: 0.12, top: true },
@@ -51,7 +51,7 @@ export function halftoneDots(w: number, h: number, s = 1): HalftoneDot[] {
         const v = dx * Math.sin(-sh.a) + dy * Math.cos(-sh.a);
         const ex = sh.w / 2 - Math.abs(u);
         const ey = sh.h / 2 - Math.abs(v);
-        if (ex < 0 || ey < 0) continue;
+        if (ex < 0 || ey < 0) { continue; }
         // A later (upper) sheet covers the ones below it.
         let t = Math.min(ex, ey) < 3 * s ? 0.85 : sh.v;
         accent = false;
@@ -64,7 +64,7 @@ export function halftoneDots(w: number, h: number, s = 1): HalftoneDot[] {
         }
         tone = t;
       }
-      if (tone > 0.05) raw.push([x, y, tone, accent]);
+      if (tone > 0.05) { raw.push([x, y, tone, accent]); }
     }
   }
   const md = Math.hypot(w / 2, h / 2);
@@ -80,13 +80,13 @@ export function dotGrowth(t: number, d: number): number {
 export const dotRadius = (tone: number, s = 1): number => Math.max(R_MIN, R_MAX * tone) * s;
 
 /** Paint the art at time `t` (s): dots grown so far. Returns how many dots were drawn. */
-export function drawHalftone(ctx: CanvasRenderingContext2D, dots: readonly HalftoneDot[], t: number, colors: FxColors, s = 1): number {
+export function drawHalftone(ctx: CanvasRenderingContext2D, dots: ReadonlyArray<HalftoneDot>, t: number, colors: FxColors, s = 1): number {
   let n = 0;
   const ink = rgba(colors.ink, 0.72);
   const accent = rgba(colors.accent, 0.9);
   for (const dot of dots) {
     const g = dotGrowth(t, dot.d);
-    if (g <= 0) continue;
+    if (g <= 0) { continue; }
     ctx.fillStyle = dot.accent ? accent : ink;
     ctx.beginPath();
     ctx.arc(dot.x, dot.y, dotRadius(dot.tone, s) * g, 0, Math.PI * 2);

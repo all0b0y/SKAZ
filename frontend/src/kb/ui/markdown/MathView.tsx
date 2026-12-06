@@ -10,7 +10,9 @@ export function MathView({ tex, display }: { tex: string; display: boolean }) {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element) return;
+    if (!element) {
+      return;
+    }
     try {
       katex.render(tex, element, { displayMode: display, throwOnError: false, trust: false, strict: 'ignore', output: 'htmlAndMathml' });
     } catch {

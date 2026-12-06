@@ -4,7 +4,7 @@ import { AT_ONCE, STALL_MS, useFrameQueue } from './frameQueue';
 import { markReady, SETTLE_MS } from './live';
 
 const list = (prefix: string, n = 8) => Array.from({ length: n }, (_, i) => `#${prefix}-${i}`);
-const loaded = (may: (hash: string) => boolean, order: readonly string[]) => order.filter(may).length;
+const loaded = (may: (hash: string) => boolean, order: ReadonlyArray<string>) => order.filter(may).length;
 
 /** What a frame posts to the canvas when it is done (live.ts markReady). */
 function ready(hash: string | undefined, origin = window.location.origin) {
@@ -55,7 +55,7 @@ describe('board canvas · frame queue (B3)', () => {
     rerender({ order: b });
     // No render of the new order may hand out more than AT_ONCE addresses.
     expect(seen.length).toBeGreaterThan(0);
-    for (const [first, n] of seen) expect([first, n]).toEqual([b[0], AT_ONCE]);
+    for (const [first, n] of seen) { expect([first, n]).toEqual([b[0], AT_ONCE]); }
     // And the readies of the earlier canvas don't open frames of this one.
     ready(a[3]);
     expect(loaded(result.current, b)).toBe(AT_ONCE);

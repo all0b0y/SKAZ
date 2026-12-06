@@ -71,13 +71,13 @@ export function baseName(filePath: string): string {
 export function extensionOf(fileNameOrPath: string): string | null {
   const name = baseName(fileNameOrPath);
   const match = /\.([^.]+)$/.exec(name);
-  if (!match?.[1]) return null;
+  if (!match?.[1]) { return null; }
   return match[1].toLowerCase();
 }
 
 export function classifyMaterialExtension(fileNameOrPath: string): ClassifiedMaterialExtension | null {
   const ext = extensionOf(fileNameOrPath);
-  if (!ext) return null;
+  if (!ext) { return null; }
 
   if (ext === 'txt' || ext === 'md' || ext === 'markdown') {
     const isMd = ext !== 'txt';
@@ -184,9 +184,9 @@ export function sniffImageHeader(head: Uint8Array): ImageFormat | null {
     if (boxSize === 0 || boxSize >= 12) {
       const limit = boxSize === 0 ? head.length : Math.min(head.length, boxSize);
       const major = asciiAt(head, 8, 4);
-      if (HEIC_BRANDS.has(major)) return 'heic';
+      if (HEIC_BRANDS.has(major)) { return 'heic'; }
       for (let offset = 16; offset + 4 <= limit; offset += 4) {
-        if (HEIC_BRANDS.has(asciiAt(head, offset, 4))) return 'heic';
+        if (HEIC_BRANDS.has(asciiAt(head, offset, 4))) { return 'heic'; }
       }
     }
   }
@@ -197,7 +197,7 @@ export function verifyHeaderForExtension(
   head: Uint8Array,
   classified: ClassifiedMaterialExtension,
 ): string | null {
-  if (head.length === 0) return 'This file is empty.';
+  if (head.length === 0) { return 'This file is empty.'; }
   if (classified.category === 'pdf') {
     return asciiAt(head, 0, 5) === '%PDF-' ? null : "This file isn't a valid PDF document.";
   }
@@ -220,9 +220,9 @@ export function verifyHeaderForExtension(
     const isUtf16Bom =
       head.length >= 2 &&
       ((head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff));
-    if (isUtf16Bom) return null;
+    if (isUtf16Bom) { return null; }
     for (let i = 0; i < head.length; i += 1) {
-      if (head[i] === 0) return "This isn't a text file. SKAZ reads .txt and .md files that hold text.";
+      if (head[i] === 0) { return "This isn't a text file. SKAZ reads .txt and .md files that hold text."; }
     }
     return null;
   }

@@ -13,16 +13,16 @@ export function CloseQuitsRow({ label }: { label: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!bridge.getCloseQuits) return undefined;
+    if (!bridge.getCloseQuits) { return undefined; }
     let live = true;
     void bridge.getCloseQuits().then(
-      (value) => { if (live) setOn(value); },
-      () => { if (live) setError('Couldn’t read this setting.'); },
+      (value) => { if (live) { setOn(value); } },
+      () => { if (live) { setError('Couldn’t read this setting.'); } },
     );
     return () => { live = false; };
   }, [bridge]);
 
-  if (!bridge.getCloseQuits || !bridge.setCloseQuits) return <span className="kb-muted">Works in the SKAZ desktop app.</span>;
+  if (!bridge.getCloseQuits || !bridge.setCloseQuits) { return <span className="kb-muted">Works in the SKAZ desktop app.</span>; }
   if (on === null) {
     return error
       ? <span className="kb-inline-error kb-inline-error--flat" role="alert">{error}</span>

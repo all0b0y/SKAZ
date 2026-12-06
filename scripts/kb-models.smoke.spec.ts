@@ -19,7 +19,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (b: Box) => b.x + b.width;
@@ -57,7 +57,7 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
     return { r: box(el), text: box(el.querySelector('.kb-srow__text')!), label: box(el.querySelector('.kb-srow__label')!),
       button: box(el.querySelector('.kb-picker--field')!) };
   });
-  if (process.env.SKAZ_DEBUG) console.log(name, JSON.stringify({ r, text, label, button }));
+  if (process.env.SKAZ_DEBUG) { console.log(name, JSON.stringify({ r, text, label, button })); }
   expect(right(button), `${name}: button at the right edge`).toBeGreaterThan(right(r) - 3);
   expect(overlaps(button, text), `${name}: button over the label`).toBe(false);
   expect(button.width, `${name}: button keeps its width`).toBeGreaterThanOrEqual(Math.min(249, r.width));
@@ -86,7 +86,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 

@@ -8,7 +8,7 @@ async function pose(target: Locator) {
 }
 async function sampleAt(target: Locator, time: number) {
   await target.evaluate((el, t) => {
-    const animation = el.getAnimations()[0]; if (!animation) throw new Error('No tab transition');
+    const animation = el.getAnimations()[0]; if (!animation) { throw new Error('No tab transition'); }
     animation.pause(); animation.currentTime = t;
   }, time);
   return pose(target);

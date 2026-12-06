@@ -131,7 +131,7 @@ describe('The reader in the production shell', () => {
     const world = docWorld();
     const notes = world.pages.find((page) => page.id === 'p-note8')!;
     notes.sources = sources;
-    if (reason === 'empty transcript') world.materials.find((material) => material.id === 'm-lec8')!.fragments = [];
+    if (reason === 'empty transcript') { world.materials.find((material) => material.id === 'm-lec8')!.fragments = []; }
     // A stale timestamp or availability flag cannot establish that this material is readable speech.
     notes.blocks[0]!.citations[0]!.material_id = sources[0] ?? 'm-lec8';
     const { services, fake } = renderKb({ world });
@@ -152,7 +152,7 @@ describe('The reader in the production shell', () => {
     let finishLoading!: () => void;
     const gate = new Promise<void>((resolve) => { finishLoading = resolve; });
     fake.requestMock.mockImplementation(async (request) => {
-      if (request.path === '/kb/wiki/pages/p-note8') await gate;
+      if (request.path === '/kb/wiki/pages/p-note8') { await gate; }
       return serveFake(fake.world, request)!;
     });
     draft.focus();

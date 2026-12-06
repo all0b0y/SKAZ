@@ -146,7 +146,7 @@ describe('FX-4 — the search page splits only when a paper is open', () => {
     store.getState().setExploreListWidth(520);
     expect(JSON.parse(keep.get(PREFS_KEY)!).exploreListWidth).toBe(520);
     expect(createPrefsStore(storage).getState().exploreListWidth).toBe(520);
-    store.getState().setExploreListWidth(99999);
+    store.getState().setExploreListWidth(99_999);
     expect(store.getState().exploreListWidth).toBe(EXPLORE_LIST_MAX);
     store.getState().setExploreListWidth(1);
     expect(store.getState().exploreListWidth).toBe(EXPLORE_LIST_MIN);

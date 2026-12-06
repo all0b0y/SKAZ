@@ -32,7 +32,7 @@ async function quit(): Promise<boolean> {
   }
   const until = Date.now() + QUIT_WAIT_MS;
   while (Date.now() < until) {
-    if (!running()) return true;
+    if (!running()) { return true; }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   return !running();

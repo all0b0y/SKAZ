@@ -51,7 +51,9 @@ export function maxScrollTop(container: Pick<HTMLElement, 'scrollHeight' | 'clie
 }
 
 export function clampScrollTop(container: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>, scrollTop: number): number {
-  if (!Number.isFinite(scrollTop)) return 0;
+  if (!Number.isFinite(scrollTop)) {
+    return 0;
+  }
   return Math.max(0, Math.min(maxScrollTop(container), scrollTop));
 }
 
@@ -89,7 +91,9 @@ function findScopedMessage(
 ): HTMLElement | null {
   const nodes = container.querySelectorAll<HTMLElement>(selector);
   for (const el of nodes) {
-    if (el.getAttribute(attr) === messageId) return el;
+    if (el.getAttribute(attr) === messageId) {
+      return el;
+    }
   }
   return null;
 }
@@ -101,7 +105,9 @@ export function captureReadingAnchor(
   container: HTMLElement | null | undefined,
   options: AnchorCaptureOptions = {},
 ): ReadingAnchor | null {
-  if (!container) return null;
+  if (!container) {
+    return null;
+  }
   const selector = options.messageSelector ?? DEFAULT_MESSAGE_SELECTOR;
   const attr = options.messageIdAttr ?? DEFAULT_MESSAGE_ID_ATTR;
   const bottomThreshold = options.bottomThreshold ?? DEFAULT_BOTTOM_THRESHOLD;
@@ -239,11 +245,15 @@ export function createAnchorScope(): AnchorScope {
       currentChatId = null;
     },
     captureIfCurrent(chatId, token, container, options) {
-      if (!isCurrent(chatId, token)) return null;
+      if (!isCurrent(chatId, token)) {
+        return null;
+      }
       return captureReadingAnchor(container, options);
     },
     restoreIfCurrent(chatId, token, container, anchor, options) {
-      if (!isCurrent(chatId, token)) return null;
+      if (!isCurrent(chatId, token)) {
+        return null;
+      }
       return restoreReadingAnchor(container, anchor, options);
     },
   };

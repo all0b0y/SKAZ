@@ -29,18 +29,18 @@ test('dev and test use distinct real databases and knowledge libraries and persi
         const result = await page.evaluate(async ({ profile, production }) => {
           type Folder = { name: string; system: boolean };
           const state = await window.skaz.request<{ state: string; root: string | null }>({ method: 'GET', path: '/kb/library' });
-          if (!state.ok) throw new Error('Library read failed');
+          if (!state.ok) { throw new Error('Library read failed'); }
           if (state.data.state !== 'ready') {
             const refused = await window.skaz.request({ method: 'POST', path: '/kb/library', body: { path: production } });
-            if (refused.ok) throw new Error('Production library accepted by development!');
+            if (refused.ok) { throw new Error('Production library accepted by development!'); }
             const chosen = await window.skaz.request({ method: 'POST', path: '/kb/library', body: {} });
-            if (!chosen.ok) throw new Error('Profile library refused');
+            if (!chosen.ok) { throw new Error('Profile library refused'); }
             const created = await window.skaz.request({ method: 'POST', path: '/kb/folders', body: { name: profile } });
-            if (!created.ok) throw new Error('Folder create failed');
+            if (!created.ok) { throw new Error('Folder create failed'); }
           }
           const again = await window.skaz.request<{ root: string | null }>({ method: 'GET', path: '/kb/library' });
-          const folders = await window.skaz.request<Folder[]>({ method: 'GET', path: '/kb/folders' });
-          if (!again.ok || !folders.ok) throw new Error('Readback failed');
+          const folders = await window.skaz.request<Array<Folder>>({ method: 'GET', path: '/kb/folders' });
+          if (!again.ok || !folders.ok) { throw new Error('Readback failed'); }
           return { root: again.data.root, folders: folders.data.filter((f) => !f.system).map((f) => f.name) };
         }, { profile, production: path.join(home, 'Documents/SKAZ') });
         expect(result).toEqual({ root: library, folders: [profile] });

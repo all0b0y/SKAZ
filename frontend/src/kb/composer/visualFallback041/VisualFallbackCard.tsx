@@ -28,7 +28,7 @@ export function VisualFallbackCard({
   busy = false,
 }: VisualFallbackCardProps) {
   const unsupported = seam.unsupported;
-  if (!unsupported) return null;
+  if (!unsupported) { return null; }
 
   return (
     <section

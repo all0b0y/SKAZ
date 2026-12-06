@@ -24,7 +24,7 @@ import { Elapsed, formatSeconds } from './ThoughtLine';
  * line; the links it found are listed apart from the material citations, each with «Add to wiki».
  */
 export function WebSearchCard({ chatId, part, working }: { chatId: string; part: KbWebSearchPart; working?: boolean }) {
-  if (part.status === 'pending') return <WebSearchRequest chatId={chatId} part={part} />;
+  if (part.status === 'pending') { return <WebSearchRequest chatId={chatId} part={part} />; }
   // Legacy has no observed outcome; a finished answer cannot keep an old running checkpoint alive.
   const execution = part.execution === undefined || (working === false && (part.execution === 'running' || part.execution === null))
     ? 'unknown' : part.execution;
@@ -52,7 +52,7 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
   const name = `${agentName(part.engine)} wants to search the web`;
 
   const send = async (decision: KbWebDecision) => {
-    if (busy) return;
+    if (busy) { return; }
     setBusy(decision);
     setError(null);
     try {
@@ -91,7 +91,7 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
 /** N7: the user's rules in force for this query and where they come from (this chat / Settings). */
 function RulesLine({ part }: { part: KbWebSearchPart }) {
   const rules = part.rules;
-  if (!rules) return null;
+  if (!rules) { return null; }
   const from = rules.origin === 'chat' ? 'this chat' : 'Settings';
   return (
     <p className="kb-web__rules" aria-label="Search rules">
@@ -111,22 +111,22 @@ function Domains({ part }: { part: KbWebSearchPart }) {
     const extra = [...part.allowed_domains, ...part.blocked_domains].filter((d) => !ruled.has(d));
     return extra.length ? <p className="kb-web__domains">The agent also asked: {extra.join(', ')}</p> : null;
   }
-  if (part.allowed_domains.length) return <p className="kb-web__domains">Only these sites: {part.allowed_domains.join(', ')}</p>;
-  if (part.blocked_domains.length) return <p className="kb-web__domains">Not these sites: {part.blocked_domains.join(', ')}</p>;
+  if (part.allowed_domains.length) { return <p className="kb-web__domains">Only these sites: {part.allowed_domains.join(', ')}</p>; }
+  if (part.blocked_domains.length) { return <p className="kb-web__domains">Not these sites: {part.blocked_domains.join(', ')}</p>; }
   return null;
 }
 
 function outcomeState(part: KbWebSearchPart): { state: string; detail: string | null } {
   if (part.status === 'allowed') {
-    if (part.execution === 'done') return { state: part.auto ? 'Searched the web · allowed in this chat' : 'Searched the web', detail: null };
-    if (part.execution === 'running') return { state: 'Searching the web…', detail: null };
-    if (part.execution === 'error') return { state: 'Search failed', detail: null };
-    if (part.execution === 'stopped') return { state: 'Search stopped', detail: null };
-    if (part.execution === null) return { state: 'Search approved', detail: 'Not started' };
+    if (part.execution === 'done') { return { state: part.auto ? 'Searched the web · allowed in this chat' : 'Searched the web', detail: null }; }
+    if (part.execution === 'running') { return { state: 'Searching the web…', detail: null }; }
+    if (part.execution === 'error') { return { state: 'Search failed', detail: null }; }
+    if (part.execution === 'stopped') { return { state: 'Search stopped', detail: null }; }
+    if (part.execution === null) { return { state: 'Search approved', detail: 'Not started' }; }
     return { state: 'Search result unknown', detail: null };
   }
-  if (part.status === 'denied' && part.auto) return { state: 'Search blocked by your rules', detail: 'Nothing was sent' };
-  if (part.status === 'denied') return { state: 'Search denied', detail: 'Nothing was sent' };
+  if (part.status === 'denied' && part.auto) { return { state: 'Search blocked by your rules', detail: 'Nothing was sent' }; }
+  if (part.status === 'denied') { return { state: 'Search denied', detail: 'Nothing was sent' }; }
   return { state: 'Search cancelled', detail: 'Nothing was sent' };
 }
 
@@ -148,7 +148,7 @@ function HiddenByRules({ part }: { part: KbWebSearchPart }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const total = (part.hidden ?? []).reduce((n, h) => n + h.count, 0);
-  if (!total) return null;
+  if (!total) { return null; }
   return (
     <>
       <button ref={anchor} type="button" className="kb-web-hidden" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -172,7 +172,7 @@ function EverywhereOnce({ chatId, part }: { chatId: string; part: KbWebSearchPar
   // Q1 n78 L-7: also on a search the rules blocked outright (every site asked was outside them).
   const nothing = (part.status === 'allowed' && part.execution === 'done' && part.links.length === 0)
     || (part.status === 'denied' && part.auto);
-  if (!part.rules?.only.length || !nothing) return null;
+  if (!part.rules?.only.length || !nothing) { return null; }
   const lift = async () => {
     setState('busy');
     setError(null);
@@ -197,7 +197,7 @@ function EverywhereOnce({ chatId, part }: { chatId: string; part: KbWebSearchPar
 
 function WebTime({ part }: { part: KbWebSearchPart }) {
   const from = Date.parse(part.started_at ?? '');
-  if (part.execution === 'running' && Number.isFinite(from)) return <Elapsed className="kb-web__time" from={from} />;
+  if (part.execution === 'running' && Number.isFinite(from)) { return <Elapsed className="kb-web__time" from={from} />; }
   if (['done', 'error', 'stopped'].includes(part.execution ?? '') && part.duration_ms != null
     && Number.isFinite(part.duration_ms) && part.duration_ms >= 0) {
     return <span className="kb-web__time">{formatSeconds(part.duration_ms / 1000)}</span>;
@@ -314,7 +314,7 @@ function WebLinkRow({ link, undated = false }: { link: KbWebLink; undated?: bool
  * The chat header's chip while «Allow in this chat» holds for web search (W-2): it says so, shows
  * since when, and revokes it. The grant is read again whenever a search of this chat is decided.
  */
-export function WebSearchChip({ chatId, messages }: { chatId: string; messages: readonly KbMessage[] }) {
+export function WebSearchChip({ chatId, messages }: { chatId: string; messages: ReadonlyArray<KbMessage> }) {
   const { client } = useServices();
   const [grant, setGrant] = useState<KbChatWebSearch | null>(null);
   const [open, setOpen] = useState(false);
@@ -327,11 +327,11 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
   useEffect(() => {
     if (!decided) { setGrant(null); return undefined; }
     let live = true;
-    chatWebSearch(client, chatId).then((g) => { if (live) setGrant(g); }, () => { if (live) setGrant(null); });
+    chatWebSearch(client, chatId).then((g) => { if (live) { setGrant(g); } }, () => { if (live) { setGrant(null); } });
     return () => { live = false; };
   }, [client, chatId, decided]);
 
-  if (!grant?.allowed) return null;
+  if (!grant?.allowed) { return null; }
   const since = grant.granted_at ? new Date(grant.granted_at) : null;
   const when = since && !Number.isNaN(since.getTime())
     ? since.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
@@ -370,7 +370,7 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
 /** The agent card's line: each query is asked first, or why this agent has no web search (W-2, W-3b). */
 export function WebSearchNote({ agent }: { agent: KbAgent }) {
   const web = agent.web_search;
-  if (!web) return null;
+  if (!web) { return null; }
   const text = !web.available ? `Web search: off. ${web.reason ?? ''}`.trim()
     : web.through ? `Web search: with your approval — each query is shown to you first, then searched by ${agentName(web.through)} in a separate run that gets only the query.`
       : 'Web search: asks you before each query; only the query is sent.';
@@ -378,6 +378,6 @@ export function WebSearchNote({ agent }: { agent: KbAgent }) {
 }
 
 /** A pending web search counts as «waiting for you» like a permission (composer hint). */
-export const hasPendingWebSearch = (messages: readonly KbMessage[]): boolean =>
+export const hasPendingWebSearch = (messages: ReadonlyArray<KbMessage>): boolean =>
   messages.some((msg) => partsOf(msg).some((p) => p.type === 'web_search' && p.status === 'pending'));
 

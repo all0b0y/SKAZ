@@ -11,7 +11,7 @@ export type Theme = typeof themes[number];
 
 export async function openMock(page: Page, surface: 'tools' | 'chat', theme: Theme) {
   await page.goto(pathToFileURL(path.join(reference, surface, 'index.html')).href);
-  if (theme === 'dark') await page.locator('#theme').click();
+  if (theme === 'dark') { await page.locator('#theme').click(); }
   await page.evaluate(() => document.fonts.ready);
 }
 
@@ -19,7 +19,7 @@ export async function openMock(page: Page, surface: 'tools' | 'chat', theme: The
 // Subtract a second capture with only the target's shadow suppressed to remove backdrop content.
 export async function shadow(page: Page, target: Locator) {
   const box = await target.boundingBox();
-  if (!box) throw new Error('Shadow target has no rendered bounds');
+  if (!box) { throw new Error('Shadow target has no rendered bounds'); }
   const clip = { x: Math.round(box.x) - 12, y: Math.round(box.y + box.height) - 10, width: 64, height: 38 };
   const raw = await page.screenshot({ clip });
   const previous = await target.evaluate(el => {
@@ -44,7 +44,7 @@ export async function shadow(page: Page, target: Locator) {
     }
     const a = await raster(before), b = await raster(after);
     for (let i = 0; i < a.pixels.data.length; i++) {
-      if (i % 4 !== 3) a.pixels.data[i] = Math.abs(a.pixels.data[i] - b.pixels.data[i]);
+      if (i % 4 !== 3) { a.pixels.data[i] = Math.abs(a.pixels.data[i] - b.pixels.data[i]); }
     }
     a.ctx.putImageData(a.pixels, 0, 0);
     return a.c.toDataURL().split(',')[1];
@@ -83,12 +83,12 @@ export async function compare(page: Page, name: string, actual: Buffer, output?:
     for (let i = 0; i < x.rgba.data.length; i += 4) {
       const channels = [0, 1, 2].filter(k => Math.abs(x.rgba.data[i + k] - y.rgba.data[i + k]) > 3);
       count += channels.length;
-      if (channels.length) x.rgba.data.set([255, 40, 40, 255], i);
+      if (channels.length) { x.rgba.data.set([255, 40, 40, 255], i); }
     }
     x.ctx.putImageData(x.rgba, 0, 0);
     return { count, diff: x.canvas.toDataURL().split(',')[1] };
   }, [actual.toString('base64'), wanted.toString('base64')]);
-  if (output) fs.writeFileSync(output, Buffer.from(mismatch.diff, 'base64'));
+  if (output) { fs.writeFileSync(output, Buffer.from(mismatch.diff, 'base64')); }
   return mismatch.count;
 }
 

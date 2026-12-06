@@ -26,8 +26,8 @@ const STATE_TEXT: Record<KbAgent['state'], string> = {
 };
 
 function tone(state: KbAgent['state']): 'ok' | 'warn' | 'err' {
-  if (state === 'ready') return 'ok';
-  if (state === 'unavailable') return 'err';
+  if (state === 'ready') { return 'ok'; }
+  if (state === 'unavailable') { return 'err'; }
   return 'warn';
 }
 
@@ -79,8 +79,8 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
 
   // Pick up a task that was already running (after a reload) and follow the one just started.
   useEffect(() => {
-    if (!taskId) return undefined;
-    if (install && install.task.state !== 'running') return undefined;
+    if (!taskId) { return undefined; }
+    if (install && install.task.state !== 'running') { return undefined; }
     store.getState().followInstall(agent.id, taskId);
     return undefined; // Observation belongs to the store, not the mounted card.
   }, [store, agent.id, taskId, install?.task.state]);
@@ -91,25 +91,25 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
     const s = store.getState();
     if (what === 'install' || what === 'update' || what === 'first_check' || what === 'repair') {
       const r = await s.install(agent.id, what);
-      if (!r.ok) setMessage({ text: r.error, error: true });
+      if (!r.ok) { setMessage({ text: r.error, error: true }); }
     } else if (what === 'cancel') {
       const r = await s.cancelInstall(agent.id);
-      if (!r.ok) setMessage({ text: r.error, error: true });
+      if (!r.ok) { setMessage({ text: r.error, error: true }); }
     } else if (what === 'logout') {
       setConfirmOut(false);
       const r = await s.logout(agent.id);
       setMessage(r.ok ? { text: SIGN_OUT[agent.id]?.done ?? `Signed out of ${agent.name} in SKAZ.`, error: false } : { text: r.error, error: true });
     } else if (what === 'login') {
       const r = await s.login(agent.id, consent || undefined);
-      if (!r.ok) setMessage({ text: r.error, error: true });
+      if (!r.ok) { setMessage({ text: r.error, error: true }); }
       // Codex: the sign-in page this sign-in returned opens at once (the window's own external-link
       // rule hands only http(s) links to the browser); SKAZ then waits for Codex to say it is done.
-      else if (r.value.method === 'browser' && r.value.url) window.open(r.value.url, '_blank', 'noopener');
+      else if (r.value.method === 'browser' && r.value.url) { window.open(r.value.url, '_blank', 'noopener'); }
     } else {
       setCheckedHere(true);
       const r = await s.check(agent.id);
-      if (!r.ok) setMessage({ text: r.error, error: true });
-      else setMessage({ text: r.value.state === 'ready' ? 'Connected.' : r.value.reason ?? STATE_TEXT[r.value.state], error: r.value.state !== 'ready' });
+      if (!r.ok) { setMessage({ text: r.error, error: true }); }
+      else { setMessage({ text: r.value.state === 'ready' ? 'Connected.' : r.value.reason ?? STATE_TEXT[r.value.state], error: r.value.state !== 'ready' }); }
     }
     setBusy(null);
   };
@@ -147,8 +147,8 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
           <Menu open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={moreRef} label={`${agent.name} account`}
             items={moreItems(agent).map((item) => ({ ...item, onSelect: () => {
               setMenuOpen(false);
-              if (item.id === 'signout') setConfirmOut(true);
-              else void act('check');
+              if (item.id === 'signout') { setConfirmOut(true); }
+              else { void act('check'); }
             } }))} />
         </>
       )}
@@ -236,18 +236,18 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
 
 /** ⋯ next to Check: Sign out… where SKAZ signs the agent out in its own folder (Codex, OpenCode, Claude
  *  Code); Hermes signs out per provider, so only Check again. */
-function moreItems(agent: KbAgent): MenuItem[] {
-  if (agent.id === 'hermes') return [{ id: 'check', label: 'Check again', icon: 'retry', onSelect: () => {} }];
+function moreItems(agent: KbAgent): Array<MenuItem> {
+  if (agent.id === 'hermes') { return [{ id: 'check', label: 'Check again', icon: 'retry', onSelect: () => {} }]; }
   return [{ id: 'signout', label: 'Sign out…', danger: true, onSelect: () => {} }];
 }
 
 /** "Checked just now" / "Checked 4 min ago" / "Checking…" (minutes tick only while the window is visible). */
 export function checkedText(iso: string, now: number): string {
   const t = Date.parse(iso);
-  if (Number.isNaN(t)) return '';
+  if (Number.isNaN(t)) { return ''; }
   const minutes = Math.floor((now - t) / 60_000);
-  if (minutes < 1) return 'Checked just now';
-  if (minutes < 60) return `Checked ${minutes} min ago`;
+  if (minutes < 1) { return 'Checked just now'; }
+  if (minutes < 60) { return `Checked ${minutes} min ago`; }
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `Checked ${hours} h ago` : `Checked ${Math.floor(hours / 24)} d ago`;
 }
@@ -257,7 +257,7 @@ function CheckedWhen({ engine, checkedAt }: { engine: EngineId; checkedAt: strin
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
-    const id = setInterval(() => { if (document.visibilityState === 'visible') setNow(Date.now()); }, 30_000);
+    const id = setInterval(() => { if (document.visibilityState === 'visible') { setNow(Date.now()); } }, 30_000);
     return () => clearInterval(id);
   }, [checkedAt]);
   const text = checking ? 'Checking…' : checkedText(checkedAt, now);

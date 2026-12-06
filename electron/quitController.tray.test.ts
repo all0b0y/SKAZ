@@ -6,7 +6,7 @@ import { TrayBehavior, type TrayPrefs } from './trayBehavior';
 // keeps every guarantee of the quit controller — including when the window is hidden in the tray at the time.
 
 function fixture(options: { unsent?: boolean; closeQuits?: boolean; saved?: boolean; discard?: boolean } = {}) {
-  const order: string[] = [];
+  const order: Array<string> = [];
   const state = { unsent: options.unsent ?? false, saved: options.saved ?? true, discard: options.discard ?? false };
   let release: () => void = () => undefined;
   const prefs: TrayPrefs = { closeQuits: options.closeQuits ?? false, hintShown: false };
@@ -31,7 +31,7 @@ function fixture(options: { unsent?: boolean; closeQuits?: boolean; saved?: bool
 }
 
 /** Let the save promise (a resolved async) reach the stop or the warning. */
-const tick = async () => { for (let i = 0; i < 5; i += 1) await Promise.resolve(); };
+const tick = async () => { for (let i = 0; i < 5; i += 1) { await Promise.resolve(); } };
 
 describe('closing the window', () => {
   it('by default hides to the tray: close prevented, nothing saved, stopped or quit', async () => {
@@ -199,7 +199,7 @@ describe('a controller without a tray', () => {
   });
 
   it('a warning without saveBeforeQuit also brings the window back first', () => {
-    const order: string[] = [];
+    const order: Array<string> = [];
     const controller = new QuitController({
       hasUnsentAudio: () => true,
       confirmDiscard: () => { order.push('confirm'); return false; },

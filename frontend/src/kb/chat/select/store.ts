@@ -26,7 +26,7 @@ export function createSelectionStore(): SelectionStore {
         : now.items.length >= MAX_SELECTED ? now.items : [...now.items, item];
       set({ selection: items.length ? { ...now, items } : null });
     },
-    clear: () => { if (get().selection) set({ selection: null }); },
+    clear: () => { if (get().selection) { set({ selection: null }); } },
     set: (selection) => set({ selection }),
   }));
 }

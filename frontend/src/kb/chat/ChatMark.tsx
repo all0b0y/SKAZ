@@ -24,10 +24,10 @@ export type ChatMarkKind = 'waiting' | 'answering' | 'finishing' | 'new' | 'none
 
 /** `current` = the chat is open in the centre — ChatList's one condition, `useOpenChatKey()` (FIX1 R5). */
 export function chatMarkKind(chat: KbChatSummary, current: boolean, finishing: boolean): ChatMarkKind {
-  if (isWaitingForUser(chat)) return 'waiting';
-  if (current) return 'none';
-  if (chat.state === 'answering') return 'answering';
-  if (chat.unread) return finishing ? 'finishing' : 'new';
+  if (isWaitingForUser(chat)) { return 'waiting'; }
+  if (current) { return 'none'; }
+  if (chat.state === 'answering') { return 'answering'; }
+  if (chat.unread) { return finishing ? 'finishing' : 'new'; }
   return 'none';
 }
 
@@ -48,7 +48,7 @@ export function useAnswerFinish(chat: KbChatSummary, current: boolean): boolean 
   useEffect(() => {
     const before = was.current;
     was.current = answering;
-    if (!before || answering || current || !chat.unread || still) return;
+    if (!before || answering || current || !chat.unread || still) { return; }
     setFinishing(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setFinishing(false), FINISH_MS);
@@ -70,7 +70,7 @@ function NodesMark() {
 export function ChatMark({ chat, current }: { chat: KbChatSummary; current: boolean }) {
   const finishing = useAnswerFinish(chat, current);
   const kind = chatMarkKind(chat, current, finishing);
-  if (kind === 'waiting') return <WaitingMark />;
+  if (kind === 'waiting') { return <WaitingMark />; }
   if (kind === 'answering') {
     return (
       <Tooltip text="Agent is answering" describes>
@@ -87,6 +87,6 @@ export function ChatMark({ chat, current }: { chat: KbChatSummary; current: bool
       </span>
     );
   }
-  if (kind === 'new') return <span className="kb-chatmark kb-chatmark--new" role="img" aria-label="new answer" data-mark="new" />;
+  if (kind === 'new') { return <span className="kb-chatmark kb-chatmark--new" role="img" aria-label="new answer" data-mark="new" />; }
   return null;
 }

@@ -10,7 +10,7 @@ import { FILE_CHANGED_MESSAGE } from './nativeIntake041';
 import { hashBoundedDiskFile } from './nativeIntake041/diskFingerprint';
 
 const FIXTURES_DIR = resolve(__dirname, 'nativeIntake041', 'fixtures');
-const tempDirs: string[] = [];
+const tempDirs: Array<string> = [];
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'skaz-v1-wiring-'));
@@ -56,7 +56,7 @@ function diskDeps(over: Partial<KbBridgeDeps> = {}): KbBridgeDeps {
       } catch {
         return null;
       } finally {
-        if (fd !== null) closeSync(fd);
+        if (fd !== null) { closeSync(fd); }
       }
     },
     readBoundedFile: (p, maxBytes) => {
@@ -64,19 +64,19 @@ function diskDeps(over: Partial<KbBridgeDeps> = {}): KbBridgeDeps {
       try {
         fd = openSync(p, 'r');
         const st = fstatSync(fd);
-        if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
+        if (!st.isFile() || st.size <= 0 || st.size > maxBytes) { return null; }
         const buf = new Uint8Array(st.size);
         let offset = 0;
         while (offset < st.size) {
           const read = readSync(fd, buf, offset, st.size - offset, offset);
-          if (read <= 0) break;
+          if (read <= 0) { break; }
           offset += read;
         }
         return offset === st.size ? buf : buf.subarray(0, offset);
       } catch {
         return null;
       } finally {
-        if (fd !== null) closeSync(fd);
+        if (fd !== null) { closeSync(fd); }
       }
     },
     hashBoundedFile: hashBoundedDiskFile,
@@ -312,7 +312,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     const ab = pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength);
     const clip = bridge.validateClipboardImage({ bytes: ab, mimeType: 'image/png', suggestedName: 'Diagram' });
     expect(clip.ok).toBe(true);
-    if (!clip.ok) throw new Error('expected ok');
+    if (!clip.ok) { throw new Error('expected ok'); }
 
     const preview = await bridge.imagePreview(clip.selection.selectionId);
     expect(preview).toMatchObject({ ok: true, status: 200, data: { mimeType: 'image/png' } });
@@ -341,7 +341,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
     const nativeIntake = exposed.nativeIntake as {
       chooseMaterialFiles: () => Promise<unknown>;
-      droppedMaterialFiles: (files: File[]) => Promise<unknown>;
+      droppedMaterialFiles: (files: Array<File>) => Promise<unknown>;
       validateClipboardImage: (input: { bytes: ArrayBuffer; mimeType: string; suggestedName?: string }) => Promise<unknown>;
       importSelection: (req: { selectionId: string; folderId: string }) => Promise<unknown>;
       imagePreview: (id: string) => Promise<unknown>;
@@ -375,12 +375,12 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
     // Verify ipc.ts registers all new channels and rejects untrusted senders
     vi.resetModules();
-    const registered = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+    const registered = new Map<string, (event: unknown, ...args: Array<unknown>) => unknown>();
     vi.doMock('electron', () => ({
       app: { getPath: () => '/tmp' },
       BrowserWindow: { fromWebContents: () => null, getFocusedWindow: () => null },
       dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
-      ipcMain: { handle: (ch: string, fn: (event: unknown, ...args: unknown[]) => unknown) => registered.set(ch, fn) },
+      ipcMain: { handle: (ch: string, fn: (event: unknown, ...args: Array<unknown>) => unknown) => registered.set(ch, fn) },
       shell: { openPath: vi.fn(), showItemInFolder: vi.fn(), openExternal: vi.fn() },
       systemPreferences: { getMediaAccessStatus: () => 'granted' },
     }));
@@ -445,7 +445,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
       pausedStarted.resolve = res;
     });
 
-    const events: string[] = [];
+    const events: Array<string> = [];
     let importDone = false;
     const importPromise = bridge.importSelection({ selectionId: staleId, folderId: 'inbox', toWiki: false }).then((res) => {
       importDone = true;

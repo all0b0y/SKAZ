@@ -34,17 +34,17 @@ describe('swellPlan', () => {
   });
 });
 
-interface Played { el: Element; frames: Keyframe[]; opts: KeyframeAnimationOptions }
+interface Played { el: Element; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
 
 /** Width of each shape the slot can hold (css px) — what Chromium measures, roughly. */
 const WIDTH: Record<string, number> = { 'kb-recgo': 150, 'kb-capwrap': 172, 'kb-pill': 196 };
 
-let played: Played[] = [];
+let played: Array<Played> = [];
 beforeEach(() => {
   played = [];
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
-    value(this: Element, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    value(this: Element, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
       return { cancel: vi.fn(), finished: new Promise(() => undefined) } as unknown as Animation;
     },
@@ -159,7 +159,7 @@ describe('VoicePill in the title bar', () => {
  * jsdom has no ResizeObserver: a fake one records what is observed and lets the test deliver a resize.
  */
 describe('VoicePill: the resting width is kept current', () => {
-  let observers: { cb: ResizeObserverCallback; targets: Set<Element>; self: ResizeObserver }[] = [];
+  let observers: Array<{ cb: ResizeObserverCallback; targets: Set<Element>; self: ResizeObserver }> = [];
   let midSwell: number | null = null;
   beforeEach(() => {
     observers = [];
@@ -187,7 +187,7 @@ describe('VoicePill: the resting width is kept current', () => {
   const resize = () => act(() => {
     for (const o of observers) {
       const entries = [...o.targets].map((target) => ({ target }) as ResizeObserverEntry);
-      if (entries.length > 0) o.cb(entries, o.self);
+      if (entries.length > 0) { o.cb(entries, o.self); }
     }
   });
 

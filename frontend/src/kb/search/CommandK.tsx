@@ -27,8 +27,8 @@ const PAGE_ICON: Record<string, IconName> = { concept: 'concept', note: 'note', 
 const PAGE_KIND: Record<string, string> = { concept: 'concept', note: 'notes', analysis: 'analysis', folder: 'folder overview' };
 
 /** Wiki · Materials · Chats hits in one list; a page hit and its blocks are one row. */
-export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | null): Hit[] {
-  const out: Hit[] = [];
+export function toHits(res: KbSearchResults | null, chats: Array<KbChatSummary> | null): Array<Hit> {
+  const out: Array<Hit> = [];
   if (res) {
     const pages = new Set<string>();
     for (const p of res.pages) {
@@ -38,7 +38,9 @@ export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | nul
         open: { doc: { type: 'page', id: p.id } } });
     }
     for (const b of res.blocks) {
-      if (pages.has(b.page_id)) continue;
+      if (pages.has(b.page_id)) {
+        continue;
+      }
       pages.add(b.page_id);
       out.push({ key: `b-${b.page_id}-${b.block_id}`, section: 'wiki', icon: PAGE_ICON[b.page_kind] ?? 'wiki', title: b.page_title, snippet: b.snippet,
         meta: PAGE_KIND[b.page_kind] ?? 'page', open: { doc: { type: 'page', id: b.page_id, block_id: b.block_id } } });
@@ -51,7 +53,9 @@ export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | nul
     }
     for (const f of res.fragments) {
       const key = `f-${f.material_id}-${f.seg}`;
-      if (mats.has(f.material_id)) continue;
+      if (mats.has(f.material_id)) {
+        continue;
+      }
       mats.add(f.material_id);
       out.push({ key, section: 'materials', icon: KIND_ICON[f.material_kind], title: f.material_title, snippet: f.snippet,
         meta: f.start_ms !== null ? clock(f.start_ms) : f.page !== null ? `p. ${f.page}` : '', open: { doc: { type: 'material', id: f.material_id, seg: f.seg } } });
@@ -65,7 +69,7 @@ export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | nul
 }
 
 const SECTION_LABEL: Record<Exclude<Tab, 'all'>, string> = { wiki: 'Wiki', materials: 'Materials', chats: 'Chats' };
-const TABS: Tab[] = ['all', 'wiki', 'materials', 'chats'];
+const TABS: Array<Tab> = ['all', 'wiki', 'materials', 'chats'];
 const PER_SECTION = 3;
 
 /**
@@ -86,7 +90,7 @@ export function CommandK() {
   const [q, setQ] = useState('');
   const [tab, setTab] = useState<Tab>('all');
   const [res, setRes] = useState<KbSearchResults | null>(null);
-  const [chatHits, setChatHits] = useState<KbChatSummary[] | null>(null);
+  const [chatHits, setChatHits] = useState<Array<KbChatSummary> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   /** The query the shown results answer; "Nothing found" only for that one (QA E8). */
@@ -109,10 +113,12 @@ export function CommandK() {
         client.call('GET /kb/search', { query: { q: query, limit: 20 } }),
         client.call('GET /kb/chats', { query: { q: query, limit: 20 } }),
       ]).then(([s, c]) => {
-        if (!live) return;
+        if (!live) {
+          return;
+        }
         setRes(s.status === 'fulfilled' ? s.value : null);
         setChatHits(c.status === 'fulfilled' ? c.value : null);
-        const failed = [s, c].filter((x) => x.status === 'rejected') as PromiseRejectedResult[];
+        const failed = [s, c].filter((x) => x.status === 'rejected') as Array<PromiseRejectedResult>;
         setError(failed.length ? errorText(failed[0]!.reason) : null);
         setLoading(false);
         setAnswered(query);
@@ -151,7 +157,9 @@ export function CommandK() {
   // it was. If the agent can't answer, nothing is sent: the reason and its fix are shown here and the
   // question stays in the search field.
   const ask = async () => {
-    if (!query || asking) return;
+    if (!query || asking) {
+      return;
+    }
     if (!agentReady) { setAskError(unavailable); return; }
     setAsking(true);
     setAskError(null);
@@ -166,7 +174,9 @@ export function CommandK() {
 
   // L5: the highlighted row is always on screen while ↑/↓ move through a long list.
   useEffect(() => {
-    if (!open || !rows) return;
+    if (!open || !rows) {
+      return;
+    }
     const row = document.getElementById(`${listId}-${active}`);
     row?.scrollIntoView?.({ block: 'nearest' });
   }, [open, rows, active, listId]);
@@ -178,7 +188,11 @@ export function CommandK() {
     else if (event.key === 'Enter' && rows) {
       event.preventDefault();
       const hit = shown[active];
-      if (hit) openHit(hit); else void ask();
+      if (hit) {
+        openHit(hit);
+      } else {
+        void ask();
+      }
     } else if (event.key === 'Tab' && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();

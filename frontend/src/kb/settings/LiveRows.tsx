@@ -45,8 +45,8 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
   const health = useSettings((s) => s.health);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const problems: KbProblem[] = (health.value?.sections ?? []).filter((s) => HEALTH_TO_SECTION[s.id] === section).flatMap((s) => s.problems);
-  if (!problems.length) return null;
+  const problems: Array<KbProblem> = (health.value?.sections ?? []).filter((s) => HEALTH_TO_SECTION[s.id] === section).flatMap((s) => s.problems);
+  if (!problems.length) { return null; }
   return (
     <div className="kb-plates">
       {problems.map((p) => (
@@ -66,7 +66,7 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
                     setBusy(null);
                     setError(r.ok ? null : r.error);
                     // A speech fix changes the service or the Soniox consent: the rows and Privacy follow.
-                    if (r.ok && section === 'rec') await Promise.all([settings.getState().loadSpeech(), settings.getState().loadPrivacy()]);
+                    if (r.ok && section === 'rec') { await Promise.all([settings.getState().loadSpeech(), settings.getState().loadPrivacy()]); }
                   }}>{a.label}</Button>
               ))}
             </>
@@ -92,7 +92,7 @@ export function AgentRow({ engine }: { engine: EngineId }) {
   const load = useAgents((s) => s.load);
   const error = useAgents((s) => s.error);
   const { agents } = useServices();
-  if (!agent) return load === 'error' ? <Failed error={error ?? ''} retry={() => void agents.getState().refresh()} /> : <Reading />;
+  if (!agent) { return load === 'error' ? <Failed error={error ?? ''} retry={() => void agents.getState().refresh()} /> : <Reading />; }
   return <AgentCard agent={agent} variant="row" />;
 }
 
@@ -108,19 +108,19 @@ export function KeyRow({ provider }: { provider: KeyProviderId }) {
   const [busy, setBusy] = useState<'save' | 'check' | null>(null);
   const [result, show] = useResult();
   const id = useId();
-  if (!keys.value) return keys.error ? <Failed error={keys.error} retry={() => void settings.getState().loadKeys()} /> : <Reading />;
+  if (!keys.value) { return keys.error ? <Failed error={keys.error} retry={() => void settings.getState().loadKeys()} /> : <Reading />; }
   const status = !row?.configured ? { tone: 'warn', text: 'No key' }
     : row.valid === false ? { tone: 'err', text: 'Key didn’t work' }
       : row.valid ? { tone: 'ok', text: 'Key works' } : { tone: 'ok', text: 'Key saved' };
   if (editing) {
     return (
       <form className="kb-keyform" onKeyDown={(e) => {
-        if (e.key !== 'Escape') return;
+        if (e.key !== 'Escape') { return; }
         e.stopPropagation(); // QA A17: Esc leaves the key form; the typed key is dropped, Settings stays
         setEditing(false); setValue('');
       }} onSubmit={async (e) => {
         e.preventDefault();
-        if (!value.trim()) return;
+        if (!value.trim()) { return; }
         setBusy('save');
         const r = await settings.getState().saveKey(provider, value.trim());
         setBusy(null);
@@ -146,7 +146,7 @@ export function KeyRow({ provider }: { provider: KeyProviderId }) {
           setBusy(null);
           const now = settings.getState().keys.value?.providers.find((p) => p.id === provider);
           show(r, now?.valid === false ? undefined : 'The key works.');
-          if (r.ok && now?.valid === false) show({ ok: false, error: 'The key didn’t work. Paste a new one.' });
+          if (r.ok && now?.valid === false) { show({ ok: false, error: 'The key didn’t work. Paste a new one.' }); }
         }}>Check</Button>
       )}
       <Button size="sm" onClick={() => setEditing(true)}>{row?.configured ? 'Replace…' : 'Add key…'}</Button>
@@ -170,22 +170,22 @@ export function LocalWhisperRow({ offerDownload = false }: { offerDownload?: boo
   const state = speech.value?.local_model.state;
   // Follow a running download (one read at a time, only while it runs and only where it was offered).
   useEffect(() => {
-    if (!offerDownload || state !== 'downloading') return undefined;
+    if (!offerDownload || state !== 'downloading') { return undefined; }
     let live = true;
     let timer: number | undefined;
     const tick = async () => {
       await settings.getState().loadSpeech();
-      if (live) timer = window.setTimeout(() => void tick(), 1500);
+      if (live) { timer = window.setTimeout(() => void tick(), 1500); }
     };
     timer = window.setTimeout(() => void tick(), 1500);
     return () => { live = false; window.clearTimeout(timer); };
   }, [offerDownload, state, settings]);
-  if (!speech.value) return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />;
+  if (!speech.value) { return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />; }
   const m = speech.value.local_model;
-  if (m.state === 'ready') return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />Downloaded</span>;
-  if (m.state === 'downloading') return <Progress value={m.progress} label="Downloading the speech model" />;
+  if (m.state === 'ready') { return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />Downloaded</span>; }
+  if (m.state === 'downloading') { return <Progress value={m.progress} label="Downloading the speech model" />; }
   const status = <span className={`kb-status kb-status--${m.state === 'failed' ? 'err' : 'warn'}`}><Icon name={m.state === 'failed' ? 'error' : 'warning'} size={13} />{m.state === 'failed' ? m.reason ?? 'Download failed' : 'Not downloaded'}</span>;
-  if (!offerDownload) return status;
+  if (!offerDownload) { return status; }
   const action = m.state === 'failed' ? 'retry' : 'download';
   return (
     <>
@@ -193,7 +193,7 @@ export function LocalWhisperRow({ offerDownload = false }: { offerDownload?: boo
       <Button size="sm" variant="fill" icon={m.state === 'failed' ? 'retry' : undefined} busy={busy} onClick={async () => {
         setBusy(true);
         const r = await settings.getState().healthAction('speech-local-model', action);
-        if (r.ok) await settings.getState().loadSpeech();
+        if (r.ok) { await settings.getState().loadSpeech(); }
         setBusy(false);
         show(r);
       }}>
@@ -218,7 +218,7 @@ export function SpeechModelRow() {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, show] = useResult();
-  if (!speech.value) return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />;
+  if (!speech.value) { return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />; }
   const m = speech.value.local_model;
   const size = m.size_bytes ? ` · about ${decimalSize(m.size_bytes)}` : '';
   const name = `Whisper ${m.model}`;
@@ -270,10 +270,10 @@ export function LocalDecisionsRow() {
   const { settings } = useServices();
   const [busy, setBusy] = useState(false);
   const [result, show] = useResult();
-  useEffect(() => { if (!decisions.value && !decisions.error) void settings.getState().loadDecisions(); }, [settings, decisions.value, decisions.error]);
-  if (!decisions.value) return decisions.error ? <Failed error={decisions.error} retry={() => void settings.getState().loadDecisions()} /> : <Reading />;
+  useEffect(() => { if (!decisions.value && !decisions.error) { void settings.getState().loadDecisions(); } }, [settings, decisions.value, decisions.error]);
+  if (!decisions.value) { return decisions.error ? <Failed error={decisions.error} retry={() => void settings.getState().loadDecisions()} /> : <Reading />; }
   const l = decisions.value.local;
-  if (l.state === 'ready' || l.state === 'running') return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />{l.model_title} · downloaded</span>;
+  if (l.state === 'ready' || l.state === 'running') { return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />{l.model_title} · downloaded</span>; }
   if (l.state === 'downloading') {
     return (
       <>
@@ -300,7 +300,7 @@ export function DefaultAgentRow({ label }: { label: string }) {
   const { agents } = useServices();
   const data = useAgents((s) => s.agents);
   const [result, show] = useResult();
-  if (!data) return <Reading />;
+  if (!data) { return <Reading />; }
   const ready = new Set(data.agents.filter((a) => a.state === 'ready').map((a) => a.id));
   return (
     <>
@@ -321,7 +321,7 @@ export function DefaultAgentRow({ label }: { label: string }) {
 /** The chat model is chosen per chat in the message field (decision 34); here — what each agent uses now. */
 export function ChatModelRow() {
   const data = useAgents((s) => s.agents);
-  if (!data) return <Reading />;
+  if (!data) { return <Reading />; }
   const a = agentOf(data, data.default);
   // What a new chat starts with: the default agent's last choice (models screen v2).
   const start = startingChoice(data, data.default);
@@ -345,8 +345,8 @@ export function DecisionsRow({ label }: { label: string }) {
   const decisions = useSettings((s) => s.decisions);
   const [consent, setConsent] = useState(false);
   const [result, show] = useResult();
-  useEffect(() => { if (!decisions.value && !decisions.error) void settings.getState().loadDecisions(); }, [settings, decisions.value, decisions.error]);
-  if (!decisions.value) return decisions.error ? <Failed error={decisions.error} retry={() => void settings.getState().loadDecisions()} /> : <Reading />;
+  useEffect(() => { if (!decisions.value && !decisions.error) { void settings.getState().loadDecisions(); } }, [settings, decisions.value, decisions.error]);
+  if (!decisions.value) { return decisions.error ? <Failed error={decisions.error} retry={() => void settings.getState().loadDecisions()} /> : <Reading />; }
   const d = decisions.value;
   const choose = async (provider: Provider, cloudConsent?: boolean) => {
     if (provider === 'openrouter_jev' && !d.openrouter_key) { show({ ok: false, error: 'Add an OpenRouter key in Accounts & keys first.' }); return; }
@@ -382,12 +382,12 @@ export function AsrRow({ label }: { label: string }) {
   const { settings } = useServices();
   const speech = useSettings((s) => s.speech);
   const [result, show] = useResult();
-  if (!speech.value) return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />;
+  if (!speech.value) { return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />; }
   return (
     <>
       {/* The old app may have chosen OpenAI for speech; it is shown as is but not offered here. */}
       <Segmented<KbSpeechSettings['provider']> label={label} size="sm" value={speech.value.provider}
-        onChange={async (v) => { if (v !== 'openai') show(await settings.getState().updateSpeech({ provider: v })); }}
+        onChange={async (v) => { if (v !== 'openai') { show(await settings.getState().updateSpeech({ provider: v })); } }}
         options={[{ value: 'soniox', label: 'Soniox' }, { value: 'local_whisper', label: 'On this computer' },
           ...(speech.value.provider === 'openai' ? [{ value: 'openai' as const, label: 'OpenAI' }] : [])]} />
       {result}
@@ -405,16 +405,16 @@ export function SonioxConsentRow({ label }: { label: string }) {
   const speech = useSettings((s) => s.speech);
   const [asking, setAsking] = useState(false);
   const [result, show] = useResult();
-  if (!speech.value) return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />;
+  if (!speech.value) { return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />; }
   const set = async (consent: boolean) => {
     const r = await settings.getState().updateSpeech({ cloud_consent: consent });
     show(r);
-    if (r.ok) await Promise.all([settings.getState().loadHealth(), settings.getState().loadPrivacy()]);
+    if (r.ok) { await Promise.all([settings.getState().loadHealth(), settings.getState().loadPrivacy()]); }
   };
   return (
     <>
       <span className="kb-muted">Audio of recordings, imports and dictation → Soniox (cloud speech recognition)</span>
-      <Switch label={label} checked={speech.value.cloud_consent} onChange={(v) => { if (v) setAsking(true); else void set(false); }} />
+      <Switch label={label} checked={speech.value.cloud_consent} onChange={(v) => { if (v) { setAsking(true); } else { void set(false); } }} />
       {result}
       <Modal open={asking} onClose={() => setAsking(false)} title="Send audio to Soniox?" className="kb-confirm" testId="confirm-soniox">
         <div className="kb-confirm__body">
@@ -441,10 +441,10 @@ export function SpeechLanguagesRow({ labelledBy }: { labelledBy?: string } = {})
   const [result, show] = useResult();
   // Quick clicks build on each other, not on the answer of the previous one still on its way,
   // and are saved in the order they were made.
-  const [pending, setPending] = useState<string[] | null>(null);
+  const [pending, setPending] = useState<Array<string> | null>(null);
   const latest = useRef(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
-  if (!speech.value) return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />;
+  if (!speech.value) { return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />; }
   const chosen = pending ?? speech.value.languages;
   return (
     <>
@@ -461,7 +461,7 @@ export function SpeechLanguagesRow({ labelledBy }: { labelledBy?: string } = {})
                 const saved = queue.current.then(() => settings.getState().updateSpeech({ languages: next }));
                 queue.current = saved;
                 const r = await saved;
-                if (turn === latest.current) setPending(null);
+                if (turn === latest.current) { setPending(null); }
                 show(r);
               }}>
               {on && <Icon name="check" size={12} />}{l.name}
@@ -480,7 +480,7 @@ export function TranslationRow({ optionPrefix = '' }: { optionPrefix?: string } 
   const speech = useSettings((s) => s.speech);
   const [result, show] = useResult();
   const id = useId();
-  if (!speech.value) return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />;
+  if (!speech.value) { return speech.error ? <Failed error={speech.error} retry={() => void settings.getState().loadSpeech()} /> : <Reading />; }
   const value = speech.value.translate_by_default ? speech.value.translation_language : '';
   return (
     <>
@@ -509,7 +509,7 @@ export function WikiLanguageRow() {
   const wiki = useSettings((s) => s.wiki);
   const [result, show] = useResult();
   const id = useId();
-  if (!wiki.value) return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />;
+  if (!wiki.value) { return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />; }
   return (
     <>
       <label htmlFor={id} className="kb-visually-hidden">Wiki language</label>
@@ -529,7 +529,7 @@ export function WikiSwitchRow({ field, label }: { field: WikiFlag; label: string
   const { settings } = useServices();
   const wiki = useSettings((s) => s.wiki);
   const [result, show] = useResult();
-  if (!wiki.value) return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />;
+  if (!wiki.value) { return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />; }
   return (
     <>
       <Switch label={label} checked={wiki.value[field] ?? false} onChange={async (v) => show(await settings.getState().updateWiki({ [field]: v }))} />
@@ -546,7 +546,7 @@ export function SkillSwitchRow({ skillId, label }: { skillId: string; label: str
   const skills = useSettings((s) => s.skills);
   const [result, show] = useResult();
   const skill = skills.value?.skills.find((k) => k.id === skillId);
-  if (!skill) return skills.error ? <Failed error={skills.error} retry={() => void settings.getState().loadSkills()} /> : <Reading />;
+  if (!skill) { return skills.error ? <Failed error={skills.error} retry={() => void settings.getState().loadSkills()} /> : <Reading />; }
   return (
     <>
       <Switch label={label} checked={skill.enabled} onChange={async (v) => show(await settings.getState().setSkillEnabled(skillId, v))} />
@@ -560,9 +560,9 @@ export function SkillEngineRow({ skillId, engine }: { skillId: string; engine: E
   const { settings } = useServices();
   const skills = useSettings((s) => s.skills);
   const status = skills.value?.skills.find((k) => k.id === skillId)?.engines.find((e) => e.engine === engine);
-  if (!status) return skills.error ? <Failed error={skills.error} retry={() => void settings.getState().loadSkills()} /> : <Reading />;
-  if (status.state === 'loaded') return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />Loaded</span>;
-  if (status.state === 'off') return <span className="kb-status kb-status--off">Off</span>;
+  if (!status) { return skills.error ? <Failed error={skills.error} retry={() => void settings.getState().loadSkills()} /> : <Reading />; }
+  if (status.state === 'loaded') { return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />Loaded</span>; }
+  if (status.state === 'off') { return <span className="kb-status kb-status--off">Off</span>; }
   return <span className="kb-status kb-status--warn"><Icon name="warning" size={13} />{status.reason ?? 'Not loaded'}</span>;
 }
 
@@ -572,7 +572,7 @@ export function BackgroundLinksRow({ label }: { label: string }) {
   const wiki = useSettings((s) => s.wiki);
   const [asking, setAsking] = useState(false);
   const [result, show] = useResult();
-  if (!wiki.value) return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />;
+  if (!wiki.value) { return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />; }
   return (
     <>
       <Switch label={label} checked={wiki.value.background_connections} onChange={async (v) => {
@@ -630,7 +630,7 @@ const FLOW_MATCH: Record<string, RegExp> = {
 export function PrivacyRow({ rowId, fallback }: { rowId: string; fallback: string }) {
   const privacy = useSettings((s) => s.privacy);
   const flow = privacy.value?.flows.find((f) => FLOW_MATCH[rowId]?.test(f.where));
-  if (!flow) return <span className="kb-muted">{fallback}</span>;
+  if (!flow) { return <span className="kb-muted">{fallback}</span>; }
   return (
     <span className="kb-flow">
       <span>{flow.what}</span>
@@ -647,7 +647,7 @@ export function VersionRow({ fallback }: { fallback: string }) {
 
 export function Licenses() {
   const about = useSettings((s) => s.about);
-  if (!about.value?.licenses.length) return null;
+  if (!about.value?.licenses.length) { return null; }
   return (
     <section className="kb-sgroup" aria-label="Open-source licences">
       <h4 className="kb-sgroup__title">Open-source licences</h4>

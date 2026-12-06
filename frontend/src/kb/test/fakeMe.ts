@@ -16,12 +16,12 @@ interface FakeMeVersion extends KbMeVersion { text: string }
 
 export interface FakeMeSkill extends Omit<KbMeSkill, 'chars' | 'version' | 'updated_at'> {
   /** Newest last; the text of a skill is its last version's (none = never written). */
-  versions: FakeMeVersion[];
+  versions: Array<FakeMeVersion>;
 }
 
 export interface FakeMe {
   enabled: boolean;
-  skills: FakeMeSkill[];
+  skills: Array<FakeMeSkill>;
   /** An agent's edit in a chat → the skill and the version before it (for Undo). */
   edits: Record<string, { skill_id: string; before: number; undone: boolean }>;
 }
@@ -61,7 +61,7 @@ function find(w: FakeWorld, id: string): FakeMeSkill {
   return meOf(w).skills.find((s) => s.id === id) ?? fail(404, 'This skill no longer exists.');
 }
 
-function ordered(me: FakeMe): KbMeSkill[] {
+function ordered(me: FakeMe): Array<KbMeSkill> {
   const rank = (s: FakeMeSkill) => (s.builtin ? BUILTIN_ORDER.indexOf(s.id) : BUILTIN_ORDER.length);
   return [...me.skills].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title)).map(summary);
 }
@@ -99,19 +99,35 @@ export function meRoutes(undone: (w: FakeWorld, editId: string) => void): FakeMe
       // `null` = unchanged, as the backend's KbMeUpdate.
       const { title, description, text, enabled } = body;
       // Only a rename of a built-in is a conflict (backend MeStore.update; N6-ME-API.md 409).
-      if (s.builtin && title != null && title !== s.title) fail(409, 'Built-in skills keep their name.');
-      if (title != null && !title.trim()) fail(422, 'A skill needs a name.');
-      if (text != null && text !== textOf(s)) writeMe(w, s.id, text, 'user', 'Edited by you');
-      if (title != null) s.title = title.trim();
-      if (description != null) s.description = description.trim();
-      if (enabled != null) s.enabled = enabled;
+      if (s.builtin && title != null && title !== s.title) {
+        fail(409, 'Built-in skills keep their name.');
+      }
+      if (title != null && !title.trim()) {
+        fail(422, 'A skill needs a name.');
+      }
+      if (text != null && text !== textOf(s)) {
+        writeMe(w, s.id, text, 'user', 'Edited by you');
+      }
+      if (title != null) {
+        s.title = title.trim();
+      }
+      if (description != null) {
+        s.description = description.trim();
+      }
+      if (enabled != null) {
+        s.enabled = enabled;
+      }
       return detail(s);
     }],
     'POST /kb/me/skills': [201, (w, { body }) => {
-      if (!body.title.trim()) fail(422, 'A skill needs a name.');
+      if (!body.title.trim()) {
+        fail(422, 'A skill needs a name.');
+      }
       const me = meOf(w);
       let id = slug(body.title);
-      for (let n = 2; me.skills.some((s) => s.id === id); n += 1) id = `${slug(body.title).slice(0, 45)}-${n}`;
+      for (let n = 2; me.skills.some((s) => s.id === id); n += 1) {
+        id = `${slug(body.title).slice(0, 45)}-${n}`;
+      }
       me.skills.push({
         id, kind: 'skill', builtin: false, title: body.title.trim(), description: body.description.trim(), enabled: true,
         always_on: false, limit: null, versions: [],
@@ -120,7 +136,9 @@ export function meRoutes(undone: (w: FakeWorld, editId: string) => void): FakeMe
     }],
     'DELETE /kb/me/skills/{skill_id}': [204, (w, { path }) => {
       const s = find(w, path.skill_id);
-      if (s.builtin) fail(409, 'Built-in skills can’t be deleted; clear their text instead.');
+      if (s.builtin) {
+        fail(409, 'Built-in skills can’t be deleted; clear their text instead.');
+      }
       meOf(w).skills = meOf(w).skills.filter((x) => x !== s);
     }],
     'GET /kb/me/skills/{skill_id}/versions': [200, (w, { path }) => ({
@@ -134,7 +152,9 @@ export function meRoutes(undone: (w: FakeWorld, editId: string) => void): FakeMe
     }],
     'POST /kb/me/edits/{edit_id}/undo': [200, (w, { path }) => {
       const edit = meOf(w).edits[path.edit_id] ?? fail(404, 'This change no longer exists.');
-      if (edit.undone) fail(409, 'This change was already undone.');
+      if (edit.undone) {
+        fail(409, 'This change was already undone.');
+      }
       const s = find(w, edit.skill_id);
       const before = s.versions.find((v) => v.version === edit.before)?.text ?? '';
       writeMe(w, s.id, before, 'restore', 'Undid the agent’s change');

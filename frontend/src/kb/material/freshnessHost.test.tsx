@@ -38,19 +38,21 @@ function deferred<T>() {
   return { response, resolve };
 }
 
-function checkResponse(id: string, state: KbLinkCheck['state'], observations: KbLinkObservation[] = []): JsonResponse<KbLinkCheck> {
+function checkResponse(id: string, state: KbLinkCheck['state'], observations: Array<KbLinkObservation> = []): JsonResponse<KbLinkCheck> {
   return { ok: true, status: 200, data: { ...contractFixtures.KbLinkCheck, id, state, observations } };
 }
 
-function marksResponse(last: KbLinkObservation | null, marks: KbFreshnessMark[] = []): JsonResponse<KbFreshnessMarks> {
+function marksResponse(last: KbLinkObservation | null, marks: Array<KbFreshnessMark> = []): JsonResponse<KbFreshnessMarks> {
   return { ok: true, status: 200, data: { marks, last_link_check: last } };
 }
 
-async function openMaterial(last: KbLinkObservation | null = null, marks: KbFreshnessMark[] = []) {
+async function openMaterial(last: KbLinkObservation | null = null, marks: Array<KbFreshnessMark> = []) {
   const { fake, services } = renderKb({ world: docWorld() });
   const request = fake.requestMock.getMockImplementation()!;
   fake.requestMock.mockImplementation(async (req) => {
-    if (req.method === 'GET' && req.path === marksPath) return marksResponse(last, marks);
+    if (req.method === 'GET' && req.path === marksPath) {
+      return marksResponse(last, marks);
+    }
     return request(req);
   });
   act(() => services.ui.getState().openDocument({ type: 'material', id: materialId }));
@@ -91,14 +93,16 @@ describe('manual link checks in the material reader', () => {
     const stalePoll = deferred<KbLinkCheck>();
     const request = fake.requestMock.getMockImplementation()!;
     let starts = 0;
-    const polls: string[] = [];
+    const polls: Array<string> = [];
     fake.requestMock.mockImplementation(async (req) => {
       if (req.method === 'POST' && req.path === checksPath) {
         return checkResponse(++starts === 1 ? 'check-a' : 'check-b', 'queued');
       }
       if (req.method === 'GET' && req.path.startsWith(checksPath + '/')) {
         polls.push(req.path);
-        if (req.path.endsWith('/check-a')) return polls.length === 1 ? firstPoll.response : stalePoll.response;
+        if (req.path.endsWith('/check-a')) {
+          return polls.length === 1 ? firstPoll.response : stalePoll.response;
+        }
         return checkResponse('check-b', 'done', [{ ...observation, outcome: 'could_not_check', reason: 'http_403', status_code: 403 }]);
       }
       return request(req);
@@ -158,7 +162,9 @@ describe('manual link checks in the material reader', () => {
     await act(async () => recovery.resolve(checkResponse('recovered', 'done', [observation])));
     expect(refreshes).toBe(2);
     expect(reader.getByText(/The original link works/)).toBeVisible();
-    if (timing === 'after recovery') await releaseStale();
+    if (timing === 'after recovery') {
+      await releaseStale();
+    }
     expect.soft(reader.queryByText(goneMark.reason)).not.toBeInTheDocument();
     expect(reader.queryByText(/The original link works/)).toBeVisible();
   });
@@ -169,15 +175,21 @@ describe('manual link checks in the material reader', () => {
     const refresh = deferred<KbFreshnessMarks>();
     const request = fake.requestMock.getMockImplementation()!;
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && req.path === checksPath) return checkResponse('recovered', 'done', [observation]);
-      if (req.method === 'GET' && req.path === marksPath) return refresh.response;
+      if (req.method === 'POST' && req.path === checksPath) {
+        return checkResponse('recovered', 'done', [observation]);
+      }
+      if (req.method === 'GET' && req.path === marksPath) {
+        return refresh.response;
+      }
       return request(req);
     });
 
     expect(reader.getByText(gone.reason)).toBeVisible();
     await act(async () => button.click());
     expect.soft(reader.queryByText(gone.reason) !== null).toBe(gone.kept_marked);
-    if (!gone.kept_marked) expect.soft(reader.queryByText(/The original link works/)).toBeVisible();
+    if (!gone.kept_marked) {
+      expect.soft(reader.queryByText(/The original link works/)).toBeVisible();
+    }
     expect(reader.getByText(versionMark.reason)).toBeVisible();
     await act(async () => refresh.resolve(marksResponse(observation, gone.kept_marked ? [gone, versionMark] : [versionMark])));
     expect(reader.queryByText(gone.reason) !== null).toBe(gone.kept_marked);

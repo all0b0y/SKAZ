@@ -14,7 +14,7 @@ const DIRS = ['kb/styles', 'kb/fx', 'kb/material', 'brand'];
 const files: Record<string, string> = {};
 for (const dir of DIRS) {
   for (const f of readdirSync(resolve(SRC, dir))) {
-    if (f.endsWith('.css') && f !== 'tokens.css') files[`${dir}/${f}`] = readFileSync(resolve(SRC, dir, f), 'utf8');
+    if (f.endsWith('.css') && f !== 'tokens.css') { files[`${dir}/${f}`] = readFileSync(resolve(SRC, dir, f), 'utf8'); }
   }
 }
 const audit = auditCss(files);

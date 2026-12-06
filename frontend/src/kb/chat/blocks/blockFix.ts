@@ -31,11 +31,11 @@ export interface BlockToFix {
 export function useBlockFix(): (block: BlockToFix) => Promise<string | null> {
   const { chats, settings } = useServices();
   return useCallback(async ({ messageId, blockId, raw }) => {
-    if (!settings.getState().wiki.value) await settings.getState().loadWiki();
+    if (!settings.getState().wiki.value) { await settings.getState().loadWiki(); }
     const s = chats.getState();
     const messages = s.currentId ? s.chats[s.currentId]?.chat?.messages ?? [] : [];
     const language = fixLanguage(settings.getState().wiki.value, messages.some((m) => m.role === 'user'));
-    const quotes: KbQuote[] = s.currentId
+    const quotes: Array<KbQuote> = s.currentId
       ? [{ source: 'chat', id: s.currentId, message_id: messageId, block_id: blockId, text: raw.slice(0, QUOTE_CHARS) }]
       : [];
     const res = await chats.getState().send({ text: blockFixRequest(language), mentions: [], quotes, attachments: [] }, {});

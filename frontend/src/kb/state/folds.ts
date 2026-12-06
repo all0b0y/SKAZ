@@ -21,7 +21,7 @@ export type FoldsStore = StoreApi<FoldsState>;
 function readFolds(storage: Pick<Storage, 'getItem'> | null): Record<string, boolean> {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(FOLDS_KEY) ?? '{}');
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return {}; }
     return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
       .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'));
   } catch {
@@ -41,7 +41,7 @@ export function createFoldsStore(storage: Storage | null): FoldsStore {
     }),
   }));
   store.subscribe((state, prev) => {
-    if (state.folds === prev.folds) return;
+    if (state.folds === prev.folds) { return; }
     try { storage?.setItem(FOLDS_KEY, JSON.stringify(state.folds)); } catch { /* full or unavailable: keep in memory */ }
   });
   return store;

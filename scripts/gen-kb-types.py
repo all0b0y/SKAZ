@@ -62,10 +62,6 @@ def _type_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name)
 
 
-def _wrap(expression: str) -> str:
-    return f"({expression})" if " | " in expression else expression
-
-
 def _property(name: str) -> str:
     return name if _IDENTIFIER.match(name) else json.dumps(name)
 
@@ -97,7 +93,7 @@ def ts_type(schema: dict[str, Any], indent: str = "") -> str:
     if kind == "null":
         return "null"
     if kind == "array":
-        return f"{_wrap(ts_type(schema.get('items', {}), indent))}[]"
+        return f"Array<{ts_type(schema.get('items', {}), indent)}>"
     if kind == "object" or "properties" in schema:
         if schema.get("properties"):
             return _object_literal(schema, indent)

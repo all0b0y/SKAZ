@@ -5,7 +5,7 @@ import './findInChat.css';
 
 /** Mount beside the conversation scroller, within its chat stage. */
 export function FindInChatPanel({ find }: { find: FindInChatController }) {
-  if (!find.isOpen) return null;
+  if (!find.isOpen) { return null; }
   const count = find.matches.length;
   const position = find.activeIndex + 1;
   return (
@@ -21,7 +21,7 @@ export function FindInChatPanel({ find }: { find: FindInChatController }) {
         spellCheck={false}
         onChange={(event) => find.setQuery(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) { return; }
           event.preventDefault();
           find.move(event.shiftKey ? -1 : 1);
         }}

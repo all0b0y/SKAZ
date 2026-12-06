@@ -19,7 +19,7 @@ function part(id: string, extra: Partial<KbWebSearchPart> = {}): KbWebSearchPart
   };
 }
 
-function world(parts: AnyMessagePart[], streaming = false): FakeWorld {
+function world(parts: Array<AnyMessagePart>, streaming = false): FakeWorld {
   const w = chatWorld();
   const chat: KbChat = {
     id: 'c30', title: 'Wiki trust', pinned: false, engine: 'codex', model: 'gpt', effort: 'medium', created_at: ago(9), updated_at: ago(1),

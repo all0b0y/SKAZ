@@ -12,7 +12,7 @@ export class ApiError extends Error {
 }
 
 function unwrap<T>(res: JsonResponse<T>): T {
-  if (!res.ok) throw new ApiError(res.status, res.detail);
+  if (!res.ok) { throw new ApiError(res.status, res.detail); }
   return res.data;
 }
 

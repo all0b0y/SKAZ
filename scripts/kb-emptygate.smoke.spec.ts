@@ -11,52 +11,52 @@ const root = path.resolve(__dirname, '..');
 const shots = process.env.SKAZ_EMPTYGATE_SHOTS ?? path.join(root, '.runtime', 'shots', 'kb-emptygate');
 
 interface Box { left: number; top: number; right: number; bottom: number }
-interface ComposerAudit { violations: string[]; composer: Box | null }
+interface ComposerAudit { violations: Array<string>; composer: Box | null }
 
 /** One editable Message field inside the visible chat pane. */
 function auditComposer(): ComposerAudit {
   const TOL = 0.5;
-  const out: string[] = [];
+  const out: Array<string> = [];
   const rect = (el: Element) => {
     const r = el.getBoundingClientRect();
     return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
   };
   const visible = (el: Element) => {
     for (let a: Element | null = el; a; a = a.parentElement) {
-      if ((a as HTMLElement).hidden) return false;
+      if ((a as HTMLElement).hidden) { return false; }
       const cs = getComputedStyle(a);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      if (cs.display === 'none' || cs.visibility === 'hidden') { return false; }
     }
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
   const pane = document.querySelector('[data-pane="center"]');
-  if (!pane || !visible(pane)) return { violations: ['the chat pane is not there and visible'], composer: null };
+  if (!pane || !visible(pane)) { return { violations: ['the chat pane is not there and visible'], composer: null }; }
   const P = rect(pane);
   const composers = Array.from(document.querySelectorAll('.kb-composer')).filter(visible);
-  if (composers.length !== 1) out.push(`${composers.length} visible composers — a user must have exactly one`);
+  if (composers.length !== 1) { out.push(`${composers.length} visible composers — a user must have exactly one`); }
   const composer = composers[0];
-  if (!composer) return { violations: out, composer: null };
-  if (!pane.contains(composer)) out.push('the composer is outside the chat pane');
+  if (!composer) { return { violations: out, composer: null }; }
+  if (!pane.contains(composer)) { out.push('the composer is outside the chat pane'); }
   const CO = rect(composer);
   if (CO.bottom > P.bottom + TOL || CO.top < P.top - TOL
-    || CO.left < P.left - TOL || CO.right > P.right + TOL) out.push('the composer leaves the pane');
-  if (CO.top < -TOL || CO.bottom > innerHeight + TOL) out.push('the composer is off screen');
+    || CO.left < P.left - TOL || CO.right > P.right + TOL) { out.push('the composer leaves the pane'); }
+  if (CO.top < -TOL || CO.bottom > innerHeight + TOL) { out.push('the composer is off screen'); }
   const inputs = Array.from(document.querySelectorAll('[data-testid="message-input"]')).filter(visible);
-  if (inputs.length !== 1) out.push(`${inputs.length} visible message fields`);
+  if (inputs.length !== 1) { out.push(`${inputs.length} visible message fields`); }
   const input = inputs[0];
-  if (!input) return { violations: out, composer: CO };
+  if (!input) { return { violations: out, composer: CO }; }
   if (!composer.contains(input) || input.getAttribute('role') !== 'textbox'
-    || input.getAttribute('aria-label') !== 'Message') out.push('the composer lacks a textbox named Message');
-  if (input.getAttribute('contenteditable') !== 'true') out.push('the message field is not editable');
-  if (input.getAttribute('aria-readonly') !== null) out.push('the message field is marked read-only');
+    || input.getAttribute('aria-label') !== 'Message') { out.push('the composer lacks a textbox named Message'); }
+  if (input.getAttribute('contenteditable') !== 'true') { out.push('the message field is not editable'); }
+  if (input.getAttribute('aria-readonly') !== null) { out.push('the message field is marked read-only'); }
   return { violations: out, composer: CO };
 }
 
 let server: ViteDevServer;
 let base = '';
 /** Every measured state, for the report a reviewer can read next to the screenshots. */
-const gateReports: Array<{ state: string; violations: string[]; composer: Box | null }> = [];
+const gateReports: Array<{ state: string; violations: Array<string>; composer: Box | null }> = [];
 
 test.describe.configure({ mode: 'serial' });
 
@@ -72,7 +72,7 @@ test.beforeAll(async () => {
   });
   await server.listen();
   const address = server.httpServer!.address();
-  if (!address || typeof address !== 'object') throw new Error('No fixture server address');
+  if (!address || typeof address !== 'object') { throw new Error('No fixture server address'); }
   base = `http://127.0.0.1:${address.port}`;
 });
 
@@ -150,9 +150,9 @@ for (const { theme, size } of VARIANTS) {
 
   test(`one usable composer in each empty chat — ${tag}`, async ({ page }) => {
     test.setTimeout(120_000);
-    const errors: string[] = [];
+    const errors: Array<string> = [];
     page.on('pageerror', (error) => errors.push(`pageerror: ${error}`));
-    page.on('console', (message) => { if (message.type() === 'error') errors.push(`console: ${message.text()}`); });
+    page.on('console', (message) => { if (message.type() === 'error') { errors.push(`console: ${message.text()}`); } });
     await open(page, theme, size, true);
 
     // A new chat starts with the field and composer.
@@ -207,9 +207,9 @@ for (const { theme, size } of VARIANTS) {
 
 test('a question sent from the empty view closes the gate for real (motion on)', async ({ page }) => {
   test.setTimeout(120_000);
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on('pageerror', (error) => errors.push(`pageerror: ${error}`));
-  page.on('console', (message) => { if (message.type() === 'error') errors.push(`console: ${message.text()}`); });
+  page.on('console', (message) => { if (message.type() === 'error') { errors.push(`console: ${message.text()}`); } });
   await open(page, 'light', { width: 1440, height: 860 }, false);
 
   // The same rendered gate with animations on: the layout is not a reduced-motion artefact.
@@ -222,7 +222,7 @@ test('a question sent from the empty view closes the gate for real (motion on)',
 
   // Sending the first question replaces the empty view with the conversation.
   await expect(centre(page).getByRole('article', { name: 'Your question' })).toBeVisible();
-  await expect(page.locator('.kb-chat__plate')).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.locator('.kb-chat__plate')).toHaveCount(0, { timeout: 5000 });
   await expect(page.locator('canvas.kb-fx-field')).toHaveCount(0);
   await expect(page.locator('.kb-chat__stage')).not.toHaveAttribute('data-fx');
   const after = await page.evaluate(auditComposer);

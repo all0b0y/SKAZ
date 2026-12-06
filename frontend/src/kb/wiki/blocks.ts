@@ -22,7 +22,7 @@ export const CLAIM_ICON: Record<ClaimKind, IconName> = {
 };
 
 /** Section headings the wiki writes for each kind (wiki language en/ru, backend markdown/page.py). */
-const STANDARD_TITLES: Record<ClaimKind, readonly string[]> = {
+const STANDARD_TITLES: Record<ClaimKind, ReadonlyArray<string>> = {
   from_source: ['From sources', 'Из источников'],
   connection: ['Connections (agent inference)', 'Связи (вывод агента)'],
   explanation: ['Agent explanation', 'Пояснение агента'],
@@ -49,12 +49,12 @@ export interface PageSection {
   title: string | null;
   /** The kind every block of the section shares, if any: the section carries the label then. */
   kind: ClaimKind | null;
-  blocks: KbBlock[];
+  blocks: Array<KbBlock>;
 }
 
 /** Consecutive blocks with the same `section` form one section, in page order. */
-export function groupSections(blocks: readonly KbBlock[]): PageSection[] {
-  const out: PageSection[] = [];
+export function groupSections(blocks: ReadonlyArray<KbBlock>): Array<PageSection> {
+  const out: Array<PageSection> = [];
   for (const block of blocks) {
     const last = out[out.length - 1];
     if (last && last.title === block.section) {
@@ -72,7 +72,9 @@ export function groupSections(blocks: readonly KbBlock[]): PageSection[] {
 
 /** Agent inference/explanation, the user's own notes and anything already edited can be edited. */
 export function canEdit(block: KbBlock): boolean {
-  if (isNavigation(block)) return false;
+  if (isNavigation(block)) {
+    return false;
+  }
   return block.kind !== 'from_source' || block.owner !== 'agent';
 }
 

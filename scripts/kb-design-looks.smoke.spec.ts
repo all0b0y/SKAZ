@@ -18,7 +18,7 @@ const PRESETS = {
 let app: ElectronApplication;
 let page: Page;
 let close: () => Promise<void>;
-const errors: string[] = [];
+const errors: Array<string> = [];
 
 test.beforeAll(async () => {
   fs.mkdirSync(shots, { recursive: true });

@@ -196,7 +196,7 @@ const LUCIDE_STILL = { send: ArrowUp, newChat: SquarePen, check: Check } satisfi
 export type IconName = keyof typeof ICONS | keyof typeof HUGE | keyof typeof LUCIDE_ANIMATED;
 export const ICON_NAMES = [
   ...Object.keys(ICONS), ...Object.keys(HUGE), ...Object.keys(LUCIDE_ANIMATED),
-] as IconName[];
+] as Array<IconName>;
 
 /** Where a concept's glyph comes from; also the value of `data-set`. */
 export type IconSet = 'lucide' | 'huge' | 'lucide-animated';
@@ -235,9 +235,13 @@ function LibraryGlyph({ name, Glyph, set, size, label, className, play }: {
   const seen = useRef(play);
   // Layout effect: the motion starts before the first paint, so a ✓ that just appeared is not seen whole first.
   useLayoutEffect(() => {
-    if (play === seen.current) return;
+    if (play === seen.current) {
+      return;
+    }
     seen.current = play;
-    if (!play || reduced) return;
+    if (!play || reduced) {
+      return;
+    }
     // Back to rest first, so a second click while it still moves plays from the start.
     handle.current?.stopAnimation();
     handle.current?.startAnimation();
@@ -302,7 +306,9 @@ export function useIconPlayHold(): { play: number; held: boolean; replay: () => 
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const replay = useCallback(() => {
     replayIcon();
-    if (reduced) return;
+    if (reduced) {
+      return;
+    }
     setHeld(true);
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setHeld(false), ICON_PLAY_MS);

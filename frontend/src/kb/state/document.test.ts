@@ -44,7 +44,7 @@ describe('Document navigator (openDocument)', () => {
 
   it('remembers recently opened wiki pages, newest first, without duplicates', () => {
     const ui = createUiStore();
-    for (const id of ['a', 'b', 'a', 'c']) ui.getState().openDocument({ type: 'page', id });
+    for (const id of ['a', 'b', 'a', 'c']) { ui.getState().openDocument({ type: 'page', id }); }
     ui.getState().openDoc('m1');
     expect(ui.getState().recentPages).toEqual(['c', 'a', 'b']);
   });

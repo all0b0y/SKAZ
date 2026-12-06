@@ -16,10 +16,10 @@ const ASK: Record<MakeWhat, string> = {
 export function useMakeStudy(): (what: MakeWhat, refs: ReadonlyArray<KbRef>) => void {
   const { ui, composer } = useServices();
   return useCallback((what, refs) => {
-    if (!refs.length) return;
+    if (!refs.length) { return; }
     const s = ui.getState();
-    if (s.center !== 'chat') s.showCenter('chat');
-    if (s.docExpanded) s.toggleDocExpanded();
+    if (s.center !== 'chat') { s.showCenter('chat'); }
+    if (s.docExpanded) { s.toggleDocExpanded(); }
     composer.getState().push([
       { kind: 'text', text: ASK[what] },
       ...refs.flatMap((ref, i) => [...(i ? [{ kind: 'text' as const, text: ', ' }] : []), { kind: 'mention' as const, ref }]),

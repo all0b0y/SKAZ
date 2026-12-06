@@ -20,7 +20,7 @@ const FLASH_MS = 2400;
 
 type El = HTMLElement | SVGElement;
 
-function itemsOf(root: Element): El[] {
+function itemsOf(root: Element): Array<El> {
   return Array.from(root.querySelectorAll<El>(ITEM));
 }
 
@@ -34,8 +34,8 @@ function visibleText(el: El): string {
   copy.querySelectorAll('.kb-blk__tag, [aria-hidden="true"]').forEach((n) => n.remove());
   // Text by text node: a title and its detail in two elements stay two words apart.
   const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-  const words: string[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) words.push(node.textContent ?? '');
+  const words: Array<string> = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) { words.push(node.textContent ?? ''); }
   return words.join(' ');
 }
 
@@ -58,7 +58,7 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
   const sync = () => {
     const selection = store.getState().selection;
     const items = itemsOf(root);
-    if (!items.some((el) => el.getAttribute('data-item-id') === stop)) stop = items[0]?.getAttribute('data-item-id') ?? null;
+    if (!items.some((el) => el.getAttribute('data-item-id') === stop)) { stop = items[0]?.getAttribute('data-item-id') ?? null; }
     for (const el of items) {
       const id = el.getAttribute('data-item-id') ?? '';
       const on = isSelected(selection, target, id);
@@ -79,12 +79,12 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
   const onClick = (event: Event) => {
     const from = event.target as Element | null;
     const hit = from?.closest?.(`${ITEM}, ${ALIAS}`);
-    if (!hit || !root.contains(hit)) return;
+    if (!hit || !root.contains(hit)) { return; }
     const control = from!.closest(INTERACTIVE);
-    if (control && hit.contains(control)) return;
-    if (!(window.getSelection()?.isCollapsed ?? true)) return;
+    if (control && hit.contains(control)) { return; }
+    if (!(window.getSelection()?.isCollapsed ?? true)) { return; }
     const el = hit.matches(ITEM) ? hit as El : itemById(root, hit.getAttribute('data-item-for') ?? '');
-    if (!el) return;
+    if (!el) { return; }
     // A picked diagram node is not a click on the drawing (which opens the full-size viewer).
     event.stopPropagation();
     stop = el.getAttribute('data-item-id');
@@ -94,7 +94,7 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
   const onKey = (event: Event) => {
     const e = event as KeyboardEvent;
     const el = e.target as El | null;
-    if (!el?.matches?.(ITEM) || !root.contains(el)) return;
+    if (!el?.matches?.(ITEM) || !root.contains(el)) { return; }
     const items = itemsOf(root);
     const at = items.indexOf(el);
     let next: El | undefined;
@@ -104,17 +104,17 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
       return;
     }
     if (e.key === 'Escape') {
-      if (!store.getState().selection) return;
+      if (!store.getState().selection) { return; }
       e.preventDefault();
       e.stopPropagation();
       store.getState().clear();
       return;
     }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = items[Math.min(at + 1, items.length - 1)];
-    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = items[Math.max(at - 1, 0)];
-    else if (e.key === 'Home') next = items[0];
-    else if (e.key === 'End') next = items.at(-1);
-    if (!next) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { next = items[Math.min(at + 1, items.length - 1)]; }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { next = items[Math.max(at - 1, 0)]; }
+    else if (e.key === 'Home') { next = items[0]; }
+    else if (e.key === 'End') { next = items.at(-1); }
+    if (!next) { return; }
     e.preventDefault();
     stop = next.getAttribute('data-item-id');
     sync();
@@ -143,7 +143,7 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
       root.removeEventListener('focusin', onFocus);
       for (const el of [...itemsOf(root), ...Array.from(root.querySelectorAll<El>(ALIAS))]) {
         for (const name of ['data-selectable', 'data-selected', 'tabindex', 'role', 'aria-pressed']) {
-          if (name === 'role' || name === 'aria-pressed' ? isSvg(el) : true) el.removeAttribute(name);
+          if (name === 'role' || name === 'aria-pressed' ? isSvg(el) : true) { el.removeAttribute(name); }
         }
       }
     },
@@ -151,9 +151,9 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
 }
 
 /** The chip of an earlier question was clicked: light these items of the old answer for a moment. */
-export function flashItems(root: Element, ids: readonly string[]): El[] {
+export function flashItems(root: Element, ids: ReadonlyArray<string>): Array<El> {
   const lit = itemsOf(root).filter((el) => ids.includes(el.getAttribute('data-item-id') ?? ''));
-  for (const el of lit) el.setAttribute('data-flash', 'true');
+  for (const el of lit) { el.setAttribute('data-flash', 'true'); }
   window.setTimeout(() => lit.forEach((el) => el.removeAttribute('data-flash')), FLASH_MS);
   return lit;
 }

@@ -147,7 +147,7 @@ describe('Settings → Me («Я», N6)', () => {
     await user.click(await within(dialog).findByRole('button', { name: 'Open Profile' }));
     const editor = await within(dialog).findByRole('region', { name: 'Profile' });
     const text = await within(editor).findByRole('textbox', { name: 'Text' });
-    fireEvent.change(text, { target: { value: 'x'.repeat(1_405) } });
+    fireEvent.change(text, { target: { value: 'x'.repeat(1405) } });
     expect(within(editor).getByRole('alert')).toHaveTextContent('1,405 / 1,400 · 5 over the limit');
     expect(within(editor).getByRole('button', { name: 'Save' })).toBeDisabled();
 

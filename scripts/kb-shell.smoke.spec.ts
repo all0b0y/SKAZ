@@ -25,44 +25,44 @@ let app: ElectronApplication;
 let page: Page;
 let close: () => Promise<void>;
 let profileDir = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 interface Extra { kind: 'small-text' | 'empty-icon' | 'header-height' | 'offscreen' | 'chip-cut'; selector: string; detail: string }
 
 /** Checks beyond paneAudit: text under 12px (counter digits excepted), empty icons, fixed header heights. */
-function auditExtras(): Extra[] {
-  const out: Extra[] = [];
+function auditExtras(): Array<Extra> {
+  const out: Array<Extra> = [];
   const describe = (el: Element) => `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.')}`;
   const visible = (el: Element) => {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) return false;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { return false; }
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
   for (const el of Array.from(document.querySelectorAll('body *'))) {
-    if (!visible(el) || el.closest('.kb-visually-hidden')) continue;
+    if (!visible(el) || el.closest('.kb-visually-hidden')) { continue; }
     const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
-    if (!own) continue;
+    if (!own) { continue; }
     const size = parseFloat(getComputedStyle(el).fontSize);
     // SVG text is scaled with its viewBox: measure the rendered glyph height instead.
     if (el instanceof SVGTextElement) {
       const h = el.getBoundingClientRect().height;
-      if (h < 12) out.push({ kind: 'small-text', selector: describe(el), detail: `svg text box ${h.toFixed(1)}px` });
+      if (h < 12) { out.push({ kind: 'small-text', selector: describe(el), detail: `svg text box ${h.toFixed(1)}px` }); }
       continue;
     }
     // Counter digits (rail badge, "Decide" count) and source footnote numbers (v42) are the only text under 12px.
-    if (size < 12 && !el.closest('.kb-badge, .kb-count, .kb-cn')) out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent!.trim().slice(0, 30)}”` });
+    if (size < 12 && !el.closest('.kb-badge, .kb-count, .kb-cn')) { out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent!.trim().slice(0, 30)}”` }); }
   }
   // Static Lucide icons are `svg.kb-icon`; animated-icons glyphs are a `div.kb-icon--lib` around their svg.
   for (const svg of Array.from(document.querySelectorAll('svg.kb-icon, .kb-icon--lib > svg'))) {
-    if (!visible(svg)) continue;
-    if (svg.childElementCount === 0) out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' });
+    if (!visible(svg)) { continue; }
+    if (svg.childElementCount === 0) { out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' }); }
   }
   const expectH = (sel: string, h: number) => {
     for (const el of Array.from(document.querySelectorAll(sel))) {
-      if (!visible(el)) continue;
+      if (!visible(el)) { continue; }
       const got = Math.round(el.getBoundingClientRect().height);
-      if (got !== h) out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` });
+      if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
   expectH('.kb-titlebar', 38);
@@ -72,7 +72,7 @@ function auditExtras(): Extra[] {
   expectH('.kb-rail__item', 36);
   // A source chip keeps its time/page in view and stays inside its pane (long titles shorten instead).
   for (const chip of Array.from(document.querySelectorAll('.kb-chip, .kb-srcs__item'))) {
-    if (!visible(chip)) continue;
+    if (!visible(chip)) { continue; }
     const pane = chip.closest('[data-pane]');
     const c = chip.getBoundingClientRect();
     const p = pane?.getBoundingClientRect();
@@ -82,7 +82,7 @@ function auditExtras(): Extra[] {
     }
   }
   for (const el of Array.from(document.querySelectorAll('[data-pane]'))) {
-    if (!visible(el)) continue;
+    if (!visible(el)) { continue; }
     const r = el.getBoundingClientRect();
     if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.top < -1) {
       out.push({ kind: 'offscreen', selector: el.getAttribute('data-pane')!, detail: JSON.stringify({ l: r.left, r: r.right, b: r.bottom }) });
@@ -92,13 +92,13 @@ function auditExtras(): Extra[] {
 }
 
 /** Positions that must not move between states: rail items and the composer. */
-function anchors(): Record<string, number[]> {
+function anchors(): Record<string, Array<number>> {
   const box = (el: Element | null) => {
-    if (!el) return [];
+    if (!el) { return []; }
     const r = el.getBoundingClientRect();
     return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)];
   };
-  const out: Record<string, number[]> = {};
+  const out: Record<string, Array<number>> = {};
   for (const el of Array.from(document.querySelectorAll('.kb-rail [data-section] .kb-rail__icon'))) {
     out[`rail:${el.closest('[data-section]')!.getAttribute('data-section')}`] = box(el);
   }
@@ -110,7 +110,7 @@ function anchors(): Record<string, number[]> {
   return out;
 }
 
-const report: Array<{ state: string; panes: PaneViolation[]; extras: Extra[] }> = [];
+const report: Array<{ state: string; panes: Array<PaneViolation>; extras: Array<Extra> }> = [];
 
 async function settle() {
   await page.evaluate(() => document.fonts.ready);
@@ -122,7 +122,7 @@ async function check(state: string, shot = true) {
   const panes = await page.evaluate(auditPanes);
   const extras = await page.evaluate(auditExtras);
   report.push({ state, panes, extras });
-  if (shot) await page.screenshot({ path: path.join(shots, `${state}.png`) });
+  if (shot) { await page.screenshot({ path: path.join(shots, `${state}.png`) }); }
   expect(panes, `${state}: pane violations ${JSON.stringify(panes, null, 1)}`).toEqual([]);
   expect(extras, `${state}: extra violations ${JSON.stringify(extras, null, 1)}`).toEqual([]);
 }
@@ -170,7 +170,7 @@ NotificationRepository(db).add("note_ready", "Note ready: Lecture 8")
   const res = spawnSync(path.join(root, 'backend/.venv/bin/python'), ['-c', script, libRoot, path.join(profileDir, 'data')], {
     cwd: path.join(root, 'backend'), env: { ...process.env, PYTHONPATH: path.join(root, 'backend/src') }, encoding: 'utf8',
   });
-  if (res.status !== 0) throw new Error(`fixture failed: ${res.stderr}`);
+  if (res.status !== 0) { throw new Error(`fixture failed: ${res.stderr}`); }
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -182,7 +182,7 @@ test.beforeAll(async ({}, testInfo) => {
   ({ app, close } = await launchIsolatedSmoke('skaz-kb-shell-'));
   profileDir = fs.realpathSync(await app.evaluate(({ app: main }) => main.getPath('userData')));
   page = await app.firstWindow();
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
   await page.waitForLoadState('domcontentloaded');
   await expect.poll(() => page.evaluate(async () => (await window.skaz.getBackendStatus()).phase), { timeout: 60_000 }).toBe('ready');
@@ -291,7 +291,7 @@ test('shell: side panel and document panel states keep headers, rail and compose
   for (const theme of THEMES) {
     for (const v of WIDTHS) {
       await setView(v.width, v.height, theme);
-      const base: Record<string, number[]>[] = [];
+      const base: Array<Record<string, Array<number>>> = [];
       const record = async () => base.push(await page.evaluate(anchors));
       const tag = `${v.width}-${theme}`;
 
@@ -334,10 +334,10 @@ test('shell: side panel and document panel states keep headers, rail and compose
       // Nothing moved: rail icons identical in every state; composer bottom identical where shown.
       for (const a of [...base, expandedAnchors]) {
         for (const [k, box] of Object.entries(a)) {
-          if (k.startsWith('rail:')) expect(box, `${tag} ${k}`).toEqual(base[0]![k]);
+          if (k.startsWith('rail:')) { expect(box, `${tag} ${k}`).toEqual(base[0]![k]); }
         }
       }
-      for (const a of base) expect(a.composer, `${tag} composer`).toEqual(base[0]!.composer);
+      for (const a of base) { expect(a.composer, `${tag} composer`).toEqual(base[0]!.composer); }
     }
   }
 });
@@ -359,7 +359,7 @@ test('settings: every section at every width and theme', async () => {
           const text = r.querySelector('.kb-srow__text')?.getBoundingClientRect();
           // The control's own box can be narrower than what it holds: measure what is drawn.
           const parts = Array.from(r.querySelector('.kb-srow__control')?.children ?? []).map((c) => c.getBoundingClientRect()).filter((b) => b.width);
-          if (!text || !parts.length) return [];
+          if (!text || !parts.length) { return []; }
           const top = Math.min(...parts.map((b) => b.top));
           const bottom = Math.max(...parts.map((b) => b.bottom));
           const left = Math.min(...parts.map((b) => b.left));
@@ -414,7 +414,7 @@ lib.create_page(PageDocument(
   const res = spawnSync(path.join(root, 'backend/.venv/bin/python'), ['-c', script, libRoot, materialId, folderId], {
     cwd: path.join(root, 'backend'), env: { ...process.env, PYTHONPATH: path.join(root, 'backend/src') }, encoding: 'utf8',
   });
-  if (res.status !== 0) throw new Error(`page fixture failed: ${res.stderr}`);
+  if (res.status !== 0) { throw new Error(`page fixture failed: ${res.stderr}`); }
 }
 
 test('package 2 on the real backend: chats, notifications, ⌘K, all materials, + Material, graph, wiki page, settings health', async () => {
@@ -475,7 +475,7 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       await dialog.getByRole('textbox', { name: 'Link or any text' }).fill('Seminar notes: the logarithm makes entropy additive.');
       await dialog.getByRole('button', { name: 'Add to list' }).click();
       const wiki = dialog.getByRole('switch', { name: 'Add to wiki after processing' });
-      if ((await wiki.getAttribute('aria-checked')) === 'true') await wiki.click();
+      if ((await wiki.getAttribute('aria-checked')) === 'true') { await wiki.click(); }
       await expect(wiki).toHaveAttribute('aria-checked', 'false');
       await checkKey(`p2-add-material-${tag}`);
       await dialog.getByRole('button', { name: 'Add', exact: true }).click();
@@ -492,10 +492,10 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
     // Graph of an empty wiki: the honest empty state in the wide panel.
     await rail('Wiki').click();
     const wikiSide = page.getByRole('region', { name: 'Wiki' });
-    if (theme === 'light') await expect(wikiSide.getByText('The wiki is empty')).toBeVisible();
+    if (theme === 'light') { await expect(wikiSide.getByText('The wiki is empty')).toBeVisible(); }
     await wikiSide.getByRole('button', { name: 'Graph of connections' }).click();
     const graph = page.getByRole('complementary', { name: 'Graph of connections' });
-    if (theme === 'light') await expect(graph.getByText('No connections yet')).toBeVisible();
+    if (theme === 'light') { await expect(graph.getByText('No connections yet')).toBeVisible(); }
     await checkKey(`p2-graph-${theme === 'light' ? 'empty' : 'one'}-${tag}`);
     await graph.getByRole('button', { name: 'Close graph' }).click();
 
@@ -504,13 +504,13 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       const list = await bridgeRequest<Array<{ id: string; title: string; folder_id: string }>>('GET', '/kb/materials');
       const lecture = list.data!.find((m) => m.title.startsWith('Lecture 8'))!;
       seedPage(lecture.id, lecture.folder_id);
-      await expect.poll(async () => (await bridgeRequest<unknown[]>('GET', '/kb/wiki/pages')).data?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(async () => (await bridgeRequest<Array<unknown>>('GET', '/kb/wiki/pages')).data?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
       await page.reload();
       await rail('Wiki').click();
     }
     // Kind sections fold in place (decision 24 «Wiki»); Concepts is open unless a stored choice folded it.
     const concepts = page.getByRole('region', { name: 'Wiki' }).getByRole('button', { name: /^Concepts/ });
-    if ((await concepts.getAttribute('aria-expanded')) !== 'true') await concepts.click();
+    if ((await concepts.getAttribute('aria-expanded')) !== 'true') { await concepts.click(); }
     await page.getByRole('region', { name: 'Wiki' }).getByRole('grid', { name: 'Concepts' }).getByRole('button', { name: 'Entropy' }).click();
     await expect(doc().getByRole('heading', { level: 2, name: 'Entropy' })).toBeVisible();
     await expect(doc().getByText('Entropy grows with the number of microstates W: S = k·ln W.')).toBeVisible();
@@ -535,7 +535,7 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       await page.waitForTimeout(300);
       await expect(settings.getByText(/Couldn’t read/), `${section}: a live row failed to read`).toHaveCount(0);
       await expect(settings.getByText(/Not Found/)).toHaveCount(0);
-      if (section === 'Accounts & keys' || section === 'Models') await checkKey(`p2-settings-${section.replace(/\W+/g, '-').toLowerCase()}-${tag}`);
+      if (section === 'Accounts & keys' || section === 'Models') { await checkKey(`p2-settings-${section.replace(/\W+/g, '-').toLowerCase()}-${tag}`); }
     }
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);

@@ -18,7 +18,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 const SEMINAR = 'Seminar Assignment 2 - The Maplewood Boardroom Dilemma';
 const BLACKROCK = 'BlackRock Investment Stewardship Report 2025';
@@ -26,8 +26,8 @@ const BLACKROCK = 'BlackRock Investment Stewardship Report 2025';
 type Cite = { material_id: string; seg: number; available: boolean; material_title: string; start_ms: null; end_ms: null; page: number; quote: string };
 type Fake = {
   world: {
-    chats: Array<{ id: string; messages: Array<{ parts: unknown[] }> }>;
-    pages: Array<{ id: string; title: string; blocks: Array<{ citations: Cite[]; text: string; title: string | null }>; sources: string[] }>;
+    chats: Array<{ id: string; messages: Array<{ parts: Array<unknown> }> }>;
+    pages: Array<{ id: string; title: string; blocks: Array<{ citations: Array<Cite>; text: string; title: string | null }>; sources: Array<string> }>;
   };
   services: { ui: { getState: () => { openDocument: (t: { type: 'page'; id: string }) => void } } };
 };
@@ -66,7 +66,7 @@ async function seed() {
     maple.id = 'p-maple';
     maple.title = 'The Maplewood Boardroom Dilemma';
     const block = structuredClone(entropy.blocks[1]!);
-    const at = (id: string, title: string, body: string, cites: Cite[]) => ({ ...structuredClone(block), id, title, text: body, citations: cites });
+    const at = (id: string, title: string, body: string, cites: Array<Cite>) => ({ ...structuredClone(block), id, title, text: body, citations: cites });
     maple.blocks = [
       at('mb1', 'Case and decision', 'The Maplewood Boardroom Dilemma is a seminar assignment built around a fictional European institutional fund, Maplewood Pension Fund. Established in 2004, the fund manages €400 million and has historically entrusted its portfolio to BlackRock. Participants take the role of Senior Strategic Consultants advising the fund.', [g, g, g, a, a, a, a]),
       at('mb2', 'Case and decision', 'The case presents BlackRock’s 2025 removal from the Texas fossil fuel blacklist and major rollbacks in its climate commitments as the developments prompting Maplewood’s Board of Trustees to call an extraordinary meeting.', [g, h, f, g, g, g, g]),
@@ -82,13 +82,13 @@ async function open(theme: 'light' | 'dark', query = '') {
   await page.goto(`${base}/src/kb/test/harness.html${query}`);
   await page.evaluate(() => localStorage.clear());
   await page.goto(`${base}/src/kb/test/harness.html${query}`);
-  if (query.includes('onboarding=1')) return;
+  if (query.includes('onboarding=1')) { return; }
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible({ timeout: 30_000 });
   await seed();
 }
 
 /** Every agent mark on screen is the bundled image at its size, no letters. */
-async function marks(expected: number[], root: Locator = page.locator('body')) {
+async function marks(expected: Array<number>, root: Locator = page.locator('body')) {
   // Wait for the bundled images to decode before measuring them.
   await expect.poll(() => root.locator('.kb-engine:visible img').evaluateAll((imgs) =>
     imgs.every((img) => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0))).toBe(true);
@@ -126,7 +126,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 

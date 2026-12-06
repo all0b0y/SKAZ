@@ -10,7 +10,7 @@ export { baseWorld, chatWorld, docWorld, unconfiguredWorld, without } from './fi
 
 export function createFakeBridge(initial: FakeWorld = baseWorld()) {
   const world: FakeWorld = structuredClone(initial);
-  const calls: BridgeRequest[] = [];
+  const calls: Array<BridgeRequest> = [];
   const request = vi.fn(async (req: BridgeRequest): Promise<JsonResponse<unknown>> => {
     calls.push(req);
     // Unknown routes answer like the IPC policy in main does for a route it doesn't allow.
@@ -33,7 +33,7 @@ export function createFakeBridge(initial: FakeWorld = baseWorld()) {
       reportCaptureState: vi.fn(),
       onPrepareQuit: vi.fn((listener: () => Promise<boolean>) => {
         quitListener = listener;
-        return () => { if (quitListener === listener) quitListener = null; };
+        return () => { if (quitListener === listener) { quitListener = null; } };
       }),
     },
   };

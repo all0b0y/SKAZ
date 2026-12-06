@@ -13,13 +13,13 @@ import { ARRIVAL_FADE_MS, ARRIVAL_ID, ENTRANCE_ID, ENTRANCE_RISE_PX, ENTRANCE_SP
  * recorded, so these tests pin what plays and on which elements (the look: motion6/build-shots/9-*).
  */
 
-interface Played { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }
-let played: Played[] = [];
+interface Played { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
+let played: Array<Played> = [];
 beforeEach(() => {
   played = [];
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
-    value(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
       return { cancel: vi.fn(), finished: new Promise(() => undefined), onfinish: null } as unknown as Animation;
     },

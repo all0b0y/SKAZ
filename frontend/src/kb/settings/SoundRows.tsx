@@ -19,7 +19,7 @@ function useRecOptions() {
   const { recording } = useServices();
   const options = useRecording((s) => s.options);
   const loaded = useRecording((s) => s.optionsLoaded);
-  useEffect(() => { if (!loaded) void recording.getState().loadOptions(); }, [loaded, recording]);
+  useEffect(() => { if (!loaded) { void recording.getState().loadOptions(); } }, [loaded, recording]);
   const [error, setError] = useState<string | null>(null);
   const set = async (patch: Partial<RecOptions>) => setError(await recording.getState().setOptions(patch));
   return { options, loaded, set, error };
@@ -31,8 +31,8 @@ function useMediaAccess(): MediaAccess | null {
   const [access, setAccess] = useState<MediaAccess | null>(null);
   useEffect(() => {
     let live = true;
-    if (!bridge.mediaAccess) return undefined;
-    const read = () => { void bridge.mediaAccess!().then((a) => { if (live) setAccess(a); }, () => undefined); };
+    if (!bridge.mediaAccess) { return undefined; }
+    const read = () => { void bridge.mediaAccess!().then((a) => { if (live) { setAccess(a); } }, () => undefined); };
     read();
     // Back from System Settings: the state may have changed there.
     window.addEventListener('focus', read);
@@ -46,7 +46,7 @@ const blocked = (status: MediaAccessStatus | undefined) => status === 'denied' |
 function PrivacyButton({ pane }: { pane: 'microphone' | 'system-audio' }) {
   const { bridge } = useServices();
   const [failed, setFailed] = useState(false);
-  if (!bridge.openSystemAudioSettings) return null;
+  if (!bridge.openSystemAudioSettings) { return null; }
   return (
     <>
       <Button size="sm" variant="outline" icon="settings"
@@ -64,7 +64,7 @@ function useOnScreen(ref: React.RefObject<HTMLElement | null>): boolean {
   const [shown, setShown] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
   useEffect(() => {
     const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    if (!el || typeof IntersectionObserver === 'undefined') { return undefined; }
     const observer = new IntersectionObserver((entries) => setVisible(entries.some((e) => e.isIntersecting)));
     observer.observe(el);
     return () => observer.disconnect();
@@ -87,13 +87,13 @@ function useMicLevel(deviceId: string, active: boolean): MeterState {
     let live = true;
     let stop: (() => void) | null = null;
     setState({ kind: 'opening' });
-    browserMicLevel.open(deviceId, (level) => { if (live) setState({ kind: 'live', level }); }).then(
-      (close) => { if (live) { stop = close; setState((s) => (s.kind === 'opening' ? { kind: 'live', level: 0 } : s)); } else close(); },
+    browserMicLevel.open(deviceId, (level) => { if (live) { setState({ kind: 'live', level }); } }).then(
+      (close) => { if (live) { stop = close; setState((s) => (s.kind === 'opening' ? { kind: 'live', level: 0 } : s)); } else { close(); } },
       (error: unknown) => {
-        if (!live) return;
+        if (!live) { return; }
         const name = (error as { name?: string } | null)?.name ?? '';
-        if (name === 'NotAllowedError' || name === 'SecurityError') setState({ kind: 'denied' });
-        else setState({ kind: 'failed', reason: error instanceof Error && error.message ? error.message : 'The microphone couldn’t be opened.' });
+        if (name === 'NotAllowedError' || name === 'SecurityError') { setState({ kind: 'denied' }); }
+        else { setState({ kind: 'failed', reason: error instanceof Error && error.message ? error.message : 'The microphone couldn’t be opened.' }); }
       },
     );
     return () => { live = false; stop?.(); };
@@ -113,7 +113,7 @@ function LevelMeter({ level, label = 'Microphone level' }: { level: number; labe
 export function MicRow() {
   const { options, set, error } = useRecOptions();
   const access = useMediaAccess();
-  const [devices, setDevices] = useState<MediaDeviceInfo[] | null>(null);
+  const [devices, setDevices] = useState<Array<MediaDeviceInfo> | null>(null);
   const ref = useRef<HTMLSpanElement | null>(null);
   const onScreen = useOnScreen(ref);
   const id = useId();
@@ -123,7 +123,7 @@ export function MicRow() {
   useEffect(() => {
     let live = true;
     if (!navigator.mediaDevices?.enumerateDevices) { setDevices([]); return undefined; }
-    listInputDevices(browserDiscovery).then((list) => { if (live) setDevices(list); }, () => { if (live) setDevices([]); });
+    listInputDevices(browserDiscovery).then((list) => { if (live) { setDevices(list); } }, () => { if (live) { setDevices([]); } });
     return () => { live = false; };
   }, []);
 
@@ -154,7 +154,7 @@ export function MicRow() {
 }
 
 /** How long the Computer audio check listens before it calls the sound missing. */
-export const SYSTEM_AUDIO_CHECK_MS = 5_000;
+export const SYSTEM_AUDIO_CHECK_MS = 5000;
 const HEARD = 0.02;
 
 type SystemCheck =
@@ -171,23 +171,23 @@ function useSystemAudioCheck(): [SystemCheck, () => void] {
   const stopRef = useRef<(() => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finish = (next: SystemCheck) => {
-    if (timerRef.current) clearTimeout(timerRef.current);
+    if (timerRef.current) { clearTimeout(timerRef.current); }
     timerRef.current = null;
     stopRef.current?.();
     stopRef.current = null;
     setState(next);
   };
-  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); stopRef.current?.(); }, []);
+  useEffect(() => () => { if (timerRef.current) { clearTimeout(timerRef.current); } stopRef.current?.(); }, []);
   const start = () => {
     if (stopRef.current || !navigator.mediaDevices?.getDisplayMedia) {
-      if (!navigator.mediaDevices?.getDisplayMedia) setState({ kind: 'failed', reason: 'Computer audio can’t be opened here.' });
+      if (!navigator.mediaDevices?.getDisplayMedia) { setState({ kind: 'failed', reason: 'Computer audio can’t be opened here.' }); }
       return;
     }
     let done = false;
     setState({ kind: 'listening', level: 0 });
     browserSystemAudioLevel.open((level) => {
-      if (done) return;
-      if (level >= HEARD) { done = true; finish({ kind: 'heard' }); } else setState({ kind: 'listening', level });
+      if (done) { return; }
+      if (level >= HEARD) { done = true; finish({ kind: 'heard' }); } else { setState({ kind: 'listening', level }); }
     }).then(
       (close) => {
         if (done) { close(); return; }
@@ -209,7 +209,7 @@ export function SystemAudioRow({ label }: { label: string }) {
   const { bridge } = useServices();
   const { options, set, error } = useRecOptions();
   const [check, startCheck] = useSystemAudioCheck();
-  if (bridge.systemAudioSupported !== true) return <span className="kb-muted">Not available on this Mac</span>;
+  if (bridge.systemAudioSupported !== true) { return <span className="kb-muted">Not available on this Mac</span>; }
   const checkButton = (
     <Button size="sm" variant="outline" disabled={check.kind === 'listening'} onClick={startCheck}>
       {check.kind === 'idle' ? 'Check' : 'Check again'}

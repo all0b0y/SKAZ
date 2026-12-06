@@ -61,7 +61,7 @@ const drawing: KbAnswerBlockPart = {
   type: 'answer_block', id: 'blk-wait', state: 'drawing', block: null, sources: [], hidden: 0, error: null, raw: null, ...PLACE,
 };
 
-async function openAnswer(parts: KbAnswerBlockPart[], keepStorage = false) {
+async function openAnswer(parts: Array<KbAnswerBlockPart>, keepStorage = false) {
   const user = userEvent.setup();
   const world = chatWorld();
   const c1 = world.chats.find((c) => c.id === 'c1')!;
@@ -164,7 +164,7 @@ describe('P1: answer blocks in a chat answer', () => {
     await waitFor(() => expect(sent()).toHaveLength(1));
     // FIX-1 F2.7 (migrated: the data and the error were part of the user's text): the request names the
     // stored block; the backend reads its data from the answer and gives it to the agent as data.
-    const body = sent()[0]!.body as { text: string; quotes: unknown[] };
+    const body = sent()[0]!.body as { text: string; quotes: Array<unknown> };
     expect(body.text).toContain('```skaz-block');
     expect(body.text).not.toContain('mindmap');
     expect(body.text).toContain('Reply in English.');

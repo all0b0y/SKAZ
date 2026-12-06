@@ -26,12 +26,12 @@ export class BackdropScene implements BackdropState {
   /** The agent started or stopped working: energy eases towards 1 or 0 from here. */
   setWorking(on: boolean): void {
     this.target = on ? 1 : 0;
-    if (on) this.idle = 0;
+    if (on) { this.idle = 0; }
   }
 
   /** Advance by `dt` seconds: the clocks move at the current energy's rate, then the energy eases. */
   step(dt: number): void {
-    if (dt <= 0) return;
+    if (dt <= 0) { return; }
     const e = this.energy;
     this.driftT += dt * driftRate(e);
     this.flowT += dt * flowRate(e);
@@ -48,7 +48,7 @@ export class BackdropScene implements BackdropState {
 
   draw(ctx: CanvasRenderingContext2D, w: number, h: number, colors: FxColors): void {
     const g = this.ensureGrid(w, h);
-    if (!g || !this.offCtx || !this.off || !this.image) return;
+    if (!g || !this.offCtx || !this.off || !this.image) { return; }
     renderBackdrop(this.image.data, g, this, colors.ink, colors.accent);
     this.offCtx.putImageData(this.image, 0, 0);
     ctx.imageSmoothingEnabled = false;
@@ -56,14 +56,14 @@ export class BackdropScene implements BackdropState {
   }
 
   private ensureGrid(w: number, h: number): BackdropGrid | null {
-    if (this.grid && this.grid.w === w && this.grid.h === h) return this.grid;
+    if (this.grid && this.grid.w === w && this.grid.h === h) { return this.grid; }
     if (!this.off) {
       this.off = document.createElement('canvas');
       this.offCtx = this.off.getContext('2d');
     }
-    if (!this.offCtx) return null;
+    if (!this.offCtx) { return null; }
     const g = backdropGrid(w, h, this.cell);
-    if (g.cols === 0 || g.rows === 0) return null;
+    if (g.cols === 0 || g.rows === 0) { return null; }
     this.off.width = g.cols;
     this.off.height = g.rows;
     this.image = this.offCtx.createImageData(g.cols, g.rows);

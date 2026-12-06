@@ -29,14 +29,18 @@ export const DiagramSelectProvider = DiagramSelectContext.Provider;
 
 /** Pele's own limits for untrusted diagrams (its defaults, stated here so they stay ours). */
 const SOURCE_LIMIT = 50_000;
-const EDGE_LIMIT = 5_000;
+const EDGE_LIMIT = 5000;
 const ERROR_CHARS = 200;
 
 /** A ```mermaid fence that is closed: one still streaming stays code until its ``` arrives. */
 export function isMermaidFence(node: SyntaxNode, src: string): boolean {
-  if (node.name !== 'FencedCode') return false;
+  if (node.name !== 'FencedCode') {
+    return false;
+  }
   const info = node.getChild('CodeInfo');
-  if (!info || src.slice(info.from, info.to).trim().toLowerCase() !== 'mermaid') return false;
+  if (!info || src.slice(info.from, info.to).trim().toLowerCase() !== 'mermaid') {
+    return false;
+  }
   return node.getChildren('CodeMark').length >= 2;
 }
 
@@ -45,11 +49,13 @@ export function fenceCode(node: SyntaxNode, src: string): string {
 }
 
 /** The closed ```mermaid fences of a Markdown text, in order. */
-export function mermaidSources(text: string): string[] {
-  const out: string[] = [];
+export function mermaidSources(text: string): Array<string> {
+  const out: Array<string> = [];
   const cursor = markdownParser.parse(text).cursor();
   do {
-    if (cursor.name === 'FencedCode' && isMermaidFence(cursor.node, text)) out.push(fenceCode(cursor.node, text));
+    if (cursor.name === 'FencedCode' && isMermaidFence(cursor.node, text)) {
+      out.push(fenceCode(cursor.node, text));
+    }
   } while (cursor.next());
   return out;
 }
@@ -81,9 +87,13 @@ export function safeSvg(markup: string, doc: Document = document): SVGSVGElement
   const template = doc.createElement('template');
   template.innerHTML = markup;
   const root = template.content.firstElementChild;
-  if (!root || template.content.childElementCount !== 1 || root.localName !== 'svg') return null;
+  if (!root || template.content.childElementCount !== 1 || root.localName !== 'svg') {
+    return null;
+  }
   Array.from(root.querySelectorAll('*')).filter((el) => REMOVED.has(el.localName.toLowerCase())).forEach((el) => el.remove());
-  for (const anchor of Array.from(root.querySelectorAll('a'))) anchor.replaceWith(...Array.from(anchor.childNodes));
+  for (const anchor of Array.from(root.querySelectorAll('a'))) {
+    anchor.replaceWith(...Array.from(anchor.childNodes));
+  }
   for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
     for (const attr of Array.from(el.attributes)) {
       const value = attr.value.trim();
@@ -114,7 +124,9 @@ async function drawDiagram(source: string, idPrefix: string, fontFamily: string 
 }
 
 function fontOf(element: Element | null): string | undefined {
-  if (!element) return undefined;
+  if (!element) {
+    return undefined;
+  }
   const style = getComputedStyle(element);
   return style.getPropertyValue('--pele-font').trim() || style.fontFamily || undefined;
 }
@@ -135,7 +147,9 @@ export function DiagramView({ source, preview = false }: { source: string; previ
   /** Full size over the window (2026-10-21): from ⤢ or a click on the drawing; Esc comes back to ⤢. */
   const openViewer = () => {
     const svg = canvas.current?.querySelector('svg');
-    if (!svg) return;
+    if (!svg) {
+      return;
+    }
     expand.current?.focus({ preventScroll: true });
     setViewing(svg);
   };
@@ -145,7 +159,9 @@ export function DiagramView({ source, preview = false }: { source: string; previ
     let unselect: (() => void) | null = null;
     const host = canvas.current;
     void drawDiagram(source, prefix, fontOf(host)).then((out) => {
-      if (!live || !host) return;
+      if (!live || !host) {
+        return;
+      }
       if ('error' in out) {
         host.replaceChildren();
         setDrawn(false);
@@ -163,7 +179,9 @@ export function DiagramView({ source, preview = false }: { source: string; previ
   useEffect(() => { setAsked({ status: 'idle' }); }, [source]);
 
   const askFix = async () => {
-    if (!fix || !error || asked.status === 'sending' || asked.status === 'sent') return;
+    if (!fix || !error || asked.status === 'sending' || asked.status === 'sent') {
+      return;
+    }
     setAsked({ status: 'sending' });
     const failed = await fix(source, error);
     setAsked(failed ? { status: 'failed', error: failed } : { status: 'sent' });
@@ -174,7 +192,9 @@ export function DiagramView({ source, preview = false }: { source: string; previ
       aria-label={preview ? 'Diagram preview' : 'Diagram'} aria-busy={!drawn && !error}>
       <div ref={canvas} className="kb-diagram__canvas" hidden={!!error} onClick={() => {
         // A drag that selected text is not a click on the drawing.
-        if (drawn && (window.getSelection()?.isCollapsed ?? true)) openViewer();
+        if (drawn && (window.getSelection()?.isCollapsed ?? true)) {
+          openViewer();
+        }
       }} />
       {drawn && !error && (
         <div className="kb-diagram__tools">
@@ -207,7 +227,9 @@ export function DiagramView({ source, preview = false }: { source: string; previ
 /** The live preview under an editor: every closed ```mermaid fence of the text being edited. */
 export function DiagramPreviews({ text }: { text: string }) {
   const sources = useMemo(() => mermaidSources(text), [text]);
-  if (!sources.length) return null;
+  if (!sources.length) {
+    return null;
+  }
   return (
     <div className="kb-diagram-previews">
       {sources.map((source, i) => <DiagramView key={i} source={source} preview />)}

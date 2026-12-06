@@ -25,7 +25,7 @@ function useNoteOpened(pageId: string) {
  * SKAZ's own wiki-study thread, which is loaded (not opened) so the panel can show it; opened again,
  * it goes on where it stopped.
  */
-export function useStudyFromPage(): (pageId: string, mode: StudyMode, cardIds?: string[]) => Promise<string | null> {
+export function useStudyFromPage(): (pageId: string, mode: StudyMode, cardIds?: Array<string>) => Promise<string | null> {
   const { client, chats, ui } = useServices();
   return useCallback(async (pageId, mode, cardIds) => {
     try {
@@ -53,12 +53,12 @@ export function DeckPage({ page }: { page: KbPage }) {
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    studyApi.deck(client, page.id).then((d) => { if (live) setDeck(d); }, (e: unknown) => { if (live) setError(errorText(e)); });
+    studyApi.deck(client, page.id).then((d) => { if (live) { setDeck(d); } }, (e: unknown) => { if (live) { setError(errorText(e)); } });
     return () => { live = false; };
   }, [client, page.id, page.updated_at]);
 
-  const mark = async (ids: string[], value: StudyMark) => {
-    if (!ids.length) return;
+  const mark = async (ids: Array<string>, value: StudyMark) => {
+    if (!ids.length) { return; }
     setError(null);
     try { setDeck(await studyApi.markDeck(client, page.id, ids, value)); } catch (e) { setError(errorText(e)); }
   };

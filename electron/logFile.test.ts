@@ -106,7 +106,7 @@ describe('AppLog', () => {
 
   it('tails the file rather than returning everything', () => {
     const log = new AppLog(dir);
-    for (let i = 0; i < 200; i += 1) log.write('INFO', 'app', `line ${i}`);
+    for (let i = 0; i < 200; i += 1) { log.write('INFO', 'app', `line ${i}`); }
     const tail = log.read(200);
     expect(tail.length).toBeLessThanOrEqual(200);
     expect(tail).toContain('line 199');

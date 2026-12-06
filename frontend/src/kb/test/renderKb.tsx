@@ -12,11 +12,15 @@ export function renderKb(options: {
   /** Keep what the last render stored (a restart of the app), not a clean profile. */
   keepStorage?: boolean;
 } = {}) {
-  if (!options.keepStorage) localStorage.clear();
+  if (!options.keepStorage) {
+    localStorage.clear();
+  }
   localStorage.setItem(PREFS_KEY, JSON.stringify({ onboardingDone: true, ...options.prefs }));
   const fake = createFakeBridge(options.world);
   // Host methods a test adds (macOS privacy state, system audio support, …) on the same bridge object.
-  if (options.bridge) Object.assign(fake.bridge, options.bridge);
+  if (options.bridge) {
+    Object.assign(fake.bridge, options.bridge);
+  }
   const services = createServices(fake.bridge, localStorage, { capture: options.capture ?? null });
   const view = render(<KbApp services={services} />);
   return { ...view, fake, services };

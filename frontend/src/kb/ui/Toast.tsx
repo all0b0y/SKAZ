@@ -56,13 +56,21 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
   };
   const sync = () => {
     const now = holds.current.pointer || holds.current.focus;
-    if (now === heldRef.current) return;
+    if (now === heldRef.current) {
+      return;
+    }
     heldRef.current = now;
     setHeld(now);
-    if (now) pause(); else run();
+    if (now) {
+      pause();
+    } else {
+      run();
+    }
   };
   const remaining = () => {
-    if (runningFor.current !== toast?.id) return TOAST_SHOW_MS;
+    if (runningFor.current !== toast?.id) {
+      return TOAST_SHOW_MS;
+    }
     return heldRef.current ? left.current : left.current - (Date.now() - since.current);
   };
 
@@ -80,7 +88,9 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
 
   const countdown = level === 'off' && Boolean(toast?.action);
   useEffect(() => {
-    if (!countdown || held) return undefined;
+    if (!countdown || held) {
+      return undefined;
+    }
     const iv = window.setInterval(() => setTick((n) => n + 1), COUNTDOWN_TICK_MS);
     return () => window.clearInterval(iv);
   }, [countdown, held, toast?.id]);
@@ -89,12 +99,16 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
    *  refs: they must not hold the next toast's clock nor re-arm a timer (FIX2 C-L1). */
   const live = (id: number) => runningFor.current === id;
   const hold = (id: number, what: 'pointer' | 'focus', on: boolean) => {
-    if (!live(id)) return;
+    if (!live(id)) {
+      return;
+    }
     holds.current[what] = on;
     sync();
   };
   const onBlur = (id: number, event: FocusEvent<HTMLElement>) => {
-    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+      return;
+    }
     hold(id, 'focus', false);
   };
 

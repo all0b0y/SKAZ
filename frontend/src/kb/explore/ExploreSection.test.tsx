@@ -202,7 +202,7 @@ describe('EX3 explore page — the weekly line and the candidates the weekly che
 describe('EX3 explore page — topic actions: Rename, Merge into, Pin (UX-8)', () => {
   /** Opens the topic (a click goes one level deeper, so the tile is only there the first time), then its menu. */
   const openMenu = async (name: string, item: RegExp | string, opened = false) => {
-    if (!opened) fireEvent.click(await tile(name));
+    if (!opened) { fireEvent.click(await tile(name)); }
     const panel = await screen.findByRole('complementary', { name: 'Topic' });
     await within(panel).findByRole('heading', { name });
     fireEvent.click(within(panel).getByRole('button', { name: 'Topic actions' }));

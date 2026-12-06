@@ -28,7 +28,7 @@ export async function hashBoundedDiskFile(
   maxBytes: number,
   options?: HashBoundedDiskOptions,
 ): Promise<BoundedFileFingerprint | null> {
-  if (maxBytes <= 0) return null;
+  if (maxBytes <= 0) { return null; }
   const chunkBytes = options?.chunkBytes && options.chunkBytes > 0 ? options.chunkBytes : HASH_CHUNK_BYTES;
   const openFile = options?.openFile ?? ((filePath: string) => open(filePath, 'r'));
 
@@ -36,19 +36,19 @@ export async function hashBoundedDiskFile(
   try {
     handle = await openFile(path);
     const st = await handle.stat();
-    if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
+    if (!st.isFile() || st.size <= 0 || st.size > maxBytes) { return null; }
 
     const hash = createHash('sha256');
     const chunk = Buffer.allocUnsafe(chunkBytes);
-    const headParts: Buffer[] = [];
+    const headParts: Array<Buffer> = [];
     let headLen = 0;
     let total = 0;
 
     while (true) {
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, total);
-      if (bytesRead <= 0) break;
+      if (bytesRead <= 0) { break; }
       total += bytesRead;
-      if (total > maxBytes) return null;
+      if (total > maxBytes) { return null; }
       const slice = chunk.subarray(0, bytesRead);
       if (headLen < HEADER_SNIFF_BYTES) {
         const take = Math.min(HEADER_SNIFF_BYTES - headLen, bytesRead);
@@ -58,7 +58,7 @@ export async function hashBoundedDiskFile(
       hash.update(slice);
     }
 
-    if (total <= 0 || total !== st.size) return null;
+    if (total <= 0 || total !== st.size) { return null; }
     const head = new Uint8Array(Buffer.concat(headParts, headLen));
     return { size: total, sha256: hash.digest('hex'), head };
   } catch {

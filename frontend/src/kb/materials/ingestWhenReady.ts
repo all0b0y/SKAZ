@@ -17,7 +17,7 @@ export function ingestWhenReady(client: KbClient, materialId: string, ready: boo
     tries += 1;
     client.call('GET /kb/materials/{material_id}', { path: { material_id: materialId } }).then((m) => {
       if (m.status === 'ready') { clearInterval(timer); go(); }
-      else if (m.status === 'failed' || tries > POLL_LIMIT) clearInterval(timer);
-    }, () => { if (tries > 5) clearInterval(timer); });
+      else if (m.status === 'failed' || tries > POLL_LIMIT) { clearInterval(timer); }
+    }, () => { if (tries > 5) { clearInterval(timer); } });
   }, POLL_MS);
 }

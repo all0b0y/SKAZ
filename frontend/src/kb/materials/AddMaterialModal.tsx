@@ -13,7 +13,7 @@ import {
 import type { KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
 
 const SPOKEN = ['en', 'ru', 'de', 'fr', 'es', 'it', 'pt', 'uk', 'zh', 'ja'];
-const NO_LANGUAGES: readonly string[] = [];
+const NO_LANGUAGES: ReadonlyArray<string> = [];
 
 interface WikiAuto { files: boolean; text: boolean }
 
@@ -25,7 +25,7 @@ export function AddMaterialModal() {
   const folders = useLibrary((s) => s.folders);
   // The languages the user hears (Settings → Recording & speech) come first in the spoken list.
   const languages = useSettings((s) => s.speech.value?.languages) ?? NO_LANGUAGES;
-  const [items, setItems] = useState<AddItem[]>([]);
+  const [items, setItems] = useState<Array<AddItem>>([]);
   const [paste, setPaste] = useState('');
   const [folderId, setFolderId] = useState<string>('');
   const [creating, setCreating] = useState(false);
@@ -54,7 +54,7 @@ export function AddMaterialModal() {
 
   // Defaults each time it opens: last used folder (decision 16), wiki auto-add (decision 15).
   useEffect(() => {
-    if (!open) return;
+    if (!open) { return; }
     setItems([]); setPaste(''); setErrors({}); setAlready({}); setNoneAdded(false); setToWiki(null); setDropError(null); setLanguage(''); setTranslate(false);
     setCreating(false); setNewName(''); setFolderError(null);
     // Files dropped on a folder row (0.3.1 F3) come with that folder; otherwise the last used one.
@@ -64,8 +64,8 @@ export function AddMaterialModal() {
       if (preset.files.length) {
         setItems(preset.files.map((f) => fileItem(f.path, f.name, f.size, { selectionId: f.selectionId, sha256: f.sha256 })));
       }
-      if (preset.rejected?.length) setDropError(preset.rejected.join(' '));
-      else if (preset.unreadable) setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.');
+      if (preset.rejected?.length) { setDropError(preset.rejected.join(' ')); }
+      else if (preset.unreadable) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
     } else {
       client.call('GET /kb/recordings/defaults').then((d) => setFolderId(d.folder_id), () => setFolderId(folders.find((f) => f.system)?.id ?? ''));
     }
@@ -90,7 +90,7 @@ export function AddMaterialModal() {
   const wikiOn = toWiki ?? (agentReady && wikiDefault(items, auto));
   const speech = items.some(isSpeech);
   const blocked = speech ? speechBlock(speechSettings, keys) : null;
-  const openPlace = () => { if (!blocked) return; setOpen(false); openSettings(blocked.section); };
+  const openPlace = () => { if (!blocked) { return; } setOpen(false); openSettings(blocked.section); };
   const firstSpeech = items.find(isSpeech)?.id;
 
   const classify = (item: LinkItem) => {
@@ -101,13 +101,13 @@ export function AddMaterialModal() {
   };
   const addPaste = () => {
     const item = pasteItem(paste);
-    if (!item) return;
+    if (!item) { return; }
     setItems((list) => [...list, item]);
     setPaste('');
-    if (item.type === 'link' && item.classifying) classify(item);
+    if (item.type === 'link' && item.classifying) { classify(item); }
   };
   const addFiles = (list: Array<{ path: string; name: string; size: number | null; selectionId?: string; sha256?: string }>) => {
-    if (list.length === 0) return;
+    if (list.length === 0) { return; }
     const replacedIds = items
       .filter((i) => i.type === 'file' && list.some((f) => f.selectionId && f.path === i.path))
       .map((i) => i.id);
@@ -128,12 +128,12 @@ export function AddMaterialModal() {
     if (replacedIds.length > 0) {
       setErrors((cur) => {
         const next = { ...cur };
-        for (const id of replacedIds) delete next[id];
+        for (const id of replacedIds) { delete next[id]; }
         return next;
       });
       setAlready((cur) => {
         const next = { ...cur };
-        for (const id of replacedIds) delete next[id];
+        for (const id of replacedIds) { delete next[id]; }
         return next;
       });
     }
@@ -157,7 +157,7 @@ export function AddMaterialModal() {
     if (bridge.chooseMaterialFiles) { addFiles(await bridge.chooseMaterialFiles()); return; }
     if (bridge.chooseAudioFile) {
       const one = await bridge.chooseAudioFile();
-      if (one) addFiles([{ path: one.path, name: one.name, size: null }]);
+      if (one) { addFiles([{ path: one.path, name: one.name, size: null }]); }
       return;
     }
     setDropError('Choosing files works in the SKAZ window.');
@@ -191,7 +191,7 @@ export function AddMaterialModal() {
     const picked = files.map((f) => ({ choice: bridge.droppedMediaFile!(f), size: f.size }))
       .filter((x): x is { choice: NonNullable<typeof x.choice>; size: number } => x.choice !== null)
       .map((x) => ({ path: x.choice.path, name: x.choice.name, size: x.size }));
-    if (picked.length < files.length) setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.');
+    if (picked.length < files.length) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
     addFiles(picked);
   };
 
@@ -205,7 +205,7 @@ export function AddMaterialModal() {
   const leaveNew = () => { setCreating(false); setNewName(''); setFolderError(null); };
   // Enter confirms the name alone (the list then shows the new folder); Add would make it too.
   const makeFolder = async () => {
-    if (!pendingNew || busy) return;
+    if (!pendingNew || busy) { return; }
     setBusy(true);
     const made = await library.getState().createFolder(typed);
     setBusy(false);
@@ -214,7 +214,7 @@ export function AddMaterialModal() {
     leaveNew();
   };
   const submit = async () => {
-    if (!sendable.length || (creating ? !pendingNew : !folderId)) return;
+    if (!sendable.length || (creating ? !pendingNew : !folderId)) { return; }
     setBusy(true);
     let target = folderId;
     if (creating) {
@@ -227,7 +227,7 @@ export function AddMaterialModal() {
     }
     const failed: Record<string, string> = {};
     const known: Record<string, { openId: string; text: string }> = { ...already };
-    const left: AddItem[] = items.filter((i) => broken(i) || already[i.id]);
+    const left: Array<AddItem> = items.filter((i) => broken(i) || already[i.id]);
     let added = 0;
     const background = sendable.filter((item) => item.type === 'file' && /\.pdf$/i.test(item.name)
       || item.type === 'link' && item.info?.kind === 'pdf');
@@ -236,7 +236,7 @@ export function AddMaterialModal() {
     if (background.length) {
       ui.getState().showToast({ text: 'Importing PDF in the background…' });
       void (async () => {
-        const results: string[] = [];
+        const results: Array<string> = [];
         let problem = false;
         let openId: string | undefined;
         for (const item of background) {
@@ -260,7 +260,7 @@ export function AddMaterialModal() {
       try {
         const made = await submitItem(client, item, options);
         const note = addedNote(made);
-        if (made.some((m) => !m.existing)) added += 1;
+        if (made.some((m) => !m.existing)) { added += 1; }
         if (note) {
           // Stays on the list with what happened and "Open it"; nothing already there was added again.
           known[item.id] = note;
@@ -277,7 +277,7 @@ export function AddMaterialModal() {
     setAlready(known);
     setNoneAdded(added === 0);
     setItems(left);
-    if (left.length === 0) setOpen(false);
+    if (left.length === 0) { setOpen(false); }
   };
 
   const ready = sendable.length > 0 && items.every((i) => (i.type !== 'link' || !i.classifying) && (i.type !== 'file' || i.kind !== 'unsupported'))
@@ -369,7 +369,7 @@ export function AddMaterialModal() {
               ) : (
                 <span className="kb-select">
                   <select aria-labelledby="kb-add-folder" value={folderId}
-                    onChange={(e) => { if (e.target.value === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else setFolderId(e.target.value); }}>
+                    onChange={(e) => { if (e.target.value === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(e.target.value); } }}>
                     {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                     <option value="__new">New folder…</option>
                   </select>

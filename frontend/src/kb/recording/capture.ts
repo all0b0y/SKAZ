@@ -54,7 +54,7 @@ type NativeBridge = Pick<BridgeApi, 'request' | 'openNative' | 'sendNativeAudio'
 export type PrivacyPane = 'microphone' | 'system-audio';
 
 export function capturePermission(error: unknown): PrivacyPane | null {
-  if (error instanceof SystemAudioUnavailable) return error.reason === 'denied' ? 'system-audio' : null;
+  if (error instanceof SystemAudioUnavailable) { return error.reason === 'denied' ? 'system-audio' : null; }
   const message = error instanceof Error ? error.message : String(error);
   const name = (error as { name?: string } | null)?.name ?? '';
   return name === 'NotAllowedError' || /denied|not allowed|permission/i.test(message) ? 'microphone' : null;
@@ -89,12 +89,12 @@ export function nativeCapture(bridge: NativeBridge): CaptureEngine {
     async start({ sessionId, sources, sampleRate }, callbacks) {
       let opened = false;
       const nativeWriter = new NativeAudioWriter(api, sessionId, (info) => {
-        if (!opened) offsetMs = (info.saved_samples * 1000) / info.sample_rate;
+        if (!opened) { offsetMs = (info.saved_samples * 1000) / info.sample_rate; }
         opened = true;
       }, true);
       writer = nativeWriter;
       unlisten = bridge.onNativeFailure((failure: NativeFailure) => {
-        if (failure.sessionId !== sessionId || writer !== nativeWriter) return;
+        if (failure.sessionId !== sessionId || writer !== nativeWriter) { return; }
         if (failure.code === 'transcription_failed') {
           callbacks.onFailure(failure.reason ? `Recognition stopped: ${failure.reason.replace(/\.?$/, '.')}` : 'Recognition stopped.');
         } else {
@@ -106,7 +106,7 @@ export function nativeCapture(bridge: NativeBridge): CaptureEngine {
         // A failed delivery disconnects the writer; reconnecting re-checks the saved clock, so a
         // retry never writes audio out of order (NativeAudioWriter.open).
         store: async (chunk) => {
-          if (nativeWriter.needsReconnect) await nativeWriter.open();
+          if (nativeWriter.needsReconnect) { await nativeWriter.open(); }
           return nativeWriter.store(chunk);
         },
         // About a minute of 0.1 s windows (~6 MB): a backend that stalls for a few seconds while
@@ -126,7 +126,7 @@ export function nativeCapture(bridge: NativeBridge): CaptureEngine {
         onChunk: (chunk) => activeQueue.enqueue({ sequence: chunk.sequence, startMs: chunk.startMs, endMs: chunk.endMs, wav: chunk.wav }),
         onSignal: (sample) => {
           const snapshot = meter.push(sample.rms, sample.peak, sample.sampleCount, sample.sampleRate);
-          if (snapshot) callbacks.onLevel(snapshot);
+          if (snapshot) { callbacks.onLevel(snapshot); }
         },
         onError: (message) => callbacks.onFailure(message),
         onCaptureIncomplete: () => { incomplete = true; },
@@ -145,7 +145,7 @@ export function nativeCapture(bridge: NativeBridge): CaptureEngine {
     },
     async pause() {
       await recorder?.pause();
-      if (await queue?.drain() ?? true) await writer?.finish('pause');
+      if (await queue?.drain() ?? true) { await writer?.finish('pause'); }
     },
     async resume(sources) {
       await recorder?.changeSources(sources);
@@ -176,7 +176,7 @@ export function nativeCapture(bridge: NativeBridge): CaptureEngine {
       return { pending: state?.pending ?? 0, failed: state?.failed.length ?? 0 };
     },
     async retry() {
-      if (!queue) return true;
+      if (!queue) { return true; }
       queue.retryFailed();
       const saved = await queue.drain();
       if (saved) {

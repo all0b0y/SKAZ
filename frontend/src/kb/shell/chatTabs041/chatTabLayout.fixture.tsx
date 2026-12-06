@@ -16,7 +16,9 @@ world.chats = Array.from({ length: 14 }, (_, i) => ({
 localStorage.setItem(PREFS_KEY, JSON.stringify({ onboardingDone: true, motion: 'off' }));
 const { bridge } = createBrowserFake(world);
 const services = createServices(bridge, localStorage, { capture: null });
-for (const chat of world.chats) services.chats.getState().open(chat.id);
+for (const chat of world.chats) {
+  services.chats.getState().open(chat.id);
+}
 createRoot(document.getElementById('root')!).render(<KbApp services={services} />);
 
 export function deliverUpdate() {

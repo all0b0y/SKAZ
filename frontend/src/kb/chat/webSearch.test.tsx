@@ -25,7 +25,7 @@ function webPart(id: string, extra: Partial<KbWebSearchPart> = {}): KbWebSearchP
 
 function webWorld(): FakeWorld {
   const w = chatWorld();
-  const chat = (id: string, title: string, minutes: number, parts: AnyMessagePart[], streaming: boolean): KbChat => ({
+  const chat = (id: string, title: string, minutes: number, parts: Array<AnyMessagePart>, streaming: boolean): KbChat => ({
     id, title, pinned: false, engine: 'claude_code', model: 'opus', effort: 'medium', created_at: ago(minutes + 5), updated_at: ago(minutes),
     last_preview: '', recording_material_id: null, folder_ids: [], state: streaming ? 'answering' : 'idle', unread: false, cursor: 0,
     messages: [
@@ -46,7 +46,7 @@ function webWorld(): FakeWorld {
     ], false),
   );
   w.webGrants = { c21: '2026-10-21T10:00:00Z' };
-  for (const id of ['c20', 'c21', 'c22', 'c23']) w.chatEvents[id] = [];
+  for (const id of ['c20', 'c21', 'c22', 'c23']) { w.chatEvents[id] = []; }
   return w;
 }
 

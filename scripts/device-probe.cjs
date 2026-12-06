@@ -13,9 +13,9 @@ const EXPECTED_ORIGIN = 'file://';
 
 // Mirror of electron/permissionPolicy.ts (compiled TS is not require-able here).
 function originMatches(actual, expected) {
-  if (!actual) return false;
-  if (actual === expected) return true;
-  if (expected === 'file://') return actual === 'file://' || actual === 'file:///';
+  if (!actual) { return false; }
+  if (actual === expected) { return true; }
+  if (expected === 'file://') { return actual === 'file://' || actual === 'file:///'; }
   try {
     return new URL(actual).origin === expected;
   } catch {
@@ -24,8 +24,8 @@ function originMatches(actual, expected) {
 }
 
 function urlMatches(actual, expected) {
-  if (!actual) return false;
-  if (actual === expected) return true;
+  if (!actual) { return false; }
+  if (actual === expected) { return true; }
   try {
     const a = new URL(actual);
     const e = new URL(expected);

@@ -28,9 +28,9 @@ function executeWrapper(requested, setPath) {
     console: { error() {}, log() {} },
     process: { env: { SKAZ_OPTIN_SMOKE_USER_DATA: requested } },
     require(specifier) {
-      if (specifier === 'electron') return { app };
-      if (specifier === 'node:fs') return fs;
-      if (specifier === 'node:path') return path;
+      if (specifier === 'electron') { return { app }; }
+      if (specifier === 'node:fs') { return fs; }
+      if (specifier === 'node:path') { return path; }
       if (specifier.endsWith(path.join('dist', 'main', 'main.js'))) {
         productionImported = true;
         return {};
@@ -64,7 +64,7 @@ test('refuses before production import when Electron rejects userData relocation
   try {
     assert.doesNotThrow(() => {
       const result = executeWrapper(profile, (name, value, paths) => {
-        if (name === 'userData') throw new Error('relocation rejected');
+        if (name === 'userData') { throw new Error('relocation rejected'); }
         paths.set(name, value);
       });
       assert.deepEqual(result.exits, [97]);

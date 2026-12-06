@@ -134,7 +134,7 @@ describe('find in the open ChatView', () => {
     expect(scroll.scrollTop).toBe(210);
     fireEvent.scroll(scroll);
     const competingControl = latest();
-    if (competingControl) await user.click(competingControl);
+    if (competingControl) { await user.click(competingControl); }
     expect(scroll.scrollTop).toBe(210);
     expect(latest()).toBeNull();
 

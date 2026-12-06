@@ -28,12 +28,12 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 /** The mock's conversation in chat c1: a question, an answer with a diagram, a model change, a second question and answer. */
 async function seed() {
   await page.evaluate(({ q1, q2, diagram }) => {
-    type W = { chats: Array<{ id: string; title: string; messages: unknown[]; cursor: number; model: string | null }> };
+    type W = { chats: Array<{ id: string; title: string; messages: Array<unknown>; cursor: number; model: string | null }> };
     const world = (window as unknown as { __kbFake: { world: W } }).__kbFake.world;
     const c1 = world.chats.find((c) => c.id === 'c1')!;
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -93,7 +93,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
@@ -144,7 +144,7 @@ for (const theme of THEMES) {
       await shot(`diagram-open-${tag}`);
       await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
       await page.keyboard.down('Meta');
-      for (let i = 0; i < 3; i += 1) await page.mouse.wheel(0, -100);
+      for (let i = 0; i < 3; i += 1) { await page.mouse.wheel(0, -100); }
       await page.keyboard.up('Meta');
       await expect.poll(async () => Number((await viewer.getByRole('status', { name: 'Zoom' }).textContent())!.replace('%', ''))).toBeGreaterThan(fit);
       const sharp = await viewer.locator('.kb-dviewer__drawing > svg').evaluate((svg) => ({

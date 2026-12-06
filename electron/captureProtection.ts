@@ -25,9 +25,9 @@ export function hasUnsentAudio(state: CaptureProtectionState): boolean {
  * menu must not say Idle during it. Null when no recording is going on.
  */
 export function captureStatusLine(state: CaptureProtectionState): string | null {
-  if (state.failed > 0) return 'Some audio couldn’t be saved';
-  if (state.recorderState === 'recording') return 'Recording';
-  if (state.recorderState === 'paused') return 'Recording paused';
+  if (state.failed > 0) { return 'Some audio couldn’t be saved'; }
+  if (state.recorderState === 'recording') { return 'Recording'; }
+  if (state.recorderState === 'paused') { return 'Recording paused'; }
   return hasUnsentAudio(state) ? 'Saving audio' : null;
 }
 

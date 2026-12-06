@@ -81,7 +81,9 @@ describe('Icon', () => {
       expect(root.getAttribute('data-set'), name).toBe(want);
       unmount();
     }
-    for (const name of [...HUGE_CONCEPTS, ...ANIMATED_CONCEPTS]) expect(ICON_NAMES).toContain(name);
+    for (const name of [...HUGE_CONCEPTS, ...ANIMATED_CONCEPTS]) {
+      expect(ICON_NAMES).toContain(name);
+    }
   });
 
   it('maps every concept to a drawn glyph (no empty icons), the static gears keep their Lucide class', () => {
@@ -306,10 +308,12 @@ describe('Switch and Segmented', () => {
 
   it('Segmented indicator animates in local button coordinates without vertical drift when its container moves', async () => {
     const user = userEvent.setup();
-    const frames: Keyframe[][] = [];
+    const frames: Array<Array<Keyframe>> = [];
     const origAnimate = Element.prototype.animate;
-    Element.prototype.animate = vi.fn(function (this: Element, kf: Keyframe[] | PropertyIndexedKeyframes | null) {
-      if (this.classList.contains('kb-seg__ind') && Array.isArray(kf)) frames.push(kf);
+    Element.prototype.animate = vi.fn(function (this: Element, kf: Array<Keyframe> | PropertyIndexedKeyframes | null) {
+      if (this.classList.contains('kb-seg__ind') && Array.isArray(kf)) {
+        frames.push(kf);
+      }
       return { cancel: () => {}, finish: () => {}, play: () => {}, pause: () => {} } as unknown as Animation;
     });
     try {
@@ -404,8 +408,12 @@ describe('Other primitives', () => {
     vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observed = cb; } observe() {} disconnect() {} });
     let height = 40;
     const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      if (this.dataset.anchor) return { left: 100, right: 120, top: 700, bottom: 720, width: 20, height: 20, x: 100, y: 700, toJSON: () => ({}) } as DOMRect;
-      if (this.getAttribute('role') === 'dialog') return { left: 0, right: 300, top: 0, bottom: height, width: 300, height, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      if (this.dataset.anchor) {
+        return { left: 100, right: 120, top: 700, bottom: 720, width: 20, height: 20, x: 100, y: 700, toJSON: () => ({}) } as DOMRect;
+      }
+      if (this.getAttribute('role') === 'dialog') {
+        return { left: 0, right: 300, top: 0, bottom: height, width: 300, height, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
       return { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
     });
     function Host() {
@@ -459,7 +467,7 @@ describe('EngineBadge (v42 colour brand marks)', () => {
     expect(srcs[0]).toMatch(/codex\.svg|^data:image\/svg/);
     expect(srcs[1]).toMatch(/claude-code\.svg|^data:image\/svg/);
     expect(srcs[2]).toMatch(/hermes\.png|^data:image\/png/);
-    for (const src of srcs) expect(src).not.toMatch(/^https?:/); // bundled, never fetched (CSP)
+    for (const src of srcs) { expect(src).not.toMatch(/^https?:/); } // bundled, never fetched (CSP)
     expect(badges.map((b) => b.style.getPropertyValue('--kb-engine-size'))).toEqual(['16px', '20px', '32px']);
     // Decorative: hidden with an empty alt; labelled: one image with the agent's name.
     expect(badges[0]).toHaveAttribute('aria-hidden', 'true');

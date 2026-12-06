@@ -47,4 +47,4 @@ export function ActionItemsBlock({ block }: { block: KbActionItemsBlock }) {
   );
 }
 
-export const actionItemsItems = (block: KbActionItemsBlock): BlockItemData[] => block.tasks;
+export const actionItemsItems = (block: KbActionItemsBlock): Array<BlockItemData> => block.tasks;
