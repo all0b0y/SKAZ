@@ -14,18 +14,19 @@ from .experience import ResponseEvidence, ranked_evidence
 from .graph import Area, GraphEntry, GraphState
 from .observations import FAMILIES, SHARED_CHAT, Family, Hypothesis, pattern_id
 
-Task = Literal["unknown", "introduce_term", "revision", "study_subject", "branching"]
+Task = Literal["unknown", "introduce_term", "revision", "study_subject", "branching", "author_quiz"]
 MAX_CANDIDATES = 32
 # The declared budget is separate from the behavioural allowance.
 DECLARED_BYTES = 2400
 
 _CLEAN_LINE = re.compile(r'[^\n\r<>`“”«»"]{1,600}')
 _STUDIES = re.compile(r"(?:i study|я изучаю) [\w -]+[.!]?", re.IGNORECASE)
+_REMEMBER = r"(?:from now on,|remember that|remember:|впредь|запомни, что|запомни:)"
 _DURABLE = re.compile(
-    r"(?:always|from now on,|remember that|всегда|впредь|запомни, что) .+",
+    rf"(?:always|всегда|{_REMEMBER}) .+",
     re.IGNORECASE,
 )
-_DURABLE_PREFIX = re.compile(r"^(?:from now on,|remember that|впредь|запомни, что) ", re.IGNORECASE)
+_DURABLE_PREFIX = re.compile(rf"^{_REMEMBER} ", re.IGNORECASE)
 _TERM = re.compile(
     r"(?:(?:please )?define |(?:please )?explain the term |what does .+ mean\??$"
     r"|(?:объясни термин|дай определение|что означает) )",
@@ -53,6 +54,20 @@ _TRY = r"(?:during revision, let me try first|при повторении дай
 _WALK = r"(?:during revision, show the walkthrough first|при повторении сначала покажи разбор)[.!]?"
 _RECAP = (
     r"(?:after a discussion branches, offer a recap|после развилок обсуждения предложи сводку)[.!]?"
+)
+_QUIZ_REQUEST = re.compile(
+    r"(?:(?:please )?(?:create|make|write|generate) (?:me )?(?:(?:a|another|new|multiple-choice) )*"
+    r"(?:quiz|quizzes|test|tests)\b|(?:составь|создай|сделай|подготовь) "
+    r"(?:(?:новый|ещё один|еще один) )?(?:тест|тесты|викторину)\b)",
+    re.IGNORECASE,
+)
+_FUTURE_QUIZZES = r"(?:in (?:future|the next) (?:quizzes|tests),?|в (?:следующих|будущих) тестах) "
+_QUIZ_CHOICES = re.compile(
+    rf"(?:{_FUTURE_QUIZZES}|in (?:quizzes|tests),? |в тестах )"
+    r"(?:усложняй варианты ответ[ао]в?, а не (?:формулировки )?вопросов"
+    r"|делай варианты ответ[ао]в? близкими по смыслу(?: и сопоставимыми по длине, стилю и детализации)?"
+    r"|make (?:the )?(?:answer choices|distractors) (?:harder,? not (?:the )?questions|similar in meaning))[.!]?",
+    re.IGNORECASE,
 )
 
 
@@ -105,11 +120,14 @@ def _reply_format(rows: list[ResponseEvidence]) -> str:
 
 
 def task_for(text: str, practice: bool = False) -> Task:
-    if _SUBJECT.fullmatch(text.strip()):
+    text = text.strip()
+    if _SUBJECT.fullmatch(text):
         return "study_subject"
+    if _QUIZ_REQUEST.match(text):
+        return "author_quiz"
     if practice:
         return "revision"
-    if _TERM.match(text.strip()):
+    if _TERM.match(text):
         return "introduce_term"
     return "unknown"
 
@@ -129,6 +147,8 @@ def classify(entry: GraphEntry) -> tuple[str, str] | None:
         return None
     if entry.kind == "fact":
         return ("study_subject", "study_subject") if _STUDIES.fullmatch(line) else None
+    if _QUIZ_CHOICES.fullmatch(line):
+        return "author_quiz", "quiz_choices"
     for pattern, key, action in (
         (_EXAMPLES, "introduce_term", "example"),
         (_NO_EXAMPLES, "introduce_term", "skip_examples"),
@@ -147,7 +167,10 @@ def declaration(text: str, start: int, end: int) -> Area | None:
     clean = text.strip()
     if start < 0 or end > len(text) or start >= end or text[start:end] != clean:
         return None
-    if not _DURABLE.fullmatch(clean) or not _CLEAN_LINE.fullmatch(clean):
+    if not _CLEAN_LINE.fullmatch(clean):
+        return None
+    future_quiz = re.match(_FUTURE_QUIZZES, clean, re.IGNORECASE) and _QUIZ_CHOICES.fullmatch(clean)
+    if not (_DURABLE.fullmatch(clean) or future_quiz):
         return None
     # Reject unrecognised phrases even when they start with "always", including instructions
     # quoted without delimiters or requests to read another source.

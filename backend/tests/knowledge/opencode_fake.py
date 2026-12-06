@@ -47,11 +47,27 @@ if args == ["debug", "agents", "--standalone"]:
     sys.exit(SCENARIO.get("debug_exit", 0))
 LOGGED_OUT = %(scenario)r + ".logged-out"
 if args == (["auth", "list", "--format", "json", "--standalone"] if v2 else ["auth", "list"]):
-    sys.stdout.write("" if os.path.exists(LOGGED_OUT) else SCENARIO.get("auth_list", ""))
+    listing = SCENARIO.get("auth_list", "")
+    if os.path.exists(LOGGED_OUT):
+        if v2:
+            removed = set(open(LOGGED_OUT).read().splitlines())
+            integrations = json.loads(listing)
+            for provider in integrations:
+                provider["connections"] = [c for c in provider["connections"]
+                                           if json.dumps([provider["id"], c.get("id")]) not in removed]
+            listing = json.dumps(integrations)
+        else:
+            listing = ""
+    sys.stdout.write(listing)
     sys.exit(0)
 if args[:2] == ["auth", "logout"]:  # `opencode auth logout <provider>` (checked with OpenCode 1.17.18)
     assert (args[-1] == "--standalone") == v2, args
-    open(LOGGED_OUT, "a").write(" ".join(args[2:]) + "\n")
+    if v2 and len(args) != 5:
+        sys.stderr.write("Pass a credential ID or label when running without an interactive terminal\n")
+        sys.exit(1)
+    if not SCENARIO.get("logout_noop"):
+        target = json.dumps(args[2:4]) if v2 else args[2]
+        open(LOGGED_OUT, "a").write(target + "\n")
     sys.exit(0)
 if args == ["auth", "login"]:
     sys.exit(0)

@@ -534,10 +534,13 @@ class AgentUpdates:
         unchanged = status.installed and status.version is not None and status.version == run.previous
         if unchanged:
             reason = f"{reason} {name} {status.version} is still installed."
-        await self._fail(engine, run, reason, lines, rollback="none" if unchanged else None)
+        # The fallback `hermes update` can restart the user's other services and is not a
+        # continuation of an ACP step. Copy only the step SKAZ actually resolved and ran.
+        command = (task.manual_command if any(stage.state == "error" for stage in task.stages[:-1]) else None)
+        await self._fail(engine, run, reason, lines, rollback="none" if unchanged else None, command=command)
 
     async def _fail(self, engine: EngineId, run: _Run, reason: str, lines: list[str],
-                    rollback: Rollback | None = None) -> None:
+                    rollback: Rollback | None = None, command: str | None = None) -> None:
         info = await self._info(engine)
         if rollback is None:
             rollback = "skaz" if can_roll_back(info) and parse_version(run.previous or "") else "manual"
@@ -545,7 +548,8 @@ class AgentUpdates:
         previous = run.previous
         if run.action == "rollback":
             previous = run.values.get("version", run.previous)
-        failure = {"reason": reason, "command": terminal_hint(lines) or manual_update_command(info),
+        manual = (command or "") if engine == "hermes" else (terminal_hint(lines) or manual_update_command(info))
+        failure = {"reason": reason, "command": manual,
                    "output": list(output), "previous": previous, "rollback": rollback,
                    "docs_url": ROLLBACK_DOCS[engine]}
 

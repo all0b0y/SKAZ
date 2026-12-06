@@ -5,6 +5,8 @@ import { KbApiError, KbClient, buildPath } from '../api/client';
 import { baseWorld, createFakeBridge } from '../test/fakeBridge';
 import { materialWiki } from '../test/fakeKb';
 import { renderKb } from '../test/renderKb';
+import { INDEXING_POLL_MS } from '../state/library';
+import type { JsonResponse } from '../../api/bridge';
 
 describe('KbClient over the preload bridge', () => {
   it('sends typed requests and returns the data', async () => {
@@ -180,6 +182,52 @@ describe('Library side panel on real /kb answers', () => {
     await waitFor(() => expect(within(side).queryByTestId('library-indexing')).not.toBeInTheDocument(), { timeout: 4000 });
     expect(reads()).toBe(before + 1); // one read at a time, and none once indexing ended
     await waitFor(() => expect(within(side).getByTestId('all-materials')).toHaveTextContent('All materials · 2'));
+  });
+
+  it('reports an unreachable indexing status without hiding the previous index, then recovers', async () => {
+    const world = baseWorld();
+    world.library = { ...world.library, indexing: true };
+    const { fake } = renderKb({ prefs: { section: 'materials' }, world });
+    const side = await screen.findByRole('region', { name: 'Materials' });
+    expect(await within(side).findByTestId('library-indexing')).toBeInTheDocument();
+    const respond = fake.requestMock.getMockImplementation()!;
+    fake.requestMock.mockImplementation((req) => req.method === 'GET' && req.path === '/kb/library'
+      ? Promise.resolve({ ok: false, status: 0, detail: 'Backend disconnected' }) : respond(req));
+    expect(await within(side).findByText(/Couldn’t check indexing status/, {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(within(side).getByTestId('all-materials')).toHaveTextContent('All materials · 3');
+    fake.requestMock.mockImplementation(respond);
+    fake.world.library = { ...fake.world.library, indexing: false };
+    await waitFor(() => expect(within(side).queryByTestId('library-indexing')).not.toBeInTheDocument(),
+      { timeout: 2 * INDEXING_POLL_MS + 500 });
+  }, 8000);
+
+  it('does not let an old scan status replace a newly connected library', async () => {
+    const world = baseWorld();
+    world.library = { ...world.library, indexing: true };
+    const { fake, services } = renderKb({ prefs: { section: 'materials' }, world });
+    const side = await screen.findByRole('region', { name: 'Materials' });
+    expect(await within(side).findByTestId('library-indexing')).toBeInTheDocument();
+    let release!: (reply: JsonResponse<unknown>) => void;
+    const held = new Promise<JsonResponse<unknown>>((resolve) => { release = resolve; });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const respond = fake.requestMock.getMockImplementation()!;
+    fake.requestMock.mockImplementation((req) => {
+      if (req.method !== 'GET' || req.path !== '/kb/library') { return respond(req); }
+      markStarted();
+      return held;
+    });
+    await started;
+    fake.world.library = { ...fake.world.library, indexing: false };
+    await act(async () => { expect(await services.library.getState().connect('/Users/test/New')).toMatchObject({ ok: true }); });
+    const connected = services.library.getState().library;
+    try {
+      await act(async () => { release({ ok: true, status: 200, data: world.library }); });
+      expect(services.library.getState().library).toEqual(connected);
+      expect(within(side).queryByTestId('library-indexing')).not.toBeInTheDocument();
+    } finally {
+      fake.requestMock.mockImplementation(respond);
+    }
   });
 });
 

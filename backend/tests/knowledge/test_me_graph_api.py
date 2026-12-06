@@ -100,7 +100,33 @@ async def test_declaration_bound_to_user_turn_and_undo(graph_env: Env, sentence:
     assert all(projected not in msg.content for msg in answers(graph_env)[-1].messages)
 
 
-@pytest.mark.parametrize("source", ["one_off", "reported", "quote", "attachment", "me_off"])
+@pytest.mark.parametrize("sentence", [
+    "Запомни: в тестах усложняй варианты ответов, а не формулировки вопросов.",
+    "В следующих тестах делай варианты ответов близкими по смыслу.",
+])
+async def test_quiz_preference_is_saved_and_only_applied_to_quizzes(graph_env: Env, sentence: str) -> None:
+    chat = await graph_env.chat()
+    engine = agent(graph_env)
+    engine.calls = [(EDIT_TOOL, {"start": 0, "end": len(sentence)})]
+    answer = await graph_env.answered(chat["id"], sentence)
+    assert not engine.outcomes[-1].is_error
+    [chip] = [part for part in answer["parts"] if part["type"] == "memory"]
+    entries = (await graph_env.client.get("/kb/me/entries")).json()["entries"]
+    assert [entry["text"] for entry in entries] == [sentence]
+    engine.calls = []
+
+    async def next_turn(text: str) -> str:
+        await graph_env.answered(chat["id"], text)
+        return "\n".join(msg.content for msg in answers(graph_env)[-1].messages)
+
+    projected = f"<skaz_me_turn>\n- {sentence}\n</skaz_me_turn>"
+    assert projected in await next_turn("Составь тест по термодинамике.")
+    assert projected not in await next_turn("Объясни второй закон термодинамики.")
+    assert (await graph_env.client.post(f"/kb/me/edits/{chip['edit_id']}/undo")).is_success
+    assert projected not in await next_turn("Составь тест по термодинамике.")
+
+
+@pytest.mark.parametrize("source", ["one_off", "reported", "quiz_one_off", "quiz_quoted", "quote", "attachment", "me_off"])
 async def test_declaration_requires_own_enduring_text_and_me_enabled(graph_env: Env, source: str) -> None:
     chat = await graph_env.chat()
     sentence = "Always use short answers."
@@ -109,6 +135,10 @@ async def test_declaration_requires_own_enduring_text_and_me_enabled(graph_env: 
         sentence = "This turn only, use short answers."
     elif source == "reported":
         sentence = 'The lecturer said, "Always use short answers."'
+    elif source == "quiz_one_off":
+        sentence = "В этом тесте делай варианты ответов близкими по смыслу."
+    elif source == "quiz_quoted":
+        sentence = "Преподаватель сказал: «В следующих тестах делай варианты ответов близкими по смыслу»."
     elif source == "quote":
         extra["quotes"] = [{"source": "material", "id": graph_env.library.lecture,
                             "seg": 1, "text": "мера беспорядка"}]

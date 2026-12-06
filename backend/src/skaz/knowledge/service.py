@@ -194,13 +194,15 @@ class KnowledgeService:
         """The library state; never waits for a write or a scan (a snapshot under a light lock)."""
         with self._view_lock:
             stored, library, reason, indexing = self._stored, self._library, self._reason, self._indexing
+        if stored is not None and library is not None:
+            # The connected location is already known. Do not probe cloud-backed Documents on
+            # every poll while the UI waits for indexing to finish.
+            root = str(library.root)
+            return LibraryView("ready", root, root, None, library.library_id, indexing)
         suggested = str(self.suggested_root())
         if stored is None:
             return LibraryView("not_configured", None, suggested, None, None)
-        if library is None:
-            return LibraryView("unavailable", stored[0], suggested, reason or NOT_CONNECTED, stored[1],
-                               indexing)
-        return LibraryView("ready", str(library.root), suggested, None, library.library_id, indexing)
+        return LibraryView("unavailable", stored[0], suggested, reason or NOT_CONNECTED, stored[1], indexing)
 
     def _publish(self, library: Library | None, reason: str | None) -> None:
         with self._view_lock:

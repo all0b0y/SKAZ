@@ -6,6 +6,7 @@ update/install/rollback runs), the "latest version" answers come from a fake fet
 from __future__ import annotations
 
 import asyncio
+import shlex
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -325,6 +326,21 @@ async def test_hermes_update_does_not_restart_its_services(tmp_path: Path) -> No
     await world.updates.update("hermes")
     await until(lambda: "hermes" not in world.updates._runs)
     assert world.executor.started[0] == [str(world.bins["hermes"]), "update", "--no-gateway-restart"]
+
+
+async def test_hermes_update_refusal_keeps_the_stage_and_no_restart_command(tmp_path: Path) -> None:
+    world = World(tmp_path, versions=ONLY_HERMES)
+    await world.updates.check()
+    refusal = "✗ Cannot update while a Git rebase is in progress in /test/hermes checkout."
+    world.executor.plan.append(Step([refusal], 1))
+    await world.updates.update("hermes")
+    await until(lambda: "hermes" not in world.updates._runs)
+    failure = agent(await world.updates.view(), "hermes").failure
+    assert failure is not None
+    assert "Git operation is in progress" in failure.reason
+    assert refusal in failure.output
+    assert shlex.split(failure.command) == [str(world.bins["hermes"]), "update", "--no-gateway-restart"]
+    assert len(world.executor.started) == 1 and not world.after
 
 
 async def test_a_busy_agent_updates_after_current_work_and_new_work_waits(tmp_path: Path) -> None:

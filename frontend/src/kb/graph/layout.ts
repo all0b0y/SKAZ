@@ -2,6 +2,7 @@
 // Pure functions over plain objects so it is unit-testable and deterministic (seeded start).
 
 import type { KbGraph, KbGraphEdge, KbGraphNode } from '../../api/kb/types.gen';
+import { repelTree } from './repulsion';
 
 export interface SimNode {
   id: string;
@@ -37,6 +38,7 @@ const CENTER_K = 0.014;
 const DAMP = 0.82;
 /** A pair closer than this repels as if it were this far: two nodes on one spot don't fling apart. */
 const NEAR_D2 = 16;
+const TREE_THRESHOLD = 768;
 /** The farthest a node moves in one step (graph units): no step can throw it off the canvas. */
 const MAX_SPEED = 24;
 /** Up to this many links a spring has its full strength; a hub's springs share it (bug 2). */
@@ -83,22 +85,8 @@ export function createSim(graph: KbGraph, seed = 7): Sim {
  */
 export function tick(sim: Sim, alpha = sim.alpha): void {
   const N = sim.nodes;
-  for (let i = 0; i < N.length; i += 1) {
-    const p = N[i];
-    if (!p) { continue; }
-    for (let j = i + 1; j < N.length; j += 1) {
-      const q = N[j];
-      if (!q) { continue; }
-      let dx = q.x - p.x;
-      let dy = q.y - p.y;
-      const d2 = Math.max(dx * dx + dy * dy, NEAR_D2);
-      const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      const f = (REPULSE / d2) * alpha;
-      dx /= d; dy /= d;
-      p.vx -= dx * f; p.vy -= dy * f;
-      q.vx += dx * f; q.vy += dy * f;
-    }
-  }
+  if (N.length >= TREE_THRESHOLD) { repelTree(N, REPULSE * alpha, NEAR_D2); }
+  else { repelPairs(N, alpha); }
   for (const { a, b } of sim.edges) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
@@ -120,6 +108,25 @@ export function tick(sim: Sim, alpha = sim.alpha): void {
     if (speed > MAX_SPEED) { n.vx *= MAX_SPEED / speed; n.vy *= MAX_SPEED / speed; }
     n.x += n.vx; n.y += n.vy;
     if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) { n.x = 0; n.y = 0; n.vx = 0; n.vy = 0; }
+  }
+}
+
+function repelPairs(nodes: ReadonlyArray<SimNode>, alpha: number): void {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const p = nodes[i];
+    if (!p) { continue; }
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const q = nodes[j];
+      if (!q) { continue; }
+      let dx = q.x - p.x;
+      let dy = q.y - p.y;
+      const d2 = Math.max(dx * dx + dy * dy, NEAR_D2);
+      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const f = (REPULSE / d2) * alpha;
+      dx /= d; dy /= d;
+      p.vx -= dx * f; p.vy -= dy * f;
+      q.vx += dx * f; q.vy += dy * f;
+    }
   }
 }
 

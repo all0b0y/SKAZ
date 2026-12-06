@@ -880,18 +880,53 @@ class OpenCodeEngine:
         return terminal_progress(self._launcher, SIGN_IN_NAME)
 
     async def logout(self) -> None:
-        """``opencode auth logout <provider>`` for every provider signed in in SKAZ's OpenCode folder
-        (XDG_DATA_HOME is SKAZ's own: OpenCode outside SKAZ keeps its sign-ins). Checked with OpenCode
-        1.17.18: non-interactive with the provider's name, exit 0."""
+        """Sign out of SKAZ's private OpenCode home, never the standalone user's account."""
         located = self._locate("opencode")
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)
         standalone = await self._standalone(located)
-        for name in await self.credentials():
-            code, _out = await self._cli(located, "auth", "logout", name, *standalone)
+
+        async def targets() -> tuple[tuple[str, ...], ...]:
+            format_args = ("--format", "json") if standalone else ()
+            code, out = await self._cli(located, "auth", "list", *format_args, *standalone)
+            unreadable = "SKAZ couldn't verify OpenCode's saved accounts. Try Check before signing out again."
             if code != 0:
-                raise ValueError(f"OpenCode didn't sign out of {name}")
-        self._facts.clear()
+                raise ValueError(unreadable)
+            if not standalone:
+                return tuple((name,) for name in parse_credentials(out))
+            # OpenCode 2.x requires the saved account's ID, even for a provider with one
+            # account. Without it the CLI opens a picker, which fails in a background process.
+            try:
+                providers = json.loads(_ANSI.sub("", out))
+            except ValueError:
+                raise ValueError(unreadable) from None
+            if not isinstance(providers, list):
+                raise ValueError(unreadable)
+            accounts: dict[tuple[str, ...], None] = {}
+            for provider in providers:
+                if not isinstance(provider, dict) or not isinstance(provider.get("connections"), list):
+                    raise ValueError(unreadable)
+                for connection in provider["connections"]:
+                    if not isinstance(connection, dict):
+                        raise ValueError(unreadable)
+                    if connection.get("type") != "credential":
+                        continue
+                    name, credential = provider.get("id"), connection.get("id")
+                    if (not isinstance(name, str) or not name or name.startswith("-")
+                            or not isinstance(credential, str) or not credential or credential.startswith("-")):
+                        raise ValueError(unreadable)
+                    accounts[name, credential] = None
+            return tuple(accounts)
+
+        try:
+            for target in await targets():
+                code, _out = await self._cli(located, "auth", "logout", *target, *standalone)
+                if code != 0:
+                    raise ValueError(f"OpenCode didn't sign out of {target[0]}")
+            if await targets():
+                raise ValueError("OpenCode still has saved accounts in SKAZ. Check the connection and try again.")
+        finally:
+            self._facts.clear()
 
     # -- SKAZ conversations in OpenCode's session store -------------------------
 

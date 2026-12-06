@@ -9,6 +9,8 @@ DOWNGRADE_REFUSAL = ("SKAZ changed nothing: the installed version is newer than 
                      "install, and the installer refuses to go back. No update is needed.")
 
 _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"Cannot update while a Git (?:rebase|merge|cherry-pick|revert|bisect|am) is in progress", re.I),
+     "A Git operation is in progress in this Hermes checkout. Finish it before trying the update again."),
     # Hermes' updater refuses to replace a newer (canary) build with an older release.
     (re.compile(r"Refusing to move|Downgrading is unsupported|predates the installed", re.I),
      DOWNGRADE_REFUSAL),

@@ -145,6 +145,18 @@ def test_view_says_indexing_during_a_scan_and_never_waits_for_it(service: Knowle
     assert service.view().indexing is False
 
 
+def test_connected_library_status_does_not_probe_documents(service: KnowledgeService,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    connected = service.connect(None)
+
+    def would_wait_on_cloud() -> Path:
+        raise AssertionError("A status read must not probe Documents after connecting")
+
+    monkeypatch.setattr(service, "suggested_root", would_wait_on_cloud)
+    assert service.view().root == connected.root
+    assert service.view().indexing is False
+
+
 async def test_startup_scan_runs_in_the_background_and_the_library_says_indexing(
         app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()

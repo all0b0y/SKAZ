@@ -146,4 +146,32 @@ describe('Graph of connections (v4/v5)', () => {
       else { html.dataset.motion = previous; }
     }
   });
+
+  it('opens a large graph without running synchronous layout and cancels its frame on close', async () => {
+    const world = docWorld();
+    world.graph.nodes.push(...Array.from({ length: 500 }, (_, i) => ({
+      id: `large-${i}`, kind: 'concept' as const, title: `Concept ${i}`, folder_ids: [], degree: 0, hub: false,
+    })));
+    const queued = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      queued.set(++id, callback);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (frame: number) => { queued.delete(frame); });
+    const simulate = vi.spyOn(await import('./layout'), 'step');
+    const services = createServices(createFakeBridge(world).bridge, null);
+    const view = render(<KbServicesProvider services={services}><GraphPanel /></KbServicesProvider>);
+    try {
+      await screen.findByTestId('graph-canvas');
+      expect(simulate).not.toHaveBeenCalled();
+      expect(queued.size).toBe(1);
+      view.unmount();
+      expect(queued.size).toBe(0);
+    } finally {
+      view.unmount();
+      simulate.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });

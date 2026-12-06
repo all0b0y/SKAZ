@@ -14,6 +14,8 @@ export interface LibraryData {
   library: KbLibrary | null;
   libraryLoad: Load;
   libraryError: string | null;
+  /** The last scan status was not confirmed. Keep serving the previous index while retrying. */
+  indexingStatusUnknown: boolean;
   folders: Array<KbFolder>;
   /** All materials, newest first (for "Recent" and "All materials · N"). */
   materials: Array<KbMaterialSummary>;
@@ -69,6 +71,7 @@ export function sortFolders(folders: Array<KbFolder>): Array<KbFolder> {
 
 export function createLibraryStore(client: KbClient, options: LibraryOptions = {}): LibraryStore {
   let indexingTimer: ReturnType<typeof setTimeout> | null = null;
+  let indexingEpoch = 0;
   return createStore<LibraryData & LibraryActions>()((set, get) => {
     /**
      * Follow a running scan: the next read starts after the previous answered; content reloads at the
@@ -76,28 +79,40 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
      * asked every 1.5 s forever (L4); an answer brings the pace back.
      */
     const followIndexing = (library: KbLibrary, delay = INDEXING_POLL_MS) => {
-      if (!library.indexing || indexingTimer) { return; }
+      if (!library.indexing || indexingTimer !== null) { return; }
+      const epoch = indexingEpoch;
       indexingTimer = setTimeout(() => {
         void (async () => {
           let next: KbLibrary;
           try {
             next = await client.library();
           } catch {
+            if (epoch !== indexingEpoch) { return; }
             indexingTimer = null;
+            set({ indexingStatusUnknown: true });
             followIndexing(library, Math.min(INDEXING_MAX_BACKOFF_MS, delay * 2));
             return;
           }
+          if (epoch !== indexingEpoch) { return; }
           indexingTimer = null;
-          set({ library: next });
-          if (!next.indexing && next.state === 'ready') { await get().loadContent(); }
+          set({ library: next, indexingStatusUnknown: false });
+          if (!next.indexing && next.state === 'ready') { void get().loadContent(); }
           followIndexing(next);
         })();
       }, delay);
+    };
+    const publishLibrary = (library: KbLibrary) => {
+      // Connect/Retry/Check supersede both the stale timer and a status request already on the wire.
+      indexingEpoch += 1;
+      if (indexingTimer !== null) { clearTimeout(indexingTimer); indexingTimer = null; }
+      set({ library, libraryLoad: 'ready', libraryError: null, indexingStatusUnknown: false });
+      followIndexing(library);
     };
     return {
       library: null,
       libraryLoad: 'idle',
       libraryError: null,
+      indexingStatusUnknown: false,
       folders: [],
       materials: [],
       contentLoad: 'idle',
@@ -113,8 +128,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
         set({ libraryLoad: 'loading', libraryError: null });
         try {
           const library = await client.library();
-          set({ library, libraryLoad: 'ready' });
-          followIndexing(library);
+          publishLibrary(library);
           if (library.state === 'ready') { await get().loadContent(); }
         } catch (error) {
           set({ libraryLoad: 'error', libraryError: errorText(error) });
@@ -157,8 +171,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       connect: async (path) => {
         try {
           const library = await client.connectLibrary(path);
-          set({ library, libraryLoad: 'ready', libraryError: null });
-          followIndexing(library);
+          publishLibrary(library);
           if (library.state === 'ready') { await get().loadContent(); }
           return { ok: true, value: library };
         } catch (error) {
@@ -169,8 +182,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       retry: async () => {
         try {
           const library = await client.retryLibrary();
-          set({ library, libraryLoad: 'ready', libraryError: null });
-          followIndexing(library);
+          publishLibrary(library);
           if (library.state === 'ready') { await get().loadContent(); }
           return { ok: true, value: library };
         } catch (error) {

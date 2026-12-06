@@ -21,6 +21,7 @@ export function LibraryPanel() {
   const library = useLibrary((s) => s.library);
   const libraryLoad = useLibrary((s) => s.libraryLoad);
   const libraryError = useLibrary((s) => s.libraryError);
+  const indexingStatusUnknown = useLibrary((s) => s.indexingStatusUnknown);
   const openFolderId = useLibrary((s) => s.openFolderId);
   const { library: store } = useServices();
   const setLibrarySetupOpen = useUi((s) => s.setLibrarySetupOpen);
@@ -79,9 +80,11 @@ export function LibraryPanel() {
   if (!library.indexing) { return body; }
   return (
     <>
-      <p className="kb-side__note kb-muted" data-testid="library-indexing">
-        <Spinner label="Indexing the library" size="sm" />
-        <span>Indexing the library… The newest changes may appear in a moment.</span>
+      <p className="kb-side__note kb-muted" role="status" data-testid="library-indexing">
+        {!indexingStatusUnknown && <Spinner label="Indexing the library" size="sm" />}
+        <span>{indexingStatusUnknown
+          ? 'Couldn’t check indexing status. Showing the previous index. Retrying…'
+          : 'Indexing the library… Showing the previous index until it finishes.'}</span>
       </p>
       {body}
     </>

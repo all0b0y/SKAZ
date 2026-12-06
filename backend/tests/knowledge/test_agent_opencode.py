@@ -627,14 +627,30 @@ async def test_v2_env_only_provider_is_signed_out(tmp_path: Path) -> None:
     assert not fake.received("session/new")
 
 
-async def test_v2_logout_uses_each_stored_provider_id_once(tmp_path: Path) -> None:
-    signed = [*V2_CREDENTIALS, {"id": "opencode", "name": "OpenCode", "connections": [
-        {"type": "credential"}]}]
+async def test_v2_logout_removes_each_saved_account_without_a_terminal(tmp_path: Path) -> None:
+    signed = [
+        {"id": "openrouter", "name": "OpenRouter", "connections": [
+            {"type": "credential", "id": "cred_first", "label": "API key"},
+            {"type": "credential", "id": "cred_second", "label": "API key"},
+            {"type": "environment", "id": "OPENROUTER_API_KEY"},
+        ]},
+        {"id": "opencode", "name": "OpenCode", "connections": [{"type": "credential", "id": "cred_zen"}]},
+    ]
     engine, fake = engine_for(tmp_path, v2_scenario(auth_list=json.dumps(signed)))
     await engine.logout()
     assert [item["argv"] for item in fake.records("start") if item["argv"][:2] == ["auth", "logout"]] == [
-        ["auth", "logout", "openrouter", "--standalone"], ["auth", "logout", "opencode", "--standalone"]]
+        ["auth", "logout", "openrouter", "cred_first", "--standalone"],
+        ["auth", "logout", "openrouter", "cred_second", "--standalone"],
+        ["auth", "logout", "opencode", "cred_zen", "--standalone"],
+    ]
     assert await engine.credentials() == ()
+
+
+async def test_v2_logout_does_not_claim_success_when_account_remains(tmp_path: Path) -> None:
+    signed = [{"id": "openrouter", "connections": [{"type": "credential", "id": "cred_first"}]}]
+    engine, _ = engine_for(tmp_path, v2_scenario(auth_list=json.dumps(signed), logout_noop=True))
+    with pytest.raises(ValueError, match="still has saved accounts"):
+        await engine.logout()
 
 
 async def test_v2_login_uses_standalone(tmp_path: Path) -> None:

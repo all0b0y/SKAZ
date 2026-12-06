@@ -259,6 +259,7 @@ class InstallManager:
     async def _steps(self, task: InstallTask, step_handle: list[RunningStep]) -> bool:
         env = self.environment()
         for index, step in enumerate(task.plan):
+            task.manual_command = None  # do not offer the previous command if this step cannot be resolved
             task.stage(index, "running")
             argv, cwd, extra = await self._fill(task.engine, step, task.values)
             refuse_sudo(argv)

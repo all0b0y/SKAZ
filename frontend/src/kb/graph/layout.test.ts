@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { KbGraph } from '../../api/kb/types.gen';
 import { bounds, createSim, fit, pick, placeLabels, settle, showsLabel, step, toScreen, zoomAt, ZOOM_MAX, ZOOM_MIN } from './layout';
 
@@ -14,6 +14,26 @@ const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.
 const measure = (text: string) => text.length * 6.6;
 
 describe('Graph force layout (own, no library)', () => {
+  it('bounds repulsion work on a large graph without dropping nodes or moving a pinned node', () => {
+    const count = 1000;
+    const sim = createSim(graph(count, []));
+    const pinned = sim.byId.get('n10')!;
+    pinned.fixed = true;
+    const position = [pinned.x, pinned.y];
+    const squareRoot = vi.spyOn(Math, 'sqrt');
+    let distanceCalculations: number;
+    try {
+      expect(step(sim)).toBe(true);
+      distanceCalculations = squareRoot.mock.calls.length;
+    } finally {
+      squareRoot.mockRestore();
+    }
+    expect(distanceCalculations).toBeLessThan(120 * count);
+    expect(sim.nodes).toHaveLength(count);
+    expect(sim.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
+    expect([pinned.x, pinned.y]).toEqual(position);
+  });
+
   it('a big dense library with hubs stays a graph: finite, bounded, fits above the minimum zoom (bug 2)', () => {
     // Like the user's wiki (450 concepts + 55 pages); hubs collect hundreds of links.
     let s = 3;
