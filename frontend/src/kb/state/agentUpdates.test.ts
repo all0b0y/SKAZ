@@ -8,8 +8,8 @@ import { agentUpdate, emptyAgentUpdates } from '../test/fakeAgentUpdates';
 // U1 store: an update the backend starts (now, or after the agent's current work) is followed by the
 // agent card's own install log; reading the record asks nothing outside SKAZ.
 
-function client(answers: Record<string, unknown>, calls: string[]): KbClient {
-  return { call: async (route: string) => { calls.push(route); if (!(route in answers)) throw new Error(`unexpected ${route}`); return structuredClone(answers[route]); } } as unknown as KbClient;
+function client(answers: Record<string, unknown>, calls: Array<string>): KbClient {
+  return { call: async (route: string) => { calls.push(route); if (!(route in answers)) { throw new Error(`unexpected ${route}`); } return structuredClone(answers[route]); } } as unknown as KbClient;
 }
 
 const TASK: KbInstallTask = {
@@ -21,7 +21,7 @@ const TASK: KbInstallTask = {
 
 describe('agent updates store (U1)', () => {
   it('a queued update that starts is handed to the agent card’s install log', async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     const queued: KbAgentUpdates = { ...emptyAgentUpdates(), agents: [agentUpdate('codex', { available: true, phase: 'queued', action: 'upgrade' })] };
     const started: KbAgentUpdates = { ...emptyAgentUpdates(), agents: [agentUpdate('codex', { available: true, phase: 'updating', action: 'upgrade', task_id: 't9' })] };
     const answers: Record<string, unknown> = { 'GET /kb/agents/updates': queued, 'GET /kb/agents/install/{task_id}': TASK };
@@ -44,7 +44,7 @@ describe('agent updates store (U1)', () => {
   });
 
   it('marking seen is sent only when something is unseen', async () => {
-    const calls: string[] = [];
+    const calls: Array<string> = [];
     const answers: Record<string, unknown> = { 'GET /kb/agents/updates': emptyAgentUpdates() };
     const updates = createAgentUpdatesStore(client(answers, calls), undefined, { hidden: () => false });
     await updates.getState().load();
