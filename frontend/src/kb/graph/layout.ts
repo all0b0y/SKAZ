@@ -2,18 +2,29 @@
 // Pure functions over plain objects so it is unit-testable and deterministic (seeded start).
 
 import type { KbGraph, KbGraphEdge, KbGraphNode } from '../../api/kb/types.gen';
+import { repelTree } from './repulsion';
 
-export interface SimNode {
-  id: string;
-  node: KbGraphNode;
+export interface Body {
   x: number;
   y: number;
   vx: number;
   vy: number;
+  links: number;
+  fixed: boolean;
+}
+
+export interface ForceGraph {
+  nodes: Array<Body>;
+  edges: Array<{ a: Body; b: Body }>;
+  alpha: number;
+}
+
+export interface SimNode extends Body {
+  id: string;
+  index: number;
+  node: KbGraphNode;
   /** Radius in graph units, grows with the number of links. */
   r: number;
-  /** Pinned while the user drags it. */
-  fixed: boolean;
 }
 
 export interface Sim {
@@ -22,6 +33,8 @@ export interface Sim {
   byId: Map<string, SimNode>;
   adj: Map<string, Set<string>>;
   alpha: number;
+  geometryVersion: number;
+  settled: boolean;
 }
 
 export interface View {
@@ -37,6 +50,7 @@ const CENTER_K = 0.014;
 const DAMP = 0.82;
 /** A pair closer than this repels as if it were this far: two nodes on one spot don't fling apart. */
 const NEAR_D2 = 16;
+const TREE_THRESHOLD = 768;
 /** The farthest a node moves in one step (graph units): no step can throw it off the canvas. */
 const MAX_SPEED = 24;
 /** Up to this many links a spring has its full strength; a hub's springs share it (bug 2). */
@@ -46,12 +60,12 @@ export const ZOOM_MIN = 0.3;
 export const ZOOM_MAX = 4;
 
 /** Seeded start positions: the same graph always opens the same way. */
-export function createSim(graph: KbGraph, seed = 7): Sim {
+export function createSim(graph: KbGraph, seed = 7, prior?: ReadonlyMap<string, { x: number; y: number }>): Sim {
   let s = seed;
   const rnd = () => { s = (s * 16_807) % 2_147_483_647; return s / 2_147_483_647; };
   const spread = 40 + Math.sqrt(graph.nodes.length) * 28;
-  const nodes: Array<SimNode> = graph.nodes.map((node) => ({
-    id: node.id, node, x: (rnd() - 0.5) * spread, y: (rnd() - 0.5) * spread * 0.75, vx: 0, vy: 0, r: 0, fixed: false,
+  const nodes: Array<SimNode> = graph.nodes.map((node, index) => ({
+    id: node.id, index, node, x: (rnd() - 0.5) * spread, y: (rnd() - 0.5) * spread * 0.75, vx: 0, vy: 0, r: 0, links: 0, fixed: false,
   }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const adj = new Map<string, Set<string>>(nodes.map((n) => [n.id, new Set<string>()]));
@@ -67,9 +81,40 @@ export function createSim(graph: KbGraph, seed = 7): Sim {
     adj.get(b.id)?.add(a.id);
   }
   for (const n of nodes) {
-    n.r = 3 + Math.sqrt(Math.max(adj.get(n.id)?.size ?? 0, n.node.degree)) * 1.9 + (n.node.hub ? 1.5 : 0);
+    const neighbours = adj.get(n.id);
+    n.links = neighbours?.size ?? 0;
+    n.r = radius(n);
+    if (!prior?.size) { continue; }
+    const known = prior.get(n.id);
+    if (known) { n.x = known.x; n.y = known.y; continue; }
+    let x = 0; let y = 0; let count = 0;
+    for (const id of neighbours ?? []) {
+      const anchor = prior.get(id);
+      if (anchor) { x += anchor.x; y += anchor.y; count += 1; }
+    }
+    if (count) {
+      const angle = rnd() * Math.PI * 2;
+      n.x = x / count + 12 * Math.cos(angle); n.y = y / count + 12 * Math.sin(angle);
+    }
   }
-  return { nodes, edges, byId, adj, alpha: 1 };
+  return { nodes, edges, byId, adj, alpha: 1, geometryVersion: 0, settled: false };
+}
+
+const radius = (n: SimNode) => 3 + Math.sqrt(Math.max(n.links, n.node.degree)) * 1.9 + (n.node.hub ? 1.5 : 0);
+
+/** The API orders links by endpoint IDs. Retitling a node may reorder nodes, not the force topology. */
+export function refreshMetadata(sim: Sim, graph: KbGraph): boolean {
+  if (sim.nodes.length !== graph.nodes.length || sim.edges.length !== graph.edges.length ||
+      !graph.nodes.every((n) => sim.byId.has(n.id)) || !graph.edges.every((e, i) => {
+        const old = sim.edges[i]; return old?.a.id === e.source && old.b.id === e.target;
+      })) { return false; }
+  for (const node of graph.nodes) { const n = sim.byId.get(node.id); if (n) { n.node = node; n.r = radius(n); } }
+  graph.edges.forEach((e, i) => {
+    const link = sim.edges[i]; if (!link) { return; }
+    if (link.edge.cross_folder !== e.cross_folder) { sim.geometryVersion += 1; }
+    link.edge = e;
+  });
+  return true;
 }
 
 /**
@@ -81,30 +126,16 @@ export function createSim(graph: KbGraph, seed = 7): Sim {
  * better-linked end moves less, near pairs can't produce unbounded repulsion, a step has a speed limit,
  * and a node that still ends up not finite goes back to the centre.
  */
-export function tick(sim: Sim, alpha = sim.alpha): void {
+export function tick(sim: ForceGraph, alpha = sim.alpha): void {
   const N = sim.nodes;
-  for (let i = 0; i < N.length; i += 1) {
-    const p = N[i];
-    if (!p) { continue; }
-    for (let j = i + 1; j < N.length; j += 1) {
-      const q = N[j];
-      if (!q) { continue; }
-      let dx = q.x - p.x;
-      let dy = q.y - p.y;
-      const d2 = Math.max(dx * dx + dy * dy, NEAR_D2);
-      const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      const f = (REPULSE / d2) * alpha;
-      dx /= d; dy /= d;
-      p.vx -= dx * f; p.vy -= dy * f;
-      q.vx += dx * f; q.vy += dy * f;
-    }
-  }
+  if (N.length >= TREE_THRESHOLD) { repelTree(N, REPULSE * alpha, NEAR_D2); }
+  else { repelPairs(N, alpha); }
   for (const { a, b } of sim.edges) {
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const d = Math.sqrt(dx * dx + dy * dy) || 1;
-    const da = sim.adj.get(a.id)?.size ?? 1;
-    const db = sim.adj.get(b.id)?.size ?? 1;
+    const da = a.links || 1;
+    const db = b.links || 1;
     const share = Math.min(1, FULL_SPRING_DEGREE / Math.max(1, Math.min(da, db)));
     const f = (d - SPRING_LEN) * SPRING_K * alpha * share * 2;
     const toA = db / (da + db); // the end with fewer links does more of the moving
@@ -123,8 +154,27 @@ export function tick(sim: Sim, alpha = sim.alpha): void {
   }
 }
 
+function repelPairs(nodes: ReadonlyArray<Body>, alpha: number): void {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const p = nodes[i];
+    if (!p) { continue; }
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const q = nodes[j];
+      if (!q) { continue; }
+      let dx = q.x - p.x;
+      let dy = q.y - p.y;
+      const d2 = Math.max(dx * dx + dy * dy, NEAR_D2);
+      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const f = (REPULSE / d2) * alpha;
+      dx /= d; dy /= d;
+      p.vx -= dx * f; p.vy -= dy * f;
+      q.vx += dx * f; q.vy += dy * f;
+    }
+  }
+}
+
 /** Advance the cooling simulation by one frame; false when it has come to rest. */
-export function step(sim: Sim): boolean {
+export function step(sim: ForceGraph): boolean {
   if (sim.alpha < ALPHA_MIN) {
     return false;
   }
@@ -139,7 +189,7 @@ export function settle(sim: Sim, maxSteps = 500): void {
   sim.alpha = 0;
 }
 
-export function reheat(sim: Sim, to = 0.3): void {
+export function reheat(sim: ForceGraph, to = 0.3): void {
   sim.alpha = Math.max(sim.alpha, to);
 }
 
@@ -225,21 +275,30 @@ export function labelText(title: string): string {
  * selected and hovered labels always show.
  */
 export function placeLabels(sim: Sim, view: View, focus: string | null, selected: string | null,
-  measure: (text: string) => number, scale = 1): Array<PlacedLabel> {
+  measure: (text: string) => number, scale = 1, viewport?: { width: number; height: number }): Array<PlacedLabel> {
   const near = focus ? sim.adj.get(focus) : undefined;
   const rank = (n: SimNode) => (n.id === selected ? 0 : n.id === focus ? 1 : near?.has(n.id) ? 2 : 3);
   const candidates = sim.nodes
-    .filter((n) => showsLabel(n, sim, view, focus, selected))
-    .sort((a, b) => rank(a) - rank(b) || ((sim.adj.get(b.id)?.size ?? 0) - (sim.adj.get(a.id)?.size ?? 0)) || a.node.title.localeCompare(b.node.title));
+    .filter((n) => {
+      if (!showsLabel(n, sim, view, focus, selected)) { return false; }
+      if (!viewport) { return true; }
+      const p = toScreen(view, n); const y = p.y + n.r * scale + 4;
+      // Conservative half-width for a capped 28-character, 12px label, including wide glyphs.
+      return y >= -LABEL_H && y <= viewport.height && p.x >= -LABEL_MAX * 12 && p.x <= viewport.width + LABEL_MAX * 12;
+    })
+    .sort((a, b) => rank(a) - rank(b) || b.links - a.links || a.node.title.localeCompare(b.node.title));
   const boxes: Array<{ l: number; r: number; t: number; b: number }> = [];
   const placed: Array<PlacedLabel> = [];
   for (const n of candidates) {
     const text = labelText(n.node.title);
     const p = toScreen(view, n);
     const y = p.y + n.r * scale + 4;
+    const must = rank(n) < 2;
+    // If the centre already lies inside text on this row, no measured width can make it fit.
+    if (!must && boxes.some((o) => o.l < p.x && p.x < o.r && y - 1 < o.b && o.t < y + LABEL_H)) { continue; }
     const half = measure(text) / 2 + LABEL_PAD;
     const box = { l: p.x - half, r: p.x + half, t: y - 1, b: y + LABEL_H };
-    const must = rank(n) < 2;
+    if (viewport && (box.r < 0 || box.l > viewport.width)) { continue; }
     if (!must && boxes.some((o) => box.l < o.r && o.l < box.r && box.t < o.b && o.t < box.b)) {
       continue;
     }

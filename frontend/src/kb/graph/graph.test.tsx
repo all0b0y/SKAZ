@@ -63,8 +63,12 @@ describe('Graph of connections (v4/v5)', () => {
     expect(await within(panel).findByText('Temperature', { selector: 'b' })).toBeInTheDocument();
   });
 
-  it('resumes cooling after a queued reduced-motion repaint, stops on reduce, and cleans up', async () => {
-    const layout = await import('./layout');
+  it('keeps the seed interactive, changes motion on the existing worker and terminates it on exit', async () => {
+    const workers: Array<{ postMessage: ReturnType<typeof vi.fn>; terminate: ReturnType<typeof vi.fn> }> = [];
+    vi.stubGlobal('Worker', class {
+      postMessage = vi.fn(); terminate = vi.fn();
+      constructor() { workers.push(this); }
+    });
     const frames = new Map<number, FrameRequestCallback>();
     let frameId = 0;
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -96,12 +100,7 @@ describe('Graph of connections (v4/v5)', () => {
       motion.target.dispatchEvent(new Event('change'));
     });
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-    const create = vi.spyOn(layout, 'createSim');
-    const alpha = () => {
-      const last = create.mock.results.at(-1);
-      if (last?.type !== 'return') { throw new Error('No graph simulation'); }
-      return last.value.alpha;
-    };
+    const create = vi.spyOn(await import('./layout'), 'createSim');
     const html = document.documentElement;
     const previous = html.dataset.motion;
     html.dataset.motion = 'full';
@@ -110,27 +109,33 @@ describe('Graph of connections (v4/v5)', () => {
     try {
       const canvas = await screen.findByTestId('graph-canvas');
       flush();
-      expect(alpha()).toBe(0);
+      expect(workers).toHaveLength(1);
+      const worker = workers[0]!;
+      expect(canvas).toBeVisible();
+      expect(canvas.tabIndex).toBe(0);
+      fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+      expect(screen.queryByText('Entropy', { selector: 'b' })).not.toBeInTheDocument();
+      flush();
       expect(frames.size).toBe(0);
       fireEvent.wheel(canvas, { deltaY: -100, clientX: 40, clientY: 40 });
       expect(frames.size).toBe(1);
 
       setReduced(false);
-      const before = alpha();
-      expect(before).toBeGreaterThan(layout.ALPHA_MIN);
-      expect(frames.size).toBe(1);
+      expect(worker.postMessage).toHaveBeenCalledWith({ type: 'motion', quiet: false });
       flush();
-      expect.soft(alpha(), 'the first frame cools the new simulation').toBeLessThan(before);
-      expect.soft(frames.size, 'an active simulation schedules the next frame without input').toBe(1);
+      expect(frames.size).toBe(0); // no busy renderer loop while waiting for the worker
 
       setReduced(true);
       flush();
-      expect(alpha()).toBe(0);
+      expect(worker.postMessage).toHaveBeenCalledWith({ type: 'motion', quiet: true });
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(workers).toHaveLength(1);
       expect(frames.size).toBe(0);
 
       fireEvent.wheel(canvas, { deltaY: 100, clientX: 40, clientY: 40 });
       expect(frames.size).toBe(1);
       view.unmount();
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
       for (const { add, remove } of [motion, theme]) {
         expect(add).toHaveBeenCalled();
         expect(remove.mock.calls).toHaveLength(add.mock.calls.length);
@@ -145,5 +150,64 @@ describe('Graph of connections (v4/v5)', () => {
       if (previous === undefined) { delete html.dataset.motion; }
       else { html.dataset.motion = previous; }
     }
+  });
+
+  it('opens a large graph without running synchronous layout and cancels its frame on close', async () => {
+    const world = docWorld();
+    world.graph.nodes.push(...Array.from({ length: 500 }, (_, i) => ({
+      id: `large-${i}`, kind: 'concept' as const, title: `Concept ${i}`, folder_ids: [], degree: 0, hub: false,
+    })));
+    const queued = new Map<number, FrameRequestCallback>();
+    let id = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      queued.set(++id, callback);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (frame: number) => { queued.delete(frame); });
+    const simulate = vi.spyOn(await import('./layout'), 'step');
+    const services = createServices(createFakeBridge(world).bridge, null);
+    const view = render(<KbServicesProvider services={services}><GraphPanel /></KbServicesProvider>);
+    try {
+      await screen.findByTestId('graph-canvas');
+      expect(simulate).not.toHaveBeenCalled();
+      expect(queued.size).toBe(1);
+      view.unmount();
+      expect(queued.size).toBe(0);
+    } finally {
+      view.unmount();
+      simulate.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the selected ID on index refresh; only a changed topology replaces its worker', async () => {
+    const workers: Array<{ terminate: ReturnType<typeof vi.fn> }> = [];
+    vi.stubGlobal('Worker', class {
+      postMessage() {} terminate = vi.fn(); constructor() { workers.push(this); }
+    });
+    const fake = createFakeBridge(docWorld());
+    const services = createServices(fake.bridge, null);
+    const view = render(<KbServicesProvider services={services}><GraphPanel /></KbServicesProvider>);
+    try {
+      const canvas = await screen.findByTestId('graph-canvas');
+      await waitFor(() => expect(workers).toHaveLength(1));
+      fireEvent.keyDown(canvas, { key: 'ArrowRight' });
+      const card = () => view.container.querySelector('.kb-gcard__title')?.textContent;
+      const node = fake.world.graph.nodes.find(n => n.title === card());
+      if (!node) { throw new Error('Missing selected node'); }
+      const title = 'Retitled selected page';
+      fake.world.graph = { ...fake.world.graph, nodes: fake.world.graph.nodes.map(n => n.id === node.id ? { ...n, title } : n).reverse() };
+      await act(() => services.library.getState().loadContent());
+      await waitFor(() => expect(card()).toBe(title));
+      expect(workers).toHaveLength(1);
+      expect(workers[0]?.terminate).not.toHaveBeenCalled();
+      fake.world.graph = { ...fake.world.graph, nodes: [...fake.world.graph.nodes, { ...node, id: 'added-neighbour', title: 'New neighbour' }],
+        edges: [...fake.world.graph.edges, { source: node.id, target: 'added-neighbour', kind: 'link', cross_folder: false, page_id: null, block_id: null }] };
+      await act(() => services.library.getState().loadContent());
+      await waitFor(() => expect(workers).toHaveLength(2));
+      expect(workers[0]?.terminate).toHaveBeenCalledOnce();
+      expect(card()).toBe(title);
+      expect(canvas).toHaveAccessibleName(/23 pages and 30 links/);
+    } finally { view.unmount(); vi.unstubAllGlobals(); }
   });
 });
