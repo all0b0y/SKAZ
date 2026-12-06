@@ -82,7 +82,7 @@ test('V2 imports a disk-backed chat drop and a clipboard image through the nativ
       chat: await window.skaz.request({ method: 'GET', path: `/kb/chats/${id}` }),
     }), chat.id);
     expect(saved.materials.ok).toBe(true);
-    expect((saved.materials as { data: KbMaterialSummary[] }).data.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['docx', 'image']));
+    expect((saved.materials as { data: Array<KbMaterialSummary> }).data.map(({ kind }) => kind)).toEqual(expect.arrayContaining(['docx', 'image']));
     expect(saved.chat.ok).toBe(true);
     expect((saved.chat as { data: KbChat }).data.messages).toEqual([]);
   } finally {

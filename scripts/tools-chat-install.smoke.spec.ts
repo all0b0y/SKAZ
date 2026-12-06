@@ -13,7 +13,7 @@ for (const kind of ['MCP', 'skill']) {
     await page.evaluate(() => (window as any).__kbFake.services.chats.getState().open('c1'));
     const original = await page.evaluate(() => (window as any).__kbFake.world.chats.find((c: any) => c.id === 'c1').messages);
     const settings = await tools(page);
-    if (kind === 'skill') await settings.getByRole('tab', { name: /^Skills/ }).click();
+    if (kind === 'skill') { await settings.getByRole('tab', { name: /^Skills/ }).click(); }
     await settings.getByRole('button', { name: 'Add ' + kind, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Add ' + kind, exact: true });
     const url = 'https://community.test/' + (kind === 'MCP' ? 'mcp' : 'SKILL.md');
@@ -48,14 +48,14 @@ test('A failed chat send keeps the filled form for a single retry', async ({ pag
     const { services } = (window as any).__kbFake;
     await services.chats.getState().open('c1');
     const bridge = services.bridge, original = bridge.request.bind(bridge);
-    const requests = { created: 0, sent: [] as string[] };
+    const requests = { created: 0, sent: [] as Array<string> };
     (window as any).__toolSetupRequests = requests;
     bridge.request = async (request: any) => {
       if (request.method === 'POST') {
-        if (request.path === '/kb/chats') requests.created++;
+        if (request.path === '/kb/chats') { requests.created++; }
         if (request.path.startsWith('/kb/chats/') && request.path.endsWith('/messages')) {
           requests.sent.push(request.path);
-          if (requests.sent.length === 1) return { ok: false, status: 409, detail: 'Chat is busy.' };
+          if (requests.sent.length === 1) { return { ok: false, status: 409, detail: 'Chat is busy.' }; }
         }
       }
       return original(request);

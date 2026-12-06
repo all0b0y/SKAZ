@@ -35,7 +35,7 @@ export function useFxLoop(draw: (dt: number, t: number) => void, opts: FxLoopOpt
   const { active, reduced, fixedT = 4 } = opts;
 
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active) { return undefined; }
     if (reduced) {
       drawRef.current(0, fixedT);
       return undefined;
@@ -55,14 +55,14 @@ export function useFxLoop(draw: (dt: number, t: number) => void, opts: FxLoopOpt
       if (last < 0) { last = now; drawRef.current(0, clock.current); return; }
       const gap = now - last;
       const min = minGap();
-      if (gap < min) return;
+      if (gap < min) { return; }
       last = now;
       // A slow (rest) rate still advances by the real gap; only a stall is capped.
       const dt = Math.min(Math.max(MAX_DT, (min * 1.5) / 1000), gap / 1000);
       clock.current += dt;
       drawRef.current(dt, clock.current);
     };
-    const onVisible = () => { if (!document.hidden && !raf) raf = requestAnimationFrame(tick); };
+    const onVisible = () => { if (!document.hidden && !raf) { raf = requestAnimationFrame(tick); } };
     raf = requestAnimationFrame(tick);
     document.addEventListener('visibilitychange', onVisible);
     return () => {

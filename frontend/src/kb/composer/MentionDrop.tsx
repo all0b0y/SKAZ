@@ -1,4 +1,5 @@
-import { useState, type DragEvent } from 'react';
+import { useState } from 'react';
+import type { DragEvent } from 'react';
 import { Icon } from '../ui';
 import { useServices } from '../state/context';
 import { currentDrag, hasDragItems, markItemsDropped, readDragItems, useItemsDrag } from '../ui/listSelection';
@@ -15,20 +16,20 @@ export function useMentionDrop() {
   const why = drag && drag.items.some((i) => i.type === 'chat') ? 'Chats can’t be attached — drop pages or materials' : null;
   const handlers = {
     onDragOver: (e: DragEvent<HTMLElement>) => {
-      if (!hasDragItems(e.dataTransfer) || why) return;
+      if (!hasDragItems(e.dataTransfer) || why) { return; }
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
-      if (!over) setOver(true);
+      if (!over) { setOver(true); }
     },
     onDragLeave: (e: DragEvent<HTMLElement>) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setOver(false); }
     },
     onDrop: (e: DragEvent<HTMLElement>) => {
-      if (!hasDragItems(e.dataTransfer)) return;
+      if (!hasDragItems(e.dataTransfer)) { return; }
       e.preventDefault();
       setOver(false);
       const items = readDragItems(e.dataTransfer);
-      if (!items || items.some((i) => i.type === 'chat')) return;
+      if (!items || items.some((i) => i.type === 'chat')) { return; }
       markItemsDropped();
       const titles = new Map((currentDrag()?.items ?? []).map((i) => [`${i.type}:${i.id}`, i.title]));
       const materials = new Map(library.getState().materials.map((m) => [m.id, m.title]));

@@ -21,19 +21,19 @@ export interface PreloadIntakeChannels {
 
 export function createPreloadIntakeBoundary(bridge: {
   getPathForFile: (file: File) => string;
-  invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
+  invoke: (channel: string, ...args: Array<unknown>) => Promise<unknown>;
   channels: PreloadIntakeChannels;
 }): PreloadNativeIntakeApi {
   const base: PreloadNativeIntakeApi = {
     chooseMaterialFiles: () =>
       bridge.invoke(bridge.channels.chooseMaterialFiles) as Promise<MaterialIntakeBatch>,
     droppedMaterialFiles: (files) => {
-      const paths: string[] = [];
+      const paths: Array<string> = [];
       for (const file of files) {
         const path = bridge.getPathForFile(file);
-        if (path) paths.push(path);
+        if (path) { paths.push(path); }
       }
-      if (paths.length === 0) return Promise.resolve({ accepted: [], rejected: [] });
+      if (paths.length === 0) { return Promise.resolve({ accepted: [], rejected: [] }); }
       return bridge.invoke(bridge.channels.droppedMaterialFiles, paths) as Promise<MaterialIntakeBatch>;
     },
     validateClipboardImage: (input: ClipboardImageInput) =>

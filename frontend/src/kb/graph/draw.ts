@@ -1,5 +1,6 @@
 import { cssColor, toCss } from '../ui/color';
-import { placeLabels, toScreen, type Sim, type View } from './layout';
+import { placeLabels, toScreen } from './layout';
+import type { Sim, View } from './layout';
 
 export interface Palette {
   text: string;

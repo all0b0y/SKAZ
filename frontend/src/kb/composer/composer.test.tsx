@@ -23,7 +23,7 @@ describe('Message field', () => {
   beforeEach(() => { capture.stop.mockClear(); capture.cancel.mockClear(); });
 
   it('↑/↓ in the @ list keep the highlighted reference on screen (bug 8, 2026-10-26)', async () => {
-    const scrolled: string[] = [];
+    const scrolled: Array<string> = [];
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
     try {
@@ -353,7 +353,7 @@ describe('Message field', () => {
     });
     const token = await waitFor(() => {
       const t = input.querySelector('.kb-token--quote');
-      if (!t) throw new Error('no quote token yet');
+      if (!t) { throw new Error('no quote token yet'); }
       return t;
     });
     expect(token).toHaveTextContent('Cross-entropy is Shannon…');

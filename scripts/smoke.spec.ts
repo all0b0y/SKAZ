@@ -1,4 +1,5 @@
-import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { launchIsolatedSmoke } from './isolatedSmoke';
 import type {} from '../frontend/src/api/bridge';
 

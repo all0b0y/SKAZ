@@ -55,7 +55,7 @@ export interface KbDiscrepancySide {
 export interface KbDiscrepancyPayload {
   page_id: string;
   page_title: string;
-  sides: KbDiscrepancySide[];
+  sides: Array<KbDiscrepancySide>;
   explanation_block_id: string | null;
   /** Not written by the backend today (the text lives in the block `explanation_block_id`); shown when present. */
   explanation?: string | null;
@@ -64,7 +64,7 @@ export interface KbDiscrepancyPayload {
 export interface KbDoubtfulPayload {
   material_id: string;
   material_title: string;
-  correction_ids: string[];
+  correction_ids: Array<string>;
 }
 
 export interface KbLinkFailedPayload {

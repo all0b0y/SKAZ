@@ -2,11 +2,11 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { KbFinding, KbFunnelRun, KbScienceSettings } from '../../../api/kb/types.gen';
 import { KbClient } from '../client';
 import { createScienceClient } from '../science';
-import { createExploreClient } from '../explore';
-import { createAreasClient } from '../areas';
-import { createFreshnessClient } from '../freshness';
-import { createMaintenanceClient } from '../maintenance';
-import { createRepeatsClient } from '../repeats';
+import type { createExploreClient } from '../explore';
+import type { createAreasClient } from '../areas';
+import type { createFreshnessClient } from '../freshness';
+import type { createMaintenanceClient } from '../maintenance';
+import type { createRepeatsClient } from '../repeats';
 import { createFakeScienceClient } from './science';
 import { createFakeExploreClient } from './explore';
 import { createFakeAreasClient } from './areas';
@@ -58,8 +58,8 @@ describe('0.4.0 fake contract', () => {
     const budgets: Array<{ unit: string; limit: number; used: number; remaining: number; total_used: number }> = [];
     const walk = (value: unknown): void => {
       if (Array.isArray(value)) { value.forEach(walk); return; }
-      if (value === null || typeof value !== 'object') return;
-      if ('total_used' in value) budgets.push(value as (typeof budgets)[number]);
+      if (value === null || typeof value !== 'object') { return; }
+      if ('total_used' in value) { budgets.push(value as (typeof budgets)[number]); }
       Object.values(value).forEach(walk);
     };
     walk(scenes);
@@ -67,7 +67,7 @@ describe('0.4.0 fake contract', () => {
     for (const budget of budgets) {
       expect(budget.used + budget.remaining).toBe(budget.limit);
       expect(budget.total_used).toBeGreaterThanOrEqual(budget.used);
-      if (budget.unit === 'candidate') expect(budget.limit).toBe(30);
+      if (budget.unit === 'candidate') { expect(budget.limit).toBe(30); }
     }
   });
 
@@ -91,7 +91,7 @@ describe('0.4.0 fake contract', () => {
   });
 
   it('real client retains the exact generated route/body/query through KbClient', async () => {
-    const requests: unknown[] = [];
+    const requests: Array<unknown> = [];
     const client = new KbClient({ request: async <T,>(request: unknown) => {
       requests.push(request);
       return { ok: true as const, status: 200, data: contractFixtures.KbScienceSettings as T };

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { Toast, TOAST_SHOW_MS, type ToastData } from './Toast';
+import { Toast, TOAST_SHOW_MS } from './Toast';
+import type { ToastData } from './Toast';
 import { MotionProvider } from './motion';
 
 /* Toast fuse (stage 6, B4): a 2 px line shows the time left to Undo; hover/focus hold it (one timer). */

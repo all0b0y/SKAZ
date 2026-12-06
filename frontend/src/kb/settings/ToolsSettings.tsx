@@ -1,10 +1,12 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbExternalItem, KbToolsSettings } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { useServices, useSettings } from '../state/context';
 import { Button, Icon } from '../ui';
 import { ToolSourceDialog } from './ToolSourceDialog';
-import { ToolTabs, type ToolKind } from './ToolTabs';
+import { ToolTabs } from './ToolTabs';
+import type { ToolKind } from './ToolTabs';
 import './tools.css';
 
 export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNode }) {
@@ -13,8 +15,8 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
   const [data, setData] = useState<KbToolsSettings | null>(null);
   const [kind, setKind] = useState<ToolKind>('mcp');
   const [adding, setAdding] = useState(false);
-  const [expanded, setExpanded] = useState<string[]>([]);
-  const [refreshing, setRefreshing] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<Array<string>>([]);
+  const [refreshing, setRefreshing] = useState<Array<string>>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const prefix = useId();
@@ -23,15 +25,15 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
 
   useEffect(() => {
     let live = true;
-    client.call('GET /kb/settings/tools').then(value => { if (live) setData(value); },
-      e => { if (live) setError(errorText(e)); });
+    client.call('GET /kb/settings/tools').then(value => { if (live) { setData(value); } },
+      error_ => { if (live) { setError(errorText(error_)); } });
     return () => { live = false; };
   }, [client]);
 
   function update(item: KbExternalItem, remove = false) {
     const key = item.kind === 'mcp' ? 'mcp' : 'skills';
     setData(previous => {
-      if (!previous) return previous;
+      if (!previous) { return previous; }
       const list = previous[key];
       const next = remove ? list.filter(x => x.id !== item.id)
         : list.map(x => x.id === item.id ? { ...x, active: item.active } : x);
@@ -47,16 +49,16 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
         update(item, true);
       } else if (item.built_in && item.id === 'humanizer') {
         const res = await settings.getState().setSkillEnabled(item.id, !item.active);
-        if (!res.ok) throw new Error(res.error);
+        if (!res.ok) { throw new Error(res.error); }
         update({ ...item, active: !item.active });
       } else {
         update(await client.call('PATCH /kb/settings/tools/{item_id}', { path: { item_id: item.id }, body: { active: !item.active } }));
       }
-    } catch (e) { setError(errorText(e)); } finally { setBusy(''); }
+    } catch (error_) { setError(errorText(error_)); } finally { setBusy(''); }
   }
 
   async function refreshTools(id: string) {
-    if (refreshing.includes(id)) return;
+    if (refreshing.includes(id)) { return; }
     setRefreshing(current => [...current, id]);
     setError('');
     try {
@@ -65,8 +67,8 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
         ...current,
         mcp: current.mcp.map(item => item.id === id ? { ...item, tools: refreshed.tools } : item),
       });
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setRefreshing(current => current.filter(itemId => itemId !== id));
     }
@@ -93,7 +95,7 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
               : item.built_in ? 'Built in · Ordinary chat replies' : [item.publisher, item.version].filter(Boolean).join(' · ')}
               {' · '}<button type="button" aria-expanded={open} onClick={() => {
                 setExpanded(old => open ? old.filter(id => id !== item.id) : [...old, item.id]);
-                if (!open && mcp && item.active) void refreshTools(item.id);
+                if (!open && mcp && item.active) { void refreshTools(item.id); }
               }}>
                 {mcp ? tools.length + (tools.length === 1 ? ' tool' : ' tools') : 'Details'}</button></div></div>
             <button type="button" className="kb-tools-toggle" role="switch" aria-label={item.name} aria-checked={item.active}

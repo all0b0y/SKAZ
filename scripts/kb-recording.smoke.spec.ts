@@ -1,4 +1,5 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -105,7 +106,7 @@ async function injectCapture(page: Page, mode: 'normal' | 'holdFlush' | 'neverFl
       getUserMedia: async () => { fixture.attempts += 1; return { getTracks: () => [track], getAudioTracks: () => [track] }; },
     } });
     class FixtureContext {
-      sampleRate = 16000;
+      sampleRate = 16_000;
       state = 'running';
       audioWorklet = { addModule: async () => {} };
       createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
@@ -119,7 +120,7 @@ async function injectCapture(page: Page, mode: 'normal' | 'holdFlush' | 'neverFl
           if (m === 'normal') { this.port.onmessage?.({ data: message }); return; }
           // 16 samples still inside the graph when the flush was asked for: the in-flight audio.
           this.port.onmessage?.({ data: new Float32Array(16).fill(-0.5) });
-          if (m === 'holdFlush') fixture.release = () => this.port.onmessage?.({ data: message });
+          if (m === 'holdFlush') { fixture.release = () => this.port.onmessage?.({ data: message }); }
         },
         close() {},
       };
@@ -131,8 +132,8 @@ async function injectCapture(page: Page, mode: 'normal' | 'holdFlush' | 'neverFl
 }
 
 /** Frames through the injected source: voiced ones get the fixture word, silent ones none. */
-const emit = (page: Page, frames: boolean[] = [true]) => page.evaluate((list) => {
-  for (const voiced of list) (window as unknown as { captureFixture: { emit: (v: boolean) => void } }).captureFixture.emit(voiced);
+const emit = (page: Page, frames: Array<boolean> = [true]) => page.evaluate((list) => {
+  for (const voiced of list) { (window as unknown as { captureFixture: { emit: (v: boolean) => void } }).captureFixture.emit(voiced); }
 }, frames);
 /** Speech, a pause longer than a monologue gap (2.5 s), speech: the first monologue closes and shows live. */
 const PHRASES = [true, ...Array<boolean>(27).fill(false), true];
@@ -147,14 +148,14 @@ async function live(page: Page, sessionId: string) {
 
 /** Every file under a directory (the strongest form of "no audio was archived"). */
 /** Files under `dir`, skipping folders named in `skip` (walked by hand: an agent may be changing its own folder). */
-function filesUnder(dir: string, skip: readonly string[] = []): string[] {
-  if (!fs.existsSync(dir)) return [];
-  const out: string[] = [];
+function filesUnder(dir: string, skip: ReadonlyArray<string> = []): Array<string> {
+  if (!fs.existsSync(dir)) { return []; }
+  const out: Array<string> = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (skip.includes(full)) continue;
-    if (entry.isDirectory()) out.push(...filesUnder(full, skip));
-    else if (entry.isFile()) out.push(full);
+    if (skip.includes(full)) { continue; }
+    if (entry.isDirectory()) { out.push(...filesUnder(full, skip)); }
+    else if (entry.isFile()) { out.push(full); }
   }
   return out;
 }
@@ -162,7 +163,7 @@ function filesUnder(dir: string, skip: readonly string[] = []): string[] {
 async function recordingIds(page: Page) {
   return page.evaluate(async () => {
     const res = await window.skaz.request<Array<{ id: string; kind: string }>>({ method: 'GET', path: '/kb/materials' });
-    if (!res.ok) throw new Error(res.detail);
+    if (!res.ok) { throw new Error(res.detail); }
     return res.data.filter((m) => m.kind === 'recording').map((m) => m.id);
   });
 }
@@ -245,7 +246,7 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       const doc = again.getByRole('complementary', { name: 'Document' });
       await expect(doc.getByText('fixture', { exact: false }).first()).toBeVisible();
       await injectCapture(again, 'normal');
-      if (outcome === 'acknowledged') await shoot(again, 'continue-after-restart');
+      if (outcome === 'acknowledged') { await shoot(again, 'continue-after-restart'); }
       await doc.getByRole('button', { name: 'Continue recording' }).click();
       await expect(capsule(again)).toBeVisible();
       await emit(again);
@@ -291,7 +292,7 @@ test('continuous speech with no pause: the live panel shows the words before any
     const [materialId] = await recordingIds(page);
     // One speaker, voiced frames only: 2 s of speech without a single silent frame, so no
     // monologue can close (pause > 2.5 s, another speaker, or 2 minutes) — the old panel showed nothing here.
-    for (let i = 0; i < 20; i += 1) await emit(page, [true]);
+    for (let i = 0; i < 20; i += 1) { await emit(page, [true]); }
     const panel = livePanel(page);
     await expect(panel.locator('.kb-live-final')).toContainText('fixture', { timeout: 10_000 });
     const text = await material(page, materialId!);
@@ -300,7 +301,7 @@ test('continuous speech with no pause: the live panel shows the words before any
     await shoot(page, 'live-continuous');
     // More continuous speech: the same open monologue grows in place, it doesn't restart.
     const before = (await panel.locator('.kb-live-final').innerText()).split('fixture').length;
-    for (let i = 0; i < 10; i += 1) await emit(page, [true]);
+    for (let i = 0; i < 10; i += 1) { await emit(page, [true]); }
     await expect.poll(async () => (await panel.locator('.kb-live-final').innerText()).split('fixture').length, { timeout: 10_000 })
       .toBeGreaterThan(before);
     await stopRecording(page);

@@ -1,18 +1,17 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
 import { useExportItems } from '../document/exportItems';
-import {
-  BatchDeleteDialog, SelectionBar, ShortcutsPopover, countOf, namesList, resultText, useListSelection,
-  type BatchResult, type ListSelection, type SelectionAction, type SelectionSet,
-} from '../ui/listSelection';
+import { BatchDeleteDialog, SelectionBar, ShortcutsPopover, countOf, namesList, resultText, useListSelection } from '../ui/listSelection';
+import type { BatchResult, ListSelection, SelectionAction, SelectionSet } from '../ui/listSelection';
 
 /** One chat action as a batch step: ActionResult → throw, so `runOneByOne`-style results keep the reason. */
-async function each(ids: readonly string[], fn: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<BatchResult> {
+async function each(ids: ReadonlyArray<string>, fn: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>): Promise<BatchResult> {
   const out: BatchResult = { done: [], skipped: [] };
   for (const id of ids) {
     const r = await fn(id);
-    if (r.ok) out.done.push(id); else out.skipped.push({ id, reason: r.error });
+    if (r.ok) { out.done.push(id); } else { out.skipped.push({ id, reason: r.error }); }
   }
   return out;
 }
@@ -31,15 +30,15 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
 }): { sel: ListSelection; overlays: ReactNode } {
   const { chats, ui } = useServices();
   const exp = useExportItems();
-  const exportMd = exp.run ? (picked: KbChatSummary[]) => { exp.run!(picked.map((c) => ({ type: 'chat' as const, id: c.id }))); } : null;
-  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
+  const exportMd = exp.run ? (picked: Array<KbChatSummary>) => { exp.run!(picked.map((c) => ({ type: 'chat' as const, id: c.id }))); } : null;
+  const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
   const [keepExperience, setKeepExperience] = useState(true);
-  const confirmDelete = (ids: string[]) => {
+  const confirmDelete = (ids: Array<string>) => {
     setKeepExperience(true);
     setDeleteIds(ids);
   };
   const byId = new Map(list.map((c) => [c.id, c]));
-  const pick = (ids: readonly string[]) => ids.map((id) => byId.get(id)).filter((c): c is KbChatSummary => Boolean(c));
+  const pick = (ids: ReadonlyArray<string>) => ids.map((id) => byId.get(id)).filter((c): c is KbChatSummary => Boolean(c));
   const sel = useListSelection({
     ids: list.map((c) => c.id),
     onOpen,
@@ -51,7 +50,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     text, tone: res.skipped.length ? 'problem' : 'done', action: undo && res.done.length ? { label: 'Undo', run: undo } : undefined,
   });
 
-  const setPinned = async (ids: string[], pinned: boolean, withUndo = true) => {
+  const setPinned = async (ids: Array<string>, pinned: boolean, withUndo = true) => {
     // From the store, not this render: Undo runs after the list has changed.
     const todo = chats.getState().list.filter((c) => ids.includes(c.id) && c.pinned !== pinned).map((c) => c.id);
     sel.clear();
@@ -61,18 +60,18 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     toast(res.skipped.length ? resultText(verb, res, 'chat') : `${verb} ${countOf(res.done.length, 'chat')}`, res,
       withUndo ? () => void setPinned(res.done, !pinned, false) : undefined);
   };
-  const markRead = async (ids: string[]) => {
+  const markRead = async (ids: Array<string>) => {
     const todo = pick(ids).filter((c) => c.unread).map((c) => c.id);
     sel.clear();
-    for (const id of todo) await chats.getState().markRead(id);
+    for (const id of todo) { await chats.getState().markRead(id); }
     ui.getState().showToast({ text: todo.length ? `Marked ${countOf(todo.length, 'chat')} as read` : 'Nothing new to mark' });
   };
-  const save = async (ids: string[]) => {
+  const save = async (ids: Array<string>) => {
     sel.clear();
     let partial = 0;
     const res = await each(ids, async (id) => {
       const r = await chats.getState().saveChat(id);
-      if (r.ok && r.value.warning) partial += 1;
+      if (r.ok && r.value.warning) { partial += 1; }
       return r.ok ? { ok: true as const } : r;
     });
     // Decision 9: diagrams without material quotes are left out — the toast says in how many chats.
@@ -82,7 +81,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
   };
 
   const ids = () => sel.ordered;
-  const actions: SelectionAction[] = [
+  const actions: Array<SelectionAction> = [
     { id: 'pin', label: 'Pin', icon: 'pin', onSelect: () => void setPinned(ids(), true) },
     {
       id: 'export', label: 'Export .md', icon: 'export', shortcut: '⌘⇧E', disabled: !exportMd,
@@ -90,14 +89,14 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     },
     { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => confirmDelete(ids()) },
   ];
-  const more: SelectionAction[] = [
+  const more: Array<SelectionAction> = [
     { id: 'unpin', label: 'Unpin', icon: 'unpin', onSelect: () => void setPinned(ids(), false) },
     { id: 'read', label: 'Mark as read', icon: 'check', onSelect: () => void markRead(ids()) },
     { id: 'save', label: 'Save to wiki as analyses', icon: 'saveWiki', onSelect: () => void save(ids()) },
   ];
 
   const cutoff = Date.now() - 30 * 86_400_000;
-  const sets: SelectionSet[] = [
+  const sets: Array<SelectionSet> = [
     { id: 'all', label: 'All', ids: list.map((c) => c.id) },
     { id: 'unread', label: 'Unread', ids: list.filter((c) => c.unread).map((c) => c.id) },
     { id: 'pinned', label: 'Pinned', ids: list.filter((c) => c.pinned).map((c) => c.id) },
@@ -130,7 +129,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
           for (const c of doomed) {
             if (c.state === 'answering') { res.skipped.push({ id: c.id, reason: `“${c.title}” is still answering` }); continue; }
             const r = await chats.getState().remove(c.id, keepExperience);
-            if (r.ok) { res.done.push(c.id); } else res.skipped.push({ id: c.id, reason: r.error });
+            if (r.ok) { res.done.push(c.id); } else { res.skipped.push({ id: c.id, reason: r.error }); }
           }
           setDeleteIds(null);
           sel.clear();

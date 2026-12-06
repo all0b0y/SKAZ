@@ -1,12 +1,8 @@
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import {
-  captureReadingAnchor,
-  createAnchorScope,
-  restoreReadingAnchor,
-  type ReadingAnchor,
-} from './readingAnchor';
+import { captureReadingAnchor, createAnchorScope, restoreReadingAnchor } from './readingAnchor';
+import type { ReadingAnchor } from './readingAnchor';
 import { createChatTabsStore } from './tabsStore';
 import { useScopedReadingAnchor } from './useScopedReadingAnchor';
 

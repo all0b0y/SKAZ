@@ -8,9 +8,9 @@ import { applyEvents, createChatsStore } from './chats';
 interface Pending { route: string; resolve: (value: unknown) => void }
 
 function deferredClient() {
-  const pending: Pending[] = [];
+  const pending: Array<Pending> = [];
   const call = vi.fn((route: string) => new Promise((resolve) => { pending.push({ route, resolve }); }));
-  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  const flush = async () => { for (let i = 0; i < 10; i += 1) { await Promise.resolve(); } };
   const answer = async (route: string, value: unknown) => {
     const index = pending.findIndex((p) => p.route === route);
     expect(index, `an open ${route}`).toBeGreaterThanOrEqual(0);
@@ -43,8 +43,8 @@ async function opened() {
   const stop = store.getState().follow('c1');
   await fake.flush();
   /** The poll brings the new answer and its first words. */
-  const streamed = async (events: KbChatEvent[]) => fake.answer('GET /kb/chats/{chat_id}/events', { events, cursor: 7 });
-  const news: KbChatEvent[] = [
+  const streamed = async (events: Array<KbChatEvent>) => fake.answer('GET /kb/chats/{chat_id}/events', { events, cursor: 7 });
+  const news: Array<KbChatEvent> = [
     { seq: 6, type: 'message', message_id: 'm-a2', message: CREATED },
     { seq: 7, type: 'delta', message_id: 'm-a2', text: 'Entropy grows' },
   ];

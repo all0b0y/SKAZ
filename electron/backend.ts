@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -20,8 +21,8 @@ const HEALTH_INTERVAL_MS = 300;
  * knowledge services within 2.5 s (backend/src/skaz/knowledge/shutdown.py DEADLINE_S), leaving the
  * rest of its shutdown ≥ 1 s; backend/tests/knowledge/test_shutdown.py checks the two stay in step.
  */
-const SHUTDOWN_GRACE_MS = 4_000;
-const KILL_WAIT_MS = 1_000;
+const SHUTDOWN_GRACE_MS = 4000;
+const KILL_WAIT_MS = 1000;
 /** Added to start failures in development only, where the backend runs from the repo. */
 const DEV_START_HINT = 'Development build: make sure the Python backend is installed (uv sync in backend/).';
 
@@ -59,7 +60,7 @@ export function backendEnvironment(source: NodeJS.ProcessEnv, packaged: boolean)
   const allowed = new Set([...SYSTEM_ENV, ...NETWORK_ENV, ...BACKEND_ENV, ...(packaged ? [] : DEV_ENV)]);
   const envKeys = !packaged && /^(1|true|yes|on)$/i.test(source.SKAZ_ALLOW_ENV_KEYS?.trim() ?? '');
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined) continue;
+    if (value === undefined) { continue; }
     if (allowed.has(name) || name.startsWith('LC_')
       || (!packaged && DEV_PREFIXES.some((prefix) => name.startsWith(prefix)))
       || (envKeys && ENV_KEY_NAMES.includes(name))) {
@@ -146,7 +147,7 @@ export class BackendManager {
     this.onStatus?.(this.status);
   }
 
-  private resolveSpawn(port: number): { command: string; args: string[] } {
+  private resolveSpawn(port: number): { command: string; args: Array<string> } {
     // Packaged app: the backend is a frozen binary inside the bundle's
     // Resources, because an installed .app has neither the repo nor uv.
     const bundled = path.join(process.resourcesPath ?? '', 'backend', 'skaz-backend');
@@ -169,7 +170,7 @@ export class BackendManager {
     const deadline = Date.now() + HEALTH_TIMEOUT_MS;
     let lastError = 'no response';
     while (Date.now() < deadline) {
-      if (signal.aborted) throw new Error('startup aborted');
+      if (signal.aborted) { throw new Error('startup aborted'); }
       try {
         const res = await fetch(`http://127.0.0.1:${handle.port}/health`, {
           headers: { Authorization: `Bearer ${handle.token}` },
@@ -177,13 +178,13 @@ export class BackendManager {
         });
         if (res.ok) {
           const body = (await res.json()) as { status?: string };
-          if (body.status === 'ok') return;
+          if (body.status === 'ok') { return; }
           lastError = `unexpected /health body: ${JSON.stringify(body)}`;
         } else {
           lastError = `HTTP ${res.status}`;
         }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
       }
       await delay(HEALTH_INTERVAL_MS);
     }
@@ -191,7 +192,7 @@ export class BackendManager {
   }
 
   async start(): Promise<BackendHandle> {
-    if (this.handle && this.status.phase === 'ready') return this.handle;
+    if (this.handle && this.status.phase === 'ready') { return this.handle; }
     this.setStatus({ phase: 'starting' });
 
     const port = await findFreePort();
@@ -250,7 +251,7 @@ export class BackendManager {
       exited = true;
       abort.abort();
       // A process that restart() already replaced must not report over its successor.
-      if (this.child !== child) return;
+      if (this.child !== child) { return; }
       this.child = null;
       if (this.status.phase !== 'stopped' && this.status.phase !== 'quitting') {
         this.setStatus({
@@ -263,7 +264,7 @@ export class BackendManager {
     child.on('error', (err) => {
       exited = true;
       abort.abort();
-      if (this.child !== child) return;
+      if (this.child !== child) { return; }
       this.setStatus({
         phase: 'error',
         detail:
@@ -275,9 +276,9 @@ export class BackendManager {
 
     try {
       await this.waitForHealth(handle, abort.signal);
-    } catch (err) {
-      if (!exited) this.setStatus({ phase: 'error', detail: err instanceof Error ? err.message : String(err) });
-      throw err;
+    } catch (error) {
+      if (!exited) { this.setStatus({ phase: 'error', detail: error instanceof Error ? error.message : String(error) }); }
+      throw error;
     }
 
     this.handle = handle;
@@ -290,7 +291,7 @@ export class BackendManager {
    * false when the last start did not fail; progress arrives as status events.
    */
   async restart(): Promise<boolean> {
-    if (this.status.phase !== 'error' || this.restarting) return false;
+    if (this.status.phase !== 'error' || this.restarting) { return false; }
     this.restarting = true;
     try {
       // A start that timed out can leave its process running; it must release its locks first.
@@ -302,7 +303,7 @@ export class BackendManager {
       this.restarting = false;
     }
     // The app may have started quitting while the stale process was exiting.
-    if (this.getStatus().phase === 'stopped' || this.getStatus().phase === 'quitting') return false;
+    if (this.getStatus().phase === 'stopped' || this.getStatus().phase === 'quitting') { return false; }
     void this.start().catch(() => undefined);
     return true;
   }
@@ -320,7 +321,7 @@ export class BackendManager {
   }
 
   private terminate(child: ChildProcess | null): Promise<void> {
-    if (!child || child.exitCode !== null) return Promise.resolve();
+    if (!child || child.exitCode !== null) { return Promise.resolve(); }
     return new Promise<void>((resolve) => {
       let last: ReturnType<typeof setTimeout> | undefined;
       const timer = setTimeout(() => {

@@ -1,4 +1,5 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const shots = process.env.SKAZ_X3_SHOTS ?? path.join(root, '.runtime', 'shots', 
 let app: ElectronApplication;
 let page: Page;
 let close: () => Promise<void>;
-const pageErrors: string[] = [];
+const pageErrors: Array<string> = [];
 
 async function setView(theme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-preference' = 'no-preference') {
   await page.setViewportSize({ width: 1440, height: 860 });

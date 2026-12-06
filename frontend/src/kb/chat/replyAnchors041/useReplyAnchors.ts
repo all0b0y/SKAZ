@@ -9,18 +9,13 @@
  * streaming stays.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
 
 import { anchorNavigationDirection } from './keyGuard';
 import { measureReplyAnchors } from './measure';
-import {
-  initialAnchorState,
-  reduceAnchors,
-  type AnchorEvent,
-  type AnchorState,
-  type ReplyId,
-  type ScrollViewState,
-} from './replyAnchors';
+import { initialAnchorState, reduceAnchors } from './replyAnchors';
+import type { AnchorEvent, AnchorState, ReplyId, ScrollViewState } from './replyAnchors';
 
 export interface UseReplyAnchorsOptions {
   /** The app's reduced-motion level: navigation jumps land instantly instead of smooth. */
@@ -48,13 +43,13 @@ function viewOf(el: HTMLElement): ScrollViewState {
 }
 
 function applyScrollTop(el: HTMLElement, top: number, behavior: 'smooth' | 'instant'): void {
-  if (typeof el.scrollTo === 'function') el.scrollTo({ top, behavior: behavior as ScrollBehavior });
-  else el.scrollTop = top;
+  if (typeof el.scrollTo === 'function') { el.scrollTo({ top, behavior: behavior as ScrollBehavior }); }
+  else { el.scrollTop = top; }
 }
 
 export function useReplyAnchors(
   scrollRef: RefObject<HTMLElement | null>,
-  replyIds: readonly ReplyId[],
+  replyIds: ReadonlyArray<ReplyId>,
   options: UseReplyAnchorsOptions = {},
 ): ReplyAnchorsHandle {
   const [state, setState] = useState<AnchorState>(initialAnchorState);
@@ -78,7 +73,7 @@ export function useReplyAnchors(
   useLayoutEffect(() => {
     const el = scrollRef.current;
     const intent = state.intent;
-    if (!el || intent.kind === 'none') return;
+    if (!el || intent.kind === 'none') { return; }
     const top = intent.kind === 'jumpToReply' ? intent.top : el.scrollHeight;
     applyScrollTop(el, top, reducedRef.current ? 'instant' : intent.behavior);
     dispatch({ type: 'view', view: viewOf(el) });
@@ -86,7 +81,7 @@ export function useReplyAnchors(
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return undefined;
+    if (!el) { return undefined; }
     const measureNow = () => {
       for (const { id, measurement } of measureReplyAnchors(el, idsRef.current)) {
         dispatch({ type: 'measured', id, measurement });
@@ -95,9 +90,9 @@ export function useReplyAnchors(
     };
     const onScroll = () => dispatch({ type: 'view', view: viewOf(el) });
     const onKeyDown = (event: KeyboardEvent) => {
-      if (frozenRef.current) return;
+      if (frozenRef.current) { return; }
       const direction = anchorNavigationDirection(event, event.target);
-      if (direction === null) return;
+      if (direction === null) { return; }
       event.preventDefault();
       dispatch({ type: 'keyboard', direction });
     };
@@ -109,19 +104,19 @@ export function useReplyAnchors(
     // per token batch (the ScrollEdges pattern). Resizes of the scroller and of its content
     // wrappers are watched, re-synced when its children change.
     let frame = 0;
-    const onMutation = (records: MutationRecord[]) => {
-      if (records.some((r) => r.type === 'childList' && r.target === el)) watchContent();
-      if (frame === 0) frame = requestAnimationFrame(() => { frame = 0; measureNow(); });
+    const onMutation = (records: Array<MutationRecord>) => {
+      if (records.some((r) => r.type === 'childList' && r.target === el)) { watchContent(); }
+      if (frame === 0) { frame = requestAnimationFrame(() => { frame = 0; measureNow(); }); }
     };
     const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(onMutation);
     mo?.observe(el, { childList: true, subtree: true, characterData: true });
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measureNow);
     const watched = new Set<Element>();
     const watchContent = () => {
-      if (!ro) return;
+      if (!ro) { return; }
       const now = new Set<Element>([el, ...Array.from(el.children)]);
-      for (const node of watched) if (!now.has(node)) { ro.unobserve(node); watched.delete(node); }
-      for (const node of now) if (!watched.has(node)) { ro.observe(node); watched.add(node); }
+      for (const node of watched) { if (!now.has(node)) { ro.unobserve(node); watched.delete(node); } }
+      for (const node of now) { if (!watched.has(node)) { ro.observe(node); watched.add(node); } }
     };
     watchContent();
     return () => {
@@ -129,7 +124,7 @@ export function useReplyAnchors(
       el.removeEventListener('keydown', onKeyDown);
       mo?.disconnect();
       ro?.disconnect();
-      if (frame !== 0) cancelAnimationFrame(frame);
+      if (frame !== 0) { cancelAnimationFrame(frame); }
     };
   }, [scrollRef, dispatch]);
 
@@ -143,7 +138,7 @@ export function useReplyAnchors(
   const consumeSearch = useCallback((id: ReplyId) => {
     dispatch({ type: 'search', id });
     const el = scrollRef.current;
-    if (el) dispatch({ type: 'view', view: viewOf(el) });
+    if (el) { dispatch({ type: 'view', view: viewOf(el) }); }
   }, [dispatch, scrollRef]);
 
   return { state, goToReply, goPrevious, goNext, returnToLatest, consumeSearch };

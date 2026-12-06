@@ -27,7 +27,7 @@ describe('listInputDevices', () => {
   it('asks for permission and re-enumerates when labels are hidden', async () => {
     const requestPermission = vi.fn(async () => grantedStream());
     const enumerate = vi
-      .fn<() => Promise<MediaDeviceInfo[]>>()
+      .fn<() => Promise<Array<MediaDeviceInfo>>>()
       .mockResolvedValueOnce([device('mic-1', '')])
       .mockResolvedValueOnce([device('mic-1', 'MacBook Pro Microphone')]);
 
@@ -40,7 +40,7 @@ describe('listInputDevices', () => {
   it('releases the probe stream so the mic indicator does not stay lit', async () => {
     const stop = vi.fn();
     const enumerate = vi
-      .fn<() => Promise<MediaDeviceInfo[]>>()
+      .fn<() => Promise<Array<MediaDeviceInfo>>>()
       .mockResolvedValueOnce([device('mic-1', '')])
       .mockResolvedValueOnce([device('mic-1', 'Real Name')]);
 

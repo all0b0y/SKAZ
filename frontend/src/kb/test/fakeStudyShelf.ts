@@ -27,13 +27,15 @@ function library(world: FakeWorld): KbStudyLibrary {
 export function studyShelfRoutes(fail: (status: number, detail: string) => never): FakeRoutes {
   const change = (world: FakeWorld, id: string, patch: Partial<FakeShelfRow>): KbStudyShelfEntry => {
     const page = world.pages.find((p) => p.id === id);
-    if (!page || !isStudy(page)) fail(404, 'This page is not a deck or a test.');
-    const before = entry(world, page as KbPage & { kind: 'deck' | 'test' });
+    if (!page || !isStudy(page)) {
+      fail(404, 'This page is not a deck or a test.');
+    }
+    const before = entry(world, page);
     world.studyShelf = { ...world.studyShelf, [id]: {
       opened_at: before.opened_at, archived_at: before.archived_at, archived_by: before.archived_by,
       suggest_archive: before.suggest_archive, ...patch,
     } };
-    return entry(world, page as KbPage & { kind: 'deck' | 'test' });
+    return entry(world, page);
   };
   const back = { archived_at: null, archived_by: null, opened_at: '2026-11-09T10:00:00Z' };
   return {
@@ -45,8 +47,10 @@ export function studyShelfRoutes(fail: (status: number, detail: string) => never
     'POST /kb/study-library/{page_id}/keep': [200, (w, { path }) => change(w, path.page_id, { suggest_archive: false })],
     'GET /kb/study-library/{page_id}/delete-warning': [200, (w, { path }) => {
       const page = w.pages.find((p) => p.id === path.page_id);
-      if (!page || !isStudy(page)) fail(404, 'This page is not a deck or a test.');
-      return { text: `Its mistake history goes too: SKAZ can no longer build a test on your mistakes from this ${page!.kind}. This can't be undone.`, attempts: 0, reviews: 0 };
+      if (!page || !isStudy(page)) {
+        fail(404, 'This page is not a deck or a test.');
+      }
+      return { text: `Its mistake history goes too: SKAZ can no longer build a test on your mistakes from this ${page.kind}. This can't be undone.`, attempts: 0, reviews: 0 };
     }],
   };
 }

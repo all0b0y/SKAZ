@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
-import { AnswerMarkdown, type InAppLink } from '../ui/AnswerMarkdown';
+import { AnswerMarkdown } from '../ui/AnswerMarkdown';
+import type { InAppLink } from '../ui/AnswerMarkdown';
 import { Banner, Button, EmptyState, Spinner } from '../ui';
 import { useServices, useUi } from '../state/context';
 import type { WikiFileName } from '../state/document';
@@ -8,7 +9,7 @@ import { useReaderFocus, wikiLinkFocus } from '../document/readerSurface041/useR
 import { blockMarkdown, inAppTarget } from '../document/text';
 import { useLoad } from '../document/useLoad';
 
-const NO_CITES: never[] = [];
+const NO_CITES: Array<never> = [];
 const TITLE: Record<WikiFileName, string> = { index: 'Index', log: 'Log' };
 const NOTE: Record<WikiFileName, string> = {
   index: 'Every wiki page with a line about it. SKAZ keeps it up to date.',
@@ -27,7 +28,9 @@ export function WikiFileView({ name, nonce }: { name: WikiFileName; nonce: numbe
   useReaderFocus(bodyRef, nonce, state.load !== 'loading' || state.value !== null, null);
   const inAppLink = useCallback<InAppLink>((href, label, key) => {
     const target = inAppTarget(href);
-    if (!target) return null;
+    if (!target) {
+      return null;
+    }
     return <button key={key} type="button" className="kb-wikilink" data-link={target.type} data-reader-wiki-link={href}
       onClick={({ currentTarget }) => openDocument(target, {
         destination: 'heading',

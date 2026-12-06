@@ -5,25 +5,25 @@ import { errorText, KbApiError } from '../../api/client';
 import { useServices } from '../../state/context';
 import { Button } from '../../ui';
 
-const EMPTY_FRAMES: readonly KbAnswerFrame[] = [];
+const EMPTY_FRAMES: ReadonlyArray<KbAnswerFrame> = [];
 
 /** One metadata request per visible chat or completed answer, independent of message streaming. */
-export function useAnswerFrames(chatId: string | null, completedAnswerId: string | undefined): readonly KbAnswerFrame[] {
+export function useAnswerFrames(chatId: string | null, completedAnswerId: string | undefined): ReadonlyArray<KbAnswerFrame> {
   const { client } = useServices();
-  const [snapshot, setSnapshot] = useState<{ chatId: string; frames: KbAnswerFrame[] } | null>(null);
+  const [snapshot, setSnapshot] = useState<{ chatId: string; frames: Array<KbAnswerFrame> } | null>(null);
   useEffect(() => {
-    if (!chatId || !completedAnswerId) return;
+    if (!chatId || !completedAnswerId) { return; }
     let active = true;
     void client.call('GET /kb/chats/{chat_id}/answer-frames', { path: { chat_id: chatId } })
-      .then((frames) => { if (active) setSnapshot({ chatId, frames }); })
-      .catch(() => { if (active) setSnapshot(null); });
+      .then((frames) => { if (active) { setSnapshot({ chatId, frames }); } })
+      .catch(() => { if (active) { setSnapshot(null); } });
     return () => { active = false; };
   }, [client, chatId, completedAnswerId]);
   return snapshot && snapshot.chatId === chatId ? snapshot.frames : EMPTY_FRAMES;
 }
 
-export function AnswerFrames({ chatId, frames }: { chatId: string; frames: readonly KbAnswerFrame[] }) {
-  if (!frames.length) return null;
+export function AnswerFrames({ chatId, frames }: { chatId: string; frames: ReadonlyArray<KbAnswerFrame> }) {
+  if (!frames.length) { return null; }
   return (
     <div role="group" aria-label="Video frames from this answer">
       {frames.map((frame) => <PinFrame key={frame.frame_id} chatId={chatId} frame={frame} />)}
@@ -42,7 +42,7 @@ function PinFrame({ chatId, frame }: { chatId: string; frame: KbAnswerFrame }) {
   const done = pinned || frame.pinned;
 
   async function pin() {
-    if (locked.current || done || unavailable) return;
+    if (locked.current || done || unavailable) { return; }
     locked.current = true;
     setBusy(true);
     setError(null);
@@ -51,10 +51,10 @@ function PinFrame({ chatId, frame }: { chatId: string; frame: KbAnswerFrame }) {
         path: { chat_id: chatId, message_id: frame.message_id, frame_id: frame.frame_id },
       });
       setPinned(result.pinned);
-    } catch (failure) {
-      setError(errorText(failure));
-      setUnavailable(failure instanceof KbApiError
-        && (failure.code === 'FRAME_EXPIRED' || failure.code === 'FRAME_UNAVAILABLE'));
+    } catch (error_) {
+      setError(errorText(error_));
+      setUnavailable(error_ instanceof KbApiError
+        && (error_.code === 'FRAME_EXPIRED' || error_.code === 'FRAME_UNAVAILABLE'));
     } finally {
       locked.current = false;
       setBusy(false);

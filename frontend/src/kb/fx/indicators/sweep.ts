@@ -1,5 +1,7 @@
-import { mixRgb, rgba, type FxColors } from '../colors';
-import { stripBandX, stripGain, stripPoints, type Pt } from '../stipple/stipple';
+import { mixRgb, rgba } from '../colors';
+import type { FxColors } from '../colors';
+import { stripBandX, stripGain, stripPoints } from '../stipple/stipple';
+import type { Pt } from '../stipple/stipple';
 
 /**
  * A running tool call (stage 6 B3 CallChip, decision 30): the production Stippling strip drawn as the
@@ -14,7 +16,7 @@ export const CALL_SWEEP_SPEED = 1.4;
 export const CALL_SWEEP_STILL_T = 1.1;
 
 /** The chip's dots: the strip's scatter over the whole chip (~one dot per 2.2 px of width). */
-export function callSweepPoints(w: number, h: number): Pt[] {
+export function callSweepPoints(w: number, h: number): Array<Pt> {
   return stripPoints(w, h);
 }
 
@@ -24,7 +26,7 @@ export function callSweepDot(v: number): { radius: number; alpha: number } {
 }
 
 export function drawCallSweep(ctx: CanvasRenderingContext2D | null, points: ReadonlyArray<Pt>, w: number, t: number, colors: FxColors): void {
-  if (!ctx) return;
+  if (!ctx) { return; }
   const bx = stripBandX(t * CALL_SWEEP_SPEED, w);
   for (const [x, y] of points) {
     const v = stripGain(x, bx, w);

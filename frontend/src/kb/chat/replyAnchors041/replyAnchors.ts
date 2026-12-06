@@ -72,7 +72,7 @@ export function anchorTargetTop(measurement: AnchorMeasurement): number {
 
 export type AnchorEvent =
   /** The ordered assistant reply ids changed (new, removed, reordered replies). */
-  | { type: 'replies'; ids: readonly ReplyId[] }
+  | { type: 'replies'; ids: ReadonlyArray<ReplyId> }
   /** One reply was (re)measured; ids stay stable while their height streams. */
   | { type: 'measured'; id: ReplyId; measurement: AnchorMeasurement }
   /** The view/scroll changed; never the source of an intent. */
@@ -88,7 +88,7 @@ export type AnchorEvent =
 
 export interface AnchorState {
   /** Ordered assistant reply ids, a copy owned by this state. */
-  ids: ReplyId[];
+  ids: Array<ReplyId>;
   /** One measured anchor per reply; replies not yet measured are missing. */
   measurements: Partial<Record<ReplyId, AnchorMeasurement>>;
   /** The last view/scroll snapshot; null until the host reports one. */
@@ -111,13 +111,13 @@ export function initialAnchorState(): AnchorState {
   };
 }
 
-function sameIds(a: readonly ReplyId[], b: readonly ReplyId[]): boolean {
+function sameIds(a: ReadonlyArray<ReplyId>, b: ReadonlyArray<ReplyId>): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
 }
 
 function sameView(a: ScrollViewState | null, b: ScrollViewState | null): boolean {
-  if (a === b) return true;
-  if (a === null || b === null) return false;
+  if (a === b) { return true; }
+  if (a === null || b === null) { return false; }
   return a.scrollTop === b.scrollTop && a.viewportHeight === b.viewportHeight && a.scrollHeight === b.scrollHeight;
 }
 
@@ -126,24 +126,24 @@ function sameView(a: ScrollViewState | null, b: ScrollViewState | null): boolean
  * Above the first reply the first anchor stays current, and near the bottom (within
  * ACTIVE_PIN_SLACK_PX) the last reply wins — the newest answer is «current» again.
  */
-function activeIdOf(ids: readonly ReplyId[], measurements: Partial<Record<ReplyId, AnchorMeasurement>>, view: ScrollViewState | null): ReplyId | null {
+function activeIdOf(ids: ReadonlyArray<ReplyId>, measurements: Partial<Record<ReplyId, AnchorMeasurement>>, view: ScrollViewState | null): ReplyId | null {
   const first = ids[0];
-  if (first === undefined) return null;
-  if (view === null) return first;
-  if (distanceToBottom(view) < ACTIVE_PIN_SLACK_PX) return ids[ids.length - 1] ?? first;
+  if (first === undefined) { return null; }
+  if (view === null) { return first; }
+  if (distanceToBottom(view) < ACTIVE_PIN_SLACK_PX) { return ids[ids.length - 1] ?? first; }
   const line = view.scrollTop + READING_LINE_PX;
   let active: ReplyId | null = null;
   let top = -Infinity;
   for (const id of ids) {
     const m = measurements[id];
-    if (m === undefined || m.top > line) continue;
+    if (m === undefined || m.top > line) { continue; }
     if (m.top >= top) { active = id; top = m.top; }
   }
   return active ?? first;
 }
 
 /** Recompute everything that follows from ids + measurements + view. Clear the one-shot intent. */
-function withGeometry(ids: ReplyId[], measurements: Partial<Record<ReplyId, AnchorMeasurement>>, view: ScrollViewState | null): AnchorState {
+function withGeometry(ids: Array<ReplyId>, measurements: Partial<Record<ReplyId, AnchorMeasurement>>, view: ScrollViewState | null): AnchorState {
   const activeId = activeIdOf(ids, measurements, view);
   const index = activeId === null ? -1 : ids.indexOf(activeId);
   return {
@@ -177,25 +177,25 @@ function withIntent(prev: AnchorState, intent: ScrollIntent): AnchorState {
 export function reduceAnchors(prev: AnchorState, event: AnchorEvent): AnchorState {
   switch (event.type) {
     case 'replies': {
-      if (sameIds(prev.ids, event.ids)) return prev;
+      if (sameIds(prev.ids, event.ids)) { return prev; }
       const ids = [...event.ids];
       const measurements: Partial<Record<ReplyId, AnchorMeasurement>> = {};
       for (const id of ids) {
         const m = prev.measurements[id];
-        if (m !== undefined) measurements[id] = m;
+        if (m !== undefined) { measurements[id] = m; }
       }
       // A changed reply list makes a pending intent's target stale.
       return withGeometry(ids, measurements, prev.view);
     }
     case 'measured': {
       const before = prev.measurements[event.id];
-      if (before !== undefined && before.top === event.measurement.top && before.height === event.measurement.height) return prev;
-      if (before === undefined && !prev.ids.includes(event.id)) return prev;
+      if (before !== undefined && before.top === event.measurement.top && before.height === event.measurement.height) { return prev; }
+      if (before === undefined && !prev.ids.includes(event.id)) { return prev; }
       // Streamed growth is a re-measurement, never a scroll: the user's place stays (decision 6).
       return withGeometry(prev.ids, { ...prev.measurements, [event.id]: event.measurement }, prev.view);
     }
     case 'view': {
-      if (sameView(prev.view, event.view) && prev.intent === NO_INTENT) return prev;
+      if (sameView(prev.view, event.view) && prev.intent === NO_INTENT) { return prev; }
       // One-shot consumption: the view that follows an applied intent clears it.
       return withGeometry(prev.ids, prev.measurements, event.view);
     }

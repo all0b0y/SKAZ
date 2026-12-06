@@ -7,7 +7,8 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { app, shell } from 'electron';
-import { obsidianInstalled, type ObsidianDeps } from './libraryActions';
+import { obsidianInstalled } from './libraryActions';
+import type { ObsidianDeps } from './libraryActions';
 
 const QUIT_WAIT_MS = 10_000;
 
@@ -32,7 +33,7 @@ async function quit(): Promise<boolean> {
   }
   const until = Date.now() + QUIT_WAIT_MS;
   while (Date.now() < until) {
-    if (!running()) return true;
+    if (!running()) { return true; }
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   return !running();

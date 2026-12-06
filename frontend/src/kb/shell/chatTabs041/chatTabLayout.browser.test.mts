@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { build } from 'esbuild';
-import { chromium, type Locator } from 'playwright';
+import { chromium } from 'playwright';
+import type { Locator } from 'playwright';
 import { expect } from '@playwright/test';
 
 async function isWithinTrack(tab: Locator) {
@@ -21,15 +22,19 @@ test('background updates preserve horizontal browsing, explicit selection and fo
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1000, height: 720 } });
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.origin === 'http://fixture.invalid') {
-      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body:
-        '<!doctype html><html data-kb-ui><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>' });
+      if (url.pathname === '/') {
+        return route.fulfill({ contentType: 'text/html', body:
+          '<!doctype html><html data-kb-ui><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script src="/fixture.js"></script></html>' });
+      }
       const file = bundle.outputFiles.find((f) => f.path.endsWith(url.pathname));
-      if (file) return route.fulfill({ contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css', body: file.text });
+      if (file) {
+        return route.fulfill({ contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css', body: file.text });
+      }
     }
     errors.push(route.request().url());
     await route.abort();

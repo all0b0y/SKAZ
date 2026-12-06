@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { useServices, useUi } from '../../state/context';
 import type { ReaderFocusTarget, RightView, WikiLinkFocus } from '../../state/document';
 import { findScrollTarget } from '../useScrollTarget';
@@ -14,14 +15,14 @@ export function wikiLinkFocus(body: HTMLElement, link: HTMLButtonElement, href: 
 }
 
 function destinationIn(panel: HTMLElement, body: HTMLElement, destination: ReaderFocusTarget, targetKey: string | null) {
-  if (destination === 'heading') return null;
-  if (destination === 'notes') return panel.querySelector<HTMLButtonElement>('button[data-reader-action="notes"]');
-  if (destination === 'transcript') return panel.querySelector<HTMLButtonElement>('button[data-reader-action="transcript"]');
+  if (destination === 'heading') { return null; }
+  if (destination === 'notes') { return panel.querySelector<HTMLButtonElement>('button[data-reader-action="notes"]'); }
+  if (destination === 'transcript') { return panel.querySelector<HTMLButtonElement>('button[data-reader-action="transcript"]'); }
   if (destination === 'target') {
     const fragment = targetKey ? findScrollTarget(body, targetKey) : null;
     return fragment?.querySelector<HTMLElement>('mark.kb-quote, button.kb-fix.is-quote') ?? fragment;
   }
-  if ('wikiLink' in destination) return matchingWikiLinks(body, destination.wikiLink)[destination.wikiLink.occurrence] ?? null;
+  if ('wikiLink' in destination) { return matchingWikiLinks(body, destination.wikiLink)[destination.wikiLink.occurrence] ?? null; }
   const group = destination.blockId === null
     ? body.querySelector('[data-reader-sources]')
     : findScrollTarget(body, destination.blockId);
@@ -31,13 +32,13 @@ function destinationIn(panel: HTMLElement, body: HTMLElement, destination: Reade
 
 function focusVisible(element: HTMLElement | null | undefined, preventScroll = false): boolean {
   if (!element?.isConnected || element.closest('[hidden], [inert], [aria-hidden="true"]')
-    || element.checkVisibility?.({ visibilityProperty: true }) === false) return false;
-  if (element.tabIndex < 0) element.tabIndex = -1;
+    || element.checkVisibility?.({ visibilityProperty: true }) === false) { return false; }
+  if (element.tabIndex < 0) { element.tabIndex = -1; }
   // A restored citation stays closed, like a citation that just handled Escape.
   const citation = element.matches('button[data-reader-citation]');
-  if (citation) element.dataset.readerRestoringFocus = '';
+  if (citation) { element.dataset.readerRestoringFocus = ''; }
   element.focus({ preventScroll });
-  if (citation) delete element.dataset.readerRestoringFocus;
+  if (citation) { delete element.dataset.readerRestoringFocus; }
   return document.activeElement === element;
 }
 
@@ -48,15 +49,15 @@ export function useReaderCloseFocus(appRef: RefObject<HTMLElement | null>, right
   useLayoutEffect(() => {
     const closed = previous.current;
     previous.current = right;
-    if (right || closed?.kind !== 'doc' || !closed.closeFocus || document.activeElement !== document.body) return;
+    if (right || closed?.kind !== 'doc' || !closed.closeFocus || document.activeElement !== document.body) { return; }
     const { chatId, trigger } = closed.closeFocus;
     const app = appRef.current;
     const chat = app?.querySelector<HTMLElement>('[data-pane="center"][aria-label="Chat"]');
-    if (chats.getState().currentId === chatId && chat?.contains(trigger) && focusVisible(trigger)) return;
-    if (focusVisible(chat?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'), true)) return;
-    if (focusVisible(chat?.querySelector<HTMLElement>('.kb-head__title[tabindex]'), true)) return;
-    if (focusVisible(chat?.querySelector<HTMLElement>('[role="log"]'), true)) return;
-    if (focusVisible(chat, true)) return;
+    if (chats.getState().currentId === chatId && chat?.contains(trigger) && focusVisible(trigger)) { return; }
+    if (focusVisible(chat?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'), true)) { return; }
+    if (focusVisible(chat?.querySelector<HTMLElement>('.kb-head__title[tabindex]'), true)) { return; }
+    if (focusVisible(chat?.querySelector<HTMLElement>('[role="log"]'), true)) { return; }
+    if (focusVisible(chat, true)) { return; }
     focusVisible(app?.querySelector<HTMLElement>('[data-pane="rail"] [aria-current="page"]'), true);
   }, [appRef, chats, right]);
 }
@@ -70,7 +71,7 @@ export function useReaderFocus(bodyRef: RefObject<HTMLElement | null>, nonce: nu
   useLayoutEffect(() => {
     const body = bodyRef.current;
     const panel = body?.closest<HTMLElement>('#kb-doc');
-    if (!request || !body || !panel) return;
+    if (!request || !body || !panel) { return; }
     const active = document.activeElement;
     if (handled.current?.nonce === nonce) {
       // The user can tab or click elsewhere while the content is loading.
@@ -86,9 +87,9 @@ export function useReaderFocus(bodyRef: RefObject<HTMLElement | null>, nonce: nu
     const { destination } = request;
     if (!ready || (destination === 'transcript' && checkingTranscript)) {
       handled.current = { nonce, waiting: true };
-      if (active !== panel) panel.focus({ preventScroll: true });
+      if (active !== panel) { panel.focus({ preventScroll: true }); }
       const cancelOnFocusMove = (event: FocusEvent) => {
-        if (event.target !== panel && handled.current?.nonce === nonce) handled.current.waiting = false;
+        if (event.target !== panel && handled.current?.nonce === nonce) { handled.current.waiting = false; }
       };
       document.addEventListener('focusin', cancelOnFocusMove, true);
       return () => document.removeEventListener('focusin', cancelOnFocusMove, true);
@@ -97,9 +98,9 @@ export function useReaderFocus(bodyRef: RefObject<HTMLElement | null>, nonce: nu
     handled.current = { nonce, waiting: false };
     const preferred = destinationIn(panel, body, destination, targetKey);
     // The scroll-target effect already brings the fragment into view and marks it.
-    if (focusVisible(preferred, destination === 'target')) return;
+    if (focusVisible(preferred, destination === 'target')) { return; }
     const fallback = body.querySelector<HTMLElement>('.kb-doc__title') ?? body.querySelector<HTMLElement>('.kb-banner--error');
-    if (!focusVisible(fallback)) panel.focus({ preventScroll: true });
+    if (!focusVisible(fallback)) { panel.focus({ preventScroll: true }); }
   }, [bodyRef, checkingTranscript, nonce, ready, request, targetKey]);
   return request?.destination;
 }

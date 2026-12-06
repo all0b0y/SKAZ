@@ -1,6 +1,9 @@
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { findChatMatches, moveChatMatch, retainChatMatch, type ChatFindResult } from './findMatches';
-import { createChatHighlights, createRenderedChatReader, revealChatMatch, type RenderedChatTextRun } from './renderedChat';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { findChatMatches, moveChatMatch, retainChatMatch } from './findMatches';
+import type { ChatFindResult } from './findMatches';
+import { createChatHighlights, createRenderedChatReader, revealChatMatch } from './renderedChat';
+import type { RenderedChatTextRun } from './renderedChat';
 
 export interface FindInChatOptions {
   /** Null when no chat is open or the chat pane is hidden. */
@@ -41,8 +44,8 @@ function keepFocusAndSelection(scope: HTMLElement, scroll: HTMLElement) {
     ? [selection.anchorOffset, selection.focusOffset] as const : null;
   const length = (node: Node) => node instanceof view.Text ? node.length : node.childNodes.length;
   return () => {
-    if (scope.contains(target)) target.focus({ preventScroll: true });
-    if (doc.activeElement !== target) scroll.focus({ preventScroll: true });
+    if (scope.contains(target)) { target.focus({ preventScroll: true }); }
+    if (doc.activeElement !== target) { scroll.focus({ preventScroll: true }); }
     if (textField && doc.activeElement === textField && start != null && end != null) {
       textField.setSelectionRange(start, end, direction ?? 'none');
     } else if (selection && offsets && anchor && focus && scope.contains(anchor) && scope.contains(focus)
@@ -68,12 +71,12 @@ function startFindSession(
   const positions = new Map<HTMLElement, ScrollToOptions>([[scroll, openingPosition]]);
   const finishHandoff = beforeOpen?.(openingPosition);
   const rememberScroll = (el: HTMLElement) => {
-    if (!positions.has(el)) positions.set(el, { top: el.scrollTop, left: el.scrollLeft, behavior: 'instant' });
+    if (!positions.has(el)) { positions.set(el, { top: el.scrollTop, left: el.scrollLeft, behavior: 'instant' }); }
   };
 
   let frame: number | null = null;
   let query = '';
-  let runs: RenderedChatTextRun[] = [];
+  let runs: Array<RenderedChatTextRun> = [];
   let result = EMPTY;
   let scrolledConversation = false;
 
@@ -98,7 +101,7 @@ function startFindSession(
   };
 
   const scheduleRefresh = () => {
-    if (!query.trim() || frame !== null) return;
+    if (!query.trim() || frame !== null) { return; }
     frame = view.requestAnimationFrame(() => {
       frame = null;
       renderedChat.invalidate(observer.takeRecords());
@@ -127,9 +130,9 @@ function startFindSession(
 
   return {
     setQuery(next: string) {
-      if (next === query) return;
+      if (next === query) { return; }
       query = next;
-      if (frame !== null) view.cancelAnimationFrame(frame);
+      if (frame !== null) { view.cancelAnimationFrame(frame); }
       frame = null;
       renderedChat.invalidate(observer.takeRecords());
       result = readResult();
@@ -139,7 +142,7 @@ function startFindSession(
       // A key event can arrive between a streaming React commit and the observer's frame.
       const records = observer.takeRecords();
       if (records.length || frame !== null) {
-        if (frame !== null) view.cancelAnimationFrame(frame);
+        if (frame !== null) { view.cancelAnimationFrame(frame); }
         frame = null;
         renderedChat.invalidate(records);
         result = readResult(result);
@@ -151,12 +154,12 @@ function startFindSession(
       finishHandoff?.();
       observer.disconnect();
       view.removeEventListener('resize', onResize);
-      if (frame !== null) view.cancelAnimationFrame(frame);
+      if (frame !== null) { view.cancelAnimationFrame(frame); }
       highlights.clear();
       if (restore) {
         return () => {
           restoreFocus();
-          for (const [element, position] of positions) if (scope.contains(element)) element.scrollTo(position);
+          for (const [element, position] of positions) { if (scope.contains(element)) { element.scrollTo(position); } }
         };
       }
       if (scrolledConversation && scroll.isConnected) {
@@ -180,7 +183,7 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
 
   const close = useCallback(() => {
     const current = session.current;
-    if (!current) return;
+    if (!current) { return; }
     session.current = null;
     restoreOnClose.current = current.dispose(true);
     setPanel(null);
@@ -190,13 +193,13 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
     setPanel(null);
     const scope = scopeRef.current;
     const scroll = scrollRef.current;
-    if (chatId === null || !scope || !scroll) return;
+    if (chatId === null || !scope || !scroll) { return; }
     const doc = scope.ownerDocument;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing) { return; }
       if (event.key === 'Escape' && session.current) {
         // Modal makes the background inert and handles Escape on window if focus falls to body.
-        if (scope.closest('[inert]')) return;
+        if (scope.closest('[inert]')) { return; }
         event.preventDefault();
         close();
         return;
@@ -204,7 +207,7 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
       const target = event.target;
       const inScope = target instanceof Node && scope.contains(target);
       const chatSelection = target === doc.body && scope.contains(doc.getSelection()?.anchorNode ?? null);
-      if (!inScope && !chatSelection) return;
+      if (!inScope && !chatSelection) { return; }
       const find = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
         && (event.key.toLowerCase() === 'f' || event.code === 'KeyF');
       if (find) {

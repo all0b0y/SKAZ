@@ -7,22 +7,22 @@
 
 export type ForcedState = 'hover' | 'focus' | 'pressed';
 
-const PSEUDO: Record<ForcedState, string[]> = {
+const PSEUDO: Record<ForcedState, Array<string>> = {
   hover: [':hover'],
   focus: [':focus-visible', ':focus-within'],
   pressed: [':active'],
 };
-const STATES = Object.keys(PSEUDO) as ForcedState[];
+const STATES = Object.keys(PSEUDO) as Array<ForcedState>;
 
 /** Split a selector list at commas that are not inside parentheses. */
-export function splitSelectorList(list: string): string[] {
-  const out: string[] = [];
+export function splitSelectorList(list: string): Array<string> {
+  const out: Array<string> = [];
   let depth = 0;
   let start = 0;
   for (let i = 0; i < list.length; i += 1) {
     const ch = list[i];
-    if (ch === '(') depth += 1;
-    else if (ch === ')') depth -= 1;
+    if (ch === '(') { depth += 1; }
+    else if (ch === ')') { depth -= 1; }
     else if (ch === ',' && depth === 0) {
       out.push(list.slice(start, i).trim());
       start = i + 1;
@@ -63,12 +63,12 @@ export function forcedSelector(selectorText: string, state: ForcedState): string
   return parts.length ? parts.join(', ') : null;
 }
 
-function collect(rules: CSSRuleList, wrap: (body: string) => string, out: string[]): void {
+function collect(rules: CSSRuleList, wrap: (body: string) => string, out: Array<string>): void {
   for (const rule of Array.from(rules)) {
     if (rule instanceof CSSStyleRule) {
       for (const state of STATES) {
         const sel = forcedSelector(rule.selectorText, state);
-        if (sel) out.push(wrap(`${sel} { ${rule.style.cssText} }`));
+        if (sel) { out.push(wrap(`${sel} { ${rule.style.cssText} }`)); }
       }
     } else if (rule instanceof CSSMediaRule) {
       const cond = rule.conditionText;
@@ -84,9 +84,9 @@ const STYLE_ID = 'kb-board-forced-states';
 
 /** (Re)build the forced-state copies from every stylesheet currently on the page. */
 export function installForcedStates(doc: Document = document): number {
-  const out: string[] = [];
+  const out: Array<string> = [];
   for (const sheet of Array.from(doc.styleSheets)) {
-    if ((sheet.ownerNode as Element | null)?.id === STYLE_ID) continue;
+    if ((sheet.ownerNode as Element | null)?.id === STYLE_ID) { continue; }
     let rules: CSSRuleList;
     try { rules = sheet.cssRules; } catch { continue; }
     collect(rules, (body) => body, out);

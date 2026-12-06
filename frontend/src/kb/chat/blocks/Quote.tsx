@@ -14,4 +14,4 @@ export function QuoteBlock({ block }: { block: KbQuoteBlock }) {
   );
 }
 
-export const quoteItems = (block: KbQuoteBlock): BlockItemData[] => [block.quote];
+export const quoteItems = (block: KbQuoteBlock): Array<BlockItemData> => [block.quote];

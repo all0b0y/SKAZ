@@ -20,15 +20,15 @@ export function useLoad<T>(key: string | null, fetch: () => Promise<T>) {
     const id = ++generation.current;
     setState((s) => ({ load: 'loading', value: keepValue ? s.value : null }));
     fetchRef.current().then(
-      (value) => { if (id === generation.current) setState({ load: 'ready', value }); },
+      (value) => { if (id === generation.current) { setState({ load: 'ready', value }); } },
       (error: unknown) => {
-        if (id === generation.current) setState((s) => ({ load: 'error', value: keepValue ? s.value : null, error: errorText(error) }));
+        if (id === generation.current) { setState((s) => ({ load: 'error', value: keepValue ? s.value : null, error: errorText(error) })); }
       },
     );
   }, []);
 
   useEffect(() => {
-    if (key === null) return undefined;
+    if (key === null) { return undefined; }
     run(false);
     return () => { generation.current += 1; };
   }, [key, run]);
@@ -46,7 +46,7 @@ export function useInterval(active: boolean, ms: number, tick: () => void) {
   const ref = useRef(tick);
   ref.current = tick;
   useEffect(() => {
-    if (!active) return undefined;
+    if (!active) { return undefined; }
     const id = setInterval(() => ref.current(), ms);
     return () => clearInterval(id);
   }, [active, ms]);

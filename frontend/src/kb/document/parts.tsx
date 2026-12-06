@@ -1,7 +1,9 @@
-import { useCallback, useEffect, type ReactNode } from 'react';
+import { useCallback, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import type { KbCitation, KbPageRef } from '../../api/kb/types.gen';
 import type { PageKind } from '../api/names';
-import { Chip, IconButton, type IconName } from '../ui';
+import { Chip, IconButton } from '../ui';
+import type { IconName } from '../ui';
 import { formatTime, folderTone } from '../library/materialMeta';
 import { useLibrary, useServices, useUi } from '../state/context';
 
@@ -32,8 +34,8 @@ export function useAskAbout(): (ref: { type: 'page' | 'material'; id: string; ti
   const { ui, composer } = useServices();
   return useCallback((ref) => {
     const s = ui.getState();
-    if (s.center !== 'chat') s.showCenter('chat');
-    if (s.docExpanded) s.toggleDocExpanded();
+    if (s.center !== 'chat') { s.showCenter('chat'); }
+    if (s.docExpanded) { s.toggleDocExpanded(); }
     composer.getState().push([{ kind: 'mention', ref }], { focus: true });
   }, [ui, composer]);
 }
@@ -96,9 +98,9 @@ export function PanelFrameButtons({ closeLabel = 'Close document', expandable = 
   const goBack = useUi((s) => s.goBack);
   // ⌘[ (QA C20): back to what the panel showed before, e.g. the page after "Open at quote".
   useEffect(() => {
-    if (!canGoBack) return undefined;
+    if (!canGoBack) { return undefined; }
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key !== '[') return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key !== '[') { return; }
       event.preventDefault();
       goBack();
     };
