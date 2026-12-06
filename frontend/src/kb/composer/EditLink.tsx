@@ -10,7 +10,7 @@ export function EditLink({ link, close, apply }: {
   return <Modal open title="Edit link" onClose={close}>
     <form className="kb-attachform" onSubmit={(event) => {
       event.preventDefault();
-      if (label.trim() && webAddress(url)) apply(label, url);
+      if (label.trim() && webAddress(url)) { apply(label, url); }
     }}>
       <label>Text<input className="kb-attachform__input" value={label} onChange={(event) => setLabel(event.target.value)} /></label>
       <label>Address<input className="kb-attachform__input" type="url" value={url} onChange={(event) => setUrl(event.target.value)} /></label>

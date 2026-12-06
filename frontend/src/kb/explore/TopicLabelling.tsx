@@ -4,7 +4,7 @@ import type { SettingsSection } from '../state/ui';
 export function TopicLabelling({ job, unsorted, busy, onSort, onSettings }: {
   job: KbTopicLabelling; unsorted: number; busy: boolean; onSort: () => void; onSettings: (section: SettingsSection) => void;
 }) {
-  if (job.state === 'idle' && unsorted === 0) return null;
+  if (job.state === 'idle' && unsorted === 0) { return null; }
   const decisionMissing = job.reason_code === 'decision_model_required';
   return <section className="kb-topic-labelling" aria-label="Topic organization" aria-live="polite">
     {job.state === 'not_ready' ? <>

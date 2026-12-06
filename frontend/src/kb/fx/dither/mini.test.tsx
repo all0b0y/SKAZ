@@ -41,19 +41,19 @@ describe('fx/dither/mini maths', () => {
     const nodes = miniNodes(w, h);
     renderMiniBase(px, cols, rows, nodes, colors.ink);
     const alphas = new Set<number>();
-    for (let i = 0; i < cols * rows; i++) alphas.add(px[i * 4 + 3]!);
+    for (let i = 0; i < cols * rows; i++) { alphas.add(px[i * 4 + 3]!); }
     expect([...alphas].every((a) => a === 0 || a === Math.round(0.07 * 255) || a === Math.round(0.2 * 255))).toBe(true);
     let ground = 0;
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (miniGroundOn(c, r)) ground++;
+    for (let r = 0; r < rows; r++) { for (let c = 0; c < cols; c++) { if (miniGroundOn(c, r)) { ground++; } } }
     expect(ground).toBeGreaterThan(0);
     expect(ground).toBeLessThan(cols * rows * 0.4); // sparse, not a grey wash
-    for (const n of nodes) expect(px[(Math.floor(n.y / 2) * cols + Math.floor(n.x / 2)) * 4 + 3]).toBe(Math.round(0.2 * 255));
+    for (const n of nodes) { expect(px[(Math.floor(n.y / 2) * cols + Math.floor(n.x / 2)) * 4 + 3]).toBe(Math.round(0.2 * 255)); }
   });
 });
 
 /** A recording 2D context: enough surface for FxCanvas and MiniScene. */
 function fakeCtx() {
-  const accentRects: number[] = [];
+  const accentRects: Array<number> = [];
   const ctx: Record<string, unknown> = {
     setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), putImageData: vi.fn(),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),

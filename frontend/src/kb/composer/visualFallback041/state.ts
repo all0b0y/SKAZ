@@ -34,7 +34,7 @@ function locatorsMatch(expected: VisualSourceLocator, actual: VisualSourceLocato
 export interface DraftVisualFallbackState {
   seam: VisualFallbackSeam;
   draftText: string;
-  attachmentKeys: readonly string[];
+  attachmentKeys: ReadonlyArray<string>;
   locator?: VisualSourceLocator;
   requestKey?: string;
   fromSend?: boolean;
@@ -53,7 +53,7 @@ export function unsupportedDetailForSource(
   textOnlyAvailable: boolean,
   customDetail?: string | null,
 ): string {
-  if (customDetail) return customDetail;
+  if (customDetail) { return customDetail; }
   if (sourceKind === 'local_video') {
     return 'SKAZ transcribes the audio only. It doesn’t save the video or its frames.';
   }
@@ -73,8 +73,8 @@ export function unsupportedDetailForSource(
 }
 
 function titleForReason(reasonCode: UnsupportedVisualReason): string {
-  if (reasonCode === 'source_not_permitted') return 'Image access is not permitted';
-  if (reasonCode === 'local_video_no_frames') return 'Video frames are unavailable';
+  if (reasonCode === 'source_not_permitted') { return 'Image access is not permitted'; }
+  if (reasonCode === 'local_video_no_frames') { return 'Video frames are unavailable'; }
   if (
     reasonCode === 'source_mismatch'
     || reasonCode === 'payload_too_large'
@@ -100,7 +100,7 @@ export function createUnsupportedResult({
   decision: VisualCapabilityDecision;
   locator: VisualSourceLocator;
   textOnlyAvailable: boolean;
-  compatibleModels?: readonly CompatibleModelHint[];
+  compatibleModels?: ReadonlyArray<CompatibleModelHint>;
   customTitle?: string | null;
   customDetail?: string | null;
 }): UnsupportedVisualResult {
@@ -132,7 +132,7 @@ export function createFallbackSeam({
   decision: VisualCapabilityDecision;
   locator: VisualSourceLocator;
   textOnlyAvailable: boolean;
-  compatibleModels?: readonly CompatibleModelHint[];
+  compatibleModels?: ReadonlyArray<CompatibleModelHint>;
   reasonCode?: UnsupportedVisualReason;
   customTitle?: string | null;
   customDetail?: string | null;
@@ -318,7 +318,7 @@ export function clearDraftFallback(
   store: DraftFallbackMap,
   draftKey: string,
 ): DraftFallbackMap {
-  if (!(draftKey in store)) return store;
+  if (!(draftKey in store)) { return store; }
   const next = { ...store };
   delete next[draftKey];
   return next;

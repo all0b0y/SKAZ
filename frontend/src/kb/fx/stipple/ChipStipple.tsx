@@ -30,17 +30,17 @@ export function ChipStipple({ on }: { on: boolean }) {
   const onRef = useRef(on);
   onRef.current = on;
   const hover = useRef(0);
-  const cache = useRef<{ w: number; h: number; pts: Pt[] } | null>(null);
-  if (reduced || (!on && !settling)) return null;
+  const cache = useRef<{ w: number; h: number; pts: Array<Pt> } | null>(null);
+  if (reduced || (!on && !settling)) { return null; }
   return (
     <FxCanvas className="kb-fx-stip kb-fx-stip--chip" active={moving} reduced={false}
       onFrame={(ctx, w, h, _t, dt, colors) => {
         const target = onRef.current ? 1 : 0;
         hover.current = stepHover(hover.current, target, dt);
-        if (!cache.current || cache.current.w !== w || cache.current.h !== h) cache.current = { w, h, pts: stipplePoints(w, h) };
+        if (!cache.current || cache.current.w !== w || cache.current.h !== h) { cache.current = { w, h, pts: stipplePoints(w, h) }; }
         drawLensDots(ctx, lensDots(cache.current.pts, chipLens(w / 2, h / 2, hover.current)), colors);
         // In place: stop the loop. The frame stays on the canvas; a repaint (resize, theme) draws the same one.
-        if (dt > 0 && hover.current === target) setMoving(false);
+        if (dt > 0 && hover.current === target) { setMoving(false); }
       }} />
   );
 }

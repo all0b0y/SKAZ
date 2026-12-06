@@ -84,8 +84,8 @@ export const MATERIAL_KIND_ICON: Record<KbAreaMaterial['kind'], IconName> = {
 
 /** "Mon", "Tue"… for a timestamp in the viewer's time zone; null when there is no usable date. */
 export function weekdayShort(iso: string | null | undefined): string | null {
-  if (!iso) return null;
+  if (!iso) { return null; }
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
+  if (Number.isNaN(date.getTime())) { return null; }
   return date.toLocaleDateString('en-US', { weekday: 'short' });
 }

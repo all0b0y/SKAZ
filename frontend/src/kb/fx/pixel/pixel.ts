@@ -18,7 +18,7 @@ export interface PixelField {
   nx: number;
   ny: number;
   /** Per cell, row-major, in [0, 1]: the moment the front reaches it. */
-  values: number[];
+  values: Array<number>;
 }
 
 export function pixelField(nx: number, ny: number): PixelField {
@@ -28,10 +28,10 @@ export function pixelField(nx: number, ny: number): PixelField {
     for (let x = 0; x < nx; x++) {
       const v = 0.6 * (y / ny) + 0.24 * valueNoise(x * 0.09, y * 0.09) + 0.16 * bayerAt(x, y);
       values[y * nx + x] = v;
-      if (v > max) max = v;
+      if (v > max) { max = v; }
     }
   }
-  if (max > 0) for (let i = 0; i < values.length; i++) values[i] = values[i]! / max;
+  if (max > 0) { for (let i = 0; i < values.length; i++) { values[i] = values[i]! / max; } }
   return { nx, ny, values };
 }
 
@@ -68,7 +68,7 @@ export interface PixelColors {
  */
 export function drawPixelCover(ctx: CanvasRenderingContext2D | null, field: PixelField, w: number, h: number, threshold: number,
   cover: boolean, colors: PixelColors): void {
-  if (!ctx) return;
+  if (!ctx) { return; }
   ctx.clearRect(0, 0, w, h);
   const pane = rgba(colors.pane, 1);
   const fringe = rgba(colors.accent, 0.5);
@@ -77,7 +77,7 @@ export function drawPixelCover(ctx: CanvasRenderingContext2D | null, field: Pixe
     for (let x = 0; x < nx; x++) {
       const v = values[y * nx + x]!;
       const on = cover ? v < threshold : v >= threshold;
-      if (!on) continue;
+      if (!on) { continue; }
       ctx.fillStyle = pane;
       ctx.fillRect(x * PIXEL_CELL, y * PIXEL_CELL, PIXEL_CELL, PIXEL_CELL);
       if (Math.abs(v - threshold) < PIXEL_FRINGE) {

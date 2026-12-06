@@ -53,7 +53,7 @@ describe('Chat: an agent’s edit of «Я» is a chip with Undo (N6 decision 7)'
 
   it('a memory part is its own block, never an inline chip, and stays out of Copy', () => {
     const memory = { type: 'memory', edit_id: 'e', skill_id: 'profile', skill_title: 'Profile', action: 'append', summary: 's', undone: false };
-    const parts = [{ type: 'text', text: 'A ' }, memory, { type: 'text', text: 'B' }] as unknown as KbMessagePart[];
+    const parts = [{ type: 'text', text: 'A ' }, memory, { type: 'text', text: 'B' }] as unknown as Array<KbMessagePart>;
     expect(toBlocks(parts).map((b) => b.kind)).toEqual(['inline', 'memory', 'inline']);
     expect(plainText(parts)).toBe('A B');
   });

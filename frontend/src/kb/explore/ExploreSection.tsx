@@ -51,8 +51,8 @@ export function ExploreSection({
 }: ExploreSectionProps) {
   const services = useOptionalServices();
   const clients = useMemo<ExploreClients>(() => {
-    if (clientsProp) return clientsProp;
-    if (!services) throw new Error('ExploreSection needs KbServicesProvider or a clients prop');
+    if (clientsProp) { return clientsProp; }
+    if (!services) { throw new Error('ExploreSection needs KbServicesProvider or a clients prop'); }
     return createExploreClients(services.client);
   }, [clientsProp, services]);
   const store = useMemo(() => exploreState(services?.client ?? clients, clients.explore.searches), [services, clients]);
@@ -81,29 +81,29 @@ export function ExploreSection({
     }));
   }, [folders, materials]);
   useEffect(() => {
-    if (hidden || !services) return;
-    if (services.library.getState().contentLoad === 'idle') void services.library.getState().loadContent();
+    if (hidden || !services) { return; }
+    if (services.library.getState().contentLoad === 'idle') { void services.library.getState().loadContent(); }
   }, [hidden, services]);
 
   // FX-5: a search that finishes while you are looking at it does not also ring the bell — its
   // «Search finished» note is dismissed as soon as it arrives (or as soon as you open that search).
   const notes = services?.notifications ?? null;
   useEffect(() => {
-    if (!notes || hidden) return undefined;
+    if (!notes || hidden) { return undefined; }
     let seenNoteIds = new Set(notes.getState().items.map((n) => n.id));
     const onNotes = (): void => {
       const items = notes.getState().items;
       let finishedArrived = false;
       for (const n of items) {
-        if (!seenNoteIds.has(n.id) && n.kind === 'explore_finished') finishedArrived = true;
+        if (!seenNoteIds.has(n.id) && n.kind === 'explore_finished') { finishedArrived = true; }
       }
       seenNoteIds = new Set(items.map((n) => n.id));
-      if (finishedArrived) void store.getState().refresh();
+      if (finishedArrived) { void store.getState().refresh(); }
       const page = store.getState().page;
-      if (page.kind !== 'search') return;
+      if (page.kind !== 'search') { return; }
       for (const n of items) {
         const jobId = n.payload?.job_id;
-        if (n.kind !== 'explore_finished' || typeof jobId !== 'string' || jobId !== page.id) continue;
+        if (n.kind !== 'explore_finished' || typeof jobId !== 'string' || jobId !== page.id) { continue; }
         void notes.getState().dismiss(n.id);
       }
     };
@@ -114,12 +114,12 @@ export function ExploreSection({
   }, [notes, store, hidden]);
 
   const openDocument = useCallback((target: DocTarget) => {
-    if (onOpenDocumentProp) onOpenDocumentProp(target);
-    else services?.ui.getState().openDocument(target);
+    if (onOpenDocumentProp) { onOpenDocumentProp(target); }
+    else { services?.ui.getState().openDocument(target); }
   }, [onOpenDocumentProp, services]);
   const openSettings = useCallback((section?: SettingsSection) => {
-    if (onOpenSettingsProp) onOpenSettingsProp(section);
-    else services?.ui.getState().openSettings(section);
+    if (onOpenSettingsProp) { onOpenSettingsProp(section); }
+    else { services?.ui.getState().openSettings(section); }
   }, [onOpenSettingsProp, services]);
   const toast = useCallback((t: Omit<ToastData, 'id'>) => services?.ui.getState().showToast(t), [services]);
 
@@ -137,7 +137,7 @@ export function ExploreSection({
     for (const a of [...map.breadcrumbs, ...map.areas]) {
       if (names.current.get(a.id) !== a.name) { names.current.set(a.id, a.name); changed = true; }
     }
-    if (changed) setNamesVersion((n) => n + 1);
+    if (changed) { setNamesVersion((n) => n + 1); }
   }, []);
 
   useEffect(() => {
@@ -147,10 +147,10 @@ export function ExploreSection({
   }, []);
 
   useEffect(() => {
-    if (hidden) return undefined;
+    if (hidden) { return undefined; }
     let live = true;
     void clients.maintenance.settings().then((s) => {
-      if (!live) return;
+      if (!live) { return; }
       setWeekly({
         day: s.enabled ? weekdayShort(s.next_due_at) : null,
         waiting: s.latest_check_id && s.candidates_waiting > 0 ? { checkId: s.latest_check_id, count: s.candidates_waiting } : null,
@@ -167,16 +167,16 @@ export function ExploreSection({
   // whose path carries the name.
   const searchArea = search?.area_id ?? null;
   useEffect(() => {
-    if (hidden || !searchArea || names.current.has(searchArea)) return undefined;
+    if (hidden || !searchArea || names.current.has(searchArea)) { return undefined; }
     let live = true;
-    void clients.areas.map({ parent_id: searchArea }).then((map) => { if (live) onMap(map); }).catch(() => undefined);
+    void clients.areas.map({ parent_id: searchArea }).then((map) => { if (live) { onMap(map); } }).catch(() => undefined);
     return () => { live = false; };
   }, [clients, hidden, onMap, searchArea]);
   const scopeIds: Array<string | null> = search ? [search.area_id] : nav.multi.length > 1 ? nav.multi : [nav.selected];
   const scopeLabel = nav.multi.length > 1 && !search ? `${nav.multi.length} topics` : nameOf(scopeIds[0] ?? null);
 
   const run = async (action: () => Promise<void>) => {
-    if (busy) return;
+    if (busy) { return; }
     setBusy(true); setIssue(null);
     try { await action(); } catch (error) { setIssue(exploreIssue(error).message); } finally { setBusy(false); }
   };
@@ -192,16 +192,16 @@ export function ExploreSection({
       setQuery('');
       await store.getState().refresh();
       store.getState().showSearch(started[0]!.id);
-      if (started.length > 1) toast({ text: `${started.length} searches started — they run side by side; switch between them on the left.` });
+      if (started.length > 1) { toast({ text: `${started.length} searches started — they run side by side; switch between them on the left.` }); }
     });
   };
 
   const checkNovelty = () => void run(async () => {
     const waiting = weekly.waiting;
-    if (!waiting) return;
+    if (!waiting) { return; }
     const check = await clients.maintenance.check(waiting.checkId);
     setWeekly((w) => ({ ...w, waiting: null }));
-    if (check.candidate_ids.length === 0) return;
+    if (check.candidate_ids.length === 0) { return; }
     const started = await clients.explore.start({ candidate_ids: check.candidate_ids.slice(0, 100), channels: [] });
     await store.getState().refresh();
     store.getState().showSearch(started.id);
@@ -221,10 +221,10 @@ export function ExploreSection({
 
   /** Discuss opens the chat the backend made from the paper's card — the chat itself, not the section behind it. */
   const discuss = (chatId: string, material?: { id: string; title: string } | null) => {
-    if (!services) return;
+    if (!services) { return; }
     const { prefs, ui, chats, composer } = services;
     prefs.getState().set({ section: 'chats', sideOpen: true });
-    if (ui.getState().docExpanded) ui.getState().toggleDocExpanded();
+    if (ui.getState().docExpanded) { ui.getState().toggleDocExpanded(); }
     ui.getState().showCenter('chat');
     void chats.getState().loadList();
     chats.getState().open(chatId);
@@ -244,14 +244,14 @@ export function ExploreSection({
 
   /** F6: the material a paper became moves to the folder the user picked (and the lists re-read). */
   const moveMaterial = async (materialId: string, folderId: string) => {
-    if (!services) return;
+    if (!services) { return; }
     await services.client.call('PATCH /kb/materials/{material_id}', { path: { material_id: materialId }, body: { folder_id: folderId } });
     void services.library.getState().loadContent();
   };
 
   /** F6: a folder made right from the add menu; null when the backend refused the name. */
   const createFolder = async (name: string) => {
-    if (!services) return null;
+    if (!services) { return null; }
     const res = await services.library.getState().createFolder(name);
     return res.ok ? res.value : null;
   };
@@ -301,7 +301,7 @@ export function ExploreSection({
           onOpenSettings={openSettings} toast={toast} />
       )}
       {edit && <TopicDialog edit={edit} clients={clients} onClose={() => setEdit(null)} onSaved={(area, mode) => {
-        if (mode === 'merge') store.getState().goToLevel(area.has_children ? area.id : area.parent_id, area.id);
+        if (mode === 'merge') { store.getState().goToLevel(area.has_children ? area.id : area.parent_id, area.id); }
         setReloadKey((k) => k + 1);
       }} />}
     </main>

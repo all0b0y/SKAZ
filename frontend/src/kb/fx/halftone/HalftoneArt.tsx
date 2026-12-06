@@ -29,25 +29,25 @@ export function HalftoneArt({ id, compact = false }: { id: string; compact?: boo
   const [reveal] = useState<'draw' | 'fade' | 'still'>(() => {
     const now = performance.now();
     const { value: first } = sessionSlot(services, `halftone:${id}`, () => now);
-    if (now - first > REPEAT_MS || level === 'off') return 'still';
+    if (now - first > REPEAT_MS || level === 'off') { return 'still'; }
     return level === 'full' ? 'draw' : 'fade';
   });
   const [drawn, setDrawn] = useState(reveal !== 'draw');
   const wrap = useRef<HTMLSpanElement | null>(null);
-  const dots = useRef<{ key: string; dots: HalftoneDot[] } | null>(null);
+  const dots = useRef<{ key: string; dots: Array<HalftoneDot> } | null>(null);
   const scale = compact ? COMPACT_SCALE : 1;
 
   // The drawing ends on the clock, not on a frame: where nothing is painted (no 2D context, the
   // window hidden) it still stops, and the loop never runs on.
   useEffect(() => {
-    if (drawn) return undefined;
+    if (drawn) { return undefined; }
     const t = window.setTimeout(() => setDrawn(true), Math.ceil(HALFTONE_DONE_S * 1000) + 60);
     return () => window.clearTimeout(t);
   }, [drawn]);
 
   useLayoutEffect(() => {
     const el = wrap.current;
-    if (reveal !== 'fade' || !el || typeof el.animate !== 'function') return undefined;
+    if (reveal !== 'fade' || !el || typeof el.animate !== 'function') { return undefined; }
     const a = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: HALFTONE_FADE_MS, easing: 'ease-out' });
     return () => a.cancel();
   }, [reveal]);
@@ -58,7 +58,7 @@ export function HalftoneArt({ id, compact = false }: { id: string; compact?: boo
       <FxCanvas className="kb-fx-halftone" dpr={2} active reduced={drawn} stillT={HALFTONE_DONE_S + 1}
         onFrame={(ctx, w, h, t, _dt, colors) => {
           const key = `${w}x${h}`;
-          if (dots.current?.key !== key) dots.current = { key, dots: halftoneDots(w, h, scale) };
+          if (dots.current?.key !== key) { dots.current = { key, dots: halftoneDots(w, h, scale) }; }
           drawHalftone(ctx, dots.current.dots, Math.min(t, HALFTONE_DONE_S + 1), colors, scale);
         }} />
     </span>

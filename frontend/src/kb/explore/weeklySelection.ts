@@ -7,7 +7,7 @@ const emptySelection = createSelection();
 
 /** A notification target is session-local and belongs to the same library/client as Explore. */
 export function weeklySelection(client?: KbClient) {
-  if (!client) return emptySelection;
+  if (!client) { return emptySelection; }
   let store = selections.get(client);
   if (!store) { store = createSelection(); selections.set(client, store); }
   return store;

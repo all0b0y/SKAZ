@@ -36,7 +36,7 @@ export function MiniDither({ compact = false, reduced: forced, className }: Mini
     <div className={cls} data-fx="mini" data-still={reduced ? 'true' : undefined} data-interactive={reduced ? undefined : 'true'}
       onPointerDown={reduced ? undefined : onPointerDown}>
       <FxCanvas className="kb-fx-mini" active={live && !reduced} reduced={reduced}
-        onFrame={(ctx, w, h, t, _dt, colors) => { if (!sceneRef.current!.draw(ctx, w, h, t, colors)) set(false); }} />
+        onFrame={(ctx, w, h, t, _dt, colors) => { if (!sceneRef.current!.draw(ctx, w, h, t, colors)) { set(false); } }} />
     </div>
   );
 }

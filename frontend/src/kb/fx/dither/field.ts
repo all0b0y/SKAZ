@@ -45,12 +45,12 @@ export function maskAt(mask: FieldMask, x: number, y: number): number {
 export function wordmarkMask(w: number, h: number, cell: number, word: string, family: string): FieldMask | null {
   const cols = Math.ceil(w / cell);
   const rows = Math.ceil(h / cell);
-  if (cols <= 0 || rows <= 0) return null;
+  if (cols <= 0 || rows <= 0) { return null; }
   const oc = document.createElement('canvas');
   oc.width = cols;
   oc.height = rows;
   const c = oc.getContext('2d', { willReadFrequently: true });
-  if (!c) return null;
+  if (!c) { return null; }
   c.fillStyle = '#000';
   c.textAlign = 'center';
   c.textBaseline = 'middle';
@@ -61,7 +61,7 @@ export function wordmarkMask(w: number, h: number, cell: number, word: string, f
   c.fillText(word, cols / 2, rows * 0.47);
   const data = c.getImageData(0, 0, cols, rows).data;
   const mask = emptyMask(cols, rows, cell);
-  for (let i = 0; i < mask.m.length; i++) mask.m[i] = data[i * 4 + 3]! / 255;
+  for (let i = 0; i < mask.m.length; i++) { mask.m[i] = data[i * 4 + 3]! / 255; }
   return mask;
 }
 
@@ -85,7 +85,7 @@ export function fieldCellOn(level: number, c: number, r: number): boolean {
  * falls to 0; the alpha fades to half. No transition: gain 1, fade 1.
  */
 export function burnOut(p: number | null): { gain: number; fade: number } {
-  if (p === null) return { gain: 1, fade: 1 };
+  if (p === null) { return { gain: 1, fade: 1 }; }
   const gain = p < 0.25 ? 1 + p * 5 : Math.max(0, 1 - (p - 0.25) / 0.75) * 2.25;
   return { gain, fade: 1 - p * 0.5 };
 }
@@ -129,7 +129,7 @@ export function renderDither(px: Uint8ClampedArray, layers: DitherLayers, t: num
         if (nodeCells[i]) { put(i, ink, fieldAlpha(mm, alpha) * 1.25); continue; }
       }
       const level = fieldLevel(mm, fbm(c * 0.035 + t * 0.012, r * 0.035)) * gain;
-      if (fieldCellOn(level, c, r)) put(i, ink, fieldAlpha(mm, alpha) * fade);
+      if (fieldCellOn(level, c, r)) { put(i, ink, fieldAlpha(mm, alpha) * fade); }
     }
   }
 }

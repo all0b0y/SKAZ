@@ -77,7 +77,7 @@ export interface RecordingData {
    * Fragments the material gained while recording (`fragments` of the live answers, asked with
    * `since_seg`): the panels append them instead of re-reading the whole material every poll.
    */
-  liveFragments: KbFragment[];
+  liveFragments: Array<KbFragment>;
 }
 
 export interface RecordingActions {
@@ -168,14 +168,14 @@ export function createRecordingStore(deps: Deps): RecordingStore {
      */
     const pollStream = async () => {
       const materialId = get().materialId;
-      if (get().phase !== 'recording' || !materialId) return;
+      if (get().phase !== 'recording' || !materialId) { return; }
       const previous = get().live;
       const since = previous && previous.material_id === materialId ? previous.after_seg : null;
       try {
         const live = await deps.client.call('GET /kb/recordings/{material_id}/live', {
           path: { material_id: materialId }, ...(since !== null ? { query: { since_seg: since } } : {}),
         });
-        if (get().phase !== 'recording' || get().materialId !== materialId) return;
+        if (get().phase !== 'recording' || get().materialId !== materialId) { return; }
         const known = get().liveFragments;
         const last = known.at(-1)?.seg ?? since ?? 0;
         const added = (live.fragments ?? []).filter((f) => f.seg > last);
@@ -191,26 +191,26 @@ export function createRecordingStore(deps: Deps): RecordingStore {
     const pollUntilStopped = async (loop: number) => {
       poller = null;
       await pollStream();
-      if (loop === pollLoop) poller = setTimeout(() => { void pollUntilStopped(loop); }, STREAM_POLL_MS);
+      if (loop === pollLoop) { poller = setTimeout(() => { void pollUntilStopped(loop); }, STREAM_POLL_MS); }
     };
     const tick = (on: boolean) => {
-      if (ticker) clearInterval(ticker);
-      if (poller) clearTimeout(poller);
+      if (ticker) { clearInterval(ticker); }
+      if (poller) { clearTimeout(poller); }
       ticker = null;
       poller = null;
       pollLoop += 1;
       if (on) {
-        ticker = setInterval(() => { if (engine) set({ elapsedMs: engine.elapsedMs() }); }, 250);
+        ticker = setInterval(() => { if (engine) { set({ elapsedMs: engine.elapsedMs() }); } }, 250);
         void pollUntilStopped(pollLoop);
       } else {
         set({ stream: null });
       }
     };
     const onLevel = (id: number) => (snapshot: MeterSnapshot) => {
-      if (id === attempt && get().phase === 'recording') set({ bars: barsFrom(snapshot) });
+      if (id === attempt && get().phase === 'recording') { set({ bars: barsFrom(snapshot) }); }
     };
     const onFailure = (id: number) => (message: string) => {
-      if (id !== attempt || !isLive(get().phase)) return;
+      if (id !== attempt || !isLive(get().phase)) { return; }
       void fail(message);
     };
 
@@ -224,7 +224,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       void (async () => {
         for (let i = 0; i < SAVE_RETRIES && unsaved === current; i += 1) {
           await sleep(SAVE_RETRY_MS);
-          if (unsaved !== current) return;
+          if (unsaved !== current) { return; }
           if (await (current.retry?.() ?? Promise.resolve(false)).catch(() => false)) {
             unsaved = null;
             break;
@@ -232,7 +232,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         }
         // Saved, or out of retries: the material settles with what the backend has. Audio still
         // unsaved stays counted for the quit guard until SKAZ quits.
-        if (materialId) await settle(materialId, 'stop');
+        if (materialId) { await settle(materialId, 'stop'); }
         report();
         deps.onMaterialsChanged?.();
       })();
@@ -260,8 +260,8 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       engine = null;
       // Unsaved audio must stay visible to the quit guard: report it before anything settles. The
       // stream stays open for the retries; keepSaving settles the material afterwards.
-      if (!saved && current) keepSaving(current, materialId);
-      else if (materialId) await settle(materialId, 'stop');
+      if (!saved && current) { keepSaving(current, materialId); }
+      else if (materialId) { await settle(materialId, 'stop'); }
       const loss = unsavedText(current, saved);
       set({
         phase: 'idle', elapsedMs: atMs,
@@ -276,9 +276,9 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         try {
           const view = await deps.client.call(action === 'stop' ? 'POST /kb/recordings/{material_id}/stop' : 'POST /kb/recordings/{material_id}/pause',
             { path: { material_id: materialId } });
-          if (action === 'pause' || (view.recording_state !== 'processing' && view.status !== 'processing')) return view;
+          if (action === 'pause' || (view.recording_state !== 'processing' && view.status !== 'processing')) { return view; }
         } catch (error) {
-          if (!(error instanceof KbApiError && error.status === 409)) return;
+          if (!(error instanceof KbApiError && error.status === 409)) { return; }
         }
         await sleep(1000);
       }
@@ -290,11 +290,11 @@ export function createRecordingStore(deps: Deps): RecordingStore {
     };
 
     const begin = async (sessionId: string, sampleRate?: number, prepared?: CaptureEngine) => {
-      if (!deps.capture) throw new Error('Recording isn’t available in this window.');
+      if (!deps.capture) { throw new Error('Recording isn’t available in this window.'); }
       const id = ++attempt;
       engine = prepared ?? deps.capture();
       await engine.start({ sessionId, sources: sources(), sampleRate }, { onLevel: onLevel(id), onFailure: onFailure(id) });
-      if (id !== attempt) return;
+      if (id !== attempt) { return; }
       set({ phase: 'recording', elapsedMs: engine.elapsedMs() });
       tick(true);
       report();
@@ -327,10 +327,10 @@ export function createRecordingStore(deps: Deps): RecordingStore {
           deps.bridge.request<LegacySettings>({ method: 'GET', path: '/settings' }),
         ]);
         const patch: Partial<RecOptions> = {};
-        if (defaults.status === 'fulfilled' && get().options.folderId === null) patch.folderId = defaults.value.folder_id;
+        if (defaults.status === 'fulfilled' && get().options.folderId === null) { patch.folderId = defaults.value.folder_id; }
         if (settings.status === 'fulfilled' && settings.value.ok) {
           const s = settings.value.data;
-          if (s.transcription_provider) set({ provider: s.transcription_provider });
+          if (s.transcription_provider) { set({ provider: s.transcription_provider }); }
           patch.mode = s.native_recording_mode === 'translation' ? 'translation' : 'transcription';
           patch.target = s.translation_target_language || 'en';
           patch.deviceId = s.input_device_id ?? '';
@@ -343,15 +343,15 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         const before = get().options;
         set({ options: { ...before, ...patch } });
         const update: Record<string, unknown> = {};
-        if (patch.mode !== undefined) update.native_recording_mode = patch.mode;
-        if (patch.target !== undefined) update.translation_target_language = patch.target;
-        if (patch.deviceId !== undefined) update.input_device_id = patch.deviceId;
-        if (patch.systemAudio !== undefined) update.capture_system_audio = patch.systemAudio;
+        if (patch.mode !== undefined) { update.native_recording_mode = patch.mode; }
+        if (patch.target !== undefined) { update.translation_target_language = patch.target; }
+        if (patch.deviceId !== undefined) { update.input_device_id = patch.deviceId; }
+        if (patch.systemAudio !== undefined) { update.capture_system_audio = patch.systemAudio; }
         const materialId = get().materialId;
         try {
           if (Object.keys(update).length) {
             const res = await deps.bridge.request({ method: 'PUT', path: '/settings', body: update });
-            if (!res.ok) throw new KbApiError(res.status, res.detail);
+            if (!res.ok) { throw new KbApiError(res.status, res.detail); }
           }
           // Decision 16: the folder can change during a recording too — the material moves.
           if (patch.folderId && materialId && isLive(get().phase)) {
@@ -366,12 +366,12 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       },
 
       start: async () => {
-        if (get().phase !== 'idle') return;
+        if (get().phase !== 'idle') { return; }
         set({ phase: 'starting', startError: null, startErrorWhen: null, startPermission: null, failure: null, chatId: null, chatError: null, elapsedMs: 0, bars: SILENT_BARS, live: null, liveFragments: [] });
         report();
         let materialId: string | null = null;
         try {
-          if (!deps.capture) throw new Error('Recording isn’t available in this window.');
+          if (!deps.capture) { throw new Error('Recording isn’t available in this window.'); }
           engine = deps.capture();
           await engine.prepare?.(sources());
           const speech = await deps.client.call('POST /kb/recordings', { body: { folder_id: get().options.folderId } });
@@ -411,7 +411,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
 
       pause: async () => {
         const { phase, materialId } = get();
-        if (phase !== 'recording' || !engine || !materialId) return;
+        if (phase !== 'recording' || !engine || !materialId) { return; }
         set({ phase: 'pausing', bars: SILENT_BARS });
         tick(false);
         try {
@@ -427,7 +427,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
 
       resume: async () => {
         const { phase, materialId } = get();
-        if (phase !== 'paused' || !engine || !materialId) return;
+        if (phase !== 'paused' || !engine || !materialId) { return; }
         set({ phase: 'resuming', startError: null, startErrorWhen: null, startPermission: null });
         try {
           await deps.client.call('POST /kb/recordings/{material_id}/resume', { path: { material_id: materialId } });
@@ -443,7 +443,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
 
       stop: async () => {
         const { phase, materialId } = get();
-        if (!isLive(phase) || !materialId) return true;
+        if (!isLive(phase) || !materialId) { return true; }
         attempt += 1;
         tick(false);
         set({ phase: 'finishing', bars: SILENT_BARS });
@@ -451,12 +451,12 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         const current = engine;
         let saved = await (current?.stop() ?? Promise.resolve(true)).catch(() => false);
         // One immediate retry: a delivery that failed once often goes through after reconnecting.
-        if (!saved && current?.retry) saved = await current.retry().catch(() => false);
+        if (!saved && current?.retry) { saved = await current.retry().catch(() => false); }
         if (!saved) {
           // Unsaved audio: keep it for the quit guard (main warns before closing), keep retrying
           // in the background, and say so.
           engine = null;
-          if (current) keepSaving(current, materialId);
+          if (current) { keepSaving(current, materialId); }
           set({ phase: 'idle', startError: unsavedText(current, false), startErrorWhen: 'stop-unsaved' });
           report();
           return false;
@@ -486,7 +486,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       },
 
       continueRecording: async (materialId) => {
-        if (get().phase !== 'idle') return;
+        if (get().phase !== 'idle') { return; }
         const failure = get().failure;
         const kept = failure && failure.materialId === materialId ? failure : null;
         set({ phase: 'starting', startError: null, startErrorWhen: null, startPermission: null, failure: null, elapsedMs: 0, bars: SILENT_BARS, live: null, liveFragments: [] });
@@ -514,7 +514,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
           attempt += 1;
           await engine?.stop().catch(() => false);
           engine = null;
-          if (resumed) await settle(materialId, 'stop');
+          if (resumed) { await settle(materialId, 'stop'); }
           set({
             phase: 'idle', failure: kept, startError: resumed ? captureErrorText(error) : errorText(error), startErrorWhen: 'continue',
             startPermission: resumed ? capturePermission(error) : null, bars: SILENT_BARS,
@@ -525,7 +525,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
 
       continueAfterFailure: async () => {
         const failure = get().failure;
-        if (failure) await get().continueRecording(failure.materialId);
+        if (failure) { await get().continueRecording(failure.materialId); }
       },
 
       setView: (view) => set({ view }),
@@ -541,9 +541,9 @@ export function createRecordingStore(deps: Deps): RecordingStore {
             return false;
           }
         }
-        if (get().phase === 'idle') return true;
+        if (get().phase === 'idle') { return true; }
         if (get().phase === 'starting' || get().phase === 'finishing') {
-          for (let i = 0; i < SETTLE_TRIES && !['idle', 'recording', 'paused'].includes(get().phase); i += 1) await sleep(250);
+          for (let i = 0; i < SETTLE_TRIES && !['idle', 'recording', 'paused'].includes(get().phase); i += 1) { await sleep(250); }
         }
         return isLive(get().phase) ? get().stop() : get().phase === 'idle';
       },

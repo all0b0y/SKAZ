@@ -30,8 +30,8 @@ describe('navigation buttons of notifications (0.4.0 B2, B6)', () => {
 
   it('Check novelty starts one run over the waiting candidates, on this click only', async () => {
     const s = services(async (route) => {
-      if (route === 'GET /kb/freshness/weekly-checks/{check_id}') return { candidate_ids: ['cand-1', 'cand-2'] };
-      if (route === 'POST /kb/explore/runs') return { id: 'run-9' };
+      if (route === 'GET /kb/freshness/weekly-checks/{check_id}') { return { candidate_ids: ['cand-1', 'cand-2'] }; }
+      if (route === 'POST /kb/explore/runs') { return { id: 'run-9' }; }
       throw new Error(route);
     });
     expect(await runNavigation(s.svc, { payload: { job_id: 'job-1' } }, 'check_novelty')).toEqual({ ok: true });

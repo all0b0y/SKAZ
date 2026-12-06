@@ -105,7 +105,7 @@ describe('P3-c: Ask the agent', () => {
     const test = await screen.findByRole('region', { name: 'Test: Lecture 8 check' });
     for (let i = 0; i < 3; i += 1) {
       expect(within(test).getByRole('button', { name: 'Ask the agent' })).toBeInTheDocument();
-      if (i < 2) await user.click(within(test).getByRole('button', { name: 'Next question' }));
+      if (i < 2) { await user.click(within(test).getByRole('button', { name: 'Next question' })); }
     }
     await user.click(within(test).getByRole('button', { name: 'Previous question' }));
     await user.click(within(test).getByRole('button', { name: 'Previous question' }));
@@ -144,7 +144,7 @@ describe('P3-a after the result (Q1 p3 M2)', () => {
     const report = within(test).getByLabelText('Full review');
     const said = within(report).getAllByRole('button', { name: 'I did say this' });
     expect(said.length).toBeGreaterThan(0);
-    for (const button of said) expect(button).toBeEnabled();
+    for (const button of said) { expect(button).toBeEnabled(); }
     await user.click(said[0]!);
     expect(within(report).getByRole('button', { name: 'Recheck' })).toBeEnabled();
     expect(fake.calls.filter((c) => c.path.endsWith('/recheck'))).toEqual([]);
@@ -160,7 +160,7 @@ describe('Clear now row cost (Q1 p3 M6)', () => {
     };
     const messages = [message(0, true), ...Array.from({ length: 199 }, (_, i) => message(i + 1))];
     // Every assistant message asks on every store change: 200 asks must not scan 200 × 200 parts lists.
-    for (let i = 0; i < 200; i += 1) expect(lastUnclearAnswer(messages)).toBe('m0');
+    for (let i = 0; i < 200; i += 1) { expect(lastUnclearAnswer(messages)).toBe('m0'); }
     expect(reads).toBe(200);
     const next = [...messages, message(200, true)]; // a new list (immutable update) is scanned again
     expect(lastUnclearAnswer(next)).toBe('m200');

@@ -34,17 +34,17 @@ export function EditModelsModal() {
   // Opened from the picker on the current agent (or a provider): start there; else the first with models.
   useEffect(() => {
     if (!open) { setPlace(null); setQuery(''); setError(null); return; }
-    if (place) return;
+    if (place) { return; }
     const start = list.find((a) => a.id === target?.engine && a.models.length > 0) ?? list.find((a) => a.models.length > 0);
-    if (!start) return;
+    if (!start) { return; }
     const provider = target?.provider ?? sectionsOf(start)[0]?.provider.id;
-    if (provider) setPlace({ engine: start.id, provider });
+    if (provider) { setPlace({ engine: start.id, provider }); }
   }, [open, target, list, place]);
 
-  const change = async (changes: KbModelChange[]) => {
+  const change = async (changes: Array<KbModelChange>) => {
     setError(null);
     const r = await store.getState().changeModels(changes);
-    if (!r.ok) setError(r.error);
+    if (!r.ok) { setError(r.error); }
   };
 
   const agent = place ? list.find((a) => a.id === place.engine) : undefined;

@@ -20,8 +20,8 @@ export interface SoundContext {
 }
 
 export function shouldPlay(sound: UiSound, ctx: SoundContext): boolean {
-  if (!ctx.enabled || ctx.capturingSystemAudio) return false;
-  if (sound === 'error') return true;
+  if (!ctx.enabled || ctx.capturingSystemAudio) { return false; }
+  if (sound === 'error') { return true; }
   return !ctx.focused || ctx.tookMs > LONG_MS;
 }
 
@@ -38,16 +38,16 @@ export function finished(
   running: (state: string) => boolean,
   done: (state: string) => UiSound | null,
   at: number,
-): { next: Map<string, Tracked>; events: SoundEvent[] } {
+): { next: Map<string, Tracked>; events: Array<SoundEvent> } {
   const next = new Map<string, Tracked>();
-  const events: SoundEvent[] = [];
+  const events: Array<SoundEvent> = [];
   for (const item of now) {
     const before = prev.get(item.id);
     if (before && before.state === item.state) { next.set(item.id, before); continue; }
     next.set(item.id, { state: item.state, since: at });
     if (before && running(before.state)) {
       const sound = done(item.state);
-      if (sound) events.push({ sound, tookMs: at - before.since });
+      if (sound) { events.push({ sound, tookMs: at - before.since }); }
     }
   }
   return { next, events };

@@ -22,9 +22,9 @@ export const spotMode = (level: MotionLevel): SpotMode => (level === 'full' ? 'f
  */
 export function spotAt(container: Element, target: EventTarget | null, x: number, y: number,
   pointerType: string, mode: SpotMode): HTMLElement | null {
-  if (mode !== 'follow' || pointerType !== 'mouse' || !(target instanceof Element)) return null;
+  if (mode !== 'follow' || pointerType !== 'mouse' || !(target instanceof Element)) { return null; }
   const card = target.closest<HTMLElement>('.kb-spot');
-  if (!card || !container.contains(card)) return null;
+  if (!card || !container.contains(card)) { return null; }
   const r = card.getBoundingClientRect();
   card.style.setProperty('--kb-spot-x', `${Math.round(x - r.left)}px`);
   card.style.setProperty('--kb-spot-y', `${Math.round(y - r.top)}px`);
@@ -35,14 +35,14 @@ export function spotAt(container: Element, target: EventTarget | null, x: number
 export const SPOT_LIT = 'data-spot-lit';
 
 function cardOf(container: Element, target: EventTarget | null): HTMLElement | null {
-  if (!(target instanceof Element)) return null;
+  if (!(target instanceof Element)) { return null; }
   const card = target.closest<HTMLElement>('.kb-spot');
   return card && container.contains(card) ? card : null;
 }
 
 /** A pointer came over `target`: light its card if the pointer is a mouse. Returns the lit card. */
 export function spotEnter(container: Element, target: EventTarget | null, pointerType: string): HTMLElement | null {
-  if (pointerType !== 'mouse') return null;
+  if (pointerType !== 'mouse') { return null; }
   const card = cardOf(container, target);
   card?.setAttribute(SPOT_LIT, '');
   return card;
@@ -51,7 +51,7 @@ export function spotEnter(container: Element, target: EventTarget | null, pointe
 /** A pointer left `target` for `related`: the card goes out unless the pointer stays inside it. */
 export function spotLeave(container: Element, target: EventTarget | null, related: EventTarget | null): void {
   const card = cardOf(container, target);
-  if (!card || (related instanceof Node && card.contains(related))) return;
+  if (!card || (related instanceof Node && card.contains(related))) { return; }
   card.removeAttribute(SPOT_LIT);
 }
 

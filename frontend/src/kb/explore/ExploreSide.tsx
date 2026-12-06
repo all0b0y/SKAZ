@@ -74,7 +74,7 @@ export function ExploreSide() {
         <p>“{deleting?.name}” and its list of papers go. Papers you added stay in Materials.</p>
         <div className="kb-modal__foot">
           <Button variant="quiet" onClick={() => setDeleting(null)}>Cancel</Button>
-          <Button variant="danger" onClick={() => { const s = deleting; setDeleting(null); if (s) void remove(s); }}>Delete</Button>
+          <Button variant="danger" onClick={() => { const s = deleting; setDeleting(null); if (s) { void remove(s); } }}>Delete</Button>
         </div>
       </Modal>
     </nav>
@@ -112,7 +112,7 @@ function RenameDialog({ search, onClose, onSave }: { search: KbSearch; onClose: 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const clean = name.trim();
-    if (!clean || working) return;
+    if (!clean || working) { return; }
     setWorking(true);
     try { await onSave(clean); onClose(); } catch (e) { setError(exploreIssue(e).message); setWorking(false); }
   };
