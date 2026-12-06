@@ -17,7 +17,7 @@ export interface SimNode {
 }
 
 export interface Sim {
-  nodes: SimNode[];
+  nodes: Array<SimNode>;
   edges: Array<{ a: SimNode; b: SimNode; edge: KbGraphEdge }>;
   byId: Map<string, SimNode>;
   adj: Map<string, Set<string>>;
@@ -48,9 +48,9 @@ export const ZOOM_MAX = 4;
 /** Seeded start positions: the same graph always opens the same way. */
 export function createSim(graph: KbGraph, seed = 7): Sim {
   let s = seed;
-  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  const rnd = () => { s = (s * 16_807) % 2_147_483_647; return s / 2_147_483_647; };
   const spread = 40 + Math.sqrt(graph.nodes.length) * 28;
-  const nodes: SimNode[] = graph.nodes.map((node) => ({
+  const nodes: Array<SimNode> = graph.nodes.map((node) => ({
     id: node.id, node, x: (rnd() - 0.5) * spread, y: (rnd() - 0.5) * spread * 0.75, vx: 0, vy: 0, r: 0, fixed: false,
   }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -59,12 +59,16 @@ export function createSim(graph: KbGraph, seed = 7): Sim {
   for (const edge of graph.edges) {
     const a = byId.get(edge.source);
     const b = byId.get(edge.target);
-    if (!a || !b || a === b) continue;
+    if (!a || !b || a === b) {
+      continue;
+    }
     edges.push({ a, b, edge });
     adj.get(a.id)!.add(b.id);
     adj.get(b.id)!.add(a.id);
   }
-  for (const n of nodes) n.r = 3 + Math.sqrt(Math.max(adj.get(n.id)!.size, n.node.degree)) * 1.9 + (n.node.hub ? 1.5 : 0);
+  for (const n of nodes) {
+    n.r = 3 + Math.sqrt(Math.max(adj.get(n.id)!.size, n.node.degree)) * 1.9 + (n.node.hub ? 1.5 : 0);
+  }
   return { nodes, edges, byId, adj, alpha: 1 };
 }
 
@@ -119,7 +123,9 @@ export function tick(sim: Sim, alpha = sim.alpha): void {
 
 /** Advance the cooling simulation by one frame; false when it has come to rest. */
 export function step(sim: Sim): boolean {
-  if (sim.alpha < ALPHA_MIN) return false;
+  if (sim.alpha < ALPHA_MIN) {
+    return false;
+  }
   tick(sim, sim.alpha);
   sim.alpha *= 0.985;
   return sim.alpha >= ALPHA_MIN;
@@ -136,7 +142,9 @@ export function reheat(sim: Sim, to = 0.3): void {
 }
 
 export function bounds(sim: Sim): { minX: number; maxX: number; minY: number; maxY: number } {
-  if (sim.nodes.length === 0) return { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+  if (sim.nodes.length === 0) {
+    return { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+  }
   let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
   for (const n of sim.nodes) {
     minX = Math.min(minX, n.x - n.r); maxX = Math.max(maxX, n.x + n.r);
@@ -185,7 +193,9 @@ export function pick(sim: Sim, view: View, mx: number, my: number): SimNode | nu
     const d = (p.x - mx) ** 2 + (p.y - my) ** 2;
     if (d < bestD) { bestD = d; best = n; }
   }
-  if (!best) return null;
+  if (!best) {
+    return null;
+  }
   const hit = Math.max(10, best.r * view.k + 4);
   return bestD <= hit * hit ? best : null;
 }
@@ -213,14 +223,14 @@ export function labelText(title: string): string {
  * selected and hovered labels always show.
  */
 export function placeLabels(sim: Sim, view: View, focus: string | null, selected: string | null,
-  measure: (text: string) => number, scale = 1): PlacedLabel[] {
+  measure: (text: string) => number, scale = 1): Array<PlacedLabel> {
   const near = focus ? sim.adj.get(focus) : undefined;
   const rank = (n: SimNode) => (n.id === selected ? 0 : n.id === focus ? 1 : near?.has(n.id) ? 2 : 3);
   const candidates = sim.nodes
     .filter((n) => showsLabel(n, sim, view, focus, selected))
     .sort((a, b) => rank(a) - rank(b) || (sim.adj.get(b.id)!.size - sim.adj.get(a.id)!.size) || a.node.title.localeCompare(b.node.title));
   const boxes: Array<{ l: number; r: number; t: number; b: number }> = [];
-  const placed: PlacedLabel[] = [];
+  const placed: Array<PlacedLabel> = [];
   for (const n of candidates) {
     const text = labelText(n.node.title);
     const p = toScreen(view, n);
@@ -228,7 +238,9 @@ export function placeLabels(sim: Sim, view: View, focus: string | null, selected
     const half = measure(text) / 2 + LABEL_PAD;
     const box = { l: p.x - half, r: p.x + half, t: y - 1, b: y + LABEL_H };
     const must = rank(n) < 2;
-    if (!must && boxes.some((o) => box.l < o.r && o.l < box.r && box.t < o.b && o.t < box.b)) continue;
+    if (!must && boxes.some((o) => box.l < o.r && o.l < box.r && box.t < o.b && o.t < box.b)) {
+      continue;
+    }
     boxes.push(box);
     placed.push({ id: n.id, text, x: p.x, y });
   }
@@ -237,8 +249,12 @@ export function placeLabels(sim: Sim, view: View, focus: string | null, selected
 
 /** Labels only where they help: hubs, the selected node, the hovered one and its neighbours. */
 export function showsLabel(n: SimNode, sim: Sim, view: View, focus: string | null, selected: string | null): boolean {
-  if (n.id === focus || n.id === selected || n.node.hub) return true;
-  if (focus && sim.adj.get(focus)?.has(n.id)) return true;
+  if (n.id === focus || n.id === selected || n.node.hub) {
+    return true;
+  }
+  if (focus && sim.adj.get(focus)?.has(n.id)) {
+    return true;
+  }
   // Zoomed in, every node may have a label; placeLabels keeps only those that fit.
   return view.k > 1.4;
 }

@@ -110,7 +110,7 @@ describe('useFxLoop', () => {
     renderHook(() => useFxLoop(draw, { active: true, reduced: false, frameMs: () => (busy ? FX_FRAME_MS : FX_REST_MS) }));
     expect(FX_REST_MS).toBeGreaterThanOrEqual(250);
     frame(0);
-    for (let now = 31; now < FX_REST_MS; now += 31) frame(now);
+    for (let now = 31; now < FX_REST_MS; now += 31) { frame(now); }
     expect(draw).toHaveBeenCalledTimes(1);
     frame(FX_REST_MS);
     expect(draw).toHaveBeenCalledTimes(2);
@@ -140,7 +140,7 @@ function mountCanvas(props: Partial<Parameters<typeof FxCanvas>[0]> = {}) {
 describe('FxCanvas', () => {
   it('stops its loop while its canvas is off-screen or in a hidden section (IntersectionObserver), restarts when seen', () => {
     let notify: ((entries: Array<Partial<IntersectionObserverEntry>>) => void) | null = null;
-    const observed: Element[] = [];
+    const observed: Array<Element> = [];
     vi.stubGlobal('IntersectionObserver', class {
       constructor(cb: (entries: Array<Partial<IntersectionObserverEntry>>) => void) { notify = cb; }
       observe(el: Element) { observed.push(el); }
@@ -215,7 +215,7 @@ describe('DitherStage frame rate (review Q3)', () => {
     /** Draws over one second of 31-ms ticks starting at `from` (ms). */
     const second = (from: number) => {
       const n = draws();
-      for (let now = from; now < from + 1000; now += FX_FRAME_MS) frame(now);
+      for (let now = from; now < from + 1000; now += FX_FRAME_MS) { frame(now); }
       return draws() - n;
     };
     second(0); // the first measure and frame

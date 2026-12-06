@@ -33,7 +33,7 @@ function renderScanHost(response: () => Response) {
   });
   const world = chatWorld();
   const chatApi = createFakeBridge(world);
-  const preflights: KbVisualPreflightRequest[] = [];
+  const preflights: Array<KbVisualPreflightRequest> = [];
   const request = async <T = unknown>(req: BridgeRequest): Promise<JsonResponse<T>> => {
     if (req.path === '/kb/chats/visual-preflight') {
       const body = req.body as KbVisualPreflightRequest;

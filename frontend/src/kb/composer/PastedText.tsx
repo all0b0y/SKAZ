@@ -11,7 +11,7 @@ import type { Attachment } from './Attach';
 export const LONG_PASTE = { chars: 2000, lines: 40 } as const;
 
 export function isLongPaste(text: string): boolean {
-  if (text.length > LONG_PASTE.chars) return true;
+  if (text.length > LONG_PASTE.chars) { return true; }
   return text.replace(/(\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/).length > LONG_PASTE.lines;
 }
 

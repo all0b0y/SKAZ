@@ -5,21 +5,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { auditCss } from '../../board/audit';
-import {
-  TEXT_ONLY_DISCLOSURE,
-  TextOnlyDisclosure,
-  VisualFallbackCard,
-  clearDraftFallback,
-  createFallbackSeam,
-  getDraftFallback,
-  requestTextOnlySend,
-  resolveComposerSubmitGate,
-  selectModelPreservingDraft,
-  setDraftFallback,
-  type DraftFallbackMap,
-  type VisualCapabilityDecision,
-  type VisualSourceLocator,
-} from './index';
+import { TEXT_ONLY_DISCLOSURE, TextOnlyDisclosure, VisualFallbackCard, clearDraftFallback, createFallbackSeam, getDraftFallback, requestTextOnlySend, resolveComposerSubmitGate, selectModelPreservingDraft, setDraftFallback } from './index';
+import type { DraftFallbackMap, VisualCapabilityDecision, VisualSourceLocator } from './index';
 
 const pdfLocator: VisualSourceLocator = {
   materialId: 'mat-pdf-8',

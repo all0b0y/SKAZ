@@ -26,12 +26,14 @@ import { HermesProviders } from './HermesProviders';
 import { AgentUpdatesRow, useAgentUpdatesDot } from './AgentUpdates';
 import { WikiTermsShowButton } from '../wiki/WikiTermsButton';
 import type { EngineId } from '../api/names';
-import { NAV, ROWS, SECTION_LABEL, searchRows, type RowDef } from './schema';
+import { NAV, ROWS, SECTION_LABEL, searchRows } from './schema';
+import type { RowDef } from './schema';
 import { version as appVersion } from '../../../../package.json';
 import { MeIntro, MeSkills, MeStorageNote, MeSwitchRow } from '../me/MeSection';
 import { MeGraphSection } from '../me/MeGraphSection';
 import { isGraphMe } from '../me/api';
-import { SearchRowControl, SearchRowList, SEARCH_ROWS, type SearchRowId } from '../searchRules/SearchSettings';
+import { SearchRowControl, SearchRowList, SEARCH_ROWS } from '../searchRules/SearchSettings';
+import type { SearchRowId } from '../searchRules/SearchSettings';
 import { useSearchSettings } from '../searchRules/sites';
 import { AccentRow, BaseRow, DensityRow, MotionRow, PresetGallery, SoundsRow } from './Appearance';
 import { OpenAlexKeyRow, ScienceJournalRow, ScienceSwitchRow, WeeklyCheckRow } from './SearchSection';
@@ -178,17 +180,17 @@ function Row({ row }: { row: RowDef }) {
       </div>
       <div className="kb-srow__control"><RowControl row={row} /></div>
       {row.id === 'agent-hermes' && <HermesProviders />}
-      {(SEARCH_ROWS as readonly string[]).includes(row.id) && <SearchRowList id={row.id as SearchRowId} />}
+      {(SEARCH_ROWS as ReadonlyArray<string>).includes(row.id) && <SearchRowList id={row.id as SearchRowId} />}
     </div>
   );
 }
 
-function groupsOf(rows: ReadonlyArray<RowDef>): Array<{ title: string; rows: RowDef[] }> {
-  const out: Array<{ title: string; rows: RowDef[] }> = [];
+function groupsOf(rows: ReadonlyArray<RowDef>): Array<{ title: string; rows: Array<RowDef> }> {
+  const out: Array<{ title: string; rows: Array<RowDef> }> = [];
   for (const row of rows) {
     const last = out[out.length - 1];
-    if (last && last.title === row.group) last.rows.push(row);
-    else out.push({ title: row.group, rows: [row] });
+    if (last && last.title === row.group) { last.rows.push(row); }
+    else { out.push({ title: row.group, rows: [row] }); }
   }
   return out;
 }
@@ -236,7 +238,7 @@ function StorageBanner() {
 /** When a switch takes effect (H3): from the next answer; running answers finish as they started. */
 function SkillsNote() {
   const on = useSettings((s) => s.skills.value?.skills.find((k) => k.id === 'humanizer')?.enabled);
-  if (on === undefined) return null;
+  if (on === undefined) { return null; }
   return (
     <p className="kb-shint">
       {on ? 'Turning it off applies from the next answer; running answers finish as they started.'
@@ -245,7 +247,7 @@ function SkillsNote() {
   );
 }
 
-function visibleSearchRows(rows: ReadonlyArray<RowDef>, beta: boolean): RowDef[] {
+function visibleSearchRows(rows: ReadonlyArray<RowDef>, beta: boolean): Array<RowDef> {
   return rows.filter((row) => beta || (row.id !== 'search-only' && row.id !== 'search-prefer'));
 }
 
@@ -253,12 +255,12 @@ function SectionBody({ section }: { section: SettingsSection }) {
   const { client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
   const me = useSettings((s) => s.me.value);
-  if (section === 'skills') return <ToolsSettings humanizerDetails={<>
+  if (section === 'skills') { return <ToolsSettings humanizerDetails={<>
     <p>{ROWS.find(row => row.id === 'humanizer')?.hint}</p>
     <section aria-label="Applies to">{ROWS.filter(row => row.id.startsWith('skill-')).map(row => <Row key={row.id} row={row} />)}</section>
     <SkillsNote />
-  </>} />;
-  if (section === 'me' && isGraphMe(me)) return <MeGraphSection view={me} />;
+  </>} />; }
+  if (section === 'me' && isGraphMe(me)) { return <MeGraphSection view={me} />; }
   const rows = visibleSearchRows(ROWS.filter((r) => r.section === section), beta);
   return (
     <>
@@ -294,7 +296,7 @@ export function SettingsModal() {
 
   // Fresh live data each time the window opens (cheap reads; the backend owns the truth).
   useEffect(() => {
-    if (!open) return;
+    if (!open) { return; }
     const s = settings.getState();
     void s.loadHealth();
     void s.loadKeys();

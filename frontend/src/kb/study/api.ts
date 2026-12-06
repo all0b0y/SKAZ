@@ -15,7 +15,7 @@ export type StudyBasis = NonNullable<KbStudyCard['basis']>;
 export const NOT_FROM_MATERIALS = 'Not based on your materials';
 
 /** Whether a card, question or saved block comes from the agent's own knowledge rather than the user's materials. */
-export const isAgentBasis = (item: { basis?: StudyBasis | null; citations?: readonly unknown[] }): boolean =>
+export const isAgentBasis = (item: { basis?: StudyBasis | null; citations?: ReadonlyArray<unknown> }): boolean =>
   item.basis ? item.basis === 'agent' : Array.isArray(item.citations) && item.citations.length === 0;
 
 /**
@@ -23,10 +23,10 @@ export const isAgentBasis = (item: { basis?: StudyBasis | null; citations?: read
  * the user's materials (`origin: 'source'`) or from the agent's own knowledge (`origin: 'agent'`).
  */
 export function isRightOption(question: Pick<KbStudyQuestion, 'basis' | 'citations' | 'answers'>, option: KbStudyOption): boolean {
-  if (typeof option.right === 'boolean') return option.right;
-  if (option.id.startsWith('r')) return true;
-  if (option.id.startsWith('w')) return false;
-  if (question.answers.includes(option.text)) return true;
+  if (typeof option.right === 'boolean') { return option.right; }
+  if (option.id.startsWith('r')) { return true; }
+  if (option.id.startsWith('w')) { return false; }
+  if (question.answers.includes(option.text)) { return true; }
   return !isAgentBasis(question) && option.origin === 'source';
 }
 export type StudyGrade = 'again' | 'hard' | 'good' | 'easy';
@@ -38,7 +38,7 @@ export type StudyPlace = Exclude<KbStudyPart['place'], 'window'>;
 export type StudyMode = KbStudyPart['mode'];
 export type StudyMark = KbStudyMarkIn['mark'];
 
-export const GRADES: readonly StudyGrade[] = ['again', 'hard', 'good', 'easy'];
+export const GRADES: ReadonlyArray<StudyGrade> = ['again', 'hard', 'good', 'easy'];
 export const GRADE_LABEL: Record<StudyGrade, string> = { again: 'Again', hard: 'Hard', good: 'Good', easy: 'Easy' };
 export const MODE_LABEL: Record<StudyMode, string> = {
   due: 'Due today', new: 'New only', hard: 'Hard only', quick10: 'Quick 10', all: 'Review all',
@@ -56,7 +56,7 @@ export const studyApi = {
   /** P3-d: one step of a pass — «I know this» (Good), a skip (Again once per pass), ← back, «Go through again». */
   pass: (c: KbClient, id: string, action: 'know' | 'skip' | 'back' | 'restart', itemId: string | null) =>
     c.call('POST /kb/study/{block_id}/pass', { path: { block_id: id }, body: { action, item_id: itemId } }),
-  mark: (c: KbClient, id: string, itemIds: string[], mark: StudyMark) =>
+  mark: (c: KbClient, id: string, itemIds: Array<string>, mark: StudyMark) =>
     c.call('POST /kb/study/{block_id}/mark', { path: { block_id: id }, body: { item_ids: itemIds, mark } }),
   answer: (c: KbClient, id: string, body: KbStudyAnswerIn) => c.call('POST /kb/study/{block_id}/answer', { path: { block_id: id }, body }),
   checkOpen: (c: KbClient, id: string, itemId: string, text: string) =>
@@ -71,7 +71,7 @@ export const studyApi = {
   unclear: (c: KbClient, where: { chatId?: string; pageId?: string }) =>
     c.call('GET /kb/study/unclear', { query: { ...(where.chatId ? { chat_id: where.chatId } : {}), ...(where.pageId ? { page_id: where.pageId } : {}) } }),
   /** «Clear now»: the user clears these marks (the agent never does). */
-  clearUnclear: (c: KbClient, itemIds: string[], chatId?: string) =>
+  clearUnclear: (c: KbClient, itemIds: Array<string>, chatId?: string) =>
     c.call('POST /kb/study/unclear/clear', { body: { item_ids: itemIds }, ...(chatId ? { query: { chat_id: chatId } } : {}) }),
   finish: (c: KbClient, id: string) => c.call('POST /kb/study/{block_id}/finish', { path: { block_id: id } }),
   retake: (c: KbClient, id: string, mistakesOnly: boolean) =>
@@ -81,7 +81,7 @@ export const studyApi = {
   rename: (c: KbClient, id: string, title: string) =>
     c.call('POST /kb/study/{block_id}/rename', { path: { block_id: id }, body: { title } }),
   deck: (c: KbClient, pageId: string): Promise<KbDeckView> => c.call('GET /kb/study/decks/{page_id}', { path: { page_id: pageId } }),
-  markDeck: (c: KbClient, pageId: string, itemIds: string[], mark: StudyMark): Promise<KbDeckView> =>
+  markDeck: (c: KbClient, pageId: string, itemIds: Array<string>, mark: StudyMark): Promise<KbDeckView> =>
     c.call('POST /kb/study/decks/{page_id}/marks', { path: { page_id: pageId }, body: { item_ids: itemIds, mark } }),
   studyDeck: (c: KbClient, pageId: string, body: KbDeckStudy): Promise<KbDeckStudyResult> =>
     c.call('POST /kb/study/decks/{page_id}/study', { path: { page_id: pageId }, body }),
@@ -111,11 +111,11 @@ export const placeOf = (p: Pick<KbStudyPart, 'place'>): StudyPlace => (p.place =
 /** "card 3 of 12 · answer side" / "question 4 of 8 · not answered": the chip above the composer. */
 export function studyWhere(p: KbStudyPart): string {
   if (p.kind === 'deck') {
-    if (p.total === 0) return 'no cards';
-    if (p.position >= p.total) return `done · ${p.total} cards`;
+    if (p.total === 0) { return 'no cards'; }
+    if (p.position >= p.total) { return `done · ${p.total} cards`; }
     return `card ${p.position + 1} of ${p.total} · ${p.side === 'answer' ? 'answer side' : 'question side'}`;
   }
-  if (p.result) return `result · ${formatScore(p.result.correct)} of ${p.result.total}`;
+  if (p.result) { return `result · ${formatScore(p.result.correct)} of ${p.result.total}`; }
   const q = p.questions[Math.min(p.position, p.questions.length - 1)];
   const state = q?.response?.checked ? 'answered' : 'not answered';
   return `question ${Math.min(p.position, p.total - 1) + 1} of ${p.total} · ${state}`;

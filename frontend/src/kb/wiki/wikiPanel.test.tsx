@@ -74,7 +74,7 @@ describe('Selecting several wiki pages (0.3.1 F4)', () => {
     expect(screen.getByRole('button', { name: /^Concepts/ })).toHaveAttribute('aria-expanded', 'true');
     const grid = await screen.findByRole('grid', { name: 'Concepts' });
     const rowOf = (name: string) => within(grid).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const tick = async (...names: string[]) => { for (const n of names) await user.click(rowOf(n).querySelector('[data-sel-box]')!); };
+    const tick = async (...names: Array<string>) => { for (const n of names) { await user.click(rowOf(n).querySelector('[data-sel-box]')!); } };
     return { ...r, user, grid, rowOf, tick };
   }
 

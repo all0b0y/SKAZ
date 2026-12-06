@@ -16,4 +16,4 @@ export function ConceptCardsBlock({ block }: { block: KbConceptCardsBlock }) {
   );
 }
 
-export const conceptCardsItems = (block: KbConceptCardsBlock): BlockItemData[] => block.cards;
+export const conceptCardsItems = (block: KbConceptCardsBlock): Array<BlockItemData> => block.cards;

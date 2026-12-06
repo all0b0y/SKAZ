@@ -16,9 +16,11 @@ describe('⌘K', () => {
   it('never shows "Nothing found" before the answer for that query has arrived (QA E8)', async () => {
     renderKb({ world: chatWorld() });
     const dialog = await openK();
-    const seen: string[] = [];
+    const seen: Array<string> = [];
     const observer = new MutationObserver((records) => {
-      for (const record of records) record.addedNodes.forEach((node) => seen.push(node.textContent ?? ''));
+      for (const record of records) {
+        record.addedNodes.forEach((node) => seen.push(node.textContent ?? ''));
+      }
     });
     observer.observe(dialog, { childList: true, subtree: true, characterData: true });
     fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'entropy' } });
@@ -42,7 +44,7 @@ describe('⌘K', () => {
   });
 
   it('↑/↓ keep the highlighted result on screen in a long list (L5)', async () => {
-    const scrolled: string[] = [];
+    const scrolled: Array<string> = [];
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
     try {

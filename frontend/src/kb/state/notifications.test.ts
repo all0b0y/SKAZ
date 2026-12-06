@@ -13,7 +13,7 @@ describe('Notifications long poll (QA E4)', () => {
     const client = {
       notifications: (after?: number, wait?: number) => {
         calls.push([after, wait]);
-        if (calls.length === 1) return Promise.resolve(empty);
+        if (calls.length === 1) { return Promise.resolve(empty); }
         // The second request is the long poll: it stays open (the backend holds it up to WAIT_S).
         return new Promise<KbNotificationFeed>((resolve) => { release = () => resolve(empty); });
       },

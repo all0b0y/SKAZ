@@ -21,7 +21,7 @@ export function CheckProgress({ job, kind, busy, onPause, onResume, onOpenSettin
   onResume: (choice?: KbContinue['decision_choice']) => void;
   onOpenSettings: () => void;
 }) {
-  if (!['queued', 'running', 'paused', 'error'].includes(job.state)) return null;
+  if (!['queued', 'running', 'paused', 'error'].includes(job.state)) { return null; }
   const paused = job.state === 'paused';
   const name = kind === 'weekly' ? 'Weekly check' : 'Repeat check';
   const settings = job.stop_reason === 'science_consent_required' || job.stop_reason === 'openalex_daily_limit';

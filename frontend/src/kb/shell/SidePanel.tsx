@@ -42,10 +42,14 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
   const body = useRef<HTMLDivElement | null>(null);
   const shownSection = useRef(section);
   useLayoutEffect(() => {
-    if (shownSection.current === section) return undefined;
+    if (shownSection.current === section) {
+      return undefined;
+    }
     shownSection.current = section;
     const el = body.current;
-    if (level !== 'full' || !el || typeof el.animate !== 'function') return undefined;
+    if (level !== 'full' || !el || typeof el.animate !== 'function') {
+      return undefined;
+    }
     const fade = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SECTION_FADE_MS, easing: 'ease-out' });
     return () => fade.cancel();
   }, [section, level]);

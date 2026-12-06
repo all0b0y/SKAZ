@@ -39,8 +39,12 @@ export class NativeAudioWriter {
   get needsReconnect(): boolean { return this.failed && !this.stopped && this.rate !== null; }
 
   open(rate = this.rate): Promise<void> {
-    if (this.opening) return this.opening;
-    if (this.connected) return Promise.resolve();
+    if (this.opening) {
+      return this.opening;
+    }
+    if (this.connected) {
+      return Promise.resolve();
+    }
     if (rate === null || (this.rate !== null && rate !== this.rate) || this.stopped) {
       return Promise.reject(new Error('Native recording sample rate is unavailable or changed.'));
     }
@@ -118,15 +122,23 @@ export class NativeAudioWriter {
   }
 
   async finish(action: 'pause' | 'stop'): Promise<void> {
-    if (this.opening) await this.opening;
+    if (this.opening) {
+      await this.opening;
+    }
     if (this.finishing) {
       await this.finishing;
-      if (action === 'stop' && !this.stopped) await this.finish('stop');
+      if (action === 'stop' && !this.stopped) {
+        await this.finish('stop');
+      }
       return;
     }
-    if (this.stopped || (this.paused && action === 'pause')) return;
-    if (this.failed) throw new Error('Native finalization needs an explicit reconnect/retry.');
-    if (!this.connected && !this.paused) return; // capture never acquired a transport
+    if (this.stopped || (this.paused && action === 'pause')) {
+      return;
+    }
+    if (this.failed) {
+      throw new Error('Native finalization needs an explicit reconnect/retry.');
+    }
+    if (!this.connected && !this.paused) { return; } // capture never acquired a transport
     this.finishing = (async () => {
       if (this.connected) {
         const ack = await this.api.endNative(this.sessionId, action);

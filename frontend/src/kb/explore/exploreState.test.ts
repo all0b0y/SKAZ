@@ -3,7 +3,7 @@ import type { KbSearches } from '../../api/kb/types.gen';
 import { exploreState, searchStatus, watchSearches } from './exploreState';
 import { searchFixture } from './test/fixtures';
 
-const list = (...items: ReturnType<typeof searchFixture>[]): KbSearches => ({ items, parallel_limit: 3 });
+const list = (...items: Array<ReturnType<typeof searchFixture>>): KbSearches => ({ items, parallel_limit: 3 });
 
 /** A read the test finishes by hand, so it can decide when each answer arrives. */
 function deferred<T>() {
@@ -109,7 +109,7 @@ describe('EX3 explore state — reading the searches', () => {
 
   it('does not move a map page, and leaves the page alone while a read fails', async () => {
     let fail = false;
-    const store = newStore(async () => { if (fail) throw new Error('offline'); return list(searchFixture('run-1', 'A')); });
+    const store = newStore(async () => { if (fail) { throw new Error('offline'); } return list(searchFixture('run-1', 'A')); });
     await store.getState().refresh();
     store.getState().showSearch('run-1');
     fail = true;

@@ -4,9 +4,9 @@ import type { BridgeApi, BridgeRequest, JsonResponse } from './bridge';
 
 function fakeBridge(handler: (req: BridgeRequest) => JsonResponse<unknown>): {
   bridge: BridgeApi;
-  requests: BridgeRequest[];
+  requests: Array<BridgeRequest>;
 } {
-  const requests: BridgeRequest[] = [];
+  const requests: Array<BridgeRequest> = [];
   const bridge = {
     request: vi.fn(async (req: BridgeRequest) => {
       requests.push(req);
@@ -22,14 +22,14 @@ describe('ApiClient request mapping', () => {
   it('uses the narrow native bridge for PCM and propagates durable-save failures', async () => {
     const { bridge } = fakeBridge(() => ({ ok: true, status: 200, data: null }));
     bridge.openNative = vi.fn<BridgeApi['openNative']>(async () => ({ ok: true, status: 200, data: {
-      connection_id: 'native', sample_rate: 16000, saved_samples: 1600, next_sequence: 1, transcription: 'unavailable',
+      connection_id: 'native', sample_rate: 16_000, saved_samples: 1600, next_sequence: 1, transcription: 'unavailable',
     } }));
     bridge.sendNativeAudio = vi.fn<BridgeApi['sendNativeAudio']>(async () => ({ ok: false, status: 0, detail: 'storage failed' }));
     bridge.endNative = vi.fn<BridgeApi['endNative']>(async () => ({ ok: true, status: 200, data: {
       saved_samples: 1600, transcription_complete: false, status: 'paused',
     } }));
     const api = new ApiClient(bridge);
-    expect((await api.openNative('session', 16000)).next_sequence).toBe(1);
+    expect((await api.openNative('session', 16_000)).next_sequence).toBe(1);
     const pcm = new ArrayBuffer(3200);
     await expect(api.sendNativeAudio('session', { sequence: 1, startSample: 1600 }, pcm)).rejects.toThrow('storage failed');
     expect(bridge.sendNativeAudio).toHaveBeenCalledWith('session', { sequence: 1, startSample: 1600 }, pcm);

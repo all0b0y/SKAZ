@@ -45,7 +45,7 @@ const REMEMBERED_IN = new Set(['profile', 'how-to-work', 'search']);
 
 /** The chip's line: «Remembered: <summary>» for an addition to a built-in, «Updated skill "<title>"» otherwise. */
 export function memoryChipText(part: KbMemoryPart): string {
-  if (part.skill_id === 'me-graph') return 'Saved to Me';
+  if (part.skill_id === 'me-graph') { return 'Saved to Me'; }
   const remembered = REMEMBERED_IN.has(part.skill_id) && (part.action === 'append' || part.action === 'create');
   return remembered ? `Remembered: ${part.summary}` : `Updated skill “${part.skill_title}”`;
 }

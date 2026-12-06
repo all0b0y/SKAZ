@@ -23,7 +23,7 @@ function rect(top: number, height: number): DOMRect {
 
 function stubAnchor(log: HTMLElement, spec: AnchorSpec): void {
   const node = log.querySelector<HTMLElement>(`[data-message-id="${spec.id}"]`);
-  if (!node) throw new Error(`no element for anchor ${spec.id}`);
+  if (!node) { throw new Error(`no element for anchor ${spec.id}`); }
   Object.defineProperty(node, 'getBoundingClientRect', {
     configurable: true,
     value: () => rect(spec.top - log.scrollTop, spec.height),
@@ -34,7 +34,7 @@ function stubAnchor(log: HTMLElement, spec: AnchorSpec): void {
  * Geometry install: runs in the harness's layout effect, so it lands before the hook's passive
  * effects read the layout on mount. `scrollTop` is the user's starting place.
  */
-function makePrepare(anchors: AnchorSpec[], opts: { scrollTop: number; viewport?: number; scrollHeight: number }) {
+function makePrepare(anchors: Array<AnchorSpec>, opts: { scrollTop: number; viewport?: number; scrollHeight: number }) {
   let height = opts.scrollHeight;
   const scrollTo = vi.fn();
   const growTo = (n: number) => { height = n; };
@@ -42,7 +42,7 @@ function makePrepare(anchors: AnchorSpec[], opts: { scrollTop: number; viewport?
     Object.defineProperty(log, 'clientHeight', { value: opts.viewport ?? 600, configurable: true });
     Object.defineProperty(log, 'scrollHeight', { get: () => height, configurable: true });
     Object.defineProperty(log, 'getBoundingClientRect', { value: () => rect(0, opts.viewport ?? 600), configurable: true });
-    for (const spec of anchors) stubAnchor(log, spec);
+    for (const spec of anchors) { stubAnchor(log, spec); }
     log.scrollTo = scrollTo as unknown as HTMLElement['scrollTo'];
     log.scrollTop = opts.scrollTop;
   };
@@ -50,14 +50,14 @@ function makePrepare(anchors: AnchorSpec[], opts: { scrollTop: number; viewport?
 }
 
 function Harness({ ids, prepare, reduced, search = A2, frozen }: {
-  ids: string[];
+  ids: Array<string>;
   prepare?: (log: HTMLElement) => void;
   reduced?: boolean;
   search?: string;
   frozen?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  useLayoutEffect(() => { if (prepare && scrollRef.current) prepare(scrollRef.current); }, [prepare]);
+  useLayoutEffect(() => { if (prepare && scrollRef.current) { prepare(scrollRef.current); } }, [prepare]);
   const anchors = useReplyAnchors(scrollRef, ids, { reducedMotion: reduced, frozen });
   return (
     <div style={{ position: 'relative' }}>
@@ -254,7 +254,7 @@ describe('↑/↓ navigate answers only outside inputs', () => {
 
 describe('streaming: stable ids, the user\'s place kept, explicit return to the latest', () => {
   it('a new reply gets its dot without moving the view; the return button goes to the newest', async () => {
-    const frames: FrameRequestCallback[] = [];
+    const frames: Array<FrameRequestCallback> = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.push(cb); return frames.length; });
     vi.stubGlobal('cancelAnimationFrame', () => {});
     const { prepare, scrollTo: spy, growTo } = makePrepare(

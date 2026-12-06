@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbChat, KbWebSearchPart } from '../../api/kb/types.gen';
-import { chatMessage, type FakeWorld } from '../test/fakeKb';
+import { chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import { ago, chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 import type { AnyMessagePart } from '../api/permissions';
@@ -19,7 +20,7 @@ function part(id: string, extra: Partial<KbWebSearchPart> = {}): KbWebSearchPart
   };
 }
 
-function world(parts: AnyMessagePart[], streaming = false): FakeWorld {
+function world(parts: Array<AnyMessagePart>, streaming = false): FakeWorld {
   const w = chatWorld();
   const chat: KbChat = {
     id: 'c30', title: 'Wiki trust', pinned: false, engine: 'codex', model: 'gpt', effort: 'medium', created_at: ago(9), updated_at: ago(1),

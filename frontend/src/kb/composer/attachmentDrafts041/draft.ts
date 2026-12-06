@@ -12,7 +12,7 @@ export type DraftAttachment = Attachment & {
 };
 
 export interface Draft {
-  readonly attachments: readonly DraftAttachment[];
+  readonly attachments: ReadonlyArray<DraftAttachment>;
   readonly sending: boolean;
   readonly error: string | null;
 }
@@ -45,7 +45,7 @@ export interface DraftFile {
   load: () => Promise<PreparedAttachment>;
 }
 
-type DraftUpdate = (items: readonly DraftAttachment[]) => readonly DraftAttachment[];
+type DraftUpdate = (items: ReadonlyArray<DraftAttachment>) => ReadonlyArray<DraftAttachment>;
 
 interface AttachmentDraftState {
   readonly drafts: ReadonlyMap<string, Draft>;
@@ -55,9 +55,9 @@ interface AttachmentDraftState {
   setError(chatId: string, error: string | null): void;
   move(source: string, destination: string): void;
   resolveVideo(chatId: string, itemKey: string, proceed: boolean): boolean;
-  addFiles(chatId: string, files: readonly DraftFile[], inWiki: boolean, replaceKey?: string): Promise<void>;
+  addFiles(chatId: string, files: ReadonlyArray<DraftFile>, inWiki: boolean, replaceKey?: string): Promise<void>;
   addExternal(
-    chatId: string, source: ExternalAttachmentSource, files: readonly File[], intake: AttachmentIntake, inWiki: boolean,
+    chatId: string, source: ExternalAttachmentSource, files: ReadonlyArray<File>, intake: AttachmentIntake, inWiki: boolean,
   ): Promise<void>;
 }
 
@@ -74,10 +74,10 @@ export function createAttachmentDraftStore() {
     const changeDraft = (chatId: string, change: (draft: Draft) => Draft) => set((state) => {
       const previous = state.getDraft(chatId);
       const draft = change(previous);
-      if (draft === previous) return state;
+      if (draft === previous) { return state; }
       const drafts = new Map(state.drafts);
-      if (draft.attachments.length || draft.sending || draft.error) drafts.set(chatId, draft);
-      else drafts.delete(chatId);
+      if (draft.attachments.length || draft.sending || draft.error) { drafts.set(chatId, draft); }
+      else { drafts.delete(chatId); }
       return { drafts };
     });
     const loadFile = async (chatId: string, item: DraftAttachment, load: DraftFile['load']) => {
@@ -87,7 +87,7 @@ export function createAttachmentDraftStore() {
         if ('importVideo' in added) {
           outcome = { state: 'confirming', name: added.name, importVideo: added.importVideo };
         } else {
-          if (!added.id) throw new Error('The file could not be saved to Materials.');
+          if (!added.id) { throw new Error('The file could not be saved to Materials.'); }
           outcome = {
             state: 'ready',
             materialId: added.id,
@@ -103,7 +103,7 @@ export function createAttachmentDraftStore() {
         outcome = { state: 'failed', error: errorText(error) };
       }
       get().update(chatId, (items) => {
-        if (!items.some((entry) => entry.key === item.key && entry.state === 'adding')) return items;
+        if (!items.some((entry) => entry.key === item.key && entry.state === 'adding')) { return items; }
         const confirming = outcome.state === 'confirming';
         return items
           .filter((entry) => confirming || entry.key !== item.replaceKey)
@@ -114,23 +114,23 @@ export function createAttachmentDraftStore() {
     };
     const scheduleLoad = async (chatId: string, item: DraftAttachment, load: DraftFile['load']) => {
       // Share the limit across drafts and batches, including a video after explicit confirmation.
-      if (activeLoads >= MAX_ACTIVE_FILE_LOADS) await new Promise<void>((resolve) => { waiting.push(resolve); });
-      else activeLoads++;
+      if (activeLoads >= MAX_ACTIVE_FILE_LOADS) { await new Promise<void>((resolve) => { waiting.push(resolve); }); }
+      else { activeLoads++; }
       try {
         if (get().getDraft(chatId).attachments.some((entry) => entry.key === item.key && entry.state === 'adding')) {
           await loadFile(chatId, item, load);
         }
       } finally {
         const next = waiting.shift();
-        if (next) next(); // Transfer the slot to the oldest queued file.
-        else activeLoads--;
+        if (next) { next(); } // Transfer the slot to the oldest queued file.
+        else { activeLoads--; }
       }
     };
     const addFiles: AttachmentDraftState['addFiles'] = async (chatId, files, inWiki, replaceKey) => {
-      if (!files.length || get().getDraft(chatId).sending) return;
+      if (!files.length || get().getDraft(chatId).sending) { return; }
       const { attachments } = get().getDraft(chatId);
       const replaced = attachments.find((item) => item.key === replaceKey && item.state === 'failed');
-      if (replaceKey && (!replaced || attachments.some((item) => item.replaceKey === replaceKey))) return;
+      if (replaceKey && (!replaced || attachments.some((item) => item.replaceKey === replaceKey))) { return; }
       const pending = files.map(({ name, load }) => {
         const item: DraftAttachment = {
           key: `external-att-${++nextKey}`,
@@ -162,7 +162,7 @@ export function createAttachmentDraftStore() {
         error === draft.error ? draft : { ...draft, error }),
       move: (source, destination) => set((state) => {
         const draft = state.drafts.get(source);
-        if (!draft) return state;
+        if (!draft) { return state; }
         const drafts = new Map(state.drafts);
         drafts.delete(source);
         drafts.set(destination, draft);
@@ -172,7 +172,7 @@ export function createAttachmentDraftStore() {
         const { getDraft, update } = get();
         const draft = getDraft(chatId);
         const item = draft.attachments.find((entry) => entry.key === itemKey && entry.state === 'confirming');
-        if (draft.sending || !item?.importVideo) return false;
+        if (draft.sending || !item?.importVideo) { return false; }
         if (!proceed) {
           update(chatId, (items) => items.filter((entry) => entry.key !== itemKey));
         } else {
@@ -208,8 +208,8 @@ export function canAddAttachmentToWiki(item: DraftAttachment): boolean {
 }
 
 /** Check both in the send handler and when presenting the send control. */
-export function attachmentSendBlocker(items: readonly DraftAttachment[]): string | null {
-  if (items.some((item) => item.state === 'confirming')) return 'Confirm or cancel the video import before sending.';
+export function attachmentSendBlocker(items: ReadonlyArray<DraftAttachment>): string | null {
+  if (items.some((item) => item.state === 'confirming')) { return 'Confirm or cancel the video import before sending.'; }
   const failed = items.find((item) => item.state === 'failed');
   if (failed) {
     const reason = failed.error || 'Attachment failed.';

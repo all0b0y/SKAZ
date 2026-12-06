@@ -39,7 +39,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
   const saveToWiki = async () => {
     const res = await chats.getState().saveChat(chat.id);
     if (!res.ok) { onNotice(`Couldn’t save to the wiki: ${res.error}`); return; }
-    onNotice(savedText(res.value), res.value.warning ? 10000 : undefined);
+    onNotice(savedText(res.value), res.value.warning ? 10_000 : undefined);
     open({ type: 'page', id: res.value.id });
   };
 
@@ -50,7 +50,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
       <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Chat actions" className="kb-reader-menu" items={[
         {
           id: 'pin', label: chat.pinned ? 'Unpin' : 'Pin', icon: chat.pinned ? 'unpin' : 'pin',
-          onSelect: async () => { const r = await chats.getState().setPinned(chat.id, !chat.pinned); if (!r.ok) onNotice(r.error); },
+          onSelect: async () => { const r = await chats.getState().setPinned(chat.id, !chat.pinned); if (!r.ok) { onNotice(r.error); } },
         },
         ...(onRename ? [{ id: 'overview', label: overview ? 'Close the chat overview' : 'Chat overview', icon: 'panelRight' as const,
           onSelect: () => overview ? ui.getState().closeDoc() : ui.getState().openOverview(chat.id) }] : []),
@@ -64,7 +64,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
         <Popover open={renaming} onClose={() => setRenaming(false)} anchorRef={anchor} label="Rename chat" placement="bottom-end" width={280}>
           <RenameForm title={chat.title} onCancel={() => setRenaming(false)} onSave={async (title) => {
             const r = await chats.getState().rename(chat.id, title);
-            if (!r.ok) return r.error;
+            if (!r.ok) { return r.error; }
             setRenaming(false);
             return null;
           }} />
@@ -101,10 +101,10 @@ export function RenameForm({ title, onSave, onCancel, label = 'Chat name' }: {
   /** Esc already decided; the blur that follows must not save. */
   const settled = useRef(false);
   const commit = async (fromBlur: boolean) => {
-    if (settled.current) return;
+    if (settled.current) { return; }
     const next = value.trim();
     // Leaving the field (QA D7) saves a real change and drops an empty or unchanged one.
-    if (!next) { if (fromBlur) { settled.current = true; onCancel(); } else setError('Enter a name.'); return; }
+    if (!next) { if (fromBlur) { settled.current = true; onCancel(); } else { setError('Enter a name.'); } return; }
     if (next === title) { settled.current = true; onCancel(); return; }
     settled.current = true;
     const problem = await onSave(next);

@@ -2,7 +2,8 @@ import type { KbMessagePart } from '../../api/kb/types.gen';
 import type { KbServices } from '../state/context';
 import { citationRef } from '../state/document';
 import type { Prefs } from '../state/prefs';
-import { ANSWER_CHAT, type BoardWorldId } from '../test/boardWorlds';
+import { ANSWER_CHAT } from '../test/boardWorlds';
+import type { BoardWorldId } from '../test/boardWorlds';
 import type { FakeWorld } from '../test/fakeKb';
 
 /**
@@ -23,13 +24,13 @@ export interface BoardScreen {
 function firstCitation(world: FakeWorld) {
   const answer = world.chats.find((c) => c.id === ANSWER_CHAT)?.messages.find((m) => m.role === 'assistant');
   const part = answer?.parts.find((p): p is Extract<KbMessagePart, { type: 'cite' }> => p.type === 'cite');
-  if (!part) throw new Error('The answered chat has no citation');
+  if (!part) { throw new Error('The answered chat has no citation'); }
   return part.citation;
 }
 
 const openChat = (id: string) => (s: KbServices) => { s.chats.getState().open(id); };
 
-export const SCREENS: readonly BoardScreen[] = [
+export const SCREENS: ReadonlyArray<BoardScreen> = [
   { id: 'chat', title: 'Chat with an answer', world: 'chat', prefs: { section: 'chats' }, prepare: openChat(ANSWER_CHAT) },
   {
     id: 'chat-source', title: 'Chat + material opened from a citation', world: 'chat', prefs: { section: 'chats' },

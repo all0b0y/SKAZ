@@ -18,7 +18,7 @@ describe('Folded blocks in chats (U2-a): one choice per block, kept across resta
 
   it('keeps only the newest choices and ignores a broken record', () => {
     const store = createFoldsStore(localStorage);
-    for (let i = 0; i < FOLDS_MAX + 5; i += 1) store.getState().setFolded(`study:${i}`, true);
+    for (let i = 0; i < FOLDS_MAX + 5; i += 1) { store.getState().setFolded(`study:${i}`, true); }
     const kept = JSON.parse(localStorage.getItem(FOLDS_KEY)!) as Record<string, boolean>;
     expect(Object.keys(kept)).toHaveLength(FOLDS_MAX);
     expect(kept['study:0']).toBeUndefined();

@@ -25,7 +25,7 @@ interface Renderer<B extends BlockData> {
   name: string;
   View: ComponentType<{ block: B; blockId: string }>;
   /** Every drawn item, in reading order (their sources make the chip row). */
-  items: (block: B) => BlockItemData[];
+  items: (block: B) => Array<BlockItemData>;
 }
 
 type Renderers = { [K in BlockData['kind']]: Renderer<Extract<BlockData, { kind: K }>> };

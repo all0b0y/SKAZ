@@ -1,8 +1,10 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import type { KbInstallTask, KbWebSearchPart } from '../frontend/src/api/kb/types.gen';
 import type { createServices } from '../frontend/src/kb/state/context';
 import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
@@ -26,7 +28,7 @@ test.beforeAll(async () => {
     server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
   await server.listen();
   const address = server.httpServer!.address();
-  if (!address || typeof address !== 'object') throw new Error('No fixture server address');
+  if (!address || typeof address !== 'object') { throw new Error('No fixture server address'); }
   base = `http://127.0.0.1:${address.port}`;
 });
 test.afterAll(async () => { await server?.close(); });
@@ -96,7 +98,7 @@ async function outcome(page: Page, state: 'done' | 'error' | 'stopped' | 'unknow
   await page.evaluate((state) => {
     const f = (window as unknown as Host).__kbFake;
     const part = f.world.chats.find((c) => c.id === 'c1')!.messages[0]!.parts.find((p) => p.type === 'web_search')!;
-    if (part.type !== 'web_search') throw new Error('Missing fixture search');
+    if (part.type !== 'web_search') { throw new Error('Missing fixture search'); }
     part.execution = state;
     part.duration_ms = state === 'unknown' ? null : 640;
     part.execution_error = state === 'error' ? 'Web search could not be completed. Check the search agent and try again.' : null;
@@ -109,17 +111,17 @@ async function capture(page: Page, name: string) {
   await page.screenshot({ path: path.join(shots, `${name}.png`) });
 }
 
-for (const theme of ['light', 'dark'] as const) for (const motion of ['full', 'calm', 'off'] as const) for (const size of sizes) {
+for (const theme of ['light', 'dark'] as const) { for (const motion of ['full', 'calm', 'off'] as const) { for (const size of sizes) {
   test(`N9 execution and installation — ${theme} ${motion} ${size.width}`, async ({ page }) => {
     await page.setViewportSize(size);
-    const errors: string[] = [];
+    const errors: Array<string> = [];
     page.on('pageerror', (error) => errors.push(String(error)));
-    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('console', (message) => { if (message.type() === 'error') { errors.push(message.text()); } });
     await open(page, theme, motion);
     const card = await web(page);
     const canvas = card.locator('[data-stipple-globe] canvas');
     const before = Number(await canvas.getAttribute('data-n9-paints'));
-    if (motion !== 'off') await expect.poll(async () => Number(await canvas.getAttribute('data-n9-paints'))).toBeGreaterThan(before + 1);
+    if (motion !== 'off') { await expect.poll(async () => Number(await canvas.getAttribute('data-n9-paints'))).toBeGreaterThan(before + 1); }
     else { await page.waitForTimeout(150); expect(Number(await canvas.getAttribute('data-n9-paints'))).toBe(before); }
     const tag = `${theme}-${motion}-${size.width}`;
     await capture(page, `searching-${tag}`);
@@ -188,7 +190,7 @@ for (const theme of ['light', 'dark'] as const) for (const motion of ['full', 'c
     expect(calls.filter((c) => c.method === 'POST' && c.path.endsWith('/cancel'))).toHaveLength(1);
     expect(errors).toEqual([]);
   });
-}
+} } }
 
 test('system reduced motion keeps a static running globe even with the full knob', async ({ page }) => {
   await open(page, 'dark', 'full', true);

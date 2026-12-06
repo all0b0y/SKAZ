@@ -42,8 +42,8 @@ const api: BridgeApi = {
   saveTextFile(file: TextFileSave): Promise<{ saved: boolean; path?: string }> {
     return ipcRenderer.invoke(CHANNELS.saveTextFile, { suggested_name: file.suggested_name, text: file.text }) as Promise<{ saved: boolean; path?: string }>;
   },
-  chooseMaterialFiles(): Promise<MaterialFileChoice[]> {
-    return ipcRenderer.invoke(CHANNELS.chooseMaterialFiles) as Promise<MaterialFileChoice[]>;
+  chooseMaterialFiles(): Promise<Array<MaterialFileChoice>> {
+    return ipcRenderer.invoke(CHANNELS.chooseMaterialFiles) as Promise<Array<MaterialFileChoice>>;
   },
   nativeIntake: createPreloadIntakeBoundary({
     getPathForFile: (file) => webUtils.getPathForFile(file),
@@ -124,7 +124,7 @@ const api: BridgeApi = {
   },
   onPrepareQuit(listener) {
     const handler = (_event: unknown, id: unknown): void => {
-      if (!Number.isSafeInteger(id)) return;
+      if (!Number.isSafeInteger(id)) { return; }
       void Promise.resolve().then(listener).then(
         (saved) => ipcRenderer.send(CHANNELS.quitPrepared, id, saved === true),
         () => ipcRenderer.send(CHANNELS.quitPrepared, id, false),

@@ -1,10 +1,15 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useStore } from 'zustand';
-import { DiagramSelectProvider, type DiagramSelect } from '../../ui/markdown/Diagram';
-import { attachSelection, type Attached } from './items';
+import { DiagramSelectProvider } from '../../ui/markdown/Diagram';
+import type { DiagramSelect } from '../../ui/markdown/Diagram';
+import { attachSelection } from './items';
+import type { Attached } from './items';
 import { markDiagram } from './mermaid';
-import { diagramId, type Selection } from './model';
-import { createSelectionStore, type SelectionState, type SelectionStore } from './store';
+import { diagramId } from './model';
+import type { Selection } from './model';
+import { createSelectionStore } from './store';
+import type { SelectionState, SelectionStore } from './store';
 
 /**
  * P2: one selection per open chat (ChatView provides it; the composer and the answers share it).
@@ -50,14 +55,14 @@ export function AnswerSelectScope({ messageId, children }: { messageId: string; 
   const scope = useMemo(() => (store ? { messageId, store } : null), [messageId, store]);
   const diagram = useMemo<DiagramSelect | null>(() => (scope ? (host, source) => {
     const svg = host.querySelector('svg');
-    if (!svg || !markDiagram(svg, source)) return () => {};
+    if (!svg || !markDiagram(svg, source)) { return () => {}; }
     const blockId = diagramId(source);
     host.setAttribute('data-block-id', blockId); // like every block root: the chip finds it
     const { detach } = attachSelection(host, { message_id: scope.messageId, block_id: blockId, kind: 'diagram', title: null },
       scope.store);
     return () => { detach(); host.removeAttribute('data-block-id'); };
   } : null), [scope]);
-  if (!scope) return <AnswerIdContext.Provider value={messageId}>{children}</AnswerIdContext.Provider>;
+  if (!scope) { return <AnswerIdContext.Provider value={messageId}>{children}</AnswerIdContext.Provider>; }
   return (
     <AnswerIdContext.Provider value={messageId}>
       <AnswerContext.Provider value={scope}>
@@ -76,7 +81,7 @@ export function useSelectableBlock(ref: RefObject<HTMLElement | null>, blockId: 
   const attached = useRef<Attached | null>(null);
   useEffect(() => {
     const root = ref.current;
-    if (!scope || !root) return undefined;
+    if (!scope || !root) { return undefined; }
     const handle = attachSelection(root, { message_id: scope.messageId, block_id: blockId, kind: 'block', title: title ?? null },
       scope.store);
     attached.current = handle;

@@ -29,9 +29,9 @@ export function QuickQuestions({ disabledReason, onAsk, onPrefill }: {
             title={disabled ? undefined : q.label}
             aria-describedby={disabled ? reasonId : undefined}
             onClick={() => {
-              if (disabled) return;
-              if ('ask' in q) onAsk(q.ask);
-              else onPrefill(q.prefill);
+              if (disabled) { return; }
+              if ('ask' in q) { onAsk(q.ask); }
+              else { onPrefill(q.prefill); }
             }}>
             {q.label}
           </button>

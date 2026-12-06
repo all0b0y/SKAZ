@@ -79,7 +79,7 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
     try { await work(); reload(); } catch (e) { setError(errorText(e)); }
   };
   const shelf = state.value ?? { decks: [], tests: [], archived: [] };
-  const list = (entries: KbStudyShelfEntry[], kind: 'deck' | 'test', label: string) => (entries.length === 0
+  const list = (entries: Array<KbStudyShelfEntry>, kind: 'deck' | 'test', label: string) => (entries.length === 0
     ? !wikiEmpty && <EmptyState icon={PAGE_KIND_ICON[kind]} title={`No ${label} yet`} compact>{EMPTY_HINT[kind]}</EmptyState>
     : <ul className="kb-list" aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
   return (

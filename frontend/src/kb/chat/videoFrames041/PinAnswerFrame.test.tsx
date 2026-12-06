@@ -17,7 +17,7 @@ it.each(['allowed', 'expired'] as const)('pins only the selected answer frame (%
   answer.parts.unshift({ type: 'text', text: 'A frame shows the result. [Video frame at 00:11.000](https://vimeo.com/11111111#t=11s)\n\n' });
   const { bridge } = createFakeBridge(world);
   const request = bridge.request.bind(bridge);
-  const writes: string[] = [];
+  const writes: Array<string> = [];
   const common = { message_id: answer.id, material_id: 'mat-report', label: 'Lecture', pinned: false };
   const frames = [
     { ...common, frame_id: 'vis-one', timestamp_ms: 11_000 },

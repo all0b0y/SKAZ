@@ -30,7 +30,7 @@ class PcmForwarder extends AudioWorkletProcessor {
   }
 
   flush() {
-    if (this.filled === 0) return;
+    if (this.filled === 0) { return; }
     // Copy out: the batch buffer is reused for the next frames.
     this.port.postMessage(this.batch.slice(0, this.filled));
     this.filled = 0;
@@ -47,7 +47,7 @@ class PcmForwarder extends AudioWorkletProcessor {
         this.batch.set(channel.subarray(offset, offset + count), this.filled);
         this.filled += count;
         offset += count;
-        if (this.filled === this.batch.length) this.flush();
+        if (this.filled === this.batch.length) { this.flush(); }
       }
     }
     return true;

@@ -13,7 +13,7 @@ function attachment(key: string, more: Partial<DraftAttachment> = {}): DraftAtta
   };
 }
 
-function Harness({ initial }: { initial: DraftAttachment[] }) {
+function Harness({ initial }: { initial: Array<DraftAttachment> }) {
   const [items, setItems] = useState(initial);
   return <AttachmentDraftStrip
     items={items}

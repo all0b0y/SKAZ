@@ -10,11 +10,11 @@ test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both
   test.setTimeout(120_000);
   const profile = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'skaz-041-tools-')));
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'skaz-041-vendor-home-')));
-  const methods: string[] = [];
+  const methods: Array<string> = [];
   let toolName = 'create_note';
   const fixture = createServer(async (req, res) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const chunks: Array<Buffer> = [];
+    for await (const chunk of req) { chunks.push(Buffer.from(chunk)); }
     const body = JSON.parse(Buffer.concat(chunks).toString());
     methods.push(body.method);
     if (!('id' in body)) { res.writeHead(202).end(); return; }
@@ -25,7 +25,7 @@ test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both
   });
   await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
   const address = fixture.address();
-  if (!address || typeof address === 'string') throw new Error('Missing fixture port');
+  if (!address || typeof address === 'string') { throw new Error('Missing fixture port'); }
   const url = 'http://127.0.0.1:' + address.port + '/mcp';
   const bin = path.join(home, 'bin');
   mkdirSync(bin);
@@ -74,7 +74,7 @@ test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both
           for (const allow of [false, true]) {
             const conversation = page.getByRole('log', { name: 'Conversation' });
             const box = await conversation.boundingBox();
-            if (!box) throw new Error('Chat is not visible');
+            if (!box) { throw new Error('Chat is not visible'); }
             const drag = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 3),
               data: { items: [], files: [skill], dragOperationsMask: 1 } };
             const cdp = await page.context().newCDPSession(page);
@@ -93,7 +93,7 @@ test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both
             await expect(card).toHaveCSS('opacity', '1');
             await page.screenshot({ path: info.outputPath(allow ? 'install-allow.png' : 'install-deny.png') });
             await decision.getByRole('button', { name: allow ? 'Allow' : 'Deny', exact: true }).click();
-            if (!allow) await conversation.getByRole('button', { name: 'Send', exact: true }).click();
+            if (!allow) { await conversation.getByRole('button', { name: 'Send', exact: true }).click(); }
             await expect(conversation.getByText(allow ? 'Installed Lecture brief.' : 'Skill installation skipped.', { exact: true })).toBeVisible();
           }
           await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');

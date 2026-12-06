@@ -13,7 +13,7 @@ const openSettings = async () => {
   return screen.findByRole('dialog', { name: 'Settings' });
 };
 type Call = { method: string; path: string; body?: unknown };
-const lastPut = (calls: Call[]) => [...calls].reverse().find((c) => c.method === 'PUT' && c.path === '/kb/settings/search')?.body as Record<string, unknown> | undefined;
+const lastPut = (calls: Array<Call>) => [...calls].reverse().find((c) => c.method === 'PUT' && c.path === '/kb/settings/search')?.body as Record<string, unknown> | undefined;
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
 describe('site names', () => {
@@ -121,7 +121,9 @@ describe('Settings → Search (N7)', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'PUT' && req.path === '/kb/settings/search') await held;
+      if (req.method === 'PUT' && req.path === '/kb/settings/search') {
+        await held;
+      }
       return request(req);
     });
     try {

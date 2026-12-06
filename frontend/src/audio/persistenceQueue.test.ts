@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PersistenceQueue, type PersistedAudioAck } from './persistenceQueue';
+import { PersistenceQueue } from './persistenceQueue';
+import type { PersistedAudioAck } from './persistenceQueue';
 import type { AudioChunk } from './persistenceQueue';
 
 const chunk = (sequence: number, bytes = [sequence, 0, sequence + 1]): AudioChunk => ({
@@ -21,7 +22,7 @@ const ack = (sequence: number, duplicate = false): PersistedAudioAck => ({
 
 describe('PersistenceQueue durable FIFO', () => {
   it('stores exact WAV bytes in sequence order and releases them only after ACK', async () => {
-    const seen: Array<{ sequence: number; bytes: number[] }> = [];
+    const seen: Array<{ sequence: number; bytes: Array<number> }> = [];
     const stored = vi.fn();
     const queue = new PersistenceQueue({
       store: async (item) => {
@@ -64,7 +65,7 @@ describe('PersistenceQueue durable FIFO', () => {
   it('blocks FIFO on storage failure, retains a bounded exact backlog, and succeeds on explicit retry', async () => {
     let fail = true;
     const stopCapture = vi.fn();
-    const seen: number[][] = [];
+    const seen: Array<Array<number>> = [];
     const queue = new PersistenceQueue({
       maxAttempts: 1,
       maxPending: 2,

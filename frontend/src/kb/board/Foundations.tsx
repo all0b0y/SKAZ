@@ -3,7 +3,8 @@ import { m } from 'motion/react';
 import { Icon, ICON_NAMES } from '../ui';
 import { EXIT, SPRING_LARGE, SPRING_SMALL } from '../ui/motion';
 import type { CssAudit } from './audit';
-import { themeValue, type TokenBlocks, type TokenGroup } from './tokens';
+import { themeValue } from './tokens';
+import type { TokenBlocks, TokenGroup } from './tokens';
 import { fmtHex, hue, hueDistance, lightness, ratio, useResolvedColors } from './resolve';
 
 /** Layer 1 of the design board: tokens as they resolve in this frame's theme and text size. */
@@ -44,7 +45,7 @@ const HUE_TOKENS = ['--kb-accent', '--kb-fx-accent', '--kb-folder-1', '--kb-fold
 const need = (kind: 'text' | 'graphic' | 'line') => (kind === 'text' ? 4.5 : kind === 'graphic' ? 3 : 0);
 
 function Ratio({ value, min }: { value: number | null; min: number }) {
-  if (value === null) return <span className="kb-board__ratio">—</span>;
+  if (value === null) { return <span className="kb-board__ratio">—</span>; }
   const verdict = min === 0 ? 'info' : value >= min ? 'pass' : 'fail';
   return <span className={`kb-board__ratio is-${verdict}`} data-verdict={verdict}>{value.toFixed(2)}</span>;
 }
@@ -61,7 +62,7 @@ export function Section({ id, title, note, children }: { id: string; title: stri
 
 export interface FoundationsProps {
   blocks: TokenBlocks;
-  groups: Record<TokenGroup, string[]>;
+  groups: Record<TokenGroup, Array<string>>;
   audit: CssAudit;
   theme: 'light' | 'dark';
   size: 's' | 'm' | 'l';
@@ -74,7 +75,7 @@ export function Foundations({ blocks, groups, audit, theme, size }: FoundationsP
    *  shows its px at density 1, the rest of its formula is the density rounding). */
   const literal = (name: string) => {
     const step = /^--kb-sp-(\d+)$/.exec(name);
-    if (step) return `${step[1]}px × density`;
+    if (step) { return `${step[1]}px × density`; }
     const raw = (size !== 'm' ? blocks.textSize[size]?.get(name) : undefined) ?? blocks.light.get(name);
     return raw === undefined ? '—' : themeValue(raw, theme);
   };
@@ -109,8 +110,8 @@ export function Foundations({ blocks, groups, audit, theme, size }: FoundationsP
               <span>{fmtHex(colors.get(name))}</span>
               {(() => {
                 const v = blocks.light.get(name) ?? '';
-                if (v.includes('color-mix')) return <span className="kb-board__tag">mix</span>;
-                if (!v.includes('light-dark')) return <span className="kb-board__tag">same</span>;
+                if (v.includes('color-mix')) { return <span className="kb-board__tag">mix</span>; }
+                if (!v.includes('light-dark')) { return <span className="kb-board__tag">same</span>; }
                 return null;
               })()}
             </div>
@@ -220,7 +221,7 @@ export function Foundations({ blocks, groups, audit, theme, size }: FoundationsP
           <div className="kb-board__col">
             <h3 className="kb-board__h3">Literal colours · {audit.colors.length}</h3>
             <ul className="kb-board__list">
-              {Object.entries(audit.colors.reduce<Record<string, string[]>>((acc, c) => { (acc[c.file] ??= []).push(c.value); return acc; }, {}))
+              {Object.entries(audit.colors.reduce<Record<string, Array<string>>>((acc, c) => { (acc[c.file] ??= []).push(c.value); return acc; }, {}))
                 .sort((a, b) => b[1].length - a[1].length)
                 .map(([file, values]) => <li key={file}><b>{file}</b> {values.length}: {[...new Set(values)].join(', ')}</li>)}
             </ul>

@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 
 // Web results v1 «Folded line + quiet rows» (confirmed 2026-10-21) in a real browser on the shared fake
 // backend: folded by default, quiet title · site rows, the Add to wiki icon on hover, «In library»,
@@ -24,11 +26,11 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 async function seed() {
   await page.evaluate(({ links }) => {
-    type W = { chats: Array<{ id: string; title: string; messages: unknown[]; cursor: number; engine: string }> };
+    type W = { chats: Array<{ id: string; title: string; messages: Array<unknown>; cursor: number; engine: string }> };
     const world = (window as unknown as { __kbFake: { world: W } }).__kbFake.world;
     const c1 = world.chats.find((c) => c.id === 'c1')!;
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
@@ -87,7 +89,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
