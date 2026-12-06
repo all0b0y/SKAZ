@@ -28,9 +28,9 @@ const reactProps = (el: Element): Record<string, unknown> => {
 function holdLeaveTimer(ms: number) {
   const real = window.setTimeout.bind(window);
   const held: Array<() => void> = [];
-  vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+  vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: Array<unknown>) => {
     if (delay === ms && typeof fn === 'function') {
-      held.push(() => (fn as (...a: unknown[]) => void)(...args));
+      held.push(() => (fn as (...a: Array<unknown>) => void)(...args));
       return 0;
     }
     return real(fn, delay, ...args);

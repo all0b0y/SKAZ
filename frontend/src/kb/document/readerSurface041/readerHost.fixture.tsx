@@ -20,7 +20,7 @@ docs.wikiFiles = {
 };
 if (params.has('withoutNotesCitations')) {
   const notes = docs.pages.find((page) => page.id === 'p-note8')!;
-  for (const block of notes.blocks) block.citations = [];
+  for (const block of notes.blocks) { block.citations = []; }
 }
 const fake = createBrowserFake({ ...docs, chats: chats.chats });
 const services = createServices(fake.bridge, localStorage, { capture: null });

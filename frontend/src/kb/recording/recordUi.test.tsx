@@ -73,13 +73,13 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
 
   it('the level bars are REDRAWN from the real level: taller bars with sound, 2-px bars in silence', async () => {
     // A recording 2D context for the speech canvas only (36×14 css px); every other canvas keeps jsdom's null.
-    const bars: number[][] = [];
-    const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn((...a: number[]) => { if (a[2] === SPEECH_BAR_W) bars.at(-1)?.push(a[3]!); }), fillStyle: '' };
+    const bars: Array<Array<number>> = [];
+    const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn((...a: Array<number>) => { if (a[2] === SPEECH_BAR_W) { bars.at(-1)?.push(a[3]!); } }), fillStyle: '' };
     const speech = (el: HTMLCanvasElement) => el.classList.contains('kb-fx-speech');
     const realGet = HTMLCanvasElement.prototype.getContext;
     const realRect = HTMLCanvasElement.prototype.getBoundingClientRect;
-    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, ...a: unknown[]) {
-      return speech(this) ? (ctx as never) : (realGet as (...x: unknown[]) => never).apply(this, a);
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, ...a: Array<unknown>) {
+      return speech(this) ? (ctx as never) : (realGet as (...x: Array<unknown>) => never).apply(this, a);
     });
     const rect = vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLCanvasElement) {
       return speech(this) ? ({ width: 36, height: 14, left: 0, top: 0, right: 36, bottom: 14, x: 0, y: 0, toJSON: () => ({}) }) : realRect.apply(this);
@@ -202,12 +202,12 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
       const reads = () => fake.calls.filter((c) => c.method === 'GET' && c.path === `/kb/materials/${id}`).length;
       const before = reads();
       material.fragments.push({ ...structuredClone(fake.world.materials[0]!.fragments[0]!), id: `${id}-seg-1`, seg: 1,
-        text: 'So the entropy of a closed system never decreases.', speaker: 'Speaker 1', start_ms: 0, end_ms: 9_000 });
+        text: 'So the entropy of a closed system never decreases.', speaker: 'Speaker 1', start_ms: 0, end_ms: 9000 });
       fake.world.liveOpen = 'Why is that?';
       await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
       await within(live).findByText('Why is that?');
       expect(live).toHaveTextContent('So the entropy of a closed system never decreases.');
-      expect(live.textContent!.split('So the entropy of a closed system').length - 1).toBe(1);
+      expect(live.textContent.split('So the entropy of a closed system').length - 1).toBe(1);
       expect(reads()).toBe(before); // the tail came with the live answer, not the whole material
     } finally {
       vi.useRealTimers();

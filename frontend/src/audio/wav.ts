@@ -9,8 +9,8 @@ const PCM_FORMAT = 1;
 const CHANNELS = 1;
 const BITS_PER_SAMPLE = 16;
 
-const PCM16_MAX = 32767;
-const PCM16_MIN = -32768;
+const PCM16_MAX = 32_767;
+const PCM16_MIN = -32_768;
 
 /** Convert normalized float samples (-1..1) to clamped signed 16-bit PCM. */
 export function floatToPcm16(samples: Float32Array): Int16Array {

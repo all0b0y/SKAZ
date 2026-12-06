@@ -1,12 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { KbChatSummary, KbSearchResults } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
-import { Icon, Modal, type IconName } from '../ui';
+import { Icon, Modal } from '../ui';
+import type { IconName } from '../ui';
 import { KIND_ICON } from '../library/materialMeta';
 import { Highlight, Snippet } from '../ui/Highlight';
 import { clock, shortTime } from '../ui/time';
 import { useAgents, useServices, useUi } from '../state/context';
-import { openTarget, type DocRef } from '../state/document';
+import { openTarget } from '../state/document';
+import type { DocRef } from '../state/document';
 import { agentOf } from '../state/agents';
 import { useAgentChoice } from '../composer/Composer';
 import { AgentFix } from '../chat/AgentFix';
@@ -23,25 +26,27 @@ export interface Hit {
   open: { doc: DocRef } | { chat: string };
 }
 
-const PAGE_ICON: Record<string, IconName> = { concept: 'concept', note: 'note', analysis: 'analysis', folder: 'folder' };
-const PAGE_KIND: Record<string, string> = { concept: 'concept', note: 'notes', analysis: 'analysis', folder: 'folder overview' };
+const PAGE_ICON = new Map<string, IconName>([['concept', 'concept'], ['note', 'note'], ['analysis', 'analysis'], ['folder', 'folder']]);
+const PAGE_KIND = new Map([['concept', 'concept'], ['note', 'notes'], ['analysis', 'analysis'], ['folder', 'folder overview']]);
 
 /** Wiki · Materials · Chats hits in one list; a page hit and its blocks are one row. */
-export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | null): Hit[] {
-  const out: Hit[] = [];
+export function toHits(res: KbSearchResults | null, chats: Array<KbChatSummary> | null): Array<Hit> {
+  const out: Array<Hit> = [];
   if (res) {
     const pages = new Set<string>();
     for (const p of res.pages) {
       pages.add(p.id);
-      out.push({ key: `p-${p.id}`, section: 'wiki', icon: PAGE_ICON[p.kind] ?? 'wiki', title: p.title, snippet: null,
-        meta: [PAGE_KIND[p.kind], p.matched_alias ? `also “${p.matched_alias}”` : ''].filter(Boolean).join(' · '),
+      out.push({ key: `p-${p.id}`, section: 'wiki', icon: PAGE_ICON.get(p.kind) ?? 'wiki', title: p.title, snippet: null,
+        meta: [PAGE_KIND.get(p.kind), p.matched_alias ? `also “${p.matched_alias}”` : ''].filter(Boolean).join(' · '),
         open: { doc: { type: 'page', id: p.id } } });
     }
     for (const b of res.blocks) {
-      if (pages.has(b.page_id)) continue;
+      if (pages.has(b.page_id)) {
+        continue;
+      }
       pages.add(b.page_id);
-      out.push({ key: `b-${b.page_id}-${b.block_id}`, section: 'wiki', icon: PAGE_ICON[b.page_kind] ?? 'wiki', title: b.page_title, snippet: b.snippet,
-        meta: PAGE_KIND[b.page_kind] ?? 'page', open: { doc: { type: 'page', id: b.page_id, block_id: b.block_id } } });
+      out.push({ key: `b-${b.page_id}-${b.block_id}`, section: 'wiki', icon: PAGE_ICON.get(b.page_kind) ?? 'wiki', title: b.page_title, snippet: b.snippet,
+        meta: PAGE_KIND.get(b.page_kind) ?? 'page', open: { doc: { type: 'page', id: b.page_id, block_id: b.block_id } } });
     }
     const mats = new Set<string>();
     for (const m of res.materials ?? []) {
@@ -51,7 +56,9 @@ export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | nul
     }
     for (const f of res.fragments) {
       const key = `f-${f.material_id}-${f.seg}`;
-      if (mats.has(f.material_id)) continue;
+      if (mats.has(f.material_id)) {
+        continue;
+      }
       mats.add(f.material_id);
       out.push({ key, section: 'materials', icon: KIND_ICON[f.material_kind], title: f.material_title, snippet: f.snippet,
         meta: f.start_ms !== null ? clock(f.start_ms) : f.page !== null ? `p. ${f.page}` : '', open: { doc: { type: 'material', id: f.material_id, seg: f.seg } } });
@@ -65,7 +72,7 @@ export function toHits(res: KbSearchResults | null, chats: KbChatSummary[] | nul
 }
 
 const SECTION_LABEL: Record<Exclude<Tab, 'all'>, string> = { wiki: 'Wiki', materials: 'Materials', chats: 'Chats' };
-const TABS: Tab[] = ['all', 'wiki', 'materials', 'chats'];
+const TABS: Array<Tab> = ['all', 'wiki', 'materials', 'chats'];
 const PER_SECTION = 3;
 
 /**
@@ -86,7 +93,7 @@ export function CommandK() {
   const [q, setQ] = useState('');
   const [tab, setTab] = useState<Tab>('all');
   const [res, setRes] = useState<KbSearchResults | null>(null);
-  const [chatHits, setChatHits] = useState<KbChatSummary[] | null>(null);
+  const [chatHits, setChatHits] = useState<Array<KbChatSummary> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   /** The query the shown results answer; "Nothing found" only for that one (QA E8). */
@@ -105,15 +112,17 @@ export function CommandK() {
     let live = true;
     setLoading(true);
     const t = window.setTimeout(() => {
-      Promise.allSettled([
+      void Promise.allSettled([
         client.call('GET /kb/search', { query: { q: query, limit: 20 } }),
         client.call('GET /kb/chats', { query: { q: query, limit: 20 } }),
       ]).then(([s, c]) => {
-        if (!live) return;
+        if (!live) {
+          return;
+        }
         setRes(s.status === 'fulfilled' ? s.value : null);
         setChatHits(c.status === 'fulfilled' ? c.value : null);
-        const failed = [s, c].filter((x) => x.status === 'rejected') as PromiseRejectedResult[];
-        setError(failed.length ? errorText(failed[0]!.reason) : null);
+        const failed = [s, c].find((x) => x.status === 'rejected');
+        setError(failed ? errorText(failed.reason) : null);
         setLoading(false);
         setAnswered(query);
         setActive(0);
@@ -151,7 +160,9 @@ export function CommandK() {
   // it was. If the agent can't answer, nothing is sent: the reason and its fix are shown here and the
   // question stays in the search field.
   const ask = async () => {
-    if (!query || asking) return;
+    if (!query || asking) {
+      return;
+    }
     if (!agentReady) { setAskError(unavailable); return; }
     setAsking(true);
     setAskError(null);
@@ -166,7 +177,9 @@ export function CommandK() {
 
   // L5: the highlighted row is always on screen while ↑/↓ move through a long list.
   useEffect(() => {
-    if (!open || !rows) return;
+    if (!open || !rows) {
+      return;
+    }
     const row = document.getElementById(`${listId}-${active}`);
     row?.scrollIntoView?.({ block: 'nearest' });
   }, [open, rows, active, listId]);
@@ -178,17 +191,21 @@ export function CommandK() {
     else if (event.key === 'Enter' && rows) {
       event.preventDefault();
       const hit = shown[active];
-      if (hit) openHit(hit); else void ask();
+      if (hit) {
+        openHit(hit);
+      } else {
+        void ask();
+      }
     } else if (event.key === 'Tab' && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
       const i = TABS.indexOf(tab);
-      setTab(TABS[(i + (event.shiftKey ? TABS.length - 1 : 1)) % TABS.length]!);
+      const nextTab = TABS[(i + (event.shiftKey ? TABS.length - 1 : 1)) % TABS.length];
+      if (nextTab) { setTab(nextTab); }
       setActive(0);
     }
   };
 
-  let lastSection = '';
   return (
     <Modal open={open} onClose={close} title="Search" bare className="kb-search" testId="search" pane="search" initialFocusRef={inputRef}>
       <div className="kb-search__wrap" onKeyDown={onKeyDown}>
@@ -219,8 +236,7 @@ export function CommandK() {
           {query && !loading && answered === query && shown.length === 0 && !error && !res?.degraded && <p className="kb-search__hint">Nothing found for “{query}”.</p>}
           <ul id={listId} role="listbox" aria-label="Results" className="kb-search__list">
             {shown.map((h, i) => {
-              const head = tab === 'all' && h.section !== lastSection ? h.section : null;
-              lastSection = h.section;
+              const head = tab === 'all' && h.section !== shown[i - 1]?.section ? h.section : null;
               return (
                 <li key={h.key} role="presentation">
                   {head && (

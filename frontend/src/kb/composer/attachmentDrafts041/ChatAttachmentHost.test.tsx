@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { kbBridgeHandlers } from '../../../../../electron/kbBridge';
 import type { NativeIntakeApi, TrustedMaterialSelection } from '../../../api/bridge';
-import type { KbVisualPreflightRequest, KbVisualPreflightResponse } from '../../../api/kb/types.gen';
+import { assertVisualPreflightFixture } from '../../test/fakeBridge';
+import type { VisualPreflightFixture } from '../../test/fakeBridge';
+import type { KbVisualPreflightResponse } from '../../../api/kb/types.gen';
 import { LOCAL_VIDEO_AUDIO_ONLY_NOTICE } from '../../materials/addItems';
 import { fragment } from '../../test/fakeKb';
 import { chatWorld } from '../../test/fixtures';
@@ -52,7 +54,7 @@ function nativeBridge() {
   return bridge;
 }
 
-const dropData = (...names: string[]) => ({ types: ['Files'], files: names.map((name) => new File(['test'], name)) });
+const dropData = (...names: Array<string>) => ({ types: ['Files'], files: names.map((name) => new File(['test'], name)) });
 const conversation = () => screen.getByRole('log', { name: 'Conversation' });
 const editor = () => screen.getByRole('textbox', { name: 'Message' });
 const row = () => screen.getByRole('list', { name: 'Draft attachments' });
@@ -72,6 +74,10 @@ async function pickFiles(user: ReturnType<typeof userEvent.setup>) {
 
 const videoPrompt = (name: string) => screen.findByRole('group', { name: `Import audio from ${name}` });
 const speechAdded = (id: string) => ({ ok: true, status: 201, data: { material_id: id, status: 'ready' } }) as const;
+
+const send = () => screen.getByRole('button', { name: 'Send' });
+
+const data = (text: string, files: Array<File> = []) => ({ getData: () => text, items: [], files });
 
 describe('attachments in the production chat', () => {
   it.each([
@@ -110,7 +116,7 @@ describe('attachments in the production chat', () => {
     const material = fake.world.materials[0]!;
     nativeIntake.importSelection.mockImplementation(async ({ selectionId }) => {
       const isImage = selectionId !== documentName;
-      if (isImage) await finishImage.promise;
+      if (isImage) { await finishImage.promise; }
       const id = isImage ? imageId : documentId;
       const fragments = !isImage || hasText ? [fragment(id, 1, 'A fixture paragraph.')] : [];
       const saved = {
@@ -121,13 +127,15 @@ describe('attachments in the production chat', () => {
       return { ok: true, status: 201, data: { material: saved, already_in_library: false } };
     });
     const originalRequest = fake.requestMock.getMockImplementation()!;
-    const preflights: KbVisualPreflightRequest[] = [];
+    const preflights: Array<VisualPreflightFixture> = [];
     fake.requestMock.mockImplementation((request) => {
       if (request.method === 'POST' && request.path === '/kb/chats/visual-preflight') {
-        const body = request.body as KbVisualPreflightRequest;
+        const body = request.body;
+        assertVisualPreflightFixture(body);
         preflights.push(body);
+        if (!body.engine || typeof body.model !== 'string') { throw new Error('Expected the active engine and model'); }
         const response: KbVisualPreflightResponse = {
-          requires_visual: true, supported: true, engine: body.engine!, model_id: body.model!, state: 'supported',
+          requires_visual: true, supported: true, engine: body.engine, model_id: body.model, state: 'supported',
           reason_code: null, title: null, detail: null, text_only_available: hasText,
           draft_preserved: true, locator: null, compatible_models: [],
         };
@@ -142,7 +150,6 @@ describe('attachments in the production chat', () => {
     const draft = () => services.composer.getState().attachmentDrafts.getState();
     const wikiCalls = () => fake.calls.filter(({ method, path }) => method === 'POST' && path.endsWith('/ingest'))
       .map(({ path }) => path);
-    const send = () => screen.getByRole('button', { name: 'Send' });
 
     await openA(user);
     if (source === 'clipboard') {
@@ -172,8 +179,8 @@ describe('attachments in the production chat', () => {
     const savedImage = draft().getDraft('c1').attachments[0];
     expect(savedImage).toMatchObject({ materialId: imageId, thumbnail: { type: 'image/png' } });
     expect.soft(savedImage?.inWiki).toBe(hasText);
-    if (hasText) expect(details().getByRole('checkbox', { name: /^In wiki/ })).toBeChecked();
-    else expect.soft(details().queryByRole('checkbox', { name: /^In wiki/ })).toBeNull();
+    if (hasText) { expect(details().getByRole('checkbox', { name: /^In wiki/ })).toBeChecked(); }
+    else { expect.soft(details().queryByRole('checkbox', { name: /^In wiki/ })).toBeNull(); }
     if (document !== 'none') {
       const wiki = within(row()).getByRole('checkbox', { name: `In wiki: ${documentName}` });
       expect(wiki).toBeChecked();
@@ -213,8 +220,8 @@ describe('attachments in the production chat', () => {
     ]);
     expect(fake.world.jobs.filter(({ material_id }) => material_id === documentId))
       .toHaveLength(document === 'default' ? 1 : 0);
-    if (hasText) expect(await screen.findByText(/Fixture wiki service unavailable/)).toBeVisible();
-    else expect.soft(screen.queryByText(/is saved to Materials but couldn’t go to the wiki yet/)).toBeNull();
+    if (hasText) { expect(await screen.findByText(/Fixture wiki service unavailable/)).toBeVisible(); }
+    else { expect.soft(screen.queryByText(/is saved to Materials but couldn’t go to the wiki yet/)).toBeNull(); }
   });
 
   it('bounds overlapping drops and keeps same-name and unresolved files attributable to their own rows', async () => {
@@ -255,7 +262,7 @@ describe('attachments in the production chat', () => {
     });
     const observedDuringImport = nativeIntake.droppedMaterialFiles.mock.calls.length;
     await act(async () => {
-      for (const admission of admissions) admission.resolve();
+      for (const admission of admissions) { admission.resolve(); }
       imports.resolve();
     });
     await waitFor(() => expect(row()).not.toHaveTextContent('Preparing'));
@@ -322,7 +329,9 @@ describe('attachments in the production chat', () => {
     await waitFor(() => expect(card.closest('li')).toHaveAttribute('data-state', 'ready'));
     const [item] = services.composer.getState().attachmentDrafts.getState().getDraft('c1').attachments;
     expect(item).toMatchObject({ materialId: 'pasted-chart', state: 'ready' });
-    expect(Buffer.compare(fetchFixture.mock.calls[0]![1]!.body as Buffer, Buffer.from(bytes))).toBe(0);
+    const body = fetchFixture.mock.calls[0]?.[1]?.body;
+    if (!Buffer.isBuffer(body)) { throw new Error('Expected a buffered import'); }
+    expect(Buffer.compare(body, Buffer.from(bytes))).toBe(0);
     if (available) {
       expect(item?.thumbnail).toMatchObject({ type: 'image/png', size: png.byteLength });
     } else {
@@ -372,7 +381,7 @@ describe('attachments in the production chat', () => {
     expect(editor()).toHaveTextContent('Draft in A');
     expect(row()).toHaveTextContent('notes.docx');
     await user.click(screen.getByRole('button', { name: /Close tab: Why is there a logarithm/ }));
-    act(() => services.chats.getState().reopenLastTab());
+    await act(() => services.chats.getState().reopenLastTab());
     expect(editor()).toHaveTextContent('Draft in A');
     expect(row()).toHaveTextContent('notes.docx');
   });
@@ -383,7 +392,7 @@ describe('attachments in the production chat', () => {
     const inspection = deferred<Awaited<ReturnType<NativeIntakeApi['droppedMaterialFiles']>>>();
     const importing = deferred<Awaited<ReturnType<NativeIntakeApi['importSelection']>>>();
     nativeIntake.droppedMaterialFiles.mockImplementation(async ([file]) => {
-      if (file!.name === 'first.MP4') return inspection.promise;
+      if (file!.name === 'first.MP4') { return inspection.promise; }
       const selection = file!.name === 'notes.docx' ? diskSelection(file!.name) : speechSelection(file!.name);
       return { accepted: [selection], rejected: [] };
     });
@@ -392,7 +401,7 @@ describe('attachments in the production chat', () => {
         expect(screen.getByText(LOCAL_VIDEO_AUDIO_ONLY_NOTICE)).toBeVisible();
         return importing.promise;
       }
-      if (selectionId === 'recording.wav') return speechAdded(selectionId);
+      if (selectionId === 'recording.wav') { return speechAdded(selectionId); }
       return { ok: true, status: 201, data: { material: { id: selectionId, status: 'ready' } } };
     });
     const { fake, services } = renderKb({ world: chatWorld(), bridge: { nativeIntake } });
@@ -546,7 +555,6 @@ describe('attachments in the production chat', () => {
     const image = new File(['test'], 'image.png', { type: 'image/png' });
     const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
     Object.defineProperty(image, 'arrayBuffer', { value: async () => bytes });
-    const data = (text: string, files: File[] = []) => ({ getData: () => text, items: [], files });
     fireEvent.paste(editor(), { clipboardData: data('ordinary text') });
     fireEvent.paste(editor(), { clipboardData: data('from a mixed paste', [image]) });
     expect(editor()).toHaveTextContent('ordinary text');
@@ -582,9 +590,9 @@ describe('attachments in the production chat', () => {
     const material = deferred<void>();
     const receipt = deferred<void>();
     const original = fake.bridge.request;
-    const attempts: string[] = [];
+    const attempts: Array<string> = [];
     fake.bridge.request = async (req) => {
-      if (req.method === 'POST' && req.path === '/kb/materials/text') await material.promise;
+      if (req.method === 'POST' && req.path === '/kb/materials/text') { await material.promise; }
       if (req.method === 'POST' && /\/messages$/.test(req.path)) {
         attempts.push(req.path);
         if (attempts.length === 1) {
@@ -710,7 +718,7 @@ describe('attachments in the production chat', () => {
       }
       if (req.method === 'POST' && /\/messages$/.test(req.path)) {
         attempts.push({ path: req.path, body: req.body });
-        if (attempts.length < 3) return { ok: false, status: 409, detail: 'Fixture refused the first message' };
+        if (attempts.length < 3) { return { ok: false, status: 409, detail: 'Fixture refused the first message' }; }
       }
       return original(req);
     };

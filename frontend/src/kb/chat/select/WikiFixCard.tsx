@@ -22,15 +22,15 @@ export function WikiFixCard({ chatId, part }: { chatId: string; part: KbWikiFixP
   // The click's own answer shows at once; the chat's part_update brings the same.
   const fix = answered && part.status === 'proposed' ? answered : part;
   const apply = async () => {
-    if (!messageId || busy) return;
+    if (!messageId || busy) { return; }
     setBusy(true);
     setError(null);
     try {
       setAnswered(await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/wiki-fixes/{fix_id}/apply', {
         path: { chat_id: chatId, message_id: messageId, fix_id: part.id },
       }));
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

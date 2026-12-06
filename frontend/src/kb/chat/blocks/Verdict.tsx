@@ -16,4 +16,4 @@ export function VerdictBlock({ block }: { block: KbVerdictBlock }) {
   );
 }
 
-export const verdictItems = (block: KbVerdictBlock): BlockItemData[] => [block.verdict];
+export const verdictItems = (block: KbVerdictBlock): Array<BlockItemData> => [block.verdict];

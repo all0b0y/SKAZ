@@ -1,9 +1,9 @@
-import { useRef, useState, type ReactNode } from 'react';
-import {
-  Banner, Button, Chip, EmptyState, Icon, IconButton, Menu, Modal, Segmented, Spinner, Switch, TextField,
-  type ButtonVariant, type ChipKind,
-} from '../ui';
-import { Toast, type ToastData } from '../ui/Toast';
+import { useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Banner, Button, Chip, EmptyState, Icon, IconButton, Menu, Modal, Segmented, Spinner, Switch, TextField } from '../ui';
+import type { ButtonVariant, ChipKind } from '../ui';
+import { Toast } from '../ui/Toast';
+import type { ToastData } from '../ui/Toast';
 import type { ForcedState } from './forceStates';
 import { Section } from './Foundations';
 
@@ -29,9 +29,9 @@ function Row({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-const FORCED: CellState[] = ['default', 'hover', 'focus', 'pressed'];
-const VARIANTS: ButtonVariant[] = ['fill', 'outline', 'quiet', 'danger'];
-const KINDS: ChipKind[] = ['recording', 'document', 'wiki', 'link', 'video'];
+const FORCED: Array<CellState> = ['default', 'hover', 'focus', 'pressed'];
+const VARIANTS: Array<ButtonVariant> = ['fill', 'outline', 'quiet', 'danger'];
+const KINDS: Array<ChipKind> = ['recording', 'document', 'wiki', 'link', 'video'];
 const noop = () => undefined;
 
 export function Primitives() {

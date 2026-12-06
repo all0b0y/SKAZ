@@ -56,7 +56,7 @@ describe('ScrollEdges', () => {
 
 /** A ResizeObserver the test drives: `resize(el)` delivers a resize of `el` to whoever observes it. */
 class FakeResizeObserver {
-  static all: FakeResizeObserver[] = [];
+  static all: Array<FakeResizeObserver> = [];
   targets = new Set<Element>();
   constructor(private readonly cb: ResizeObserverCallback) { FakeResizeObserver.all.push(this); }
   observe(el: Element) { this.targets.add(el); }
@@ -64,7 +64,7 @@ class FakeResizeObserver {
   disconnect() { this.targets.clear(); }
   static resize(el: Element) {
     for (const ro of FakeResizeObserver.all) {
-      if (ro.targets.has(el)) ro.cb([{ target: el } as ResizeObserverEntry], ro as unknown as ResizeObserver);
+      if (ro.targets.has(el)) { ro.cb([{ target: el } as ResizeObserverEntry], ro as unknown as ResizeObserver); }
     }
   }
 }
@@ -110,7 +110,7 @@ describe('FIX2 C-L4: ScrollEdges follows content growth and coalesces streamed m
   });
 
   it('a stream of token batches reads the layout once per frame, not once per batch', async () => {
-    const frames: FrameRequestCallback[] = [];
+    const frames: Array<FrameRequestCallback> = [];
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
     vi.stubGlobal('cancelAnimationFrame', () => {});
     render(<Thread />);

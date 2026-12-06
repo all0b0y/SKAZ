@@ -4,7 +4,7 @@
 
 export const FLOOR_DBFS = -60;
 const CLIP_LINEAR_THRESHOLD = 0.98; // near PCM16 full scale
-const CLIP_HOLD_MS = 1_500;
+const CLIP_HOLD_MS = 1500;
 const WINDOW_MS = 300; // aggregation window — independent of worklet frame size
 const EMIT_INTERVAL_MS = 100; // ~10Hz UI throttle; do not render per-frame
 
@@ -25,11 +25,13 @@ interface FrameSample {
   peak: number;
 }
 
-const MAX_BUFFERED_FRAMES = 2_048;
+const MAX_BUFFERED_FRAMES = 2048;
 
 /** Convert a linear 0..1 amplitude to dBFS, clamped at the silence floor. */
 export function linearToDbfs(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return FLOOR_DBFS;
+  if (!Number.isFinite(value) || value <= 0) {
+    return FLOOR_DBFS;
+  }
   const db = 20 * Math.log10(value);
   return Number.isFinite(db) ? Math.max(FLOOR_DBFS, db) : FLOOR_DBFS;
 }
@@ -41,7 +43,7 @@ export function linearToDbfs(value: number): number {
  */
 export class SignalMeter {
   private readonly now: () => number;
-  private window: FrameSample[] = [];
+  private window: Array<FrameSample> = [];
   private audioMs = 0;
   private lastClipAtAudioMs: number | null = null;
   private lastEmitMs = -Infinity;
@@ -55,12 +57,14 @@ export class SignalMeter {
     const at = this.now();
     const count = Number.isFinite(sampleCount) ? Math.max(0, Math.floor(sampleCount)) : 0;
     const rate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 0;
-    if (count === 0 || rate === 0) return null;
+    if (count === 0 || rate === 0) {
+      return null;
+    }
 
     const safeRms = Number.isFinite(rms) ? Math.min(1, Math.max(0, rms)) : 0;
     const safePeak = Number.isFinite(peak) ? Math.min(1, Math.max(0, peak)) : 0;
     const startAudioMs = this.audioMs;
-    this.audioMs += (count / rate) * 1_000;
+    this.audioMs += (count / rate) * 1000;
     this.window.push({
       startAudioMs,
       endAudioMs: this.audioMs,
@@ -69,9 +73,13 @@ export class SignalMeter {
       peak: safePeak,
     });
     this.trimWindow();
-    if (safePeak >= CLIP_LINEAR_THRESHOLD) this.lastClipAtAudioMs = this.audioMs;
+    if (safePeak >= CLIP_LINEAR_THRESHOLD) {
+      this.lastClipAtAudioMs = this.audioMs;
+    }
 
-    if (at - this.lastEmitMs < EMIT_INTERVAL_MS) return null;
+    if (at - this.lastEmitMs < EMIT_INTERVAL_MS) {
+      return null;
+    }
     this.lastEmitMs = at;
     return this.compute();
   }
@@ -101,12 +109,18 @@ export class SignalMeter {
 
   private trimWindow(): void {
     const cutoff = this.audioMs - WINDOW_MS;
-    while (this.window.length > 0 && this.window[0]!.endAudioMs <= cutoff) this.window.shift();
-    while (this.window.length > MAX_BUFFERED_FRAMES) this.window.shift();
+    while (this.window.length > 0 && this.window[0]!.endAudioMs <= cutoff) {
+      this.window.shift();
+    }
+    while (this.window.length > MAX_BUFFERED_FRAMES) {
+      this.window.shift();
+    }
   }
 
   private aggregateRms(): number {
-    if (this.window.length === 0) return 0;
+    if (this.window.length === 0) {
+      return 0;
+    }
     const cutoff = this.audioMs - WINDOW_MS;
     let weightedEnergy = 0;
     let weightedSamples = 0;
@@ -122,7 +136,9 @@ export class SignalMeter {
 
   private aggregatePeak(): number {
     let max = 0;
-    for (const s of this.window) if (s.peak > max) max = s.peak;
+    for (const s of this.window) {
+      if (s.peak > max) { max = s.peak;
+    } }
     return max;
   }
 

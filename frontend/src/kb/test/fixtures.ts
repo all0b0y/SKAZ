@@ -11,7 +11,8 @@ import type {
   KbStudyCard, KbStudyPart,
 } from '../../api/kb/types.gen';
 import type { EngineId } from '../api/names';
-import { block, chatMessage, fragment, materialWiki, pageRef, type FakeWorld } from './fakeKb';
+import { block, chatMessage, fragment, materialWiki, pageRef } from './fakeKb';
+import type { FakeWorld } from './fakeKb';
 import type { AnyMessagePart, KbPermissionPart, KbQuestionPart } from '../api/permissions';
 
 const NOW = '2026-10-15T09:00:00Z';
@@ -43,7 +44,9 @@ export function providersOf(models: ReadonlyArray<KbAgent['models'][number]>): K
     let p = out.find((x) => x.id === m.provider);
     if (!p) { p = { id: m.provider, label: m.provider_label, visible: true, shown: 0, total: 0 }; out.push(p); }
     p.total += 1;
-    if (m.visible) p.shown += 1;
+    if (m.visible) {
+      p.shown += 1;
+    }
   }
   return out;
 }
@@ -157,7 +160,7 @@ function material(id: string, title: string, kind: KbMaterial['kind'], folder: K
   };
 }
 
-function page(id: string, kind: KbPage['kind'], title: string, folders: KbFolder[], blocks: KbPage['blocks'], extra: Partial<KbPage> = {}): KbPage {
+function page(id: string, kind: KbPage['kind'], title: string, folders: Array<KbFolder>, blocks: KbPage['blocks'], extra: Partial<KbPage> = {}): KbPage {
   return {
     id, kind, title, original: null, aliases: [], folders: folders.map((f) => f.id),
     sources: [...new Set(blocks.flatMap((b) => b.citations.map((c) => c.material_id)))], language: 'en', blocks,
@@ -183,9 +186,10 @@ function notification(id: string, seq: number, kind: string, title: string, body
 const INBOX: KbFolder = { id: 'inbox', name: 'Inbox', system: true, material_count: 0, created_at: '2026-10-01T10:00:00Z' };
 const PHYS: KbFolder = { id: 'phys', name: 'Physics', system: false, material_count: 0, created_at: '2026-10-02T10:00:00Z' };
 
+const one = (id: string) => [fragment(id, 1, 'First paragraph of the source.', { start_ms: 492_000, end_ms: 500_000, speaker: 'Speaker 1', index: null })];
+
 /** A connected library: Inbox + Physics, three materials, one decision and one dismissed notice. */
 export function baseWorld(): FakeWorld {
-  const one = (id: string) => [fragment(id, 1, 'First paragraph of the source.', { start_ms: 492_000, end_ms: 500_000, speaker: 'Speaker 1', index: null })];
   return world({
     library: { state: 'ready', root: LIBRARY_ROOT, suggested_root: LIBRARY_ROOT, reason: null, library_id: 'lib1' },
     folders: [INBOX, PHYS].map((f) => ({ ...f })),
@@ -206,7 +210,7 @@ export function baseWorld(): FakeWorld {
 export const PACKAGE2_ROUTES = ['/kb/agents', '/kb/settings', '/kb/decisions'];
 
 /** The same world on a backend that lacks `prefixes` (404 like FastAPI). */
-export function without(world: FakeWorld, prefixes: string[] = PACKAGE2_ROUTES): FakeWorld {
+export function without(world: FakeWorld, prefixes: Array<string> = PACKAGE2_ROUTES): FakeWorld {
   return { ...world, missing: prefixes };
 }
 
@@ -222,18 +226,19 @@ export function unconfiguredWorld(): FakeWorld {
 
 export const CHAT_FOLDERS = { phys: 'Physics', info: 'Information theory', ml: 'Machine learning' } as const;
 
+const speech = (id: string, lines: Array<string>, startMs: number) => lines.map((t, i) => fragment(id, i + 1, t, { start_ms: startMs + i * 20_000, end_ms: startMs + i * 20_000 + 15_000, speaker: 'Speaker 1' }));
+
 /** The chats, the feed with decisions, settings with a problem — on a four-folder library. */
 export function chatWorld(): FakeWorld {
-  const folders: KbFolder[] = [
+  const folders: [KbFolder, KbFolder, KbFolder, KbFolder, ...Array<KbFolder>] = [
     { ...INBOX, created_at: ago(60 * 72) },
     { id: 'phys', name: CHAT_FOLDERS.phys, system: false, material_count: 0, created_at: ago(60 * 70) },
     { id: 'info', name: CHAT_FOLDERS.info, system: false, material_count: 0, created_at: ago(60 * 69) },
     { id: 'ml', name: CHAT_FOLDERS.ml, system: false, material_count: 0, created_at: ago(60 * 68) },
   ];
-  const [inbox, phys, info, ml] = folders as [KbFolder, KbFolder, KbFolder, KbFolder];
-  const speech = (id: string, lines: string[], startMs: number) => lines.map((t, i) => fragment(id, i + 1, t, { start_ms: startMs + i * 20_000, end_ms: startMs + i * 20_000 + 15_000, speaker: 'Speaker 1' }));
+  const [inbox, phys, info, ml] = folders;
   const m5Lines = ['A classifier outputs probabilities.', 'The cross-entropy loss punishes confident mistakes.', 'This is Shannon entropy applied to the model’s error.'];
-  const materials: KbMaterial[] = [
+  const materials: Array<KbMaterial> = [
     material('m1', 'Lecture 8 — entropy', 'recording', phys, ago(130), speech('m1', ['Boltzmann wrote entropy as S = k·ln W.', 'Why a logarithm? Because the entropies of two independent systems should add up.'], 2_600_000)),
     material('m2', 'Textbook: Information theory, ch. 2', 'pdf', info, ago(60 * 27), [
       ...Array.from({ length: 8 }, (_, i) => fragment('m2', i + 1, `Section 2.${i + 1}.`, { page: 30 })),
@@ -252,7 +257,7 @@ export function chatWorld(): FakeWorld {
     notes8: { id: 'p-notes8', kind: 'note', title: 'Notes: Lecture 8 — entropy' },
     analysis: { id: 'p-analysis', kind: 'analysis', title: 'Entropy across folders' },
   } satisfies Record<string, KbPageRef>;
-  const pages: KbPage[] = [
+  const pages: Array<KbPage> = [
     page(PAGES.entropy.id, 'concept', PAGES.entropy.title, [phys, info, ml], [
       block('b1', 'from_source', null, 'A measure of the disorder of a system.', [cite('m1', 'Lecture 8 — entropy', 1, { start_ms: 2_600_000 })]),
       block('b2', 'from_source', null, 'In information theory it is the average uncertainty of a random variable.', [cite('m2', 'Textbook', 9, { page: 31 })]),
@@ -262,11 +267,12 @@ export function chatWorld(): FakeWorld {
     page(PAGES.analysis.id, 'analysis', PAGES.analysis.title, [phys, info, ml], [block('a1', 'connection', null, 'One formula in three disciplines.')]),
   ];
   const cited = (id: string, seg: number) => {
-    const m = materials.find((x) => x.id === id)!;
-    const f = m.fragments.find((x) => x.seg === seg)!;
-    return cite(m.id, m.title.split(' — ')[0]!, seg, f.start_ms !== null ? { start_ms: f.start_ms } : { page: f.page ?? undefined });
+    const m = materials.find((x) => x.id === id);
+    const f = m?.fragments.find((x) => x.seg === seg);
+    if (!m || !f) { throw new Error(`Missing fixture fragment ${id}:${seg}`); }
+    return cite(m.id, m.title.split(' — ')[0] ?? '', seg, f.start_ms !== null ? { start_ms: f.start_ms } : { page: f.page ?? undefined });
   };
-  const answer: KbMessagePart[] = [
+  const answer: Array<KbMessagePart> = [
     { type: 'tool', name: 'skaz_read_page', label: 'Read page Entropy' },
     { type: 'text', text: 'Cross-entropy is **Shannon entropy** applied to the model’s error ' },
     { type: 'page', page: PAGES.entropy, block_id: null },
@@ -289,7 +295,7 @@ export function chatWorld(): FakeWorld {
     created_at: ago(minutesAgo + 30), updated_at: ago(minutesAgo), last_preview: '', recording_material_id: null,
     folder_ids: [], state: 'idle', unread: false, messages: [], cursor: 0, ...extra,
   });
-  const chats: KbChat[] = [
+  const chats: Array<KbChat> = [
     chat('c4', 'Exam preparation for ML', 600, { pinned: true, last_preview: 'Topics: gradient descent, regularisation…', folder_ids: ['ml'] }),
     chat('c5', 'Entropy across folders', 900, { pinned: true, last_preview: 'Physics, information theory and ML…' }),
     chat('c1', 'Why is there a logarithm in the loss?', 3, {
@@ -306,7 +312,7 @@ export function chatWorld(): FakeWorld {
     chat('c6', 'Transformer paper review', 60 * 26, { last_preview: 'Attention weighs every pair of tokens…', folder_ids: ['ml'] }),
     chat('c7', 'Seminar questions', 60 * 30, { last_preview: 'A decision tree picks the split with…', folder_ids: ['info'] }),
   ];
-  const notifications: KbNotification[] = [
+  const notifications: Array<KbNotification> = [
     notification('n1', 7, 'discrepancy', 'Sources disagree in “Entropy”', 'Lecture 8 and the textbook, ch. 2 define it differently', ago(2), {
       payload: {
         page_id: PAGES.entropy.id, page_title: 'Entropy', explanation_block_id: 'b-expl',
@@ -379,14 +385,14 @@ export function chatWorld(): FakeWorld {
 
 /** A small library: five folders, seven materials of every kind, a concept page, notes, a graph. */
 export function docWorld(): FakeWorld {
-  const folders: KbFolder[] = [
+  const folders: [KbFolder, KbFolder, KbFolder, KbFolder, ...Array<KbFolder>] = [
     { ...INBOX },
     { ...PHYS },
     { id: 'info', name: 'Information theory', system: false, material_count: 0, created_at: '2026-10-02T10:00:00Z' },
     { id: 'ml', name: 'Machine learning', system: false, material_count: 0, created_at: '2026-10-03T10:00:00Z' },
     { id: 'math', name: 'Mathematics', system: false, material_count: 0, created_at: '2026-10-03T10:00:00Z' },
   ];
-  const [inbox, phys, info, ml] = folders as [KbFolder, KbFolder, KbFolder, KbFolder];
+  const [inbox, phys, info, ml] = folders;
   const lec8 = material('m-lec8', 'Lecture 8 — entropy', 'recording', phys, '2026-10-15T07:05:00Z', [
     fragment('m-lec8', 1, 'So Boltzmann wrote the entropy as S equals k times the log of W, where W is the number of micro states.', { start_ms: T(8.2), end_ms: T(8.4), speaker: 'Speaker 1', corrections: ['c1'] }),
     fragment('m-lec8', 2, 'Why the logarithm? Because we want the entropy of two independent systems to add up, not to multiply.', { start_ms: T(10.67), end_ms: T(10.9), speaker: 'Speaker 1' }),
@@ -436,7 +442,9 @@ export function docWorld(): FakeWorld {
     wiki: materialWiki('failed', { error: 'the site did not answer' }),
   });
   const materials = [lec8, textbook, article, pasted, lec5, lec7, broken];
-  for (const m of materials) m.wiki_state = m.wiki.state;
+  for (const m of materials) {
+    m.wiki_state = m.wiki.state;
+  }
 
   const entropy = page('p-entropy', 'concept', 'Entropy', [phys, info, ml], [
     block('b1', 'from_source', 'In brief', 'A measure of uncertainty or disorder. Three folders describe it with one formula with a logarithm, each with its own meaning.'),
@@ -463,7 +471,7 @@ export function docWorld(): FakeWorld {
   entropy.related = [pageRef(note8), pageRef(analysis)];
   entropy.mentioned_in = [pageRef(note8), pageRef(analysis)];
 
-  const graphNodes: Array<[string, string, string[]]> = [
+  const graphNodes: Array<[string, string, Array<string>]> = [
     ['p-entropy', 'Entropy', ['phys', 'info', 'ml']], ['g-boltz', 'Boltzmann formula', ['phys']], ['g-second', 'Second law', ['phys']],
     ['g-micro', 'Microstate', ['phys']], ['g-temp', 'Temperature', ['phys']], ['g-free', 'Free energy', ['phys']],
     ['g-shannon', 'Shannon information', ['info']], ['g-huffman', 'Huffman code', ['info']], ['g-mutual', 'Mutual information', ['info']],
@@ -484,13 +492,23 @@ export function docWorld(): FakeWorld {
   const degree = (id: string) => graphEdges.filter(([a, b]) => a === id || b === id).length;
   const graph: KbGraph = {
     nodes: graphNodes.map(([id, title, f]) => ({ id, kind: 'concept', title, folder_ids: f, degree: degree(id), hub: degree(id) >= 6 })),
-    edges: graphEdges.map(([source, target]): KbGraphEdge => ({
-      source, target, kind: 'link', page_id: null, block_id: null,
-      cross_folder: !folderOf.get(source)!.some((f) => folderOf.get(target)!.includes(f)),
-    })),
+    edges: graphEdges.map(([source, target]): KbGraphEdge => {
+      const sourceFolders = folderOf.get(source);
+      const targetFolders = folderOf.get(target);
+      if (!sourceFolders || !targetFolders) { throw new Error(`Missing fixture edge endpoints ${source} → ${target}`); }
+      return { source, target, kind: 'link', page_id: null, block_id: null,
+        cross_folder: !sourceFolders.some((f) => targetFolders.includes(f)) };
+    }),
   };
-  const conceptStubs = graphNodes.filter(([id]) => id !== 'p-entropy').map(([id, title, f]) =>
-    page(id, 'concept', title, f.map((x) => folders.find((y) => y.id === x)!), [block(`${id}-b`, 'from_source', 'In brief', `${title} — a concept of the library.`)]));
+  const conceptStubs = graphNodes.flatMap(([id, title, folderIds]) => {
+    if (id === 'p-entropy') { return []; }
+    const conceptFolders = folderIds.map((folderId) => {
+      const folder = folders.find((f) => f.id === folderId);
+      if (!folder) { throw new Error(`Missing fixture folder ${folderId}`); }
+      return folder;
+    });
+    return [page(id, 'concept', title, conceptFolders, [block(`${id}-b`, 'from_source', 'In brief', `${title} — a concept of the library.`)])];
+  });
 
   return world({
     library: { state: 'ready', root: LIBRARY_ROOT, suggested_root: LIBRARY_ROOT, reason: null, library_id: 'lib1' },
@@ -514,7 +532,7 @@ export function docWorld(): FakeWorld {
 
 // ---- agent permissions and questions (0.3.1 phase P) -------------------------------------------
 
-const asPart = (p: AnyMessagePart) => p as KbMessagePart;
+const asPart = (p: AnyMessagePart) => p;
 
 /** A permission request in the contract's shape (Entropy page, edit by Codex, waiting by default). */
 export function permissionPart(id: string, extra: Partial<KbPermissionPart> = {}): KbPermissionPart {
@@ -544,6 +562,17 @@ export function questionPart(id: string, extra: Partial<KbQuestionPart> = {}): K
   };
 }
 
+const chat = (id: string, title: string, minutesAgo: number, messages: KbChat['messages'], answering: boolean): KbChat => ({
+  id, title, pinned: false, engine: 'codex', model: 'gpt-5.6-luna', effort: 'medium',
+  created_at: ago(minutesAgo + 10), updated_at: ago(minutesAgo), last_preview: '', recording_material_id: null,
+  folder_ids: [], state: answering ? 'answering' : 'idle', unread: false, messages, cursor: 0,
+});
+
+const ask = (id: string, text: string, min: number) => chatMessage(id, 1, 'user', ago(min), [{ type: 'text', text }]);
+
+const answer = (id: string, min: number, parts: Array<AnyMessagePart>, state: 'streaming' | 'done') =>
+  chatMessage(id, 2, 'assistant', ago(min), parts.map(asPart), { engine: 'codex', model: 'gpt-5.6-luna', state });
+
 /**
  * chatWorld plus the phase-P chats: an edit waiting for the user (c8), a question waiting (c9), a chat
  * with decided requests — allowed in this chat (Undo), denied with a reason, cancelled (c10) — and a
@@ -551,14 +580,6 @@ export function questionPart(id: string, extra: Partial<KbQuestionPart> = {}): K
  */
 export function agentControlsWorld(): FakeWorld {
   const w = chatWorld();
-  const chat = (id: string, title: string, minutesAgo: number, messages: KbChat['messages'], answering: boolean): KbChat => ({
-    id, title, pinned: false, engine: 'codex', model: 'gpt-5.6-luna', effort: 'medium',
-    created_at: ago(minutesAgo + 10), updated_at: ago(minutesAgo), last_preview: '', recording_material_id: null,
-    folder_ids: [], state: answering ? 'answering' : 'idle', unread: false, messages, cursor: 0,
-  });
-  const ask = (id: string, text: string, min: number) => chatMessage(id, 1, 'user', ago(min), [{ type: 'text', text }]);
-  const answer = (id: string, min: number, parts: AnyMessagePart[], state: 'streaming' | 'done') =>
-    chatMessage(id, 2, 'assistant', ago(min), parts.map(asPart), { engine: 'codex', model: 'gpt-5.6-luna', state });
   w.chats.push(
     chat('c8', 'Entropy — edit', 1, [
       ask('c8-u1', 'Add the microstates to “Entropy” and explain it simply', 2),
@@ -584,7 +605,9 @@ export function agentControlsWorld(): FakeWorld {
       })], 'streaming'),
     ], true),
   );
-  for (const id of ['c8', 'c9', 'c10', 'c11']) w.chatEvents[id] = [];
+  for (const id of ['c8', 'c9', 'c10', 'c11']) {
+    w.chatEvents[id] = [];
+  }
   return w;
 }
 
@@ -657,7 +680,7 @@ export function studyWorld(): FakeWorld {
     folder_ids: [], state: 'idle', unread: false, messages, cursor: 0,
   });
   const ask = (id: string, text: string, min: number) => chatMessage(id, 1, 'user', ago(min), [{ type: 'text', text }]);
-  const answer = (id: string, min: number, parts: AnyMessagePart[]) =>
+  const answer = (id: string, min: number, parts: Array<AnyMessagePart>) =>
     chatMessage(id, 2, 'assistant', ago(min), parts.map(asPart), { engine: 'codex', model: 'gpt-5.6-luna' });
   w.chats.push(
     chat('c12', 'Lecture 8 — cards', 0.5, [
@@ -671,7 +694,8 @@ export function studyWorld(): FakeWorld {
   );
   w.chatEvents.c12 = [];
   w.chatEvents.c13 = [];
-  const phys = w.folders.find((f) => f.id === 'phys')!;
+  const phys = w.folders.find((f) => f.id === 'phys');
+  if (!phys) { throw new Error('Missing Physics fixture folder'); }
   const deckCards = [
     studyCard('d-1', 'How did Boltzmann write entropy?', 'S = k·ln W', { page_id: 'p-deck', group: 'hard', state: 'relearning', marked_hard: true, due: ago(-60) }),
     studyCard('d-2', 'Why a logarithm?', 'So that entropies add up.', { page_id: 'p-deck', group: 'learning', state: 'learning', due: ago(-10) }),
@@ -684,7 +708,7 @@ export function studyWorld(): FakeWorld {
 }
 
 /** Hermes' whole provider catalogue as the backend sends it (hermes_providers.CATALOG, 45 ways). */
-export const HERMES_CATALOG: KbHermesCatalogItem[] = [
+export const HERMES_CATALOG: Array<KbHermesCatalogItem> = [
   { id: 'openai-codex', name: 'ChatGPT or Codex subscription', group: 'subscription', keywords: 'openai chatgpt codex plus pro' },
   { id: 'anthropic', name: 'Claude subscription', group: 'subscription', keywords: 'anthropic claude pro max' },
   { id: 'nous', name: 'Nous Portal', group: 'subscription', keywords: 'nous research hermes' },
@@ -740,7 +764,11 @@ export const HERMES_CATALOG: KbHermesCatalogItem[] = [
 export function accountsWorld(base: FakeWorld = chatWorld()): FakeWorld {
   const w = base;
   w.health.sections[0] = { id: 'accounts', state: 'ok', problems: [] }; // Hermes is installed here
-  const set = (id: EngineId, extra: Partial<KbAgent>) => Object.assign(w.agents.agents.find((a) => a.id === id)!, extra);
+  const set = (id: EngineId, extra: Partial<KbAgent>) => {
+    const agent = w.agents.agents.find((a) => a.id === id);
+    if (!agent) { throw new Error(`Missing fixture agent ${id}`); }
+    Object.assign(agent, extra);
+  };
   set('codex', { version: '0.160', checked_at: ago(0) });
   set('claude_code', { version: '2.1.281', checked_at: ago(2) });
   set('hermes', { state: 'ready', installed: true, signed_in: true, version: '0.22.1', reason: null, action: null,

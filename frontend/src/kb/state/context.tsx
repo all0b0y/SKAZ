@@ -1,24 +1,33 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
 import type { BridgeApi } from '../../api/bridge';
 import type { KbAgents } from '../../api/kb/types.gen';
 import { KbClient } from '../api/client';
-import { nativeCapture, type CaptureFactory } from '../recording/capture';
-import { createRecordingStore, type RecordingActions, type RecordingData, type RecordingStore } from '../recording/recordingStore';
-import { createAgentsStore, type AgentsActions, type AgentsData, type AgentsStore } from './agents';
-import {
-  createAgentUpdatesStore, type AgentUpdatesActions, type AgentUpdatesData, type AgentUpdatesStore,
-} from './agentUpdates';
-import { createChatsStore, type ChatsActions, type ChatsData, type ChatsStore } from './chats';
-import { createComposerBus, type ComposerBus, type ComposerBusState } from './composer';
-import { createFoldsStore, type FoldsStore } from './folds';
-import { createLibraryStore, type LibraryActions, type LibraryData, type LibraryStore } from './library';
-import {
-  createNotificationsStore, type NotificationsActions, type NotificationsData, type NotificationsStore,
-} from './notifications';
-import { createPrefsStore, type Prefs, type PrefsActions, type PrefsStore } from './prefs';
-import { createSettingsStore, type SettingsActions, type SettingsData, type SettingsStore } from './settings';
-import { createUiStore, type UiState, type UiStore } from './ui';
+import { nativeCapture } from '../recording/capture';
+import type { CaptureFactory } from '../recording/capture';
+import { createRecordingStore } from '../recording/recordingStore';
+import type { RecordingActions, RecordingData, RecordingStore } from '../recording/recordingStore';
+import { createAgentsStore } from './agents';
+import type { AgentsActions, AgentsData, AgentsStore } from './agents';
+import { createAgentUpdatesStore } from './agentUpdates';
+import type { AgentUpdatesActions, AgentUpdatesData, AgentUpdatesStore } from './agentUpdates';
+import { createChatsStore } from './chats';
+import type { ChatsActions, ChatsData, ChatsStore } from './chats';
+import { createComposerBus } from './composer';
+import type { ComposerBus, ComposerBusState } from './composer';
+import { createFoldsStore } from './folds';
+import type { FoldsStore } from './folds';
+import { createLibraryStore } from './library';
+import type { LibraryActions, LibraryData, LibraryStore } from './library';
+import { createNotificationsStore } from './notifications';
+import type { NotificationsActions, NotificationsData, NotificationsStore } from './notifications';
+import { createPrefsStore } from './prefs';
+import type { Prefs, PrefsActions, PrefsStore } from './prefs';
+import { createSettingsStore } from './settings';
+import type { SettingsActions, SettingsData, SettingsStore } from './settings';
+import { createUiStore } from './ui';
+import type { UiState, UiStore } from './ui';
 
 /** Bridge methods the new interface uses when the host has them (Electron); tests pass a subset. */
 type OptionalBridge = 'chooseStorageRoot' | 'getBackendStatus' | 'onBackendStatus' | 'restartBackend' | 'onPrepareQuit'
@@ -56,7 +65,7 @@ function safeStorage(): Storage | null {
 /** The real capture pipeline when the bridge has the native audio methods (Electron), else none. */
 function defaultCapture(bridge: KbServices['bridge']): CaptureFactory | null {
   const { openNative, sendNativeAudio, endNative, onNativeFailure } = bridge;
-  if (!openNative || !sendNativeAudio || !endNative || !onNativeFailure) return null;
+  if (!openNative || !sendNativeAudio || !endNative || !onNativeFailure) { return null; }
   return () => nativeCapture(bridge as Parameters<typeof nativeCapture>[0]);
 }
 
@@ -72,11 +81,11 @@ export function createServices(
     onForget: (id, { keepPanel }) => {
       // Answers already on screen stop citing it as if it were there (QA D4/B9).
       chats.getState().forget({ material: id });
-      if (keepPanel) return;
+      if (keepPanel) { return; }
       const { right, closeDoc } = ui.getState();
       const shows = right?.kind === 'live' ? right.materialId === id
         : right?.kind === 'doc' && right.target.type === 'material' && right.target.id === id;
-      if (shows) closeDoc();
+      if (shows) { closeDoc(); }
     },
   });
   const recording = createRecordingStore({
@@ -91,7 +100,7 @@ export function createServices(
   const agentStates = (a: KbAgents | null) => a?.agents.map((x) => `${x.id}:${x.state}`).join(',') ?? '';
   agents.subscribe((next, prev) => {
     const loaded = settings.getState().skills;
-    if (agentStates(next.agents) === agentStates(prev.agents) || (!loaded.value && !loaded.error)) return;
+    if (agentStates(next.agents) === agentStates(prev.agents) || (!loaded.value && !loaded.error)) { return; }
     void settings.getState().loadSkills();
   });
   return {
@@ -128,7 +137,7 @@ export function useOptionalServices(): KbServices | null {
 
 export function useServices(): KbServices {
   const value = useContext(Ctx);
-  if (!value) throw new Error('KbServicesProvider is missing');
+  if (!value) { throw new Error('KbServicesProvider is missing'); }
   return value;
 }
 

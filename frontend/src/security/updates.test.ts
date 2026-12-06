@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  CERT_SHA1, DEV_REASON, RELEASES_URL, Updater, compareVersions, installerLaunch, isAllowedUpdateUrl, parseRelease,
-  sha256FromSums, signatureCommands, updateChecksEnabled, type UpdaterDeps, type UpdaterStore,
-} from '../../../electron/updates';
+import { CERT_SHA1, DEV_REASON, RELEASES_URL, Updater, compareVersions, installerLaunch, isAllowedUpdateUrl, parseRelease, sha256FromSums, signatureCommands, updateChecksEnabled } from '../../../electron/updates';
+import type { UpdaterDeps, UpdaterStore } from '../../../electron/updates';
 
 // Fixtures shaped like https://api.github.com/repos/all0b0y/SKAZ/releases/latest. No network here:
 // `fetch` is a fake answering from these, so this proves the rules, not GitHub's behaviour.
 const DMG_SHA = 'a'.repeat(64);
-function releaseJson(version = '0.3.0', extra: Record<string, unknown> = {}) {
+function releaseJson(version = '0.3.0', extra: { draft?: boolean; prerelease?: boolean; tag_name?: string } = {}) {
   return {
     tag_name: `v${version}`, html_url: `https://github.com/all0b0y/SKAZ/releases/tag/v${version}`, draft: false, prerelease: false,
     assets: [
@@ -40,14 +38,18 @@ describe('Updates — versions and release JSON (B20)', () => {
     expect(parseRelease(releaseJson('0.3.0', { prerelease: true }))).toBeNull();
     expect(parseRelease(releaseJson('0.3.0', { tag_name: 'nightly' }))).toBeNull();
     const evil = releaseJson();
-    (evil.assets[0] as { browser_download_url: string }).browser_download_url = 'https://evil.example/SKAZ-0.3.0-arm64.dmg';
+    const [evilDmg] = evil.assets;
+    if (!evilDmg) { throw new Error('Expected a DMG fixture'); }
+    evilDmg.browser_download_url = 'https://evil.example/SKAZ-0.3.0-arm64.dmg';
     expect(parseRelease(evil)).toBeNull();
     const noDmg = releaseJson();
     noDmg.assets = noDmg.assets.slice(1);
     expect(parseRelease(noDmg)).toBeNull();
     expect(parseRelease(null)).toBeNull();
     const noDigest = releaseJson();
-    delete (noDigest.assets[0] as { digest?: string }).digest;
+    const [unsignedDmg] = noDigest.assets;
+    if (!unsignedDmg) { throw new Error('Expected a DMG fixture'); }
+    delete unsignedDmg.digest;
     expect(parseRelease(noDigest)!.dmg.sha256).toBeNull();
   });
 
@@ -105,23 +107,23 @@ function setup(over: Partial<UpdaterDeps> & { answers?: Array<() => Response>; s
   let store: UpdaterStore = { etag: null, release: null, notified: null };
   const answers = over.answers ?? [() => new Response(JSON.stringify(releaseJson()), { status: 200, headers: { etag: '"e1"' } })];
   const files = new Map<string, number>();
-  const states: string[] = [];
+  const states: Array<string> = [];
   const fetchFake = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     if (u === RELEASES_URL) {
       const next = answers.shift();
-      if (!next) throw new TypeError('offline');
+      if (!next) { throw new TypeError('offline'); }
       void init;
       return next();
     }
-    if (u.endsWith('SHA256SUMS.txt')) return new Response(bodyOf(90), { status: 200 });
-    if (u.endsWith('.dmg') && over.stalls) return new Response(trickle(init?.signal), { status: 200 });
-    if (u.endsWith('.dmg')) return new Response(bodyOf(over.dmgBytes ?? 12), { status: 200 });
+    if (u.endsWith('SHA256SUMS.txt')) { return new Response(bodyOf(90), { status: 200 }); }
+    if (u.endsWith('.dmg') && over.stalls) { return new Response(trickle(init?.signal), { status: 200 }); }
+    if (u.endsWith('.dmg')) { return new Response(bodyOf(over.dmgBytes ?? 12), { status: 200 }); }
     return new Response(null, { status: 404 });
   });
   const deps: UpdaterDeps = {
     version: '0.2.0', packaged: true, enabled: true,
-    fetch: fetchFake as unknown as typeof fetch,
+    fetch: fetchFake,
     now: () => new Date('2026-10-16T10:00:00Z'),
     load: () => store, save: (s) => { store = s; },
     downloadDir: (v) => `/cache/${v}`,
@@ -158,8 +160,8 @@ describe('Updates — the updater (fakes at fetch, files and processes)', () => 
     expect(deps.notify).toHaveBeenCalledTimes(1);
     expect(deps.notify).toHaveBeenCalledWith('0.3.0');
     const [, init] = fetchFake.mock.calls[1]!;
-    expect((init!.headers as Record<string, string>)['If-None-Match']).toBe('"e1"');
-    expect((init!.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(new Headers(init?.headers).get('If-None-Match')).toBe('"e1"');
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false);
   });
 
   it('the same or an older release is "up to date"; offline is a silent "Couldn’t check"', async () => {
@@ -215,7 +217,7 @@ describe('Updates — the updater (fakes at fetch, files and processes)', () => 
       const running = updater.prepare();
       await vi.waitFor(() => expect(updater.snapshot.progress).toBeGreaterThan(0));
       clock += 61_000;
-      vi.advanceTimersByTime(5_000);
+      vi.advanceTimersByTime(5000);
       const after = await running;
       expect(after.phase).toBe('failed');
       expect(after.error).toMatch(/stopped receiving data/);
@@ -231,7 +233,7 @@ describe('Updates — the updater (fakes at fetch, files and processes)', () => 
     ['a checksum that doesn’t match the release digest', { sha256: async () => 'd'.repeat(64), sums: `${'d'.repeat(64)}  SKAZ-0.3.0-arm64.dmg\n` }, 'the release'],
     ['a bad signature', { verifySignature: async () => 'SKAZ.app is not signed with SKAZ’s certificate. Not installing.' }, 'certificate'],
   ])('%s fails with the reason and never installs', async (_name, over, reason) => {
-    const { updater, deps } = setup(over as Partial<UpdaterDeps>);
+    const { updater, deps } = setup(over);
     await updater.check();
     const state = await updater.prepare();
     expect(state.phase).toBe('failed');

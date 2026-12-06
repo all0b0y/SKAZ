@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ACCENTS, BASES, DENSITIES, type AccentPref, type BasePref, type DensityPref } from '../state/appearance';
+import { ACCENTS, BASES, DENSITIES } from '../state/appearance';
+import type { AccentPref, BasePref, DensityPref } from '../state/appearance';
 import { PATTERNS } from './patterns';
-import {
-  canvasHash, frameHash, patternHash, screenHash, SCREEN_SIZES, SIZES, THEMES,
-  type BoardLayer, type BoardLook, type BoardSize, type ScreenWidth,
-} from './route';
+import { canvasHash, frameHash, patternHash, screenHash, SCREEN_SIZES, SIZES, THEMES } from './route';
+import type { BoardLayer, BoardLook, BoardSize, ScreenWidth } from './route';
 import { SCREENS } from './screens';
 import { useFrameQueue } from './frameQueue';
 
@@ -15,13 +14,13 @@ import { useFrameQueue } from './frameQueue';
  * patterns), 4 (whole screens, a grid «screen × width», both themes).
  */
 
-const ZOOMS: Record<BoardLayer, readonly number[]> = { 1: [0.5, 0.75, 1], 3: [0.5, 0.75, 1], 4: [0.25, 0.35, 0.5] };
+const ZOOMS: Record<BoardLayer, ReadonlyArray<number>> = { 1: [0.5, 0.75, 1], 3: [0.5, 0.75, 1], 4: [0.25, 0.35, 0.5] };
 const LAYERS: ReadonlyArray<{ id: BoardLayer; label: string }> = [
   { id: 1, label: '1–2 Foundations · Primitives' }, { id: 3, label: '3 Patterns' }, { id: 4, label: '4 Screens' },
 ];
 
 /** Layer 4 as a grid «screen × width», both themes: rows in canvas order, each frame keyed. */
-export function screenGrid(widths: readonly ScreenWidth[]) {
+export function screenGrid(widths: ReadonlyArray<ScreenWidth>) {
   return SCREENS.map((screen) => ({
     screen,
     rows: THEMES.map((theme) => ({
@@ -31,15 +30,15 @@ export function screenGrid(widths: readonly ScreenWidth[]) {
   }));
 }
 
-function toggled<T>(all: readonly T[], now: readonly T[], v: T): T[] {
-  if (now.includes(v)) return now.length > 1 ? now.filter((x) => x !== v) : [...now];
+function toggled<T>(all: ReadonlyArray<T>, now: ReadonlyArray<T>, v: T): Array<T> {
+  if (now.includes(v)) { return now.length > 1 ? now.filter((x) => x !== v) : [...now]; }
   return all.filter((x) => x === v || now.includes(x));
 }
 
 export function BoardCanvas({ initialLayer = 1 }: { initialLayer?: BoardLayer }) {
   const [layer, setLayer] = useState<BoardLayer>(initialLayer);
-  const [sizes, setSizes] = useState<BoardSize[]>(['m']);
-  const [widths, setWidths] = useState<ScreenWidth[]>(SCREEN_SIZES.map((s) => s.w));
+  const [sizes, setSizes] = useState<Array<BoardSize>>(['m']);
+  const [widths, setWidths] = useState<Array<ScreenWidth>>(SCREEN_SIZES.map((s) => s.w));
   const [zooms, setZooms] = useState<Record<BoardLayer, number>>({ 1: 0.75, 3: 0.75, 4: 0.25 });
   const [base, setBase] = useState<BasePref>('milk');
   const [accent, setAccent] = useState<AccentPref>('ink');
@@ -48,10 +47,10 @@ export function BoardCanvas({ initialLayer = 1 }: { initialLayer?: BoardLayer })
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
+      if (event.origin !== window.location.origin) { return; }
       const d = event.data as { kbBoard?: string; key?: string; theme?: string; size?: string; height?: number };
       // Layers 1–2 say theme + size; patterns say their own key.
-      if (d?.kbBoard === 'height' && typeof d.height === 'number') setHeights((h) => ({ ...h, [d.key ?? `${d.theme}-${d.size}`]: d.height! }));
+      if (d?.kbBoard === 'height' && typeof d.height === 'number') { setHeights((h) => ({ ...h, [d.key ?? `${d.theme}-${d.size}`]: d.height! })); }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import type { RefObject } from 'react';
 import { useMotionLevel } from './motionLevel';
 
 /**
@@ -46,8 +47,10 @@ export function springEasing(visualDuration: number, bounce: number): { duration
     ? 1 - (1 + w * t) * Math.exp(-w * t)
     : 1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t)));
   const duration = visualDuration * (bounce > 0 ? 1.6 : 1.25);
-  const points: number[] = [];
-  for (let i = 0; i <= 40; i += 1) points.push(Number(x((duration * i) / 40).toFixed(4)));
+  const points: Array<number> = [];
+  for (let i = 0; i <= 40; i += 1) {
+    points.push(Number(x((duration * i) / 40).toFixed(4)));
+  }
   points[40] = 1;
   return { duration: Math.round(duration * 1000), easing: `linear(${points.join(', ')})` };
 }
@@ -76,7 +79,9 @@ export function boxIn(host: HTMLElement, row: HTMLElement): Box {
 
 function findRow(host: HTMLElement, key: string): HTMLElement | null {
   for (const el of host.querySelectorAll<HTMLElement>('[data-tab-key]')) {
-    if (el.dataset.tabKey === key) return el;
+    if (el.dataset.tabKey === key) {
+      return el;
+    }
   }
   return null;
 }
@@ -113,8 +118,10 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
 
   const switchTo = (tab: HTMLDivElement, from: Box) => {
     stopAll();
-    if (level === 'off' || !canAnimate(tab)) return;
-    if (variant === 'bridge' && level === 'calm') return; // calm: the tab appears in place
+    if (level === 'off' || !canAnimate(tab)) {
+      return;
+    }
+    if (variant === 'bridge' && level === 'calm') { return; } // calm: the tab appears in place
     const ghost = tab.cloneNode(false) as HTMLDivElement;
     ghost.removeAttribute('data-tab-for');
     ghost.removeAttribute('data-testid');
@@ -126,7 +133,9 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
       : ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, easing: 'ease-out', fill: 'forwards' });
     out.onfinish = () => ghost.remove();
     let spring = { duration: FADE_MS, easing: 'ease-out' };
-    if (variant === 'bridge') spring = springEasing(REACH_SPRING.visualDuration, REACH_SPRING.bounce);
+    if (variant === 'bridge') {
+      spring = springEasing(REACH_SPRING.visualDuration, REACH_SPRING.bounce);
+    }
     const inn = variant === 'bridge'
       ? tab.animate([{ clipPath: TUCKED }, { clipPath: OPEN }], { duration: spring.duration, delay: REACH_DELAY_MS, easing: spring.easing, fill: 'backwards' })
       : tab.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease-out', fill: 'backwards' });
@@ -139,10 +148,16 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
   const observeChildren = () => {
     const el = host.current;
     const o = observer.current;
-    if (!el || !o) return;
+    if (!el || !o) {
+      return;
+    }
     const now = new Set<Element>(el.children);
-    for (const child of o.watched) if (!now.has(child)) { o.ro.unobserve(child); o.watched.delete(child); }
-    for (const child of now) if (!o.watched.has(child)) { o.ro.observe(child); o.watched.add(child); }
+    for (const child of o.watched) {
+      if (!now.has(child)) { o.ro.unobserve(child); o.watched.delete(child); }
+    }
+    for (const child of now) {
+      if (!o.watched.has(child)) { o.ro.observe(child); o.watched.add(child); }
+    }
   };
 
   /** Place the tab on the open row; a change of row plays the switch. */
@@ -150,7 +165,9 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
     observeChildren();
     const tab = tabRef.current;
     const el = host.current;
-    if (!tab || !el) return;
+    if (!tab || !el) {
+      return;
+    }
     const row = activeKey === null ? null : findRow(el, activeKey);
     if (!row) {
       stopAll();
@@ -165,7 +182,9 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
     tab.hidden = false;
     tab.dataset.tabFor = activeKey!;
     shown.current = { key: activeKey!, box };
-    if (before && before.key !== activeKey) switchTo(tab, before.box);
+    if (before && before.key !== activeKey) {
+      switchTo(tab, before.box);
+    }
   };
   // After every render of the list (rows may have moved). On the first mount the host's ref is
   // attached after this component's layout effects, so the passive effect places it then.
@@ -175,13 +194,19 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
 
   useEffect(() => {
     const el = host.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
     const remeasure = () => {
       const tab = tabRef.current;
       const key = shown.current?.key;
-      if (!tab || !key) return;
+      if (!tab || !key) {
+        return;
+      }
       const row = findRow(el, key);
-      if (!row) return;
+      if (!row) {
+        return;
+      }
       const box = boxIn(el, row);
       place(tab, box, variant);
       shown.current = { key, box };

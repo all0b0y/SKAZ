@@ -3,7 +3,8 @@ import { createAreasClient } from '../api/areas';
 import { createTopicActions } from '../explore/clients';
 import { exploreIssue } from '../explore/errors';
 import { notifyTopicsChanged } from '../explore/topicEvents';
-import { loadTopicOptions, type TopicOption } from '../explore/topicTree';
+import { loadTopicOptions } from '../explore/topicTree';
+import type { TopicOption } from '../explore/topicTree';
 import { useServices } from '../state/context';
 import { Button, Modal, TextField } from '../ui';
 import '../explore/explore.css';
@@ -14,7 +15,7 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
   const { client } = useServices();
   const areas = useMemo(() => createAreasClient(client), [client]);
   const topics = useMemo(() => createTopicActions(client), [client]);
-  const [options, setOptions] = useState<TopicOption[]>([]);
+  const [options, setOptions] = useState<Array<TopicOption>>([]);
   const [choice, setChoice] = useState('');
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
@@ -29,28 +30,32 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
     let active = true; setLoading(true); setError(null);
-    void loadTopicOptions(areas).then((items) => { if (active) setOptions(items); })
-      .catch((e) => { if (active) setError(exploreIssue(e).message); })
-      .finally(() => { if (active) setLoading(false); });
+    void loadTopicOptions(areas).then((items) => { if (active) { setOptions(items); } })
+      .catch((error_) => { if (active) { setError(exploreIssue(error_).message); } })
+      .finally(() => { if (active) { setLoading(false); } });
     return () => { active = false; };
   }, [areas, retry]);
-  const close = () => { if (!pending.current) onClose(); };
+  const close = () => { if (!pending.current) { onClose(); } };
   const move = async () => {
     const selected = options.find((option) => option.area.id === choice);
-    if (pending.current || (creating ? !name.trim() : !selected)) return;
+    if (pending.current || (creating ? !name.trim() : !selected)) {
+      return;
+    }
     pending.current = true; setBusy(true); setError(null);
     try {
       if (creating) {
         await client.call('POST /kb/materials/{material_id}/new-topic', {
           path: { material_id: materialId }, body: { name: name.trim(), parent_id: parentId || null },
         });
-      } else if (selected) await topics.move(materialId, selected.area.id);
+      } else if (selected) {
+        await topics.move(materialId, selected.area.id);
+      }
       notifyTopicsChanged();
       const parent = options.find((option) => option.area.id === parentId);
       const path = creating ? [parent?.path, name.trim()].filter(Boolean).join(' › ') : selected!.path;
       if (live.current) { onDone({ path }); onClose(); }
-    } catch (e) { if (live.current) setError(exploreIssue(e).message); }
-    finally { pending.current = false; if (live.current) setBusy(false); }
+    } catch (error_) { if (live.current) { setError(exploreIssue(error_).message); } }
+    finally { pending.current = false; if (live.current) { setBusy(false); } }
   };
   return <Modal open title="Move to topic" onClose={close} className="kb-modal--narrow">
     <form className="kb-modal__body" onSubmit={(e) => { e.preventDefault(); void move(); }}>

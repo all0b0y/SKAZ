@@ -5,7 +5,8 @@ import { renderKb } from '../test/renderKb';
 import { docWorld } from '../test/fakeBridge';
 import { materialWiki } from '../test/fakeKb';
 import { addedLabel } from './AllMaterials';
-import { addedNote, fileItem, isLocalVideo, itemMeta, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, NOT_A_LINK, pasteItem, speechBlock, wikiDefault, type LinkItem } from './addItems';
+import { addedNote, fileItem, isLocalVideo, itemMeta, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, NOT_A_LINK, pasteItem, speechBlock, wikiDefault } from './addItems';
+import type { LinkItem } from './addItems';
 import type { KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
 
 async function ready() {
@@ -84,7 +85,7 @@ describe('All materials (v11, decision 25)', () => {
     expect(within(center).getAllByRole('row')).toHaveLength(4);
     await user.selectOptions(within(center).getByRole('combobox', { name: 'Sort' }), 'name');
     const names = within(center).getAllByRole('row').slice(1).map((r) => r.querySelector('.kb-amt__open')!.textContent);
-    expect(names).toEqual([...names].sort((a, b) => a!.localeCompare(b!)));
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
     await user.click(within(center).getByRole('radio', { name: 'Cards' }));
     expect(within(center).getByRole('grid', { name: 'Materials' })).toBeInTheDocument();
     await user.click(within(center).getByRole('button', { name: /Cross-entropy explained/ }));
@@ -147,7 +148,7 @@ describe('All materials (v11, decision 25)', () => {
     const eligible = within(grid).getAllByRole('row').slice(1).filter((row) => !row.querySelector('.is-off-limits'));
     expect(within(center).getByRole('toolbar', { name: `${eligible.length} selected` })).toBeInTheDocument();
     expect(eligible.every((row) => row.getAttribute('aria-selected') === 'true')).toBe(true);
-    const pushed: unknown[] = [];
+    const pushed: Array<unknown> = [];
     const off = r.services.composer.subscribe((s) => pushed.push(s));
     await user.click(within(center).getByRole('button', { name: /Ask in chat/ }));
     off();
@@ -358,10 +359,10 @@ describe('+ Material (v11, decisions 15–16)', () => {
     let finish!: () => void;
     const conversion = new Promise<void>((resolve) => { finish = resolve; });
     fake.bridge.request = (async (req) => {
-      if (req.path !== '/kb/materials/file') return original(req);
+      if (req.path !== '/kb/materials/file') { return original(req); }
       await conversion;
       return { ok: false, status: 422, detail: 'This file type can’t be read.' };
-    }) as typeof original;
+    });
     await user.click(within(dialog).getByRole('button', { name: 'Add 2' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add material' })).toBeNull());
     await user.click(screen.getByTestId('all-materials'));
@@ -380,9 +381,9 @@ describe('+ Material (v11, decisions 15–16)', () => {
     const there = fake.world.materials.find((m) => m.title === 'Lecture 8 — entropy')!;
     const original = fake.bridge.request;
     fake.bridge.request = (async (req) => {
-      if (req.path !== '/kb/materials/file') return original(req);
+      if (req.path !== '/kb/materials/file') { return original(req); }
       const res = await original(req);
-      if (!res.ok) return res;
+      if (!res.ok) { return res; }
       const data = res.data as { material: { id: string; title: string } };
       return { ...res, status: 200, data: { ...data, material: { ...data.material, id: there.id, title: there.title }, already_in_library: true } };
     }) as typeof original;
@@ -420,9 +421,9 @@ describe('+ Material (v11, decisions 15–16)', () => {
     const there = fake.world.materials.find((m) => m.title === 'Lecture 8 — entropy')!;
     const original = fake.bridge.request;
     fake.bridge.request = (async (req) => {
-      if (req.path !== '/kb/materials/link') return original(req);
+      if (req.path !== '/kb/materials/link') { return original(req); }
       const res = await original(req);
-      if (!res.ok) return res;
+      if (!res.ok) { return res; }
       const data = res.data as { material: { id: string; title: string } };
       return { ...res, status: 200, data: { ...data, material: { ...data.material, id: there.id, title: there.title }, already_in_library: true, video: { ...data.material, title: 'Embedded talk' }, video_already_in_library: false } };
     }) as typeof original;

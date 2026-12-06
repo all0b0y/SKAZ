@@ -2,9 +2,9 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { kbBridgeHandlers } from '../../../../../electron/kbBridge';
-import type { BridgeRequest, JsonResponse } from '../../../api/bridge';
-import type { KbVisualPreflightRequest, KbVisualPreflightResponse } from '../../../api/kb/types.gen';
-import { createFakeBridge } from '../../test/fakeBridge';
+import type { KbVisualPreflightResponse } from '../../../api/kb/types.gen';
+import { assertVisualPreflightFixture, createFakeBridge } from '../../test/fakeBridge';
+import type { VisualPreflightFixture } from '../../test/fakeBridge';
 import { chatWorld } from '../../test/fixtures';
 import { renderKb } from '../../test/renderKb';
 
@@ -33,10 +33,13 @@ function renderScanHost(response: () => Response) {
   });
   const world = chatWorld();
   const chatApi = createFakeBridge(world);
-  const preflights: KbVisualPreflightRequest[] = [];
-  const request = async <T = unknown>(req: BridgeRequest): Promise<JsonResponse<T>> => {
+  const preflights: Array<VisualPreflightFixture> = [];
+  const originalRequest = chatApi.requestMock.getMockImplementation();
+  if (!originalRequest) { throw new Error('Expected the fixture request handler'); }
+  chatApi.requestMock.mockImplementation(async (req) => {
     if (req.path === '/kb/chats/visual-preflight') {
-      const body = req.body as KbVisualPreflightRequest;
+      const body = req.body;
+      assertVisualPreflightFixture(body);
       preflights.push(body);
       const page = body.text?.includes('page 2') ? 2 : null;
       const result: KbVisualPreflightResponse = {
@@ -47,11 +50,11 @@ function renderScanHost(response: () => Response) {
         text_only_available: false, draft_preserved: true, compatible_models: [],
         locator: { material_id: scanId, source_kind: 'pdf', page, timestamp_ms: null, label: 'Scan' },
       };
-      return { ok: true, status: 200, data: result as T };
+      return { ok: true, status: 200, data: result };
     }
-    return chatApi.bridge.request<T>(req);
-  };
-  const host = renderKb({ world, bridge: { request, nativeIntake: {
+    return originalRequest(req);
+  });
+  const host = renderKb({ world, bridge: { request: chatApi.bridge.request, nativeIntake: {
     chooseMaterialFiles: native.chooseMaterialBatch,
     droppedMaterialFiles: async ([file]) => native.droppedMaterialFiles(file?.name === fileName ? [filePath] : []),
     importSelection: native.importSelection,

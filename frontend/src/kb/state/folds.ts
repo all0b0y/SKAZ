@@ -1,4 +1,5 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 
 /**
  * Which blocks of a chat the user folded (U2-a): the sources under an answer, a deck, a test.
@@ -21,8 +22,9 @@ export type FoldsStore = StoreApi<FoldsState>;
 function readFolds(storage: Pick<Storage, 'getItem'> | null): Record<string, boolean> {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(FOLDS_KEY) ?? '{}');
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return {}; }
+    const entries: Array<[string, unknown]> = Object.entries(parsed);
+    return Object.fromEntries(entries
       .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'));
   } catch {
     return {};
@@ -41,7 +43,7 @@ export function createFoldsStore(storage: Storage | null): FoldsStore {
     }),
   }));
   store.subscribe((state, prev) => {
-    if (state.folds === prev.folds) return;
+    if (state.folds === prev.folds) { return; }
     try { storage?.setItem(FOLDS_KEY, JSON.stringify(state.folds)); } catch { /* full or unavailable: keep in memory */ }
   });
   return store;

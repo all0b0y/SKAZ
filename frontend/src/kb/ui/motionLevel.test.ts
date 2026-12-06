@@ -3,7 +3,7 @@ import { act, renderHook } from '@testing-library/react';
 import { effectiveMotion, useMotionLevel, useReducedMotion, useStillIndicators } from './motionLevel';
 
 const system = vi.hoisted(() => ({ reduced: false }));
-vi.mock('motion/react', async (orig) => ({ ...(await orig<typeof import('motion/react')>()), useReducedMotion: () => system.reduced }));
+vi.mock(import('motion/react'), async (orig) => ({ ...(await orig()), useReducedMotion: () => system.reduced }));
 
 describe('motion level', () => {
   it('the system setting caps the knob at calm; the knob can only take motion away', () => {

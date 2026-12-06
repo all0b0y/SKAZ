@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode, PointerEvent } from 'react';
 import { FxCanvas } from '../FxCanvas';
 import { FX_FRAME_MS, FX_REST_MS } from '../loop';
 import { DitherScene, MAIN_SCENE } from './scene';
@@ -39,8 +40,8 @@ const CALM_REST_MS = 1000;
 export function DitherStage({ show, leaving, active, reduced, calm = false, className, children }: DitherStageProps) {
   const sceneRef = useRef<DitherScene | null>(null);
   // A new empty view starts a fresh field: no links left over from the last one.
-  if (show && !sceneRef.current) sceneRef.current = new DitherScene(MAIN_SCENE);
-  if (!show) sceneRef.current = null;
+  if (show && !sceneRef.current) { sceneRef.current = new DitherScene(MAIN_SCENE); }
+  if (!show) { sceneRef.current = null; }
   const familyRef = useRef<string | null>(null);
   const [fontTick, setFontTick] = useState(0);
   const interactive = show && active && !leaving && !reduced;
@@ -53,15 +54,15 @@ export function DitherStage({ show, leaving, active, reduced, calm = false, clas
     : driftsRef.current ? FX_REST_MS : CALM_REST_MS), []);
 
   // Hidden (another section, the chat list): the links go, so none of them reappears when shown.
-  useEffect(() => { if (!active) sceneRef.current?.reset(); }, [active]);
+  useEffect(() => { if (!active) { sceneRef.current?.reset(); } }, [active]);
 
   // The wordmark must be measured in the display face: when it arrives, measure again.
   useEffect(() => {
-    if (!show || typeof document === 'undefined' || !document.fonts?.load) return undefined;
+    if (!show || typeof document === 'undefined' || !document.fonts?.load) { return undefined; }
     let alive = true;
     const family = displayFamily(document.documentElement);
     document.fonts.load(`700 100px ${family}`).then(() => {
-      if (!alive) return;
+      if (!alive) { return; }
       sceneRef.current?.invalidate();
       setFontTick((n) => n + 1);
     }, () => undefined);
@@ -69,7 +70,7 @@ export function DitherStage({ show, leaving, active, reduced, calm = false, clas
   }, [show]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (!interactive) return;
+    if (!interactive) { return; }
     const r = e.currentTarget.getBoundingClientRect();
     sceneRef.current?.click(e.clientX - r.left, e.clientY - r.top);
   };

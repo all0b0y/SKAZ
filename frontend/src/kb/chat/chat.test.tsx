@@ -20,8 +20,11 @@ afterEach(() => { vi.useRealTimers(); });
 
 const side = () => screen.getByRole('region', { name: 'Chats' });
 
+const tabOf = () => side().querySelector<HTMLElement>('[data-testid="active-tab"]')!;
+
+const thread = () => screen.getByRole('log', { name: 'Conversation' });
+
 describe('The open chat runs into its window (decisions 24–25)', () => {
-  const tabOf = () => side().querySelector<HTMLElement>('[data-testid="active-tab"]')!;
 
   it('switching a chat never remounts the list: the same row nodes stay, only the tab and the current class move', async () => {
     const user = userEvent.setup();
@@ -87,18 +90,18 @@ describe('The open chat runs into its window (decisions 24–25)', () => {
 
   it('the thread follows the direction of the switch; the title crossfades; the same chat plays nothing', async () => {
     const user = userEvent.setup();
-    const played: Array<{ el: Element; frames: Keyframe[] }> = [];
-    const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-    proto.animate = function animate(this: HTMLElement, frames: Keyframe[]) {
+    const played: Array<{ el: Element; frames: Array<Keyframe> }> = [];
+    const proto = HTMLElement.prototype;
+    const animate = Object.getOwnPropertyDescriptor(proto, 'animate');
+    Object.defineProperty(proto, 'animate', { configurable: true, writable: true, value: function animate(this: HTMLElement, frames: Array<Keyframe>) {
       played.push({ el: this, frames });
       return { cancel() {}, finish() {}, onfinish: null };
-    };
+    } });
     try {
       renderKb({ world: chatWorld() });
       const lower = await within(side()).findByRole('button', { name: /Seminar questions/ });
       const upper = within(side()).getByRole('button', { name: /Why is there a logarithm/ });
-      const thread = () => screen.getByRole('log', { name: 'Conversation' });
-      const threadMoves = () => played.filter((p) => p.el === thread()).map((p) => p.frames[0]);
+      const threadMoves = () => played.flatMap((p) => p.el === thread() ? [p.frames[0]] : []);
       await user.click(upper);
       played.length = 0;
       await user.click(lower);
@@ -112,7 +115,8 @@ describe('The open chat runs into its window (decisions 24–25)', () => {
       await user.click(upper);
       expect(threadMoves()).toEqual([]);
     } finally {
-      delete proto.animate;
+      if (animate) { Object.defineProperty(proto, 'animate', animate); }
+      else { Reflect.deleteProperty(proto, 'animate'); }
     }
   });
 });
@@ -220,7 +224,7 @@ describe('Chats in the side panel', () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => { release = resolve; });
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && /\/messages$/.test(req.path)) await held;
+      if (req.method === 'POST' && /\/messages$/.test(req.path)) { await held; }
       return real(req);
     });
     const input = screen.getByTestId('message-input');
@@ -233,7 +237,7 @@ describe('Chats in the side panel', () => {
     expect(mine).toHaveLength(before + 1);
     expect(mine.at(-1)).toHaveTextContent('Is it the same as KL?');
     expect(input).toHaveTextContent('');
-    release();
+    release?.();
     await waitFor(() => expect(within(centre).getAllByRole('article', { name: 'Your question' })).toHaveLength(before + 1));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'POST' && /\/messages$/.test(c.path))).toBe(true));
     // No copy is left behind once the backend's own arrives.
@@ -248,7 +252,7 @@ describe('Chats in the side panel', () => {
     await within(centre).findByRole('article', { name: 'Answer' });
     const real = fake.requestMock.getMockImplementation()!;
     fake.requestMock.mockImplementation(async (req) => {
-      if (req.method === 'POST' && /\/messages$/.test(req.path)) throw new Error('Codex is signed out.');
+      if (req.method === 'POST' && /\/messages$/.test(req.path)) { throw new Error('Codex is signed out.'); }
       return real(req);
     });
     const before = within(centre).getAllByRole('article', { name: 'Your question' }).length;
@@ -284,7 +288,8 @@ describe('Chats in the side panel', () => {
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('hit the limit{Enter}');
     const alert = await screen.findByText('Answer interrupted: subscription limit');
-    const card = alert.closest('.kb-interrupt') as HTMLElement;
+    const card = alert.closest<HTMLElement>('.kb-interrupt');
+    if (!card) { throw new Error('Missing interrupt card'); }
     expect(card).toHaveTextContent('ChatGPT subscription limit reached.');
     expect(card).toHaveTextContent(/The limit resets/);
     await user.click(within(card).getByRole('button', { name: 'Resume' }));
@@ -331,13 +336,13 @@ describe('Chats in the side panel', () => {
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
     const centre = screen.getByRole('region', { name: 'Chat' });
     const answer = await within(centre).findByRole('article', { name: 'Answer' });
-    let cancel = () => {};
+    let cancel: (() => void) | undefined;
     const original = services.chats.getState().saveMessage;
     services.chats.setState({
       saveMessage: () => new Promise((resolve) => {
         cancel = () => resolve({ ok: false, error: 'Wiki shaping was cancelled.' });
       }),
-      stop: async () => { cancel(); return { ok: true, value: undefined }; },
+      stop: async () => { cancel?.(); return { ok: true, value: undefined }; },
     });
     await user.click(within(answer).getByRole('button', { name: 'Save to wiki' }));
     expect(within(answer).getByRole('button', { name: 'Shaping for wiki…' })).toHaveAttribute('aria-busy', 'true');
@@ -357,19 +362,19 @@ describe('Chats in the side panel', () => {
     const centre = screen.getByRole('region', { name: 'Chat' });
     const answer = await within(centre).findByRole('article', { name: 'Answer' });
     const save = services.chats.getState().saveMessage;
-    let release = () => {};
+    let release: (() => void) | undefined;
     const wait = new Promise<void>((resolve) => { release = resolve; });
-    let finish = () => {};
+    let finish: (() => void) | undefined;
     const finished = new Promise<void>((resolve) => { finish = resolve; });
     services.chats.setState({ saveMessage: async (...args) => {
       await wait;
       const result = await save(...args);
-      finish();
+      finish?.();
       return result;
     } });
     await user.click(within(answer).getByRole('button', { name: 'Save to wiki' }));
     await user.click(within(side()).getByRole('button', { name: /Seminar questions/ }));
-    await act(async () => { release(); await finished; });
+    await act(async () => { release?.(); await finished; });
     expect(services.chats.getState().currentId).toBe('c7');
     expect(openTarget(services.ui.getState())).toBeNull();
   });
@@ -520,6 +525,8 @@ describe('Chats in the side panel', () => {
   });
 });
 
+const c = (seg: number) => ({ material_id: 's1', seg, available: true, material_title: 'Seminar', start_ms: null, end_ms: null, page: 1, quote: 'q' });
+
 describe('Answer text', () => {
   it('safe Markdown: raw HTML is text, script links and images are not live; chips stay inline', () => {
     render(
@@ -551,7 +558,7 @@ describe('Answer text', () => {
     const parts = after.messages[1]!.parts;
     expect(parts.filter((p) => p.type === 'page').every((p) => p.type === 'page' && p.available === false)).toBe(true);
     const conn = parts.find((p) => p.type === 'connection');
-    if (conn?.type !== 'connection') throw new Error('connection expected');
+    if (conn?.type !== 'connection') { throw new Error('connection expected'); }
     expect(conn.folders.find((f) => f.citation.material_id === 'm1')!.citation.available).toBe(false);
     expect(conn.folders.filter((f) => f.citation.material_id !== 'm1').every((f) => f.citation.available)).toBe(true);
     expect(after.messages[0]).toBe(chat.messages[0]);
@@ -568,7 +575,6 @@ describe('Answer text', () => {
   });
 
   it('parts: citations side by side are one claim — one slot, the space before them dropped', () => {
-    const c = (seg: number) => ({ material_id: 's1', seg, available: true, material_title: 'Seminar', start_ms: null, end_ms: null, page: 1, quote: 'q' });
     const blocks = toBlocks([
       { type: 'text', text: 'One clear recommendation. ' },
       { type: 'cite', citation: c(1) }, { type: 'text', text: ' ' }, { type: 'cite', citation: c(1) },
@@ -577,7 +583,7 @@ describe('Answer text', () => {
     ]);
     expect(blocks).toHaveLength(1);
     const run = blocks[0]!;
-    if (run.kind !== 'inline') throw new Error('inline run expected');
+    if (run.kind !== 'inline') { throw new Error('inline run expected'); }
     expect(run.pieces).toEqual(['One clear recommendation.', 0, ' Next claim', 1]);
     expect(run.slots.map((s) => (s.type === 'cites' ? s.citations.map((x) => x.seg) : s.type))).toEqual([[1, 1, 2], [2]]);
   });
@@ -589,7 +595,11 @@ describe('Selecting several chats in "All chats" (0.3.1 F4)', () => {
     const { fake, services } = renderKb({ world: chatWorld() });
     await user.click(await within(side()).findByRole('button', { name: 'All chats · 7' }));
     const all = screen.getByRole('region', { name: 'All chats' });
-    const rowOf = (name: string) => within(all).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
+    const rowOf = (name: string) => {
+      const row = within(all).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+      if (!row) { throw new Error(`Missing row for ${name}`); }
+      return row;
+    };
     await waitFor(() => expect(rowOf('Transformer paper review')).toBeTruthy());
     const before = services.chats.getState().currentId;
     await user.click(rowOf('Transformer paper review').querySelector('[data-sel-box]')!);
@@ -607,16 +617,21 @@ describe('Selecting several chats in "All chats" (0.3.1 F4)', () => {
   });
 });
 
+async function chats() {
+  const user = userEvent.setup();
+  const r = renderKb({ world: chatWorld() });
+  const panel = side();
+  await within(panel).findByRole('region', { name: 'Pinned' });
+  const rowOf = (name: string) => {
+    const row = within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+    if (!row) { throw new Error(`Missing row for ${name}`); }
+    return row;
+  };
+  const tick = async (...names: Array<string>) => { for (const n of names) { await user.click(rowOf(n).querySelector('[data-sel-box]')!); } };
+  return { ...r, user, panel, rowOf, tick };
+}
+
 describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
-  async function chats() {
-    const user = userEvent.setup();
-    const r = renderKb({ world: chatWorld() });
-    const panel = side();
-    await within(panel).findByRole('region', { name: 'Pinned' });
-    const rowOf = (name: string) => within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
-    const tick = async (...names: string[]) => { for (const n of names) await user.click(rowOf(n).querySelector('[data-sel-box]')!); };
-    return { ...r, user, panel, rowOf, tick };
-  }
 
   it('selecting doesn’t open a chat; Pin pins them with Undo; ⋯ marks as read and saves to the wiki', async () => {
     const { user, panel, rowOf, tick, fake, services } = await chats();
@@ -666,7 +681,11 @@ describe('Selecting several chats in the side panel (0.3.1 F4)', () => {
     const { fake } = renderKb({ world, bridge: { chooseExportFolder: vi.fn(async () => '/Users/me/Documents/Busy') } });
     const panel = side();
     await within(panel).findByRole('region', { name: 'Pinned' });
-    const rowOf = (name: string) => within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]') as HTMLElement;
+    const rowOf = (name: string) => {
+      const row = within(panel).getByRole('button', { name: new RegExp(`^${name}`) }).closest<HTMLElement>('[role="row"]');
+      if (!row) { throw new Error(`Missing row for ${name}`); }
+      return row;
+    };
     await user.click(rowOf('Transformer paper review').querySelector('[data-sel-box]')!);
     await user.click(rowOf('Seminar questions').querySelector('[data-sel-box]')!);
     within(rowOf('Seminar questions')).getByRole('button').focus();

@@ -16,4 +16,4 @@ export function KeyNumbersBlock({ block }: { block: KbKeyNumbersBlock }) {
   );
 }
 
-export const keyNumbersItems = (block: KbKeyNumbersBlock): BlockItemData[] => block.numbers;
+export const keyNumbersItems = (block: KbKeyNumbersBlock): Array<BlockItemData> => block.numbers;

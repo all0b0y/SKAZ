@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { KbGraph } from '../../api/kb/types.gen';
 import { bounds, createSim, fit, pick, placeLabels, settle, showsLabel, step, toScreen, zoomAt, ZOOM_MAX, ZOOM_MIN } from './layout';
 
-function graph(n: number, edges: Array<[number, number]>, hub: number[] = []): KbGraph {
+function graph(n: number, edges: Array<[number, number]>, hub: Array<number> = []): KbGraph {
   return {
     nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, kind: 'concept' as const, title: `Node ${i}`, folder_ids: [i % 2 ? 'a' : 'b'], degree: 0, hub: hub.includes(i) })),
     edges: edges.map(([a, b]) => ({ source: `n${a}`, target: `n${b}`, kind: 'link' as const, cross_folder: a % 2 !== b % 2, page_id: null, block_id: null })),
@@ -15,16 +15,20 @@ describe('Graph force layout (own, no library)', () => {
   it('a big dense library with hubs stays a graph: finite, bounded, fits above the minimum zoom (bug 2)', () => {
     // Like the user's wiki (450 concepts + 55 pages); hubs collect hundreds of links.
     let s = 3;
-    const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+    const rnd = () => { s = (s * 16_807) % 2_147_483_647; return s / 2_147_483_647; };
     for (const count of [1500, 6000]) {
       const edges: Array<[number, number]> = [];
       for (let i = 0; i < count; i += 1) {
         const a = Math.floor(rnd() ** 2 * 505);
         const b = Math.floor(rnd() * 505);
-        if (a !== b) edges.push([a, b]);
+        if (a !== b) {
+          edges.push([a, b]);
+        }
       }
       const sim = createSim(graph(505, edges, [0, 1, 2, 3, 4]));
-      for (let i = 0; i < 80; i += 1) step(sim);
+      for (let i = 0; i < 80; i += 1) {
+        step(sim);
+      }
       while (step(sim)) { /* the frames the panel animates */ }
       expect(sim.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
       const b = bounds(sim);
@@ -49,7 +53,9 @@ describe('Graph force layout (own, no library)', () => {
     expect(step(sim)).toBe(false);
     const [n0, n1, n7] = [sim.byId.get('n0')!, sim.byId.get('n1')!, sim.byId.get('n7')!];
     expect(dist(n0, n1)).toBeLessThan(dist(n0, n7));
-    for (const p of sim.nodes) for (const q of sim.nodes) if (p !== q) expect(dist(p, q)).toBeGreaterThan(4);
+    for (const p of sim.nodes) {
+      for (const q of sim.nodes) { if (p !== q) { expect(dist(p, q)).toBeGreaterThan(4);
+    } } }
   });
 
   it('fits the whole graph into the canvas and zooms around the pointer', () => {
@@ -88,7 +94,9 @@ describe('Graph force layout (own, no library)', () => {
     // A dense library: 90 nodes, a third of them hubs, many links (like the QA profile: 96 nodes, 32 hubs).
     const n = 90;
     const edges: Array<[number, number]> = [];
-    for (let i = 0; i < n; i += 1) for (let j = 1; j <= 5; j += 1) edges.push([i, (i * 7 + j * 11) % n]);
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 1; j <= 5; j += 1) { edges.push([i, (i * 7 + j * 11) % n]);
+    } }
     const sim = createSim(graph(n, edges.filter(([a, b]) => a !== b), Array.from({ length: 30 }, (_, i) => i * 3)));
     settle(sim);
     const measure = (text: string) => text.length * 6.6;
@@ -97,7 +105,9 @@ describe('Graph force layout (own, no library)', () => {
       let count = 0;
       labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => {
         const p = box(a); const q = box(b);
-        if (p.l < q.r && q.l < p.r && p.t < q.b && q.t < p.b) count += 1;
+        if (p.l < q.r && q.l < p.r && p.t < q.b && q.t < p.b) {
+          count += 1;
+        }
       }));
       return count;
     };

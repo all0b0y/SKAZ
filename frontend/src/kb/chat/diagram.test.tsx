@@ -3,7 +3,8 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { chatWorld, docWorld } from '../test/fakeBridge';
-import { block, chatMessage, type FakeWorld } from '../test/fakeKb';
+import { block, chatMessage } from '../test/fakeKb';
+import type { FakeWorld } from '../test/fakeKb';
 import type { KbQuote } from '../../api/kb/types.gen';
 import { diagramFixRequest } from './diagramFix';
 import { diagramId } from './select/model';
@@ -33,10 +34,10 @@ describe('D: diagrams in chat answers and wiki pages', () => {
     // FIX-2 (migrated: the source and the error were part of the user's text): the request names the
     // stored diagram by its id; the backend reads its source from the answer and gives it to the agent
     // as data, with the error the app reported.
-    const body = sent()[0]!.body as { text: string; quotes: KbQuote[] };
+    const body = sent()[0]!.body as { text: string; quotes: Array<KbQuote> };
     expect(body.text).toContain('```mermaid');
     expect(body.text).not.toContain('A[Loss]');
-    const shown = within(chat).getByRole('alert').textContent!.replace('Couldn’t draw this diagram: ', '');
+    const shown = within(chat).getByRole('alert').textContent.replace('Couldn’t draw this diagram: ', '');
     expect(body.text).not.toContain(shown);
     expect(body.quotes).toEqual([{ source: 'chat', id: 'c1', message_id: 'c1-a2', block_id: diagramId(BROKEN), text: shown }]);
     // Decision 10: in the answer language — the wiki language the user chose (English in the fixtures).

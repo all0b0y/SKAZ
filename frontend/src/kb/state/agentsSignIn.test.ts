@@ -9,9 +9,9 @@ interface Pending { route: string; resolve: (value: unknown) => void }
 
 /** Every request waits until the test answers it. */
 function deferredClient() {
-  const pending: Pending[] = [];
+  const pending: Array<Pending> = [];
   const call = vi.fn((route: string) => new Promise((resolve) => { pending.push({ route, resolve }); }));
-  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  const flush = async () => { for (let i = 0; i < 10; i += 1) { await Promise.resolve(); } };
   /** Answer the oldest open request to `route`. */
   const answer = async (route: string, value: unknown) => {
     const index = pending.findIndex((p) => p.route === route);

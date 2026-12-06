@@ -29,26 +29,26 @@ function assertStopped(source: string): void {
   try {
     const target = readlinkSync(lock);
     const pid = Number(target.slice(target.lastIndexOf('-') + 1));
-    if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('Unknown previous SKAZ lock.');
+    if (!Number.isSafeInteger(pid) || pid <= 0) { throw new Error('Unknown previous SKAZ lock.'); }
     try { process.kill(pid, 0); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') { return; }
       throw error;
     }
     throw new Error('Quit the previous SKAZ installation before migrating its data.');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; }
   }
 }
 
 /** Historical names are intentionally limited to migration. Never merge profiles. */
 export function migrateLegacyProfile(home: string, target: string): void {
-  if (existsSync(target)) return;
+  if (existsSync(target)) { return; }
   const parent = path.dirname(target);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
   const guard = path.join(parent, '.migration-lock');
   mkdirSync(guard, { mode: 0o700 });
   try {
-    if (existsSync(target)) return;
+    if (existsSync(target)) { return; }
     const sources = [
       { directory: path.join(home, 'Library/Application Support/skaz'), electron: true },
       { directory: path.join(home, 'Library/Application Support/AudioHelper'), electron: true },
@@ -60,8 +60,8 @@ export function migrateLegacyProfile(home: string, target: string): void {
       ['skaz.sqlite3', 'audiohelper.sqlite3'].some((name) => existsSync(path.join(directory, name)));
     const source = sources.find(({ directory, electron }) =>
       hasDatabase(electron ? path.join(directory, 'data') : directory) || hasDatabase(directory));
-    if (!source) return;
-    if (lstatSync(source.directory).isSymbolicLink()) throw new Error('Legacy profile is a symlink.');
+    if (!source) { return; }
+    if (lstatSync(source.directory).isSymbolicLink()) { throw new Error('Legacy profile is a symlink.'); }
     assertStopped(source.directory);
     // A standalone backend has no Electron singleton lock. Do not copy/rename
     // a live SQLite/WAL set; old app versions do not share the new profile lock.
@@ -74,7 +74,7 @@ export function migrateLegacyProfile(home: string, target: string): void {
           throw new Error('Quit the previous SKAZ backend before migrating its database.');
         }
       } catch (error) {
-        if ((error as { status?: number }).status !== 1) throw error;
+        if ((error as { status?: number }).status !== 1) { throw error; }
       }
     }
     if (source.electron && hasDatabase(path.join(source.directory, 'data'))) {
@@ -87,7 +87,7 @@ export function migrateLegacyProfile(home: string, target: string): void {
       const data = path.join(staging, 'data');
       mkdirSync(data, { recursive: true, mode: 0o700 });
       for (const name of readdirSync(source.directory)) {
-        if (source.directory === parent && ['default', 'dev', 'test', '.migration-lock'].includes(name)) continue;
+        if (source.directory === parent && ['default', 'dev', 'test', '.migration-lock'].includes(name)) { continue; }
         cpSync(path.join(source.directory, name), path.join(data, name), {
           recursive: true, errorOnExist: true, force: false, dereference: false,
         });

@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionProvider } from '../motion';
-import { SelectionBar, SelectionCheckbox, ShortcutsPopover, useListSelection, type ListSelectionOptions } from './index';
+import { SelectionBar, SelectionCheckbox, ShortcutsPopover, useListSelection } from './index';
+import type { ListSelectionOptions } from './index';
 import { ITEMS_MIME, readDragItems, startItemsDrag, endItemsDrag, currentDrag, markItemsDropped } from './dnd';
 import { Toast } from '../Toast';
 
@@ -18,7 +19,7 @@ const ROWS = [
 type Handlers = Pick<ListSelectionOptions, 'onOpen' | 'onAttach' | 'onDelete' | 'onMove' | 'onExport'>;
 
 /** A list the way the app wires it: a button per row that opens, the hook on top. */
-function List(props: Handlers & { resetKey?: string; label?: string; omit?: readonly string[]; busy?: boolean; inertAlpha?: boolean }) {
+function List(props: Handlers & { resetKey?: string; label?: string; omit?: ReadonlyArray<string>; busy?: boolean; inertAlpha?: boolean }) {
   const rows = ROWS.filter((r) => !props.omit?.includes(r.id));
   const sel = useListSelection({
     ids: rows.map((r) => r.id),
@@ -55,6 +56,21 @@ function List(props: Handlers & { resetKey?: string; label?: string; omit?: read
 
 const row = (name: string): Element => screen.getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]')!;
 const selectedIds = () => screen.getAllByRole('row').filter((r) => r.getAttribute('aria-selected') === 'true').map((r) => r.getAttribute('data-sel-id'));
+
+function WithField() {
+  const sel = useListSelection({ ids: ['a'] });
+  return (
+    <div {...sel.listProps}>
+      <input aria-label="Name" />
+      <ul {...sel.gridProps} aria-label="L"><li {...sel.rowProps('a')}><div role="gridcell"><button type="button">A</button></div></li></ul>
+    </div>
+  );
+}
+
+function Switching() {
+  const [key, setKey] = useState('one');
+  return <><button type="button" onClick={() => setKey('two')}>Other folder</button><List resetKey={key} /></>;
+}
 
 describe('useListSelection (0.3.1 F2/F5)', () => {
   it('holding a row for 350 ms selects without opening or toggling it again on release', () => {
@@ -121,8 +137,12 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       fireEvent.pointerUp(alpha, { pointerId: 7 });
     } finally {
       cleanup();
-      if (before === undefined) delete document.documentElement.dataset.motion;
-      else document.documentElement.dataset.motion = before;
+      if (before === undefined) {
+        delete document.documentElement.dataset.motion;
+      }
+      else {
+        document.documentElement.dataset.motion = before;
+      }
       vi.useRealTimers();
     }
   });
@@ -188,14 +208,28 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
         const alpha = screen.getByRole('button', { name: /^Alpha/ });
         fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
         act(() => { vi.advanceTimersByTime(100); });
-        if (how === 'pointercancel') fireEvent.pointerCancel(alpha, { pointerId: 7 });
-        if (how === 'foreign-pointercancel') fireEvent.pointerCancel(alpha, { pointerId: 8 });
-        if (how === 'blur') fireEvent(window, new Event('blur'));
-        if (how === 'Escape') fireEvent.keyDown(document.body, { key: 'Escape' });
-        if (how === 'reset') view.rerender(<List resetKey="two" onOpen={onOpen} />);
-        if (how === 'unmount') view.unmount();
+        if (how === 'pointercancel') {
+          fireEvent.pointerCancel(alpha, { pointerId: 7 });
+        }
+        if (how === 'foreign-pointercancel') {
+          fireEvent.pointerCancel(alpha, { pointerId: 8 });
+        }
+        if (how === 'blur') {
+          fireEvent(window, new Event('blur'));
+        }
+        if (how === 'Escape') {
+          fireEvent.keyDown(document.body, { key: 'Escape' });
+        }
+        if (how === 'reset') {
+          view.rerender(<List resetKey="two" onOpen={onOpen} />);
+        }
+        if (how === 'unmount') {
+          view.unmount();
+        }
         act(() => { vi.advanceTimersByTime(400); });
-        if (how === 'unmount') expect(vi.getTimerCount()).toBe(0);
+        if (how === 'unmount') {
+          expect(vi.getTimerCount()).toBe(0);
+        }
         else {
           expect(selectedIds()).toEqual(how === 'foreign-pointercancel' ? ['a'] : []);
           fireEvent.pointerUp(alpha, { pointerId: 7 });
@@ -260,9 +294,15 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       await user.click(screen.getByRole('menuitem', { name: 'Choose…' }));
       const bar = screen.getByRole('toolbar', { name: 'Choose items' });
       const hint = within(bar).queryByText(/range/);
-      if (use <= 3) expect(hint).toBeInTheDocument();
-      else expect(hint).toBeNull();
-      if (use === 3) expect(hint).toHaveAttribute('data-last-use', 'true');
+      if (use <= 3) {
+        expect(hint).toBeInTheDocument();
+      }
+      else {
+        expect(hint).toBeNull();
+      }
+      if (use === 3) {
+        expect(hint).toHaveAttribute('data-last-use', 'true');
+      }
       if (use === 4) {
         await user.keyboard(' ');
         expect(selectedIds()).toEqual(['a']);
@@ -323,7 +363,9 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
       for (const [i, r] of within(grid).getAllByRole('row').entries()) {
         vi.spyOn(r, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20 + i * 30, 210, 25));
       }
-      if (add) fireEvent.click(screen.getByRole('button', { name: /^Alpha/ }), { metaKey: true });
+      if (add) {
+        fireEvent.click(screen.getByRole('button', { name: /^Alpha/ }), { metaKey: true });
+      }
       fireEvent.pointerDown(list, { button: 0, isPrimary: true, pointerId: 17, clientX: 230, clientY: 150, metaKey: add });
       fireEvent.pointerMove(list, { pointerId: 17, clientX: 0, clientY: 25 });
       expect(document.querySelector('.kb-selection-band')).toBeInTheDocument();
@@ -429,14 +471,14 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
   it('nothing selected: an action takes the focused row; ⌘, and ⌘K are left to the app', async () => {
     const user = userEvent.setup();
     const onDelete = vi.fn();
-    const onKey = vi.fn();
+    const onKey = vi.fn<(event: KeyboardEvent) => void>();
     window.addEventListener('keydown', onKey);
     render(<List onDelete={onDelete} />);
     act(() => screen.getByRole('button', { name: /^Bravo/ }).focus());
     await user.keyboard('{Meta>}{Backspace}{/Meta}');
     expect(onDelete).toHaveBeenCalledWith(['b']);
     await user.keyboard('{Meta>}k{/Meta}{Meta>},{/Meta}');
-    const passed = onKey.mock.calls.map(([e]) => (e as KeyboardEvent)).filter((e) => e.metaKey && (e.key === 'k' || e.key === ','));
+    const passed = onKey.mock.calls.flatMap(([e]) => e.metaKey && (e.key === 'k' || e.key === ',') ? [e] : []);
     expect(passed).toHaveLength(2);
     expect(passed.every((e) => !e.defaultPrevented)).toBe(true);
     window.removeEventListener('keydown', onKey);
@@ -444,15 +486,6 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
 
   it('keys typed in a text field inside the list are not taken', async () => {
     const user = userEvent.setup();
-    function WithField() {
-      const sel = useListSelection({ ids: ['a'] });
-      return (
-        <div {...sel.listProps}>
-          <input aria-label="Name" />
-          <ul {...sel.gridProps} aria-label="L"><li {...sel.rowProps('a')}><div role="gridcell"><button type="button">A</button></div></li></ul>
-        </div>
-      );
-    }
     render(<WithField />);
     await user.click(screen.getByRole('textbox', { name: 'Name' }));
     await user.keyboard('hello{Meta>}a{/Meta}');
@@ -461,10 +494,6 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
 
   it('clears when the list changes (folder, filter) and drops rows that left the list', async () => {
     const user = userEvent.setup();
-    function Switching() {
-      const [key, setKey] = useState('one');
-      return <><button type="button" onClick={() => setKey('two')}>Other folder</button><List resetKey={key} /></>;
-    }
     render(<Switching />);
     await user.keyboard('{Meta>}');
     await user.click(screen.getByRole('button', { name: /^Alpha/ }));
@@ -541,7 +570,12 @@ describe('Finder-like selection (0.3.1 F7, F7-a)', () => {
     const user = userEvent.setup();
     render(<TwoLists />);
     await user.hover(screen.getByRole('button', { name: /^Yankee/ }));
-    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => {
+      const active = document.activeElement;
+      if (active && Object.prototype.isPrototypeOf.call(HTMLElement.prototype, active)) {
+        HTMLElement.prototype.blur.call(active);
+      }
+    });
     await user.keyboard('{Meta>}a{/Meta}');
     expect(selectedIn('Others')).toEqual(['x', 'y']);
     await user.keyboard('{Escape}');
@@ -626,15 +660,32 @@ describe('Finder-like selection (0.3.1 F7, F7-a)', () => {
   });
 });
 
+/** In jsdom, model the string store used by an internal item drag. */
+class ItemsDataTransfer implements DataTransfer {
+  dropEffect: DataTransfer['dropEffect'] = 'none';
+  effectAllowed: DataTransfer['effectAllowed'] = 'all';
+
+  constructor(private readonly data = new Map<string, string>()) {}
+
+  get types() { return [...this.data.keys()]; }
+  get files(): FileList { throw new Error('Unexpected file access in a fixture item drag'); }
+  get items(): DataTransferItemList { throw new Error('Unexpected item-list access in a fixture item drag'); }
+
+  setData(format: string, value: string): void { this.data.set(format, value); }
+  getData(format: string): string { return this.data.get(format) ?? ''; }
+
+  clearData(format?: string): void {
+    if (format === undefined) { this.data.clear(); }
+    else { this.data.delete(format); }
+  }
+
+  setDragImage(): void { throw new Error('Unexpected drag image in an item payload test'); }
+}
+
 describe('drag payload (application/x-skaz-items)', () => {
   it('writes [{type, id}] under the SKAZ MIME and reads it back; the current drag is known while it lasts', () => {
     const data = new Map<string, string>();
-    const dt = {
-      setData: (k: string, v: string) => data.set(k, v),
-      getData: (k: string) => data.get(k) ?? '',
-      get types() { return [...data.keys()]; },
-      effectAllowed: 'all',
-    } as unknown as DataTransfer;
+    const dt = new ItemsDataTransfer(data);
     startItemsDrag(dt, { items: [{ type: 'material', id: 'm1' }, { type: 'material', id: 'm2' }], title: 'Lecture', blocked: null });
     expect(JSON.parse(data.get(ITEMS_MIME)!)).toEqual([{ type: 'material', id: 'm1' }, { type: 'material', id: 'm2' }]);
     expect(currentDrag()?.items).toHaveLength(2);
@@ -672,13 +723,12 @@ describe('Toast', () => {
 });
 
 describe('drag end knows whether a target took the drop', () => {
-  const dt = () => ({ setData: vi.fn(), types: [ITEMS_MIME] } as unknown as DataTransfer);
   it('true after a target in the window marked the drop, false when the drag was abandoned', () => {
-    startItemsDrag(dt(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
+    startItemsDrag(new ItemsDataTransfer(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
     markItemsDropped();
     expect(endItemsDrag()).toBe(true);
     expect(currentDrag()).toBeNull();
-    startItemsDrag(dt(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
+    startItemsDrag(new ItemsDataTransfer(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
     expect(endItemsDrag()).toBe(false);
   });
 });

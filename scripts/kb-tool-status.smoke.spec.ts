@@ -1,8 +1,10 @@
-import { expect, test, chromium, type Browser, type Page } from '@playwright/test';
+import { expect, test, chromium } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 
 // Real renderer/CSS on the established browser fake seam. This checks how saved lifecycle facts
 // render, not model quality or a real provider. Backend persistence/event handling has API tests.
@@ -12,7 +14,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const errors: string[] = [];
+const errors: Array<string> = [];
 
 test.describe.configure({ mode: 'serial' });
 test.beforeAll(async ({}, info) => {
@@ -28,7 +30,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { errors.push(msg.text()); } });
   page.on('pageerror', (err) => errors.push(String(err)));
 });
 test.afterAll(async () => { await browser?.close(); await server?.close(); });
@@ -36,7 +38,7 @@ test.afterAll(async () => { await browser?.close(); await server?.close(); });
 async function seed() {
   await page.evaluate(() => {
     type Harness = {
-      world: { chats: Array<{ id: string; title: string; engine: string; messages: unknown[]; cursor: number }> };
+      world: { chats: Array<{ id: string; title: string; engine: string; messages: Array<unknown>; cursor: number }> };
       services: { chats: { getState(): { open(id: string): void } } };
     };
     const fake = (window as unknown as { __kbFake: Harness }).__kbFake;
@@ -48,7 +50,7 @@ async function seed() {
       id: 'lifecycle-answer', seq: 2, role: 'assistant', created_at: at, engine: 'codex', model: null,
       state: 'done', failure: null, saved_page_id: null, input: null,
       parts: [
-        { type: 'tool', name: 'skaz_search', label: 'Searched the library', call_id: 'ok', status: 'done', started_at: at, duration_ms: 1_250 },
+        { type: 'tool', name: 'skaz_search', label: 'Searched the library', call_id: 'ok', status: 'done', started_at: at, duration_ms: 1250 },
         { type: 'tool', name: 'skaz_read_page', label: 'Read an unavailable page', call_id: 'error', status: 'error', started_at: at, duration_ms: 450 },
         { type: 'tool', name: 'skaz_wiki_index', label: 'Legacy call without a stored outcome' },
         { type: 'tool', name: 'skaz_read_material', label: 'Read material', call_id: 'stopped', status: 'stopped', started_at: at, duration_ms: 750 },

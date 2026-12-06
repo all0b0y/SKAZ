@@ -6,7 +6,8 @@
 import type { KbMessage } from '../../api/kb/types.gen';
 import type { Attachment } from '../composer/Attach';
 import type { KbPermissionPart, KbQuestionPart } from '../api/permissions';
-import { chatMessage, type FakeWorld } from './fakeKb';
+import { chatMessage } from './fakeKb';
+import type { FakeWorld } from './fakeKb';
 import { agentControlsWorld, ago, chatWorld, docWorld, permissionPart, questionPart, unconfiguredWorld } from './fixtures';
 
 /** The worlds a board pattern or screen can start from (each call gives a fresh copy). */
@@ -31,12 +32,16 @@ export function boardWorld(id: BoardWorldId): FakeWorld {
 export const ANSWER_CHAT = 'c1';
 
 /** The messages of the chat exchange pattern: the states one answer can be in. */
-export function exchangeMessages(world: FakeWorld = chatWorld()): {
+interface ExchangeMessages {
   question: KbMessage; answer: KbMessage; thinking: KbMessage; interrupted: KbMessage; stopped: KbMessage;
-} {
+}
+
+export function exchangeMessages(world: FakeWorld = chatWorld()): ExchangeMessages {
   const chat = world.chats.find((c) => c.id === ANSWER_CHAT);
   const [question, answer] = chat?.messages ?? [];
-  if (!question || !answer) throw new Error('chatWorld lost the answered chat c1');
+  if (!question || !answer) {
+    throw new Error('chatWorld lost the answered chat c1');
+  }
   return {
     question,
     answer,
@@ -82,7 +87,7 @@ export function questionStates(): Array<{ label: string; chatId: string; part: K
 }
 
 /** Attachments of the composer pattern (the composer's own draft shape): one ready, one saving, one failed. */
-export function composerAttachments(): Attachment[] {
+export function composerAttachments(): Array<Attachment> {
   const base = { source: 'file' as const, error: null, inWiki: true, materialReady: true };
   return [
     { ...base, key: 'board-att-1', name: 'Information theory ch2.pdf', state: 'ready', materialId: 'm2' },

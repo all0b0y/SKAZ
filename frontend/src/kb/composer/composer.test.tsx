@@ -7,8 +7,8 @@ import { quoteAttrs, readSelectionQuote } from '../ui/Selection';
 import { insertToken, serialize } from './editor';
 
 const capture = { stop: vi.fn(async () => ({ wav: new ArrayBuffer(48), seconds: 2 })), cancel: vi.fn() };
-vi.mock('./dictation', async (load) => ({
-  ...(await load<typeof import('./dictation')>()),
+vi.mock(import('./dictation'), async (load) => ({
+  ...(await load()),
   startCapture: vi.fn(async () => capture),
 }));
 
@@ -17,13 +17,15 @@ const ready = async () => {
   return screen.getByTestId('message-input');
 };
 const sentBody = (calls: Array<{ method: string; path: string; body?: unknown }>) =>
-  calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body as Record<string, unknown> | undefined;
+  calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body;
+
+const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
 
 describe('Message field', () => {
   beforeEach(() => { capture.stop.mockClear(); capture.cancel.mockClear(); });
 
   it('↑/↓ in the @ list keep the highlighted reference on screen (bug 8, 2026-10-26)', async () => {
-    const scrolled: string[] = [];
+    const scrolled: Array<string> = [];
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
     try {
@@ -91,7 +93,6 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveAccessibleName(/Claude Code, Opus 5\.5/));
-    const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
     await user.click(screen.getByRole('button', { name: 'Effort: Medium' }));
     await user.click(within(await screen.findByRole('menu', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ effort: 'high' }) })));
@@ -353,7 +354,7 @@ describe('Message field', () => {
     });
     const token = await waitFor(() => {
       const t = input.querySelector('.kb-token--quote');
-      if (!t) throw new Error('no quote token yet');
+      if (!t) { throw new Error('no quote token yet'); }
       return t;
     });
     expect(token).toHaveTextContent('Cross-entropy is Shannon…');
@@ -385,8 +386,8 @@ describe('Editor model', () => {
     const host = document.createElement('div');
     host.innerHTML = '<p id="a">first block text</p><p id="b">second block</p>';
     document.body.append(host);
-    const a = host.querySelector('#a') as HTMLElement;
-    const b = host.querySelector('#b') as HTMLElement;
+    const a = host.querySelector<HTMLElement>('#a')!;
+    const b = host.querySelector<HTMLElement>('#b')!;
     Object.entries(quoteAttrs({ source: 'page', id: 'p1', block_id: 'b1' })).forEach(([k, v]) => a.setAttribute(k, v));
     Object.entries(quoteAttrs({ source: 'page', id: 'p1', block_id: 'b2' })).forEach(([k, v]) => b.setAttribute(k, v));
     const sel = window.getSelection()!;

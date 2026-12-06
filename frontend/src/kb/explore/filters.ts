@@ -21,23 +21,26 @@ export const DEFAULT_FILTERS: FindingFilters = { free: true, year: 'any', type: 
 const KEY = 'skaz.explore.filters';
 
 function validYear(raw: unknown): YearFilter {
-  if (raw === '1y' || raw === '3y' || raw === 'any') return raw;
-  if (raw && typeof raw === 'object') {
-    const r = raw as { from?: unknown; to?: unknown };
-    if (Number.isInteger(r.from) && Number.isInteger(r.to)) return { from: r.from as number, to: r.to as number };
+  if (raw === '1y' || raw === '3y' || raw === 'any') { return raw; }
+  if (raw && typeof raw === 'object' && 'from' in raw && 'to' in raw) {
+    const { from, to } = raw;
+    if (typeof from === 'number' && typeof to === 'number' && Number.isInteger(from) && Number.isInteger(to)) {
+      return { from, to };
+    }
   }
   return 'any';
 }
 
 export function readFilters(storage: Pick<Storage, 'getItem'> | null = safeStorage()): FindingFilters {
   try {
-    const raw = JSON.parse(storage?.getItem(KEY) ?? '{}') as Partial<Record<keyof FindingFilters, unknown>>;
+    const raw: unknown = JSON.parse(storage?.getItem(KEY) ?? '{}');
+    if (!raw || typeof raw !== 'object') { return DEFAULT_FILTERS; }
     return {
-      free: typeof raw.free === 'boolean' ? raw.free : DEFAULT_FILTERS.free,
-      year: validYear(raw.year),
-      type: (['any', 'preprint', 'peer_reviewed', 'review', 'other'] as const).find((t) => t === raw.type) ?? 'any',
-      show: (['active', 'new', 'seen', 'dismissed'] as const).find((t) => t === raw.show) ?? 'active',
-      sort: (['for_you', 'newest', 'cited'] as const).find((t) => t === raw.sort) ?? 'for_you',
+      free: 'free' in raw && typeof raw.free === 'boolean' ? raw.free : DEFAULT_FILTERS.free,
+      year: validYear('year' in raw ? raw.year : undefined),
+      type: (['any', 'preprint', 'peer_reviewed', 'review', 'other'] as const).find((t) => 'type' in raw && t === raw.type) ?? 'any',
+      show: (['active', 'new', 'seen', 'dismissed'] as const).find((t) => 'show' in raw && t === raw.show) ?? 'active',
+      sort: (['for_you', 'newest', 'cited'] as const).find((t) => 'sort' in raw && t === raw.sort) ?? 'for_you',
     };
   } catch {
     return DEFAULT_FILTERS;
@@ -57,15 +60,16 @@ export function filtersQuery(runId: string, f: FindingFilters, today = new Date(
   const year = today.getFullYear();
   const range = f.year === '1y' ? { year_from: year - 1 } : f.year === '3y' ? { year_from: year - 3 }
     : f.year === 'any' ? {} : { year_from: f.year.from, year_to: f.year.to };
-  return {
+  const filters: SearchFindingsQuery = {
     run_id: runId,
     show: f.show,
     free_only: f.free,
     sort: f.sort,
     ...range,
-    ...(f.type === 'any' ? {} : { types: [f.type] }),
     limit: 100,
   };
+  if (f.type !== 'any') { filters.types = [f.type]; }
+  return filters;
 }
 
 export const YEAR_LABEL = (y: YearFilter): string =>

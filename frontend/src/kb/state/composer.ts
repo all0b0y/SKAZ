@@ -1,7 +1,9 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbQuote, KbRef } from '../../api/kb/types.gen';
 import type { Selection } from '../chat/select/model';
-import { createAttachmentDraftStore, type AttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
+import { createAttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
+import type { AttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
 
 /**
  * Hand-off into the message field from anywhere in the window: the selection toolbar ("Ask",
@@ -17,13 +19,13 @@ export type ComposerItem =
   | { kind: 'selection'; selection: Selection };
 
 export interface ComposerBusState {
-  queue: ComposerItem[];
+  queue: Array<ComposerItem>;
   /** Bumped when the composer should take focus. */
   focusTick: number;
-  push: (items: ComposerItem[], options?: { focus?: boolean }) => void;
-  take: () => ComposerItem[];
+  push: (items: Array<ComposerItem>, options?: { focus?: boolean }) => void;
+  take: () => Array<ComposerItem>;
   /** Unsent drafts by chat (`new` = New chat): a draft is never lost or mixed into another question. */
-  drafts: Map<string, Node[]>;
+  drafts: Map<string, Array<Node>>;
   attachmentDrafts: AttachmentDraftStore;
 }
 

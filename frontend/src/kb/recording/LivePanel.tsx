@@ -10,24 +10,25 @@ import { Transcript } from '../material/Transcript';
 import { isLive } from './recordingStore';
 import { connectionText } from './connection';
 import { StippleRing } from '../fx/stipple/StippleWork';
-import { EMPTY_LIVE, lastSeg, liveAfter, type LiveText } from './liveText';
+import { EMPTY_LIVE, lastSeg, liveAfter } from './liveText';
+import type { LiveText } from './liveText';
 
 const NEAR_BOTTOM = 80;
-const NO_FRAGMENTS: readonly KbFragment[] = [];
+const NO_FRAGMENTS: ReadonlyArray<KbFragment> = [];
 
-function useFinalFragments(detail: KbMaterial | null, added: readonly KbFragment[]) {
+function useFinalFragments(detail: KbMaterial | null, added: ReadonlyArray<KbFragment>) {
   const retained = useRef(NO_FRAGMENTS);
   const pending = useMemo(() => {
     const covered = new Set(detail?.fragments.map(({ seg }) => seg));
     const bySegment = new Map<number, KbFragment>();
     for (const fragment of [...retained.current, ...added]) {
-      if (!covered.has(fragment.seg)) bySegment.set(fragment.seg, fragment);
+      if (!covered.has(fragment.seg)) { bySegment.set(fragment.seg, fragment); }
     }
     return [...bySegment.values()];
   }, [detail, added]);
   useLayoutEffect(() => { retained.current = pending; }, [pending]);
   const material = useMemo(() => {
-    if (!detail || pending.length === 0) return detail;
+    if (!detail || pending.length === 0) { return detail; }
     return { ...detail, fragments: [...detail.fragments, ...pending].sort((a, b) => a.seg - b.seg) };
   }, [detail, pending]);
   return { material, uncovered: pending.length !== 0 };
@@ -45,7 +46,7 @@ export function LivePanel({ materialId }: { materialId: string }) {
   // A new session for the same material starts with a fresh view and invalidates previous reads.
   const changed = scope.materialId !== materialId || (sessionId !== null && scope.sessionId !== sessionId);
   const current = changed ? { materialId, sessionId } : scope;
-  if (changed) setScope(current);
+  if (changed) { setScope(current); }
   return <LiveTranscript key={JSON.stringify([current.materialId, current.sessionId])} {...current} />;
 }
 
@@ -66,7 +67,7 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
   const live = mine && (isLive(phase) || phase === 'finishing' || phase === 'starting');
   const { state, reload } = useLoad<KbMaterial>(materialId, async () => {
     const detail = await client.call('GET /kb/materials/{material_id}', { path: { material_id: materialId } });
-    if (detail.id !== materialId) throw new Error('The recording response did not match this material.');
+    if (detail.id !== materialId) { throw new Error('The recording response did not match this material.'); }
     return detail;
   });
   const initialReadFailed = state.load === 'error' && !state.value;
@@ -89,7 +90,7 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
   // Stop, catch-up and explicit Retry share one read. A failed initial read waits for Retry.
   const lastReload = useRef<typeof state | null>(null);
   const read = useCallback(() => {
-    if (state.load === 'loading' || lastReload.current === state) return;
+    if (state.load === 'loading' || lastReload.current === state) { return; }
     lastReload.current = state;
     reload();
   }, [state, reload]);
@@ -99,8 +100,8 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
     const stopped = wasLive.current && !live && mine;
     wasLive.current = live;
     const catchUp = live && behind && caughtUpFor.current !== liveAnswer;
-    if (catchUp) caughtUpFor.current = liveAnswer;
-    if ((stopped || catchUp) && !initialReadFailed) read();
+    if (catchUp) { caughtUpFor.current = liveAnswer; }
+    if ((stopped || catchUp) && !initialReadFailed) { read(); }
   }, [behind, initialReadFailed, live, liveAnswer, mine, read]);
   const needsFinalRead = !live && (uncovered || behind || liveText.monologues.length > 0);
   const partial = live && liveText.partial
@@ -111,11 +112,11 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
   // Follow the newest text unless the user scrolled back.
   useLayoutEffect(() => {
     const el = bodyRef.current;
-    if (el && following) el.scrollTop = el.scrollHeight;
+    if (el && following) { el.scrollTop = el.scrollHeight; }
   }, [count, growth, following]);
   const onScroll = () => {
     const el = bodyRef.current;
-    if (!el) return;
+    if (!el) { return; }
     setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM);
   };
 
@@ -188,7 +189,7 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
           </article>
         )}
         {live && !following && (
-          <button type="button" className="kb-follow" onClick={() => { setFollowing(true); const el = bodyRef.current; if (el) el.scrollTop = el.scrollHeight; }}>
+          <button type="button" className="kb-follow" onClick={() => { setFollowing(true); const el = bodyRef.current; if (el) { el.scrollTop = el.scrollHeight; } }}>
             <Icon name="chevronDown" size={13} />To current
           </button>
         )}

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { after, before, test, type TestContext } from 'node:test';
-import { build, type OutputFile } from 'esbuild';
+import { after, before, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { build } from 'esbuild';
+import type { OutputFile } from 'esbuild';
 import { expect } from '@playwright/test';
-import { chromium, type Browser, type Locator } from 'playwright';
+import { chromium } from 'playwright';
+import type { Browser, Locator } from 'playwright';
 import type { KbServices } from '../../state/context';
 import type { FakeWorld } from '../../test/fakeKb';
 
@@ -17,11 +20,11 @@ type StreamingHost = Host & {
 type FindDuringReturn = {
   started: boolean;
   opening: { top: number; bottom: number; trusted: boolean } | null;
-  positions: number[];
+  positions: Array<number>;
 };
 type FindHost = Window & { findDuringReturn: FindDuringReturn };
 let browser: Browser;
-let bundle: OutputFile[];
+let bundle: Array<OutputFile>;
 before(async () => {
   const result = await build({
     entryPoints: ['frontend/src/kb/test/harness.tsx'], outfile: 'host.js', bundle: true,
@@ -36,17 +39,17 @@ after(async () => { await browser?.close(); });
 
 async function openThread(t: TestContext, motion: 'full' | 'off' = 'off', streaming = false) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 720 }, reducedMotion: 'no-preference' });
-  const errors: string[] = [];
+  const errors: Array<string> = [];
   page.on('pageerror', (e) => errors.push(e.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
   const origin = 'http://fixture.invalid';
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.origin === origin) {
-      if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body:
-        '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/host.css"><div id="root"></div><script src="/host.js"></script>' });
+      if (url.pathname === '/') { return route.fulfill({ contentType: 'text/html', body:
+        '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/host.css"><div id="root"></div><script src="/host.js"></script>' }); }
       const file = bundle.find((item) => item.path.endsWith(url.pathname));
-      if (file) return route.fulfill({ contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css', body: file.text });
+      if (file) { return route.fulfill({ contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css', body: file.text }); }
     }
     errors.push(url.href);
     return route.abort();
@@ -63,7 +66,7 @@ async function openThread(t: TestContext, motion: 'full' | 'off' = 'off', stream
       ...template, id: 'reply-' + i, seq: i + 1, state: stream && i === 4 ? 'streaming' : template.state, parts: [{ type: 'text', text:
         paragraph + '\n\n' + (i === 1 ? 'Needle one. ' : '') + paragraph.repeat(i === 1 ? 4 : 1) + '\n\n' + (i === 1 ? 'Needle two. ' : '') + paragraph }],
     }));
-    if (stream) chat.state = 'answering';
+    if (stream) { chat.state = 'answering'; }
   }, streaming);
   await open.click();
   const log = page.getByRole('log', { name: 'Conversation' });
@@ -166,7 +169,7 @@ for (const accepted of [true, false]) {
       bridge.request = async (req) => {
         if (req.method === 'POST' && req.path === '/kb/chats/c1/messages') {
           const accepted = await new Promise<boolean>((resolve) => { host.settleSend = resolve; });
-          if (!accepted) return { ok: false, status: 409, detail: 'Synthetic refusal' };
+          if (!accepted) { return { ok: false, status: 409, detail: 'Synthetic refusal' }; }
         }
         return request(req);
       };
@@ -206,13 +209,13 @@ test('two exact hits in the same reply retain the viewport until Escape restores
   await page.keyboard.press('Control+f');
   const field = page.getByRole('search', { name: 'Find in this chat' }).getByRole('textbox');
   await field.fill('Needle');
-  const positions: number[] = [];
+  const positions: Array<number> = [];
   for (let i = 0; i < 2; i++) {
-    if (i) await field.press('Enter');
+    if (i) { await field.press('Enter'); }
     await expect.poll(() => log.evaluate((el) => {
       const active = CSS.highlights.get('kb-chat-find-active');
       const range = active?.values().next().value;
-      if (!(range instanceof Range)) return false;
+      if (!(range instanceof Range)) { return false; }
       const hit = range.getBoundingClientRect(), viewport = el.getBoundingClientRect();
       return hit.top >= viewport.top && hit.bottom <= viewport.bottom;
     })).toBe(true);
@@ -241,10 +244,10 @@ for (const query of ['', 'absent']) {
       (window as unknown as FindHost).findDuringReturn = trace;
       el.addEventListener('scroll', () => {
         trace.started = true;
-        if (trace.opening) trace.positions.push(el.scrollTop);
+        if (trace.opening) { trace.positions.push(el.scrollTop); }
       });
       document.addEventListener('keydown', (event) => {
-        if (!event.ctrlKey || event.code !== 'KeyF') return;
+        if (!event.ctrlKey || event.code !== 'KeyF') { return; }
         trace.opening = { top: el.scrollTop, bottom: el.scrollHeight - el.clientHeight, trusted: event.isTrusted };
       }, true);
     });
@@ -256,7 +259,7 @@ for (const query of ['', 'absent']) {
     const field = panel.getByRole('textbox');
     await expect(field).toBeFocused();
     await expect(latest).toHaveCount(0);
-    if (query) await field.fill(query);
+    if (query) { await field.fill(query); }
     await expect(panel.getByRole('status')).toHaveText(query ? /No matches/ : '0 / 0');
 
     // Observe every scroll event and the final position through the native animation window.

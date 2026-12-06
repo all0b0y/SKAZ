@@ -1,8 +1,9 @@
-import WebSocket, { type RawData } from 'ws';
+import WebSocket from 'ws';
+import type { RawData } from 'ws';
 import type { BackendHandle } from './backend';
 import type { NativeAudioMeta, NativeFailure, NativeOpened, NativeSaved, NativeStopped } from '../frontend/src/api/nativeLive';
 
-const IO_TIMEOUT_MS = 5_000;
+const IO_TIMEOUT_MS = 5000;
 const END_TIMEOUT_MS = 15_000;
 const failure = () => new Error('Native audio transport failed; saved coverage must be checked before retry.');
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
@@ -47,12 +48,12 @@ class NativeConnection {
     this.socket.on('message', (raw, binary) => this.message(raw, binary));
     this.socket.on('error', () => this.fail());
     this.socket.on('close', () => {
-      if (this.phase !== 'closed') this.fail();
+      if (this.phase !== 'closed') { this.fail(); }
     });
   }
 
   private fail(code: NativeFailure['code'] = 'native_stream_failed'): void {
-    if (this.phase === 'failed' || this.phase === 'closed') return;
+    if (this.phase === 'failed' || this.phase === 'closed') { return; }
     this.phase = 'failed';
     const pending = this.waiter;
     this.waiter = null;
@@ -66,9 +67,9 @@ class NativeConnection {
 
   private message(raw: RawData, binary: boolean): void {
     try {
-      if (binary) throw failure();
+      if (binary) { throw failure(); }
       const message: unknown = JSON.parse(raw.toString());
-      if (!message || typeof message !== 'object' || Array.isArray(message)) throw failure();
+      if (!message || typeof message !== 'object' || Array.isArray(message)) { throw failure(); }
       const value = message as WireMessage;
       if (value.type === 'stream.error' && (value.code === 'invalid_stream' || value.code === 'storage_failed')) {
         this.fail(value.code);
@@ -82,7 +83,7 @@ class NativeConnection {
         return;
       }
       const pending = this.waiter;
-      if (!pending || value.type !== pending.type) throw failure();
+      if (!pending || value.type !== pending.type) { throw failure(); }
       clearTimeout(pending.timer);
       this.waiter = null;
       pending.resolve(value);
@@ -92,7 +93,7 @@ class NativeConnection {
   }
 
   private response(type: string, timeout = IO_TIMEOUT_MS): Promise<WireMessage> {
-    if (this.waiter || this.phase === 'failed') return Promise.reject(failure());
+    if (this.waiter || this.phase === 'failed') { return Promise.reject(failure()); }
     return new Promise((resolve, reject) => {
       this.waiter = { type, resolve, reject, timer: setTimeout(() => this.fail(), timeout) };
     });
@@ -101,7 +102,7 @@ class NativeConnection {
   private send(data: string | Buffer): void {
     if (this.socket.readyState !== WebSocket.OPEN) { this.fail(); return; }
     try {
-      this.socket.send(data, (error) => { if (error) this.fail(); });
+      this.socket.send(data, (error) => { if (error) { this.fail(); } });
     } catch {
       this.fail();
     }
@@ -111,7 +112,7 @@ class NativeConnection {
     const opened = this.response('stream.opened');
     this.socket.once('open', () => this.send(JSON.stringify({ type: 'open', sample_rate: this.rate })));
     const message = await opened;
-    if (this.phase === 'failed') throw failure();
+    if (this.phase === 'failed') { throw failure(); }
     if (typeof message.connection_id !== 'string' || message.sample_rate !== this.rate
       || !integer(message.saved_samples) || !integer(message.next_sequence)
       || (message.audio_retained !== undefined && typeof message.audio_retained !== 'boolean')
@@ -162,9 +163,9 @@ class NativeConnection {
   }
 
   end(action: 'pause' | 'stop'): Promise<NativeStopped> {
-    if (!['pause', 'stop'].includes(action)) return Promise.reject(failure());
-    if (this.ending) return this.ending;
-    if (this.phase !== 'open') return Promise.reject(failure());
+    if (!['pause', 'stop'].includes(action)) { return Promise.reject(failure()); }
+    if (this.ending) { return this.ending; }
+    if (this.phase !== 'open') { return Promise.reject(failure()); }
     this.phase = 'ending';
     this.ending = this.chain.then(async () => {
       const result = this.response('stream.stopped', END_TIMEOUT_MS);
@@ -198,24 +199,24 @@ export class NativeLiveClient {
   ) {}
 
   async open(sessionId: string, sampleRate: number): Promise<NativeOpened> {
-    if (!sessionIdValid(sessionId) || !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000) {
+    if (!sessionIdValid(sessionId) || !Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48_000) {
       throw new Error('Invalid native stream configuration.');
     }
-    if (this.connection && !['closed', 'failed'].includes(this.connection.phase)) throw new Error('Capture already active.');
+    if (this.connection && !['closed', 'failed'].includes(this.connection.phase)) { throw new Error('Capture already active.'); }
     const handle = this.getHandle();
-    if (!handle) throw new Error('Backend not ready.');
+    if (!handle) { throw new Error('Backend not ready.'); }
     const connection = new NativeConnection(sessionId, sampleRate, handle, this.onFailure);
     this.connection = connection;
     return connection.open();
   }
 
   async audio(sessionId: string, meta: NativeAudioMeta, pcm: ArrayBuffer): Promise<NativeSaved> {
-    if (!this.connection || this.connection.sessionId !== sessionId) throw new Error('Wrong native capture owner.');
+    if (!this.connection || this.connection.sessionId !== sessionId) { throw new Error('Wrong native capture owner.'); }
     return this.connection.audio(meta, pcm);
   }
 
   async end(sessionId: string, action: 'pause' | 'stop'): Promise<NativeStopped> {
-    if (!this.connection || this.connection.sessionId !== sessionId) throw new Error('Wrong native capture owner.');
+    if (!this.connection || this.connection.sessionId !== sessionId) { throw new Error('Wrong native capture owner.'); }
     return this.connection.end(action);
   }
 

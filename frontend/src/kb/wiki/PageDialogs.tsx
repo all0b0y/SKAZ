@@ -31,8 +31,8 @@ export function RenamePageDialog({ page, open, onClose, onDone }: {
       void library.getState().loadContent();
       onDone(next);
       onClose();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -86,12 +86,14 @@ export function DeletePageDialog({ page, open, onClose }: { page: KbPage; open: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     let live = true;
     setPreview(null); setLoadError(null); setError(null);
     client.call('GET /kb/wiki/pages/{page_id}/delete-preview', { path: { page_id: page.id } }).then(
-      (p) => { if (live) setPreview(p); },
-      (e: unknown) => { if (live) setLoadError(errorText(e)); },
+      (p) => { if (live) { setPreview(p); } },
+      (error_: unknown) => { if (live) { setLoadError(errorText(error_)); } },
     );
     return () => { live = false; };
   }, [open, client, page.id]);
@@ -103,8 +105,8 @@ export function DeletePageDialog({ page, open, onClose }: { page: KbPage; open: 
       chats.getState().forget({ page: page.id });
       closeDoc();
       void library.getState().loadContent();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

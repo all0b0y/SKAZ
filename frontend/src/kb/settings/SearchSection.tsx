@@ -1,24 +1,13 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useId,
-  useMemo,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import { errorText } from '../api/client';
-import {
-  createScienceClient,
-  type ScienceClient,
-} from '../api/science';
-import {
-  createMaintenanceClient,
-  type MaintenanceClient,
-} from '../api/maintenance';
+import { createScienceClient } from '../api/science';
+import type { ScienceClient } from '../api/science';
+import { createMaintenanceClient } from '../api/maintenance';
+import type { MaintenanceClient } from '../api/maintenance';
 import type {
   KbOpenAlexKeyUpdate,
   KbScienceEgress,
@@ -59,9 +48,9 @@ function useResolvedScienceClient(override?: ScienceClient): ScienceClient {
   const fake = useFakeKb();
   const client = useOptionalServices()?.client;
   return useMemo(() => {
-    if (override) return override;
-    if (fake?.science) return fake.science;
-    if (!client) throw new Error('KbServicesProvider is missing');
+    if (override) { return override; }
+    if (fake?.science) { return fake.science; }
+    if (!client) { throw new Error('KbServicesProvider is missing'); }
     return createScienceClient(client);
   }, [override, fake?.science, client]);
 }
@@ -70,9 +59,9 @@ function useResolvedMaintenanceClient(override?: MaintenanceClient): Maintenance
   const fake = useFakeKb();
   const client = useOptionalServices()?.client;
   return useMemo(() => {
-    if (override) return override;
-    if (fake?.maintenance) return fake.maintenance;
-    if (!client) throw new Error('KbServicesProvider is missing');
+    if (override) { return override; }
+    if (fake?.maintenance) { return fake.maintenance; }
+    if (!client) { throw new Error('KbServicesProvider is missing'); }
     return createMaintenanceClient(client);
   }, [override, fake?.maintenance, client]);
 }
@@ -100,13 +89,13 @@ export function scienceSettingsStore(client: ScienceClient): StoreApi<ScienceSet
       saving: false,
       error: null,
       load: async () => {
-        if (get().loading || get().saving) return;
+        if (get().loading || get().saving) { return; }
         set({ loading: true, error: null });
         try {
           const settings = await client.settings();
           set({ settings, loading: false, error: null });
-        } catch (e) {
-          set({ loading: false, error: errorText(e) });
+        } catch (error) {
+          set({ loading: false, error: errorText(error) });
         }
       },
       update: async (patch: KbScienceSettingsUpdate) => {
@@ -115,8 +104,8 @@ export function scienceSettingsStore(client: ScienceClient): StoreApi<ScienceSet
           const settings = await client.update_settings(patch);
           set({ settings, saving: false, error: null });
           return { ok: true };
-        } catch (e) {
-          const err = errorText(e);
+        } catch (error) {
+          const err = errorText(error);
           set({ saving: false, error: err });
           return { ok: false, error: err };
         }
@@ -127,8 +116,8 @@ export function scienceSettingsStore(client: ScienceClient): StoreApi<ScienceSet
           const settings = await client.set_key({ key } as KbOpenAlexKeyUpdate);
           set({ settings, saving: false, error: null });
           return { ok: true };
-        } catch (e) {
-          const err = errorText(e);
+        } catch (error) {
+          const err = errorText(error);
           set({ saving: false, error: err });
           return { ok: false, error: err };
         }
@@ -168,13 +157,13 @@ export function weeklySettingsStore(client: MaintenanceClient): StoreApi<WeeklyS
       saving: false,
       error: null,
       load: async () => {
-        if (get().loading || get().saving) return;
+        if (get().loading || get().saving) { return; }
         set({ loading: true, error: null });
         try {
           const settings = await client.settings();
           set({ settings, loading: false, error: null });
-        } catch (e) {
-          set({ loading: false, error: errorText(e) });
+        } catch (error) {
+          set({ loading: false, error: errorText(error) });
         }
       },
       update: async (patch: KbWeeklySettingsUpdate) => {
@@ -183,8 +172,8 @@ export function weeklySettingsStore(client: MaintenanceClient): StoreApi<WeeklyS
           const settings = await client.update_settings(patch);
           set({ settings, saving: false, error: null });
           return { ok: true };
-        } catch (e) {
-          const err = errorText(e);
+        } catch (error) {
+          const err = errorText(error);
           set({ saving: false, error: err });
           return { ok: false, error: err };
         }
@@ -331,7 +320,7 @@ function KeyUnreadableNotice({ settings }: { settings: KbServices['settings'] })
       section.problems.some((problem) => problem.id === 'key-openalex-unreadable'),
     ),
   );
-  if (!unreadable) return null;
+  if (!unreadable) { return null; }
   return (
     <span className="kb-inline-error kb-inline-error--flat" role="alert">
       SKAZ couldn’t read your OpenAlex key. Scientific search runs without it, with the smaller keyless limit.
@@ -386,7 +375,7 @@ export function OpenAlexKeyRow({
         className="kb-keyform"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!value.trim()) return;
+          if (!value.trim()) { return; }
           const res = await scienceSettingsStore(client).getState().setKey(value.trim());
           if (res.ok) {
             setEditing(false);
@@ -490,7 +479,7 @@ export function ScienceJournalRow({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [records, setRecords] = useState<KbScienceEgress[]>([]);
+  const [records, setRecords] = useState<Array<KbScienceEgress>>([]);
 
   const loadJournal = useCallback(async () => {
     setLoading(true);
@@ -499,8 +488,8 @@ export function ScienceJournalRow({
       const res = await client.journal({ limit: 100 });
       setRecords(res.records);
       setLoading(false);
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
       setLoading(false);
     }
   }, [client]);
@@ -547,7 +536,7 @@ export function ScienceJournalRow({
           {records.length > 0 && (
             <ul className="kb-activity__list" aria-label="Requests, newest first" tabIndex={0}>
               {records.map((entry) => {
-                const payloadParts: string[] = [];
+                const payloadParts: Array<string> = [];
                 if (entry.payload.topics && entry.payload.topics.length > 0) {
                   payloadParts.push(`Topics: ${entry.payload.topics.join(', ')}`);
                 }

@@ -1,4 +1,5 @@
-import { _electron as electron, type ElectronApplication } from '@playwright/test';
+import { _electron as electron } from '@playwright/test';
+import type { ElectronApplication } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +21,7 @@ export function displayEnv(): Record<string, string> {
   const out: Record<string, string> = {};
   for (const key of ['DISPLAY', 'XAUTHORITY'] as const) {
     const value = process.env[key];
-    if (value) out[key] = value;
+    if (value) { out[key] = value; }
   }
   return out;
 }
@@ -29,7 +30,7 @@ export function displayEnv(): Record<string, string> {
  * Chromium refuses to run as root without its sandbox switched off (a Linux container); a normal
  * user and macOS never get this switch.
  */
-export function rootArgs(): string[] {
+export function rootArgs(): Array<string> {
   return process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : [];
 }
 
@@ -49,7 +50,7 @@ export async function launchIsolatedSmoke(prefix: string, options: IsolatedSmoke
     await app?.close();
     // An agent CLI the app started (Hermes setting up its tool environment in SKAZ's own agent folder) may
     // still be finishing for a few seconds after quit: retry instead of failing on cleanup.
-    if (!options.keepProfile) fs.rmSync(profile, { recursive: true, force: true, maxRetries: 60, retryDelay: 250 });
+    if (!options.keepProfile) { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 60, retryDelay: 250 }); }
   };
   try {
     app = await electron.launch({

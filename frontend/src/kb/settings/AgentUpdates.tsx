@@ -18,19 +18,19 @@ export function AgentUpdateOffer({ engine }: { engine: EngineId }) {
   const update = useAgentUpdates((s) => updateOf(s.view, engine));
   const pending = useAgentUpdates((s) => s.pending[engine]);
   const [error, setError] = useState<string | null>(null);
-  if (!update) return null;
+  if (!update) { return null; }
   const run = async (what: 'update' | 'skip' | 'cancel' | 'rollback') => {
     setError(null);
     const s = agentUpdates.getState();
     const r = what === 'update' ? await s.update(engine)
       : what === 'skip' ? await s.skip(engine, update.latest ?? '')
         : what === 'cancel' ? await s.cancel(engine) : await s.rollback(engine);
-    if (!r.ok) setError(r.error);
-    else if (what === 'update' || what === 'rollback') agents.getState().showInstall(engine, 'update');
+    if (!r.ok) { setError(r.error); }
+    else if (what === 'update' || what === 'rollback') { agents.getState().showInstall(engine, 'update'); }
   };
   const failure = update.phase === 'idle' ? update.failure : null;
   const offer = update.available && update.phase === 'idle';
-  if (!offer && !failure && update.phase === 'idle') return null;
+  if (!offer && !failure && update.phase === 'idle') { return null; }
   return (
     <div className="kb-agentupdate" data-testid={`agent-update-${engine}`}>
       {update.phase === 'queued' && (
@@ -91,8 +91,8 @@ export function AgentUpdatesRow({ label }: { label: string }) {
     void agentUpdates.getState().load(); // fresh offers and "busy" each time the section opens
     return stop;
   }, [agentUpdates]);
-  useEffect(() => { if (view?.unseen) void agentUpdates.getState().markSeen(); }, [agentUpdates, view?.unseen]);
-  if (!view) return <span className="kb-muted" role="status">Reading…</span>;
+  useEffect(() => { if (view?.unseen) { void agentUpdates.getState().markSeen(); } }, [agentUpdates, view?.unseen]);
+  if (!view) { return <span className="kb-muted" role="status">Reading…</span>; }
   const check = async () => {
     setMessage(null);
     const r = await agentUpdates.getState().checkNow();
@@ -102,9 +102,10 @@ export function AgentUpdatesRow({ label }: { label: string }) {
   };
   return (
     <span className="kb-agentupdates">
-      <Switch label={label} checked={view.auto} onChange={async (on) => {
-        const r = await agentUpdates.getState().setAuto(on);
-        if (!r.ok) setMessage({ text: r.error, error: true });
+      <Switch label={label} checked={view.auto} onChange={(on) => {
+        void agentUpdates.getState().setAuto(on).then((r) => {
+          if (!r.ok) { setMessage({ text: r.error, error: true }); }
+        });
       }} />
       <span className="kb-muted" aria-live="polite">
         {checking ? 'Checking…' : view.checked_at ? `Last checked: ${relativeTime(view.checked_at)}` : 'Last checked: never'}

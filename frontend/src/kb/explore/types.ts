@@ -1,14 +1,20 @@
-import { createDiscoveryClient, createTopicActions, type DiscoveryClient, type TopicActions } from './clients';
+import { createDiscoveryClient, createTopicActions } from './clients';
+import type { DiscoveryClient, TopicActions } from './clients';
 import type {
   KbAreaMaterial,
   KbFinding,
   KbFunnelRun,
 } from '../../api/kb/types.gen';
-import { createAreasClient, type AreasClient } from '../api/areas';
-import { createExploreClient, type ExploreClient } from '../api/explore';
-import { createMaintenanceClient, type MaintenanceClient } from '../api/maintenance';
-import { createRepeatsClient, type RepeatsClient } from '../api/repeats';
-import { createScienceClient, type ScienceClient } from '../api/science';
+import { createAreasClient } from '../api/areas';
+import type { AreasClient } from '../api/areas';
+import { createExploreClient } from '../api/explore';
+import type { ExploreClient } from '../api/explore';
+import { createMaintenanceClient } from '../api/maintenance';
+import type { MaintenanceClient } from '../api/maintenance';
+import { createRepeatsClient } from '../api/repeats';
+import type { RepeatsClient } from '../api/repeats';
+import { createScienceClient } from '../api/science';
+import type { ScienceClient } from '../api/science';
 import type { KbClient } from '../api/client';
 import type { DocTarget } from '../state/document';
 import type { SettingsSection } from '../state/ui';
@@ -84,8 +90,8 @@ export const MATERIAL_KIND_ICON: Record<KbAreaMaterial['kind'], IconName> = {
 
 /** "Mon", "Tue"… for a timestamp in the viewer's time zone; null when there is no usable date. */
 export function weekdayShort(iso: string | null | undefined): string | null {
-  if (!iso) return null;
+  if (!iso) { return null; }
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
+  if (Number.isNaN(date.getTime())) { return null; }
   return date.toLocaleDateString('en-US', { weekday: 'short' });
 }

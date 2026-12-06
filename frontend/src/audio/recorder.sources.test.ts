@@ -16,7 +16,7 @@ class TestWorklet {
 
 interface FakeTrack { kind: string; readyState: string; stop: ReturnType<typeof vi.fn>; fire: () => void; addEventListener: (t: string, f: () => void) => void }
 const track = (kind: string, readyState = 'live'): FakeTrack => {
-  const listeners: (() => void)[] = [];
+  const listeners: Array<() => void> = [];
   const t: FakeTrack = {
     kind, readyState, stop: vi.fn(() => { t.readyState = 'ended'; }),
     addEventListener: (_type, fn) => { listeners.push(fn); },
@@ -24,12 +24,12 @@ const track = (kind: string, readyState = 'live'): FakeTrack => {
   };
   return t;
 };
-const stream = (...tracks: FakeTrack[]) => ({
+const stream = (...tracks: Array<FakeTrack>) => ({
   getTracks: () => tracks, getAudioTracks: () => tracks.filter((t) => t.kind === 'audio'),
   getVideoTracks: () => tracks.filter((t) => t.kind === 'video'),
 });
 
-const sources: { stream: unknown; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = [];
+const sources: Array<{ stream: unknown; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = [];
 class TestContext {
   sampleRate = 1000;
   state = 'running';
@@ -104,9 +104,9 @@ describe('capture sources', () => {
   ])('does not start at all when system audio fails with %s', async (name, reason) => {
     getDisplayMedia.mockImplementationOnce(async () => { throw Object.assign(new Error('x'), { name }); });
     const recorder = new AudioRecorder({ onChunk: () => undefined });
-    const error = await recorder.start({ systemAudio: true }).catch((e: unknown) => e);
+    const error = await recorder.start({ systemAudio: true }).catch((error_: unknown) => error_);
     expect(error).toBeInstanceOf(SystemAudioUnavailable);
-    expect((error as SystemAudioUnavailable).reason).toBe(reason);
+    expect(error).toHaveProperty('reason', reason);
     expect(mic.stop).toHaveBeenCalled();
     expect(recorder.state).toBe('idle');
   });

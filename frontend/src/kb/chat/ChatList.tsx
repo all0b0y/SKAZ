@@ -34,7 +34,7 @@ export function useOpenChatKey(): string | null {
   const allTabsClosed = useChats((s) => s.allTabsClosed);
   const center = useUi((s) => s.center);
   const docInCenter = useUi((s) => s.right !== null && s.docExpanded);
-  if (center !== 'chat' || docInCenter || allTabsClosed) return null;
+  if (center !== 'chat' || docInCenter || allTabsClosed) { return null; }
   return currentId ?? NEW_CHAT_KEY;
 }
 
@@ -61,8 +61,8 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
     const selection = sel.rowProps(c.id);
     return (
       <li key={c.id} {...selection} data-entrance={c.id}
-        onPointerDownCapture={(event) => { if (event.currentTarget.contains(event.target as Node)) selection.onPointerDownCapture(event); }}
-        onClickCapture={(event) => { if (event.currentTarget.contains(event.target as Node)) selection.onClickCapture(event); }}>
+        onPointerDownCapture={(event) => { if (event.currentTarget.contains(event.target as Node)) { selection.onPointerDownCapture(event); } }}
+        onClickCapture={(event) => { if (event.currentTarget.contains(event.target as Node)) { selection.onClickCapture(event); } }}>
         <div role="gridcell" className="kb-chatlist-row">
           <button type="button" className={`kb-row kb-row--tabbed kb-chatrow${current ? ' is-current' : ''}${c.unread ? ' is-unread' : ''}`}
             data-tab-key={c.id} aria-current={current ? 'page' : undefined} onClick={() => openChat(c.id)}>
@@ -129,7 +129,7 @@ export function AllChats() {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [folder, setFolder] = useState('');
-  const [rows, setRows] = useState<KbChatSummary[] | null>(null);
+  const [rows, setRows] = useState<Array<KbChatSummary> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const searchId = useId();
@@ -140,7 +140,7 @@ export function AllChats() {
     const t = window.setTimeout(() => {
       client.call('GET /kb/chats', { query: { q: q.trim() || undefined, filter, folder_id: folder || undefined } }).then(
         (list) => { if (live) { setRows(list); setError(null); } },
-        (e: unknown) => { if (live) setError(e instanceof Error ? e.message : 'Chats couldn’t be loaded.'); },
+        (error_: unknown) => { if (live) { setError(error_ instanceof Error ? error_.message : 'Chats couldn’t be loaded.'); } },
       );
     }, q ? 150 : 0);
     return () => { live = false; window.clearTimeout(t); };

@@ -16,9 +16,11 @@ describe('⌘K', () => {
   it('never shows "Nothing found" before the answer for that query has arrived (QA E8)', async () => {
     renderKb({ world: chatWorld() });
     const dialog = await openK();
-    const seen: string[] = [];
+    const seen: Array<string> = [];
     const observer = new MutationObserver((records) => {
-      for (const record of records) record.addedNodes.forEach((node) => seen.push(node.textContent ?? ''));
+      for (const record of records) {
+        record.addedNodes.forEach((node) => seen.push(node.textContent ?? ''));
+      }
     });
     observer.observe(dialog, { childList: true, subtree: true, characterData: true });
     fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'entropy' } });
@@ -42,7 +44,7 @@ describe('⌘K', () => {
   });
 
   it('↑/↓ keep the highlighted result on screen in a long list (L5)', async () => {
-    const scrolled: string[] = [];
+    const scrolled: Array<string> = [];
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function scrollIntoView(this: Element) { scrolled.push(this.id); };
     try {
@@ -115,7 +117,7 @@ describe('⌘K', () => {
     await user.type(within(dialog).getByRole('combobox'), 'hello search');
     await user.keyboard('{Meta>}{Enter}{/Meta}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument());
-    const sent = () => fake.calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).map((c) => (c.body as { text: string }).text);
+    const sent = () => fake.calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).map((c) => c.body && typeof c.body === 'object' && 'text' in c.body ? c.body.text : undefined);
     await waitFor(() => expect(sent()).toEqual(['hello search']));
     // The question went to a new chat; its field is empty, New chat still holds the draft.
     await waitFor(() => expect(services.chats.getState().currentId).not.toBeNull());
@@ -156,7 +158,7 @@ describe('⌘K', () => {
 
   it('a page and its blocks are one row; fragments of one material are one row', () => {
     const hits = toHits({
-      query: 'e', counts: null,
+      query: 'e', counts: { wiki: 0, materials: 0, chats: 0 }, degraded: false,
       pages: [{ id: 'p1', title: 'Entropy', kind: 'concept', matched_alias: null }],
       blocks: [
         { page_id: 'p1', page_title: 'Entropy', page_kind: 'concept', block_id: 'b1', kind: 'from_source', owner: 'agent', snippet: [] },
@@ -167,22 +169,22 @@ describe('⌘K', () => {
         { material_id: 'm1', material_title: 'Lecture', material_kind: 'recording', seg: 2, start_ms: 2000, page: null, snippet: [] },
       ],
       materials: [],
-    } as never, null);
+    }, null);
     expect(hits.map((h) => h.key)).toEqual(['p-p1', 'b-p2-b2', 'f-m1-1']);
   });
 
   it('maps docx and image material hits to their truthful icons', () => {
     const hits = toHits({
-      query: 'c', counts: null,
+      query: 'c', counts: { wiki: 0, materials: 0, chats: 0 }, degraded: false,
       pages: [],
       blocks: [],
       fragments: [
         { material_id: 'm-docx', material_title: 'Notes', material_kind: 'docx', seg: 1, start_ms: null, page: null, snippet: [] },
       ],
       materials: [
-        { id: 'm-img', title: 'Chart', kind: 'image', folder_id: 'inbox', folder_name: 'Inbox', created_at: '2026-11-18T10:00:00Z' },
+        { id: 'm-img', title: 'Chart', kind: 'image', folder_id: 'inbox', folder_name: 'Inbox', created_at: '2026-11-18T10:00:00Z', snippet: [] },
       ],
-    } as never, null);
+    }, null);
     expect(hits.map((h) => [h.key, h.icon])).toEqual([
       ['m-m-img', 'image'],
       ['f-m-docx-1', 'pdf'],

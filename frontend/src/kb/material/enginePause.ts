@@ -9,11 +9,9 @@ export function enginePauseText(pause: KbEnginePause): string {
     const reset = new Date(pause.retry_at);
     const now = new Date();
     const time = reset.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    const date = reset.toDateString() === now.toDateString() ? null
-      : reset.toLocaleDateString('en-GB', {
-        day: 'numeric', month: 'short',
-        ...(reset.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
-      });
+    const dateOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' };
+    if (reset.getFullYear() !== now.getFullYear()) { dateOptions.year = 'numeric'; }
+    const date = reset.toDateString() === now.toDateString() ? null : reset.toLocaleDateString('en-GB', dateOptions);
     when = date ? `${date}, ${time}` : time;
   }
   return `${ENGINE_NAMES[pause.engine]}: usage limit reached — ${when ? `continues at ${when}` : 'continue manually'}`;

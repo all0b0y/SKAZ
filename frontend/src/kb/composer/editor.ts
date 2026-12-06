@@ -10,8 +10,8 @@ export type Token = { kind: 'mention'; ref: KbRef } | { kind: 'quote'; quote: Kb
 
 export interface EditorValue {
   text: string;
-  mentions: KbRef[];
-  quotes: KbQuote[];
+  mentions: Array<KbRef>;
+  quotes: Array<KbQuote>;
 }
 
 const QUOTE_LABEL = 28;
@@ -19,7 +19,7 @@ const QUOTE_LABEL = 28;
 /** Short visible text of a quote token; the full text is in its tooltip. */
 export function quoteLabel(text: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
-  if (flat.length <= QUOTE_LABEL) return flat;
+  if (flat.length <= QUOTE_LABEL) { return flat; }
   // Cut at a word boundary when there is one near the end.
   const head = flat.slice(0, QUOTE_LABEL);
   const space = head.lastIndexOf(' ');
@@ -32,9 +32,9 @@ export function tokenText(token: Token): string {
 }
 
 function iconFor(token: Token): string {
-  if (token.kind === 'quote') return 'quote';
-  if (token.ref.type === 'chat') return 'chat';
-  if (token.ref.type === 'material') return 'material';
+  if (token.kind === 'quote') { return 'quote'; }
+  if (token.ref.type === 'chat') { return 'chat'; }
+  if (token.ref.type === 'material') { return 'material'; }
   return 'page';
 }
 
@@ -69,8 +69,8 @@ const BLOCKS = new Set(['DIV', 'P']);
 /** Text (tokens written as `Title` / `“quote…”`) and the referenced items, in order, deduplicated. */
 export function serialize(root: HTMLElement): EditorValue {
   let text = '';
-  const mentions: KbRef[] = [];
-  const quotes: KbQuote[] = [];
+  const mentions: Array<KbRef> = [];
+  const quotes: Array<KbQuote> = [];
   const walk = (node: Node) => {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === Node.TEXT_NODE) {
@@ -80,14 +80,14 @@ export function serialize(root: HTMLElement): EditorValue {
           text += linkMarkdown({ label: child.textContent ?? '', url: child.dataset.url });
         } else if (child.dataset.token) {
           const token = readToken(child);
-          if (!token) continue;
+          if (!token) { continue; }
           text += tokenText(token);
-          if (token.kind === 'mention' && !mentions.some((m) => m.type === token.ref.type && m.id === token.ref.id)) mentions.push(token.ref);
-          if (token.kind === 'quote') quotes.push(token.quote);
+          if (token.kind === 'mention' && !mentions.some((m) => m.type === token.ref.type && m.id === token.ref.id)) { mentions.push(token.ref); }
+          if (token.kind === 'quote') { quotes.push(token.quote); }
         } else if (child.tagName === 'BR') {
           text += '\n';
         } else {
-          if (BLOCKS.has(child.tagName) && text && !text.endsWith('\n')) text += '\n';
+          if (BLOCKS.has(child.tagName) && text && !text.endsWith('\n')) { text += '\n'; }
           walk(child);
         }
       }
@@ -101,16 +101,16 @@ export function serialize(root: HTMLElement): EditorValue {
  * Tokens that point at a material deleted since they were put in the field (QA B8): marked as
  * deleted (struck out, labelled) so the message can't go with them. Returns their titles.
  */
-export function markGone(root: HTMLElement, gone: ReadonlySet<string>): string[] {
-  const titles: string[] = [];
+export function markGone(root: HTMLElement, gone: ReadonlySet<string>): Array<string> {
+  const titles: Array<string> = [];
   for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-token]'))) {
     const token = readToken(el);
-    if (!token) continue;
+    if (!token) { continue; }
     const id = token.kind === 'mention' ? (token.ref.type === 'material' ? token.ref.id : null)
       : token.quote.source === 'material' ? token.quote.id : null;
     const isGone = id !== null && gone.has(id);
     if (isGone === el.classList.contains('is-gone')) {
-      if (isGone) titles.push(token.kind === 'mention' ? token.ref.title : quoteLabel(token.quote.text));
+      if (isGone) { titles.push(token.kind === 'mention' ? token.ref.title : quoteLabel(token.quote.text)); }
       continue;
     }
     el.classList.toggle('is-gone', isGone);
@@ -119,7 +119,7 @@ export function markGone(root: HTMLElement, gone: ReadonlySet<string>): string[]
     if (isGone) {
       el.title = 'This material was deleted';
       titles.push(token.kind === 'mention' ? token.ref.title : quoteLabel(token.quote.text));
-    } else el.removeAttribute('title');
+    } else { el.removeAttribute('title'); }
   }
   return titles;
 }
@@ -138,21 +138,21 @@ export interface MentionMatch {
 
 /** The `@query` right before the caret, if the caret is in this editor's text. */
 export function mentionAtCaret(root: HTMLElement, selection: Selection | null = window.getSelection()): MentionMatch | null {
-  if (!selection || !selection.isCollapsed || !selection.anchorNode) return null;
+  if (!selection || !selection.isCollapsed || !selection.anchorNode) { return null; }
   const node = selection.anchorNode;
-  if (node.nodeType !== Node.TEXT_NODE || !root.contains(node)) return null;
+  if (node.nodeType !== Node.TEXT_NODE || !root.contains(node)) { return null; }
   const before = (node.nodeValue ?? '').slice(0, selection.anchorOffset);
   // The query may have several words (QA D8: "@B5 qual"), single spaces between them, up to 40
   // characters; a double space or a line break ends it.
   const match = /(^|[\s(\u00a0])@((?:[^\s@]+[ \u00a0]?){0,8})$/.exec(before);
-  if (!match || match[2]!.length > 40) return null;
+  if (!match || match[2]!.length > 40) { return null; }
   const start = before.length - match[2]!.length - 1;
   return { node: node as Text, start, end: selection.anchorOffset, query: match[2]!.replace(/\u00a0/g, ' ') };
 }
 
 function placeCaretAfter(node: Node): void {
   const selection = window.getSelection();
-  if (!selection) return;
+  if (!selection) { return; }
   const range = document.createRange();
   range.setStartAfter(node);
   range.collapse(true);
@@ -165,7 +165,7 @@ function caretRange(root: HTMLElement): Range {
   const selection = window.getSelection();
   if (selection && selection.rangeCount > 0) {
     const r = selection.getRangeAt(0);
-    if (root.contains(r.startContainer)) return r;
+    if (root.contains(r.startContainer)) { return r; }
   }
   const range = document.createRange();
   range.selectNodeContents(root);
@@ -195,9 +195,9 @@ export function insertToken(root: HTMLElement, token: Token, replace?: MentionMa
 
 export function pasteLink(root: HTMLElement, text: string): boolean {
   const runs = addressRuns(text);
-  if (runs.every((run) => typeof run === 'string')) return false;
+  if (runs.every((run) => typeof run === 'string')) { return false; }
   const range = caretRange(root);
-  if (!root.contains(range.endContainer)) return false;
+  if (!root.contains(range.endContainer)) { return false; }
   const selected = range.toString();
   const single = runs.length === 1 && typeof runs[0] !== 'string' && !range.cloneContents().querySelector('[data-token]');
   const nodes = runs.map((run) => typeof run === 'string' ? document.createTextNode(run)
@@ -212,7 +212,7 @@ export function pasteLink(root: HTMLElement, text: string): boolean {
 
 /** Insert plain text at the caret (dictation, a pasted question). */
 export function insertText(root: HTMLElement, value: string): Text | undefined {
-  if (!value) return;
+  if (!value) { return; }
   const range = caretRange(root);
   range.deleteContents();
   const before = range.startContainer.nodeType === Node.TEXT_NODE
@@ -236,23 +236,23 @@ export function clearEditor(root: HTMLElement): void {
  * A sent message's text cut into plain runs and its tokens, in order: each mention/quote is found
  * where it stands in the text (`Title`, legacy `@Title`, or `“quote…”`), once. The bubble draws it; Edit refills a field.
  */
-export function inputPieces(input: { text: string; mentions: readonly KbRef[]; quotes: readonly KbQuote[] }): Array<string | Token> {
+export function inputPieces(input: { text: string; mentions: ReadonlyArray<KbRef>; quotes: ReadonlyArray<KbQuote> }): Array<string | Token> {
   const marks: Array<{ at: number; len: number; token: Token }> = [];
   const used = new Set<number>();
   const links = [...inlineLinkMatches(input.text)];
 
   const find = (token: Token) => {
     const label = tokenText(token);
-    if (!label) return;
+    if (!label) { return; }
     // Existing messages used the command prefix for mentions.
     const needle = token.kind === 'mention' && input.text.includes(`@${label}`) ? `@${label}` : label;
     let from = 0;
     for (;;) {
       const at = input.text.indexOf(needle, from);
-      if (at < 0) return;
+      if (at < 0) { return; }
       if (!links.some((link) => link.start < at + needle.length && link.end > at)
         && ![...used].some((u) => u >= at && u < at + needle.length)) {
-        for (let i = at; i < at + needle.length; i += 1) used.add(i);
+        for (let i = at; i < at + needle.length; i += 1) { used.add(i); }
         marks.push({ at, len: needle.length, token });
         return;
       }
@@ -265,11 +265,11 @@ export function inputPieces(input: { text: string; mentions: readonly KbRef[]; q
   const out: Array<string | Token> = [];
   let pos = 0;
   for (const mk of marks) {
-    if (mk.at > pos) out.push(input.text.slice(pos, mk.at));
+    if (mk.at > pos) { out.push(input.text.slice(pos, mk.at)); }
     out.push(mk.token);
     pos = mk.at + mk.len;
   }
-  if (pos < input.text.length) out.push(input.text.slice(pos));
+  if (pos < input.text.length) { out.push(input.text.slice(pos)); }
   return out;
 }
 
@@ -283,7 +283,7 @@ export function fillEditor(root: HTMLElement, input: Parameters<typeof inputPiec
 /** The caret at the end of an editor's content (Edit opens with it after the last word). */
 export function caretToEnd(root: HTMLElement): void {
   const selection = root.ownerDocument.getSelection();
-  if (!selection) return;
+  if (!selection) { return; }
   const range = root.ownerDocument.createRange();
   range.selectNodeContents(root);
   range.collapse(false);

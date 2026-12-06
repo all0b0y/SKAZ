@@ -9,7 +9,7 @@ describe('appearance presets', () => {
   });
 
   it('recognises every preset and turns into custom when one knob moves', () => {
-    for (const p of PRESETS) expect(presetOf(presetLook(p.id))).toBe(p.id);
+    for (const p of PRESETS) { expect(presetOf(presetLook(p.id))).toBe(p.id); }
     expect(presetOf({ ...presetLook('lecture'), density: 'compact' })).toBe('custom');
   });
 

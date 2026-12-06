@@ -142,7 +142,7 @@ describe('LoadingTree states', () => {
 describe('LoadingTree styles (mockup loading-tree-v41, variant A)', () => {
   it('colours come from the theme tokens, never hard-coded', () => {
     expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-    for (const token of ['--kb-bg', '--kb-text', '--kb-folder-1', '--kb-folder-2', '--kb-folder-3', '--kb-warn']) expect(css).toContain(`var(${token})`);
+    for (const token of ['--kb-bg', '--kb-text', '--kb-folder-1', '--kb-folder-2', '--kb-folder-3', '--kb-warn']) { expect(css).toContain(`var(${token})`); }
   });
 
   it('starting: 3.6 s sap loop on the root pixels and the grove only; the crown and trunk stay still', () => {

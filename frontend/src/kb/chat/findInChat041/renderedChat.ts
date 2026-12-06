@@ -10,38 +10,38 @@ const SKIP = 'script, style, template, textarea, .kb-visually-hidden, .katex-mat
 const SVG = 'http://www.w3.org/2000/svg';
 const SVG_METADATA = new Set(['title', 'desc', 'defs', 'clipPath', 'mask', 'symbol']);
 
-function readMessageRuns(message: HTMLElement): RenderedChatTextRun[] {
+function readMessageRuns(message: HTMLElement): Array<RenderedChatTextRun> {
   const view = message.ownerDocument.defaultView;
-  if (!view) return [];
+  if (!view) { return []; }
   const body = message.querySelector<HTMLElement>(':scope > :is(.kb-msg__bubble, .kb-msg__body)');
-  if (!body || message.closest('[hidden]') || view.getComputedStyle(message).display === 'none') return [];
+  if (!body || message.closest('[hidden]') || view.getComputedStyle(message).display === 'none') { return []; }
   const messageId = message.dataset.messageId!;
-  const runs: RenderedChatTextRun[] = [];
+  const runs: Array<RenderedChatTextRun> = [];
   let breakBefore = true;
   const walk = (node: Node, svgLabel: Element | null = null) => {
     if (node instanceof view.Text) {
-      if (!node.data || (breakBefore && !node.data.trim())) return;
-      if (node.parentElement?.namespaceURI === SVG && !svgLabel) return;
+      if (!node.data || (breakBefore && !node.data.trim())) { return; }
+      if (node.parentElement?.namespaceURI === SVG && !svgLabel) { return; }
       runs.push({ messageId, text: node.data, node, svgLabel, breakBefore });
       breakBefore = false;
     } else if (node instanceof view.Element) {
       const tag = node.localName;
       const svg = node.namespaceURI === SVG;
-      if (node.matches(SKIP) || (svg && SVG_METADATA.has(tag))) return;
+      if (node.matches(SKIP) || (svg && SVG_METADATA.has(tag))) { return; }
       const style = view.getComputedStyle(node);
       if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse'
-        || style.contentVisibility === 'hidden') return;
+        || style.contentVisibility === 'hidden') { return; }
       const block = svg ? tag === 'text' : tag === 'br'
         || (style.display !== '' && !style.display.startsWith('inline') && style.display !== 'contents');
-      if (block) breakBefore = true;
+      if (block) { breakBefore = true; }
       const label = svg && tag === 'text' ? node : svgLabel;
       if (node instanceof view.HTMLDetailsElement && !node.open) {
         const summary = node.querySelector(':scope > summary');
-        if (summary) walk(summary, label);
+        if (summary) { walk(summary, label); }
       } else {
-        for (const child of node.childNodes) walk(child, label);
+        for (const child of node.childNodes) { walk(child, label); }
       }
-      if (block) breakBefore = true;
+      if (block) { breakBefore = true; }
     }
   };
   walk(body);
@@ -52,25 +52,25 @@ function readMessageRuns(message: HTMLElement): RenderedChatTextRun[] {
 export function collectRenderedChatRuns(
   scroll: HTMLElement,
   readMessage = readMessageRuns,
-): RenderedChatTextRun[] {
+): Array<RenderedChatTextRun> {
   return Array.from(scroll.querySelectorAll<HTMLElement>(MESSAGE)).flatMap(readMessage);
 }
 
 /** Reuse unchanged message runs within one find session, always in current DOM order. */
 export function createRenderedChatReader(scroll: HTMLElement) {
-  let cache = new WeakMap<HTMLElement, RenderedChatTextRun[]>();
+  let cache = new WeakMap<HTMLElement, Array<RenderedChatTextRun>>();
   const clear = () => { cache = new WeakMap(); };
   return {
     read() {
       return collectRenderedChatRuns(scroll, (message) => {
         const cached = cache.get(message);
-        if (cached) return cached;
+        if (cached) { return cached; }
         const runs = readMessageRuns(message);
         cache.set(message, runs);
         return runs;
       });
     },
-    invalidate(records: readonly MutationRecord[]) {
+    invalidate(records: ReadonlyArray<MutationRecord>) {
       for (const { target, type } of records) {
         const element = type === 'characterData' ? target.parentElement : target as Element;
         const message = element?.closest<HTMLElement>(MESSAGE);
@@ -86,9 +86,9 @@ export function createRenderedChatReader(scroll: HTMLElement) {
   };
 }
 
-function toRange(runs: readonly RenderedChatTextRun[], { runIndex, start, end }: ChatMatchRange): Range | null {
+function toRange(runs: ReadonlyArray<RenderedChatTextRun>, { runIndex, start, end }: ChatMatchRange): Range | null {
   const run = runs[runIndex];
-  if (!run || !run.node.isConnected || end > run.node.length) return null;
+  if (!run || !run.node.isConnected || end > run.node.length) { return null; }
   const range = run.node.ownerDocument.createRange();
   range.setStart(run.node, start);
   range.setEnd(run.node, end);
@@ -107,10 +107,10 @@ export function createChatHighlights(doc: Document) {
   const clear = () => {
     registry?.delete(MATCH);
     registry?.delete(ACTIVE);
-    for (const label of labels.keys()) label.removeAttribute(DIAGRAM_HIT);
+    for (const label of labels.keys()) { label.removeAttribute(DIAGRAM_HIT); }
     labels.clear();
   };
-  const paint = (runs: readonly RenderedChatTextRun[], result: ChatFindResult) => {
+  const paint = (runs: ReadonlyArray<RenderedChatTextRun>, result: ChatFindResult) => {
     const all = view?.Highlight && new view.Highlight();
     const current = view?.Highlight && new view.Highlight();
     const nextLabels = new Map<Element, 'match' | 'active'>();
@@ -120,26 +120,26 @@ export function createChatHighlights(doc: Document) {
         const label = runs[part.runIndex]?.svgLabel;
         if (label) {
           // A drawn SVG label gets its own paint treatment through CSS.
-          if (active || !nextLabels.has(label)) nextLabels.set(label, active ? 'active' : 'match');
+          if (active || !nextLabels.has(label)) { nextLabels.set(label, active ? 'active' : 'match'); }
         } else {
           const range = toRange(runs, part);
-          if (range) (active ? current : all)?.add(range);
+          if (range) { (active ? current : all)?.add(range); }
         }
       }
     }
-    if (all?.size) registry?.set(MATCH, all);
-    else registry?.delete(MATCH);
-    if (current?.size) registry?.set(ACTIVE, current);
-    else registry?.delete(ACTIVE);
-    for (const label of labels.keys()) if (!nextLabels.has(label)) label.removeAttribute(DIAGRAM_HIT);
-    for (const [label, state] of nextLabels) if (labels.get(label) !== state) label.setAttribute(DIAGRAM_HIT, state);
+    if (all?.size) { registry?.set(MATCH, all); }
+    else { registry?.delete(MATCH); }
+    if (current?.size) { registry?.set(ACTIVE, current); }
+    else { registry?.delete(ACTIVE); }
+    for (const label of labels.keys()) { if (!nextLabels.has(label)) { label.removeAttribute(DIAGRAM_HIT); } }
+    for (const [label, state] of nextLabels) { if (labels.get(label) !== state) { label.setAttribute(DIAGRAM_HIT, state); } }
     labels = nextLabels;
   };
   return { paint, clear };
 }
 
 function centerIfClipped(start: number, end: number, viewportStart: number, size: number) {
-  if (start >= viewportStart && end <= viewportStart + size) return 0;
+  if (start >= viewportStart && end <= viewportStart + size) { return 0; }
   return start - viewportStart + (Math.min(end - start, size) - size) / 2;
 }
 
@@ -150,7 +150,7 @@ function clipsOverflow(value: string) {
 /** Reveal the first line of the active range, scrolling only within this conversation. */
 export function revealChatMatch(
   scroll: HTMLElement,
-  runs: readonly RenderedChatTextRun[],
+  runs: ReadonlyArray<RenderedChatTextRun>,
   match: ChatMatch,
   behavior: ScrollBehavior,
   beforeScroll: (element: HTMLElement) => void,
@@ -158,7 +158,7 @@ export function revealChatMatch(
   const part = match.ranges[0];
   const run = part && runs[part.runIndex];
   const view = scroll.ownerDocument.defaultView;
-  if (!part || !view || !run || !scroll.contains(run.node)) return;
+  if (!part || !view || !run || !scroll.contains(run.node)) { return; }
   const range = toRange(runs, part);
   const origin = run.svgLabel ?? run.node.parentElement;
   const bounds = () => Array.from(range?.getClientRects?.() ?? []).find((box) => box.width > 0 && box.height > 0)
@@ -171,7 +171,7 @@ export function revealChatMatch(
       const y = ancestor.scrollHeight > ancestor.clientHeight && (main || clipsOverflow(style.overflowY));
       if (x || y) {
         const hit = bounds();
-        if (!hit) return;
+        if (!hit) { return; }
         const viewport = ancestor.getBoundingClientRect();
         const dx = x ? centerIfClipped(hit.left, hit.right, viewport.left + ancestor.clientLeft, ancestor.clientWidth) : 0;
         const dy = y ? centerIfClipped(hit.top, hit.bottom, viewport.top + ancestor.clientTop, ancestor.clientHeight) : 0;
@@ -181,6 +181,6 @@ export function revealChatMatch(
         }
       }
     }
-    if (main) break;
+    if (main) { break; }
   }
 }

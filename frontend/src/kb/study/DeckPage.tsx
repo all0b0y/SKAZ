@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { KbPage } from '../../api/kb/types.gen';
 import { Banner, Button, Icon, IconButton, Spinner } from '../ui';
 import { SelectionCheckbox, SelectionFeedback, useListSelection } from '../ui/listSelection';
@@ -6,7 +7,8 @@ import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { useAskAbout } from '../document/parts';
 import { GroupChip } from './CardStack';
-import { NOT_FROM_MATERIALS, isAgentBasis, studyApi, type KbDeckView, type StudyMark, type StudyMode } from './api';
+import { NOT_FROM_MATERIALS, isAgentBasis, studyApi } from './api';
+import type { KbDeckView, StudyMark, StudyMode } from './api';
 import { DiscussUnclear, useUnclearCount } from './Unclear';
 
 const GROUPS: Array<{ key: keyof KbDeckView['groups']; label: string }> = [
@@ -25,7 +27,7 @@ function useNoteOpened(pageId: string) {
  * SKAZ's own wiki-study thread, which is loaded (not opened) so the panel can show it; opened again,
  * it goes on where it stopped.
  */
-export function useStudyFromPage(): (pageId: string, mode: StudyMode, cardIds?: string[]) => Promise<string | null> {
+export function useStudyFromPage(): (pageId: string, mode: StudyMode, cardIds?: Array<string>) => Promise<string | null> {
   const { client, chats, ui } = useServices();
   return useCallback(async (pageId, mode, cardIds) => {
     try {
@@ -53,14 +55,14 @@ export function DeckPage({ page }: { page: KbPage }) {
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    studyApi.deck(client, page.id).then((d) => { if (live) setDeck(d); }, (e: unknown) => { if (live) setError(errorText(e)); });
+    studyApi.deck(client, page.id).then((d) => { if (live) { setDeck(d); } }, (error_: unknown) => { if (live) { setError(errorText(error_)); } });
     return () => { live = false; };
   }, [client, page.id, page.updated_at]);
 
-  const mark = async (ids: string[], value: StudyMark) => {
-    if (!ids.length) return;
+  const mark = async (ids: Array<string>, value: StudyMark) => {
+    if (!ids.length) { return; }
     setError(null);
-    try { setDeck(await studyApi.markDeck(client, page.id, ids, value)); } catch (e) { setError(errorText(e)); }
+    try { setDeck(await studyApi.markDeck(client, page.id, ids, value)); } catch (error_) { setError(errorText(error_)); }
   };
   const start = async (what: string, mode: StudyMode) => {
     setBusy(what);
@@ -71,8 +73,9 @@ export function DeckPage({ page }: { page: KbPage }) {
   const sel = useListSelection({ ids, onDelete: (targets) => { void mark(targets, 'hide'); }, resetKey: page.id });
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const key = event.key.toLowerCase();
+    const target = event.target;
     if (!event.metaKey && !event.ctrlKey && !event.altKey && (key === 'h' || key === 'k')
-      && !(event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) {
+      && !Element.prototype.closest.call(target, 'input, textarea, [contenteditable="true"]')) {
       event.preventDefault();
       void mark(sel.targets(), key === 'h' ? 'hard' : 'known');
       return;
@@ -147,7 +150,10 @@ export function TestPage({ page }: { page: KbPage }) {
     <div className="kb-deck">
       <p className="kb-deck__meta">Test · {questions.length} {questions.length === 1 ? 'question' : 'questions'}</p>
       <div className="kb-deck__actions">
-        <Button size="sm" variant="fill" icon="test" busy={busy} onClick={async () => { setBusy(true); setError(await study(page.id, 'all')); setBusy(false); }}>
+        <Button size="sm" variant="fill" icon="test" busy={busy} onClick={() => {
+          setBusy(true);
+          void study(page.id, 'all').then((result) => { setError(result); setBusy(false); });
+        }}>
           Take the test
         </Button>
         <DiscussUnclear count={unclear} chatId={null} page={{ id: page.id, title: page.title }} />
@@ -157,7 +163,7 @@ export function TestPage({ page }: { page: KbPage }) {
         {questions.map((b) => (
           <li key={b.id} className="kb-deck__row">
             <span className="kb-deck__q">
-              {b.text.split('::')[0]!.split('\n')[0]}
+              {b.text.split(/::|\n/, 1)[0]}
               {isAgentBasis(b) && <span className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</span>}
             </span>
           </li>

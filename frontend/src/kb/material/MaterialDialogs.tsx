@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbDeletePreview, KbMaterial } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Spinner, TextField } from '../ui';
@@ -33,8 +34,8 @@ export function RenameDialog({ material, open, onClose, onDone }: {
       void library.getState().loadContent();
       onDone(next);
       onClose();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -72,8 +73,8 @@ export function MoveDialog({ material, open, onClose, onDone }: {
       void library.getState().loadContent();
       onDone(next);
       onClose();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -138,12 +139,14 @@ export function DeleteDialog({ material, open, onClose }: { material: KbMaterial
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     let live = true;
     setPreview(null); setLoadError(null); setError(null);
     client.call('GET /kb/materials/{material_id}/delete-preview', { path: { material_id: material.id } }).then(
-      (p) => { if (live) setPreview(p); },
-      (e: unknown) => { if (live) setLoadError(errorText(e)); },
+      (p) => { if (live) { setPreview(p); } },
+      (error_: unknown) => { if (live) { setLoadError(errorText(error_)); } },
     );
     return () => { live = false; };
   }, [open, client, material.id]);
@@ -155,8 +158,8 @@ export function DeleteDialog({ material, open, onClose }: { material: KbMaterial
       // Out of every list (Recent, the open folder, All materials) and out of the panel.
       void library.getState().forgetMaterial(material.id);
       closeDoc();
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

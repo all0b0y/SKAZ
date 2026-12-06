@@ -1,9 +1,20 @@
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import type { ElectronApplication, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { launchIsolatedSmoke } from './isolatedSmoke';
-import type {} from '../frontend/src/api/bridge';
+import type { MaterialIntakeBatch } from '../frontend/src/api/bridge';
+import type { Dialog } from 'electron';
+
+declare global {
+  var __v1OrigOpen: Dialog['showOpenDialog'] | undefined;
+  interface Window {
+    require?: unknown;
+    process?: unknown;
+    __v1DroppedPromise?: Promise<MaterialIntakeBatch>;
+  }
+}
 
 // Narrow, offline, isolated V1 verification against the real context-isolated Electron
 // window + preload + main + Python backend in a throwaway profile.
@@ -78,14 +89,14 @@ function buildStoredZipDocx(text: string): Buffer {
       ),
     },
   ];
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
+  const locals: Array<Buffer> = [];
+  const centrals: Array<Buffer> = [];
   let offset = 0;
   for (const file of files) {
     const nameBuf = Buffer.from(file.name, 'utf8');
     const crc = zlib.crc32(file.data) >>> 0;
     const local = Buffer.alloc(30 + nameBuf.length);
-    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt32LE(0x04_03_4b_50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0, 6);
     local.writeUInt16LE(0, 8);
@@ -100,7 +111,7 @@ function buildStoredZipDocx(text: string): Buffer {
     locals.push(local, file.data);
 
     const central = Buffer.alloc(46 + nameBuf.length);
-    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(0x02_01_4b_50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0, 8);
@@ -123,7 +134,7 @@ function buildStoredZipDocx(text: string): Buffer {
   }
   const centralBuf = Buffer.concat(centrals);
   const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt32LE(0x06_05_4b_50, 0);
   eocd.writeUInt16LE(0, 4);
   eocd.writeUInt16LE(0, 6);
   eocd.writeUInt16LE(files.length, 8);
@@ -147,11 +158,10 @@ function pngWithComment(basePng: Buffer, comment: string): Buffer {
 test('verifies context-isolated preload boundary, cancellation, stubbed OS pickup, drop path resolution, selection identity, HEIC preview, and MaterialView', async () => {
   // 1. Verify context-isolated preload boundary exposes nativeIntake without Node globals or token leaks.
   const surface = await page.evaluate(() => {
-    const w = window as unknown as { skaz?: Record<string, unknown>; require?: unknown; process?: unknown };
-    const intake = w.skaz?.nativeIntake as Record<string, unknown> | undefined;
+    const intake = window.skaz?.nativeIntake;
     return {
-      hasRequire: typeof w.require !== 'undefined',
-      hasProcess: typeof w.process !== 'undefined',
+      hasRequire: window.require !== undefined,
+      hasProcess: window.process !== undefined,
       nativeIntakeMethods: intake ? Object.keys(intake).sort() : [],
     };
   });
@@ -167,9 +177,8 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
 
   // 2. Stubbed OS picker cancellation returns empty batch without registering selections.
   await app.evaluate(({ dialog }) => {
-    const g = globalThis as unknown as { __v1OrigOpen?: typeof dialog.showOpenDialog };
-    g.__v1OrigOpen ??= dialog.showOpenDialog.bind(dialog);
-    dialog.showOpenDialog = (async () => ({ canceled: true, filePaths: [] })) as typeof dialog.showOpenDialog;
+    globalThis.__v1OrigOpen ??= dialog.showOpenDialog.bind(dialog);
+    dialog.showOpenDialog = (async () => ({ canceled: true, filePaths: [] }));
   });
   const cancelledBatch = await page.evaluate(() => window.skaz.nativeIntake!.chooseMaterialFiles());
   expect(cancelledBatch).toEqual({ accepted: [], rejected: [] });
@@ -190,10 +199,11 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   const box = (await dropZone.boundingBox())!;
   // Also capture a real Chromium OS-backed File from the same CDP drop to verify nativeIntake.droppedMaterialFiles.
   await page.evaluate(() => {
-    const dz = document.querySelector('[data-testid="drop-zone"]')!;
-    (window as unknown as { __v1DroppedPromise?: Promise<unknown> }).__v1DroppedPromise = new Promise((resolve) => {
+    const dz = document.querySelector<HTMLElement>('[data-testid="drop-zone"]');
+    if (!dz) { throw new Error('Missing drop zone'); }
+    window.__v1DroppedPromise = new Promise((resolve) => {
       dz.addEventListener('drop', (ev) => {
-        const files = Array.from((ev as DragEvent).dataTransfer?.files ?? []);
+        const files = Array.from(ev.dataTransfer?.files ?? []);
         void window.skaz.nativeIntake!.droppedMaterialFiles(files).then(resolve);
       }, { once: true });
     });
@@ -209,10 +219,11 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   } finally {
     await cdp.detach();
   }
-  const droppedBatch = await page.evaluate(() => (window as unknown as { __v1DroppedPromise: Promise<{ accepted: Array<{ selectionId: string; name: string; source: string; formatId: string }>; rejected: unknown[] }> }).__v1DroppedPromise);
+  const droppedBatch = await page.evaluate(() => window.__v1DroppedPromise);
+  if (!droppedBatch) { throw new Error('Expected dropped-file results'); }
   expect(droppedBatch.rejected).toEqual([]);
   expect(droppedBatch.accepted).toHaveLength(1);
-  expect(droppedBatch.accepted[0]!.selectionId).toMatch(/^sel-/);
+  expect(droppedBatch.accepted[0].selectionId).toMatch(/^sel-/);
   expect(droppedBatch.accepted[0]).toMatchObject({ name: 'sample-chart.heic', source: 'drop', formatId: 'heic' });
 
   const queued = addDialog.getByRole('list', { name: 'To add' });
@@ -224,15 +235,15 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
 
   // 5. Stubbed OS picker pickup on real disk-backed DOCX + HEIC fixtures registers opaque selection IDs.
   await app.evaluate(({ dialog }, paths) => {
-    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths }));
   }, [docxFixture, heicFixture]);
 
   const pickedBatch = await page.evaluate(() => window.skaz.nativeIntake!.chooseMaterialFiles());
   expect(pickedBatch.rejected).toEqual([]);
   expect(pickedBatch.accepted).toHaveLength(2);
   const [docxSel, heicSel] = pickedBatch.accepted;
-  expect(docxSel!.selectionId).toMatch(/^sel-/);
-  expect(docxSel!.selectionId).not.toContain(docxFixture);
+  expect(docxSel.selectionId).toMatch(/^sel-/);
+  expect(docxSel.selectionId).not.toContain(docxFixture);
   expect(docxSel).toMatchObject({
     name: 'sample-note.docx',
     formatId: 'docx',
@@ -241,8 +252,8 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
     source: 'picker',
     nativePreviewable: false,
   });
-  expect(heicSel!.selectionId).toMatch(/^sel-/);
-  expect(heicSel!.selectionId).not.toContain(heicFixture);
+  expect(heicSel.selectionId).toMatch(/^sel-/);
+  expect(heicSel.selectionId).not.toContain(heicFixture);
   expect(heicSel).toMatchObject({
     name: 'sample-chart.heic',
     formatId: 'heic',
@@ -267,7 +278,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
       spoofPrev,
       spoofImport,
     };
-  }, { docxId: docxSel!.selectionId, heicId: heicSel!.selectionId });
+  }, { docxId: docxSel.selectionId, heicId: heicSel.selectionId });
 
   expect(previewResult.heicOk).toBe(true);
   expect(previewResult.heicStatus).toBe(200);
@@ -282,7 +293,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
     const docxRes = await window.skaz.nativeIntake!.importSelection({ selectionId: docxId, folderId: 'fld-inbox', toWiki: false });
     const heicRes = await window.skaz.nativeIntake!.importSelection({ selectionId: heicId, folderId: 'fld-inbox', toWiki: true });
     return { docxRes, heicRes };
-  }, { docxId: docxSel!.selectionId, heicId: heicSel!.selectionId });
+  }, { docxId: docxSel.selectionId, heicId: heicSel.selectionId });
 
   expect(importResult.docxRes).toMatchObject({
     ok: true,
@@ -345,12 +356,12 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   fs.writeFileSync(editablePng, pngV1);
 
   await app.evaluate(({ dialog }, paths) => {
-    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths })) as typeof dialog.showOpenDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: paths }));
   }, [editableDocx, editablePng]);
 
   const directBatch = await page.evaluate(() => window.skaz.nativeIntake!.chooseMaterialFiles());
   expect(directBatch.accepted).toHaveLength(2);
-  const directPngId = directBatch.accepted[1]!.selectionId;
+  const directPngId = directBatch.accepted[1].selectionId;
   expect((await page.evaluate((id) => window.skaz.nativeIntake!.imagePreview(id), directPngId)).ok).toBe(true);
 
   await page.getByRole('button', { name: 'Add material' }).click();

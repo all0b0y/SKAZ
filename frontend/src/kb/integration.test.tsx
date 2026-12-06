@@ -112,7 +112,7 @@ describe('Documents talk to the message field', () => {
     await userEvent.setup().click(within(doc).getByRole('radio', { name: 'Original' }));
     const frag = await waitFor(() => {
       const el = doc.querySelector('[data-quote-source="material"][data-quote-seg="2"]');
-      if (!el) throw new Error('no quotable fragment yet');
+      if (!el) { throw new Error('no quotable fragment yet'); }
       return el;
     });
     expect(readSelectionQuote(selectText(frag))).toMatchObject({ source: 'material', id: 'm-lec8', seg: 2, text: expect.stringMatching(/^Why the logarithm\?/) });
