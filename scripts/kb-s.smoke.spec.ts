@@ -20,7 +20,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 async function open(theme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-preference' = 'reduce') {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -47,7 +47,7 @@ async function fitsBeside(block: ReturnType<Page['getByRole']>) {
   let last = '';
   for (let i = 0; i < 40; i += 1) {
     const now = JSON.stringify(await block.boundingBox());
-    if (now === last) break;
+    if (now === last) { break; }
     last = now;
     await page.waitForTimeout(80);
   }
@@ -70,7 +70,7 @@ async function notClipped(face: ReturnType<Page['locator']>) {
   const r = await face.evaluate((el) => ({ sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth,
     overflow: getComputedStyle(el).overflowY }));
   expect(r.sw).toBeLessThanOrEqual(r.cw);
-  if (r.sh > r.ch) expect(r.overflow).toBe('auto');
+  if (r.sh > r.ch) { expect(r.overflow).toBe('auto'); }
 }
 test.describe.configure({ mode: 'serial' });
 
@@ -90,7 +90,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 

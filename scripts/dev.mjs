@@ -17,7 +17,7 @@ if (args.length > 1 || args.some((arg) => !['--profile=dev', '--profile=test'].i
   throw new Error('Usage: npm run dev -- [--profile=dev|--profile=test]');
 }
 const profile = args[0]?.split('=')[1] ?? process.env.SKAZ_PROFILE ?? 'dev';
-if (!['dev', 'test'].includes(profile)) throw new Error('SKAZ_PROFILE must be dev or test.');
+if (!['dev', 'test'].includes(profile)) { throw new Error('SKAZ_PROFILE must be dev or test.'); }
 
 const child = spawn(electronVite, ['dev'], {
   cwd: root,
@@ -26,7 +26,7 @@ const child = spawn(electronVite, ['dev'], {
 });
 
 const forward = (signal) => () => {
-  if (!child.killed) child.kill(signal);
+  if (!child.killed) { child.kill(signal); }
 };
 process.on('SIGINT', forward('SIGINT'));
 process.on('SIGTERM', forward('SIGTERM'));

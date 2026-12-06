@@ -23,7 +23,7 @@ import { MATERIAL_EXTENSIONS, SPEECH_EXTENSIONS } from '../frontend/src/api/brid
 // also verifies the message came from the main frame of the expected main
 // window before doing anything.
 
-const ALLOWED_METHODS: readonly HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const ALLOWED_METHODS: ReadonlyArray<HttpMethod> = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 /** A window-id getter so the guard tracks the current main window lazily. */
 type ExpectedWebContentsId = () => number | null;
@@ -35,7 +35,7 @@ function buildUrl(port: number, path: string, query?: BridgeRequest['query']): s
   const url = new URL(`http://127.0.0.1:${port}${path}`);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
+      if (value !== undefined) { url.searchParams.set(key, String(value)); }
     }
   }
   return url.toString();
@@ -55,7 +55,7 @@ export function registerIpc(
     });
 
   async function nativeReply<T>(event: IpcMainInvokeEvent, operation: () => Promise<T>): Promise<JsonResponse<T>> {
-    if (!senderTrusted(event)) return { ok: false, status: 0, detail: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     try {
       return { ok: true, status: 200, data: await operation() };
     } catch {
@@ -70,15 +70,15 @@ export function registerIpc(
     nativeReply(event, () => native.end(id, action)));
 
   ipcMain.handle(CHANNELS.status, (event) => {
-    if (!senderTrusted(event)) return { phase: 'error', detail: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { phase: 'error', detail: 'untrusted sender' }; }
     return manager.getStatus();
   });
 
   let choosingRoot = false;
   ipcMain.handle(CHANNELS.chooseStorageRoot, async (event): Promise<string | null> => {
-    if (!senderTrusted(event) || choosingRoot) return null;
+    if (!senderTrusted(event) || choosingRoot) { return null; }
     const owner = BrowserWindow.fromWebContents(event.sender);
-    if (!owner) return null;
+    if (!owner) { return null; }
     choosingRoot = true;
     try {
       const result = await dialog.showOpenDialog(owner, {
@@ -95,9 +95,9 @@ export function registerIpc(
 
   let choosingAudio = false;
   ipcMain.handle(CHANNELS.chooseAudioFile, async (event): Promise<AudioFileChoice | null> => {
-    if (!senderTrusted(event) || choosingAudio) return null;
+    if (!senderTrusted(event) || choosingAudio) { return null; }
     const owner = BrowserWindow.fromWebContents(event.sender);
-    if (!owner) return null;
+    if (!owner) { return null; }
     choosingAudio = true;
     try {
       const result = await dialog.showOpenDialog(owner, {
@@ -108,7 +108,7 @@ export function registerIpc(
         filters: [{ name: 'Audio and video', extensions: [...SPEECH_EXTENSIONS] }],
       });
       const chosen = result.canceled ? null : result.filePaths[0] ?? null;
-      if (!chosen) return null;
+      if (!chosen) { return null; }
       // The renderer needs a playable URL only to read the duration from the
       // container metadata; the bytes themselves are never sent through IPC.
       return { path: chosen, name: basename(chosen) };
@@ -151,7 +151,7 @@ export function registerIpc(
       } catch {
         return null;
       } finally {
-        if (fh !== null) await fh.close().catch(() => undefined);
+        if (fh !== null) { await fh.close().catch(() => undefined); }
       }
     },
     hashBoundedFile: hashBoundedDiskFile,
@@ -161,35 +161,35 @@ export function registerIpc(
     materialExtensions: MATERIAL_EXTENSIONS,
   });
   ipcMain.handle(CHANNELS.dictate, (event, wav: unknown, language: unknown) => {
-    if (!senderTrusted(event)) return { ok: false, status: 0, detail: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     return kb.dictate(wav, language);
   });
   ipcMain.handle(CHANNELS.saveTextFile, (event, file: unknown) => {
-    if (!senderTrusted(event)) return { saved: false };
+    if (!senderTrusted(event)) { return { saved: false }; }
     return kb.saveTextFile(file);
   });
   ipcMain.handle(CHANNELS.chooseMaterialFiles, (event) => {
-    if (!senderTrusted(event)) return [];
+    if (!senderTrusted(event)) { return []; }
     return kb.chooseMaterialFiles();
   });
   ipcMain.handle(CHANNELS.chooseMaterialBatch, (event) => {
-    if (!senderTrusted(event)) return { accepted: [], rejected: [] };
+    if (!senderTrusted(event)) { return { accepted: [], rejected: [] }; }
     return kb.chooseMaterialBatch();
   });
   ipcMain.handle(CHANNELS.droppedMaterialFiles, (event, rawPaths: unknown) => {
-    if (!senderTrusted(event)) return { accepted: [], rejected: [] };
+    if (!senderTrusted(event)) { return { accepted: [], rejected: [] }; }
     return kb.droppedMaterialFiles(rawPaths);
   });
   ipcMain.handle(CHANNELS.validateClipboardImage, (event, payload: unknown) => {
-    if (!senderTrusted(event)) return { ok: false, reason: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { ok: false, reason: 'untrusted sender' }; }
     return kb.validateClipboardImage(payload);
   });
   ipcMain.handle(CHANNELS.importMaterialSelection, (event, request: unknown) => {
-    if (!senderTrusted(event)) return { ok: false, status: 0, detail: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     return kb.importSelection(request);
   });
   ipcMain.handle(CHANNELS.materialImagePreview, (event, selectionId: unknown) => {
-    if (!senderTrusted(event)) return { ok: false, status: 0, detail: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     return kb.imagePreview(selectionId);
   });
 
@@ -201,7 +201,7 @@ export function registerIpc(
   const actionDeps: LibraryActionDeps = {
     getJson: async (route) => {
       const handle = manager.getHandle();
-      if (!handle) return null;
+      if (!handle) { return null; }
       try {
         const res = await fetch(`http://127.0.0.1:${handle.port}${route}`, {
           headers: { Authorization: `Bearer ${handle.token}` }, signal: AbortSignal.timeout(10_000),
@@ -218,25 +218,25 @@ export function registerIpc(
   let choosingExport = false;
   ipcMain.handle(CHANNELS.share, async (event, item: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
-    if (!senderTrusted(event) || !owner || !item || typeof item !== 'object') return 'failed';
-    if (process.platform !== 'darwin') return 'unavailable';
+    if (!senderTrusted(event) || !owner || !item || typeof item !== 'object') { return 'failed'; }
+    if (process.platform !== 'darwin') { return 'unavailable'; }
     try {
       if ('kind' in item && item.kind === 'text' && 'text' in item && typeof item.text === 'string'
           && item.text.trim() && Buffer.byteLength(item.text, 'utf8') <= 8 * 1024 * 1024) {
         new ShareMenu({ texts: [item.text] }).popup({ window: owner });
         return 'opened';
       }
-      if (!('kind' in item) || (item.kind !== 'material' && item.kind !== 'page')) return 'failed';
+      if (!('kind' in item) || (item.kind !== 'material' && item.kind !== 'page')) { return 'failed'; }
       const target = await resolveTarget(item, actionDeps, exportFolders);
-      if (!target || target.directory || owner.isDestroyed()) return 'failed';
+      if (!target || target.directory || owner.isDestroyed()) { return 'failed'; }
       new ShareMenu({ filePaths: [target.path] }).popup({ window: owner });
       return 'opened';
     } catch { return 'failed'; }
   });
   ipcMain.handle(CHANNELS.chooseExportFolder, async (event): Promise<string | null> => {
-    if (!senderTrusted(event) || choosingExport) return null;
+    if (!senderTrusted(event) || choosingExport) { return null; }
     const owner = BrowserWindow.fromWebContents(event.sender);
-    if (!owner) return null;
+    if (!owner) { return null; }
     choosingExport = true;
     try {
       const result = await dialog.showOpenDialog(owner, {
@@ -244,7 +244,7 @@ export function registerIpc(
         properties: ['openDirectory', 'createDirectory'],
       });
       const chosen = result.canceled ? null : result.filePaths[0] ?? null;
-      if (chosen) exportFolders.remember(chosen);
+      if (chosen) { exportFolders.remember(chosen); }
       return chosen;
     } catch {
       return null;
@@ -253,37 +253,37 @@ export function registerIpc(
     }
   });
   ipcMain.handle(CHANNELS.showInFinder, async (event, target: unknown) => {
-    if (!senderTrusted(event)) return false;
+    if (!senderTrusted(event)) { return false; }
     const resolved = await resolveTarget(target, actionDeps, exportFolders);
-    if (!resolved) return false;
-    if (resolved.directory) return (await shell.openPath(resolved.path)) === '';
+    if (!resolved) { return false; }
+    if (resolved.directory) { return (await shell.openPath(resolved.path)) === ''; }
     shell.showItemInFolder(resolved.path);
     return true;
   });
 
   ipcMain.handle(CHANNELS.openInObsidian, async (event, target: unknown, options: unknown) => {
-    if (!senderTrusted(event)) return { ok: false, reason: 'unavailable' };
+    if (!senderTrusted(event)) { return { ok: false, reason: 'unavailable' }; }
     const restart = (options as { restart?: unknown } | null)?.restart === true;
     return openInObsidian(target, { ...actionDeps, ...obsidianDeps() }, exportFolders, { restart });
   });
 
   // Fixed destinations only: the renderer names a pane, main picks the System Settings URL.
   ipcMain.handle(CHANNELS.openSystemAudioSettings, async (event, pane: unknown) => {
-    if (!senderTrusted(event)) return false;
+    if (!senderTrusted(event)) { return false; }
     const url = privacySettingsUrl(process.platform, pane);
-    if (!url) return false;
+    if (!url) { return false; }
     await shell.openExternal(url);
     return true;
   });
 
   // Read-only privacy state for Settings → Sound; never asks for anything.
   ipcMain.handle(CHANNELS.mediaAccess, (event) => {
-    if (!senderTrusted(event)) return mediaAccessOf('untrusted', () => 'unknown');
+    if (!senderTrusted(event)) { return mediaAccessOf('untrusted', () => 'unknown'); }
     return mediaAccessOf(process.platform, (kind) => systemPreferences.getMediaAccessStatus(kind));
   });
 
   ipcMain.handle(CHANNELS.openLogsFolder, async (event) => {
-    if (!senderTrusted(event)) return false;
+    if (!senderTrusted(event)) { return false; }
     const log = manager.getLog();
     mkdirSync(log.directory, { recursive: true });
     await shell.openPath(log.directory);
@@ -292,19 +292,19 @@ export function registerIpc(
 
   // Try again after a failed start; the manager refuses unless the last start failed.
   ipcMain.handle(CHANNELS.restartBackend, (event) => {
-    if (!senderTrusted(event)) return false;
+    if (!senderTrusted(event)) { return false; }
     return manager.restart();
   });
 
   ipcMain.handle(CHANNELS.request, async (event, req: BridgeRequest): Promise<JsonResponse<unknown>> => {
-    if (!senderTrusted(event)) return { ok: false, status: 0, detail: 'untrusted sender' };
+    if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     const handle = manager.getHandle();
-    if (!handle) return { ok: false, status: 0, detail: 'backend not ready' };
+    if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
     if (!ALLOWED_METHODS.includes(req.method)) {
       return { ok: false, status: 0, detail: `method not allowed: ${req.method}` };
     }
     const policyError = validateBridgeRequest(req);
-    if (policyError) return { ok: false, status: 0, detail: policyError };
+    if (policyError) { return { ok: false, status: 0, detail: policyError }; }
     try {
       const url = buildUrl(handle.port, req.path, req.query);
       const hasBody = req.body !== undefined && req.method !== 'GET';
@@ -317,7 +317,7 @@ export function registerIpc(
         body: hasBody ? JSON.stringify(req.body) : undefined,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
-      if (!res.ok) return { ok: false, status: res.status, ...(await readRequestFailure(res)) };
+      if (!res.ok) { return { ok: false, status: res.status, ...(await readRequestFailure(res)) }; }
       const text = await res.text();
       const data = text.length > 0 ? (JSON.parse(text) as unknown) : null;
       return { ok: true, status: res.status, data };

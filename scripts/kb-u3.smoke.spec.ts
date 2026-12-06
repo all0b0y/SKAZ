@@ -23,37 +23,37 @@ let browser: Browser;
 let page: Page;
 let server: http.Server;
 let origin = '';
-const consoleErrors: string[] = [];
-const report: Array<{ state: string; panes: PaneViolation[]; extras: Extra[] }> = [];
+const consoleErrors: Array<string> = [];
+const report: Array<{ state: string; panes: Array<PaneViolation>; extras: Array<Extra> }> = [];
 
 interface Extra { kind: 'small-text' | 'empty-icon' | 'header-height' | 'offscreen' | 'chip-cut'; selector: string; detail: string }
 
 /** The same extra checks as kb-shell: text ≥ 12px, no empty icons, fixed header heights, nothing off screen. */
-function auditExtras(): Extra[] {
-  const out: Extra[] = [];
+function auditExtras(): Array<Extra> {
+  const out: Array<Extra> = [];
   const describe = (el: Element) => `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.')}`;
   const visible = (el: Element) => {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) return false;
+    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { return false; }
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
   for (const el of Array.from(document.querySelectorAll('body *'))) {
-    if (!visible(el) || el.closest('.kb-visually-hidden')) continue;
+    if (!visible(el) || el.closest('.kb-visually-hidden')) { continue; }
     const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
-    if (!own) continue;
+    if (!own) { continue; }
     const size = parseFloat(getComputedStyle(el).fontSize);
-    if (size < 12 && !el.closest('.kb-badge, .kb-cn')) out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent!.trim().slice(0, 30)}”` });
+    if (size < 12 && !el.closest('.kb-badge, .kb-cn')) { out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent!.trim().slice(0, 30)}”` }); }
   }
   // Static Lucide icons are `svg.kb-icon`; animated-icons glyphs are a `div.kb-icon--lib` around their svg.
   for (const svg of Array.from(document.querySelectorAll('svg.kb-icon, .kb-icon--lib > svg'))) {
-    if (visible(svg) && svg.childElementCount === 0) out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' });
+    if (visible(svg) && svg.childElementCount === 0) { out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' }); }
   }
   const expectH = (sel: string, h: number) => {
     for (const el of Array.from(document.querySelectorAll(sel))) {
-      if (!visible(el)) continue;
+      if (!visible(el)) { continue; }
       const got = Math.round(el.getBoundingClientRect().height);
-      if (got !== h) out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` });
+      if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
   expectH('.kb-titlebar', 38);
@@ -61,7 +61,7 @@ function auditExtras(): Extra[] {
   // The merged rail is the narrow v39 one (U2): 36 px icon buttons.
   expectH('.kb-rail__item', 36);
   for (const el of Array.from(document.querySelectorAll('[data-pane]'))) {
-    if (!visible(el)) continue;
+    if (!visible(el)) { continue; }
     const r = el.getBoundingClientRect();
     if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.top < -1) {
       out.push({ kind: 'offscreen', selector: el.getAttribute('data-pane')!, detail: JSON.stringify({ l: r.left, r: r.right, b: r.bottom }) });
@@ -69,7 +69,7 @@ function auditExtras(): Extra[] {
   }
   // A source chip keeps its time/page in view and stays inside its pane (long titles shorten instead).
   for (const chip of Array.from(document.querySelectorAll('.kb-chip, .kb-srcs__item'))) {
-    if (!visible(chip)) continue;
+    if (!visible(chip)) { continue; }
     const pane = chip.closest('[data-pane]');
     const c = chip.getBoundingClientRect();
     const p = pane?.getBoundingClientRect();
@@ -87,7 +87,7 @@ async function check(state: string, shot = true) {
   const panes = await page.evaluate(auditPanes);
   const extras = await page.evaluate(auditExtras);
   report.push({ state, panes, extras });
-  if (shot) await page.screenshot({ path: path.join(shots, `${state}.png`) });
+  if (shot) { await page.screenshot({ path: path.join(shots, `${state}.png`) }); }
   expect(panes, `${state}: pane violations ${JSON.stringify(panes, null, 1)}`).toEqual([]);
   expect(extras, `${state}: extra violations ${JSON.stringify(extras, null, 1)}`).toEqual([]);
 }
@@ -118,7 +118,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({}, testInfo) => {
   testInfo.setTimeout(90_000);
-  if (!fs.existsSync(path.join(renderer, 'index.html'))) throw new Error('Build the renderer first: npm run build');
+  if (!fs.existsSync(path.join(renderer, 'index.html'))) { throw new Error('Build the renderer first: npm run build'); }
   fs.mkdirSync(shots, { recursive: true });
   const fake = buildSync({
     entryPoints: [path.join(__dirname, 'u3-smoke', 'fakeSkaz.ts')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'chrome120',
@@ -130,10 +130,10 @@ test.beforeAll(async ({}, testInfo) => {
   await context.grantPermissions(['microphone'], { origin });
   await context.addInitScript({ content: fake });
   await context.addInitScript(() => {
-    if (!localStorage.getItem('skaz.kb.prefs')) localStorage.setItem('skaz.kb.prefs', JSON.stringify({ onboardingDone: true, section: 'materials', sideOpen: true }));
+    if (!localStorage.getItem('skaz.kb.prefs')) { localStorage.setItem('skaz.kb.prefs', JSON.stringify({ onboardingDone: true, section: 'materials', sideOpen: true })); }
   });
   page = await context.newPage();
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
   await page.goto(`${origin}/index.html`);
   await expect(page.locator('html[data-kb-ui]')).toHaveCount(1, { timeout: 20_000 });
@@ -155,7 +155,7 @@ test('wiki page: sections, statement labels, chips; expanded; citation opens the
       const side = page.getByRole('region', { name: 'Wiki' });
       // Kind sections fold in place (decision 24 «Wiki»); Concepts is open unless a stored choice folded it.
       const concepts = side.getByRole('button', { name: /^Concepts/ });
-      if ((await concepts.getAttribute('aria-expanded')) !== 'true') await concepts.click();
+      if ((await concepts.getAttribute('aria-expanded')) !== 'true') { await concepts.click(); }
       await side.getByRole('grid', { name: 'Concepts' }).getByRole('button', { name: 'Entropy', exact: true }).click();
       await expect(doc().getByRole('heading', { level: 2, name: 'Entropy' })).toBeVisible();
       await expect(doc().getByText('Connection — agent inference')).toBeVisible();
@@ -338,7 +338,7 @@ test('recording: capsule from the real signal, controls row, live panel, pause, 
         new MutationObserver(() => {
           // The Speech bars (FX B1) are a canvas; the real levels it draws are echoed in data-levels (0–1).
           for (const lvl of document.querySelectorAll<HTMLElement>('[data-testid="titlebar"] .kb-lvl')) {
-            for (const v of (lvl.dataset.levels ?? '').split(',')) seen.max = Math.max(seen.max, parseFloat(v) || 0);
+            for (const v of (lvl.dataset.levels ?? '').split(',')) { seen.max = Math.max(seen.max, parseFloat(v) || 0); }
           }
         }).observe(document.querySelector('[data-testid="titlebar"]')!, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-levels'] });
       });
@@ -371,7 +371,7 @@ test('recording: capsule from the real signal, controls row, live panel, pause, 
 });
 
 test('no unknown routes, console stayed clean', async () => {
-  const unknown = await page.evaluate(() => (window as unknown as { __u3: { unknown: string[] } }).__u3.unknown);
+  const unknown = await page.evaluate(() => (window as unknown as { __u3: { unknown: Array<string> } }).__u3.unknown);
   expect([...new Set(unknown)]).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });

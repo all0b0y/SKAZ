@@ -35,7 +35,7 @@ const PREVIEW_SIZES = [1024, 128, 64, 32, 16] as const;
 function ictoolPath(): string {
   const developer = execFileSync('xcode-select', ['-p'], { encoding: 'utf8' }).trim();
   const tool = path.resolve(developer, '../Applications/Icon Composer.app/Contents/Executables/ictool');
-  if (!existsSync(tool)) throw new Error(`ictool not found at ${tool}; install Xcode 26 or newer`);
+  if (!existsSync(tool)) { throw new Error(`ictool not found at ${tool}; install Xcode 26 or newer`); }
   return tool;
 }
 
@@ -54,7 +54,7 @@ function renderOnGrid(ictool: string, size: number, output: string, work: string
 function writeIconDocument(): void {
   rmSync(ICON_DOC, { recursive: true, force: true });
   mkdirSync(path.join(ICON_DOC, 'Assets'), { recursive: true });
-  for (const [name, svg] of Object.entries(iconAssets())) writeFileSync(path.join(ICON_DOC, 'Assets', name), svg);
+  for (const [name, svg] of Object.entries(iconAssets())) { writeFileSync(path.join(ICON_DOC, 'Assets', name), svg); }
   writeFileSync(path.join(ICON_DOC, 'icon.json'), `${JSON.stringify(iconDocument(), null, 2)}\n`);
 }
 
@@ -75,19 +75,19 @@ function writeRasterIcons(ictool: string): void {
   }
 }
 
-function main(argv: string[]): void {
+function main(argv: Array<string>): void {
   const previewsAt = argv.indexOf('--previews');
   const previews = previewsAt >= 0 ? argv[previewsAt + 1] : undefined;
-  if (previewsAt >= 0 && !previews) throw new Error('--previews needs a directory');
+  if (previewsAt >= 0 && !previews) { throw new Error('--previews needs a directory'); }
 
   writeIconDocument();
   const ictool = ictoolPath();
   writeRasterIcons(ictool);
   if (previews) {
     mkdirSync(previews, { recursive: true });
-    for (const rendition of RENDITIONS) render(ictool, rendition, path.join(previews, `${rendition}.png`));
+    for (const rendition of RENDITIONS) { render(ictool, rendition, path.join(previews, `${rendition}.png`)); }
     for (const rendition of ['Default', 'Dark'] as const) {
-      for (const size of PREVIEW_SIZES) render(ictool, rendition, path.join(previews, `${rendition}-${size}.png`), size);
+      for (const size of PREVIEW_SIZES) { render(ictool, rendition, path.join(previews, `${rendition}-${size}.png`), size); }
     }
   }
   console.log(`wrote ${path.relative(REPO_ROOT, ICON_DOC)}, ${path.relative(REPO_ROOT, ICNS)}, ${path.relative(REPO_ROOT, PNG)}` +

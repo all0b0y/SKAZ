@@ -78,14 +78,14 @@ function buildStoredZipDocx(text: string): Buffer {
       ),
     },
   ];
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
+  const locals: Array<Buffer> = [];
+  const centrals: Array<Buffer> = [];
   let offset = 0;
   for (const file of files) {
     const nameBuf = Buffer.from(file.name, 'utf8');
     const crc = zlib.crc32(file.data) >>> 0;
     const local = Buffer.alloc(30 + nameBuf.length);
-    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt32LE(0x04_03_4b_50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0, 6);
     local.writeUInt16LE(0, 8);
@@ -100,7 +100,7 @@ function buildStoredZipDocx(text: string): Buffer {
     locals.push(local, file.data);
 
     const central = Buffer.alloc(46 + nameBuf.length);
-    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt32LE(0x02_01_4b_50, 0);
     central.writeUInt16LE(20, 4);
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0, 8);
@@ -123,7 +123,7 @@ function buildStoredZipDocx(text: string): Buffer {
   }
   const centralBuf = Buffer.concat(centrals);
   const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt32LE(0x06_05_4b_50, 0);
   eocd.writeUInt16LE(0, 4);
   eocd.writeUInt16LE(0, 6);
   eocd.writeUInt16LE(files.length, 8);
@@ -209,7 +209,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   } finally {
     await cdp.detach();
   }
-  const droppedBatch = await page.evaluate(() => (window as unknown as { __v1DroppedPromise: Promise<{ accepted: Array<{ selectionId: string; name: string; source: string; formatId: string }>; rejected: unknown[] }> }).__v1DroppedPromise);
+  const droppedBatch = await page.evaluate(() => (window as unknown as { __v1DroppedPromise: Promise<{ accepted: Array<{ selectionId: string; name: string; source: string; formatId: string }>; rejected: Array<unknown> }> }).__v1DroppedPromise);
   expect(droppedBatch.rejected).toEqual([]);
   expect(droppedBatch.accepted).toHaveLength(1);
   expect(droppedBatch.accepted[0]!.selectionId).toMatch(/^sel-/);

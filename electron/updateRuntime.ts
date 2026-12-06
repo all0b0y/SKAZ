@@ -25,7 +25,7 @@ async function writeStream(file: string, chunks: AsyncIterable<Uint8Array>, onBy
     for await (const chunk of chunks) {
       total += chunk.byteLength;
       onBytes(chunk.byteLength);
-      if (!out.write(chunk)) await new Promise<void>((resolve) => out.once('drain', () => resolve()));
+      if (!out.write(chunk)) { await new Promise<void>((resolve) => out.once('drain', () => resolve())); }
     }
     await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
     renameSync(part, file);
@@ -45,7 +45,7 @@ function sha256(file: string): Promise<string> {
 }
 
 async function verifySignature(dmg: string): Promise<string | null> {
-  if (process.platform !== 'darwin') return 'The signature can only be checked on macOS. Not installing.';
+  if (process.platform !== 'darwin') { return 'The signature can only be checked on macOS. Not installing.'; }
   const mount = mkdtempSync(path.join(os.tmpdir(), 'skaz-update-'));
   const [attach, verify] = signatureCommands(dmg, mount);
   let attached = false;
@@ -59,7 +59,7 @@ async function verifySignature(dmg: string): Promise<string | null> {
       ? 'SKAZ.app in the download is not signed with SKAZ’s certificate. Not installing.'
       : 'The downloaded DMG couldn’t be opened. Not installing.';
   } finally {
-    if (attached) await run('/usr/bin/hdiutil', ['detach', mount, '-quiet'], { timeout: 60_000 }).catch(() => undefined);
+    if (attached) { await run('/usr/bin/hdiutil', ['detach', mount, '-quiet'], { timeout: 60_000 }).catch(() => undefined); }
     rmSync(mount, { recursive: true, force: true });
   }
 }
@@ -90,7 +90,7 @@ export function registerUpdates(window: () => BrowserWindow | null, trusted: (ev
     verifySignature,
     runInstaller: async (version, folder) => {
       const script = path.join(process.resourcesPath, 'install.sh');
-      if (!existsSync(script)) return false;
+      if (!existsSync(script)) { return false; }
       const launch = installerLaunch({ script, version, folderUrl: pathToFileURL(folder).href, installDir: installDir(), home: app.getPath('home') });
       try {
         const log = openSync(path.join(app.getPath('logs'), 'update-install.log'), 'a', 0o600);
@@ -103,14 +103,14 @@ export function registerUpdates(window: () => BrowserWindow | null, trusted: (ev
     },
     quit: () => app.quit(),
     notify: (version) => {
-      if (!Notification.isSupported()) return;
+      if (!Notification.isSupported()) { return; }
       const note = new Notification({ title: `SKAZ ${version} is available`, body: 'Open Settings → About to update.' });
       note.on('click', () => { const w = window(); if (w) { w.show(); w.focus(); } });
       note.show();
     },
     emit: (state) => {
       const w = window();
-      if (w && !w.webContents.isDestroyed()) w.webContents.send(CHANNELS.updateState, state);
+      if (w && !w.webContents.isDestroyed()) { w.webContents.send(CHANNELS.updateState, state); }
     },
   });
 

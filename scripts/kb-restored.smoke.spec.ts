@@ -73,7 +73,7 @@ test.afterAll(async ({}, testInfo) => {
 });
 
 test('Settings → Privacy → Activity log reads GET /logs through the real IPC policy and opens the logs folder', async () => {
-  const direct = await bridge<{ entries: unknown[]; capacity: number; dropped: number }>('GET', '/logs');
+  const direct = await bridge<{ entries: Array<unknown>; capacity: number; dropped: number }>('GET', '/logs');
   expect(direct.ok, direct.detail).toBe(true);
   expect(direct.data).toMatchObject({ capacity: expect.any(Number), dropped: 0 });
   // Only the read is allowed: the policy refuses anything else under /logs.
@@ -88,13 +88,13 @@ test('Settings → Privacy → Activity log reads GET /logs through the real IPC
   await shoot('activity-log');
   // The folder button goes through the existing channel; shell.openPath is replaced so nothing opens on this Mac.
   await app.evaluate(({ shell }) => {
-    const opened: string[] = [];
+    const opened: Array<string> = [];
     Object.assign(globalThis, { openedPaths: opened });
     shell.openPath = async (target: string) => { opened.push(target); return ''; };
   });
   await log.getByRole('button', { name: 'Open logs folder' }).click();
-  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { openedPaths: string[] }).openedPaths)).toHaveLength(1);
-  const opened = await app.evaluate(() => (globalThis as unknown as { openedPaths: string[] }).openedPaths[0]);
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { openedPaths: Array<string> }).openedPaths)).toHaveLength(1);
+  const opened = await app.evaluate(() => (globalThis as unknown as { openedPaths: Array<string> }).openedPaths[0]);
   expect(fs.realpathSync(opened).startsWith(profile)).toBe(true);
   await log.getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Escape');
@@ -110,7 +110,7 @@ test('a denied microphone offers "Open System Settings", which opens the fixed m
     } });
   });
   await app.evaluate(({ shell }) => {
-    const opened: string[] = [];
+    const opened: Array<string> = [];
     Object.assign(globalThis, { openedUrls: opened });
     shell.openExternal = async (url: string) => { opened.push(url); };
   });
@@ -119,7 +119,7 @@ test('a denied microphone offers "Open System Settings", which opens the fixed m
   await expect(popover).toContainText('Microphone access was denied.');
   await shoot('mic-denied');
   await popover.getByRole('button', { name: 'Open System Settings' }).click();
-  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { openedUrls: string[] }).openedUrls))
+  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { openedUrls: Array<string> }).openedUrls))
     .toEqual(['x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone']);
   // The renderer can only name a pane: a URL or an unknown pane opens nothing.
   const refused = await page.evaluate(async () => {
@@ -127,7 +127,7 @@ test('a denied microphone offers "Open System Settings", which opens the fixed m
     return [await open('https://example.com'), await open('camera')];
   });
   expect(refused).toEqual([false, false]);
-  expect(await app.evaluate(() => (globalThis as unknown as { openedUrls: string[] }).openedUrls)).toHaveLength(1);
+  expect(await app.evaluate(() => (globalThis as unknown as { openedUrls: Array<string> }).openedUrls)).toHaveLength(1);
   await popover.getByRole('button', { name: 'OK' }).click();
 });
 

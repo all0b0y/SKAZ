@@ -22,7 +22,7 @@ test.beforeAll(async () => {
     server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
   await server.listen();
   const address = server.httpServer!.address();
-  if (!address || typeof address !== 'object') throw new Error('No browser harness address');
+  if (!address || typeof address !== 'object') { throw new Error('No browser harness address'); }
   base = `http://127.0.0.1:${address.port}`;
 });
 test.afterAll(async () => { await server?.close(); });
@@ -88,7 +88,7 @@ const compare: KbAnswerBlockPart = {
 for (const theme of ['light', 'dark'] as const) {
   test(`typed site rules save from both globes without Enter — ${theme}`, async ({ page }) => {
     await open(page, theme);
-    const errors: string[] = [];
+    const errors: Array<string> = [];
     page.on('pageerror', (error) => errors.push(error.message));
     let settings = await enableSearchBeta(page);
     for (const [label, key, site] of [
@@ -100,8 +100,8 @@ for (const theme of ['light', 'dark'] as const) {
       await group.getByRole('button', { name: 'Add site', exact: true }).click();
       await group.getByRole('textbox').fill(`https://www.${site}/evidence`);
       await expect(group.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
-      if (key === 'only') await settings.getByRole('heading', { name: 'Search', exact: true }).click();
-      else await group.getByRole('button', { name: 'Add', exact: true }).click();
+      if (key === 'only') { await settings.getByRole('heading', { name: 'Search', exact: true }).click(); }
+      else { await group.getByRole('button', { name: 'Add', exact: true }).click(); }
       await expect(group.getByText(site, { exact: true })).toBeVisible();
       await expect.poll(() => page.evaluate((key) => (window as unknown as Host).__kbFake.world.searchSettings?.[key], key)).toContain(site);
     }
@@ -240,8 +240,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.mouse.down();
       await page.mouse.move(box.x + box.width / 2 + 64, box.y + box.height / 2, { steps: 3 });
       await expect(handle).toHaveAttribute('aria-valuenow', '224');
-      if (how === 'escape') await page.keyboard.press('Escape');
-      else await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      if (how === 'escape') { await page.keyboard.press('Escape'); }
+      else { await page.evaluate(() => window.dispatchEvent(new Event('blur'))); }
       await page.mouse.up();
       await expect(handle).toHaveAttribute('aria-valuenow', '160');
       expect(await page.evaluate(() => localStorage.getItem('skaz.kb.compare-widths'))).toBe(saved);
@@ -303,7 +303,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect.poll(async () => Math.abs(Number(await handle.getAttribute('aria-valuenow')) - (await heading.boundingBox())!.width)).toBeLessThan(1);
   });
 
-  for (const width of [1440, 820]) test(`comparison columns resize without picking cells — ${theme} ${width}`, async ({ page }) => {
+  for (const width of [1440, 820]) { test(`comparison columns resize without picking cells — ${theme} ${width}`, async ({ page }) => {
     await open(page, theme, width);
     await answer(page, [compare]);
     const block = page.getByRole('region', { name: 'Comparison: Feedback table' });
@@ -331,5 +331,5 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
     await answer(page, [compare]);
     await expect.poll(async () => (await heading.boundingBox())?.width).toBeCloseTo(resized, 0);
-  });
+  }); }
 }

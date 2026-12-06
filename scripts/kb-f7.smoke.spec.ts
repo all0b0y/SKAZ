@@ -18,11 +18,11 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 const rail = (name: string) => page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: new RegExp(`^${name}`) });
 
-interface Boxes { rows: number; selected: number; widths: number[]; opacities: number[]; textLeft: number[] }
+interface Boxes { rows: number; selected: number; widths: Array<number>; opacities: Array<number>; textLeft: Array<number> }
 
 /** The boxes of the list holding `grid` (the element with the list's keys and `data-selecting`). */
 async function boxes(grid: Locator): Promise<Boxes> {
@@ -37,7 +37,7 @@ async function boxes(grid: Locator): Promise<Boxes> {
       // What shows: the slot's opacity times the box's own (a dashed box that can't be selected is dimmer).
       opacities: rows.map((r) => {
         const b = box(r);
-        if (!b) return -1;
+        if (!b) { return -1; }
         const inner = b.querySelector('.kb-selbox');
         return Number(getComputedStyle(b).opacity) * (inner ? Number(getComputedStyle(inner).opacity) : 1);
       }),
@@ -56,7 +56,7 @@ async function hidden(grid: Locator, what: string) {
 
 async function shown(grid: Locator, what: string, selected?: number) {
   const b = await boxes(grid);
-  if (selected !== undefined) expect(b.selected, `${what}: selected`).toBe(selected);
+  if (selected !== undefined) { expect(b.selected, `${what}: selected`).toBe(selected); }
   expect(b.widths.every((w) => w >= 15), `${what}: the box on every row ${JSON.stringify(b.widths)}`).toBe(true);
   expect(b.opacities.every((o) => o > 0.3), `${what}: the box visible ${JSON.stringify(b.opacities)}`).toBe(true);
   return b;
@@ -117,7 +117,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`${base}/src/kb/test/harness.html?world=study`);
@@ -161,7 +161,7 @@ test('wiki side pages', async () => {
   const side = page.getByRole('region', { name: 'Wiki' });
   // Kind sections fold in place (decision 24 «Wiki»); Concepts is open unless a stored choice folded it.
   const concepts = side.getByRole('button', { name: /^Concepts/ });
-  if ((await concepts.getAttribute('aria-expanded')) !== 'true') await concepts.click();
+  if ((await concepts.getAttribute('aria-expanded')) !== 'true') { await concepts.click(); }
   const grid = side.getByRole('grid', { name: 'Concepts' });
   await expect(grid.getByRole('row').nth(1)).toBeVisible();
   await round('wiki-pages', grid, grid.getByRole('row').first().getByRole('button').first());

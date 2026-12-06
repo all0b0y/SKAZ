@@ -19,7 +19,7 @@ import {
 let hardened = false;
 
 function hardenPaperSession(): void {
-  if (hardened) return;
+  if (hardened) { return; }
   hardened = true;
   const papers = session.fromPartition(PAPER_PARTITION);
   papers.setPermissionRequestHandler((_wc, permission, callback) => callback(paperPermissionAllowed(permission)));
@@ -37,11 +37,11 @@ export class PaperReader {
   show(rawUrl: unknown, rawBounds: unknown): boolean {
     const url = validatePaperUrl(rawUrl);
     const win = this.window();
-    if (!url || !win || win.isDestroyed()) return false;
+    if (!url || !win || win.isDestroyed()) { return false; }
     const view = this.ensure(win);
-    if (!this.place(rawBounds)) view.setVisible(false);
-    else view.setVisible(true);
-    if (view.webContents.getURL() !== url) void view.webContents.loadURL(url).catch(() => undefined);
+    if (!this.place(rawBounds)) { view.setVisible(false); }
+    else { view.setVisible(true); }
+    if (view.webContents.getURL() !== url) { void view.webContents.loadURL(url).catch(() => undefined); }
     return true;
   }
 
@@ -55,14 +55,14 @@ export class PaperReader {
 
   navigate(action: unknown): boolean {
     const view = this.view;
-    if (!view || !isPaperNavigation(action)) return false;
+    if (!view || !isPaperNavigation(action)) { return false; }
     const history = view.webContents.navigationHistory;
-    if (action === 'back' && history.canGoBack()) history.goBack();
-    else if (action === 'forward' && history.canGoForward()) history.goForward();
-    else if (action === 'reload') view.webContents.reload();
+    if (action === 'back' && history.canGoBack()) { history.goBack(); }
+    else if (action === 'forward' && history.canGoForward()) { history.goForward(); }
+    else if (action === 'reload') { view.webContents.reload(); }
     else if (action === 'external') {
       const url = validatePaperUrl(view.webContents.getURL());
-      if (url) void shell.openExternal(url);
+      if (url) { void shell.openExternal(url); }
       return url !== null;
     }
     return true;
@@ -73,22 +73,22 @@ export class PaperReader {
     const view = this.view;
     this.view = null;
     this.state = EMPTY_PAPER_STATE;
-    if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    if (view && !view.webContents.isDestroyed()) { view.webContents.close(); }
   }
 
   private place(rawBounds: unknown): boolean {
     const win = this.window();
     const view = this.view;
-    if (!win || win.isDestroyed() || !view) return false;
+    if (!win || win.isDestroyed() || !view) { return false; }
     const [width = 0, height = 0] = win.getContentSize();
     const rect = validatePaperBounds(rawBounds, { width, height }, win.webContents.getZoomFactor());
-    if (!rect || rect.width === 0 || rect.height === 0) return false;
+    if (!rect || rect.width === 0 || rect.height === 0) { return false; }
     view.setBounds(rect);
     return true;
   }
 
   private ensure(win: BrowserWindow): WebContentsView {
-    if (this.view && !this.view.webContents.isDestroyed()) return this.view;
+    if (this.view && !this.view.webContents.isDestroyed()) { return this.view; }
     hardenPaperSession();
     const view = new WebContentsView({
       webPreferences: {
@@ -106,14 +106,14 @@ export class PaperReader {
     const contents = view.webContents;
     contents.setWindowOpenHandler(({ url }) => {
       const target = paperPopupTarget(url);
-      if (target) void contents.loadURL(target).catch(() => undefined);
+      if (target) { void contents.loadURL(target).catch(() => undefined); }
       return { action: 'deny' };
     });
     contents.on('will-navigate', (event, url) => {
-      if (!validatePaperUrl(url)) event.preventDefault();
+      if (!validatePaperUrl(url)) { event.preventDefault(); }
     });
     contents.on('will-redirect', (event, url) => {
-      if (!validatePaperUrl(url)) event.preventDefault();
+      if (!validatePaperUrl(url)) { event.preventDefault(); }
     });
     const report = (patch: Partial<PaperViewState>): void => {
       const history = contents.navigationHistory;
@@ -135,9 +135,9 @@ export class PaperReader {
     contents.on('did-navigate', () => report({}));
     contents.on('did-navigate-in-page', () => report({}));
     contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
-      if (!isMainFrame) return;
+      if (!isMainFrame) { return; }
       const error = paperLoadError(code, description);
-      if (error) report({ loading: false, error });
+      if (error) { report({ loading: false, error }); }
     });
     win.contentView.addChildView(view);
     this.view = view;
@@ -150,7 +150,7 @@ export function registerPaperReaderIpc(reader: PaperReader, trusted: (event: Ipc
   ipcMain.handle(CHANNELS.paperShow, (event, url: unknown, bounds: unknown) => trusted(event) && reader.show(url, bounds));
   ipcMain.handle(CHANNELS.paperBounds, (event, bounds: unknown) => trusted(event) && reader.bounds(bounds));
   ipcMain.handle(CHANNELS.paperHide, (event) => {
-    if (trusted(event)) reader.hide();
+    if (trusted(event)) { reader.hide(); }
     return true;
   });
   ipcMain.handle(CHANNELS.paperNavigate, (event, action: unknown) => trusted(event) && reader.navigate(action));

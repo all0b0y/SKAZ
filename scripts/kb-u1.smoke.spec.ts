@@ -21,7 +21,7 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (b: Box) => b.x + b.width;
@@ -50,7 +50,7 @@ async function settled(dialog: Locator) {
   let last = '';
   for (let i = 0; i < 40; i += 1) {
     const now = JSON.stringify(await dialog.boundingBox());
-    if (now === last) return;
+    if (now === last) { return; }
     last = now;
     await page.waitForTimeout(60);
   }
@@ -60,24 +60,24 @@ async function settled(dialog: Locator) {
 async function checkDialog(dialog: Locator, name: string) {
   const frame = (await dialog.boundingBox())!;
   const problems = await dialog.evaluate((el, inset) => {
-    const out: string[] = [];
+    const out: Array<string> = [];
     const f = el.getBoundingClientRect();
     const describe = (n: Element) => `${n.tagName.toLowerCase()}.${String((n as HTMLElement).className).split(' ')[0]}`;
     for (const n of Array.from(el.querySelectorAll<HTMLElement>('p, input, button, h4, li, footer > *'))) {
       const cs = getComputedStyle(n);
-      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden') { continue; }
       const r = n.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-      if (n.closest('.kb-modal__head')) continue;
+      if (r.width === 0 || r.height === 0) { continue; }
+      if (n.closest('.kb-modal__head')) { continue; }
       // Rows inside a scrolling list are clipped by the list itself; check the list, not each row.
       const scroller = n.parentElement?.closest('.kb-addprovider__list, .kb-editmodels__side, .kb-editmodels__main');
       const limit = scroller ? scroller.getBoundingClientRect() : f;
-      if (r.left < limit.left - 1 || r.right > limit.right + 1) out.push(`${describe(n)} outside ${Math.round(r.left)}–${Math.round(r.right)}`);
-      if (!scroller && (r.left - f.left < inset - 1 || f.right - r.right < inset - 1)) out.push(`${describe(n)} touches the frame`);
+      if (r.left < limit.left - 1 || r.right > limit.right + 1) { out.push(`${describe(n)} outside ${Math.round(r.left)}–${Math.round(r.right)}`); }
+      if (!scroller && (r.left - f.left < inset - 1 || f.right - r.right < inset - 1)) { out.push(`${describe(n)} touches the frame`); }
     }
     for (const n of Array.from(el.querySelectorAll<HTMLElement>('*'))) {
       const cs = getComputedStyle(n);
-      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) out.push(`${describe(n)} scrolls sideways`);
+      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) { out.push(`${describe(n)} scrolls sideways`); }
     }
     return out;
   }, INSET);
@@ -103,7 +103,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
