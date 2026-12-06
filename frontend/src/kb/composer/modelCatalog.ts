@@ -6,14 +6,14 @@ import type { EngineId } from '../api/names';
 
 export interface ProviderSection {
   provider: KbAgentProvider;
-  models: KbAgentModel[];
+  models: Array<KbAgentModel>;
 }
 
 /** Provider sections in the agent's order (a provider the backend didn't list comes last). */
-export function sectionsOf(agent: KbAgent): ProviderSection[] {
+export function sectionsOf(agent: KbAgent): Array<ProviderSection> {
   const known = agent.providers.map((provider) => ({ provider, models: agent.models.filter((m) => m.provider === provider.id) }));
   const rest = agent.models.filter((m) => !agent.providers.some((p) => p.id === m.provider));
-  const extra: ProviderSection[] = [];
+  const extra: Array<ProviderSection> = [];
   for (const m of rest) {
     let section = extra.find((s) => s.provider.id === m.provider);
     if (!section) {
@@ -41,7 +41,7 @@ const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toL
 /** Every word of the query is in the model's name, id, provider or agent (search finds hidden ones too). */
 export function matchesModel(query: string, agent: KbAgent, model: KbAgentModel): boolean {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
+  if (words.length === 0) { return true; }
   const hay = fold([model.name, model.tag ?? '', model.label, model.id, model.provider_label, agent.name].join(' '));
   return words.every((w) => hay.includes(w));
 }
@@ -52,12 +52,12 @@ export interface FavoriteEntry {
 }
 
 /** Starred models that still exist, in the order they were added. */
-export function favoritesOf(agents: KbAgents): FavoriteEntry[] {
-  const out: FavoriteEntry[] = [];
+export function favoritesOf(agents: KbAgents): Array<FavoriteEntry> {
+  const out: Array<FavoriteEntry> = [];
   for (const f of agents.favorites) {
     const agent = agents.agents.find((a) => a.id === f.engine);
     const model = agent?.models.find((m) => m.id === f.model);
-    if (agent && model) out.push({ agent, model });
+    if (agent && model) { out.push({ agent, model }); }
   }
   return out;
 }

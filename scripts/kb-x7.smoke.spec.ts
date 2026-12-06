@@ -19,10 +19,10 @@ let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
 let base = '';
-const consoleErrors: string[] = [];
+const consoleErrors: Array<string> = [];
 
 type Fake = {
-  world: { materials: unknown[]; excluded: Record<string, unknown[]>; folders: Array<{ id: string; name: string }> };
+  world: { materials: Array<unknown>; excluded: Record<string, Array<unknown>>; folders: Array<{ id: string; name: string }> };
   services: { ui: { getState: () => { openDocument: (t: { type: 'material'; id: string }) => void } } };
 };
 
@@ -40,13 +40,13 @@ async function seed() {
   await page.evaluate((b5) => {
     const fake = (window as unknown as { __kbFake: Fake }).__kbFake;
     const w = fake.world;
-    if (w.materials.some((m) => (m as { id: string }).id === 'm-b5')) return;
+    if (w.materials.some((m) => (m as { id: string }).id === 'm-b5')) { return; }
     const folder = w.folders[0]!;
     const frag = (id: string, seg: number, text: string) => ({
       id: `${id}-f${seg}`, seg, text, start_ms: null, end_ms: null, speaker: null, page: null, index: seg - 1, original_text: null, corrections: [],
     });
     const wiki = { state: 'not_in_wiki', note_page_id: null, concept_count: 0, job_id: null, error: null, error_code: null };
-    const mat = (id: string, title: string, fragments: unknown[]) => ({
+    const mat = (id: string, title: string, fragments: Array<unknown>) => ({
       id, title, kind: 'text', status: 'ready', folder_id: folder.id, languages: ['ru'], created_at: '2026-10-16T00:01:00Z',
       fragment_count: fragments.length, wiki_state: 'not_in_wiki', folder_name: folder.name, origin: { type: 'paste', url: null, file_name: null },
       fragments, correction_counts: { applied: 0, doubtful: 0 }, translation: null, wiki, excluded_count: 0,
@@ -98,12 +98,12 @@ async function documentLayout(name: string) {
   const report = await page.evaluate(() => {
     const body = document.querySelector('.kb-doc__body') as HTMLElement;
     const article = body.querySelector('article') as HTMLElement;
-    const clipped: string[] = [];
+    const clipped: Array<string> = [];
     for (const el of Array.from(article.querySelectorAll<HTMLElement>('*'))) {
       const s = getComputedStyle(el);
       const clips = ['auto', 'scroll', 'hidden', 'clip'].includes(s.overflowY);
-      if (clips && el.scrollHeight > el.clientHeight + 1) clipped.push(`${el.tagName.toLowerCase()}.${el.className}`);
-      if (s.maskImage && s.maskImage !== 'none') clipped.push(`mask: ${el.className}`);
+      if (clips && el.scrollHeight > el.clientHeight + 1) { clipped.push(`${el.tagName.toLowerCase()}.${el.className}`); }
+      if (s.maskImage && s.maskImage !== 'none') { clipped.push(`mask: ${el.className}`); }
     }
     const paras = Array.from(article.querySelectorAll<HTMLElement>('[data-seg]'));
     const lefts = [...new Set(paras.map((p) => Math.round(p.getBoundingClientRect().left)))];
@@ -153,7 +153,7 @@ test.beforeAll(async ({}, info) => {
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
   page = await browser.newPage({ deviceScaleFactor: 2 });
-  page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+  page.on('console', (msg) => { if (msg.type() === 'error') { consoleErrors.push(msg.text()); } });
   page.on('pageerror', (err) => consoleErrors.push(String(err)));
 });
 
@@ -210,8 +210,8 @@ for (const theme of THEMES) {
     await expect(rail.locator('.kb-rail__wordmark')).toHaveCount(0);
     await page.setViewportSize({ width: 1440, height: 330 });
     const items = await rail.locator('.kb-rail__item').evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ h: r.height, top: r.top, bottom: r.bottom })));
-    for (const it of items) expect(it.h).toBe(36);
-    for (let i = 1; i < items.length; i++) expect(items[i]!.top).toBeGreaterThanOrEqual(items[i - 1]!.bottom);
+    for (const it of items) { expect(it.h).toBe(36); }
+    for (let i = 1; i < items.length; i++) { expect(items[i]!.top).toBeGreaterThanOrEqual(items[i - 1]!.bottom); }
     await page.screenshot({ path: path.join(shots, `rail-short-${theme}.png`), clip: { x: 0, y: 0, width: 360, height: 330 } });
   });
 

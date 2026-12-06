@@ -55,7 +55,7 @@ export interface UnsupportedVisualResult {
   sourceKind: VisualSourceKind;
   sourceLabel: string;
   textOnlyAvailable: boolean;
-  compatibleModels: readonly CompatibleModelHint[];
+  compatibleModels: ReadonlyArray<CompatibleModelHint>;
   draftPreserved: true;
 }
 

@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import type { KbGraphCreate, KbGraphEntries, KbGraphEntry, KbGraphMe } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { useServices } from '../state/context';
@@ -30,7 +31,7 @@ function EntryForm({ item, busy, onSave, onCancel }: {
   return (
     <form className="kb-me-graph__detail kb-me-graph__form" onSubmit={(e) => {
       e.preventDefault();
-      if (text.trim() && !busy) onSave(text.trim(), area);
+      if (text.trim() && !busy) { onSave(text.trim(), area); }
     }}>
       <strong>{item?.kind === 'observed' ? 'Add an explicit correction' : item ? 'Edit entry' : 'Add an instruction'}</strong>
       <label>Instruction or fact
@@ -59,7 +60,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
   const [add, setAdd] = useState(false);
   const [access, setAccess] = useState(false);
   const [erase, setErase] = useState(false);
-  const [history, setHistory] = useState<KbGraphEntry[] | null>(null);
+  const [history, setHistory] = useState<Array<KbGraphEntry> | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +79,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
     const detail = detailPanel.current;
     const host = detail?.closest('.kb-settings__content');
     const row = openTrigger.current?.closest('.kb-me-graph__row');
-    if (!openId || !detail || !host || !row) return;
+    if (!openId || !detail || !host || !row) { return; }
     const bounds = host.getBoundingClientRect();
     const overflow = detail.getBoundingClientRect().bottom - bounds.bottom;
     const room = row.getBoundingClientRect().top - bounds.top;
@@ -86,35 +87,35 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
   }, [openId]);
 
   useEffect(() => {
-    if (view.status !== 'migrating') return;
+    if (view.status !== 'migrating') { return; }
     const timer = window.setTimeout(() => void settings.getState().loadMe(), 250);
     return () => window.clearTimeout(timer);
   }, [settings, view]);
 
   useEffect(() => {
-    if (view.status !== 'ready') return;
+    if (view.status !== 'ready') { return; }
     let current = true;
     setReadError(null);
     void client.call('GET /kb/me/entries').then(
-      (value) => { if (current) setPage(value); },
-      (reason: unknown) => { if (current) setReadError(errorText(reason)); },
+      (value) => { if (current) { setPage(value); } },
+      (reason: unknown) => { if (current) { setReadError(errorText(reason)); } },
     );
     return () => { current = false; };
   }, [client, view.revision, view.status, refresh]);
 
   useEffect(() => {
-    if (inline?.mode !== 'history') return;
+    if (inline?.mode !== 'history') { return; }
     let current = true;
     setHistory(null);
     void client.call('GET /kb/me/entries/{entry_id}/history', { path: { entry_id: inline.id } }).then(
-      ({ versions }) => { if (current) setHistory(versions); },
-      (reason: unknown) => { if (current) setError(errorText(reason)); },
+      ({ versions }) => { if (current) { setHistory(versions); } },
+      (reason: unknown) => { if (current) { setError(errorText(reason)); } },
     );
     return () => { current = false; };
   }, [client, inline, view.revision]);
 
   const run = async (action: () => Promise<unknown>, message = '', after?: () => void) => {
-    if (pending.current) return;
+    if (pending.current) { return; }
     pending.current = true;
     setBusy(true);
     setError(null);
@@ -141,22 +142,22 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
     setInline(null);
     const trigger = openTrigger.current;
     const host = trigger?.closest('.kb-settings__content');
-    if (host && openedAt.current !== null) host.scrollTop = openedAt.current;
+    if (host && openedAt.current !== null) { host.scrollTop = openedAt.current; }
     trigger?.focus({ preventScroll: true });
   };
   const closeDetail = () => {
-    if (inline) setInline({ id: inline.id, mode: 'why' });
+    if (inline) { setInline({ id: inline.id, mode: 'why' }); }
     detailTrigger.current?.focus({ preventScroll: true });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || !(add || erase || inline)) return;
+    if (event.key !== 'Escape' || !(add || erase || inline)) { return; }
     event.preventDefault();
     event.stopPropagation();
-    if (busy) return;
-    if (erase) closeErase();
-    else if (add) closeAdd();
-    else if (inline?.mode === 'why') closeWhy();
-    else closeDetail();
+    if (busy) { return; }
+    if (erase) { closeErase(); }
+    else if (add) { closeAdd(); }
+    else if (inline?.mode === 'why') { closeWhy(); }
+    else { closeDetail(); }
   };
 
   if (view.status === 'migrating') {
@@ -202,7 +203,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
           </div>
           <Button size="sm" variant="quiet" className="kb-me-graph__link" aria-expanded={selected}
             aria-controls={selected ? detailsId : undefined} onClick={(event) => {
-              if (selected) closeWhy();
+              if (selected) { closeWhy(); }
               else {
                 openTrigger.current = event.currentTarget;
                 openedAt.current = event.currentTarget.closest('.kb-settings__content')?.scrollTop ?? null;
@@ -309,7 +310,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
       {page && page.next_offset !== null && (
         <Button size="sm" variant="quiet" disabled={busy} onClick={async () => {
           const offset = page.next_offset;
-          if (offset === null) return;
+          if (offset === null) { return; }
           try {
             const next = await client.call('GET /kb/me/entries', { query: { offset } });
             setPage((current) => current === page

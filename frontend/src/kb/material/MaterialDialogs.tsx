@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { KbDeletePreview, KbMaterial } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Spinner, TextField } from '../ui';
@@ -138,12 +139,14 @@ export function DeleteDialog({ material, open, onClose }: { material: KbMaterial
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      return undefined;
+    }
     let live = true;
     setPreview(null); setLoadError(null); setError(null);
     client.call('GET /kb/materials/{material_id}/delete-preview', { path: { material_id: material.id } }).then(
-      (p) => { if (live) setPreview(p); },
-      (e: unknown) => { if (live) setLoadError(errorText(e)); },
+      (p) => { if (live) { setPreview(p); } },
+      (e: unknown) => { if (live) { setLoadError(errorText(e)); } },
     );
     return () => { live = false; };
   }, [open, client, material.id]);

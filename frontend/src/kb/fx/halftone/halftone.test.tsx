@@ -36,8 +36,8 @@ describe('the halftone art', () => {
   });
 
   it('draws nothing at t = 0, every dot once complete, at its tone radius; the accent stripe in the FX accent', () => {
-    const fills: string[] = [];
-    const radii: number[] = [];
+    const fills: Array<string> = [];
+    const radii: Array<number> = [];
     const ctx = {
       fillStyle: '', beginPath: vi.fn(), fill: vi.fn(function (this: { fillStyle: string }) { fills.push(this.fillStyle); }),
       arc: vi.fn((_x: number, _y: number, r: number) => radii.push(r)),
@@ -56,13 +56,13 @@ describe('the halftone art', () => {
   });
 });
 
-interface Played { el: HTMLElement; frames: Keyframe[]; opts: KeyframeAnimationOptions }
-let played: Played[] = [];
+interface Played { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
+let played: Array<Played> = [];
 beforeEach(() => {
   played = [];
   Object.defineProperty(HTMLElement.prototype, 'animate', {
     configurable: true,
-    value(this: HTMLElement, frames: Keyframe[], opts: KeyframeAnimationOptions) {
+    value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
       return { cancel: vi.fn(), finished: new Promise(() => undefined) } as unknown as Animation;
     },

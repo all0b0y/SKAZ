@@ -333,7 +333,7 @@ describe('OpenAlex key field (F4)', () => {
 describe('Egress journal list (F4)', () => {
   it('opens modal on "Show…" and displays outgoing request records', async () => {
     const user = userEvent.setup();
-    const records: KbScienceEgress[] = [
+    const records: Array<KbScienceEgress> = [
       {
         id: 'egress-1',
         requested_at: '2026-11-09T10:00:00Z',

@@ -1,7 +1,9 @@
-import { createStore, type StoreApi } from 'zustand/vanilla';
+import { createStore } from 'zustand/vanilla';
+import type { StoreApi } from 'zustand/vanilla';
 import type { KbAgentUpdate, KbAgentUpdates } from '../../api/kb/types.gen';
 import type { EngineId } from '../api/names';
-import { errorText, type KbClient } from '../api/client';
+import { errorText } from '../api/client';
+import type { KbClient } from '../api/client';
 import type { AgentsStore } from './agents';
 import type { ActionResult } from './library';
 
@@ -36,7 +38,7 @@ export interface AgentUpdatesActions {
 export type AgentUpdatesStore = StoreApi<AgentUpdatesData & AgentUpdatesActions>;
 
 export const SLOW_MS = 5 * 60_000;
-export const FAST_MS = 2_000;
+export const FAST_MS = 2000;
 
 export function updateOf(view: KbAgentUpdates | null, engine: EngineId): KbAgentUpdate | undefined {
   return view?.agents.find((a) => a.engine === engine);
@@ -47,7 +49,7 @@ export function updateOf(view: KbAgentUpdates | null, engine: EngineId): KbAgent
  * (a chat answer's run id is its message id), so only that answer says so — not other agents' chats.
  */
 export function updateWait(view: KbAgentUpdates | null, engine: EngineId | null, messageId: string): string | null {
-  if (!engine) return null;
+  if (!engine) { return null; }
   const update = updateOf(view, engine);
   return update && update.phase !== 'idle' && update.waiting.includes(messageId) ? `Waiting for the ${update.name} update…` : null;
 }
@@ -63,9 +65,9 @@ export function createAgentUpdatesStore(client: KbClient, agents?: AgentsStore,
 
     /** An update started by the backend joins the store-owned reader, even with Settings closed. */
     const follow = (view: KbAgentUpdates) => {
-      if (!agents) return;
+      if (!agents) { return; }
       for (const a of view.agents) {
-        if (a.task_id) agents.getState().followInstall(a.engine, a.task_id);
+        if (a.task_id) { agents.getState().followInstall(a.engine, a.task_id); }
       }
     };
     const put = (view: KbAgentUpdates) => {
@@ -75,14 +77,14 @@ export function createAgentUpdatesStore(client: KbClient, agents?: AgentsStore,
       // An update that just ended: the agent's own status is read again (version, state).
       for (const a of before?.agents ?? []) {
         const now = updateOf(view, a.engine);
-        if (a.phase !== 'idle' && now?.phase === 'idle') void agents?.getState().check(a.engine);
+        if (a.phase !== 'idle' && now?.phase === 'idle') { void agents?.getState().check(a.engine); }
       }
       schedule();
     };
     const schedule = () => {
-      if (starts === 0) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { timer = null; if (!clock.hidden() || active(get().view)) void get().load(); else schedule(); },
+      if (starts === 0) { return; }
+      if (timer) { clearTimeout(timer); }
+      timer = setTimeout(() => { timer = null; if (!clock.hidden() || active(get().view)) { void get().load(); } else { schedule(); } },
         active(get().view) ? FAST_MS : SLOW_MS);
     };
     const act = async (engine: EngineId, what: AgentUpdatesData['pending'][EngineId] & string, call: () => Promise<KbAgentUpdates>): Promise<ActionResult> => {
@@ -138,7 +140,7 @@ export function createAgentUpdatesStore(client: KbClient, agents?: AgentsStore,
       },
 
       markSeen: async () => {
-        if (!get().view?.unseen) return;
+        if (!get().view?.unseen) { return; }
         try { put(await client.call('POST /kb/agents/updates/seen')); } catch { /* the dot stays; nothing else */ }
       },
 
@@ -149,10 +151,10 @@ export function createAgentUpdatesStore(client: KbClient, agents?: AgentsStore,
 
       start: () => {
         starts += 1;
-        if (starts === 1) void get().load();
+        if (starts === 1) { void get().load(); }
         let stopped = false;
         return () => {
-          if (stopped) return;
+          if (stopped) { return; }
           stopped = true;
           starts -= 1;
           if (starts === 0 && timer) { clearTimeout(timer); timer = null; }

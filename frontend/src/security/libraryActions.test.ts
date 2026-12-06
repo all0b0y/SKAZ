@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  ExportFolders, isInside, obsidianInstalled, obsidianUrl, openInObsidian, resolveTarget, type LibraryActionDeps,
-} from '../../../electron/libraryActions';
+import { ExportFolders, isInside, obsidianInstalled, obsidianUrl, openInObsidian, resolveTarget } from '../../../electron/libraryActions';
+import type { LibraryActionDeps } from '../../../electron/libraryActions';
 
 const ROOT = '/Users/me/Documents/SKAZ';
 
@@ -73,7 +72,7 @@ describe('Library file actions — named targets only (B20)', () => {
 function obsidian(config: unknown = null, over: { running?: boolean; quits?: boolean } = {}) {
   const list = memory(config === null ? null : typeof config === 'string' ? config : JSON.stringify(config));
   let running = over.running ?? false;
-  const quit = vi.fn(async () => { if (over.quits !== false) running = false; return !running; });
+  const quit = vi.fn(async () => { if (over.quits !== false) { running = false; } return !running; });
   return {
     installed: () => true,
     openExternal: vi.fn(async () => undefined),

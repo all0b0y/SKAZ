@@ -20,4 +20,4 @@ export function ProsConsBlock({ block }: { block: KbProsConsBlock }) {
   );
 }
 
-export const prosConsItems = (block: KbProsConsBlock): BlockItemData[] => [...block.pros, ...block.cons];
+export const prosConsItems = (block: KbProsConsBlock): Array<BlockItemData> => [...block.pros, ...block.cons];

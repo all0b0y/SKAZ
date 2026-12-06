@@ -26,7 +26,7 @@ export function parseColor(value: string): Rgb | null {
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
   const fn = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(s);
-  if (fn) return [Number(fn[1]), Number(fn[2]), Number(fn[3])];
+  if (fn) { return [Number(fn[1]), Number(fn[2]), Number(fn[3])]; }
   return null;
 }
 

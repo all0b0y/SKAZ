@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BAYER4, bayerAt, fbm, hash2, mulberry32, valueNoise } from './noise';
 import { mixRgb, parseColor, readFxColors, rgba } from './colors';
-import { burnOut, emptyMask, FIELD_ALPHA, fieldAlpha, fieldCellOn, fieldLevel, maskAt, renderDither, type FieldMask } from './dither/field';
+import { burnOut, emptyMask, FIELD_ALPHA, fieldAlpha, fieldCellOn, fieldLevel, maskAt, renderDither } from './dither/field';
+import type { FieldMask } from './dither/field';
 import { generateNodes, MAIN_NODES, nodeCells } from './dither/nodes';
-import { connectBurst, drawOverlay, edgeIntensity, MAIN_BURST, ovLine, ovNode, type FxEdge } from './dither/graph';
+import { connectBurst, drawOverlay, edgeIntensity, MAIN_BURST, ovLine, ovNode } from './dither/graph';
+import type { FxEdge } from './dither/graph';
 import { DitherScene, fitMask, needsRelayout, RELAYOUT_DH } from './dither/scene';
 import {
   CONNECT_EDGES, CONNECT_NODES, CONNECT_STILL_T, MARK_EDGES, MARK_END, MARK_NODES, connectState, connectStateOf,
@@ -115,11 +117,11 @@ describe('fx/dither field', () => {
     expect([...px.slice(0, 4)]).toEqual([200, 100, 0, Math.round(0.8 * 255)]);
     expect([...px.slice(36, 40)]).toEqual([10, 20, 30, Math.round(0.135 * 1.25 * 255)]);
     const alphas = new Set<number>();
-    for (let i = 0; i < 64; i++) if (i !== 0 && i !== 9 && px[i * 4 + 3]) alphas.add(px[i * 4 + 3]!);
+    for (let i = 0; i < 64; i++) { if (i !== 0 && i !== 9 && px[i * 4 + 3]) { alphas.add(px[i * 4 + 3]!); } }
     expect([...alphas]).toEqual([Math.round(0.135 * 255)]);
     // Ground only (no letters): the quieter alpha.
     renderDither(px, { mask: filled(8, 8, 3, 0), nodeCells: new Uint8Array(64), ov: new Float32Array(64) }, 40, null, ink, accent);
-    for (let i = 0; i < 64; i++) expect([0, Math.round(0.12 * 255)]).toContain(px[i * 4 + 3]);
+    for (let i = 0; i < 64; i++) { expect([0, Math.round(0.12 * 255)]).toContain(px[i * 4 + 3]); }
     // Leaving: links and nodes are gone at once; at the end the field is burnt out.
     renderDither(px, { mask, nodeCells: cells, ov }, 0, 0.1, ink, accent);
     expect(px[0]).not.toBe(200);
@@ -156,7 +158,7 @@ describe('fx/dither nodes', () => {
     expect(nodes.length).toBeGreaterThan(grid);
     expect(nodes.length).toBeLessThanOrEqual(grid + MAIN_NODES.extra);
     for (let i = grid; i < nodes.length; i++) {
-      for (let j = 0; j < i; j++) expect(Math.hypot(nodes[i]!.x - nodes[j]!.x, nodes[i]!.y - nodes[j]!.y)).toBeGreaterThan(26);
+      for (let j = 0; j < i; j++) { expect(Math.hypot(nodes[i]!.x - nodes[j]!.x, nodes[i]!.y - nodes[j]!.y)).toBeGreaterThan(26); }
     }
     expect(maskAt(mask, -5, 9999)).toBe(1); // clamped to the grid
   });
@@ -361,7 +363,7 @@ describe('fx/indicators connect', () => {
 
 /** A 2D context that records every fill (style + rect) instead of drawing. */
 function recordingCtx() {
-  const ops: string[] = [];
+  const ops: Array<string> = [];
   const ctx = {
     fillStyle: '',
     fillRect(x: number, y: number, w: number, h: number) { ops.push(`${String(ctx.fillStyle)} ${x},${y},${w},${h}`); },

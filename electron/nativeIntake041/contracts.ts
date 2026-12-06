@@ -34,8 +34,8 @@ export interface RejectedMaterialSelection {
 }
 
 export interface MaterialIntakeBatch {
-  accepted: TrustedMaterialSelection[];
-  rejected: RejectedMaterialSelection[];
+  accepted: Array<TrustedMaterialSelection>;
+  rejected: Array<RejectedMaterialSelection>;
 }
 
 export interface ClipboardImageInput {
@@ -74,7 +74,7 @@ export interface NativeIntakeImagePreview {
 
 export interface PreloadNativeIntakeApi {
   chooseMaterialFiles(): Promise<MaterialIntakeBatch>;
-  droppedMaterialFiles(files: readonly File[]): Promise<MaterialIntakeBatch>;
+  droppedMaterialFiles(files: ReadonlyArray<File>): Promise<MaterialIntakeBatch>;
   validateClipboardImage(input: ClipboardImageInput): Promise<ClipboardImageValidation>;
 }
 

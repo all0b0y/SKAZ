@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { KbReadMark } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
-import { READ_MARKS, READ_MARK_TEXT, type ReadMarkValue } from '../explore/finding/labels';
+import { READ_MARKS, READ_MARK_TEXT } from '../explore/finding/labels';
+import type { ReadMarkValue } from '../explore/finding/labels';
 import { useMarksClients } from './marksClients';
 import './marks.css';
 
@@ -21,7 +22,7 @@ export function ReadMarks({ materialId }: { materialId: string }) {
     setValue(null);
     setError(null);
     // The current mark is an extra: when it cannot be read the chips are simply unset.
-    areas.read_mark(materialId).then((r: KbReadMark) => { if (live) setValue(r.value); }, () => undefined);
+    areas.read_mark(materialId).then((r: KbReadMark) => { if (live) { setValue(r.value); } }, () => undefined);
     return () => { live = false; };
   }, [areas, materialId]);
 

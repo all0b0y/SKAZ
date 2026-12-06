@@ -10,7 +10,7 @@ export async function rendererServer() {
     resolve: { alias: { '@': path.join(root, 'src') } }, server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
   await server.listen();
   const addr = server.httpServer!.address();
-  if (!addr || typeof addr === 'string') throw new Error('No renderer port');
+  if (!addr || typeof addr === 'string') { throw new Error('No renderer port'); }
   return { url: 'http://127.0.0.1:' + addr.port, close: () => server.close() };
 }
 
@@ -31,14 +31,14 @@ export async function tools(page: Page) {
   await page.evaluate(() => {
     const { bridge } = (window as any).__kbFake.services;
     const original = bridge.request.bind(bridge);
-    const records: any[] = [];
+    const records: Array<any> = [];
     (window as any).__seedConnection = () => records.push({ id: 'local-notes', kind: 'mcp', name: 'Local notes',
       active: true, recipient: 'http://127.0.0.1:4198/mcp', trust: 'local', tools: [] });
     const human = { id: 'humanizer', kind: 'skill', name: 'Humanizer', active: true, built_in: true };
     bridge.request = async (req: any) => {
-      if (!req.path.startsWith('/kb/settings/tools')) return original(req);
+      if (!req.path.startsWith('/kb/settings/tools')) { return original(req); }
       const ok = (data: unknown) => ({ ok: true, status: 200, data });
-      if (req.method === 'GET') return ok({ mcp: records, skills: [human] });
+      if (req.method === 'GET') { return ok({ mcp: records, skills: [human] }); }
       if (req.method === 'PATCH') {
         const record = records.find(r => req.path.endsWith('/' + r.id));
         Object.assign(record, req.body);

@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { MiniDither } from '../fx/dither/MiniDither';
 import { StippleRing } from '../fx/stipple/StippleWork';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
+import type { IconName } from './Icon';
 
 /** Only for a real wait (a request in flight). Never a fake progress indicator. */
 export function Spinner({ label, size = 'md' }: { label: string; size?: 'sm' | 'md' }) {

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createServices, KbServicesProvider, type KbBridge } from '../state/context';
+import { createServices, KbServicesProvider } from '../state/context';
+import type { KbBridge } from '../state/context';
 import { createFakeBridge } from '../test/fakeBridge';
 import { CloseQuitsRow } from './CloseQuitsRow';
 import { ROWS, searchRows } from './schema';

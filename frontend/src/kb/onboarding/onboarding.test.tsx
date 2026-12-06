@@ -123,7 +123,9 @@ describe('First launch', () => {
     const { fake } = renderKb({ world: unconfiguredWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 2; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 2; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    }
     await user.click(within(dialog).getByRole('button', { name: 'Change…' }));
     expect(within(dialog).getByTestId('library-path')).toHaveTextContent('/Users/me/Notes');
     fake.requestMock.mockImplementationOnce(async () => ({ ok: false, status: 409, detail: 'Choose a folder inside Documents.' }));
@@ -140,7 +142,9 @@ describe('First launch', () => {
     renderKb({ world: without(unconfiguredWorld()), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 3; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 3; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    }
     await within(dialog).findByRole('heading', { name: 'Ready to start' });
     const art = dialog.querySelector('[data-art="summary"]')!;
     expect(Array.from(art.querySelectorAll('[data-tone]')).map((g) => g.getAttribute('data-tone'))).toEqual(['warn', 'warn', 'warn']);
@@ -152,7 +156,9 @@ describe('First launch', () => {
     const { fake } = renderKb({ world: baseWorld(), prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    for (let i = 0; i < 2; i += 1) await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    for (let i = 0; i < 2; i += 1) {
+      await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
+    }
     expect(within(dialog).getByText('Connected')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     await within(dialog).findByRole('heading', { name: 'Ready to start' });

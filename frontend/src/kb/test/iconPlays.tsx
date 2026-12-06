@@ -1,4 +1,5 @@
-import { forwardRef, useImperativeHandle, useRef, type ComponentType } from 'react';
+import { forwardRef, useImperativeHandle, useRef } from 'react';
+import type { ComponentType } from 'react';
 import type { IconHandle } from '@animateicons/react';
 
 /**
@@ -6,7 +7,7 @@ import type { IconHandle } from '@animateicons/react';
  * `vi.mock(path, async (load) => ({ XIcon: spyOnIcon('concept', (await load()).XIcon) }))`. The icon still
  * renders and animates for real; every `startAnimation()` asked of it is recorded here, in order.
  */
-export const iconPlays: string[] = [];
+export const iconPlays: Array<string> = [];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function spyOnIcon(name: string, Real: ComponentType<any>) {

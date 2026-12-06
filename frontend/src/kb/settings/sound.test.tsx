@@ -23,7 +23,7 @@ vi.mock('../recording/micLevel', () => ({
 const MICS = [
   { deviceId: 'mic-usb', kind: 'audioinput', label: 'USB Microphone', groupId: 'g1' },
   { deviceId: 'mic-built-in', kind: 'audioinput', label: 'MacBook Pro Microphone', groupId: 'g2' },
-] as unknown as MediaDeviceInfo[];
+] as unknown as Array<MediaDeviceInfo>;
 
 function stubDevices() {
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -174,7 +174,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
       const sys = row(dialog, 'Computer audio');
       fireEvent.click(await within(sys).findByRole('button', { name: 'Check' }));
       expect(await within(sys).findByRole('meter', { name: 'Computer audio level' })).toBeInTheDocument();
-      await vi.advanceTimersByTimeAsync(5_100);
+      await vi.advanceTimersByTimeAsync(5100);
       expect(await within(sys).findByText(/Nothing was heard/)).toBeInTheDocument();
       expect(stop).toHaveBeenCalled();
     } finally {

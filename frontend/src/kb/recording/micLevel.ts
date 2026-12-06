@@ -17,7 +17,7 @@ const SILENCE_DBFS = -55;
 /** 0..1 from a linear RMS: silence at the floor, full at about −6 dBFS. No gain, no smoothing tricks. */
 export function levelFromRms(rms: number): number {
   const dbfs = linearToDbfs(rms);
-  if (dbfs <= Math.max(FLOOR_DBFS, SILENCE_DBFS)) return 0;
+  if (dbfs <= Math.max(FLOOR_DBFS, SILENCE_DBFS)) { return 0; }
   return Math.min(1, (dbfs - SILENCE_DBFS) / (-6 - SILENCE_DBFS));
 }
 
@@ -26,9 +26,9 @@ function measure(stream: MediaStream, onLevel: (level: number) => void): () => v
   let context: AudioContext | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   const stop = () => {
-    if (timer) clearInterval(timer);
+    if (timer) { clearInterval(timer); }
     timer = null;
-    for (const track of stream.getTracks()) track.stop();
+    for (const track of stream.getTracks()) { track.stop(); }
     void context?.close().catch(() => undefined);
     context = null;
   };
@@ -41,7 +41,7 @@ function measure(stream: MediaStream, onLevel: (level: number) => void): () => v
     timer = setInterval(() => {
       analyser.getFloatTimeDomainData(samples);
       let sum = 0;
-      for (const value of samples) sum += value * value;
+      for (const value of samples) { sum += value * value; }
       onLevel(levelFromRms(Math.sqrt(sum / samples.length)));
     }, INTERVAL_MS);
   } catch (error) {

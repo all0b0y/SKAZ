@@ -141,9 +141,9 @@ export const ROWS: ReadonlyArray<RowDef> = [
 const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
 
 /** Rows whose label, hint, group, section or keywords contain every word of the query. */
-export function searchRows(query: string): RowDef[] {
+export function searchRows(query: string): Array<RowDef> {
   const words = fold(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
+  if (words.length === 0) { return []; }
   return ROWS.filter((row) => {
     const hay = fold([row.label, row.hint ?? '', row.group, SECTION_LABEL[row.section], row.keywords ?? ''].join(' '));
     return words.every((w) => hay.includes(w));

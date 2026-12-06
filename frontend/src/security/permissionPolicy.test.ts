@@ -1,12 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import {
-  displayMediaGrant,
-  isTrustedMediaRequest,
-  isTrustedMediaCheck,
-  type DisplayMediaContext,
-  type MediaRequestContext,
-  type MediaCheckContext,
-} from '../../../electron/permissionPolicy';
+import { displayMediaGrant, isTrustedMediaRequest, isTrustedMediaCheck } from '../../../electron/permissionPolicy';
+import type { DisplayMediaContext, MediaRequestContext, MediaCheckContext } from '../../../electron/permissionPolicy';
 
 const EXPECTED_URL = 'file:///app/dist/renderer/index.html';
 const EXPECTED_ORIGIN = 'file://';

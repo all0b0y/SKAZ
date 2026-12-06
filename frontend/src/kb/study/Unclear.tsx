@@ -38,14 +38,14 @@ export function UnclearMark({ on, disabled, onToggle, what, tabIndex }: {
  * of the wiki-study thread talks in a new chat; the page goes along as a token, so the chat is in its
  * folder (and the agent's `skaz_study_unclear` reads that folder).
  */
-export function useOpenChatWith(): (chatId: string | null, items: ComposerItem[]) => void {
+export function useOpenChatWith(): (chatId: string | null, items: Array<ComposerItem>) => void {
   const { chats, ui, composer } = useServices();
   return useCallback((chatId, items) => {
     const target = chatId === WIKI_STUDY_CHAT_ID ? null : chatId;
-    if (chats.getState().currentId !== target) chats.getState().open(target);
+    if (chats.getState().currentId !== target) { chats.getState().open(target); }
     const s = ui.getState();
-    if (s.center !== 'chat') s.showCenter('chat');
-    if (s.docExpanded) s.toggleDocExpanded();
+    if (s.center !== 'chat') { s.showCenter('chat'); }
+    if (s.docExpanded) { s.toggleDocExpanded(); }
     composer.getState().push(items, { focus: true });
   }, [chats, ui, composer]);
 }
@@ -55,7 +55,7 @@ export function DiscussUnclear({ count, chatId, page }: {
   count: number; chatId: string | null; page?: { id: string; title: string } | null;
 }) {
   const openWith = useOpenChatWith();
-  if (count <= 0) return null;
+  if (count <= 0) { return null; }
   const wiki = chatId === null || chatId === WIKI_STUDY_CHAT_ID;
   return (
     <Button size="sm" variant="quiet" icon="help" onClick={() => openWith(wiki ? null : chatId, [
@@ -73,23 +73,23 @@ export function useUnclearCount(pageId: string): number {
   const [count, setCount] = useState(0);
   useEffect(() => {
     let live = true;
-    studyApi.unclear(client, { pageId }).then((r) => { if (live) setCount(r.items.length); }, () => undefined);
+    studyApi.unclear(client, { pageId }).then((r) => { if (live) { setCount(r.items.length); } }, () => undefined);
     return () => { live = false; };
   }, [client, pageId]);
   return count;
 }
 
-const lastUnclearOf = new WeakMap<readonly KbMessage[], string | null>();
-const NO_MESSAGES: readonly KbMessage[] = [];
+const lastUnclearOf = new WeakMap<ReadonlyArray<KbMessage>, string | null>();
+const NO_MESSAGES: ReadonlyArray<KbMessage> = [];
 
 /**
  * The chat's last answer that read the «Unclear» marks. Every answer of the chat asks on every store
  * change (each streaming delta), so the scan runs once per messages list — the store replaces the
  * list on a change — not once per answer (Q1 p3 M6).
  */
-export function lastUnclearAnswer(messages: readonly KbMessage[]): string | null {
+export function lastUnclearAnswer(messages: ReadonlyArray<KbMessage>): string | null {
   const known = lastUnclearOf.get(messages);
-  if (known !== undefined) return known;
+  if (known !== undefined) { return known; }
   let found: string | null = null;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const m = messages[i]!;
@@ -111,21 +111,21 @@ export function useLastUnclearAnswer(chatId: string): string | null {
  */
 export function UnclearClearRow({ chatId }: { chatId: string }) {
   const { client } = useServices();
-  const [items, setItems] = useState<KbStudyUnclearItem[] | null>(null);
+  const [items, setItems] = useState<Array<KbStudyUnclearItem> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
-    studyApi.unclear(client, { chatId }).then((r) => { if (live) setItems(r.items); }, (e: unknown) => { if (live) setError(errorText(e)); });
+    studyApi.unclear(client, { chatId }).then((r) => { if (live) { setItems(r.items); } }, (e: unknown) => { if (live) { setError(errorText(e)); } });
     return () => { live = false; };
   }, [client, chatId]);
-  const clear = async (ids: string[]) => {
+  const clear = async (ids: Array<string>) => {
     setBusy(true);
     setError(null);
     try { setItems((await studyApi.clearUnclear(client, ids, chatId)).items); } catch (e) { setError(errorText(e)); }
     setBusy(false);
   };
-  if (items === null && !error) return null;
+  if (items === null && !error) { return null; }
   return (
     <div className="kb-st-uncrow" role="group" aria-label="Marked unclear">
       {items && items.length > 0 ? (

@@ -15,11 +15,11 @@ export interface ChatMatchRange {
 export interface ChatMatch {
   readonly id: string;
   readonly messageId: string;
-  readonly ranges: readonly ChatMatchRange[];
+  readonly ranges: ReadonlyArray<ChatMatchRange>;
 }
 
 export interface ChatFindResult {
-  readonly matches: readonly ChatMatch[];
+  readonly matches: ReadonlyArray<ChatMatch>;
   readonly activeMatch: ChatMatch | null;
   /** Zero-based, or -1 when there are no results. */
   readonly activeIndex: number;
@@ -29,9 +29,9 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** Map normalized offsets back to the full original grapheme when normalization changed it. */
 function originalOffsets(text: string, normalized: string) {
-  if (text === normalized) return null;
-  const starts: number[] = [];
-  const ends: number[] = [];
+  if (text === normalized) { return null; }
+  const starts: Array<number> = [];
+  const ends: Array<number> = [];
   for (const { segment, index } of graphemes.segment(text)) {
     const nfc = segment.normalize('NFC');
     for (let i = 0; i < nfc.length; i++) {
@@ -43,12 +43,12 @@ function originalOffsets(text: string, normalized: string) {
 }
 
 /** Runs are ordered by message and reading order. Inline runs join, while visual blocks stay separate. */
-export function findChatMatches(runs: readonly RenderedChatRun[], query: string): ChatMatch[] {
+export function findChatMatches(runs: ReadonlyArray<RenderedChatRun>, query: string): Array<ChatMatch> {
   const term = query.normalize('NFC').trim();
-  if (!term) return [];
+  if (!term) { return []; }
   const escaped = term.split(/\s+/u).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const pattern = new RegExp(escaped.join('\\s+'), 'giu');
-  const matches: ChatMatch[] = [];
+  const matches: Array<ChatMatch> = [];
   let messageId: string | undefined;
   let messageOffset = 0;
 
@@ -58,12 +58,12 @@ export function findChatMatches(runs: readonly RenderedChatRun[], query: string)
       messageId = first.messageId;
       messageOffset = 0;
     }
-    const ends: number[] = [];
+    const ends: Array<number> = [];
     let text = '';
     let nextRun = startRun;
     for (; nextRun < runs.length; nextRun++) {
       const run = runs[nextRun]!;
-      if (nextRun > startRun && (run.messageId !== messageId || run.breakBefore)) break;
+      if (nextRun > startRun && (run.messageId !== messageId || run.breakBefore)) { break; }
       text += run.text;
       ends.push(text.length);
     }
@@ -76,17 +76,17 @@ export function findChatMatches(runs: readonly RenderedChatRun[], query: string)
       const to = from + hit[0].length;
       const start = offsets?.starts[from] ?? from;
       const end = offsets?.ends[to - 1] ?? to;
-      while (ends[firstRange]! <= start) firstRange++;
-      const ranges: ChatMatchRange[] = [];
+      while (ends[firstRange]! <= start) { firstRange++; }
+      const ranges: Array<ChatMatchRange> = [];
       for (let i = firstRange; i < ends.length; i++) {
         const runStart = ends[i - 1] ?? 0;
         const runEnd = ends[i]!;
-        if (runStart >= end) break;
-        if (runStart < runEnd) ranges.push({
+        if (runStart >= end) { break; }
+        if (runStart < runEnd) { ranges.push({
           runIndex: startRun + i,
           start: Math.max(start - runStart, 0),
           end: Math.min(end, runEnd) - runStart,
-        });
+        }); }
       }
       // Message-relative positions survive streaming appends and changes to inline DOM nodes.
       matches.push({ id: JSON.stringify([messageId, messageOffset + from, to - from]), messageId, ranges });
@@ -97,14 +97,14 @@ export function findChatMatches(runs: readonly RenderedChatRun[], query: string)
   return matches;
 }
 
-function resultAt(matches: readonly ChatMatch[], index: number): ChatFindResult {
+function resultAt(matches: ReadonlyArray<ChatMatch>, index: number): ChatFindResult {
   return matches.length
     ? { matches, activeIndex: index, activeMatch: matches[index]! }
     : { matches, activeIndex: -1, activeMatch: null };
 }
 
 /** Keep the active ID across a refresh, or the nearest valid ordinal if the hit disappeared. */
-export function retainChatMatch(matches: readonly ChatMatch[], previous?: ChatFindResult): ChatFindResult {
+export function retainChatMatch(matches: ReadonlyArray<ChatMatch>, previous?: ChatFindResult): ChatFindResult {
   const index = previous?.activeMatch ? matches.findIndex((match) => match.id === previous.activeMatch?.id) : -1;
   return resultAt(matches, index >= 0 ? index : Math.min(Math.max(previous?.activeIndex ?? 0, 0), matches.length - 1));
 }

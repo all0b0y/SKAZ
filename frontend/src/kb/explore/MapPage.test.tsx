@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KbAreaMap } from '../../api/kb/types.gen';
-import { MapPage, type MapPageProps } from './MapPage';
-import { exploreClients, exploreWorld, searchFixture, sent, wikiArea, type ExploreWorld } from './test/fixtures';
+import { MapPage } from './MapPage';
+import type { MapPageProps } from './MapPage';
+import { exploreClients, exploreWorld, searchFixture, sent, wikiArea } from './test/fixtures';
+import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
 const BOX = { w: 800, h: 500 };

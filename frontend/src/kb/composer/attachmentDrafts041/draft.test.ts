@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attachmentSendBlocker, createAttachmentDraftStore, type AttachmentIntakeResult } from './draft';
+import { attachmentSendBlocker, createAttachmentDraftStore } from './draft';
+import type { AttachmentIntakeResult } from './draft';
 
 const file = (name: string) => new File(['fixture'], name);
 
@@ -36,7 +37,7 @@ describe('attachment drafts', () => {
     const { addExternal, getDraft, update } = store.getState();
     const preview = new Blob(['preview'], { type: 'image/png' });
     await addExternal('chat', 'drop', [file('chart.png'), file('broken.heic')], ({ file: offered }) => {
-      if (offered.name === 'broken.heic') throw new Error('This image could not be decoded.');
+      if (offered.name === 'broken.heic') { throw new Error('This image could not be decoded.'); }
       return Promise.resolve({ id: 'chart', ready: true, thumbnail: preview });
     }, false);
 

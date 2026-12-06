@@ -30,7 +30,7 @@ const Reading = () => <span className="kb-muted" role="status">Reading…</span>
 function usePutSkill() {
   const { settings } = useServices();
   return (d: KbMeSkillDetail) => settings.setState((s) => {
-    if (!s.me.value || !('skills' in s.me.value)) return {};
+    if (!s.me.value || !('skills' in s.me.value)) { return {}; }
     const { text: _t, ...skill } = d;
     void _t;
     const known = s.me.value.skills.some((k) => k.id === d.id);
@@ -44,7 +44,7 @@ export function MeSwitchRow({ label }: { label: string }) {
   const { settings } = useServices();
   const me = useSettings((s) => s.me);
   const [error, setError] = useState<string | null>(null);
-  if (!me.value) return me.error ? <Failed error={me.error} retry={() => void settings.getState().loadMe()} /> : <Reading />;
+  if (!me.value) { return me.error ? <Failed error={me.error} retry={() => void settings.getState().loadMe()} /> : <Reading />; }
   return (
     <>
       <Switch label={label} checked={me.value.enabled} onChange={async (v) => {
@@ -105,7 +105,7 @@ function SkillRow({ skill, onOpen }: { skill: KbMeSkill; onOpen: () => void }) {
 }
 
 function Counter({ chars, limit }: { chars: number; limit: number | null }) {
-  if (limit === null) return <span className="kb-me__count">{n(chars)} characters</span>;
+  if (limit === null) { return <span className="kb-me__count">{n(chars)} characters</span>; }
   const over = chars - limit;
   return (
     <span className={`kb-me__count${over > 0 ? ' is-over' : ''}`} role={over > 0 ? 'alert' : undefined}>
@@ -134,7 +134,7 @@ function SkillEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const { client, settings } = useServices();
   const putSkill = usePutSkill();
   const [skill, setSkill] = useState<KbMeSkillDetail | null>(null);
-  const [versions, setVersions] = useState<KbMeVersion[] | null>(null);
+  const [versions, setVersions] = useState<Array<KbMeVersion> | null>(null);
   const [draft, setDraft] = useState({ title: '', description: '', text: '' });
   const [readError, setReadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -298,8 +298,8 @@ export function MeSkills() {
   const me = useSettings((s) => s.me);
   const [view, setView] = useState<{ kind: 'list' } | { kind: 'skill'; id: string } | { kind: 'new' }>({ kind: 'list' });
   const legacy = me.value && 'skills' in me.value ? me.value : null;
-  if (view.kind === 'skill') return <SkillEditor id={view.id} onBack={() => setView({ kind: 'list' })} />;
-  if (view.kind === 'new') return <NewSkill onDone={(id) => setView(id ? { kind: 'skill', id } : { kind: 'list' })} />;
+  if (view.kind === 'skill') { return <SkillEditor id={view.id} onBack={() => setView({ kind: 'list' })} />; }
+  if (view.kind === 'new') { return <NewSkill onDone={(id) => setView(id ? { kind: 'skill', id } : { kind: 'list' })} />; }
   return (
     <section className="kb-sgroup" aria-label="Skills of Me">
       <div className="kb-me__listhead">

@@ -20,10 +20,10 @@ import { AnswerMarkdown } from '../../ui/AnswerMarkdown';
 import { headingLineClass } from './headingAccents';
 
 /** Every text node under `root` — the words a selection, a copy or the chat find walk can reach. */
-function textNodes(root: Element): string[] {
-  const out: string[] = [];
+function textNodes(root: Element): Array<string> {
+  const out: Array<string> = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) out.push(node.textContent ?? '');
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) { out.push(node.textContent ?? ''); }
   return out;
 }
 
@@ -119,7 +119,7 @@ describe('G1: the open document titles (Wiki, Notes, Material)', () => {
     for (const name of ['Related', 'Mentioned in']) {
       expect(within(doc).getByRole('heading', { name }).querySelector('.kb-ham')).toBeNull();
     }
-    for (const mark of document.querySelectorAll('.kb-ham')) expect(doc.contains(mark)).toBe(true);
+    for (const mark of document.querySelectorAll('.kb-ham')) { expect(doc.contains(mark)).toBe(true); }
   });
 
   it('a Notes page keeps the star: its title and its main sections', async () => {

@@ -17,7 +17,9 @@ export function LibraryPlace({ base, setBase, error, allowChange = false }: Libr
   const shown = base ?? (ready ? library.root : library?.suggested_root);
   const choose = async () => {
     const picked = await bridge.chooseStorageRoot?.();
-    if (picked) setBase(picked);
+    if (picked) {
+      setBase(picked);
+    }
   };
   return (
     <>

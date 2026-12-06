@@ -28,7 +28,9 @@ async function renderGate(options: { initial?: BackendStatus; restart?: boolean;
   });
   const services = createServices(fake.bridge, localStorage, { capture: null });
   const view = render(<KbApp services={services} />);
-  if (options.initial) await act(async () => { answer(options.initial!); await first; });
+  if (options.initial) {
+    await act(async () => { answer(options.initial!); await first; });
+  }
   const emit = (s: BackendStatus) => act(() => listener?.(s));
   return { ...view, emit, answer, restartBackend, openLogsFolder };
 }
