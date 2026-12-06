@@ -122,6 +122,21 @@ describe('Your message: Copy · Edit · Resend', () => {
     expect(articles[2]).toHaveTextContent(QUESTION);
   });
 
+  it.each(['personal', 'skaz'] as const)('Resend uses only the displayed chat’s %s connection', async (profile) => {
+    const world = chatWorld();
+    const chat = world.chats.find((c) => c.id === 'c1')!;
+    chat.profile_mode = profile;
+    const { user, r, question } = await openC1(world);
+    await user.click(within(question).getByRole('button', { name: 'Resend' }));
+    const sends = r.fake.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/messages'));
+    expect(sends).toHaveLength(1);
+    expect(sends[0]!.path).toBe('/kb/chats/c1/messages');
+    expect(sends[0]!.body).toMatchObject({ text: QUESTION, expected_target: {
+      engine: chat.engine, model: chat.model, effort: chat.effort, profile_mode: profile,
+    } });
+    expect(r.fake.calls.some((c) => c.path.endsWith('/last-choice') || (c.method === 'POST' && c.path === '/kb/chats'))).toBe(false);
+  });
+
   it('while the chat answers, Edit and Resend wait (aria-disabled, with the reason); Copy works', async () => {
     const world = chatWorld();
     world.hold = true;

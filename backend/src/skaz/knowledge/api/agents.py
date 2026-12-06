@@ -86,6 +86,7 @@ def agent_view(hub: AgentsHub, view: AgentView, prefs: Mapping[str, Any] | None 
     last = choices.get(view.engine)
     return KbAgent(
         id=view.engine, name=view.name, state=state, installed=status.installed, version=status.version,
+        personal_profile_available=status.installed and view.engine in hub.registry.personal,
         min_version=MIN_VERSIONS[view.engine], signed_in=status.signed_in, incompatible=status.incompatible,
         reason=CHECKING_NOTE if state == "preparing" else status.reason, action=action,
         first_run=(KbAgentFirstRun(checked=first.checked, note=first.note) if first is not None else None),

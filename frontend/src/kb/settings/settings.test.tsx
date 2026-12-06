@@ -20,7 +20,7 @@ describe('Settings window', () => {
     expect(within(nav).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Connections', 'Work', 'App']);
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
       // 0.3.1 H3 (variant B): Tools in Work, after Wiki; N6: Me («Я») after Tools; N7: Search last.
-      'Accounts & keys', 'Models', 'Recording & speech', 'Wiki', 'Tools', 'Me', 'Storage', 'Privacy', 'Appearance', 'About', 'Search',
+      'Accounts & keys', 'Chat', 'Models', 'Recording & speech', 'Wiki', 'Tools', 'Me', 'Storage', 'Privacy', 'Appearance', 'About', 'Search',
     ]);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());

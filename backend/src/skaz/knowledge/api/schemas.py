@@ -36,6 +36,8 @@ class KbLibrary(BaseModel):
 class KbLibraryConnect(_Request):
     #: A folder the user chose; ``null`` = the suggested place in Documents.
     path: str | None = Field(default=None, max_length=4096)
+    #: A source link may only reopen an existing library explicitly chosen by the owner.
+    expected_library_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class KbFolder(BaseModel):
@@ -114,6 +116,7 @@ class KbPassage(BaseModel):
     title: str
     kind: MaterialKind
     illustrated: bool
+    note_page_id: str | None = None
     fragments: list[KbFragment]
 
 

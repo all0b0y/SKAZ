@@ -150,12 +150,19 @@ describe('Model picker (K4)', () => {
   });
 });
 
+async function editViaSettings(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole('button', { name: /^Settings(,|$)/ }));
+  const panel = within(await screen.findByRole('dialog', { name: 'Settings' }));
+  await user.click(panel.getByRole('button', { name: 'Models' }));
+  await user.click(panel.getByRole('button', { name: 'Edit models…' }));
+}
+
 describe('Edit models (K4)', () => {
   it('keeps checked models while disabled across a restart; only kept choices return on enable', async () => {
     const user = userEvent.setup();
     const app = renderKb({ world: world() });
     const edit = async () => {
-      await user.click(within(await openPicker(user)).getByRole('menuitem', { name: 'Edit models…' }));
+      await editViaSettings(user);
       const dialog = within(await screen.findByRole('dialog', { name: 'Edit models' }));
       await user.click(dialog.getByRole('button', { name: /^OpenRouter/ }));
       return dialog;
@@ -182,16 +189,17 @@ describe('Edit models (K4)', () => {
     expect(reopened.getByRole('checkbox', { name: /Kimi K3/ })).toBeChecked();
     expect(restarted.fake.world.agents.favorites).toContainEqual({ engine: 'hermes', model: 'openrouter:deepseek-v4' });
     await user.click(reopened.getByRole('button', { name: 'Close' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
     const menu = within(await openPicker(user));
     expect(menu.getByRole('menuitemradio', { name: 'Kimi K3' })).toBeInTheDocument();
     expect(menu.queryAllByRole('menuitemradio', { name: /DeepSeek/ })).toHaveLength(0);
   });
 
-  it('opens from the picker on the agent, toggles models, providers and agents, Show defaults / Hide all', async () => {
+  it('opens from Settings, toggles models, providers and agents, Show defaults / Hide all', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: world() });
-    const menu = await openPicker(user);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Edit models…' }));
+    await editViaSettings(user);
     const dialog = await screen.findByRole('dialog', { name: 'Edit models' });
     const side = within(dialog).getByRole('navigation', { name: 'Agents and providers' });
     await user.click(within(within(side).getByRole('region', { name: 'Hermes Agent' })).getByRole('button', { name: /OpenRouter/ }));
@@ -217,8 +225,7 @@ describe('Edit models (K4)', () => {
   it('searches every model of every agent', async () => {
     const user = userEvent.setup();
     renderKb({ world: world() });
-    const menu = await openPicker(user);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Edit models…' }));
+    await editViaSettings(user);
     const dialog = await screen.findByRole('dialog', { name: 'Edit models' });
     await user.type(within(dialog).getByRole('searchbox', { name: 'Find a model' }), 'sonnet');
     const rows = within(dialog).getAllByRole('checkbox');

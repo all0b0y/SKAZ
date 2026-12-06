@@ -80,6 +80,7 @@ class AgentsHub:
 def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexConnection,
                      mcp: McpAccessProvider | None = None,
                      codex_engine: AgentEngine | None = None,
+                     personal_codex: AgentEngine | None = None,
                      engines: Mapping[EngineId, AgentEngine] | None = None,
                      executor: Executor | None = None, locate_cli: LocateFn | None = None,
                      user_home: Path | None = None) -> AgentsHub:
@@ -88,8 +89,13 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     #: OpenCode's installer puts it in ``~/.opencode/bin``, outside the usual search path.
     opencode_finder: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
     prefs = ModelPrefs(settings)
+    personal: dict[EngineId, AgentEngine] = {}
     if engines is None:
         launcher = TerminalLauncher(agents_dir / "launch")
+        if personal_codex is not None:
+            personal['codex'] = personal_codex
+        personal['claude_code'] = ClaudeCodeEngine(agents_dir / 'personal' / 'claude-code', mcp=mcp,
+                                                   locate_cli=finder, own_folder=False, personal=True)
         engines = {
             # The real Codex engine (A1) when given; the status-only placeholder otherwise.
             "codex": codex_engine or CodexStatusEngine(codex),
@@ -104,6 +110,7 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
                                        refuse_route=partial(prefs.blocked_route, "opencode")),
         }
     registry = EngineRegistry(engines, settings)
+    registry.personal.update(personal)
 
     async def verify(engine: EngineId) -> EngineStatus:
         return (await registry.view(engine, refresh=True)).status
@@ -157,7 +164,7 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
             model = target.id
         return await disk_call(prefs.blocked_route, target.id, model)
 
-    for target in registry.engines.values():
+    for target in (*registry.engines.values(), *registry.personal.values()):
         guard(target, gate, refuse_route=partial(refuse_route, target))
 
     async def after_update(engine: EngineId) -> None:

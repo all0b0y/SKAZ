@@ -38,7 +38,7 @@ export interface LibraryData {
 export interface LibraryActions {
   loadLibrary: () => Promise<void>;
   loadContent: () => Promise<void>;
-  connect: (path: string | null) => Promise<ActionResult<KbLibrary>>;
+  connect: (path: string | null, expectedLibraryId?: string) => Promise<ActionResult<KbLibrary>>;
   retry: () => Promise<ActionResult<KbLibrary>>;
   createFolder: (name: string) => Promise<ActionResult<KbFolder>>;
   renameFolder: (id: string, name: string) => Promise<ActionResult<KbFolder>>;
@@ -179,9 +179,9 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
         await get().loadContent();
       },
 
-      connect: async (path) => {
+      connect: async (path, expectedLibraryId) => {
         try {
-          const library = await client.connectLibrary(path);
+          const library = await client.connectLibrary(path, expectedLibraryId);
           set({ library, libraryLoad: 'ready', libraryError: null });
           followIndexing(library);
           if (library.state === 'ready') { await get().loadContent(); }

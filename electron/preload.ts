@@ -22,7 +22,25 @@ import type {
 // integration is off, so this is the entire trusted surface. No token, no port,
 // no filesystem, no shell — just the narrow backend request channels and status.
 
+// The backend gate may mount the workspace after preload receives an OS open-url event.
+let lastSource: string | null = null;
+let sourceListener: ((url: string) => void) | null = null;
+ipcRenderer.on(CHANNELS.sourceLink, (_event, url: unknown) => {
+  if (typeof url !== 'string' || url.length > 300) { return; }
+  if (sourceListener) { sourceListener(url); } else { lastSource = url; }
+});
+ipcRenderer.send(CHANNELS.sourceLinkReady);
+
 const api: BridgeApi = {
+  onSourceLink(listener) {
+    sourceListener = listener;
+    if (lastSource !== null) {
+      const url = lastSource;
+      lastSource = null;
+      listener(url);
+    }
+    return () => { if (sourceListener === listener) { sourceListener = null; } };
+  },
   share: (item) => ipcRenderer.invoke(CHANNELS.share, item.kind === 'text'
     ? { kind: 'text', text: item.text } : { kind: item.kind, id: item.id }),
   openNative: (sessionId, sampleRate) => ipcRenderer.invoke(CHANNELS.nativeOpen, sessionId, sampleRate),

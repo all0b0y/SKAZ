@@ -27,6 +27,12 @@ export interface AgentChoice {
   engine: EngineId;
   model: string | null;
   effort: string | null;
+  profile_mode?: 'skaz' | 'personal';
+}
+
+/** Freeze only the fields the send endpoint compares; older chats have the SKAZ profile. */
+export function chatSendTarget({ engine, model, effort, profile_mode = 'skaz' }: AgentChoice): Required<AgentChoice> {
+  return { engine, model, effort, profile_mode };
 }
 
 type SendResult = { ok: true; value: string } | {
@@ -34,6 +40,7 @@ type SendResult = { ok: true; value: string } | {
 };
 
 export interface ChatsData {
+  stopping?: ReadonlySet<string>;
   list: Array<KbChatSummary>;
   listTotal: number;
   listLoad: Load;
@@ -104,6 +111,7 @@ export interface ChatsActions {
   markRead: (chatId: string) => Promise<void>;
   /** Change agent/model/effort; on an existing chat the backend records it (409 = not available). */
   setAgent: (chatId: string | null, choice: AgentChoice) => Promise<ActionResult>;
+  connectProfile: (chatId: string | null, engine: EngineId, mode: 'skaz' | 'personal') => Promise<ActionResult<string>>;
   setDraftAgent: (choice: AgentChoice | null) => void;
   setDraftSearchRules: (rules: KbChatSearchRules | null) => void;
   /** A material or page was deleted: mark it gone in every loaded chat (see `forgetInChat`). */
@@ -491,6 +499,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
                     title: c.title,
                     pinned: c.pinned,
                     unread: c.unread,
+                    engine: c.engine, model: c.model, effort: c.effort, profile_mode: c.profile_mode,
                     ...(useSummary && { state: c.state, waiting_for_user: (c).waiting_for_user }),
                   },
                 };
@@ -765,9 +774,15 @@ export function createChatsStore(client: KbClient): ChatsStore {
 
       stop: (chatId, messageId, intent = 'answer') => act(async () => {
         if (isLocal(messageId)) { return; } // not started on the backend yet: nothing to stop there
-        const m = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/stop', { path: { chat_id: chatId, message_id: messageId } });
-        // Shaping settles through Save. The Stop snapshot can predate newer answer events.
-        if (intent === 'answer') { merge(chatId, [m]); }
+        if (get().stopping?.has(chatId)) { return; }
+        set((s) => ({ stopping: new Set(s.stopping).add(chatId) }));
+        try {
+          const m = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/stop', { path: { chat_id: chatId, message_id: messageId } });
+          // Shaping settles through Save. The Stop snapshot can predate newer answer events.
+          if (intent === 'answer') { merge(chatId, [m]); }
+        } finally {
+          set((s) => { const stopping = new Set(s.stopping); stopping.delete(chatId); return { stopping }; });
+        }
       }),
       edit: (chatId, messageId, input) => act(async () => {
         const res = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/edit', {
@@ -854,6 +869,23 @@ export function createChatsStore(client: KbClient): ChatsStore {
           /* The indicator comes back with the next list event if the backend did not record it. */
         }
       },
+      connectProfile: (chatId, engine, mode) => act(async () => {
+        if (chatId) {
+          const s = await client.call('PUT /kb/chats/{chat_id}/profile', {
+            path: { chat_id: chatId }, body: { engine, mode },
+          });
+          patchSummary(chatId, { engine: s.engine, model: s.model, effort: s.effort, profile_mode: s.profile_mode });
+          return chatId;
+        }
+        // Mint a real chat on consent. Never put personal access in a reusable draft or last-choice.
+        const rules = get().draftSearchRules;
+        const c = await client.call('POST /kb/chats', { body: { engine, profile_mode: mode,
+          ...(rules && { search_rules: { web: rules.web, sources_only: rules.sources_only, as_global: false,
+            sources: rules.sources.map((v) => v.id), excluded: rules.excluded.map((v) => v.id) } }),
+        } });
+        putChat(c);
+        return c.id;
+      }),
       setAgent: async (chatId, choice) => {
         if (!chatId) {
           set({ draftAgent: choice });
@@ -866,7 +898,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           const s = await client.call('PATCH /kb/chats/{chat_id}', {
             path: { chat_id: chatId }, body: { engine: choice.engine, model: choice.model, effort: choice.effort },
           });
-          patchSummary(chatId, { engine: s.engine, model: s.model, effort: s.effort });
+          patchSummary(chatId, { engine: s.engine, model: s.model, effort: s.effort, profile_mode: s.profile_mode });
         });
       },
       setDraftAgent: (choice) => set({ draftAgent: choice }),

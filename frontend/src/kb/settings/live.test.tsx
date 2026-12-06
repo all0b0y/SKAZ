@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
@@ -247,7 +247,7 @@ describe('Live settings (package 2)', () => {
 });
 
 describe('First launch, step "Agent" (v21)', () => {
-  it('three cards with the real state; Hermes says it is checked once first; the summary is honest', async () => {
+  it('reports the current agent without setup controls; the summary is honest', async () => {
     const user = userEvent.setup();
     const state = unconfiguredWorld();
     state.agents.agents.find((a) => a.id === 'codex')!.state = 'signed_out';
@@ -255,21 +255,10 @@ describe('First launch, step "Agent" (v21)', () => {
     const { fake } = renderKb({ world: state, prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    const cards = await within(dialog).findAllByRole('listitem');
-    const byEngine = (e: string) => cards.find((c) => c.getAttribute('data-engine') === e)!;
-    expect(byEngine('claude_code')).toHaveTextContent('Connected');
-    expect(byEngine('hermes')).toHaveTextContent('Not installed');
-    expect(within(byEngine('hermes')).getByRole('note')).toHaveTextContent("SKAZ's own Hermes folder");
-    // Codex sign-in needs the ChatGPT privacy consent first.
-    const codex = byEngine('codex');
-    await user.click(within(codex).getByRole('checkbox'));
-    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
-    await user.click(within(codex).getByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ path: '/kb/agents/codex/login', body: { consent: true } })));
-    // Accounts & keys v3: the sign-in page opens at once and SKAZ checks as soon as Codex says it is done.
-    expect(opened).toHaveBeenCalledWith('https://auth.openai.com/authorize?fake=1', '_blank', 'noopener');
-    expect(await within(codex).findByText('Signed in. Codex is connected.')).toBeInTheDocument();
-    opened.mockRestore();
+    await within(dialog).findByText(/Claude Code 1.0.0/);
+    expect(within(dialog).queryByRole('button', { name: /Sign in|Install|Copy command/ })).toBeNull();
+    expect(within(dialog).queryByRole('region', { name: 'Manual agent setup' })).toBeNull();
+    expect(fake.calls.some(c => /\/(login|install)$/.test(c.path))).toBe(false);
 
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     expect(within(dialog).getByRole('heading', { name: 'How should speech be recognised?' })).toBeInTheDocument();

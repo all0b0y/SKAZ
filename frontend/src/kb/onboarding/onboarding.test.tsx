@@ -27,7 +27,7 @@ describe('First launch', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     expect(currentStep(dialog)).toBe('agent');
-    expect(within(dialog).getByRole('heading', { name: 'Choose an agent' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Chat and wiki agent' })).toBeInTheDocument();
     // This backend has no /kb/agents: the step says so honestly, with a retry, and offers no fake setup.
     expect(await within(dialog).findByText(/Agents couldn’t be checked/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Set up' })).not.toBeInTheDocument();

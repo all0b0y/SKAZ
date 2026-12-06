@@ -35,7 +35,7 @@ type OptionalBridge = 'chooseStorageRoot' | 'getBackendStatus' | 'onBackendStatu
   | 'openNative' | 'sendNativeAudio' | 'endNative' | 'onNativeFailure' | 'reportCaptureState'
   | 'chooseAudioFile' | 'systemAudioSupported' | 'mediaAccess' | 'chooseExportFolder' | 'showInFinder' | 'openInObsidian'
   | 'updateState' | 'checkForUpdates' | 'prepareUpdate' | 'cancelUpdate' | 'installUpdate' | 'onUpdateState'
-  | 'getCloseQuits' | 'setCloseQuits';
+  | 'getCloseQuits' | 'setCloseQuits' | 'onSourceLink';
 
 export type KbBridge = Pick<BridgeApi, 'request'> & Partial<Pick<BridgeApi, OptionalBridge>>;
 

@@ -1,26 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { KbClient } from '../api/client';
+
 import { useServices } from '../state/context';
 
 /** How much of a cited fragment a source popup shows when the answer gave no exact words. */
 export const EXCERPT_CHARS = 300;
 
-/** Fragment texts by material, read once per client (one request per material, shared by every popup). */
-const cache = new WeakMap<KbClient, Map<string, Promise<Map<number, string>>>>();
-
-function fragmentsOf(client: KbClient, materialId: string): Promise<Map<number, string>> {
-  let byMaterial = cache.get(client);
-  if (!byMaterial) { byMaterial = new Map(); cache.set(client, byMaterial); }
-  let pending = byMaterial.get(materialId);
-  if (!pending) {
-    pending = client.call('GET /kb/materials/{material_id}', { path: { material_id: materialId } })
-      .then((m) => new Map(m.fragments.map((f) => [f.seg, f.text])));
-    // A failed read is not remembered: the next popup tries again.
-    pending.catch(() => byMaterial.delete(materialId));
-    byMaterial.set(materialId, pending);
-  }
-  return pending;
-}
 
 /** The start of a fragment, cut at a word boundary near `max` characters. */
 export function excerpt(text: string, max = EXCERPT_CHARS): string {
@@ -44,11 +28,12 @@ export function useFragmentText(materialId: string, seg: number, enabled: boolea
       return undefined;
     }
     let live = true;
-    fragmentsOf(client, materialId).then((map) => {
+    setValue({ state: 'loading' });
+    client.call('GET /kb/materials/{material_id}/passage', { path: { material_id: materialId }, query: { seg } }).then((passage) => {
       if (!live) {
         return;
       }
-      const text = map.get(seg);
+      const text = passage.fragments.find((row) => row.seg === seg)?.text;
       setValue(text ? { state: 'ready', text: excerpt(text) } : { state: 'missing' });
     }, () => { if (live) { setValue({ state: 'missing' }); } });
     return () => { live = false; };

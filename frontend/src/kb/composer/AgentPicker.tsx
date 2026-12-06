@@ -106,8 +106,10 @@ export interface PickerSettingsUse {
 
 const lastOfAgent = (agents: { agents: Array<KbAgent> } | null): LastOf => (engine) => agents?.agents.find((a) => a.id === engine)?.last_choice;
 
-export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, openRequest = 0 }: {
+export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, openRequest = 0, personalAgent }: {
   choice: AgentChoice | null;
+  /** Checked for this chat only; do not install it in the application-wide catalog. */
+  personalAgent?: KbAgent;
   onChoose: (choice: AgentChoice) => void;
   existingChat: boolean;
   /** Default: each agent's last chat choice (models screen v2). */
@@ -122,7 +124,9 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [, setFoldTick] = useState(0);
-  const agents = useAgents((s) => s.agents);
+  const managed = useAgents((s) => s.agents);
+  const agents = managed && personalAgent ? { ...managed, agents: managed.agents.map((a) =>
+    a.id === personalAgent.id ? personalAgent : a) } : managed;
   const { agents: agentsStore } = useServices();
   useEffect(() => {
     if (openRequest > 0) { setOpen(true); }
@@ -130,7 +134,6 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   // Opening the menu checks the agents by themselves (throttled in the store).
   useEffect(() => { if (open) { agentsStore.getState().autoCheck('open'); } }, [open, agentsStore]);
   useEffect(() => { if (!open) { setQuery(''); setExpanded(new Set()); } }, [open]);
-  const openSettings = useUi((s) => s.openSettings);
   const openEditModels = useUi((s) => s.openEditModels);
   const current = choice ? agents?.agents.find((a) => a.id === choice.engine) : undefined;
   const currentModel = choice?.model ? current?.models.find((m) => m.id === choice.model) : undefined;
@@ -145,7 +148,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 
   const last = lastOf ?? lastOfAgent(agents);
   const pick = (engine: EngineId, model: string | null) => {
-    const agent = agentsStore.getState().agents?.agents.find((a) => a.id === engine);
+    const agent = personalAgent?.id === engine ? personalAgent : agentsStore.getState().agents?.agents.find((a) => a.id === engine);
     if (agent?.state !== 'ready') { return; }
     const m = agent.models.find((x) => x.id === model);
     if (model && (!m || !providerEnabled(agent, m.provider))) { return; }
@@ -156,7 +159,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
         : m?.default_effort ?? null;
     setOpen(false);
     anchor.current?.focus({ preventScroll: true });
-    onChoose({ engine, model, effort });
+    onChoose({ engine, model, effort, ...(personalAgent?.id === engine && { profile_mode: 'personal' }) });
   };
   const star = (engine: EngineId, model: KbAgentModel) => {
     void agentsStore.getState().changeModels([{ kind: 'favorite', engine, model: model.id, value: !model.favorite }]);
@@ -319,16 +322,10 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
         )}
         <div className="kb-agentmenu__foot">
           {existingChat && <p className="kb-agentmenu__note">A new agent gets this whole chat as context.</p>}
-          <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item"
+          {settings && <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item"
             onClick={() => { setOpen(false); openEditModels(choice ? { engine: choice.engine } : undefined); }}>
             <Icon name="editModels" size={14} /><span className="kb-menu__label">Edit models…</span>
-          </button>
-          {!settings && (
-            <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item"
-              onClick={() => { setOpen(false); openSettings('models'); }}>
-              <Icon name="settings" size={14} /><span className="kb-menu__label">Manage models…</span>
-            </button>
-          )}
+          </button>}
         </div>
       </Popover>
     </>

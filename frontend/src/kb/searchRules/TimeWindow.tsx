@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import type { KbMessagePart } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
+import { sendFromAnswer } from '../chat/answerOrigin';
+import { useWritableAnswer } from '../chat/select/context';
 import { Icon, Menu } from '../ui';
 import type { MenuItem } from '../ui';
 
@@ -44,24 +46,25 @@ export function splitWindow(parts: ReadonlyArray<KbMessagePart>): WindowSplit {
 }
 
 /** «Looking at 2024–2026» with a menu of other windows; a choice asks again (a new question). */
-export function TimeWindowChip({ window, disabled = false, now = new Date().getFullYear() }: { window: TimeWindow; disabled?: boolean; now?: number }) {
+export function TimeWindowChip({ window, disabled = false, now }: { window: TimeWindow; disabled?: boolean; now?: number }) {
   const { chats } = useServices();
+  const origin = useWritableAnswer();
   const [open, setOpen] = useState(false);
+  const [menuYear, setMenuYear] = useState(window.to);
   const [error, setError] = useState<string | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
+  if (!origin) { return <span className="kb-window__chip">Looking at {window.from}–{window.to}</span>; }
   const ask = async (text: string) => {
     setError(null);
-    const res = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [] }, {});
-    if (!res.ok) {
-      setError(res.error);
-    }
+    setError(await sendFromAnswer(chats, origin, () => ({ text, mentions: [], quotes: [], attachments: [] })));
   };
   const choice = (years: number, label: string): MenuItem => {
-    const from = now - years + 1;
-    const current = from === window.from && now === window.to;
+    const to = now ?? menuYear;
+    const from = to - years + 1;
+    const current = from === window.from && to === window.to;
     return {
-      id: `y${years}`, label: `${label} (${from}–${now})`, disabled: current || disabled, note: current ? 'now' : undefined,
-      onSelect: () => void ask(`Look at ${from}–${now} instead.`),
+      id: `y${years}`, label: `${label} (${from}–${to})`, disabled: current || disabled, note: current ? 'now' : undefined,
+      onSelect: () => void ask(`Look at ${from}–${to} instead.`),
     };
   };
   const items: Array<MenuItem> = [
@@ -71,7 +74,10 @@ export function TimeWindowChip({ window, disabled = false, now = new Date().getF
   return (
     <div className="kb-window">
       <button ref={anchor} type="button" className="kb-window__chip" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`Looking at ${window.from}–${window.to}. Change the time window`} onClick={() => setOpen((v) => !v)}>
+        aria-label={`Looking at ${window.from}–${window.to}. Change the time window`} onClick={() => {
+          if (!open) { setMenuYear(new Date().getFullYear()); }
+          setOpen((v) => !v);
+        }}>
         <Icon name="clock" size={13} />Looking at {window.from}–{window.to}<Icon name="chevronDown" size={12} />
       </button>
       <Menu open={open} onClose={() => setOpen(false)} anchorRef={anchor} label="Time window" items={items} placement="bottom-start" />

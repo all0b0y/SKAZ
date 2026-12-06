@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BackendStatus } from '../api/bridge';
+import { parseSourceLink } from '../api/sourceLink';
 import { LoadingTree } from '../brand/LoadingTree';
 import { Banner, Button, Spinner } from './ui';
 import { MotionProvider } from './ui/motion';
@@ -195,7 +196,13 @@ function useLiveData() {
 }
 
 function Workspace() {
-  const { library, prefs } = useServices();
+  const { bridge, library, prefs, ui } = useServices();
+  useEffect(() => bridge.onSourceLink?.((url) => {
+    const source = parseSourceLink(url);
+    if (!source) { return; }
+    ui.getState().openDocument({ type: 'material', id: source.materialId, seg: source.seg,
+      libraryId: source.libraryId }, { destination: 'target' });
+  }), [bridge, ui]);
   const onboardingDone = usePrefs((s) => s.onboardingDone);
   const settingsOpen = useUi((s) => s.settingsOpen);
   const librarySetupOpen = useUi((s) => s.librarySetupOpen);

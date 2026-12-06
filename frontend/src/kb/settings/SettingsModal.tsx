@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { ChatProfileSettings } from './ChatProfileSettings';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
 import { Banner, Button, Icon, Modal, PathText, Segmented } from '../ui';
@@ -168,6 +169,7 @@ const ENGINE_OF_ROW = new Map<string, EngineId>([
 
 function Row({ row }: { row: RowDef }) {
   const labelId = useId();
+  if (row.id === 'chat-profile') { return <ChatProfileSettings />; }
   const engine = ENGINE_OF_ROW.get(row.id);
   const searchRow = SEARCH_ROWS.find((id) => id === row.id);
   return (

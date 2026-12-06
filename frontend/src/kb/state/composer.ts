@@ -4,6 +4,7 @@ import type { KbQuote, KbRef } from '../../api/kb/types.gen';
 import type { Selection } from '../chat/select/model';
 import { createAttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
 import type { AttachmentDraftStore } from '../composer/attachmentDrafts041/draft';
+import type { EngineId } from '../api/names';
 
 /**
  * Hand-off into the message field from anywhere in the window: the selection toolbar ("Ask",
@@ -19,6 +20,10 @@ export type ComposerItem =
   | { kind: 'selection'; selection: Selection };
 
 export interface ComposerBusState {
+  /** Settings manages the connection; the active editor owns pending text and attachments. */
+  profileTarget: { chatId: string | null; engine: EngineId; personal: boolean; blocked: boolean;
+    problem: string | null; retry: (() => void) | null;
+    apply: (engine: EngineId, mode: 'personal' | 'skaz') => Promise<string | null> } | null;
   queue: Array<ComposerItem>;
   /** Bumped when the composer should take focus. */
   focusTick: number;
@@ -35,6 +40,7 @@ export function createComposerBus(): ComposerBus {
   return createStore<ComposerBusState>()((set, get) => ({
     queue: [],
     focusTick: 0,
+    profileTarget: null,
     drafts: new Map(),
     attachmentDrafts: createAttachmentDraftStore(),
     push: (items, options = {}) => set((s) => ({

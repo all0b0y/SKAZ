@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { MarkdownView } from '../ui/markdown/Markdown';
 import { HeadingMark } from '../document/headingAccents041/headingAccents';
+import { parseSourceLink } from '../../api/sourceLink';
+import { useUi } from '../state/context';
 
 /**
  * Markdown of a chat answer whose inline slots (`slots[i]`: source and page chips) stand inside the
@@ -16,6 +18,13 @@ export function InlineMarkdown({ pieces, slot }: {
   pieces: ReadonlyArray<string | number>;
   slot: (index: number, key: string) => ReactNode;
 }) {
+  const open = useUi((state) => state.openDocument);
   return <MarkdownView className="kb-md" pieces={pieces} slot={slot} linkClassName="kb-md__link"
+    inAppLink={(href, label, key) => {
+      const source = parseSourceLink(href);
+      return source ? <button type="button" className="kb-md__link" key={key} onClick={(event) =>
+        open({ type: 'material', id: source.materialId, libraryId: source.libraryId, seg: source.seg },
+          { destination: 'target', origin: event.currentTarget })}>{label}</button> : null;
+    }}
     mainHeadingMark={<HeadingMark kind="slashes" />} />;
 }

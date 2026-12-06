@@ -9,6 +9,10 @@
 
 appId: com.all0b0y.skaz
 productName: SKAZ
+protocols:
+  - name: SKAZ source citation
+    schemes: [skaz]
+    role: Viewer
 copyright: Copyright © 2026 all0b0y
 
 directories:

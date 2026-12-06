@@ -26,4 +26,12 @@
 .kb-tools-toggle[aria-checked=true] i::before { margin-left: auto; }
 .kb-tools-detail { padding: 9px; background: var(--kb-bg); overflow-wrap: anywhere; }
 .kb-tools-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.kb-mcp-materials { margin: 14px 0 0; border: 1px solid var(--kb-line); border-radius: 6px; min-width: 0; }
+.kb-mcp-material-list { max-height: 32vh; overflow-y: auto; display: grid; gap: 8px; padding: 4px; }
+.kb-mcp-material-list label { display: flex; align-items: baseline; gap: 8px; font-weight: normal; }
+.kb-mcp-material-list input[type=checkbox] { width: auto; flex: none; }
 @media (forced-colors: active) { .kb-tool-pill { border-color: Highlight; } }
+.kb-manual-agent { display: grid; gap: .5rem; min-width: 0; }
+.kb-manual-agent select { max-width: 100%; font: inherit; }
+.kb-manual-agent__instruction { display: grid; justify-items: start; gap: .4rem; }
+.kb-manual-agent__instruction code { white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }

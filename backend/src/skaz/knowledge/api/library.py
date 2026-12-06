@@ -23,7 +23,7 @@ async def read_library(kb: KbDep) -> KbLibrary:
 @router.post("")
 async def connect_library(body: KbLibraryConnect, kb: KbDep) -> KbLibrary:
     """Create (or open) the library at the confirmed place. The only call that creates the root."""
-    return _view(await kb_call(kb.connect, body.path))
+    return _view(await kb_call(kb.connect, body.path, body.expected_library_id))
 
 
 @router.post("/retry")

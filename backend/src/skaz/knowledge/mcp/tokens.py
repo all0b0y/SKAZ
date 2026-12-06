@@ -12,6 +12,10 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .clients import McpClientScope
 
 #: A token outlives no run; this cap only bounds a run whose owner forgot to revoke.
 DEFAULT_TOKEN_TTL_S = 6 * 60 * 60
@@ -24,6 +28,8 @@ class McpRunScope:
     run_id: str
     #: Exactly the SKAZ tools this run may list and call (never empty: ingest gets no token).
     tools: frozenset[str]
+    #: A child can never use the desktop or MCP client's management rights.
+    client: McpClientScope | None = None
 
 
 @dataclass

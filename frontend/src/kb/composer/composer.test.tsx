@@ -200,8 +200,9 @@ describe('Message field', () => {
     const error = await screen.findByText(/Hermes Agent can’t answer now: Hermes Agent isn’t installed\./);
     expect(input).toHaveTextContent('Why?');
     expect(fake.calls.some((c) => c.method === 'POST' && /\/messages$/.test(c.path))).toBe(false);
-    await user.click(within(error).getByRole('button', { name: 'Install in Settings…' }));
-    expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
+    expect(error).toHaveTextContent('See Settings → Accounts & keys.');
+    expect(within(error).queryByRole('button', { name: /Settings/ })).toBeNull();
+    expect(services.ui.getState().settingsOpen).toBe(false);
   });
 
   it('"+" → File: saved to Materials (Inbox) at once and held; "In wiki" on from Settings, sent at send; the message carries its id', async () => {

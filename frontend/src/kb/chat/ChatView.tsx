@@ -13,7 +13,6 @@ import { NEW_CHAT_DRAFT } from '../composer/attachmentDrafts041/draft';
 import { nativeAttachmentIntake } from '../composer/attachmentDrafts041/nativeIntake';
 import { useAgents, useChats, useLibrary, usePrefs, useServices, useSettings } from '../state/context';
 import { agentOf } from '../state/agents';
-import { AgentFix } from './AgentFix';
 import { useOpenDocument } from '../state/document';
 import { ChatMenu, RenameForm } from './ChatMenu';
 import { AssistantMessage, SystemMessage, UserMessage } from './Message';
@@ -124,6 +123,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const openChats = useChats((s) => s.chats);
   const open = useChats((s) => (s.currentId ? s.chats[s.currentId] : undefined));
   const summary = useChats((s) => (s.currentId ? s.list.find((c) => c.id === s.currentId) : undefined));
+  const clientManaged = open?.chat?.client_managed ?? summary?.client_managed ?? false;
   const openDoc = useOpenDocument();
   const [renaming, setRenaming] = useState(false);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -157,7 +157,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const inbox = useLibrary((state) => state.folders.find((folder) => folder.system)?.id ?? null);
   const inWiki = useSettings((state) => state.wiki.value?.auto_add_files_links ?? true);
   const attachments = useExternalAttachmentBoundary({
-    chatId: hidden || posting ? null : draftId,
+    chatId: hidden || posting || clientManaged ? null : draftId,
     store: attachmentDrafts,
     intake: nativeAttachmentIntake(bridge.nativeIntake, inbox, () => { void library.getState().loadContent(); }),
     inWiki,
@@ -368,7 +368,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const discussFinding = chat?.discuss_finding ?? summary?.discuss_finding ?? null;
   const engine = chat?.engine ?? summary?.engine;
   const chatAgent = engine ? agentOf(agents, engine) : undefined;
-  const fix = chatAgent && chatAgent.state !== 'ready' ? <AgentFix agent={chatAgent} /> : null;
+  const fix = chatAgent && chatAgent.state !== 'ready' ? 'See Settings → Accounts & keys.' : null;
   // FX §1: the field only behind an empty chat — none selected, or open with no messages yet —
   // and through the first message's burn-out. A chat that already has messages never shows it.
   const emptyView = !currentId || (!!chat && chat.messages.length === 0);
@@ -449,14 +449,14 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         )}
         {chat && chat.messages.length > 0 && (
           <div className={`kb-chat__messages${enter}`}>
-            {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={questionActions(m)} />
+            {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={clientManaged ? undefined : questionActions(m)} />
               : m.role === 'system' ? <SystemMessage key={m.id} chatId={chat.id} message={m} />
                 : (
                   <AssistantMessage key={m.id} chatId={chat.id} message={m}
                     frames={answerFrames.filter((frame) => frame.message_id === m.id)} actions={{
                     busy: busy[m.id] ?? null,
                     error: actionError?.id === m.id ? actionError.text : null,
-                    fix,
+                    fix, clientManaged,
                     onRegenerate: () => void act(m, 'regenerate'),
                     onResume: () => void act(m, 'resume'),
                     onSave: () => void act(m, 'save'),
@@ -492,8 +492,9 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         />
       )}
       </div>
-      <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
-        placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />
+      {clientManaged ? <p className="kb-notice" role="note">External client chat · Continue from the connected client. For a personal conversation, open a new chat.</p> :
+        <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+          placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>
     </section>

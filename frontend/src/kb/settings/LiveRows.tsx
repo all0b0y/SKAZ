@@ -11,6 +11,7 @@ import { HEALTH_TO_SECTION } from '../state/settings';
 import { useAgents, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
 import { AgentCard } from './AgentCard';
+import { ManualAgentSetup } from './ManualAgentSetup';
 import { LANGUAGES, languageName } from './Languages';
 import { StippleStrip } from '../fx/stipple/StippleStrip';
 import { modelName } from '../composer/modelCatalog';
@@ -346,6 +347,7 @@ export function DefaultAgentRow({ label }: { label: string }) {
           value: e, name: `${ENGINE_NAME[e]}${ready.has(e) ? '' : ' (not connected)'}`,
           label: <span className="kb-seg__agent"><EngineBadge engine={e} size={16} />{ENGINE_NAME[e].replace(' Agent', '')}</span>,
         }))} />
+      <ManualAgentSetup agents={data.agents} />
       {result}
     </>
   );

@@ -91,6 +91,7 @@ class KbAgentWebSearch(BaseModel):
 
 class KbAgent(BaseModel):
     id: KbEngineId
+    personal_profile_available: bool = False
     name: str
     state: KbAgentState
     installed: bool

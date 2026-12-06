@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from ...visual_transport041.authorization import AuthorizedVisualPayload
 
 EngineId = Literal["codex", "claude_code", "hermes", "opencode"]
+ProfileMode = Literal["skaz", "personal"]
 FailureKind = Literal["limit", "context_limit", "auth", "incompatible", "network", "cancelled", "other"]
 FailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
 HERMES_FALLBACK_POLICY_UNAVAILABLE: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
@@ -158,6 +159,8 @@ class AgentTurn:
     session: SessionPlan | None = None
     #: V4: server-authorized visual payloads bound to this turn's engine and model.
     visuals: tuple[AuthorizedVisualPayload, ...] = ()
+    #: Explicit authority of this chat turn; background jobs and old callers stay restricted.
+    profile_mode: ProfileMode = "skaz"
 
 
 @dataclass(frozen=True)

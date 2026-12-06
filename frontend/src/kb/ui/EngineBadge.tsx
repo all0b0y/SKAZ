@@ -24,6 +24,7 @@ export type EngineBadgeSize = 16 | 20 | 32;
 export function EngineBadge({ engine, label = false, size = 20 }: { engine: EngineId; label?: boolean; size?: EngineBadgeSize }) {
   const m = MARK[engine];
   const style: EngineBadgeStyle = { '--kb-engine-size': `${size}px` };
+  if (!m) { return <span className="kb-engine" style={style} aria-hidden={!label} aria-label={label ? engine : undefined}>{engine.slice(0, 1).toUpperCase()}</span>; }
   return (
     <span className={`kb-engine kb-engine--${m.cls}`} data-engine={engine} style={style}
       {...(label ? { role: 'img', 'aria-label': m.name } : { 'aria-hidden': true })}>

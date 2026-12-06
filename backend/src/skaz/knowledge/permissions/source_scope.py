@@ -282,13 +282,25 @@ class ChatSourceScopes:
     async def for_context(self, context: ToolContext | None) -> SourceScope | None:
         """The sources of the chat answer a tool call belongs to (``None``: all, or no chat answer)."""
         ref = self.runs(context.run_id) if context is not None else None
-        return await disk_call(self.for_chat, ref.chat_id) if ref is not None else None
+        chat = await disk_call(self.for_chat, ref.chat_id) if ref is not None else None
+        if context is None or context.client_material_ids is None:
+            return chat
+        allowed = context.client_material_ids
+        if chat is None:
+            return SourceScope(allowed, frozenset())
+        return SourceScope(allowed if chat.only is None else allowed & chat.only, chat.excluded)
 
     async def __call__(self, tool: str, args: Any,
                        context: ToolContext | None) -> tuple[str | None, ResultNarrowing | None]:
         scope = await self.for_context(context)
         if scope is None:
             return None, None
+        if context is not None and context.client_material_ids is not None and tool == "skaz_search":
+            if getattr(args, "folder", None) is not None:
+                return "This client can search its granted materials, not browse folders.", None
+            material_id = getattr(args, "material_id", None)
+            if material_id is not None and not scope.allows(material_id):
+                return "This material is not available to the MCP client.", None
         refusal = refuse_args(tool, args, scope)
         if refusal is not None:
             return refusal, None

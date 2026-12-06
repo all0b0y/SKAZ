@@ -18,7 +18,7 @@ Hermes' ``mcp`` 2.0.0 probes ``server/discover`` and falls back to
 ``initialize``; Codex 0.160 ships its 2026-07-28 MCP client behind a disabled
 feature flag), so both eras are served.
 
-Authorization is a per-run bearer token (:mod:`.tokens`), never the app token.
+Authorization is a per-run token or a separately issued client grant, never the app token.
 Loopback Host and Origin are enforced for every route by the app middleware.
 """
 from __future__ import annotations
@@ -28,11 +28,16 @@ import binascii
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from ...native_io import disk_call
 from ..agents.tools import ToolContext, ToolRegistry
 from ..skills import SKILL_READER
+from .clients import CHAT_TOOLS, CLIENT_TOOLS, PREFIX, McpClientGrants, McpClientScope
 from .tokens import McpRunScope, McpTokens
+
+if TYPE_CHECKING:
+    from .client_chats import ClientChats
 
 MODERN_VERSIONS: tuple[str, ...] = ("2026-07-28",)
 LEGACY_VERSIONS: tuple[str, ...] = ("2025-11-25", "2025-06-18", "2025-03-26")
@@ -56,6 +61,7 @@ HEADER_MISMATCH, UNSUPPORTED_VERSION = -32020, -32022
 _VERSION_META = "io.modelcontextprotocol/protocolVersion"
 _SENTINEL_OPEN, _SENTINEL_CLOSE = "=?base64?", "?="
 UNAUTHORIZED = "Missing, invalid or revoked MCP token."
+Scope = McpRunScope | McpClientScope
 
 
 @dataclass(frozen=True)
@@ -90,12 +96,18 @@ class McpServer:
     def __init__(self, registry: ToolRegistry, tokens: McpTokens | None = None, *, url: str = "") -> None:
         self.registry = registry
         self.tokens = tokens or McpTokens()
+        self.clients = McpClientGrants(registry.kb)
+        self.client_chats: ClientChats | None = None
         #: ``http://127.0.0.1:<port>/kb/mcp`` of this backend process.
         self.url = url
 
     # -- tokens (one per agent run) -------------------------------------------
 
     def issue_mcp_token(self, run_scope: McpRunScope) -> str:
+        parent = run_scope.client
+        if parent is not None and (not parent.chat_control or not run_scope.tools <= CLIENT_TOOLS
+                                   or not self.clients.active(parent)):
+            raise ValueError("The client cannot grant these tools to a chat run.")
         unknown = run_scope.tools - set(self.registry.names)
         if unknown:
             raise ValueError(f"Unknown SKAZ tools: {', '.join(sorted(unknown))}")
@@ -107,7 +119,7 @@ class McpServer:
 
     # -- HTTP --------------------------------------------------------------------
 
-    def waits_for_user(self, headers: Mapping[str, str], body: bytes) -> bool:
+    def waits_for_user(self, headers: Mapping[str, str], body: bytes, scope: Scope) -> bool:
         """A ``tools/call`` of a tool that waits for the user (a wiki change, a question) from a client
         that accepts an event stream: the reply is streamed with keep-alives (``router.py``)."""
         if "text/event-stream" not in (headers.get("accept") or ""):
@@ -120,13 +132,21 @@ class McpServer:
             return False
         params = message.get("params")
         name = params.get("name") if isinstance(params, dict) else None
-        tool = self.registry.get(name) if isinstance(name, str) else None
+        tool = self.registry.get(name) if isinstance(name, str) and name in scope.tools else None
         return tool is not None and tool.interactive
 
-    def authorized(self, headers: Mapping[str, str]) -> bool:
-        """Whether the request carries a live run token (checked before its body is read)."""
+    async def resolve(self, token: str) -> Scope | None:
+        if token.startswith(PREFIX):
+            return await disk_call(self.clients.resolve, token)
+        run = self.tokens.resolve(token)
+        if run and run.client and not await disk_call(self.clients.active, run.client):
+            return None
+        return run
+
+    async def request_scope(self, headers: Mapping[str, str]) -> Scope | None:
+        """The request's current credential, checked before its body is read."""
         token = _bearer(headers.get("authorization"))
-        return token is not None and self.tokens.resolve(token) is not None
+        return await self.resolve(token) if token is not None else None
 
     async def handle(self, *, headers: Mapping[str, str], body: bytes, too_large: bool = False) -> McpReply:
         """One POST to the MCP endpoint. ``headers`` must be case-insensitive (Starlette's are).
@@ -134,9 +154,9 @@ class McpServer:
         ``too_large`` = the declared length is over the limit and the body was not read.
         """
         token = _bearer(headers.get("authorization"))
-        scope = self.tokens.resolve(token) if token else None
+        scope = await self.resolve(token) if token else None
         if token is None or scope is None:
-            return McpReply(401, {"detail": UNAUTHORIZED}, {"WWW-Authenticate": "Bearer"})
+            return _unauthorized()
         if too_large or len(body) > MAX_BODY_BYTES:
             return McpReply(413, _error(None, INVALID_REQUEST, "Request too large."))
         try:
@@ -180,7 +200,7 @@ class McpServer:
         return {"protocolVersion": version, "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS}
 
-    async def _legacy(self, identity: Any, method: str, params: dict[str, Any], scope: McpRunScope,
+    async def _legacy(self, identity: Any, method: str, params: dict[str, Any], scope: Scope,
                       token: str) -> McpReply:
         if method == "ping":
             return McpReply(200, _result(identity, {}))
@@ -191,7 +211,7 @@ class McpServer:
         return McpReply(200, _error(identity, METHOD_NOT_FOUND, f"Method not found: {method[:80]}"))
 
     async def _modern(self, identity: Any, method: str, params: dict[str, Any], headers: Mapping[str, str],
-                      version: str, scope: McpRunScope, token: str) -> McpReply:
+                      version: str, scope: Scope, token: str) -> McpReply:
         meta = params.get("_meta")
         body_version = meta.get(_VERSION_META) if isinstance(meta, dict) else None
         if body_version != version:
@@ -207,24 +227,38 @@ class McpServer:
                 "resultType": "complete", "supportedVersions": list(SUPPORTED_VERSIONS),
                 "capabilities": {"tools": {"listChanged": False}},
                 "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
-                "instructions": INSTRUCTIONS, "ttlMs": LIST_TTL_MS, "cacheScope": "private",
+                "instructions": INSTRUCTIONS, "ttlMs": _list_ttl(scope), "cacheScope": "private",
             }))
         if method == "tools/list":
             return McpReply(200, _result(identity, {"resultType": "complete", "tools": self._tools(scope),
-                                                    "ttlMs": LIST_TTL_MS, "cacheScope": "private"}))
+                                                    "ttlMs": _list_ttl(scope), "cacheScope": "private"}))
         if method == "tools/call":
             return await self._call(identity, params, scope, token, modern=True)
         return McpReply(404, _error(identity, METHOD_NOT_FOUND, f"Method not found: {method[:80]}"))
 
     # -- tools -------------------------------------------------------------------
 
-    def _tools(self, scope: McpRunScope) -> list[dict[str, Any]]:
-        return [{"name": spec.name, "description": spec.description, "inputSchema": dict(spec.input_schema),
-                 "annotations": self._annotations(spec.name)}
-                for spec in self.registry.specs(scope.tools)]
+    def _tools(self, scope: Scope) -> list[dict[str, Any]]:
+        result = []
+        library_names = scope.tools - CHAT_TOOLS if isinstance(scope, McpClientScope) else scope.tools
+        for spec in self.registry.specs(library_names):
+            schema = dict(spec.input_schema)
+            description = spec.description
+            if _client(scope) is not None and spec.name == "skaz_search":
+                schema["properties"] = {key: value for key, value in schema["properties"].items()
+                                        if key != "folder"}
+                description = "Full-text search of the materials granted to this client."
+            result.append({"name": spec.name, "description": description, "inputSchema": schema,
+                           "annotations": self._annotations(spec.name)})
+        if isinstance(scope, McpClientScope) and scope.chat_control and self.client_chats is not None:
+            result.extend(self.client_chats.specs())
+        return result
 
     def _annotations(self, name: str) -> dict[str, bool]:
         tool = self.registry.get(name)
+        if name == "skaz_run_program":
+            return {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False,
+                    "openWorldHint": True}
         if tool is None or not tool.interactive or name in {"skaz_mcp_list", SKILL_READER}:
             return TOOL_ANNOTATIONS
         # A wiki change (after the user's Allow) or a question: not read-only, never outside the library.
@@ -234,28 +268,63 @@ class McpServer:
         return {"readOnlyHint": False, "destructiveHint": name == "skaz_wiki_delete_page",
                 "idempotentHint": False, "openWorldHint": False}
 
-    async def _call(self, identity: Any, params: dict[str, Any], scope: McpRunScope, token: str, *,
+    async def _call(self, identity: Any, params: dict[str, Any], scope: Scope, token: str, *,
                     modern: bool) -> McpReply:
         name = params.get("name")
         arguments = params.get("arguments", {})
         if not isinstance(name, str) or not name:
             return McpReply(200, _error(identity, INVALID_PARAMS, "Tool name is required."))
-        if name not in scope.tools or self.registry.get(name) is None:
+        control = isinstance(scope, McpClientScope) and scope.chat_control and name in CHAT_TOOLS
+        provider = self.client_chats if control else self.registry.get(name)
+        if name not in scope.tools or provider is None:
             return McpReply(200, _error(identity, INVALID_PARAMS,
                                         f"Tool not available for this run: {name[:80]}"))
         if arguments is None:
             arguments = {}
         if not isinstance(arguments, dict):
             return McpReply(200, _error(identity, INVALID_PARAMS, "Tool arguments must be an object."))
-        if not self.tokens.count_call(token):
+        parent = _client(scope)
+        async def live() -> bool:
+            return await self.resolve(token) == scope
+
+        if isinstance(scope, McpRunScope) and not self.tokens.count_call(token):
             text, is_error = "Too many tool calls in this run.", True
+        elif control:
+            assert isinstance(scope, McpClientScope) and self.client_chats is not None
+            outcome = await self.client_chats.call(scope, name, arguments)
+            if await self.resolve(token) != scope:
+                return _unauthorized()
+            text, is_error = outcome.text, outcome.is_error
+        elif parent is not None:
+            outcome = await self.registry.call(name, arguments, ToolContext(
+                parent.client_id, client_material_ids=parent.material_ids, allowed_tools=scope.tools, live=live,
+            ))
+            # Revocation or switching the library during an in-flight read also discards its result.
+            if await self.resolve(token) != scope:
+                return _unauthorized()
+            text, is_error = outcome.text, outcome.is_error
         else:
-            outcome = await self.registry.call(name, arguments, ToolContext(scope.run_id))
+            assert isinstance(scope, McpRunScope)
+            outcome = await self.registry.call(name, arguments, ToolContext(
+                scope.run_id, allowed_tools=scope.tools, live=live,
+            ))
             text, is_error = outcome.text, outcome.is_error
         result: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
         if modern:
             result = {"resultType": "complete", **result}
         return McpReply(200, _result(identity, result))
+
+
+def _client(scope: Scope) -> McpClientScope | None:
+    return scope if isinstance(scope, McpClientScope) else scope.client
+
+
+def _list_ttl(scope: Scope) -> int:
+    return 0 if _client(scope) is not None else LIST_TTL_MS
+
+
+def _unauthorized() -> McpReply:
+    return McpReply(401, {"detail": UNAUTHORIZED}, {"WWW-Authenticate": "Bearer"})
 
 
 def _mismatch(identity: Any, message: str) -> McpReply:

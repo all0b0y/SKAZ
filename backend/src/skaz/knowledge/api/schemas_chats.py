@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
+from ..agents.engine import ProfileMode
 from ..chats.model import ToolStatus
 from ..store.database import MAX_DB_INT
 from .schemas import KbCitation, KbPageRef
@@ -36,6 +37,22 @@ MAX_ITEMS = 50
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbFollowupInput(_Request):
+    id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,80}$')
+    answer_id: str = Field(min_length=1, max_length=128)
+    kind: Literal['clarify', 'next']
+    text: str = Field(min_length=1, max_length=16_000)
+
+
+class KbFollowup(BaseModel):
+    id: str
+    answer_id: str
+    kind: Literal['clarify', 'next']
+    text: str
+    state: Literal['waiting', 'queued', 'sending', 'sent', 'held', 'delivering', 'delivered',
+                   'unknown', 'undelivered', 'removed']
 
 
 class KbRef(BaseModel):
@@ -334,6 +351,8 @@ class KbChatSummary(BaseModel):
     research_task_id: str | None = None
     #: FX-3: set when this chat was opened by Explore's «Discuss» on a finding.
     discuss_finding: KbDiscussFinding | None = None
+    client_managed: bool = False
+    profile_mode: ProfileMode = "skaz"
 
 
 class KbChat(KbChatSummary):
@@ -343,6 +362,7 @@ class KbChat(KbChatSummary):
 
 
 class KbChatCreate(_Request):
+    profile_mode: ProfileMode = "skaz"
     title: str | None = Field(default=None, max_length=200)
     #: ``null`` = the default agent (Settings → Models).
     engine: KbEngineId | None = None
@@ -358,6 +378,11 @@ class KbChatCreate(_Request):
         if value is not None and value.as_global:
             raise ValueError("Save global search settings separately before creating a chat.")
         return value
+
+
+class KbChatProfile(_Request):
+    engine: KbEngineId
+    mode: ProfileMode
 
 
 class KbChatLastChoice(_Request):
@@ -387,6 +412,7 @@ class KbOpenContext(_Request):
 
 class KbSendTarget(_Request):
     engine: KbEngineId
+    profile_mode: ProfileMode = "skaz"
     model: str | None = Field(default=None, max_length=200)
     effort: str | None = Field(default=None, max_length=50)
 

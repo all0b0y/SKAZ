@@ -430,8 +430,9 @@ describe('Chats in the side panel', () => {
     expect(error).toHaveTextContent('Claude Code is not installed.');
     await new Promise((r) => { window.setTimeout(r, 50); });
     expect(within(answer).getByRole('alert')).toBeInTheDocument(); // not a notice that hides itself
-    await user.click(within(error).getByRole('button', { name: 'Install in Settings…' }));
-    expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
+    expect(error).toHaveTextContent('See Settings → Accounts & keys.');
+    expect(within(error).queryByRole('button', { name: /Settings/ })).toBeNull();
+    expect(services.ui.getState().settingsOpen).toBe(false);
     act(() => { services.ui.getState().closeSettings(); services.chats.getState().open('c2'); });
     await waitFor(() => expect(within(centre).queryByText('Claude Code is not installed.')).not.toBeInTheDocument());
   });

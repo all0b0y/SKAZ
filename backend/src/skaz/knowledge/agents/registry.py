@@ -237,8 +237,12 @@ class EngineRegistry:
                    if engine not in engines and engine not in OPTIONAL_ENGINES]
         if missing:
             raise ValueError(f"Engines missing: {missing}")
-        self.engines = {**{engine: AbsentEngine(engine) for engine in OPTIONAL_ENGINES}, **dict(engines)}
+        self.engines: dict[EngineId, AgentEngine] = {engine: AbsentEngine(engine) for engine in OPTIONAL_ENGINES}
+        self.engines.update(engines)
         self.settings = settings
+        # Never enumerated by background checks, default-model settings or sign-in / sign-out actions.
+        self.personal: dict[EngineId, AgentEngine] = {}
+        self._profile_views: dict[EngineId, EngineRegistry] = {}
         self._timeout = check_timeout_s
         self._cache_s = cache_s
         self._cache: dict[EngineId, tuple[float, AgentView]] = {}
@@ -282,6 +286,24 @@ class EngineRegistry:
 
     async def views(self, *, refresh: bool = False) -> list[AgentView]:
         return list(await asyncio.gather(*(self.view(engine, refresh=refresh) for engine in ENGINE_IDS)))
+
+    def personal_engine(self, engine: EngineId) -> AgentEngine:
+        target = self.personal.get(engine)
+        if target is None:
+            raise EngineUnavailable(engine, f"This installation cannot connect a personal {ENGINE_NAMES[engine]} "
+                                    "profile. Choose SKAZ tools only.", "check")
+        return target
+
+    def for_personal_chat(self, engine: EngineId) -> EngineRegistry:
+        target = self.personal_engine(engine)
+        view = self._profile_views.get(engine)
+        if view is None or view.engine(engine) is not target:
+            engines = self.engines.copy()
+            engines[engine] = target
+            view = EngineRegistry(engines, self.settings,
+                                  check_timeout_s=self._timeout, cache_s=self._cache_s)
+            self._profile_views[engine] = view
+        return view
 
     async def _check(self, engine: EngineId) -> AgentView:
         target = self.engines[engine]

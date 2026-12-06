@@ -8,6 +8,7 @@ import { BackendManager } from './backend';
 import { registerIpc } from './ipc';
 import type { NativeLiveClient } from './nativeLive';
 import { CHANNELS } from './channels';
+import { parseSourceLink } from '../frontend/src/api/sourceLink';
 import { isAllowedExternalUrl } from './ipcPolicy';
 import { captureStatusLine, hasUnsentAudio, quitWarning } from './captureProtection';
 import type { CaptureProtectionState } from './captureProtection';
@@ -243,7 +244,24 @@ function reportFullScreen(win: BrowserWindow): void {
   win.webContents.on('did-finish-load', send);
 }
 
+let pendingSource: string | null = null;
+let sourceReady = false;
+
+function sendSource(): void {
+  if (!pendingSource || !sourceReady || !mainWindow || mainWindow.webContents.isDestroyed()) { return; }
+  mainWindow.webContents.send(CHANNELS.sourceLink, pendingSource);
+  pendingSource = null;
+}
+
+function receiveSource(url: string): void {
+  if (url.length > 300 || !parseSourceLink(url)) { return; }
+  pendingSource = url;
+  sendSource();
+  if (mainWindow && app.isReady()) { openFromTray(); }
+}
+
 function createWindow(): void {
+  sourceReady = false;
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -264,6 +282,7 @@ function createWindow(): void {
   });
 
   mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.webContents.on('did-start-loading', () => { sourceReady = false; });
   reportFullScreen(mainWindow);
 
   // Block navigation away from the app and any new windows. Only hand safe
@@ -340,8 +359,11 @@ const ownsInstance = app.requestSingleInstanceLock();
 if (!ownsInstance) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('open-url', (event, url) => { event.preventDefault(); receiveSource(url); });
+  for (const arg of process.argv) { if (arg.startsWith('skaz://')) { receiveSource(arg); } }
+  app.on('second-instance', (_event, argv) => {
     if (quitController.onLaunchRequest()) { return; } // shutting down: relaunch once this process has exited
+    for (const arg of argv) { if (arg.startsWith('skaz://')) { receiveSource(arg); } }
     if (!mainWindow) { return; }
     showMainWindow();
   });
@@ -350,6 +372,14 @@ if (!ownsInstance) {
 app.whenReady().then(() => {
   if (!ownsInstance || offerMoveToApplications()) { return; }
   hardenSession();
+  // The packaged installer declares this scheme. A dev/test checkout must not take it over.
+  if (app.isPackaged && process.platform !== 'darwin') { app.setAsDefaultProtocolClient('skaz'); }
+  ipcMain.on(CHANNELS.sourceLinkReady, (event) => {
+    if (!isTrustedFrame({ senderId: event.sender.id, expectedId: mainWindow?.webContents.id ?? null,
+      isMainFrame: event.senderFrame?.parent === null })) { return; }
+    sourceReady = true;
+    sendSource();
+  });
   if (process.platform === 'darwin' && !app.isPackaged) { app.dock?.setIcon(APP_ICON); }
   // macOS gates microphone access at the OS level, on top of Chromium's own
   // permission handler. Without this call TCC never shows its dialog, the

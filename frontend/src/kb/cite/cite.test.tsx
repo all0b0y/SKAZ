@@ -181,12 +181,15 @@ describe('Source marks and popup', () => {
     expect(pop.querySelectorAll('blockquote')).toHaveLength(2);
   });
 
-  it('no exact words: the popup shows the cited fragment (read lazily, once per material), "Open at fragment"', async () => {
+  it('no exact words: fetches only the requested passage, including a segment indexed since the previous preview', async () => {
     const user = userEvent.setup();
     const bare = rec('m5', 'Lecture 5', 3, 2_640_000, null);
     const other = rec('m5', 'Lecture 5', 2, 2_620_000, null);
     const { services, fake } = harnessWith(<><p>One<SourceMarks citations={[bare]} /></p><p>Two<SourceMarks citations={[other]} /></p></>);
-    const reads = () => fake.calls.filter((c) => c.method === 'GET' && c.path === '/kb/materials/m5').length;
+    const material = fake.world.materials.find((m) => m.id === 'm5')!;
+    const added = material.fragments.find((f) => f.seg === 2)!;
+    material.fragments = material.fragments.filter((f) => f.seg !== 2);
+    const reads = () => fake.calls.filter((c) => c.method === 'GET' && c.path === '/kb/materials/m5/passage').length;
     expect(reads()).toBe(0); // nothing is read before a popup opens
     const [first, second] = screen.getAllByRole('button', { name: 'Source 1: Lecture 5' });
     await user.hover(first!);
@@ -196,9 +199,11 @@ describe('Source marks and popup', () => {
     expect(pop.querySelector('blockquote')).toBeNull();
     await user.unhover(first!);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    material.fragments.push(added);
     await user.hover(second!);
     expect(await within(await screen.findByRole('dialog', { name: 'Lecture 5' })).findByText('The cross-entropy loss punishes confident mistakes.')).toBeInTheDocument();
-    expect(reads()).toBe(1); // cached per material
+    expect(reads()).toBe(2);
+    expect(fake.calls.some((c) => c.path === '/kb/materials/m5')).toBe(false);
     await user.click(second!);
     await user.click(within(screen.getByRole('dialog', { name: 'Lecture 5' })).getByRole('button', { name: 'Open at fragment, 43:40' }));
     expect(openTarget(services.ui.getState())).toEqual({ type: 'material', id: 'm5', seg: 2 });

@@ -5,7 +5,6 @@ import { Button, Icon, Modal, PathText } from '../ui';
 import { EXIT, SPRING_LARGE } from '../ui/motion';
 import { useAgents, useLibrary, useServices, useSettings } from '../state/context';
 import type { KbAgents, KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
-import { AgentCards } from '../settings/AgentCard';
 import { AsrRow, KeyRow, LocalWhisperRow, SonioxConsentRow, SpeechLanguagesRow, TranslationRow } from '../settings/LiveRows';
 import { LibraryPlace, useLibraryChoice } from './LibraryStep';
 import { StepArt } from './StepArt';
@@ -150,11 +149,11 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
             )}
             {step === 'agent' && (
               <>
-                <Heading id={titleId}>Choose an agent</Heading>
+                <Heading id={titleId}>Chat and wiki agent</Heading>
                 <p className="kb-ob__lead">
-                  The agent answers in chat and builds the wiki. It works through your own account; you can change it in Settings.
+                  The agent answers in chat and builds the wiki. Manage connections in Settings → Accounts & keys.
                 </p>
-                <AgentCards />
+                <p role="status">{agentLine.text}</p>
                 <p className="kb-ob__small">Without an agent, recording and materials work; chat and wiki wait for one.</p>
               </>
             )}

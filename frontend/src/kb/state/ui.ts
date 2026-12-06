@@ -15,7 +15,7 @@ export interface AddMaterialPreset {
   rejected?: Array<string>;
 }
 
-export type SettingsSection = 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';
+export type SettingsSection = 'conn' | 'chat' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';
 
 /**
  * Transient UI state of the window (not persisted): what is open right now.

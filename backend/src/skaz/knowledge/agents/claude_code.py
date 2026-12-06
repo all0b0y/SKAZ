@@ -265,7 +265,7 @@ class ClaudeCodeEngine:
     def __init__(self, work_root: Path, *, mcp: McpAccessProvider | None = None,
                  locate_cli: LocateFn | None = None, launcher: TerminalLauncher | None = None,
                  interrupt_grace_s: float = 5.0, status_timeout_s: float = 15.0,
-                 own_folder: bool | None = None) -> None:
+                 own_folder: bool | None = None, personal: bool = False) -> None:
         self.work_root = work_root
         self.mcp = mcp
         self._locate: LocateFn = locate_cli or locate
@@ -278,6 +278,9 @@ class ClaudeCodeEngine:
         self.web_blocked: str | None = None
         #: N6 decision 14: SKAZ's own Claude Code folder and sign-in (:data:`OWN_FOLDER`).
         self.own_folder = OWN_FOLDER if own_folder is None else own_folder
+        if personal and self.own_folder:
+            raise ValueError('A personal chat cannot use the managed Claude account.')
+        self.personal = personal
         self.folder = ClaudeFolder(work_root)
 
     @property
@@ -287,7 +290,7 @@ class ClaudeCodeEngine:
     @property
     def sessions(self) -> SessionSupport:
         """N6: a live session per chat, only in SKAZ's own Claude Code folder (decision 14)."""
-        return CLAUDE_SESSIONS if self.own_folder else NO_SESSIONS
+        return CLAUDE_SESSIONS if self.own_folder or self.personal else NO_SESSIONS
 
     @property
     def config_dir(self) -> Path | None:
@@ -368,6 +371,8 @@ class ClaudeCodeEngine:
     async def login(self) -> None:
         """Open Claude Code's own sign-in in Terminal — in SKAZ's ``CLAUDE_CONFIG_DIR`` (decision 14), so it
         is a sign-in of Claude Code in SKAZ only; SKAZ sees nothing of it."""
+        if self.personal:
+            raise ValueError("Sign in using Claude Code itself, then check this chat again.")
         located = self._locate("claude")
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)
@@ -446,8 +451,12 @@ class ClaudeCodeEngine:
         to continue it; without one the run leaves nothing behind (``--no-session-persistence``)."""
         web = turn.web is not None and self.web_blocked is None
         argv = [binary, "-p", "--output-format", "stream-json", "--input-format", "stream-json",
-                "--verbose", "--include-partial-messages", "--restricted", "--tools", WEB_TOOL if web else "",
-                "--strict-mcp-config", "--disable-slash-commands"]
+                "--verbose", "--include-partial-messages"]
+        if self.personal:
+            argv += ["--tools", f"Skill,{WEB_TOOL}" if web else "Skill"]
+        else:
+            argv += ["--restricted", "--tools", WEB_TOOL if web else "",
+                     "--strict-mcp-config", "--disable-slash-commands"]
         if turn.session is None or session_id is None:
             argv.append("--no-session-persistence")
         elif turn.session.mode == "start":
@@ -459,7 +468,7 @@ class ClaudeCodeEngine:
             argv += ["--permission-mode", "default", "--permission-prompt-tool", "stdio"]
         else:
             argv += ["--permission-mode", "dontAsk", "--permission-prompts", "none"]
-        argv += ["--system-prompt-file", str(system_prompt)]
+        argv += ["--append-system-prompt-file" if self.personal else "--system-prompt-file", str(system_prompt)]
         if turn.model and turn.model != "default":
             argv += ["--model", turn.model]
         if turn.effort:
@@ -580,6 +589,9 @@ class ClaudeCodeEngine:
                     self.folder.remove_local(active.new_session)
 
     async def _precheck(self, turn: AgentTurn) -> Failed | None:
+        if self.personal != (turn.profile_mode == 'personal') or (self.personal and turn.tools is None):
+            return Failed(turn.run_id, 'incompatible', 'This task has no access to the selected profile.',
+                          unsent=True, permanent=True)
         if turn.tools and self.mcp is None:
             return Failed(turn.run_id, "other", NO_TOOL_ACCESS, unsent=True, permanent=True)
         plan = turn.session

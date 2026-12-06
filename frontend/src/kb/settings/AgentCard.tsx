@@ -9,6 +9,7 @@ import { useAgents, useServices } from '../state/context';
 import { WebSearchNote } from '../chat/webSearch';
 import { AgentUpdateOffer } from './AgentUpdates';
 import { InstallSummary } from './InstallProgress';
+import { hasManualSetup, ManualAgentSetup } from './ManualAgentSetup';
 
 const ACCOUNT: Record<EngineId, string> = {
   codex: 'ChatGPT subscription',
@@ -307,5 +308,6 @@ export function AgentCards() {
       </div>
     ) : <p className="kb-muted" role="status">Checking agents…</p>;
   }
-  return <ul className="kb-agentcards">{agents.agents.map((a) => <AgentCard key={a.id} agent={a} />)}</ul>;
+  return <><ul className="kb-agentcards">{agents.agents.filter((a) => !hasManualSetup(a)).map((a) => <AgentCard key={a.id} agent={a} />)}</ul>
+    <ManualAgentSetup agents={agents.agents} /></>;
 }

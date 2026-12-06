@@ -14,6 +14,7 @@ export const NAV: ReadonlyArray<{ group: string; items: ReadonlyArray<SectionDef
   {
     group: 'Work',
     items: [
+      { id: 'chat', label: 'Chat', icon: 'chats' },
       { id: 'models', label: 'Models', icon: 'models' },
       { id: 'rec', label: 'Recording & speech', icon: 'mic' },
       { id: 'wiki', label: 'Wiki', icon: 'wiki' },
@@ -54,6 +55,7 @@ export interface RowDef {
  * rows from it, so a row cannot be findable but missing (or the reverse).
  */
 export const ROWS: ReadonlyArray<RowDef> = [
+  { id: 'chat-profile', section: 'chat', group: '', label: 'Chat profile', keywords: 'connection personal account current chat permissions' },
   // Accounts & keys
   { id: 'agent-codex', section: 'conn', group: 'Agent', label: 'Codex', hint: 'ChatGPT subscription', keywords: 'openai chatgpt login sign in' },
   { id: 'agent-claude', section: 'conn', group: 'Agent', label: 'Claude Code', hint: 'Claude subscription or Anthropic key', keywords: 'anthropic login sign in' },
