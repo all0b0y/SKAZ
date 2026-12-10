@@ -119,7 +119,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
 
   it('a source number opens the material at that fragment with exactly the checked quote marked', async () => {
     const user = userEvent.setup();
-    const { doc } = await openPage('p-entropy');
+    const { doc, fake } = await openPage('p-entropy');
     await user.click((await within(doc).findAllByRole('button', { name: 'Source 1: Lecture 8 — entropy' }))[0]!);
     const pop = await screen.findByRole('dialog', { name: 'Lecture 8 — entropy' });
     expect(within(pop).getByText('S equals k times the log of W')).toBeInTheDocument();
@@ -132,10 +132,18 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
       }
       return el;
     });
-    expect(mark).toHaveTextContent('S equals k times the log of W');
-    // A citation is checked against the original words: the original is shown, not the translation.
-    expect(within(doc).getByRole('radio', { name: 'Original' })).toHaveAttribute('aria-checked', 'true');
+    expect(mark.textContent).toBe('S equals k times the log of W');
     expect(mark.closest('[data-seg]')).toHaveAttribute('data-seg', '1');
+    expect(fake.calls).toContainEqual(expect.objectContaining({
+      method: 'GET', path: '/kb/materials/m-lec8/passage', query: { seg: 1 },
+    }));
+    expect(fake.calls).not.toContainEqual(expect.objectContaining({ method: 'GET', path: '/kb/materials/m-lec8' }));
+    expect(within(doc).queryByText(/Итак, Больцман/)).not.toBeInTheDocument();
+
+    await user.click(within(doc).getByRole('button', { name: 'Open full material' }));
+    // The full transcript also opens in the original language and keeps the exact selection.
+    expect(await within(doc).findByRole('radio', { name: 'Original' })).toHaveAttribute('aria-checked', 'true');
+    expect(doc.querySelector('mark.kb-quote')?.textContent).toBe('S equals k times the log of W');
     // Back to the page that was being read (QA C20): the button, and ⌘[.
     await user.click(within(doc).getByRole('button', { name: 'Back' }));
     expect(await within(doc).findByRole('heading', { level: 2, name: 'Entropy' })).toBeInTheDocument();

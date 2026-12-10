@@ -66,7 +66,8 @@ it.each([
   await user.keyboard('{Enter}');
   expect(await reader().findByText(quote, { selector: 'mark' })).toHaveFocus();
 
-  await pressEnter(user, reader().getByRole('button', { name: 'Open the notes' }));
+  await pressEnter(user, reader().getByRole('button', { name: 'Open full material' }));
+  await pressEnter(user, await reader().findByRole('button', { name: 'Open the notes' }));
   expect(await reader().findByRole('button', { name: 'Transcript' })).toHaveFocus();
   if (action) {
     await pressEnter(user, reader().getByRole('button', { name: action }));

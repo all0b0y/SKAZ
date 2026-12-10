@@ -179,14 +179,14 @@ function useContinuable(material: KbMaterial | null): boolean {
 /** Material in the right panel (v10, decision 24). */
 export function MaterialView({ target, nonce }: { target: DocTarget; nonce: number }) {
   const { client, library } = useServices();
-  const [expandedPassage, setExpandedPassage] = useState<number | null>(null);
+  const openFullMaterial = useUi((s) => s.openFullMaterial);
   useEffect(() => {
     void client.call('POST /kb/materials/{material_id}/opened', { path: { material_id: target.id } })
       .then(() => library.getState().loadContent()).catch(() => undefined);
   }, [client, library, target.id]);
 
-  return target.seg && expandedPassage !== nonce
-    ? <PassageView key={`${target.id}:${target.seg}`} target={target} seg={target.seg} nonce={nonce} onOpenFull={() => setExpandedPassage(nonce)} />
+  return target.seg && !target.fullMaterial
+    ? <PassageView key={`${target.id}:${target.seg}`} target={target} seg={target.seg} nonce={nonce} onOpenFull={openFullMaterial} />
     : <FullMaterialView key={target.id} target={target} nonce={nonce} />;
 }
 

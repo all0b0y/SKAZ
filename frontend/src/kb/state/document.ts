@@ -19,6 +19,8 @@ export interface DocTarget {
   block_id?: string | null;
   seg?: number | null;
   quote?: string | null;
+  /** A citation starts as a passage; keep an explicitly opened transcript in reader history. */
+  fullMaterial?: true;
 }
 
 export interface WikiLinkFocus {
@@ -97,6 +99,7 @@ export interface NavActions {
   openDocument: (target: DocTarget, navigation?: ReaderNavigation) => void;
   /** U1 entry point: open one material. */
   openDoc: (materialId: string) => void;
+  openFullMaterial: () => void;
   /** `focus`: the page to select in the graph ("Show the graph" from a page). */
   openGraph: (focus?: string) => void;
   /** Back to what the right panel showed before (no-op without history). */
@@ -183,6 +186,17 @@ export function createNavSlice(set: SetNav): NavState & NavActions {
       return { ...next, recentPages: [target.id, ...s.recentPages.filter((id) => id !== target.id)].slice(0, RECENT_PAGES) };
     }),
     openDoc: (materialId) => set(show({ kind: 'doc', target: { type: 'material', id: materialId }, nonce: ++nonce })),
+    openFullMaterial: () => set(({ right }) => {
+      if (right?.kind !== 'doc' || right.target.type !== 'material' || !right.target.seg || right.target.fullMaterial) { return {}; }
+      return {
+        right: {
+          ...right,
+          target: { ...right.target, fullMaterial: true },
+          nonce: ++nonce,
+          focus: { destination: 'target' },
+        },
+      };
+    }),
     openGraph: (focus) => set(show(focus ? { kind: 'graph', focus } : { kind: 'graph' })),
     goBack: () => set((s) => {
       const back = s.docHistory.at(-1);
