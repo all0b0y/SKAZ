@@ -21,8 +21,9 @@ const FALLBACK = { ink: [44, 46, 49], accent: [74, 44, 32] } as const satisfies 
 export function parseColor(value: string): Rgb | null {
   const s = value.trim();
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
-  if (hex) {
-    const h = hex[1]!.length === 3 ? hex[1]!.split('').map((ch) => ch + ch).join('') : hex[1]!;
+  const hexDigits = hex?.[1];
+  if (hexDigits !== undefined) {
+    const h = hexDigits.length === 3 ? hexDigits.split('').map((ch) => ch + ch).join('') : hexDigits;
     return [Number.parseInt(h.slice(0, 2), 16), Number.parseInt(h.slice(2, 4), 16), Number.parseInt(h.slice(4, 6), 16)];
   }
   const fn = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(s);

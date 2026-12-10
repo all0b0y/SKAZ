@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useStore } from 'zustand';
 import type { KbArea, KbAreaMap } from '../../api/kb/types.gen';
-import type { KbClient } from '../api/client';
+import { KbClient } from '../api/client';
 import { useOptionalServices } from '../state/context';
 import type { DocTarget } from '../state/document';
 import { createLibraryStore } from '../state/library';
@@ -31,7 +31,7 @@ const NO_UI = createUiStore();
 const NO_PREFS = createPrefsStore(null);
 
 /** Same for the library's folders: an empty store, never asked (the section only reads it when services exist). */
-const NO_LIBRARY = createLibraryStore({ call: () => Promise.reject(new Error('This section has no services.')) } as unknown as KbClient);
+const NO_LIBRARY = createLibraryStore(new KbClient({ request: () => Promise.reject(new Error('This section has no services.')) }));
 
 /**
  * Something of the window sits over the page: a dialog, the ⌘K palette, or the toast. The paper's native view
@@ -132,16 +132,20 @@ export function ExploreSection({
   const [issue, setIssue] = useState<string | null>(null);
   const [edit, setEdit] = useState<TopicEdit | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const names = useRef(new Map<string, string>());
-  const [, setNamesVersion] = useState(0);
+  const [names, setNames] = useState(() => new Map<string, string>());
   const [weekly, setWeekly] = useState<{ day: string | null; waiting: { checkId: string; count: number } | null }>({ day: null, waiting: null });
 
   const onMap = useCallback((map: KbAreaMap) => {
-    let changed = false;
-    for (const a of [...map.breadcrumbs, ...map.areas]) {
-      if (names.current.get(a.id) !== a.name) { names.current.set(a.id, a.name); changed = true; }
-    }
-    if (changed) { setNamesVersion((n) => n + 1); }
+    setNames((current) => {
+      const next = new Map(current);
+      let changed = false;
+      for (const area of [...map.breadcrumbs, ...map.areas]) {
+        if (next.get(area.id) === area.name) { continue; }
+        next.set(area.id, area.name);
+        changed = true;
+      }
+      return changed ? next : current;
+    });
   }, []);
 
   useEffect(() => {
@@ -165,17 +169,17 @@ export function ExploreSection({
 
   const page = nav.page;
   const search = page.kind === 'search' ? nav.searches.find((s) => s.id === page.id) ?? null : null;
-  const nameOf = (id: string | null) => (id ? names.current.get(id) ?? 'this topic' : 'All your topics');
+  const nameOf = (id: string | null) => (id ? names.get(id) ?? 'this topic' : 'All your topics');
 
   // A search opened from the side list names a topic this session has not met on the map yet: read its level,
   // whose path carries the name.
   const searchArea = search?.area_id ?? null;
   useEffect(() => {
-    if (hidden || !searchArea || names.current.has(searchArea)) { return undefined; }
+    if (hidden || !searchArea || names.has(searchArea)) { return undefined; }
     let live = true;
     void clients.areas.map({ parent_id: searchArea }).then((map) => { if (live) { onMap(map); } }).catch(() => undefined);
     return () => { live = false; };
-  }, [clients, hidden, onMap, searchArea]);
+  }, [clients, hidden, names, onMap, searchArea]);
   const scopeIds: Array<string | null> = search ? [search.area_id] : nav.multi.length > 1 ? nav.multi : [nav.selected];
   const scopeLabel = nav.multi.length > 1 && !search ? `${nav.multi.length} topics` : nameOf(scopeIds[0] ?? null);
 
@@ -195,7 +199,8 @@ export function ExploreSection({
       }
       setQuery('');
       await store.getState().refresh();
-      store.getState().showSearch(started[0]!.id);
+      const [first] = started;
+      if (first) { store.getState().showSearch(first.id); }
       if (started.length > 1) { toast({ text: `${started.length} searches started — they run side by side; switch between them on the left.` }); }
     });
   };

@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbAgent, KbAgents } from '../../api/kb/types.gen';
+import type { KbAgent, KbAgents, KbInstallTask } from '../../api/kb/types.gen';
 import type { KbClient } from '../api/client';
 import type { EngineId } from '../api/names';
 import { AUTO_CHECK_MIN_MS, createAgentsStore } from './agents';
@@ -11,11 +11,20 @@ import { checkedText } from '../settings/AgentCard';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
 
+const installInfo = (): KbAgent['install'] => ({ manual_command: '', docs_url: '', checked_on: '' });
 const agent = (id: EngineId, extra: Partial<KbAgent> = {}): KbAgent => ({
-  id, name: id, installed: true, signed_in: true, version: '1.0.0', state: 'ready', action: null, reason: null,
-  models: [], current_model: null, install: { manual_command: '', docs_url: '', checked_on: '' }, install_task: null,
+  id, name: id, installed: true, signed_in: true, version: '1.0.0', min_version: '1.0.0',
+  state: 'ready', action: null, reason: null, incompatible: false,
+  models: [], current_model: null, install: installInfo(), install_task: null, visible: true, providers: [],
   checked_at: new Date().toISOString(), first_run: null, ...extra,
-} as unknown as KbAgent);
+});
+
+function installTask(id: string): KbInstallTask {
+  return {
+    id, engine: 'hermes', action: 'install', state: 'running', lines: [], cursor: 0, dropped: 0,
+    reason: null, version: null, install: installInfo(), started_at: new Date().toISOString(), finished_at: null,
+  };
+}
 
 /** A client whose answers the test releases by hand; counts the requests per route. */
 function fakeClient() {
@@ -26,12 +35,14 @@ function fakeClient() {
   const call = vi.fn(async (route: string, options?: { path?: { engine?: EngineId; task_id?: string } }) => {
     const engine = options?.path?.engine;
     calls.push(engine ? `${route}:${engine}` : route);
-    await new Promise<void>((resolve) => pending.push(resolve));
+    await new Promise<void>((resolve) => { pending.push(resolve); });
     if (route === 'GET /kb/agents') { return { agents: Object.values(state), default: 'codex', favorites: [] } satisfies KbAgents; }
     if (route === 'POST /kb/agents/{engine}/check') { return state[engine!]; }
     if (route === 'POST /kb/agents/{engine}/login') { return { engine, method: 'browser', url: 'https://example.org', message: 'Finish in the browser.' }; }
     if (route === 'GET /kb/agents/install/{task_id}') {
-      return { id: options!.path!.task_id, engine: 'hermes', action: 'install', state: 'succeeded', lines: [], cursor: 0, dropped: 0 };
+      const taskId = options?.path?.task_id;
+      if (!taskId) { throw new Error('Missing fixture install task ID'); }
+      return { ...installTask(taskId), state: 'succeeded', version: '1.0.0', finished_at: new Date().toISOString() } satisfies KbInstallTask;
     }
     throw new Error(`unexpected ${route}`);
   });
@@ -136,7 +147,7 @@ describe('Agent checks: dedupe and throttle', () => {
     const t = storeAt();
     void t.store.getState().refresh();
     await t.release();
-    t.store.setState({ installs: { hermes: { task: { id: 't1', state: 'running' } as never, lines: [] } } });
+    t.store.setState({ installs: { hermes: { task: installTask('t1'), lines: [] } } });
     t.advance(AUTO_CHECK_MIN_MS + 1);
     t.store.getState().autoCheck('focus', ['hermes']);
     expect(t.checks()).toHaveLength(0);

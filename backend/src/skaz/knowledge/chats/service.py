@@ -67,6 +67,7 @@ from ..agents.engine import (
 )
 from ..agents.last_choice import LastChoice
 from ..agents.registry import ENGINE_NAMES, EngineRegistry, EngineUnavailable
+from ..agents.runtime_mode import BB_ENGINES, bb_desktop_mode
 from ..agents.tools import ToolRegistry
 from ..agents.usage_log import RunUsage, UsageLog
 from ..agents.web import NATIVE_WEB, web_instructions, web_support
@@ -106,7 +107,7 @@ from ..service import KnowledgeService
 from ..skills import SKILL_READER, SkazSkill
 from ..skills.settings import enabled_skills
 from ..sources.service import SourceService
-from ..sources.visual import VisualSourceUnsupported
+from ..sources.visual import PreparedVisual, VisualSourceUnsupported
 from ..study.scheduling import Mode
 from ..study.store import StudyBlock
 from . import shaping
@@ -295,6 +296,7 @@ class ChatService:
         self._me_reader = ProjectionReader()
         self.usage_log = UsageLog(kb.db)
         self.summaries = ChatSummaries(kb.db, self.usage_log)
+        self.background_engine: Callable[[AgentEngine], AgentEngine] = lambda engine: engine
         #: N6: each chat's live agent session and the agent sessions waiting to be deleted.
         self.sessions = SessionStore(kb.db)
         self._deleting: asyncio.Task[None] | None = None
@@ -559,14 +561,23 @@ class ChatService:
     # -- reading ----------------------------------------------------------------
 
     async def list_chats(self, *, query: str | None = None, filter: ListFilter = "all",
-                   folder_id: str | None = None, limit: int | None = None) -> list[ChatView]:
+                   folder_id: str | None = None, limit: int | None = None, paged: bool = False,
+                   after_key: str | None = None, after_id: str | None = None,
+                   legacy_only: bool = False) -> list[ChatView]:
         def load() -> list[Chat]:
-            ids = self.repo.search(query) if query and query.strip() else None
             return self.repo.list_all(pinned_only=filter == "pinned", recording_only=filter == "recording",
-                                      folder_id=folder_id, ids=ids, limit=limit)
+                                      folder_id=folder_id, query=query, limit=limit, paged=paged,
+                                      after_key=after_key, after_id=after_id, legacy_only=legacy_only)
 
         chats, waiting = await disk_call(lambda: (load(), self._waiting_chats()))
         return [self._view(chat, waiting) for chat in chats]
+
+    async def get_legacy(self, chat_id: str) -> ChatView:
+        stored = await disk_call(self.repo.legacy_snapshot, chat_id)
+        if stored is None:
+            raise NotFound("Archived chat not found.")
+        chat, messages = stored
+        return self._view(chat, set(), tuple(messages))
 
     async def get(self, chat_id: str) -> ChatView:
         chat = await self._chat(chat_id)
@@ -594,12 +605,13 @@ class ChatService:
         snapshot += [ChatEvent(cursor, "message", message.id, message=message) for message in messages]
         return snapshot, cursor
 
-    async def list_events(self, after: int, wait: float) -> tuple[list[ChatView], int]:
+    async def list_events(self, after: int, wait: float, *,
+                          limit: int | None = None) -> tuple[list[ChatView], int]:
         await self._list.wait(after, wait)
         changed = self._list.after(after)
         cursor = self._list.cursor
-        if changed is None:
-            return await self.list_chats(), cursor
+        if changed is None or (limit is not None and len(changed) > limit):
+            return await self.list_chats(limit=limit), cursor
         chats, waiting = await disk_call(lambda: (self.repo.list_all(ids=changed), self._waiting_chats()))
         return [self._view(chat, waiting) for chat in chats], cursor
 
@@ -678,9 +690,13 @@ class ChatService:
             raise ChatInvalid(f"{option.label} of {name} has no “{effort}” effort level.")
 
     async def remember_choice(self, engine: EngineId, model: str | None, effort: str | None) -> None:
-        """A choice made in the New chat field, before the chat exists: checked like a chat's."""
-        await self.registry.require(engine)
-        await self._check_model(engine, model, effort)
+        """Remember a picker preference for the runtime that displayed the models."""
+        if bb_desktop_mode():
+            if engine not in BB_ENGINES:
+                raise ChatInvalid("Choose a supported chat agent.")
+        else:
+            await self.registry.require(engine)
+            await self._check_model(engine, model, effort)
         await disk_call(LastChoice(self.registry.settings).remember, engine, model, effort)
 
     async def patch(self, chat_id: str, changes: Mapping[str, Any]) -> ChatView:
@@ -809,12 +825,12 @@ class ChatService:
     async def answer_frames(self, chat_id: str) -> list[AnswerFrame]:
         await self._chat(chat_id)
         choices = self._frame_pins.for_chat(chat_id, self.kb.library_root)
-        if not choices:
-            return []
         return await disk_call(self._available_frames, chat_id, choices)
 
     def _available_frames(self, chat_id: str, choices: Sequence[FrameChoice]) -> list[AnswerFrame]:
-        with self.kb.writing():
+        from .historic_frames import list_historic_frames
+
+        with self.kb.writing(), self.kb.db.read():
             result: list[AnswerFrame] = []
             scope = scope_of(SearchRulesStore(self.kb.db, self.kb.settings).chat(chat_id))
             for choice in choices:
@@ -823,7 +839,23 @@ class ChatService:
                 except (KnowledgeError, OSError):
                     continue
                 result.append(choice.view())
-            return result
+            saved = list_historic_frames(self._sources(), self.repo.messages(chat_id), scope)
+            live = {(frame.message_id, frame.material_id, frame.timestamp_ms) for frame in result}
+            return result + [frame for frame in saved
+                             if (frame.message_id, frame.material_id, frame.timestamp_ms) not in live]
+
+    async def read_answer_frame(self, chat_id: str, message_id: str, frame_id: str) -> PreparedVisual:
+        return await disk_call(self._read_answer_frame, chat_id, message_id, frame_id)
+
+    def _read_answer_frame(self, chat_id: str, message_id: str, frame_id: str) -> PreparedVisual:
+        from .historic_frames import read_historic_frame
+
+        with self.kb.writing(), self.kb.db.read():
+            message = self.repo.message(chat_id, message_id)
+            if message is None:
+                raise NotFound("Saved frame not found.")
+            scope = scope_of(SearchRulesStore(self.kb.db, self.kb.settings).chat(chat_id))
+            return read_historic_frame(self._sources(), message, scope, frame_id)
 
     def _checked_pin_frame(self, chat_id: str, choice: FrameChoice, scope: SourceScope | None) -> None:
         message = self.repo.message(chat_id, choice.message_id)
@@ -884,6 +916,22 @@ class ChatService:
             lambda: scope_of(SearchRulesStore(self.kb.db, self.kb.settings).chat(chat_id)),
         )
 
+    async def _bb_preflight_scope(self, chat: Chat) -> SourceScope | None:
+        from ..mcp.bb_bindings import BbBindingConflict, BbChatBindings
+
+        try:
+            return (await disk_call(BbChatBindings(self.kb).resolve_chat, chat.id)).sources
+        except NotFound:
+            inherited = await self._visual_scope(chat.id)
+            if chat.recording_material_id is None:
+                return inherited
+            material = chat.recording_material_id
+            permitted = inherited is None or inherited.allows(material)
+            allowed = frozenset({material}) if permitted else frozenset()
+            return SourceScope(only=allowed, excluded=frozenset())
+        except BbBindingConflict as error:
+            raise ChatConflict("This chat’s library access changed.", error.code) from error
+
     async def visual_preflight(
         self,
         *,
@@ -895,19 +943,26 @@ class ChatService:
         scope = None
         target_engine: EngineId
         target_model: str | None = model
+        registry = None if bb_desktop_mode() else self.registry
         if chat_id is not None:
             chat = await self._chat(chat_id)
             target_engine = engine if engine is not None else chat.engine
             if target_model is None and engine is None:
                 target_model = chat.model
-            scope = await self._visual_scope(chat.id)
+            if registry is None:
+                scope = await self._bb_preflight_scope(chat)
+            else:
+                scope = await self._visual_scope(chat.id)
+        elif engine is not None:
+            target_engine = engine
         else:
-            target_engine = engine if engine is not None else await disk_call(self.registry.default)
-        await self.registry.require_known(target_engine)
+            target_engine = "codex" if registry is None else await disk_call(registry.default)
+        if registry is not None:
+            await registry.require_known(target_engine)
         return await preflight_visual_turn(
             kb=self.kb,
             sources=self._sources(),
-            registry=self.registry,
+            registry=registry,
             engine_id=target_engine,
             model_id=target_model,
             given=given,
@@ -1200,6 +1255,7 @@ class ChatService:
         parser = StreamParser()
         stream: AsyncIterator[AgentEvent] | None = None
         terminal: Completed | Failed | None = None
+        work_ended_at: float | None = None
         run.question = question
         try:
             assert question.input is not None
@@ -1212,6 +1268,7 @@ class ChatService:
                         self._add_part(run, TextPart(reply + "\n\n" if remaining else reply))
                         if not remaining:
                             terminal = Completed(run.run_id)
+                            work_ended_at = time.monotonic()
                             return
                         # The stored user message keeps all its files. Only unresolved materials
                         # need to be sent to the engine, and may be used by this turn's tools.
@@ -1313,6 +1370,7 @@ class ChatService:
                         continue
                 if run.stopping:
                     terminal = Failed(run.run_id, "cancelled", STOPPED)
+                    work_ended_at = time.monotonic()
                     break
                 run.prompt_characters = len(turn.instructions) + sum(len(item.content)
                                                                      for item in turn.messages)
@@ -1362,6 +1420,8 @@ class ChatService:
                         break
                     await self._checkpoint(run)
                 if not lost:
+                    # This outcome ends the attempt; parser flush and stream teardown follow.
+                    work_ended_at = time.monotonic()
                     break
                 # The live session can't be continued: one new session seeded with the history instead.
                 closer = getattr(stream, "aclose", None)
@@ -1379,10 +1439,14 @@ class ChatService:
                 run.seeded = tuple(keys(entries))
             await self._apply(run, parser.finish(), resolver)
         except asyncio.CancelledError:
+            if work_ended_at is None and not run.closing:
+                work_ended_at = time.monotonic()
             terminal = Failed(run.run_id, "cancelled", STOPPED)
             with contextlib.suppress(Exception):
                 await run.engine.interrupt(run.run_id)
         except Exception as error:
+            if work_ended_at is None:
+                work_ended_at = time.monotonic()
             log.error("Chat answer %s failed: %s", run.run_id, error_note(error))
             terminal = Failed(run.run_id, "other", UNEXPECTED)
         finally:
@@ -1390,7 +1454,7 @@ class ChatService:
             if callable(closer):
                 with contextlib.suppress(BaseException):
                     await closer()
-            await self._finish(run, terminal)
+            await self._finish(run, terminal, work_ended_at)
 
     # -- the live agent session (N6) ---------------------------------------------------
 
@@ -1453,7 +1517,9 @@ class ChatService:
             earlier = history(prior) if decision is None else tuple(turn for _, turn in entries)
             # A long chat: what left the history window, retold by this chat's own agent (slice 5);
             # never on a live continue — the agent compacts its own conversation (decision 13).
-            summary = await self.summaries.for_turn(chat.id, earlier, run.engine, chat.model, chat.effort)
+            summary = await self.summaries.for_turn(
+                chat.id, earlier, self.background_engine(run.engine), chat.model, chat.effort,
+            )
             messages: tuple[TurnMessage, ...] = (*earlier, TurnMessage("user", request))
         else:
             before = run.session.context if run.session is not None else None
@@ -1826,7 +1892,10 @@ class ChatService:
         run.saved_at = time.monotonic()
         await disk_call(self.repo.save_message, run.message)
 
-    async def _finish(self, run: _Run, terminal: Completed | Failed | None) -> None:
+    async def _finish(self, run: _Run, terminal: Completed | Failed | None,
+                      work_ended_at: float | None) -> None:
+        work_duration_ms = (round((work_ended_at - run.started_at) * 1000)
+                            if work_ended_at is not None else None)
         state, failure = _outcome(terminal)
         await self._cancel_waits(run.run_id, closing=run.closing, stopped=state == "cancelled")
         run.message = run.message.with_parts(finish_drawing(run.message.parts))  # P1: a block left unfinished
@@ -1845,7 +1914,7 @@ class ChatService:
                                        for part in run.message.parts
                                        if not isinstance(part, (KnowledgePart, TextOnlyPart))):
             state, failure = "failed", Failure("other", EMPTY_ANSWER)
-        message = replace(run.message, state=state, failure=failure)
+        message = replace(run.message, state=state, failure=failure, work_duration_ms=work_duration_ms)
         run.message = message
         await self._log_usage(run, state, terminal)
         if state == "done" and not run.deleted:
@@ -1876,7 +1945,8 @@ class ChatService:
                 # A part changed during the awaits above (e.g. Undo of a «Я» edit, ``update_part``): save
                 # the run's latest message — no await between the last check and dropping the run.
                 while run.message is not message:
-                    message = replace(run.message, state=state, failure=failure)
+                    message = replace(run.message, state=state, failure=failure,
+                                      work_duration_ms=work_duration_ms)
                     run.message = message
                     await disk_call(self.repo.save_message, message)
                 if (state == "done" and not self._closing and not run.deleted
@@ -2097,6 +2167,7 @@ class ChatService:
     async def _shape_turn(self, engine: AgentEngine, model: str | None, effort: str | None,
                           edit: shaping.AnalysisEdit) -> tuple[str, Failed | None]:
         await self._check_model(engine.id, model, effort)
+        engine = self.background_engine(engine)
         turn = AgentTurn(new_id("shape"), (TurnMessage("user", edit.prompt),), shaping.INSTRUCTIONS,
                          tools=None, model=model, effort=effort, response_schema=shaping.SCHEMA)
         try:
@@ -2324,9 +2395,11 @@ def _outcome(terminal: Completed | Failed | None) -> tuple[MessageState, Failure
     if terminal.retry_at is not None:
         moment = terminal.retry_at if terminal.retry_at.tzinfo else terminal.retry_at.replace(tzinfo=UTC)
         retry_at = moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-    failure = Failure(terminal.kind, terminal.message, retry_at)
+    failure = Failure(terminal.kind, terminal.message, retry_at, terminal.code)
     if terminal.kind == "cancelled":
         return "cancelled", failure
+    if terminal.code is not None and terminal.permanent:
+        return "failed", failure
     if terminal.kind in _INTERRUPTING:
         return "interrupted", failure
     return "failed", failure

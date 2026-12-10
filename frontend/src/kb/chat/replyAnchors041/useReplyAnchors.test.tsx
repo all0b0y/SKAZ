@@ -18,7 +18,7 @@ const A3 = 'a3';
 interface AnchorSpec { id: string; top: number; height: number }
 
 function rect(top: number, height: number): DOMRect {
-  return { top, height, bottom: top + height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+  return { top, height, bottom: top + height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) };
 }
 
 function stubAnchor(log: HTMLElement, spec: AnchorSpec): void {
@@ -43,7 +43,7 @@ function makePrepare(anchors: Array<AnchorSpec>, opts: { scrollTop: number; view
     Object.defineProperty(log, 'scrollHeight', { get: () => height, configurable: true });
     Object.defineProperty(log, 'getBoundingClientRect', { value: () => rect(0, opts.viewport ?? 600), configurable: true });
     for (const spec of anchors) { stubAnchor(log, spec); }
-    log.scrollTo = scrollTo as unknown as HTMLElement['scrollTo'];
+    log.scrollTo = scrollTo;
     log.scrollTop = opts.scrollTop;
   };
   return { prepare, scrollTo, growTo };
@@ -169,15 +169,18 @@ describe('explicit navigation applies one smooth jump', () => {
   });
 });
 
+function setup() {
+  const made = makePrepare(
+    [{ id: A1, top: 0, height: 300 }, { id: A2, top: 1000, height: 300 }, { id: A3, top: 2000, height: 300 }],
+    { scrollTop: 1000, scrollHeight: 3000 },
+  );
+  const view = render(<Harness ids={[A1, A2, A3]} prepare={made.prepare} />);
+  return { scrollTo: made.scrollTo, view };
+}
+
+const consume = (event: Event) => { event.preventDefault(); };
+
 describe('↑/↓ navigate answers only outside inputs', () => {
-  function setup() {
-    const made = makePrepare(
-      [{ id: A1, top: 0, height: 300 }, { id: A2, top: 1000, height: 300 }, { id: A3, top: 2000, height: 300 }],
-      { scrollTop: 1000, scrollHeight: 3000 },
-    );
-    const view = render(<Harness ids={[A1, A2, A3]} prepare={made.prepare} />);
-    return { scrollTo: made.scrollTo, view };
-  }
 
   it('bare keys jump to the previous/next answer', () => {
     const { scrollTo: spy } = setup();
@@ -222,8 +225,8 @@ describe('↑/↓ navigate answers only outside inputs', () => {
 
   it('R1: a key event another handler already consumed is left alone', () => {
     const { scrollTo: spy } = setup();
-    const parent = log().parentElement as HTMLElement;
-    const consume = (event: Event) => { event.preventDefault(); };
+    const parent = log().parentElement;
+    if (!parent) { throw new Error('Missing log parent'); }
     parent.addEventListener('keydown', consume, true); // capture: runs before the log's handlers
     try {
       expect(fireEvent.keyDown(log(), { key: 'ArrowDown' })).toBe(false); // the consumer prevented it

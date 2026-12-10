@@ -20,15 +20,14 @@ export interface MiniDitherProps {
 export function MiniDither({ compact = false, reduced: forced, className }: MiniDitherProps) {
   const system = useReducedMotion();
   const reduced = forced ?? system ?? false;
-  const sceneRef = useRef<MiniScene | null>(null);
-  sceneRef.current ??= new MiniScene();
+  const [scene] = useState(() => new MiniScene());
   const [live, setLive] = useState(false);
   const liveRef = useRef(false);
   const set = (v: boolean) => { if (liveRef.current !== v) { liveRef.current = v; setLive(v); } };
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    sceneRef.current!.click(e.clientX - r.left, e.clientY - r.top);
+    scene.click(e.clientX - r.left, e.clientY - r.top);
     set(true);
   };
 
@@ -37,7 +36,7 @@ export function MiniDither({ compact = false, reduced: forced, className }: Mini
     <div className={cls} data-fx="mini" data-still={reduced ? 'true' : undefined} data-interactive={reduced ? undefined : 'true'}
       onPointerDown={reduced ? undefined : onPointerDown}>
       <FxCanvas className="kb-fx-mini" active={live && !reduced} reduced={reduced}
-        onFrame={(ctx, w, h, t, _dt, colors) => { if (!sceneRef.current!.draw(ctx, w, h, t, colors)) { set(false); } }} />
+        onFrame={(ctx, w, h, t, _dt, colors) => { if (!scene.draw(ctx, w, h, t, colors)) { set(false); } }} />
     </div>
   );
 }

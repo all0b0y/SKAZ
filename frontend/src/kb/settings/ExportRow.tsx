@@ -55,7 +55,7 @@ export function ExportRow() {
     }
   };
   const choose = async () => {
-    const path = await bridge.chooseExportFolder!().catch(() => null);
+    const path = await bridge.chooseExportFolder?.().catch(() => null);
     if (!path) { return; }
     setPhase({ kind: 'checking' });
     try {
@@ -86,7 +86,7 @@ export function ExportRow() {
         <>
           <span className="kb-status kb-status--ok" role="status"><Icon name="check" size={13} />{phase.text}</span>
           {bridge.showInFinder && (
-            <Button size="sm" variant="outline" onClick={async () => setOpened(await bridge.showInFinder!({ kind: 'export', path: phase.path }).catch(() => false))}>
+            <Button size="sm" variant="outline" onClick={() => { void bridge.showInFinder?.({ kind: 'export', path: phase.path }).then(setOpened, () => setOpened(false)); }}>
               Show in Finder
             </Button>
           )}

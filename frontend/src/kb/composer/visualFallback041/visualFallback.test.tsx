@@ -118,7 +118,7 @@ describe('visualFallback041 UI-B card and non-sending state machine', () => {
       />,
     );
     expect(card).toHaveTextContent('The video transcript is still available.');
-    expect(within(card).getByRole('button', { name: 'Continue with text only' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Continue with transcript only' })).toBeInTheDocument();
   });
 
   it('exposes chooseModelRef so blocked submit focuses Choose a model without sending', () => {

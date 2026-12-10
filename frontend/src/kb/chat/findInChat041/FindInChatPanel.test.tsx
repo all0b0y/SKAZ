@@ -63,7 +63,7 @@ function mockScroller() {
 function openFrom(target: HTMLElement, shortcut: KeyboardEventInit = { metaKey: true, key: 'f' }) {
   target.focus();
   expect(fireEvent.keyDown(target, shortcut)).toBe(false);
-  const input = screen.getByRole('textbox', { name: 'Text to find in this chat' }) as HTMLInputElement;
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Text to find in this chat' });
   expect(input).toHaveFocus();
   return input;
 }
@@ -83,6 +83,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const thread = (text: string) => (
+  <Conversation>
+    <Answer id="history"><p>Historic cache</p></Answer>
+    <Answer id="stream"><p>{text}</p></Answer>
+  </Conversation>
+);
+
 describe('chat find panel', () => {
   it('scopes the shortcut, navigates with buttons and keys, and restores input focus and selection', () => {
     render(<Conversation><Question>KV <b>cache</b></Question><Answer>KV Cache in history</Answer></Conversation>);
@@ -92,7 +99,7 @@ describe('chat find panel', () => {
     expect(fireEvent.keyDown(outside, { key: 'f', ctrlKey: true })).toBe(true);
     expect(screen.queryByRole('search')).toBeNull();
 
-    const draft = screen.getByRole('textbox', { name: 'Compose' }) as HTMLTextAreaElement;
+    const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Compose' });
     draft.focus();
     draft.setSelectionRange(2, 7, 'backward');
     scroll.scrollTop = 25;
@@ -216,12 +223,6 @@ describe('chat find panel', () => {
   });
 
   it('updates a streamed answer and preserves the active hit without walking earlier answers', async () => {
-    const thread = (text: string) => (
-      <Conversation>
-        <Answer id="history"><p>Historic cache</p></Answer>
-        <Answer id="stream"><p>{text}</p></Answer>
-      </Conversation>
-    );
     const { rerender } = render(thread('Live cache'));
     const history = screen.getByText('Historic cache');
     const input = openFrom(mockScroller());

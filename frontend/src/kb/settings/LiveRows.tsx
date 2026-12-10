@@ -5,12 +5,15 @@ import type { EngineId, KeyProviderId } from '../api/names';
 import { KbApiError, errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Segmented, Switch } from '../ui';
 import { ENGINE_NAME, ENGINE_ORDER, agentOf, startingChoice } from '../state/agents';
+import { NATIVE_ENGINE_ORDER } from '../state/bbAgentCatalog';
 import { effortLabel } from '../composer/AgentPicker';
 import { EngineBadge } from '../ui/EngineBadge';
 import { HEALTH_TO_SECTION } from '../state/settings';
 import { useAgents, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
 import { AgentCard } from './AgentCard';
+import { BbAgentSetup } from './BbAgentSetup';
+import { isBbProviderEngine } from '../../api/bbProviders';
 import { LANGUAGES, languageName } from './Languages';
 import { StippleStrip } from '../fx/stipple/StippleStrip';
 import { modelName } from '../composer/modelCatalog';
@@ -61,13 +64,15 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
               )}
               {p.actions.map((a) => (
                 <Button key={a.id} size="sm" variant={a.primary ? 'fill' : 'outline'} busy={busy === `${p.id}/${a.id}`}
-                  onClick={async () => {
-                    setBusy(`${p.id}/${a.id}`);
-                    const r = await settings.getState().healthAction(p.id, a.id);
-                    setBusy(null);
-                    setError(r.ok ? null : r.error);
-                    // A speech fix changes the service or the Soniox consent: the rows and Privacy follow.
-                    if (r.ok && section === 'rec') { await Promise.all([settings.getState().loadSpeech(), settings.getState().loadPrivacy()]); }
+                  onClick={() => {
+                    void (async () => {
+                      setBusy(`${p.id}/${a.id}`);
+                      const r = await settings.getState().healthAction(p.id, a.id);
+                      setBusy(null);
+                      setError(r.ok ? null : r.error);
+                      // A speech fix changes the service or the Soniox consent: the rows and Privacy follow.
+                      if (r.ok && section === 'rec') { await Promise.all([settings.getState().loadSpeech(), settings.getState().loadPrivacy()]); }
+                    })();
                   }}>{a.label}</Button>
               ))}
             </>
@@ -88,7 +93,27 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
 
 // ---- Accounts & keys -------------------------------------------------------------------------
 
+export function AgentSetupHint() {
+  const { agents, bridge } = useServices();
+  const engineOrder = bridge.bbProvider ? NATIVE_ENGINE_ORDER : ENGINE_ORDER;
+  const readError = useAgents((s) => s.agents ? s.error : null);
+  const noAgentReady = useAgents((s) => s.load === 'ready' && !s.error && engineOrder.every((id) => {
+    const agent = agentOf(s.agents, id);
+    return agent && agent.state !== 'ready' && agent.state !== 'preparing' && !s.checking[id] && !s.checkErrors[id]
+      && !agent.install_task && s.installs[id]?.task.state !== 'running' && s.signIns[id]?.state !== 'waiting';
+  }));
+  if (readError) { return <Failed error={readError} retry={() => void agents.getState().refresh()} />; }
+  return noAgentReady ? <Banner tone="warning" title="No agent is ready">
+    Sign in to an agent or follow its setup steps below to use it in chats and the wiki.
+  </Banner> : null;
+}
+
 export function AgentRow({ engine }: { engine: EngineId }) {
+  if (window.skaz?.bbProvider && isBbProviderEngine(engine)) { return <BbAgentSetup key={engine} engine={engine} />; }
+  return <LegacyAgentRow engine={engine} />;
+}
+
+function LegacyAgentRow({ engine }: { engine: EngineId }) {
   const agent = useAgents((s) => agentOf(s.agents, engine));
   const load = useAgents((s) => s.load);
   const error = useAgents((s) => s.error);
@@ -119,14 +144,16 @@ export function KeyRow({ provider }: { provider: KeyProviderId }) {
         if (e.key !== 'Escape') { return; }
         e.stopPropagation(); // QA A17: Esc leaves the key form; the typed key is dropped, Settings stays
         setEditing(false); setValue('');
-      }} onSubmit={async (e) => {
-        e.preventDefault();
-        if (!value.trim()) { return; }
-        setBusy('save');
-        const r = await settings.getState().saveKey(provider, value.trim());
-        setBusy(null);
-        show(r, 'Saved.');
-        if (r.ok) { setEditing(false); setValue(''); }
+      }} onSubmit={(e) => {
+        void (async () => {
+          e.preventDefault();
+          if (!value.trim()) { return; }
+          setBusy('save');
+          const r = await settings.getState().saveKey(provider, value.trim());
+          setBusy(null);
+          show(r, 'Saved.');
+          if (r.ok) { setEditing(false); setValue(''); }
+        })();
       }}>
         <label htmlFor={id} className="kb-visually-hidden">{KEY_NAME[provider]} key</label>
         <input id={id} className="kb-attachform__input kb-keyform__input" type="password" autoComplete="off" spellCheck={false}
@@ -141,13 +168,15 @@ export function KeyRow({ provider }: { provider: KeyProviderId }) {
     <>
       <span className={`kb-status kb-status--${status.tone}`}><Icon name={status.tone === 'ok' ? 'check' : status.tone === 'err' ? 'error' : 'warning'} size={13} />{status.text}</span>
       {row?.configured && (
-        <Button size="sm" variant="quiet" busy={busy === 'check'} onClick={async () => {
-          setBusy('check');
-          const r = await settings.getState().checkKey(provider);
-          setBusy(null);
-          const now = settings.getState().keys.value?.providers.find((p) => p.id === provider);
-          show(r, now?.valid === false ? undefined : 'The key works.');
-          if (r.ok && now?.valid === false) { show({ ok: false, error: 'The key didn’t work. Paste a new one.' }); }
+        <Button size="sm" variant="quiet" busy={busy === 'check'} onClick={() => {
+          void (async () => {
+            setBusy('check');
+            const r = await settings.getState().checkKey(provider);
+            setBusy(null);
+            const now = settings.getState().keys.value?.providers.find((p) => p.id === provider);
+            show(r, now?.valid === false ? undefined : 'The key works.');
+            if (r.ok && now?.valid === false) { show({ ok: false, error: 'The key didn’t work. Paste a new one.' }); }
+          })();
         }}>Check</Button>
       )}
       <Button size="sm" onClick={() => setEditing(true)}>{row?.configured ? 'Replace…' : 'Add key…'}</Button>
@@ -191,12 +220,14 @@ export function LocalWhisperRow({ offerDownload = false }: { offerDownload?: boo
   return (
     <>
       {status}
-      <Button size="sm" variant="fill" icon={m.state === 'failed' ? 'retry' : undefined} busy={busy} onClick={async () => {
-        setBusy(true);
-        const r = await settings.getState().healthAction('speech-local-model', action);
-        if (r.ok) { await settings.getState().loadSpeech(); }
-        setBusy(false);
-        show(r);
+      <Button size="sm" variant="fill" icon={m.state === 'failed' ? 'retry' : undefined} busy={busy} onClick={() => {
+        void (async () => {
+          setBusy(true);
+          const r = await settings.getState().healthAction('speech-local-model', action);
+          if (r.ok) { await settings.getState().loadSpeech(); }
+          setBusy(false);
+          show(r);
+        })();
       }}>
         {m.state === 'failed' ? 'Try again' : `Download${m.size_bytes ? ` · about ${decimalSize(m.size_bytes)}` : ''}`}
       </Button>
@@ -241,12 +272,14 @@ export function SpeechModelRow() {
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setAsking(false)}>Cancel</Button>
-          <Button variant="danger" icon="trash" onClick={async () => {
-            setAsking(false);
-            setBusy(true);
-            const r = await settings.getState().deleteLocalModel();
-            setBusy(false);
-            show(r.ok ? { ok: true } : r, r.ok ? (r.value > 0 ? `Deleted · ${decimalSize(r.value)} freed` : 'Deleted') : undefined);
+          <Button variant="danger" icon="trash" onClick={() => {
+            void (async () => {
+              setAsking(false);
+              setBusy(true);
+              const r = await settings.getState().deleteLocalModel();
+              setBusy(false);
+              show(r.ok ? { ok: true } : r, r.ok ? (r.value > 0 ? `Deleted · ${decimalSize(r.value)} freed` : 'Deleted') : undefined);
+            })();
           }}>Delete</Button>
         </footer>
       </Modal>
@@ -274,12 +307,18 @@ export function LocalDecisionsRow() {
   useEffect(() => { if (!decisions.value && !decisions.error) { void settings.getState().loadDecisions(); } }, [settings, decisions.value, decisions.error]);
   if (!decisions.value) { return decisions.error ? <Failed error={decisions.error} retry={() => void settings.getState().loadDecisions()} /> : <Reading />; }
   const l = decisions.value.local;
+  const updateDownload = async (action: 'cancel' | 'download') => {
+    setBusy(true);
+    const state = settings.getState();
+    show(await (action === 'cancel' ? state.cancelDecisionModel() : state.downloadDecisionModel()));
+    setBusy(false);
+  };
   if (l.state === 'ready' || l.state === 'running') { return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />{l.model_title} · downloaded</span>; }
   if (l.state === 'downloading') {
     return (
       <>
         <Progress value={l.progress} label="Downloading the decision model" />
-        <Button size="sm" variant="quiet" busy={busy} onClick={async () => { setBusy(true); show(await settings.getState().cancelDecisionModel()); setBusy(false); }}>Cancel</Button>
+        <Button size="sm" variant="quiet" busy={busy} onClick={() => void updateDownload('cancel')}>Cancel</Button>
         {result}
       </>
     );
@@ -287,7 +326,7 @@ export function LocalDecisionsRow() {
   return (
     <>
       {l.state === 'failed' && <span className="kb-status kb-status--err"><Icon name="error" size={13} />{l.message ?? 'Download failed'}</span>}
-      <Button size="sm" busy={busy} onClick={async () => { setBusy(true); show(await settings.getState().downloadDecisionModel()); setBusy(false); }}>
+      <Button size="sm" busy={busy} onClick={() => void updateDownload('download')}>
         {l.state === 'failed' ? 'Try again' : `Download · ${mb(l.total_bytes || l.required_bytes)}`}
       </Button>
       {result}
@@ -298,7 +337,8 @@ export function LocalDecisionsRow() {
 // ---- Models ------------------------------------------------------------------------------------
 
 export function DefaultAgentRow({ label }: { label: string }) {
-  const { agents } = useServices();
+  const { agents, bridge } = useServices();
+  const engineOrder = bridge.bbProvider ? NATIVE_ENGINE_ORDER : ENGINE_ORDER;
   const data = useAgents((s) => s.agents);
   const [result, show] = useResult();
   if (!data) { return <Reading />; }
@@ -306,11 +346,13 @@ export function DefaultAgentRow({ label }: { label: string }) {
   return (
     <>
       <Segmented<EngineId> label={label} size="sm" value={data.default}
-        onChange={async (v) => {
-          if (!ready.has(v)) { show({ ok: false, error: `${ENGINE_NAME[v]} isn’t connected — set it up in Accounts & keys.` }); return; }
-          show(await agents.getState().setDefault(v));
+        onChange={(v) => {
+          void (async () => {
+            if (!ready.has(v)) { show({ ok: false, error: `${ENGINE_NAME[v]} isn’t connected — set it up in Accounts & keys.` }); return; }
+            show(await agents.getState().setDefault(v));
+          })();
         }}
-        options={ENGINE_ORDER.map((e) => ({
+        options={engineOrder.map((e) => ({
           value: e, name: `${ENGINE_NAME[e]}${ready.has(e) ? '' : ' (not connected)'}`,
           label: <span className="kb-seg__agent"><EngineBadge engine={e} size={16} />{ENGINE_NAME[e].replace(' Agent', '')}</span>,
         }))} />
@@ -356,7 +398,9 @@ export function DecisionsRow({ label }: { label: string }) {
       show({ ok: false, error: 'Download the model first (Accounts & keys → On this computer).' });
       return;
     }
-    show(await settings.getState().setDecisionProvider({ provider, ...(cloudConsent ? { cloud_consent: true } : {}) }));
+    const update: Parameters<ReturnType<typeof settings.getState>['setDecisionProvider']>[0] = { provider };
+    if (cloudConsent) { update.cloud_consent = true; }
+    show(await settings.getState().setDecisionProvider(update));
   };
   return (
     <>
@@ -370,7 +414,7 @@ export function DecisionsRow({ label }: { label: string }) {
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setConsent(false)}>Cancel</Button>
-          <Button variant="fill" onClick={async () => { setConsent(false); await choose('openrouter_jev', true); }}>Allow and use</Button>
+          <Button variant="fill" onClick={() => { setConsent(false); void choose('openrouter_jev', true); }}>Allow and use</Button>
         </footer>
       </Modal>
     </>
@@ -388,7 +432,7 @@ export function AsrRow({ label }: { label: string }) {
     <>
       {/* The old app may have chosen OpenAI for speech; it is shown as is but not offered here. */}
       <Segmented<KbSpeechSettings['provider']> label={label} size="sm" value={speech.value.provider}
-        onChange={async (v) => { if (v !== 'openai') { show(await settings.getState().updateSpeech({ provider: v })); } }}
+        onChange={(v) => { void (async () => { if (v !== 'openai') { show(await settings.getState().updateSpeech({ provider: v })); } })(); }}
         options={[{ value: 'soniox', label: 'Soniox' }, { value: 'local_whisper', label: 'On this computer' },
           ...(speech.value.provider === 'openai' ? [{ value: 'openai' as const, label: 'OpenAI' }] : [])]} />
       {result}
@@ -424,7 +468,7 @@ export function SonioxConsentRow({ label }: { label: string }) {
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setAsking(false)}>Cancel</Button>
-          <Button variant="fill" onClick={async () => { setAsking(false); await set(true); }}>Allow</Button>
+          <Button variant="fill" onClick={() => { setAsking(false); void set(true); }}>Allow</Button>
         </footer>
       </Modal>
     </>
@@ -454,16 +498,18 @@ export function SpeechLanguagesRow({ labelledBy }: { labelledBy?: string } = {})
           const on = chosen.includes(l.code);
           return (
             <button key={l.code} type="button" className={`kb-tag${on ? ' is-on' : ''}`} aria-pressed={on}
-              onClick={async () => {
-                const next = on ? chosen.filter((c) => c !== l.code) : [...chosen, l.code];
-                if (!next.length) { show({ ok: false, error: 'Keep at least one language.' }); return; }
-                const turn = ++latest.current;
-                setPending(next);
-                const saved = queue.current.then(() => settings.getState().updateSpeech({ languages: next }));
-                queue.current = saved;
-                const r = await saved;
-                if (turn === latest.current) { setPending(null); }
-                show(r);
+              onClick={() => {
+                void (async () => {
+                  const next = on ? chosen.filter((c) => c !== l.code) : [...chosen, l.code];
+                  if (!next.length) { show({ ok: false, error: 'Keep at least one language.' }); return; }
+                  const turn = ++latest.current;
+                  setPending(next);
+                  const saved = queue.current.then(() => settings.getState().updateSpeech({ languages: next }));
+                  queue.current = saved;
+                  const r = await saved;
+                  if (turn === latest.current) { setPending(null); }
+                  show(r);
+                })();
               }}>
               {on && <Icon name="check" size={12} />}{l.name}
             </button>
@@ -487,9 +533,11 @@ export function TranslationRow({ optionPrefix = '' }: { optionPrefix?: string } 
     <>
       <label htmlFor={id} className="kb-visually-hidden">Default translation</label>
       <span className="kb-select">
-        <select id={id} value={value} onChange={async (e) => {
-          const v = e.target.value;
-          show(await settings.getState().updateSpeech(v ? { translate_by_default: true, translation_language: v } : { translate_by_default: false }));
+        <select id={id} value={value} onChange={(e) => {
+          void (async () => {
+            const v = e.target.value;
+            show(await settings.getState().updateSpeech(v ? { translate_by_default: true, translation_language: v } : { translate_by_default: false }));
+          })();
         }}>
           <option value="">No translation</option>
           {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{optionPrefix}{l.name}</option>)}
@@ -511,12 +559,13 @@ export function WikiLanguageRow() {
   const [result, show] = useResult();
   const id = useId();
   if (!wiki.value) { return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />; }
+  const { wiki_language: language } = wiki.value;
   return (
     <>
       <label htmlFor={id} className="kb-visually-hidden">Wiki language</label>
       <span className="kb-select">
-        <select id={id} value={wiki.value.wiki_language} onChange={async (e) => show(await settings.getState().updateWiki({ wiki_language: e.target.value }))}>
-          {!LANGUAGES.some((l) => l.code === wiki.value!.wiki_language) && <option value={wiki.value.wiki_language}>{languageName(wiki.value.wiki_language)}</option>}
+        <select id={id} value={language} onChange={(e) => void settings.getState().updateWiki({ wiki_language: e.target.value }).then(show)}>
+          {!LANGUAGES.some((l) => l.code === language) && <option value={language}>{languageName(language)}</option>}
           {LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
         </select>
         <Icon name="chevronDown" size={12} className="kb-select__chev" />
@@ -533,7 +582,7 @@ export function WikiSwitchRow({ field, label }: { field: WikiFlag; label: string
   if (!wiki.value) { return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />; }
   return (
     <>
-      <Switch label={label} checked={wiki.value[field] ?? false} onChange={async (v) => show(await settings.getState().updateWiki({ [field]: v }))} />
+      <Switch label={label} checked={wiki.value[field] ?? false} onChange={(v) => void settings.getState().updateWiki({ [field]: v }).then(show)} />
       {result}
     </>
   );
@@ -550,7 +599,7 @@ export function SkillSwitchRow({ skillId, label }: { skillId: string; label: str
   if (!skill) { return skills.error ? <Failed error={skills.error} retry={() => void settings.getState().loadSkills()} /> : <Reading />; }
   return (
     <>
-      <Switch label={label} checked={skill.enabled} onChange={async (v) => show(await settings.getState().setSkillEnabled(skillId, v))} />
+      <Switch label={label} checked={skill.enabled} onChange={(v) => void settings.getState().setSkillEnabled(skillId, v).then(show)} />
       {result}
     </>
   );
@@ -576,9 +625,11 @@ export function BackgroundLinksRow({ label }: { label: string }) {
   if (!wiki.value) { return wiki.error ? <Failed error={wiki.error} retry={() => void settings.getState().loadWiki()} /> : <Reading />; }
   return (
     <>
-      <Switch label={label} checked={wiki.value.background_connections} onChange={async (v) => {
-        if (v) { setAsking(true); return; }
-        show(await settings.getState().updateWiki({ background_connections: false }));
+      <Switch label={label} checked={wiki.value.background_connections} onChange={(v) => {
+        void (async () => {
+          if (v) { setAsking(true); return; }
+          show(await settings.getState().updateWiki({ background_connections: false }));
+        })();
       }} />
       {result}
       <Modal open={asking} onClose={() => setAsking(false)} title="Look for connections in the background?" className="kb-confirm" testId="confirm-bg-links">
@@ -587,7 +638,7 @@ export function BackgroundLinksRow({ label }: { label: string }) {
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setAsking(false)}>Cancel</Button>
-          <Button variant="fill" onClick={async () => { setAsking(false); show(await settings.getState().updateWiki({ background_connections: true })); }}>Allow</Button>
+          <Button variant="fill" onClick={() => { setAsking(false); void settings.getState().updateWiki({ background_connections: true }).then(show); }}>Allow</Button>
         </footer>
       </Modal>
     </>
@@ -601,17 +652,19 @@ export function FindLinksNowRow() {
   const [msg, setMsg] = useState<{ text: string; error: boolean; agent?: boolean } | null>(null);
   return (
     <>
-      <Button size="sm" icon="graph" busy={busy} onClick={async () => {
-        setBusy(true);
-        try {
-          await client.call('POST /kb/wiki/connections/find');
-          setMsg({ text: 'Started. Found connections arrive as notifications.', error: false });
-        } catch (error) {
-          // 409: no ready agent — nothing started (QA A13); the fix is one click away.
-          setMsg({ text: errorText(error), error: true, agent: error instanceof KbApiError && error.status === 409 && /agent/i.test(error.detail) });
-        } finally {
-          setBusy(false);
-        }
+      <Button size="sm" icon="graph" busy={busy} onClick={() => {
+        void (async () => {
+          setBusy(true);
+          try {
+            await client.call('POST /kb/wiki/connections/find');
+            setMsg({ text: 'Started. Found connections arrive as notifications.', error: false });
+          } catch (error) {
+            // 409: no ready agent — nothing started (QA A13); the fix is one click away.
+            setMsg({ text: errorText(error), error: true, agent: error instanceof KbApiError && error.status === 409 && /agent/i.test(error.detail) });
+          } finally {
+            setBusy(false);
+          }
+        })();
       }}>Find now</Button>
       {msg && <span className={msg.error ? 'kb-inline-error kb-inline-error--flat' : 'kb-muted'} role={msg.error ? 'alert' : 'status'}>{msg.text}</span>}
       {msg?.agent && <Button size="sm" variant="outline" onClick={() => toSection('conn')}>Open Accounts &amp; keys</Button>}
@@ -621,16 +674,17 @@ export function FindLinksNowRow() {
 
 // ---- Privacy & About -------------------------------------------------------------------------
 
-const FLOW_MATCH: Record<string, RegExp> = {
-  'p-soniox': /soniox/i,
-  'p-agent': /agent|codex|claude|hermes/i,
-  'p-openrouter': /openrouter/i,
-  'p-local': /computer|local|mac/i,
-};
+const FLOW_MATCH = new Map([
+  ['p-soniox', /soniox/i],
+  ['p-agent', /agent|codex|claude|hermes/i],
+  ['p-openrouter', /openrouter/i],
+  ['p-local', /computer|local|mac/i],
+]);
 
 export function PrivacyRow({ rowId, fallback }: { rowId: string; fallback: string }) {
   const privacy = useSettings((s) => s.privacy);
-  const flow = privacy.value?.flows.find((f) => FLOW_MATCH[rowId]?.test(f.where));
+  const matcher = FLOW_MATCH.get(rowId);
+  const flow = privacy.value?.flows.find((f) => matcher?.test(f.where));
   if (!flow) { return <span className="kb-muted">{fallback}</span>; }
   return (
     <span className="kb-flow">

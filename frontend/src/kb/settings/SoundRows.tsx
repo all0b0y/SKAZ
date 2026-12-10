@@ -32,7 +32,7 @@ function useMediaAccess(): MediaAccess | null {
   useEffect(() => {
     let live = true;
     if (!bridge.mediaAccess) { return undefined; }
-    const read = () => { void bridge.mediaAccess!().then((a) => { if (live) { setAccess(a); } }, () => undefined); };
+    const read = () => { void bridge.mediaAccess?.().then((a) => { if (live) { setAccess(a); } }, () => undefined); };
     read();
     // Back from System Settings: the state may have changed there.
     window.addEventListener('focus', read);
@@ -50,7 +50,7 @@ function PrivacyButton({ pane }: { pane: 'microphone' | 'system-audio' }) {
   return (
     <>
       <Button size="sm" variant="outline" icon="settings"
-        onClick={async () => setFailed(!(await bridge.openSystemAudioSettings!(pane).catch(() => false)))}>
+        onClick={() => { void bridge.openSystemAudioSettings?.(pane).then((opened) => setFailed(!opened), () => setFailed(true)); }}>
         Open System Settings
       </Button>
       {failed && <span className="kb-inline-error kb-inline-error--flat" role="alert">System Settings couldn’t be opened. Open it from the Apple menu.</span>}
@@ -91,7 +91,7 @@ function useMicLevel(deviceId: string, active: boolean): MeterState {
       (close) => { if (live) { stop = close; setState((s) => (s.kind === 'opening' ? { kind: 'live', level: 0 } : s)); } else { close(); } },
       (error: unknown) => {
         if (!live) { return; }
-        const name = (error as { name?: string } | null)?.name ?? '';
+        const name = typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined;
         if (name === 'NotAllowedError' || name === 'SecurityError') { setState({ kind: 'denied' }); }
         else { setState({ kind: 'failed', reason: error instanceof Error && error.message ? error.message : 'The microphone couldn’t be opened.' }); }
       },
@@ -196,7 +196,7 @@ function useSystemAudioCheck(): [SystemCheck, () => void] {
       },
       (error: unknown) => {
         done = true;
-        const name = (error as { name?: string } | null)?.name ?? '';
+        const name = typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined;
         finish(name === 'NotAllowedError' || name === 'SecurityError' ? { kind: 'denied' }
           : { kind: 'failed', reason: error instanceof Error && error.message ? error.message : 'Computer audio couldn’t be opened.' });
       },

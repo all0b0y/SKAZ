@@ -38,7 +38,7 @@ from .execution import (
     retry_unsent,
     run_wiki_turn,
 )
-from .jobs import IngestScope, JobRepository, JobStep, agent_failure_code, agent_failure_text
+from .jobs import CONTEXT_LIMIT, IngestScope, JobRepository, JobStep, agent_failure_code, agent_failure_text
 from .matching import (
     AgentNeeded,
     Candidate,
@@ -60,6 +60,7 @@ from .model import (
     parse_answer,
 )
 from .pages import match_key
+from .partial import PartialWikiBlock
 from .protocols import (
     ConceptUpdateHook,
     InstructionDetector,
@@ -293,6 +294,20 @@ class IngestRun:
         self._sent_failures = 0
         #: Statements the duplicate filter merged into kept ones (WR3), for the journal.
         self._duplicates = 0
+        self._note_drafts: list[DraftSection] = []
+        self._concept_drafts: list[ConceptDraft] = []
+
+    def partial_wiki(self) -> tuple[PartialWikiBlock, ...]:
+        """Return checked, cited blocks only. Once saving starts this run is not a preview."""
+        if self.writing:
+            return ()
+        sections = [(section.title, section.blocks) for section in self._note_drafts]
+        sections.extend((draft.display_title, draft.blocks) for draft in self._concept_drafts
+                        if any(block.kind == "from_source" for block in draft.blocks))
+        verified = [(title, block) for title, blocks in sections for block in blocks if block.quotes]
+        return tuple(PartialWikiBlock(id=f"partial-{index}", kind=block.kind, section=title,
+                                      text=block.text, quotes=block.quotes)
+                     for index, (title, block) in enumerate(verified, start=1))
 
     # -- bookkeeping --------------------------------------------------------
 
@@ -337,11 +352,13 @@ class IngestRun:
             if terminal.retry_at is not None:
                 when = f" It should work again after {terminal.retry_at.isoformat()}."
             reason = agent_failure_text(terminal.kind, terminal.message) + when
+            if terminal.code is not None and terminal.permanent:
+                raise IngestFailed(terminal.message, terminal.code)
             if terminal.kind == "limit":
                 from .jobs import EngineLimited
 
                 raise EngineLimited(self.engine.id, terminal.retry_at)
-            if terminal.kind in STOP_KINDS:
+            if terminal.retry_blocked or terminal.kind in STOP_KINDS:
                 raise IngestFailed(reason, agent_failure_code(terminal.kind))
             if never_sent(terminal):
                 if retry_unsent(terminal) and unsent < self.limits.transient_retries:
@@ -468,6 +485,12 @@ class IngestRun:
                     text = await self._ask(instructions, messages, schema, live)
                     parsed = parse_answer(text, model)
                     await live.finish(parsed)
+                except IngestFailed as error:
+                    if error.code == CONTEXT_LIMIT and live.items:
+                        # Only complete streamed items are parsed here. The consumer runs the
+                        # same quote and output checks as on an uninterrupted answer.
+                        yield live.cut(model)
+                    raise
                 except Looping as error:
                     looped = error
                     parsed = live.cut(model)
@@ -604,7 +627,7 @@ class IngestRun:
         fragments = source.by_seg()
         operation = _Operation("notes")
         instructions = prompts.instructions_for(prompts.NOTES_INSTRUCTIONS, self.language)
-        sections: list[DraftSection] = []
+        sections = self._note_drafts
         live = self._live(operation, "sections", SectionOut, "notes_sections")
         for index, part in enumerate(parts, start=1):
             earlier = [section.title for section in sections]
@@ -652,7 +675,7 @@ class IngestRun:
         fragments = source.by_seg()
         operation = _Operation("concepts")
         instructions = prompts.instructions_for(prompts.CONCEPTS_INSTRUCTIONS, self.language)
-        drafts: list[ConceptDraft] = []
+        drafts = self._concept_drafts
         live = self._live(operation, "concepts", ConceptOut, "concepts_streamed")
         for index, part in enumerate(parts, start=1):
             known = [draft.display_title for draft in drafts]

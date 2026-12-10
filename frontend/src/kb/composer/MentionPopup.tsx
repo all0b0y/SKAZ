@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KbMentions, KbRef } from '../../api/kb/types.gen';
 import { Icon } from '../ui';
 import type { IconName } from '../ui';
@@ -12,16 +12,16 @@ export interface MentionOption {
   group: 'Decks' | 'Tests' | 'Wiki' | 'Materials' | 'Chats';
 }
 
-const PAGE_META: Record<string, { icon: IconName; meta: string }> = {
+const PAGE_META = new Map<string, Pick<MentionOption, 'icon' | 'meta'>>(Object.entries({
   concept: { icon: 'concept', meta: 'concept' },
   note: { icon: 'note', meta: 'notes' },
   analysis: { icon: 'analysis', meta: 'analysis' },
   folder: { icon: 'folder', meta: 'folder overview' },
   deck: { icon: 'deck', meta: 'deck' },
   test: { icon: 'test', meta: 'test' },
-};
+}));
 
-const PAGE_GROUP: Record<string, MentionOption['group']> = { deck: 'Decks', test: 'Tests' };
+const PAGE_GROUP = new Map<string, MentionOption['group']>([['deck', 'Decks'], ['test', 'Tests']]);
 const GROUP_ORDER: ReadonlyArray<MentionOption['group']> = ['Decks', 'Tests', 'Wiki'];
 
 /**
@@ -32,8 +32,8 @@ export function mentionOptions(res: KbMentions | null,
   material: (id: string) => { icon: IconName; folder: string } | undefined = () => undefined): Array<MentionOption> {
   if (!res) { return []; }
   const pages = res.pages.map((p): MentionOption => ({
-    ref: { type: 'page', id: p.id, title: p.title }, icon: PAGE_META[p.kind]?.icon ?? 'wiki', meta: PAGE_META[p.kind]?.meta ?? 'page',
-    group: PAGE_GROUP[p.kind] ?? 'Wiki',
+    ref: { type: 'page', id: p.id, title: p.title }, icon: PAGE_META.get(p.kind)?.icon ?? 'wiki', meta: PAGE_META.get(p.kind)?.meta ?? 'page',
+    group: PAGE_GROUP.get(p.kind) ?? 'Wiki',
   }));
   return [
     ...GROUP_ORDER.flatMap((group) => pages.filter((o) => o.group === group)),
@@ -51,11 +51,13 @@ export function useMentions(query: string | null): { options: Array<MentionOptio
   const materials = useLibrary((s) => s.materials);
   const folders = useLibrary((s) => s.folders);
   const lookup = useRef<(id: string) => { icon: IconName; folder: string } | undefined>(() => undefined);
-  lookup.current = (id) => {
-    const m = materials.find((x) => x.id === id);
-    if (!m) { return undefined; }
-    return { icon: KIND_ICON[m.kind], folder: folders.find((f) => f.id === m.folder_id)?.name ?? 'material' };
-  };
+  useLayoutEffect(() => {
+    lookup.current = (id) => {
+      const m = materials.find((x) => x.id === id);
+      if (!m) { return undefined; }
+      return { icon: KIND_ICON[m.kind], folder: folders.find((f) => f.id === m.folder_id)?.name ?? 'material' };
+    };
+  }, [materials, folders]);
   const [state, setState] = useState<{ options: Array<MentionOption>; loading: boolean; error: string | null }>({ options: [], loading: false, error: null });
   useEffect(() => {
     if (query === null) { setState({ options: [], loading: false, error: null }); return undefined; }
@@ -86,7 +88,6 @@ export function MentionPopup({ id, options, active, loading, error, onPick, onHo
   useEffect(() => {
     document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [id, active, options]);
-  let lastGroup = '';
   return (
     <div className="kb-mentions" data-testid="mention-popup">
       {error && <p className="kb-mentions__note" role="status">{error}</p>}
@@ -101,8 +102,7 @@ export function MentionPopup({ id, options, active, loading, error, onPick, onHo
         </li>}
         {options.map((o, position) => {
           const i = position + (onFiles ? 1 : 0);
-          const head = o.group !== lastGroup ? o.group : null;
-          lastGroup = o.group;
+          const head = o.group !== options[position - 1]?.group ? o.group : null;
           return (
             <li key={`${o.ref.type}-${o.ref.id}`} role="presentation">
               {head && <div className="kb-mentions__group" role="presentation">{head}</div>}

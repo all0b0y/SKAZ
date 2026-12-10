@@ -17,13 +17,22 @@ const frame = (now: number) => {
   act(() => { q.forEach((f) => f.cb(now)); });
 };
 
+type BackdropContext = Pick<CanvasRenderingContext2D,
+  'canvas' | 'setTransform' | 'clearRect' | 'imageSmoothingEnabled' | 'drawImage'> & {
+  createImageData: (width: number, height: number) => ImageData;
+  putImageData: (image: ImageData, x: number, y: number) => void;
+};
+
+// Limit the mock to the 2D context operations this suite exercises.
+const canvasHost: { getContext: (type: '2d') => BackdropContext | null } = HTMLCanvasElement.prototype;
+
 /** Enough 2D surface for FxCanvas and the scene; every drawn frame is one putImageData. */
 const sceneCtx = () => ({
-  setTransform: vi.fn(), clearRect: vi.fn(), canvas: null as unknown, imageSmoothingEnabled: true,
-  createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-  putImageData: vi.fn(),
+  setTransform: vi.fn(), clearRect: vi.fn(), canvas: document.createElement('canvas'), imageSmoothingEnabled: true,
+  createImageData: (w: number, h: number): ImageData => ({ width: w, height: h, colorSpace: 'srgb', data: new Uint8ClampedArray(w * h * 4) }),
+  putImageData: vi.fn<BackdropContext['putImageData']>(),
   drawImage: vi.fn(),
-});
+} satisfies BackdropContext);
 let ctx = sceneCtx();
 
 beforeEach(() => {
@@ -31,11 +40,12 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { const id = nextId++; queue.push({ id, cb }); return id; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => { queue = queue.filter((f) => f.id !== id); });
   ctx = sceneCtx();
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+  vi.spyOn(canvasHost, 'getContext').mockImplementation(function (this: HTMLCanvasElement, type: string) {
+    if (type !== '2d') { throw new Error(`Unexpected canvas context ${type}`); }
     ctx.canvas = this;
-    return ctx as unknown as CanvasRenderingContext2D;
-  } as unknown as HTMLCanvasElement['getContext']);
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 900, height: 600 } as DOMRect);
+    return ctx;
+  });
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 600));
 });
 
 afterEach(() => {
@@ -95,12 +105,12 @@ describe('ChatBackdrop runtime', () => {
     expect(queue).toHaveLength(0);
     const n = draws();
     expect(n).toBeGreaterThanOrEqual(1);
-    const firstFrame = ctx.putImageData.mock.calls[0]![0] as ImageData;
+    const firstFrame = ctx.putImageData.mock.calls[0]![0];
     const pixels = Array.from(firstFrame.data);
     rerender(<ChatBackdrop working={false} active reduced />);
     rerender(<ChatBackdrop working active reduced />);
     expect(queue).toHaveLength(0);
-    expect(Array.from((ctx.putImageData.mock.calls.at(-1)![0] as ImageData).data)).toEqual(pixels);
+    expect(Array.from((ctx.putImageData.mock.calls.at(-1)![0]).data)).toEqual(pixels);
   });
 
   it('a hidden chat view runs no loop, even while the agent works', () => {

@@ -70,7 +70,8 @@ describe('P1b: the twelve other blocks', () => {
     const { chat } = await openAnswer(BLOCKS.map((block, i) => part(`blk-${i}`, block)));
     for (const [i, block] of BLOCKS.entries()) {
       const renderer = rendererOf(block);
-      const region = chat.querySelector(`[data-block-id="blk-${i}"]`) as HTMLElement;
+      const region = chat.querySelector<HTMLElement>(`[data-block-id="blk-${i}"]`);
+      if (!region) { throw new Error(`Missing answer block ${i}`); }
       expect(region).toHaveAttribute('data-kind', block.kind);
       expect(region).toHaveAccessibleName(block.title ? `${renderer.name}: ${block.title}` : renderer.name);
       const drawn = Array.from(region.querySelectorAll('[data-item-id]')).map((el) => el.getAttribute('data-item-id'));
@@ -107,7 +108,8 @@ describe('P1b: the twelve other blocks', () => {
   });
 
   it('the hierarchy is rebuilt from its flat reading order; initials are the first letters', () => {
-    const block = BLOCKS[5] as Extract<BlockData, { kind: 'hierarchy' }>;
+    const block = BLOCKS[5];
+    if (block?.kind !== 'hierarchy') { throw new Error('Missing hierarchy fixture'); }
     const tree = hierarchyTree(block.nodes);
     expect(tree.map((t) => [t.node.id, t.children.map((c) => [c.node.id, c.children.map((g) => g.node.id)])])).toEqual([
       ['n1', [['n1-1', ['n1-1-1']], ['n1-2', []]]]]);
@@ -140,16 +142,20 @@ describe('P1b: Copy as Markdown and the answer', () => {
       part('blk-1', BLOCKS[1]!, { markdown: '**Verdict:** Choose Raft [Textbook · p. 31]' }),
       { type: 'text', text: 'End.' },
     ];
-    expect(answerCitations(parts as never).map((c) => c.material_id)).toEqual(['m1', 'm1', 'm2']);
-    expect(plainText(parts as never)).toBe('Intro Lecture 8\n\n**Verdict:** Choose Raft [Textbook · p. 31]\n\nEnd.');
+    expect(answerCitations(parts).map((c) => c.material_id)).toEqual(['m1', 'm1', 'm2']);
+    expect(plainText(parts)).toBe('Intro Lecture 8\n\n**Verdict:** Choose Raft [Textbook · p. 31]\n\nEnd.');
   });
 
   it('a block cited only from a block shows in «Sources · N»', async () => {
-    const { chat } = await openAnswer([part('blk-1', BLOCKS[1]!, { sources: [BOOK], block: { ...BLOCKS[1]!, verdict: { id: 'v', src: [0], agent: false, text: 'x', reason: null } } as BlockData })]);
+    const verdict = BLOCKS[1];
+    if (verdict?.kind !== 'verdict') { throw new Error('Missing verdict fixture'); }
+    const { chat } = await openAnswer([part('blk-1', verdict, { sources: [BOOK], block: { ...verdict, verdict: { id: 'v', src: [0], agent: false, text: 'x', reason: null } } })]);
     const article = within(chat).getAllByRole('article', { name: 'Answer' }).at(-1)!;
     expect(within(article).getByRole('button', { name: /^Sources · 1/ })).toBeInTheDocument();
   });
 });
+
+const inline = (text: string) => ({ kind: 'inline' as const, pieces: [text], slots: [] });
 
 describe('P1b: composition (decision 2)', () => {
   const a = part('a', BLOCKS[0]!);
@@ -158,7 +164,6 @@ describe('P1b: composition (decision 2)', () => {
   const d = part('d', BLOCKS[1]!, { beside: true });
 
   it('folds blocks that follow each other into rows and arrows; text between keeps them apart', () => {
-    const inline = (text: string) => ({ kind: 'inline' as const, pieces: [text], slots: [] });
     const blocks = [inline('Intro'), { kind: 'answer' as const, part: a }, inline('\n'), { kind: 'answer' as const, part: b },
       { kind: 'answer' as const, part: c }, inline('Between.'), { kind: 'answer' as const, part: d }];
     const out = composeBlocks(blocks);

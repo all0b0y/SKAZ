@@ -32,7 +32,7 @@ export function pixelField(nx: number, ny: number): PixelField {
       if (v > max) { max = v; }
     }
   }
-  if (max > 0) { for (let i = 0; i < values.length; i++) { values[i] = values[i]! / max; } }
+  if (max > 0) { for (let i = 0; i < values.length; i++) { values[i] = (values[i] ?? Number.NaN) / max; } }
   return { nx, ny, values };
 }
 
@@ -48,7 +48,7 @@ export function pixelThreshold(p: number): number {
  * reverse order (FIX2 C-L3: never a jump back to an empty cover at p = 0). `done` = this phase's
  * picture is complete (the swap timer in usePixelSwap ends it).
  */
-export function pixelFrame(phase: PixelPhase, elapsed: number, rewindFrom: number | null): { threshold: number; covering: boolean; done: boolean } {
+export function pixelFrame(phase: PixelPhase, elapsed: number, rewindFrom: number | null) {
   const t = Math.max(0, elapsed) / PIXEL_HALF_MS;
   if (phase === 'cover' && rewindFrom !== null) {
     const p = Math.max(0, rewindFrom - t);
@@ -76,7 +76,7 @@ export function drawPixelCover(ctx: CanvasRenderingContext2D | null, field: Pixe
   const { nx, ny, values } = field;
   for (let y = 0; y < ny; y++) {
     for (let x = 0; x < nx; x++) {
-      const v = values[y * nx + x]!;
+      const v = values[y * nx + x] ?? Number.NaN;
       const on = cover ? v < threshold : v >= threshold;
       if (!on) { continue; }
       ctx.fillStyle = pane;

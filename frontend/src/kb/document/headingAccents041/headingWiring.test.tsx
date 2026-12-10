@@ -204,8 +204,9 @@ describe('G1: the shared Markdown renderer decorates only a host that opts in', 
   it('the chat reply host opts in: its main heading opens with `//`, deeper levels are untouched', () => {
     const pieces: Array<string | number> = ['# Only words\n\n## Small\n\nBody.'];
     const { container } = render(<InlineMarkdown pieces={pieces} slot={() => null} />);
-    const heads = [...container.querySelectorAll('h3, h4')] as [HTMLElement, HTMLElement];
+    const heads = [...container.querySelectorAll('h3, h4')];
     const [main, small] = heads;
+    if (!main || !small) { throw new Error("Expected both headings"); }
     expect(main.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('slashes');
     expect(main.textContent).toBe('Only words');
     expect(small.querySelector('.kb-ham')).toBeNull();

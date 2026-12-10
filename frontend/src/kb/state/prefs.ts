@@ -35,6 +35,7 @@ export const WIKI_OPEN_DEFAULT: WikiOpen = { concept: true, note: false, analysi
 export interface Prefs {
   theme: ThemePref;
   textSize: TextSize;
+  chatTextSize: TextSize;
   section: Section;
   sideOpen: boolean;
   sideWidth: number;
@@ -56,6 +57,7 @@ export const PREFS_KEY = 'skaz.kb.prefs';
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
   textSize: 'm',
+  chatTextSize: 'm',
   section: 'chats',
   sideOpen: true,
   sideWidth: SIDE_DEFAULT,
@@ -72,41 +74,49 @@ const clamp = (n: unknown, lo: number, hi: number, fallback: number): number =>
   typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : fallback;
 
 const oneOf = <T extends string>(v: unknown, all: ReadonlyArray<T>, fallback: T): T =>
-  typeof v === 'string' && (all as ReadonlyArray<string>).includes(v) ? (v as T) : fallback;
+  all.find((value) => value === v) ?? fallback;
 
 /** Each kind's fold: a stored boolean, or its default (anything else is ignored). */
 function readWikiOpen(v: unknown): WikiOpen {
-  const raw = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-  return Object.fromEntries(WIKI_KINDS.map((k) => [k, typeof raw[k] === 'boolean' ? raw[k] : WIKI_OPEN_DEFAULT[k]])) as Record<WikiKind, boolean>;
+  const open = { ...WIKI_OPEN_DEFAULT };
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    for (const kind of WIKI_KINDS) {
+      const value: unknown = Object.getOwnPropertyDescriptor(v, kind)?.value;
+      if (typeof value === 'boolean') { open[kind] = value; }
+    }
+  }
+  return open;
 }
 
 /** Read and validate stored prefs; anything unknown or out of range falls back to the default. */
 export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
-  let raw: Record<string, unknown> = {};
+  let raw: unknown;
   try {
     const text = storage?.getItem(PREFS_KEY);
     if (text) {
-      const parsed: unknown = JSON.parse(text);
-      if (parsed && typeof parsed === 'object') { raw = parsed as Record<string, unknown>; }
+      raw = JSON.parse(text);
     }
   } catch {
-    raw = {};
+    raw = undefined;
   }
+  const data = raw && typeof raw === 'object' ? raw : {};
+  const sideOpen = 'sideOpen' in data ? data.sideOpen : undefined;
   return {
-    theme: oneOf(raw.theme, ['system', 'light', 'dark'] as const, DEFAULT_PREFS.theme),
-    textSize: oneOf(raw.textSize, ['s', 'm', 'l'] as const, DEFAULT_PREFS.textSize),
-    section: oneOf(raw.section, ['chats', 'materials', 'wiki', 'explore', 'study', 'graph', 'notifications'] as const, DEFAULT_PREFS.section),
-    sideOpen: typeof raw.sideOpen === 'boolean' ? raw.sideOpen : DEFAULT_PREFS.sideOpen,
-    sideWidth: clamp(raw.sideWidth, SIDE_MIN, SIDE_MAX, SIDE_DEFAULT),
-    rightWidth: clamp(raw.rightWidth, RIGHT_MIN, RIGHT_MAX, RIGHT_DEFAULT),
-    exploreListWidth: clamp(raw.exploreListWidth, EXPLORE_LIST_MIN, EXPLORE_LIST_MAX, EXPLORE_LIST_DEFAULT),
-    onboardingDone: raw.onboardingDone === true,
-    wikiOpen: readWikiOpen(raw.wikiOpen),
-    base: oneOf(raw.base, BASES.map((o) => o.value), DEFAULT_PREFS.base),
-    accent: oneOf(raw.accent, ACCENTS.map((o) => o.value), DEFAULT_PREFS.accent),
-    density: oneOf(raw.density, DENSITIES.map((o) => o.value), DEFAULT_PREFS.density),
-    motion: oneOf(raw.motion, MOTIONS.map((o) => o.value), DEFAULT_PREFS.motion),
-    sounds: oneOf(raw.sounds, SOUNDS.map((o) => o.value), DEFAULT_PREFS.sounds),
+    theme: oneOf(('theme' in data ? data.theme : undefined), ['system', 'light', 'dark'] as const, DEFAULT_PREFS.theme),
+    textSize: oneOf(('textSize' in data ? data.textSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.textSize),
+    chatTextSize: oneOf(('chatTextSize' in data ? data.chatTextSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.chatTextSize),
+    section: oneOf(('section' in data ? data.section : undefined), ['chats', 'materials', 'wiki', 'explore', 'study', 'graph', 'notifications'] as const, DEFAULT_PREFS.section),
+    sideOpen: typeof sideOpen === 'boolean' ? sideOpen : DEFAULT_PREFS.sideOpen,
+    sideWidth: clamp(('sideWidth' in data ? data.sideWidth : undefined), SIDE_MIN, SIDE_MAX, SIDE_DEFAULT),
+    rightWidth: clamp(('rightWidth' in data ? data.rightWidth : undefined), RIGHT_MIN, RIGHT_MAX, RIGHT_DEFAULT),
+    exploreListWidth: clamp(('exploreListWidth' in data ? data.exploreListWidth : undefined), EXPLORE_LIST_MIN, EXPLORE_LIST_MAX, EXPLORE_LIST_DEFAULT),
+    onboardingDone: 'onboardingDone' in data && data.onboardingDone === true,
+    wikiOpen: readWikiOpen(('wikiOpen' in data ? data.wikiOpen : undefined)),
+    base: oneOf(('base' in data ? data.base : undefined), BASES.map((o) => o.value), DEFAULT_PREFS.base),
+    accent: oneOf(('accent' in data ? data.accent : undefined), ACCENTS.map((o) => o.value), DEFAULT_PREFS.accent),
+    density: oneOf(('density' in data ? data.density : undefined), DENSITIES.map((o) => o.value), DEFAULT_PREFS.density),
+    motion: oneOf(('motion' in data ? data.motion : undefined), MOTIONS.map((o) => o.value), DEFAULT_PREFS.motion),
+    sounds: oneOf(('sounds' in data ? data.sounds : undefined), SOUNDS.map((o) => o.value), DEFAULT_PREFS.sounds),
   };
 }
 
@@ -132,7 +142,7 @@ export function createPrefsStore(storage: Storage | null): PrefsStore {
   }));
   store.subscribe((state) => {
     const data: Prefs = {
-      theme: state.theme, textSize: state.textSize, section: state.section, sideOpen: state.sideOpen,
+      theme: state.theme, textSize: state.textSize, chatTextSize: state.chatTextSize, section: state.section, sideOpen: state.sideOpen,
       sideWidth: state.sideWidth, rightWidth: state.rightWidth, exploreListWidth: state.exploreListWidth,
       onboardingDone: state.onboardingDone, wikiOpen: state.wikiOpen,
       base: state.base, accent: state.accent, density: state.density, motion: state.motion, sounds: state.sounds,

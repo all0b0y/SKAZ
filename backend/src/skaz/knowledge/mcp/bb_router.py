@@ -1,0 +1,180 @@
+"""Backend-authenticated control plane used by Electron main only."""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Annotated, ParamSpec, TypeVar, cast
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+
+from ..api.deps import kb_call
+from ..api.schemas import KbCitation
+from ..api.schemas_chats import KbSavedAnalysis
+from ..skills.settings import is_enabled
+from .bb_adoptions import BbAdoption
+from .bb_batch_export import router as batch_export_router
+from .bb_bindings import BbBindingConflict
+from .bb_capabilities import router as capabilities_router
+from .bb_chat_actions import BbChatExport, export, save
+from .bb_citations import resolve_citations
+from .bb_compose import compose
+from .bb_deletions import deletion_action, pending_deletions
+from .bb_models import (
+    BbActivate,
+    BbBind,
+    BbBinding,
+    BbCitations,
+    BbCompose,
+    BbRevoke,
+    BbSaveAnswer,
+    BbSetScope,
+    BbThread,
+    BbTranscript,
+    Identifier,
+)
+from .bb_runtime import BbChatMcp, _wall_time_ms
+
+P = ParamSpec("P")
+T = TypeVar("T")
+router = APIRouter(prefix="/kb/internal/bb", include_in_schema=False)
+router.include_router(batch_export_router)
+router.include_router(capabilities_router)
+
+
+def _runtime(request: Request) -> BbChatMcp:
+    return cast(BbChatMcp, request.app.state.runtime.kb_bb_mcp)
+
+
+BbRuntime = Annotated[BbChatMcp, Depends(_runtime)]
+
+
+async def _control(function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    try:
+        return await kb_call(function, *args, **kwargs)
+    except BbBindingConflict as error:
+        raise HTTPException(status_code=409, detail=error.code) from error
+
+
+@router.get("/bindings")
+async def list_bindings(runtime: BbRuntime, include_archived: bool = False) -> dict[str, list[BbBinding]]:
+    return {"bindings": await _control(runtime.bindings.list, include_archived=include_archived)}
+
+
+@router.get("/bindings/{chat_id}")
+async def read_binding(chat_id: Identifier, runtime: BbRuntime) -> BbBinding:
+    try:
+        return await _control(runtime.bindings.read, chat_id)
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=404, detail="BB_BINDING_NOT_FOUND") from error
+        raise
+
+
+@router.get("/adoption/{chat_id}")
+async def read_adoption(chat_id: Identifier, runtime: BbRuntime) -> BbAdoption:
+    try:
+        return await _control(runtime.bindings.adoption, chat_id)
+    except HTTPException as error:
+        if error.status_code == 404:
+            raise HTTPException(status_code=404, detail="BB_ADOPTION_NOT_FOUND") from error
+        raise
+
+
+@router.post("/bind")
+async def bind(request: BbBind, runtime: BbRuntime) -> BbBinding:
+    result, _created = await _control(runtime.bindings.bind, request)
+    return result
+
+
+@router.post("/scope")
+async def set_scope(request: BbSetScope, runtime: BbRuntime) -> BbBinding:
+    return await _control(runtime.bindings.set_scope, request)
+
+
+@router.post("/archive")
+async def archive(request: BbThread, runtime: BbRuntime) -> BbBinding:
+    return await _control(runtime.bindings.archive, request, _wall_time_ms())
+
+
+@router.post("/restore")
+async def restore(request: BbThread, runtime: BbRuntime) -> BbBinding:
+    return await _control(runtime.bindings.restore, request)
+
+
+@router.get("/deletions")
+async def pending_delete(runtime: BbRuntime) -> list[BbThread]:
+    return await _control(pending_deletions, runtime.bindings)
+
+
+@router.post("/deletions/prepare", status_code=204)
+async def prepare_delete(request: BbThread, runtime: BbRuntime) -> Response:
+    await _control(deletion_action, runtime.bindings, request, "prepare")
+    return Response(status_code=204)
+
+
+@router.post("/deletions/cancel", status_code=204)
+async def cancel_delete(request: BbThread, runtime: BbRuntime) -> Response:
+    await _control(deletion_action, runtime.bindings, request, "cancel")
+    return Response(status_code=204)
+
+
+@router.post("/deletions/finish", status_code=204)
+async def finish_delete(request: BbThread, runtime: BbRuntime, app_request: Request) -> Response:
+    await _control(deletion_action, runtime.bindings, request, "finish")
+    await app_request.app.state.runtime.kb_chats.delete(request.chat_id, keep_experience=True)
+    return Response(status_code=204)
+
+
+@router.post("/citations")
+async def citations(request: BbCitations, runtime: BbRuntime) -> list[KbCitation]:
+    return await _control(resolve_citations, runtime.bindings, request)
+
+
+@router.post("/compose")
+async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, str]:
+    app = app_request.app.state.runtime
+    result = await _control(
+        compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request, app.kb_bb_wiki_fixes.note,
+        sources=app.kb_sources,
+    )
+    note = await _control(app.kb_bb_me.consent_note, request) if app.kb_bb_me is not None else None
+    if note:
+        return {"text": result["text"] + "\n\n" + note}
+    return result
+
+
+@router.post("/save-answer")
+async def save_answer(request: BbSaveAnswer, runtime: BbRuntime, app_request: Request) -> KbSavedAnalysis:
+    return await _control(save, runtime.bindings, app_request.app.state.runtime.kb_ingest.text_layer, request)
+
+
+@router.post("/save-chat")
+async def save_chat(request: BbTranscript, runtime: BbRuntime, app_request: Request) -> KbSavedAnalysis:
+    return await _control(save, runtime.bindings, app_request.app.state.runtime.kb_ingest.text_layer, request)
+
+
+@router.post("/export")
+async def export_chat(request: BbTranscript, runtime: BbRuntime, app_request: Request) -> BbChatExport:
+    text_layer = app_request.app.state.runtime.kb_ingest.text_layer
+    return await _control(export, runtime.bindings, text_layer, request)
+
+
+@router.post("/activate")
+async def activate(request: BbActivate, runtime: BbRuntime, response: Response) -> dict[str, object]:
+    activation = await _control(runtime.activate, request)
+    response.headers["Cache-Control"] = "no-store"
+    humanizer_enabled = await _control(is_enabled, runtime.bindings.kb.settings, "humanizer")
+    return {
+        "binding": activation.binding,
+        "activation_id": activation.activation_id,
+        "port": runtime.port,
+        "url": f"http://127.0.0.1:{runtime.port}/kb/mcp/bb/{request.thread_id}",
+        "expires_at_ms": activation.expires_at_ms,
+        "grant": activation.grant,
+        "humanizer_enabled": humanizer_enabled,
+    }
+
+
+@router.post("/revoke", status_code=204)
+async def revoke(request: BbRevoke, runtime: BbRuntime) -> Response:
+    await _control(runtime.revoke, request)
+    return Response(status_code=204)

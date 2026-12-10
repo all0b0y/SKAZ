@@ -18,7 +18,7 @@ const QUOTE_LABEL = 28;
 
 /** Short visible text of a quote token; the full text is in its tooltip. */
 export function quoteLabel(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = text.replaceAll(/\s+/g, ' ').trim();
   if (flat.length <= QUOTE_LABEL) { return flat; }
   // Cut at a word boundary when there is one near the end.
   const head = flat.slice(0, QUOTE_LABEL);
@@ -74,7 +74,7 @@ export function serialize(root: HTMLElement): EditorValue {
   const walk = (node: Node) => {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === Node.TEXT_NODE) {
-        text += (child.nodeValue ?? '').replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
+        text += (child.nodeValue ?? '').replaceAll('\u00a0', ' ').replaceAll('\u200b', '');
       } else if (child instanceof HTMLElement) {
         if (child.dataset.url && webAddress(child.dataset.url)) {
           text += linkMarkdown({ label: child.textContent ?? '', url: child.dataset.url });
@@ -136,18 +136,23 @@ export interface MentionMatch {
   query: string;
 }
 
+function isTextNode(node: Node): node is Text {
+  return node.nodeType === Node.TEXT_NODE;
+}
+
 /** The `@query` right before the caret, if the caret is in this editor's text. */
 export function mentionAtCaret(root: HTMLElement, selection: Selection | null = window.getSelection()): MentionMatch | null {
   if (!selection || !selection.isCollapsed || !selection.anchorNode) { return null; }
   const node = selection.anchorNode;
-  if (node.nodeType !== Node.TEXT_NODE || !root.contains(node)) { return null; }
+  if (!isTextNode(node) || !root.contains(node)) { return null; }
   const before = (node.nodeValue ?? '').slice(0, selection.anchorOffset);
   // The query may have several words (QA D8: "@B5 qual"), single spaces between them, up to 40
   // characters; a double space or a line break ends it.
   const match = /(^|[\s(\u00a0])@((?:[^\s@]+[ \u00a0]?){0,8})$/.exec(before);
-  if (!match || match[2]!.length > 40) { return null; }
-  const start = before.length - match[2]!.length - 1;
-  return { node: node as Text, start, end: selection.anchorOffset, query: match[2]!.replace(/\u00a0/g, ' ') };
+  const query = match?.[2];
+  if (query === undefined || query.length > 40) { return null; }
+  const start = before.length - query.length - 1;
+  return { node, start, end: selection.anchorOffset, query: query.replaceAll('\u00a0', ' ') };
 }
 
 function placeCaretAfter(node: Node): void {
@@ -202,11 +207,13 @@ export function pasteLink(root: HTMLElement, text: string): boolean {
   const single = runs.length === 1 && typeof runs[0] !== 'string' && !range.cloneContents().querySelector('[data-token]');
   const nodes = runs.map((run) => typeof run === 'string' ? document.createTextNode(run)
     : draftLink({ ...run, label: single && selected.trim() ? selected : run.label }));
+  const last = nodes.at(-1);
+  if (!last) { return false; }
   const fragment = document.createDocumentFragment();
   fragment.append(...nodes);
   range.deleteContents();
   range.insertNode(fragment);
-  placeCaretAfter(nodes[nodes.length - 1]!);
+  placeCaretAfter(last);
   return true;
 }
 

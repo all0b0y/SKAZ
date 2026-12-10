@@ -13,7 +13,7 @@ export interface BatchResult { done: Array<string>; skipped: Array<{ id: string;
  * One request per item, in order, over the existing routes (contract: no batch endpoint). A failure
  * doesn't stop the rest: it is kept with its reason.
  */
-export async function runOneByOne(ids: ReadonlyArray<string>, fn: (id: string) => Promise<unknown>): Promise<BatchResult> {
+export async function runOneByOne<Result>(ids: ReadonlyArray<string>, fn: (id: string) => Promise<Result>): Promise<BatchResult> {
   const out: BatchResult = { done: [], skipped: [] };
   for (const id of ids) {
     try {
@@ -62,7 +62,8 @@ export function namesList(titles: ReadonlyArray<string>, max = 3): ReactNode {
  * what stays, built by the caller from the existing delete previews. Nothing is removed before
  * Delete; the outcome (deleted N, skipped M with the reason) is reported by the caller.
  */
-export function BatchDeleteDialog({ open, title, count, preview, options, onClose, onDelete, testId }: {
+export function BatchDeleteDialog({ open, title, count, preview, options, onClose, onDelete, testId, verb = 'Delete' }: {
+  verb?: 'Delete' | 'Archive';
   open: boolean;
   title: string;
   count: number;
@@ -85,10 +86,15 @@ export function BatchDeleteDialog({ open, title, count, preview, options, onClos
     preview().then((b) => { if (live) { setBody(b); } }, (error: unknown) => { if (live) { setLoadError(errorText(error)); } });
     return () => { live = false; };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- read once per opening
+  const remove = async () => {
+    setBusy(true);
+    try { await onDelete(); }
+    finally { setBusy(false); }
+  };
   return (
     <Modal open={open} onClose={onClose} title={title} className="kb-modal--narrow kb-batchdel" testId={testId ?? 'batch-delete'} pane="batch-delete">
       <div className="kb-modal__body">
-        <p className="kb-modal__hint">Nothing is removed before you press Delete.</p>
+        <p className="kb-modal__hint">{verb === 'Archive' ? 'Archived items can be restored.' : 'Nothing is removed before you press Delete.'}</p>
         {!body && !loadError && <div className="kb-doc__wait"><Spinner label="Checking what changes" /></div>}
         {loadError && <Banner tone="error" title="Couldn’t check what changes.">{loadError}</Banner>}
         {body}
@@ -96,8 +102,8 @@ export function BatchDeleteDialog({ open, title, count, preview, options, onClos
         <div className="kb-modal__foot">
           <Button variant="quiet" onClick={onClose}>Cancel</Button>
           <Button variant="danger" icon="trash" busy={busy} disabled={!body || busy}
-            onClick={async () => { setBusy(true); try { await onDelete(); } finally { setBusy(false); } }}>
-            Delete {count}
+            onClick={() => void remove()}>
+            {verb} {count}
           </Button>
         </div>
       </div>

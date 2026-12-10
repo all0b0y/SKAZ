@@ -114,7 +114,7 @@ function Domains({ part }: { part: KbWebSearchPart }) {
   return null;
 }
 
-function outcomeState(part: KbWebSearchPart): { state: string; detail: string | null } {
+function outcomeState(part: KbWebSearchPart) {
   if (part.status === 'allowed') {
     if (part.execution === 'done') { return { state: part.auto ? 'Searched the web · allowed in this chat' : 'Searched the web', detail: null }; }
     if (part.execution === 'running') { return { state: 'Searching the web…', detail: null }; }
@@ -196,7 +196,7 @@ function EverywhereOnce({ chatId, part }: { chatId: string; part: KbWebSearchPar
 function WebTime({ part }: { part: KbWebSearchPart }) {
   const from = Date.parse(part.started_at ?? '');
   if (part.execution === 'running' && Number.isFinite(from)) { return <Elapsed className="kb-web__time" from={from} />; }
-  if (['done', 'error', 'stopped'].includes(part.execution ?? '') && part.duration_ms != null
+  if (['done', 'error', 'stopped'].includes(part.execution ?? '') && part.duration_ms !== null && part.duration_ms !== undefined
     && Number.isFinite(part.duration_ms) && part.duration_ms >= 0) {
     return <span className="kb-web__time">{formatSeconds(part.duration_ms / 1000)}</span>;
   }

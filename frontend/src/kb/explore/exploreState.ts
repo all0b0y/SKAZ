@@ -50,7 +50,9 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
     const apply = (res: KbSearches): void => {
       const page = get().page;
       const gone = page.kind === 'search' && !res.items.some((s) => s.id === page.id);
-      set({ searches: res.items, parallelLimit: res.parallel_limit, searchesFailed: false, ...(gone ? { page: { kind: 'map' } } : {}) });
+      const update: Partial<ExploreState> = { searches: res.items, parallelLimit: res.parallel_limit, searchesFailed: false };
+      if (gone) { update.page = { kind: 'map' }; }
+      set(update);
     };
     const read = (): Promise<void> => {
       const p: Promise<void> = readSearches().then(apply, () => set({ searchesFailed: true }))
@@ -136,8 +138,10 @@ export function watchSearches(store: StoreApi<ExploreState>): () => void {
   };
 }
 
+interface SearchStatus { text: string; tone: 'run' | 'new' | 'quiet' | 'stop' }
+
 /** The side list's status for a search: «12/50…», «Waiting», «+3», «0 new», «Paused». */
-export function searchStatus(search: KbSearch): { text: string; tone: 'run' | 'new' | 'quiet' | 'stop' } {
+export function searchStatus(search: KbSearch): SearchStatus {
   if (search.state === 'running') { return { text: search.found > 0 ? `${search.found} found…` : 'Searching…', tone: 'run' }; }
   if (search.state === 'queued') { return { text: 'Waiting', tone: 'quiet' }; }
   if (search.state === 'paused' && search.stop_reason === 'budget' && search.unseen > 0) {

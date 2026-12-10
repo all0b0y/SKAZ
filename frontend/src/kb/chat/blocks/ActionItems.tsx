@@ -5,7 +5,7 @@ import type { BlockItemData } from './sources';
 
 /** Up to two initials of a name («Anna Kim» → «AK»). */
 export function initials(name: string): string {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => Array.from(word)[0]!.toUpperCase()).join('');
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => (Array.from(word)[0] ?? '').toUpperCase()).join('');
 }
 
 function Owner({ task }: { task: KbActionItem }) {

@@ -112,6 +112,10 @@ function useDocumentHidden(): boolean {
   return hidden;
 }
 
+function rootStyle(pixel: RootPixel): CSSProperties & { '--o': number; '--sap': string; '--fall': string } {
+  return { '--o': pixel.opacity, '--sap': `${pixel.sapDelay}s`, '--fall': `${pixel.fallDelay}s` };
+}
+
 function TreeMark() {
   return (
     <>
@@ -125,7 +129,7 @@ function TreeMark() {
             height={pixel.size}
             rx={2}
             className={`skaz-loading__px skaz-loading__px--${pixel.colour}${pixel.deep ? ' skaz-loading__px--deep' : ''}`}
-            style={{ '--o': pixel.opacity, '--sap': `${pixel.sapDelay}s`, '--fall': `${pixel.fallDelay}s` } as CSSProperties}
+            style={rootStyle(pixel)}
           />
         ))}
       </g>

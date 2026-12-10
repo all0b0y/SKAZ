@@ -3,11 +3,40 @@
 // it proves the UI's handling of answers, not the backend's behaviour.
 import { vi } from 'vitest';
 import type { BridgeRequest, JsonResponse, TextFileSave } from '../../api/bridge';
+import type { KbVisualPreflightRequest } from '../../api/kb/types.gen';
 import { fakeDictate, serveFake } from './fakeKb';
 import type { FakeWorld } from './fakeKb';
 import { baseWorld } from './fixtures';
 
 export { baseWorld, chatWorld, docWorld, unconfiguredWorld, without } from './fixtures';
+
+export type VisualPreflightFixture = Pick<KbVisualPreflightRequest, 'chat_id' | 'engine' | 'model' | 'text' | 'attachments'>;
+
+/** Check the fields used by fixture route handlers and keep the original request for assertions. */
+export function assertVisualPreflightFixture(body: unknown): asserts body is VisualPreflightFixture {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error('Expected a visual preflight request body');
+  }
+
+  if ('chat_id' in body && body.chat_id !== undefined && body.chat_id !== null && typeof body.chat_id !== 'string') {
+    throw new Error('Expected a string or null visual preflight chat ID');
+  }
+  if ('model' in body && body.model !== undefined && body.model !== null && typeof body.model !== 'string') {
+    throw new Error('Expected a string or null visual preflight model');
+  }
+
+  if ('engine' in body && body.engine !== undefined && body.engine !== null
+    && body.engine !== 'codex' && body.engine !== 'claude_code' && body.engine !== 'hermes' && body.engine !== 'opencode') {
+    throw new Error('Expected a known visual preflight engine');
+  }
+  if ('text' in body && body.text !== undefined && typeof body.text !== 'string') {
+    throw new Error('Expected string visual preflight text');
+  }
+  if ('attachments' in body && body.attachments !== undefined
+    && (!Array.isArray(body.attachments) || !body.attachments.every((id: unknown) => typeof id === 'string'))) {
+    throw new Error('Expected string visual preflight attachment IDs');
+  }
+}
 
 export function createFakeBridge(initial: FakeWorld = baseWorld()) {
   const world: FakeWorld = structuredClone(initial);

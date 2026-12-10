@@ -9,6 +9,7 @@ import type { ToastData } from '../ui/Toast';
 import { Button, Icon, Menu, TextField } from '../ui';
 import type { MenuItem } from '../ui';
 import { Resizer } from '../shell/Resizer';
+import { openDiscussion } from './discussChat';
 import { exploreIssue } from './errors';
 import { DEFAULT_FILTERS, SHOW_LABEL, SORT_LABEL, TYPE_LABEL, YEAR_LABEL, filtersActive, filtersQuery, readFilters, writeFilters } from './filters';
 import type { FindingFilters } from './filters';
@@ -16,15 +17,18 @@ import { PaperReader } from './PaperReader';
 
 type Toast = (toast: Omit<ToastData, 'id'>) => void;
 
-const TYPE_TEXT: Record<string, string> = {
-  preprint: 'Preprint', 'posted-content': 'Preprint', article: 'Journal article', 'journal-article': 'Journal article',
-  'conference-paper': 'Conference paper', 'proceedings-article': 'Conference paper', review: 'Review',
-  dissertation: 'Dissertation', 'book-chapter': 'Book chapter',
-};
+const TYPE_TEXT = new Map([
+  ['preprint', 'Preprint'], ['posted-content', 'Preprint'], ['article', 'Journal article'], ['journal-article', 'Journal article'],
+  ['conference-paper', 'Conference paper'], ['proceedings-article', 'Conference paper'], ['review', 'Review'],
+  ['dissertation', 'Dissertation'], ['book-chapter', 'Book chapter'],
+]);
 
 /** What a paused or failed search says, and what can be done about it. `settings` says which part of
  * Settings its button opens: `true` = the search settings (FX: `agent_required` needs the chat agent). */
-export const STOP_TEXT: Record<string, { text: string; settings?: SettingsSection | true; resume?: string }> = {
+interface StopMessage { text: string; settings?: SettingsSection | true; resume?: string }
+type StopMessages = Record<string, StopMessage> & { user_pause: StopMessage };
+
+export const STOP_TEXT: StopMessages = {
   decision_model_required: { text: 'Set up a decision model to check which papers fit the topic.', settings: true },
   science_consent_required: { text: 'SKAZ needs your OK to send the topic words to OpenAlex. Turn it on in Settings, then continue.', settings: true, resume: 'Continue' },
   openalex_daily_limit: { text: "OpenAlex's free daily limit is reached. Continue tomorrow, or add a free key in Settings.", settings: true, resume: 'Continue' },
@@ -66,10 +70,11 @@ export function splitTerms(text: string): Array<string> {
   return text.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean);
 }
 
+const STEP_NUMBER = new Map([['plan', 1], ['collect', 2], ['rules', 2], ['links', 2], ['decision', 3], ['repeats', 3], ['novelty', 4], ['ready', 4]]);
+
 /** FX-5: the live line of steps while a search runs — the active one bold, the finished ones checked. */
 export function liveSteps(search: KbSearch): Array<{ title: string; note: string | null; on: boolean; done: boolean }> {
-  const stepOf: Record<string, number> = { plan: 1, collect: 2, rules: 2, links: 2, decision: 3, repeats: 3, novelty: 4, ready: 4 };
-  const now = stepOf[search.stage] ?? 1;
+  const now = STEP_NUMBER.get(search.stage) ?? 1;
   const terms = search.terms && search.terms.length > 0 ? `(${search.terms.join(' · ')})` : null;
   const checking = (search.after_rules ?? 0) > 0 || (search.decided ?? 0) > 0
     ? `${search.decided ?? 0}/${search.after_rules || search.found}` : null;
@@ -128,8 +133,13 @@ export function SearchPage(props: SearchPageProps) {
   const [targetFolder, setTargetFolder] = useState<{ id: string; name: string }>({ id: 'fld-explore', name: 'From Explore' });
   /** F6: where each added paper actually landed (finding id → folder name). */
   const [materialFolders, setMaterialFolders] = useState<Record<string, string>>({});
+  const [libraryNames, setLibraryNames] = useState(props.materialFolderNames);
   // A library refresh (including a move/rename elsewhere) supersedes this page's optimistic names.
-  useEffect(() => { setMaterialFolders({}); }, [props.materialFolderNames]);
+  if (libraryNames !== props.materialFolderNames) {
+    setLibraryNames(props.materialFolderNames);
+    setMaterialFolders({});
+  }
+  const listStyle: CSSProperties & { '--kb-ex-list-w': string } = { '--kb-ex-list-w': `${props.listWidth}px` };
   const generation = useRef(0);
 
   useEffect(() => () => onCovered(false), [onCovered]);
@@ -267,11 +277,10 @@ export function SearchPage(props: SearchPageProps) {
   });
 
   const discuss = (f: KbFinding) => act(async () => {
-    const talk = await explore.discuss(f.id);
-    const matId = talk.material_id ?? f.material_id ?? null;
-    replace({ ...f, discuss_chat_id: talk.chat_id, ...(matId ? { material_id: matId } : {}) });
-    if (matId) { props.onDiscuss(talk.chat_id, { id: matId, title: f.work.title }); }
-    else { props.onDiscuss(talk.chat_id); }
+    const { chatId, material } = await openDiscussion(explore, f);
+    replace({ ...f, discuss_chat_id: chatId, material_id: material?.id ?? null });
+    if (material) { props.onDiscuss(chatId, material); }
+    else { props.onDiscuss(chatId); }
   });
 
   const openInBrowser = (f: KbFinding) => {
@@ -289,7 +298,7 @@ export function SearchPage(props: SearchPageProps) {
   return (
     <div className={`kb-ex-search${open ? '' : ' is-wide'}`}>
       <section id="kb-ex-list" className="kb-ex-list" aria-label="Papers found"
-        style={{ '--kb-ex-list-w': `${props.listWidth}px` } as CSSProperties}>
+        style={listStyle}>
         <header className="kb-ex-list__head">
           <div className="kb-ex-list__title">
             <h2 title={search.name}>{search.name}</h2>
@@ -347,11 +356,11 @@ function Progress({ search, limit, steps, onSteps, busy, onResume, onPause, onOp
   if (search.state === 'running') {
     const list = liveSteps(search);
     const activeIndex = list.findIndex((s) => s.on);
-    const active = list[activeIndex] ?? list[0]!;
+    const active = list[activeIndex] ?? list[0];
     return <div className="kb-ex-progress" role="status">
       <div className="kb-ex-progress__top">
         <span className="kb-ex-progress__summary">
-          <b>Step {activeIndex + 1} of {list.length} · {active.title}</b>
+          <b>Step {activeIndex + 1} of {list.length} · {active?.title}</b>
         </span>
         <Button size="sm" variant="quiet" disabled={busy} onClick={onPause}>Stop</Button>
       </div>
@@ -375,7 +384,7 @@ function Progress({ search, limit, steps, onSteps, busy, onResume, onPause, onOp
     </div>;
   }
   if (search.state === 'paused' || search.state === 'error') {
-    const stop = STOP_TEXT[search.stop_reason ?? (search.state === 'error' ? 'failed' : 'user_pause')] ?? STOP_TEXT.user_pause!;
+    const stop = STOP_TEXT[search.stop_reason ?? (search.state === 'error' ? 'failed' : 'user_pause')] ?? STOP_TEXT.user_pause;
     const isBudgetBatch = search.state === 'paused' && search.stop_reason === 'budget' && search.new > 0;
     const remaining = Math.max((search.fit ?? 0) - (search.novelty_checked ?? 0), 0);
     return <div className={`kb-ex-stop${isBudgetBatch ? ' is-batch' : ''}`} role="alert">
@@ -452,7 +461,7 @@ function Row({ f, open, importing, onOpen, onRestore }: {
   f: KbFinding; open: boolean; importing: boolean; onOpen: () => void; onRestore: () => void;
 }) {
   const state = f.state ?? 'new';
-  const meta = [f.work.publication.year, TYPE_TEXT[f.work.publication_type ?? ''] ?? 'Other', f.work.venue].filter(Boolean).join(' · ');
+  const meta = [f.work.publication.year, TYPE_TEXT.get(f.work.publication_type ?? '') ?? 'Other', f.work.venue].filter(Boolean).join(' · ');
   return (
     <div role="listitem" className={`kb-ex-row${state === 'new' ? ' is-new' : ''}${open ? ' is-open' : ''}`}>
       <button type="button" className="kb-ex-row__main" aria-current={open || undefined} onClick={onOpen}>
@@ -490,6 +499,7 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
   onOpenDocument: (target: DocTarget) => void; onCovered: (covered: boolean) => void;
 }) {
   const state = f.state ?? 'new';
+  const materialId = f.material_id;
   const why = f.new_line ?? f.reason;
   // F6: the split button's folder menu, and the menu that moves an added paper elsewhere.
   const folderBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -600,7 +610,7 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
             <Menu open={moveMenuOpen} onClose={() => setMoveMenuOpen(false)} anchorRef={moveBtnRef}
               placement="bottom-start" label="Move to folder" items={moveItems} />
           </>}
-          {f.material_id && <Button size="sm" onClick={() => onOpenDocument({ type: 'material', id: f.material_id! })}>Open</Button>}
+          {materialId && <Button size="sm" onClick={() => onOpenDocument({ type: 'material', id: materialId })}>Open</Button>}
           <Button size="sm" disabled={busy} onClick={onDiscuss}>Discuss</Button>
         </div>
       ) : (

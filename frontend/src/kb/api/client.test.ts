@@ -15,6 +15,7 @@ describe('KbClient failures', () => {
   it('has no code when the backend sends none', async () => {
     const client = new KbClient({ request: async () => ({ ok: false as const, status: 404, detail: 'Material not found.' }) });
     const error = await client.material('m1').catch((error_: unknown) => error_);
-    expect((error as KbApiError).code).toBeUndefined();
+    if (!(error instanceof KbApiError)) { throw error; }
+    expect(error.code).toBeUndefined();
   });
 });

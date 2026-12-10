@@ -47,6 +47,7 @@ export function registerIpc(
   manager: BackendManager,
   expectedId: ExpectedWebContentsId,
   onNativeFailure?: (failure: NativeFailure) => void,
+  onExportSelection?: (path: string | null) => Promise<void>,
 ): NativeLiveClient {
   const native = new NativeLiveClient(() => manager.getHandle(), onNativeFailure);
   const senderTrusted = (event: IpcMainInvokeEvent): boolean =>
@@ -208,7 +209,7 @@ export function registerIpc(
         const res = await fetch(`http://127.0.0.1:${handle.port}${route}`, {
           headers: { Authorization: `Bearer ${handle.token}` }, signal: AbortSignal.timeout(10_000),
         });
-        return res.ok ? await res.json() as unknown : null;
+        return res.ok ? await res.json() : null;
       } catch {
         return null;
       }
@@ -246,6 +247,7 @@ export function registerIpc(
         properties: ['openDirectory', 'createDirectory'],
       });
       const chosen = result.canceled ? null : result.filePaths[0] ?? null;
+      await onExportSelection?.(chosen);
       if (chosen) { exportFolders.remember(chosen); }
       return chosen;
     } catch {

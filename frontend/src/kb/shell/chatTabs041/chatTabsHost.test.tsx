@@ -157,7 +157,7 @@ describe('Chat tabs mounted in the production Shell & ChatView', () => {
     const scroll = screen.getByRole('log', { name: 'Conversation' });
     await waitFor(() => expect(scroll.querySelector('[data-message-id="c1-a4"]')).not.toBeNull());
 
-    const boxMap: Record<string, { top: number; height: number }> = {
+    const boxMap = {
       'c1-a1': { top: 100, height: 220 },
       'c1-a2': { top: 380, height: 220 },
       'c1-a3': { top: 660, height: 220 },

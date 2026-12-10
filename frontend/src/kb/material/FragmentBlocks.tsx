@@ -1,3 +1,4 @@
+import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import type { KbFragment } from '../../api/kb/types.gen';
 import './fragmentRoles.css';
@@ -9,7 +10,7 @@ const BULLET_GLYPH = /^(?:[•●▪◦‣■□►➢✓✔○◆◇]|\d{1,9}[.
 /** Cells of one pipe-table row (`| a | b |`); escaped pipes stay in the cell. */
 export function tableCells(row: string): Array<string> {
   const inner = row.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
-  return inner.split(/(?<!\\)\|/).map((cell) => cell.trim().replace(/\\\|/g, '|'));
+  return inner.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll(String.raw`\|`, '|'));
 }
 
 const SEPARATOR_ROW = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;
@@ -39,17 +40,18 @@ interface Props {
 }
 
 /** The material title is the panel's h2: an article heading of level n is shown one step below it. */
-function headingTag(level: number | null): 'h3' | 'h4' | 'h5' | 'h6' {
+function headingTag(level: number | null) {
   const depth = Math.min(6, Math.max(3, (level ?? 3) + 2));
-  return `h${depth}` as 'h3' | 'h4' | 'h5' | 'h6';
+  return `h${depth}`;
 }
 
 function Block({ fragment, attrs, children }: { fragment: KbFragment; attrs: FragmentAttrs; children: ReactNode }) {
   const { className, ...rest } = attrs;
   switch (fragment.role) {
     case 'heading': {
-      const Tag = headingTag(fragment.level);
-      return <Tag {...rest} className={`${className} kb-mtext__h kb-mtext__h--${Math.min(fragment.level ?? 3, 3)}`}>{children}</Tag>;
+      return createElement(headingTag(fragment.level), {
+        ...rest, className: `${className} kb-mtext__h kb-mtext__h--${Math.min(fragment.level ?? 3, 3)}`,
+      }, children);
     }
     case 'quote':
       return <blockquote {...rest} className={`${className} kb-mtext__quote`}>{children}</blockquote>;
@@ -70,11 +72,14 @@ function Block({ fragment, attrs, children }: { fragment: KbFragment; attrs: Fra
 export function FragmentBlocks({ fragments, attrs, children }: Props) {
   const out: Array<ReactNode> = [];
   for (let i = 0; i < fragments.length; ) {
-    const fragment = fragments[i]!;
+    const fragment = fragments[i];
+    if (!fragment) { throw new Error('Missing material fragment'); }
     if (fragment.role === 'list_item') {
-      const items: Array<KbFragment> = [];
-      while (i < fragments.length && fragments[i]!.role === 'list_item') {
-        items.push(fragments[i++]!);
+      const items = [fragment];
+      i += 1;
+      for (let next = fragments[i]; next?.role === 'list_item'; next = fragments[i]) {
+        items.push(next);
+        i += 1;
       }
       out.push(
         <ul key={`list-${fragment.id}`} className="kb-mtext__list">

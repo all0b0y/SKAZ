@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, HTTPException, Query
 
 from ..study.shelf import ShelfEntry
 from .deps import kb_call
@@ -29,6 +31,20 @@ async def read_study_library(study: StudyDep) -> KbStudyLibrary:
         tests=[_entry(entry) for entry in shown if entry.kind == "test"],
         archived=[_entry(entry) for entry in entries if entry.archived_at is not None],
     )
+
+
+@router.get('/counts')
+async def counts(study: StudyDep) -> dict[str, int]:
+    return await kb_call(study.shelf.counts)
+
+
+@router.get('/section')
+async def read_section(study: StudyDep, section: Literal['decks', 'tests', 'archived'],
+                       limit: Annotated[int, Query(ge=1, le=101)] = 50,
+                       after_key: str | None = None, after_id: str | None = None) -> list[KbStudyShelfEntry]:
+    if (after_key is None) != (after_id is None):
+        raise HTTPException(422, 'The cursor needs both its title and page ID.')
+    return [_entry(row) for row in await kb_call(study.shelf.section, section, after_key, after_id, limit)]
 
 
 @router.post("/{page_id}/opened")

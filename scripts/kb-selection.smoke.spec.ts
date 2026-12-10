@@ -13,10 +13,11 @@ const root = path.resolve(__dirname, '..');
 const shots = process.env.SKAZ_SELECTION_SHOTS ?? path.join(root, '.runtime', 'shots', 'kb-selection');
 interface Harness {
   __kbFake: { services: KbServices; world: { materials: Array<{ id: string; folder_id: string }> } };
-  __selectionScale: Array<string>;
   __selectionDrags: Array<string>;
-  __selectionNative: Array<{ type: string; time: number; prevented: boolean; phase: string | null }>;
+  __selectionNative: Array<{ type: string; time: number; prevented: boolean }>;
 }
+declare const window: Window & Harness;
+
 let server: ViteDevServer;
 let browser: Browser;
 let page: Page;
@@ -24,8 +25,8 @@ let base = '';
 const errors: Array<string> = [];
 
 test.describe.configure({ mode: 'serial' });
-test.beforeAll(async ({}, info) => {
-  info.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({ configFile: false, root: path.join(root, 'frontend'), plugins: [react()],
     resolve: { alias: { '@': path.join(root, 'frontend/src') } },
@@ -39,23 +40,17 @@ test.beforeAll(async ({}, info) => {
   page.on('console', (msg) => { if (msg.type() === 'error') { errors.push(msg.text()); } });
   page.on('pageerror', (error) => errors.push(String(error)));
   await page.addInitScript(() => {
-    const scale: Array<string> = [], drags: Array<string> = [];
+    const drags: Array<string> = [];
     const native: Harness['__selectionNative'] = [];
-    Object.assign(window, { __selectionScale: scale, __selectionDrags: drags, __selectionNative: native });
+    Object.assign(window, { __selectionDrags: drags, __selectionNative: native });
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'dragstart', 'dragover', 'drop', 'dragend']) {
       document.addEventListener(type, (event) => {
-        const entry = { type, time: performance.now(), prevented: event.defaultPrevented,
-          phase: document.querySelector('.kb-selection-hold')?.getAttribute('data-phase') ?? null };
+        const entry = { type, time: performance.now(), prevented: event.defaultPrevented };
         native.push(entry);
         queueMicrotask(() => { entry.prevented = event.defaultPrevented; });
       }, true);
     }
-    const original = Element.prototype.animate;
-    Element.prototype.animate = function (this: Element, ...args: Parameters<Element['animate']>) {
-      if (this.matches('[data-sel-id]') && Array.isArray(args[0])
-        && args[0].some((frame) => frame.transform === 'scale(1.025)')) { scale.push(this.getAttribute('data-sel-id')!); }
-      return original.apply(this, args);
-    };
+
     document.addEventListener('dragstart', (event) => {
       const payload = event.dataTransfer?.getData('application/x-skaz-items');
       if (payload) { drags.push(payload); }
@@ -69,20 +64,24 @@ async function snapshot(name: string) {
   await page.screenshot({ path: path.join(shots, `${name}.png`), animations: 'disabled' });
 }
 
-/** Bound boxes before the press: no locator/actionability waits can turn an early drag into a hold. */
-async function earlyNativeDrag(source: Locator, target: Locator) {
+/** Bound boxes before the press; the optional hold deliberately lasts past the old threshold. */
+async function nativeDrag(source: Locator, target: Locator, hold = false) {
   await source.scrollIntoViewIfNeeded();
   await target.scrollIntoViewIfNeeded();
   const start = await source.boundingBox(), end = await target.boundingBox();
   if (!start || !end) { throw new Error('Native drag endpoints are not visible'); }
-  await page.evaluate(() => { (window as unknown as Harness).__selectionNative.length = 0; });
+  await page.evaluate(() => { window.__selectionNative.length = 0; });
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
+  if (hold) {
+    await page.waitForTimeout(450);
+    await expect(source).toHaveAttribute('aria-selected', 'false');
+  }
   await page.mouse.move(start.x + start.width / 2 + 12, start.y + start.height / 2, { steps: 2 });
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 8 });
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2);
   await page.mouse.up();
-  const events = await page.evaluate(() => (window as unknown as Harness).__selectionNative);
+  const events = await page.evaluate(() => window.__selectionNative);
   const traceFile = path.join(shots, `native-events-${process.pid}-${Date.now()}.json`);
   fs.writeFileSync(traceFile, JSON.stringify({ test: test.info().title, start, end, events }, null, 2));
   await test.info().attach('native-drag-events', { path: traceFile, contentType: 'application/json' });
@@ -90,28 +89,27 @@ async function earlyNativeDrag(source: Locator, target: Locator) {
   const drag = events.find((e) => e.type === 'dragstart');
   expect(down).toBeDefined();
   expect(drag).toBeDefined();
-  expect(drag!.time - down!.time).toBeLessThan(350);
+  if (hold) { expect(drag!.time - down!.time).toBeGreaterThan(350); }
   expect(drag!.prevented).toBe(false);
   expect(events.some((e) => e.type === 'drop')).toBe(true);
 }
 
-test('native material drag timing stays below the hold threshold — repeated dark 820 off', async () => {
-  test.setTimeout(120_000);
+test('native material drag still moves a row after holding — dark 820 off', async () => {
   await page.setViewportSize({ width: 820, height: 900 });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
-  for (let attempt = 0; attempt < 24; attempt++) {
+  for (const hold of [false, true]) {
     await page.goto(`${base}/src/kb/test/harness.html?hold=1`);
     await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
     await page.evaluate(() => {
-      const { services } = (window as unknown as Harness).__kbFake;
+      const { services } = window.__kbFake;
       services.prefs.getState().set({ theme: 'dark', motion: 'off', section: 'materials' });
     });
     const materials = page.getByRole('region', { name: 'Materials', exact: true });
     const source = materials.locator('[data-sel-id="m3"]');
     const folder = materials.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^Physics/ });
     await expect(source).toBeVisible();
-    await earlyNativeDrag(source, folder);
-    await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__kbFake.world.materials.find((m) => m.id === 'm3')?.folder_id)).toBe('phys');
+    await nativeDrag(source, folder, hold);
+    await expect.poll(() => page.evaluate(() => window.__kbFake.world.materials.find((m) => m.id === 'm3')?.folder_id)).toBe('phys');
   }
 });
 
@@ -126,66 +124,57 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       await page.evaluate(() => localStorage.clear());
       await page.goto(`${base}/src/kb/test/harness.html?hold=1`);
       await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
-      expect(await page.evaluate(() => (window as unknown as Harness).__kbFake.world.materials.map((m) => m.id)))
+      expect(await page.evaluate(() => window.__kbFake.world.materials.map((m) => m.id)))
         .toEqual(expect.arrayContaining(['m1', 'm2', 'm3']));
       await page.evaluate(({ theme, motion }) => Object.assign(document.documentElement.dataset, { theme, motion }), { theme, motion });
       await page.evaluate(() => document.fonts.ready);
       const side = page.getByRole('region', { name: 'Chats', exact: true });
-      const first = side.locator('[data-sel-id="c1"]');
+      const first = side.locator('[data-sel-id="c3"]');
       const button = first.locator('button.kb-row');
-      await button.click(); // quick click opens, not selects
-      await expect(button).toHaveClass(/is-current/);
-      await expect(first).toHaveAttribute('aria-selected', 'false');
       const identity = await first.elementHandle();
-      const order = await side.locator('[data-sel-id]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-sel-id')!));
-      await page.mouse.move(5, 5);
-      const paint = await button.evaluate((el) => getComputedStyle(el).backgroundColor);
+      await expect(button).not.toHaveClass(/is-current/);
       const point = (await button.boundingBox())!;
       await page.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
       await page.mouse.down();
-      await expect(page.locator('.kb-selection-hold[data-phase="pending"]')).toHaveCount(1);
-      await page.waitForTimeout(380);
-      if (motion !== 'off') {
-        expect(await page.locator('.kb-selection-hold[data-phase="held"]').evaluate((el) => Number(getComputedStyle(el).opacity))).toBeGreaterThan(0.2);
-      }
-      if (width === 1440 && motion === 'full') {
-        await page.screenshot({ path: path.join(shots, `hold-mid-${tag}.png`) });
-      }
-      await expect(first).toHaveAttribute('aria-selected', 'true');
-      const last = side.locator('[data-sel-id="c6"]');
-      const end = (await last.boundingBox())!;
-      await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 4 });
-      const range = order.slice(Math.min(order.indexOf('c1'), order.indexOf('c6')), Math.max(order.indexOf('c1'), order.indexOf('c6')) + 1);
-      await expect.poll(() => side.locator('[data-sel-id][aria-selected="true"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-sel-id')))).toEqual(range);
+      await page.waitForTimeout(450);
+      await expect(side.getByRole('toolbar')).toHaveCount(0);
+      await expect(first).toHaveAttribute('aria-selected', 'false');
+      await expect(button).not.toHaveClass(/is-current/);
       await page.mouse.up();
+      await expect(button).toHaveClass(/is-current/);
+      await side.getByRole('button', { name: 'Select', exact: true }).click();
+      const bar = side.getByRole('toolbar');
+      await expect(bar).toHaveAccessibleName('Selection actions');
+      await expect(bar.getByRole('button', { name: 'Actions', exact: true })).toHaveCount(0);
+      await button.click();
       await expect(first).toHaveAttribute('aria-selected', 'true');
-      await page.mouse.move(5, 5);
-      await page.waitForTimeout(300);
-      const bar = side.getByRole('toolbar', { name: `${range.length} selected` });
-      await expect(bar).toBeVisible();
+      await expect(bar).toHaveAccessibleName('1 selected');
       expect(await bar.evaluate((el) => el.closest('header') === el.closest('[data-pane="side"]')?.querySelector('header'))).toBe(true);
       expect(await first.evaluate((el, before) => el === before, identity)).toBe(true);
-      expect(await button.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(paint);
-      expect(await page.evaluate(() => (window as unknown as Harness).__selectionScale)).toEqual(motion === 'full' ? ['c1'] : []);
-      const circle = await first.locator('.kb-selslot .kb-selbox').evaluate((el) => ({ radius: parseFloat(getComputedStyle(el).borderTopLeftRadius), width: el.getBoundingClientRect().width }));
+
+      const circle = await first.locator('.kb-selslot .kb-selbox').evaluate((el) => ({ radius: Number.parseFloat(getComputedStyle(el).borderTopLeftRadius), width: el.getBoundingClientRect().width }));
       expect(circle.radius).toBeGreaterThanOrEqual(circle.width / 2);
       await snapshot(`chats-${tag}`);
-      await page.keyboard.press('Escape');
+      await bar.getByRole('button', { name: 'Done' }).click();
       await expect(side.getByRole('toolbar')).toHaveCount(0);
+      await expect(side.getByRole('button', { name: 'Select', exact: true })).toBeFocused();
       await identity?.dispose();
 
-      // Movement before 350 ms takes the actual native HTML DnD path, with its existing payload.
+      // Movement takes the actual native HTML DnD path, with its existing payload.
       await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Materials/ }).click();
       const materials = page.getByRole('region', { name: 'Materials', exact: true });
       const source = materials.locator('[data-sel-id="m3"]');
       const folder = materials.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^Physics/ });
       await expect(source).toBeVisible();
-      await earlyNativeDrag(source, folder);
+      await nativeDrag(source, folder);
 
-      await expect.poll(() => page.evaluate(() => (window as unknown as Harness).__kbFake.world.materials.find((m) => m.id === 'm3')?.folder_id)).toBe('phys');
-      expect(await page.evaluate(() => (window as unknown as Harness).__selectionDrags.map((p) => JSON.parse(p))))
-        .toContainEqual([{ type: 'material', id: 'm3' }]);
-      await expect(page.locator('.kb-selection-hold[data-phase="pending"]')).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => window.__kbFake.world.materials.find((m) => m.id === 'm3')?.folder_id)).toBe('phys');
+      const drags = await page.evaluate(() => window.__selectionDrags);
+      const payloads = drags.map((payload) => {
+        const decoded: unknown = JSON.parse(payload);
+        return decoded;
+      });
+      expect(payloads).toContainEqual([{ type: 'material', id: 'm3' }]);
 
       await materials.getByTestId('all-materials').click();
       const all = page.getByRole('region', { name: 'All materials' });
@@ -193,15 +182,13 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       const tableRows = all.locator('tbody [data-sel-id]');
       await tableRows.first().getByRole('button').first().click({ modifiers: ['Meta'] });
       await expect(all.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
-      const allSet = all.getByRole('toolbar').getByRole('button', { name: 'All', exact: true });
-      await allSet.click();
+      const allBar = all.getByRole('toolbar');
+      await allBar.getByRole('button', { name: 'Select all', exact: true }).click();
       await expect(all.locator('tbody [aria-selected="true"]')).toHaveCount(await tableRows.count());
-      await allSet.click();
-      const zero = all.getByRole('toolbar', { name: 'Choose items' });
+      await allBar.getByRole('button', { name: 'Deselect all', exact: true }).click();
+      const zero = all.getByRole('toolbar', { name: 'Selection actions' });
       await expect(zero).toBeVisible();
-      const actions = await zero.locator('[data-action]').all();
-      expect(actions.length).toBeGreaterThan(0);
-      for (const action of actions) { await expect(action).toBeDisabled(); }
+      await expect(zero.getByRole('button', { name: 'Actions', exact: true })).toHaveCount(0);
       await page.keyboard.press('Escape');
       const tableIds = await tableRows.evaluateAll((rows) => rows.map((r) => r.getAttribute('data-sel-id')));
       const body = (await all.locator('[data-sel-list]').boundingBox())!;
@@ -246,20 +233,85 @@ for (const theme of ['light', 'dark'] as const) { for (const width of [1440, 102
       await expect(wiki.getByRole('toolbar', { name: '2 selected' })).toBeVisible();
       await expect(wiki.getByRole('toolbar')).toHaveCount(1);
       expect(await wiki.getByRole('toolbar').evaluate((el) => el.closest('header') !== null)).toBe(true);
-      await expect(wiki.locator('.kb-selbar__hint')).toHaveCount(0);
+
       await snapshot(`wiki-${tag}`);
       await page.keyboard.press('Escape');
 
       await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Chats/ }).click();
       await page.getByRole('region', { name: 'Chats', exact: true }).getByRole('button', { name: /^All chats/ }).click();
       const chats = page.getByRole('region', { name: 'All chats', exact: true });
-      const opened = await page.evaluate(() => (window as unknown as Harness).__kbFake.services.chats.getState().currentId);
+      const opened = await page.evaluate(() => window.__kbFake.services.chats.getState().currentId);
       await chats.getByRole('button', { name: /^Transformer paper review/ }).click({ modifiers: ['Meta'] });
       await expect(chats.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
       expect(await chats.getByRole('toolbar').evaluate((el) => el.closest('header') !== null)).toBe(true);
-      expect(await page.evaluate(() => (window as unknown as Harness).__kbFake.services.chats.getState().currentId)).toBe(opened);
+      expect(await page.evaluate(() => window.__kbFake.services.chats.getState().currentId)).toBe(opened);
       await snapshot(`all-chats-${tag}`);
+      const actions = chats.getByRole('button', { name: 'Actions', exact: true });
+      await expect(actions).toHaveCount(1);
+      await actions.click();
+      const menu = page.getByRole('menu', { name: 'Actions', exact: true });
+      await expect(menu).toHaveCount(1);
+      await menu.getByRole('menuitem', { name: /^Delete/ }).click();
+      const confirm = page.getByRole('dialog', { name: /^Delete 1 chat/ });
+      await expect(confirm).toBeVisible();
+      await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(chats.getByRole('toolbar', { name: '1 selected' })).toBeVisible();
       expect(errors.slice(firstError)).toEqual([]);
     });
   }
 } }
+
+for (const { width, theme } of [{ width: 1440, theme: 'light' }, { width: 820, theme: 'dark' }, { width: 430, theme: 'light' }] as const) {
+  test(`pasted draft expands above an unmoving chip — ${theme} ${width}`, async () => {
+    const firstError = errors.length;
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto(`${base}/src/kb/test/harness.html?hold=1`);
+    await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
+    await page.evaluate((theme) => window.__kbFake.services.prefs.getState().set({ theme, motion: 'off', section: 'chats' }), theme);
+    const chat = page.getByRole('region', { name: 'Chat', exact: true });
+    const composer = chat.getByTestId('composer');
+    const draft = composer.getByRole('textbox', { name: 'Message', exact: true });
+    const text = Array.from({ length: 50 }, (_, i) => `${i + 1}. Verifiable fixture text about an example.`).join('\n');
+    await draft.focus();
+    await draft.evaluate((el, value) => {
+      const data = new DataTransfer();
+      data.setData('text/plain', value);
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, text);
+    const chip = composer.getByRole('button', { name: /^Show the pasted text/ });
+    const putBack = composer.getByRole('button', { name: 'Paste as text', exact: true });
+    await expect(chip).toBeVisible();
+    await expect(putBack).toBeEnabled();
+    await page.evaluate(() => document.fonts.ready);
+    const before = await Promise.all([composer.boundingBox(), chip.boundingBox(), putBack.boundingBox()]);
+    await snapshot(`paste-closed-${theme}-${width}`);
+    await chip.click();
+    const panel = page.getByRole('dialog', { name: 'Pasted text', exact: true });
+    const reading = panel.getByRole('region', { name: 'Pasted text content' });
+    await expect(panel).toBeVisible();
+    await expect(chip).toHaveAttribute('aria-expanded', 'true');
+    expect(await reading.textContent()).toBe(text);
+    const box = (await panel.boundingBox())!;
+    const [frame] = before;
+    expect(await Promise.all([composer.boundingBox(), chip.boundingBox(), putBack.boundingBox()])).toEqual(before);
+    expect(Math.abs(box.x - frame!.x)).toBeLessThan(2);
+    expect(Math.abs(box.width - frame!.width)).toBeLessThan(2);
+    expect(box.y + box.height).toBeLessThanOrEqual(frame!.y);
+    expect(await reading.evaluate((el) => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth)).toBe(true);
+    const wiki = panel.getByRole('checkbox', { name: 'In wiki' });
+    const wasChecked = await wiki.isChecked();
+    await wiki.click();
+    await expect(wiki).toBeChecked({ checked: !wasChecked });
+    await reading.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(panel.getByRole('button', { name: 'Paste as text' })).toBeInViewport();
+    await snapshot(`paste-open-${theme}-${width}`);
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    await expect(chip).toBeFocused();
+    await chip.click();
+    await panel.getByRole('button', { name: 'Paste as text' }).click();
+    await expect(chip).toHaveCount(0);
+    await expect.poll(() => draft.evaluate((el) => el.textContent)).toBe(text);
+    expect(errors.slice(firstError)).toEqual([]);
+  });
+}

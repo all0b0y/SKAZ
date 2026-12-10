@@ -9,6 +9,7 @@ import type {
   KbAreaMap,
   KbAreaMaterials,
   KbDatedMaterials,
+  KbPublicationIndexBatch,
   KbFinding,
   KbFindingImported,
   KbFindings,
@@ -51,6 +52,7 @@ interface ContractFixtures {
   KbAreaMap: KbAreaMap;
   KbAreaMaterials: KbAreaMaterials;
   KbDatedMaterials: KbDatedMaterials;
+  KbPublicationIndexBatch: KbPublicationIndexBatch;
   KbFinding: KbFinding;
   KbFindingImported: KbFindingImported;
   KbFindings: KbFindings;
@@ -619,6 +621,7 @@ export const contractFixtures = {
       "evidence_url": "https://example.org/fixture-paper"
     }
   },
+  "KbPublicationIndexBatch": { "checked": 1, "next_id": null },
   "KbDatedMaterials": {
     "materials": [
       {

@@ -16,7 +16,7 @@ const PCM16_MIN = -32_768;
 export function floatToPcm16(samples: Float32Array): Int16Array {
   const out = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i += 1) {
-    const sample = samples[i]!;
+    const sample = (samples[i] ?? Number.NaN);
     if (Number.isNaN(sample)) {
       out[i] = 0;
       continue;
@@ -62,7 +62,7 @@ export function encodeWavPcm16Mono(samples: Float32Array, sampleRate: number): A
 
   let offset = WAV_HEADER_BYTES;
   for (let i = 0; i < pcm.length; i += 1) {
-    view.setInt16(offset, pcm[i]!, true);
+    view.setInt16(offset, pcm[i] ?? 0, true);
     offset += BYTES_PER_SAMPLE;
   }
 

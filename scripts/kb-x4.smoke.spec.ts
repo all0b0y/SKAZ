@@ -6,6 +6,12 @@ import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 import { auditPanes } from './paneAudit';
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { KbServices } from '../frontend/src/kb/state/context';
+
+declare const window: Window & {
+  __kbFake: { world: FakeWorld; services: KbServices; };
+};
 
 // X4 in a real browser on the shared fake backend (frontend/src/kb/test/harness.tsx, as kb-u2):
 // quick questions over the message field while a recording runs (v39 rec), and a long paste that
@@ -21,13 +27,6 @@ let page: Page;
 let base = '';
 const consoleErrors: Array<string> = [];
 
-type Fake = {
-  world: { chats: Array<{ id: string; state: string }> };
-  services: {
-    recording: { setState: (s: Record<string, unknown>) => void };
-    ui: { getState: () => { openLive: (id: string) => void } };
-  };
-};
 
 async function open(theme: 'light' | 'dark') {
   await page.setViewportSize({ width: 1440, height: 860 });
@@ -48,7 +47,8 @@ async function check(name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -78,14 +78,14 @@ for (const theme of THEMES) {
     await open(theme);
     // The recording's own chat, idle, with the live panel on the right (as Record leaves it).
     await page.evaluate(() => {
-      const fake = (window as unknown as { __kbFake: Fake }).__kbFake;
+      const fake = window.__kbFake;
       fake.world.chats.find((c) => c.id === 'c2')!.state = 'idle';
     });
     await page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: /What did I miss in lecture 8/ }).click();
     const group = page.getByRole('group', { name: 'Quick questions about the recording' });
     await expect(group).toHaveCount(0);
     await page.evaluate(() => {
-      const fake = (window as unknown as { __kbFake: Fake }).__kbFake;
+      const fake = window.__kbFake;
       fake.services.recording.setState({ phase: 'recording', materialId: 'm1', title: 'Lecture 8 — entropy', elapsedMs: 761_000 });
       fake.services.ui.getState().openLive('m1');
     });

@@ -1,20 +1,24 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ApiClient, ApiError } from './client';
 import type { BridgeApi, BridgeRequest, JsonResponse } from './bridge';
+import { createFakeBridge } from '../kb/test/fakeBridge';
 
-function fakeBridge(handler: (req: BridgeRequest) => JsonResponse<unknown>): {
-  bridge: BridgeApi;
-  requests: Array<BridgeRequest>;
-} {
-  const requests: Array<BridgeRequest> = [];
-  const bridge = {
-    request: vi.fn(async (req: BridgeRequest) => {
-      requests.push(req);
-      return handler(req) as JsonResponse<never>;
-    }),
+const unavailable = async () => ({ ok: false as const, status: 0, detail: 'Native capture unavailable in this fixture' });
+
+function fakeBridge(handler: (req: BridgeRequest) => JsonResponse<unknown>) {
+  const fixture = createFakeBridge();
+  fixture.requestMock.mockImplementation(async (req) => handler(req));
+  const bridge: BridgeApi = {
+    request: fixture.bridge.request,
+    openNative: unavailable,
+    sendNativeAudio: unavailable,
+    endNative: unavailable,
+    onNativeFailure: () => () => undefined,
+    chooseAudioFile: async () => null,
     getBackendStatus: vi.fn(async () => ({ phase: 'ready' as const })),
     onBackendStatus: vi.fn(() => () => undefined),
-  } as unknown as BridgeApi;
+  };
+  const requests = fixture.requestMock.mock.calls;
   return { bridge, requests };
 }
 
@@ -43,7 +47,7 @@ describe('ApiClient request mapping', () => {
       data: { id: 's1', title: 'A', created_at: 't', status: 'paused', duration_ms: 0 },
     }));
     await new ApiClient(bridge).setSessionStatus('s1', 'paused');
-    expect(requests[0]!.body).toEqual({ status: 'paused' });
+    expect(requests[0]?.[0].body).toEqual({ status: 'paused' });
   });
 
   it('sends the explicit capture-only status option on the wire', async () => {
@@ -53,7 +57,7 @@ describe('ApiClient request mapping', () => {
       data: { id: 's1', title: 'A', created_at: 't', status: 'stopped', duration_ms: 1 },
     }));
     await new ApiClient(bridge).setSessionStatus('s1', 'stopped', { flush_transcription: false });
-    expect(requests[0]!.body).toEqual({ status: 'stopped', flush_transcription: false });
+    expect(requests[0]?.[0].body).toEqual({ status: 'stopped', flush_transcription: false });
   });
 });
 

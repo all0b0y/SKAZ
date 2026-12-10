@@ -25,6 +25,12 @@ function textNodes(root: Element): Array<string> {
   return out;
 }
 
+const pathsOf = (kind: HeadingMarkKind) => {
+  const { container } = render(<HeadingMark kind={kind} />);
+  const svg = container.querySelector('svg')!;
+  return svg.innerHTML;
+};
+
 describe('HeadingMark renders ink, not text', () => {
   for (const kind of ['at', 'slashes', 'star'] as const) {
     it(`${kind}: the mark carries no text node at all`, () => {
@@ -51,11 +57,6 @@ describe('HeadingMark renders ink, not text', () => {
   }
 
   it('each kind is its own drawing, so a wiring cannot silently show the wrong sign', () => {
-    const pathsOf = (kind: HeadingMarkKind) => {
-      const { container } = render(<HeadingMark kind={kind} />);
-      const svg = container.querySelector('svg')!;
-      return svg.innerHTML;
-    };
     const at = pathsOf('at'), slashes = pathsOf('slashes'), star = pathsOf('star');
     expect(at).toContain('<circle');
     expect(at).not.toBe(slashes);

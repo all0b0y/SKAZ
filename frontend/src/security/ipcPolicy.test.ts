@@ -65,7 +65,7 @@ describe('Electron IPC policy', () => {
 
   it('rejects traversal, absolute URLs and control characters', () => {
     for (const path of ['http://evil.test/settings', '/kb/materials/../settings',
-      '/kb/materials/%2e%2e/settings', '/kb/materials/a\\b', '/kb/materials/a\n']) {
+      '/kb/materials/%2e%2e/settings', String.raw`/kb/materials/a\b`, '/kb/materials/a\n']) {
       expect(validateBridgeRequest({ method: 'GET', path })).toMatch(/path/);
     }
   });
@@ -81,7 +81,8 @@ describe('Electron IPC policy', () => {
   it('bounds ordinary JSON and rejects non-serializable bodies', () => {
     expect(validateBridgeRequest({ method: 'PUT', path: '/settings',
       body: { model: 'x'.repeat(70_000) } })).toMatch(/body/);
-    const body: { self?: unknown } = {};
+    interface CyclicBody { self?: CyclicBody }
+    const body: CyclicBody = {};
     body.self = body;
     expect(validateBridgeRequest({ method: 'PUT', path: '/settings', body })).toMatch(/serializable/);
   });

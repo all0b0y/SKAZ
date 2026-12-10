@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { KbMessage, KbMessagePart, KbWebSearchPart } from '../../api/kb/types.gen';
+import type { KbMessage, KbMessagePart, KbToolPart, KbWebSearchPart } from '../../api/kb/types.gen';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/Icon';
 import { useMotionLevel } from '../ui/motionLevel';
@@ -55,18 +55,23 @@ function activityCounts(parts: ReadonlyArray<KbMessagePart>) {
 }
 
 /** Each outcome is explicit; a stale running checkpoint in a finished answer is unknown. */
+export function toolCall(part: KbToolPart, state: KbMessage['state'], index: number): ToolCall {
+  const callState: CallState = part.status === 'running' ? (state === 'streaming' ? 'run' : 'unknown') : part.status ?? 'unknown';
+  const startedAt = Date.parse(part.started_at ?? '');
+  const call: ToolCall = { index, name: part.name, label: part.label, state: callState };
+  if (Number.isFinite(startedAt)) { call.startedAt = startedAt; }
+  const durationMs = part.duration_ms;
+  if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) { call.durationMs = durationMs; }
+  return call;
+}
+
 export function callStates(parts: ReadonlyArray<KbMessagePart>, state: KbMessage['state']): Array<ToolCall> {
   const out: Array<ToolCall> = [];
   const nativeIds = new Set(nativeWebCards(parts).flatMap((p) => p.call_id ? [p.call_id] : []));
   parts.forEach((part, index) => {
     if (part.type !== 'tool' || part.name.endsWith(WEB_TOOL)
       || (part.call_id && nativeIds.has(part.call_id))) { return; }
-    const callState: CallState = part.status === 'running' ? (state === 'streaming' ? 'run' : 'unknown') : part.status ?? 'unknown';
-    const startedAt = Date.parse(part.started_at ?? '');
-    out.push({ index, name: part.name, label: part.label, state: callState,
-      ...(Number.isFinite(startedAt) ? { startedAt } : {}),
-      ...(part.duration_ms != null && Number.isFinite(part.duration_ms) && part.duration_ms >= 0
-        ? { durationMs: part.duration_ms } : {}) });
+    out.push(toolCall(part, state, index));
   });
   return out;
 }
@@ -144,14 +149,14 @@ function startOf(message: KbMessage, firstSeen: number): number {
 function useLiveClock(message: KbMessage, calls: Array<ToolCall>) {
   const ref = useRef<{
     firstSeen: number; initial: Set<number>; seen: Map<number, number>;
-    wasWorking: boolean; endedAt: number | null;
+    wasWorking: boolean;
   } | null>(null);
   const now = Date.now();
   const working = message.state === 'streaming';
   if (!ref.current) {
     ref.current = {
       firstSeen: now, initial: new Set(calls.map((c) => c.index)), seen: new Map(),
-      wasWorking: working, endedAt: null,
+      wasWorking: working,
     };
   }
   const clock = ref.current;
@@ -161,12 +166,11 @@ function useLiveClock(message: KbMessage, calls: Array<ToolCall>) {
     }
   }
   if (working) { clock.wasWorking = true; }
-  else if (clock.wasWorking && clock.endedAt === null) { clock.endedAt = now; }
   return { clock, start: startOf(message, clock.firstSeen) };
 }
 
 /** React 18 has no boolean `inert` prop: the attribute itself (folded calls are out of tab/click reach). */
-const INERT = { inert: '' } as object;
+const INERT = { inert: '' };
 
 /**
  * FIX2 C-L6: a folded answer keeps its chips only for the fold motion (0.26 s at full, 0.16 s at calm),
@@ -304,21 +308,24 @@ function EarlierCallsGroup({
  * The agent's work above an answer. `head` is the thinking line's words (shown while the answer has
  * nothing to read yet), or null; the row itself (nodes + live timer) stays while the answer streams.
  */
-export function ThoughtLine({ message, head }: { message: KbMessage; head: string | null }) {
-  const calls = callStates(message.parts, message.state);
-  const { n, failed } = activityCounts(message.parts);
+export function ThoughtLine({ message, head, inlineTools = false }: {
+  message: KbMessage; head: string | null; inlineTools?: boolean;
+}) {
+  const calls = inlineTools ? [] : callStates(message.parts, message.state);
+  const { n, failed } = inlineTools ? { n: 0, failed: 0 } : activityCounts(message.parts);
   const { clock, start } = useLiveClock(message, calls);
   const [open, setOpen] = useState(false);
   const [earlyOpen, setEarlyOpen] = useState(false);
   const level = useMotionLevel();
   const working = message.state === 'streaming';
   const unfolded = working || open;
-  // Chips are mounted while unfolded and, after folding, until the fold motion ended (C-L6).
-  const [kept, setKept] = useState(unfolded);
-  if (unfolded && !kept) { setKept(true); }
-  // Chips mounted again by an unfold are not arrivals: no fade-in or wipe replay (only their frozen times).
-  const remounted = useRef(false);
-  const foldAway = () => { remounted.current = true; setKept(false); };
+  // Keep chips until the fold motion ends. Later unfolds mount them without replaying arrivals.
+  const [fold, setFold] = useState({ kept: unfolded, remounted: false });
+  const { kept, remounted } = fold;
+  if (unfolded && !kept) { setFold({ ...fold, kept: true }); }
+  const foldAway = () => {
+    setFold((current) => current.kept || !current.remounted ? { kept: false, remounted: true } : current);
+  };
   useEffect(() => {
     if (unfolded || !kept) { return undefined; }
     if (level === 'off') { foldAway(); return undefined; }
@@ -329,13 +336,15 @@ export function ThoughtLine({ message, head }: { message: KbMessage; head: strin
     if (!unfolded || calls.length <= RECENT_CALL_LIMIT) { setEarlyOpen(false); }
   }, [unfolded, calls.length, message.id]);
   if (!working && n === 0) { return null; }
-  const arrived = !working && clock.endedAt !== null;
+  const arrived = !working && clock.wasWorking;
+  const workedMs = 'work_duration_ms' in message && typeof message.work_duration_ms === 'number'
+    ? message.work_duration_ms : null;
   const Summary = calls.length ? 'button' : 'div';
   const hasEarlier = calls.length > RECENT_CALL_LIMIT;
   const earlier = hasEarlier ? calls.slice(0, calls.length - RECENT_CALL_LIMIT) : [];
   const latest = hasEarlier ? calls.slice(-RECENT_CALL_LIMIT) : calls;
   const renderChip = (c: ToolCall) => (
-    <CallChip key={c.index} call={c} seenAt={remounted.current ? undefined : clock.seen.get(c.index)} />
+    <CallChip key={c.index} call={c} seenAt={remounted ? undefined : clock.seen.get(c.index)} />
   );
   return (
     <div className="kb-tools kb-thought" data-level={level} data-working={working ? 'true' : undefined}
@@ -344,7 +353,7 @@ export function ThoughtLine({ message, head }: { message: KbMessage; head: strin
         <Summary type={calls.length ? 'button' : undefined} className="kb-tools__toggle kb-thought__sum"
           aria-expanded={calls.length ? open : undefined} onClick={calls.length ? () => setOpen((v) => !v) : undefined}>
           <Icon name="tool" size={13} /><b>{n} {n === 1 ? 'tool call' : 'tool calls'}{failed > 0 ? ` · ${failed} failed` : ''}</b>
-          {arrived && <span className="kb-thought__total"> · {formatSeconds((clock.endedAt! - start) / 1000)}</span>}
+          {workedMs !== null && <span className="kb-thought__total"> · {formatSeconds(workedMs / 1000)}</span>}
           {calls.length > 0 && <Icon name="chevronDown" size={12} className={`kb-thought__chev${open ? ' is-open' : ''}`} />}
         </Summary>
       )}

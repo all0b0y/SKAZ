@@ -118,7 +118,8 @@ function buildRoots(): Array<RootCell> {
 
   const roots: Array<Root> = [...MAIN_ROOTS];
   for (const side of SIDE_ROOTS) {
-    const parent = roots[side.parent]!;
+    const parent = roots[side.parent];
+    if (!parent) { throw new Error('Missing parent root'); }
     roots.push({ p0: bezier(parent, side.t), c: side.c, p1: side.p1, width: side.width });
   }
   for (const root of roots) {
@@ -137,8 +138,7 @@ function buildRoots(): Array<RootCell> {
 
   // Fragmentation: deeper cells drop out more often (string order keeps the seed stable).
   const kept: Array<{ cx: number; cy: number; depth: number; fragment: boolean }> = [];
-  for (const key of [...depthByCell.keys()].sort()) {
-    const depth = depthByCell.get(key)!;
+  for (const [key, depth] of [...depthByCell].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     if (depth > 0.12 && random() > 1 - 0.5 * Math.pow(depth, 1.3)) { continue; }
     const [cx = 0, cy = 0] = key.split(',').map(Number);
     kept.push({ cx, cy, depth, fragment: false });
@@ -183,7 +183,7 @@ const SAP_TWIGS: ReadonlyArray<Branch> = [
   { parent: 4, t: 0.5, c: [652, 476], p1: [624, 500] },
 ];
 
-function buildSap(): { trunk: Array<SapCell>; branches: Array<SapCell>; tips: Array<SapCell> } {
+function buildSap() {
   const seen = new Set<string>();
   const trunk: Array<SapCell> = [];
   const branches: Array<SapCell> = [];
@@ -205,7 +205,8 @@ function buildSap(): { trunk: Array<SapCell>; branches: Array<SapCell>; tips: Ar
 
   const curves: Array<Curve & { base: number }> = SAP_BRANCHES.map((branch) => ({ ...branch, base: trunkSteps }));
   for (const twig of SAP_TWIGS) {
-    const parent = curves[twig.parent]!;
+    const parent = curves[twig.parent];
+    if (!parent) { throw new Error('Missing parent branch'); }
     curves.push({
       p0: bezier(parent, twig.t), c: twig.c, p1: twig.p1,
       base: parent.base + Math.round((twig.t * curveLength(parent)) / SAP_GRID),

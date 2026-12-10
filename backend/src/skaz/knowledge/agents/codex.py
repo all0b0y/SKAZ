@@ -797,7 +797,7 @@ _FAILURES: dict[str, tuple[FailureKind, str]] = {
     "usageLimitExceeded": ("limit", "Your Codex usage limit is reached."),
     "rateLimitExceeded": ("limit", "Codex is rate limited right now."),
     "unauthorized": ("auth", "Codex needs you to sign in again."),
-    "contextWindowExceeded": ("other", "The conversation is too long for this model."),
+    "contextWindowExceeded": ("context_limit", "The conversation is too long for this model."),
     "sessionBudgetExceeded": ("other", "This answer used up its Codex budget."),
     "serverOverloaded": ("network", "The Codex service is overloaded right now."),
     "internalServerError": ("network", "The Codex service failed. Try again later."),

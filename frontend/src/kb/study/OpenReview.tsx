@@ -20,10 +20,11 @@ export const STATUS_WORD: Record<ReviewStatus, string> = { got: 'Got it', almost
 const STATUS_ICON: Record<ReviewStatus, IconName> = { got: 'allowed', almost: 'concept', not_yet: 'minus' };
 const IDEA_ICON: Record<KbStudyIdeaReview['status'], IconName> = { covered: 'check', partial: 'concept', missing: 'minus' };
 /** An answer checked before key ideas (only a verdict word): the same soft status. */
-const FROM_VERDICT: Record<string, ReviewStatus> = { right: 'got', partly: 'almost', wrong: 'not_yet' };
+const FROM_VERDICT = { right: 'got', partly: 'almost', wrong: 'not_yet' } satisfies Record<string, ReviewStatus>;
 
 export function statusOf(response: KbStudyResponse): ReviewStatus | null {
-  return response.status ?? (response.verdict ? FROM_VERDICT[response.verdict] ?? null : null);
+  const { verdict } = response;
+  return response.status ?? (verdict === 'right' || verdict === 'partly' || verdict === 'wrong' ? FROM_VERDICT[verdict] : null);
 }
 
 /** 2½ of 5: covered + ½·partial, counted by SKAZ (an idea «counted by you» is covered). */
@@ -88,7 +89,7 @@ export function OpenReport({ review, response, who, source, busy, onRecheck, onC
   onRecheck: (ideaId: string, words: string) => Promise<boolean>; onCount: (ideaId: string, counted: boolean) => void;
   footer?: ReactNode;
 }) {
-  const status = statusOf(response)!;
+  const status = statusOf(response);
   const points = ideaPoints(review.ideas);
   const notes = review.ideas.filter((i) => i.status !== 'covered' || i.by_user || i.recheck);
   const [hot, setHot] = useState<string | null>(null);
@@ -111,7 +112,7 @@ export function OpenReport({ review, response, who, source, busy, onRecheck, onC
   return (
     <div className="kb-st-rv__report" aria-label="Full review">
       <div className="kb-st-rv__row">
-        <ReviewStatusMark status={status} />
+        {status && <ReviewStatusMark status={status} />}
         {review.ideas.length > 0 && points > 0 && <span className="kb-st-rv__muted">· {formatPoints(points)} of {review.ideas.length} key ideas</span>}
       </div>
       <p className="kb-st-rv__by">{who} · not a fact</p>

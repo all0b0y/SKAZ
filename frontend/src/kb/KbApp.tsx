@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { BackendStatus } from '../api/bridge';
 import { LoadingTree } from '../brand/LoadingTree';
@@ -135,8 +135,9 @@ function useSettingsShortcut() {
   const { prefs } = useServices();
   // ⌘, opens where the gear would: the section with the most urgent problem (QA A33).
   const problems = useProblems();
-  const target = useRef<SettingsSection | undefined>(undefined);
-  target.current = problems[0]?.section;
+  const section = problems[0]?.section;
+  const target = useRef<SettingsSection | undefined>(section);
+  useLayoutEffect(() => { target.current = section; }, [section]);
   const openSettings = useUi((s) => s.openSettings);
   const setSearchOpen = useUi((s) => s.setSearchOpen);
   useEffect(() => {

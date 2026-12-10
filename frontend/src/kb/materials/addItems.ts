@@ -44,7 +44,7 @@ const nextId = () => `add-${++seq}`;
 
 export function extensionOf(name: string): string {
   const m = /\.([A-Za-z0-9]+)$/.exec(name);
-  return m ? m[1]!.toLowerCase() : '';
+  return m?.[1]?.toLowerCase() ?? '';
 }
 
 export function fileItem(
@@ -61,7 +61,7 @@ export function fileItem(
       : IMAGE_EXT.has(ext)
         ? 'image'
         : 'unsupported';
-  return {
+  const item: FileItem = {
     id: nextId(),
     type: 'file',
     path,
@@ -69,9 +69,10 @@ export function fileItem(
     size,
     kind,
     video: VIDEO_EXT.has(ext),
-    ...(extra?.selectionId ? { selectionId: extra.selectionId } : {}),
-    ...(extra?.sha256 ? { sha256: extra.sha256 } : {}),
   };
+  if (extra?.selectionId) { item.selectionId = extra.selectionId; }
+  if (extra?.sha256) { item.sha256 = extra.sha256; }
+  return item;
 }
 
 export const NOT_A_LINK = 'Not a valid link. SKAZ opens web addresses that start with http:// or https:// and have no spaces.';
@@ -114,7 +115,7 @@ export function wikiDefault(items: ReadonlyArray<AddItem>, settings: { files: bo
 export function itemTitle(item: AddItem): string {
   if (item.type === 'file') { return item.name; }
   if (item.type === 'link') { return item.info?.title ?? item.url; }
-  const first = item.text.split('\n')[0]!.trim();
+  const first = (item.text.split('\n')[0] ?? '').trim();
   return first.length > 60 ? `${first.slice(0, 59)}…` : first;
 }
 
@@ -234,15 +235,21 @@ export function addedNote(made: ReadonlyArray<Added>): { openId: string; text: s
   return null;
 }
 
+function fromSpeech(view: KbSpeechMaterial): Added {
+  const added: Added = { materialId: view.material_id, ready: view.status === 'ready' };
+  if (view.already_in_library) { added.existing = { title: view.title, failed: view.status === 'failed' }; }
+  return added;
+}
+
+function fromSummary(m: KbMaterialSummary, existing = false): Added {
+  const added: Added = { materialId: m.id, ready: m.status === 'ready' };
+  if (existing) { added.existing = { title: m.title, failed: m.status === 'failed' }; }
+  return added;
+}
+
 /** Send one item; returns the materials it created (a link in mode "both" makes two). */
 export async function submitItem(client: KbClient, item: AddItem, o: AddOptions): Promise<Array<Added>> {
-  const fromSummary = (m: KbMaterialSummary, existing = false): Added => ({
-    materialId: m.id, ready: m.status === 'ready', ...(existing ? { existing: { title: m.title, failed: m.status === 'failed' } } : {}),
-  });
   // N2: the same video link / media file already in the library answers with that material (200).
-  const fromSpeech = (view: KbSpeechMaterial): Added => ({
-    materialId: view.material_id, ready: view.status === 'ready', ...(view.already_in_library ? { existing: { title: view.title, failed: view.status === 'failed' } } : {}),
-  });
   if (item.type === 'file') {
     if (item.selectionId && o.importSelection) {
       const res = await o.importSelection({
@@ -281,10 +288,11 @@ export async function submitItem(client: KbClient, item: AddItem, o: AddOptions)
     const material = await client.call('POST /kb/materials/web', { body: { url: item.url, folder_id: o.folderId, to_wiki: o.toWiki } });
     return [fromSummary(material)];
   }
-  const added = await client.call('POST /kb/materials/link', {
-    body: { url: item.url, folder_id: o.folderId, to_wiki: o.toWiki, ...(item.info?.embedded_video ? { mode: item.mode } : {}) },
-  });
-  const article: Added = { ...fromSummary(added.material, added.already_in_library === true), ...(added.video_failure_reason ? { videoFailure: added.video_failure_reason } : {}) };
+  const body: KbEndpoints['POST /kb/materials/link']['body'] = { url: item.url, folder_id: o.folderId, to_wiki: o.toWiki };
+  if (item.info?.embedded_video) { body.mode = item.mode; }
+  const added = await client.call('POST /kb/materials/link', { body });
+  const article = fromSummary(added.material, added.already_in_library === true);
+  if (added.video_failure_reason) { article.videoFailure = added.video_failure_reason; }
   if (!added.video) { return [article]; }
   return [article, { ...fromSummary(added.video, added.video_already_in_library === true), part: 'video' }];
 }

@@ -17,12 +17,13 @@ import './marks.css';
 
 const POLL_MS = 1000;
 
+const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+
 function checkedLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) {
     return '';
   }
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
   if (diff === 0) {
     return 'checked today';
@@ -117,7 +118,7 @@ function MarkBlock({ mark, onDelete, onChanged }: {
             )}
             {mark.evidence_url && (
               <a className="kb-rep__link kb-fresh__out" href={mark.evidence_url} rel="noreferrer noopener"
-                onClick={(e) => { e.preventDefault(); openOutside(mark.evidence_url!); }}>
+                onClick={(e) => { e.preventDefault(); if (mark.evidence_url) { openOutside(mark.evidence_url); } }}>
                 Open on publisher site<Icon name="external" size={12} />
               </a>
             )}

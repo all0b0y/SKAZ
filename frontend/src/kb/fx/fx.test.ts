@@ -75,7 +75,7 @@ describe('fx/colors', () => {
 
   it('readFxColors takes ink / accent from the tokens, with light fallbacks (no painter reads the pane)', () => {
     const el = document.createElement('div');
-    document.body.appendChild(el);
+    document.body.append(el);
     expect(readFxColors(el)).toEqual({ ink: [44, 46, 49], accent: [74, 44, 32] });
     el.style.setProperty('--kb-text', '#f9f8f3');
     el.style.setProperty('--kb-fx-accent', '#bfa4f4');
@@ -114,8 +114,8 @@ describe('fx/dither field', () => {
     cells[9] = 1; // a resting node cell
     const px = new Uint8ClampedArray(64 * 4);
     renderDither(px, { mask, nodeCells: cells, ov }, 0, null, ink, accent);
-    expect([...px.slice(0, 4)]).toEqual([200, 100, 0, Math.round(0.8 * 255)]);
-    expect([...px.slice(36, 40)]).toEqual([10, 20, 30, Math.round(0.135 * 1.25 * 255)]);
+    expect(Array.from(px.slice(0, 4))).toEqual([200, 100, 0, Math.round(0.8 * 255)]);
+    expect(Array.from(px.slice(36, 40))).toEqual([10, 20, 30, Math.round(0.135 * 1.25 * 255)]);
     const alphas = new Set<number>();
     for (let i = 0; i < 64; i++) { if (i !== 0 && i !== 9 && px[i * 4 + 3]) { alphas.add(px[i * 4 + 3]!); } }
     expect([...alphas]).toEqual([Math.round(0.135 * 255)]);
@@ -223,18 +223,19 @@ describe('fx/dither connect on click', () => {
   });
 });
 
+const fakeContext = () => ({
+  fillStyle: '', font: '', textAlign: 'center', textBaseline: 'middle', imageSmoothingEnabled: true,
+  measureText: () => ({ width: 300 }),
+  fillText: () => undefined,
+  getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),
+  createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+  putImageData: vi.fn(),
+  drawImage: vi.fn(),
+});
+
 describe('fx/dither scene (with a minimal fake 2D context)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
-  const fakeContext = () => ({
-    fillStyle: '', font: '', textAlign: 'center', textBaseline: 'middle', imageSmoothingEnabled: true,
-    measureText: () => ({ width: 300 }),
-    fillText: () => undefined,
-    getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4).fill(255) }),
-    createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: vi.fn(),
-    drawImage: vi.fn(),
-  });
 
   it('a click grows links from the next frame on; leaving drops them and takes no new clicks', () => {
     const ctx = fakeContext();

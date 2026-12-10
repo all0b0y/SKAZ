@@ -33,7 +33,7 @@ function load(sampleRate = 48_000) {
     }
   };
   const barrier = (id: number) => node.port.onmessage?.({ data: { type: 'barrier', id } });
-  const pcm = () => posted.filter((m): m is Float32Array => m instanceof Float32Array);
+  const pcm = () => posted.filter((m): m is Float32Array => ArrayBuffer.isView(m));
   const joined = () => pcm().flatMap(frame => Array.from(frame));
   const expected = () => Array.from({ length: next }, (_, i) => Math.fround((i % 1000) / 1000));
   return { render, barrier, posted, pcm, joined, expected };
@@ -61,7 +61,7 @@ describe('pcm-worklet framing', () => {
     expect(worklet.pcm()).toHaveLength(0);
     worklet.barrier(7);
     expect(worklet.posted.at(-2)).toBeInstanceOf(Float32Array);
-    expect((worklet.posted.at(-2) as Float32Array).length).toBe(384);
+    expect(worklet.posted.at(-2)).toHaveLength(384);
     expect(worklet.posted.at(-1)).toEqual({ type: 'barrier', id: 7 });
     expect(worklet.joined()).toEqual(worklet.expected());
   });

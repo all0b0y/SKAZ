@@ -24,16 +24,17 @@ function webPart(id: string, extra: Partial<KbWebSearchPart> = {}): KbWebSearchP
   };
 }
 
+const chat = (id: string, title: string, minutes: number, parts: Array<AnyMessagePart>, streaming: boolean): KbChat => ({
+  id, title, pinned: false, engine: 'claude_code', model: 'opus', effort: 'medium', created_at: ago(minutes + 5), updated_at: ago(minutes),
+  last_preview: '', recording_material_id: null, folder_ids: [], state: streaming ? 'answering' : 'idle', unread: false, cursor: 0,
+  messages: [
+    chatMessage(`${id}-u1`, 1, 'user', ago(minutes + 1), [{ type: 'text', text: 'Who stated the second law?' }]),
+    chatMessage(`${id}-a1`, 2, 'assistant', ago(minutes), parts, { state: streaming ? 'streaming' : 'done' }),
+  ],
+});
+
 function webWorld(): FakeWorld {
   const w = chatWorld();
-  const chat = (id: string, title: string, minutes: number, parts: Array<AnyMessagePart>, streaming: boolean): KbChat => ({
-    id, title, pinned: false, engine: 'claude_code', model: 'opus', effort: 'medium', created_at: ago(minutes + 5), updated_at: ago(minutes),
-    last_preview: '', recording_material_id: null, folder_ids: [], state: streaming ? 'answering' : 'idle', unread: false, cursor: 0,
-    messages: [
-      chatMessage(`${id}-u1`, 1, 'user', ago(minutes + 1), [{ type: 'text', text: 'Who stated the second law?' }]),
-      chatMessage(`${id}-a1`, 2, 'assistant', ago(minutes), parts, { state: streaming ? 'streaming' : 'done' }),
-    ],
-  });
   w.chats.push(
     chat('c20', 'Second law — web', 1, [{ type: 'text', text: 'Let me look this up.' }, webPart('web-1')], true),
     // W-3b: a Hermes chat's query, searched by Claude Code's own search in a separate run.
@@ -155,7 +156,8 @@ describe('Web search card in the chat', () => {
   it('long results show the first 5, then «Show N more»', async () => {
     const world = webWorld();
     const many = Array.from({ length: 14 }, (_, i) => ({ title: `Result ${i + 1}`, url: `https://site${i}.example/p`, site: `site${i}.example` }));
-    const part = world.chats.find((c) => c.id === 'c21')!.messages[1]!.parts[0] as KbWebSearchPart;
+    const part = world.chats.find((c) => c.id === 'c21')?.messages[1]?.parts[0];
+    if (part?.type !== 'web_search') { throw new Error('Missing web search fixture'); }
     part.links = many;
     const user = userEvent.setup();
     renderKb({ world });
@@ -183,7 +185,8 @@ describe('Web search card in the chat', () => {
   it('counts the web call once but keeps its details only in its own card', async () => {
     const world = webWorld();
     const msg = world.chats.find((c) => c.id === 'c21')!.messages[1]!;
-    const card = msg.parts[0] as KbWebSearchPart;
+    const card = msg.parts[0];
+    if (card?.type !== 'web_search') { throw new Error('Missing web search fixture'); }
     msg.parts = [{ type: 'tool', name: 'skaz_web_search', label: 'Used skaz_web_search' },
       { ...card, searcher: 'claude_code' }];
     const user = userEvent.setup();

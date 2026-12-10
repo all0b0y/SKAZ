@@ -23,7 +23,8 @@ function readFolds(storage: Pick<Storage, 'getItem'> | null): Record<string, boo
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(FOLDS_KEY) ?? '{}');
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return {}; }
-    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>)
+    const entries: Array<[string, unknown]> = Object.entries(parsed);
+    return Object.fromEntries(entries
       .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'));
   } catch {
     return {};

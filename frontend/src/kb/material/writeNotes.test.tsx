@@ -17,7 +17,8 @@ describe('WR6 explicit Notes', () => {
     await user.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
     expect(fake.calls.some((c) => c.path === '/kb/settings/wiki' && c.method === 'PUT'
-      && (c.body as Record<string, unknown>).write_notes_automatically === true)).toBe(true);
+      && c.body && typeof c.body === 'object' && 'write_notes_automatically' in c.body
+      && c.body.write_notes_automatically === true)).toBe(true);
   });
 
   it('a material without Notes offers Write notes and queues that action only once', async () => {

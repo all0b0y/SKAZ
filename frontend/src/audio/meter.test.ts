@@ -54,8 +54,9 @@ describe('SignalMeter — throttled ~10Hz emission independent of frame size', (
 
   it('weights RMS energy by sample count when frame sizes differ', () => {
     const meter = new SignalMeter(() => 0);
-    meter.push(1, 1, 1, 1000);
-    meter.push(0, 0, 3, 1000);
+    for (const [level, samples] of [[1, 1], [0, 3]] as const) {
+      meter.push(level, level, samples, 1000);
+    }
 
     expect(meter.peekSnapshot().dbfs).toBeCloseTo(linearToDbfs(0.5), 5);
   });

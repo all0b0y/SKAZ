@@ -1,3 +1,5 @@
+import { useFolderDirectory } from '../library/folderDirectory';
+import { PageControls } from '../ui/cursorPage';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbDeletePreview, KbMaterial } from '../../api/kb/types.gen';
@@ -5,7 +7,7 @@ import { errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Spinner, TextField } from '../ui';
 import { PageChip, useFolderTone } from '../document/parts';
 import { plural } from '../document/text';
-import { useLibrary, useServices, useUi } from '../state/context';
+import { useServices, useUi } from '../state/context';
 
 /** A name is at most 200 bytes on disk (``library/names.py``); the field stops at 200 characters (QA B21). */
 const MAX_TITLE_CHARS = 200;
@@ -59,7 +61,8 @@ export function MoveDialog({ material, open, onClose, onDone }: {
   material: KbMaterial; open: boolean; onClose: () => void; onDone: (m: KbMaterial) => void;
 }) {
   const { client, library } = useServices();
-  const folders = useLibrary((s) => s.folders);
+  const directory = useFolderDirectory(open);
+  const folders = directory.rows;
   const tone = useFolderTone();
   const [choice, setChoice] = useState(material.folder_id);
   const [busy, setBusy] = useState(false);
@@ -93,6 +96,7 @@ export function MoveDialog({ material, open, onClose, onDone }: {
             </label>
           ))}
         </div>
+        <PageControls label="Move folders" page={directory} />
         {error && <p className="kb-inline-error" role="alert">{error}</p>}
         <Footer>
           <Button variant="quiet" onClick={onClose}>Cancel</Button>

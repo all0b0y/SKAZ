@@ -304,7 +304,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
         {sections.map((section) => {
           const open = !collapsed.has(section.key);
           const title = section.title ?? (section.kind ? CLAIM_LABEL[section.kind] : 'Summary');
-          const headId = `kb-sec-${section.key.replace(/\W+/g, '-')}`;
+          const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
           return (
             <section key={section.key} className={`kb-psec${section.kind ? ` kb-psec--${section.kind}` : ''}`} aria-labelledby={headId}>
               <h3 className="kb-psec__head" id={headId}>

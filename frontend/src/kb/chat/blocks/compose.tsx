@@ -31,10 +31,11 @@ export function composeBlocks<B extends Composable>(blocks: ReadonlyArray<B>): A
     const part = answerOf(block);
     if (part && (part.beside || part.link)) {
       let at = out.length - 1;
-      while (at >= 0 && blank(out[at] as Composable)) { at -= 1; }
-      const before = at >= 0 ? out[at]! : null;
+      for (let candidate = out[at]; candidate && blank(candidate); candidate = out[--at]) { /* skip blank text */ }
+      const before = out[at];
+      const previousAnswer = before && answerOf(before);
       const prev = before && before.kind === 'answers' ? (before as AnswerRun)
-        : before && answerOf(before as Composable) ? { kind: 'answers' as const, parts: [answerOf(before as Composable)!] } : null;
+        : previousAnswer ? { kind: 'answers' as const, parts: [previousAnswer] } : null;
       if (prev) {
         out.length = at; // the blank text between goes
         out.push({ kind: 'answers', parts: [...prev.parts, part] });
@@ -60,20 +61,24 @@ export function blockRows(parts: ReadonlyArray<KbAnswerBlockPart>): Array<Array<
 export function AnswerBlocks({ parts }: { parts: ReadonlyArray<KbAnswerBlockPart> }) {
   return (
     <div className="kb-blk-run">
-      {blockRows(parts).map((row, i) => (
-        <Fragment key={row[0]!.id}>
-          {i > 0 && row[0]!.link && (
-            <div className="kb-blk-link" data-from={rowEnd(parts, row[0]!)} data-to={row[0]!.id}>
-              <ArrowDown />{row[0]!.link}
-            </div>
-          )}
-          {row.length === 1 ? <AnswerBlock part={row[0]!} /> : (
-            <div className="kb-blk-row" data-count={row.length}>
-              {row.map((part) => <AnswerBlock key={part.id} part={part} />)}
-            </div>
-          )}
-        </Fragment>
-      ))}
+      {blockRows(parts).map((row, i) => {
+        const [first] = row;
+        if (!first) { return null; }
+        return (
+          <Fragment key={first.id}>
+            {i > 0 && first.link && (
+              <div className="kb-blk-link" data-from={rowEnd(parts, first)} data-to={first.id}>
+                <ArrowDown />{first.link}
+              </div>
+            )}
+            {row.length === 1 ? <AnswerBlock part={first} /> : (
+              <div className="kb-blk-row" data-count={row.length}>
+                {row.map((part) => <AnswerBlock key={part.id} part={part} />)}
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -81,5 +86,5 @@ export function AnswerBlocks({ parts }: { parts: ReadonlyArray<KbAnswerBlockPart
 /** The block an arrow comes from: the one right before `part`. */
 function rowEnd(parts: ReadonlyArray<KbAnswerBlockPart>, part: KbAnswerBlockPart): string | undefined {
   const at = parts.indexOf(part);
-  return at > 0 ? parts[at - 1]!.id : undefined;
+  return at > 0 ? parts[at - 1]?.id : undefined;
 }

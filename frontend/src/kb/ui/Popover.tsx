@@ -20,6 +20,15 @@ const GLIDE_SPRING = springEasing(0.26, 0); // SPRING_SMALL's feel, as in the de
 interface GlideBox { top: number; left: number; width: number; height: number }
 const glideTransform = (b: GlideBox) => `translate(${b.left}px, ${b.top}px)`;
 
+function isNodeTarget(target: EventTarget | null): target is Node {
+  return target !== null && 'nodeType' in target && typeof target.nodeType === 'number';
+}
+
+const usable = (row: HTMLElement) => row.getAttribute('aria-disabled') !== 'true' && !('disabled' in row && row.disabled);
+
+const typing = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+  || (el instanceof HTMLElement && el.isContentEditable);
+
 /**
  * One highlight per menu (motion6 demo B1): it glides between rows as the pointer or the arrow keys
  * move (full), re-fades at the new row (calm) or jumps (off). It is decoration only: keyboard focus
@@ -100,7 +109,6 @@ function useGlide(enabled: boolean, open: boolean) {
     const row = target.closest<HTMLElement>(GLIDE_ROW);
     return row && pop.contains(row) ? row : null;
   };
-  const usable = (row: HTMLElement) => row.getAttribute('aria-disabled') !== 'true' && !(row as HTMLButtonElement).disabled;
   const focusVisible = (el: Element) => {
     if (keyboard.current) {
       return true;
@@ -118,8 +126,6 @@ function useGlide(enabled: boolean, open: boolean) {
       hide();
     }
   };
-  const typing = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
-    || (el instanceof HTMLElement && el.isContentEditable);
   /**
    * The ARIA menu pattern (FIX2 C-M2): the row under the pointer IS the current row — it takes real
    * focus, so Enter chooses what is highlighted and keyboard focus never hides under the highlight.
@@ -243,6 +249,9 @@ export interface PopoverProps {
   role?: 'dialog' | 'menu' | 'listbox';
   children: ReactNode;
   className?: string;
+  contentId?: string;
+  /** Match this element's width and stay above it; the trigger still owns dismissal and focus. */
+  fitAboveRef?: RefObject<HTMLElement | null>;
   /** Focus the first focusable child on open (menus always do). */
   autoFocus?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -258,7 +267,7 @@ export interface PopoverProps {
 /** Floating panel anchored to a trigger. Stays inside the trigger's column; Escape/outside click close it. */
 export function Popover({
   open, onClose, anchorRef, placement = 'bottom-start', label, role = 'dialog', children, className,
-  autoFocus = true, onKeyDown, width, scope = 'pane', glide = role === 'menu', followThrough = false,
+  contentId, fitAboveRef, autoFocus = true, onKeyDown, width, scope = 'pane', glide = role === 'menu', followThrough = false,
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const level = useMotionLevel();
@@ -277,8 +286,21 @@ export function Popover({
     if (!anchor || !pop) {
       return undefined;
     }
+    const fitAbove = fitAboveRef?.current;
+    const pane = fitAbove?.closest('[data-pane]');
     const place = () => {
       const a = anchor.getBoundingClientRect();
+      if (fitAbove) {
+        const box = fitAbove.getBoundingClientRect();
+        const paneTop = Math.max(0, pane?.getBoundingClientRect().top ?? 0);
+        const bottom = box.top - 6;
+        pop.style.inlineSize = `${box.width}px`;
+        pop.style.maxBlockSize = `${Math.max(0, bottom - paneTop - 8)}px`;
+        const next = { left: box.left, top: bottom - pop.offsetHeight };
+        pop.style.transformOrigin = 'bottom left';
+        setPos((now) => (now && now.left === next.left && now.top === next.top ? now : next));
+        return;
+      }
       // offsetWidth/Height: the laid-out size, not the size mid entry animation (scale).
       const size = { width: pop.offsetWidth || pop.getBoundingClientRect().width, height: pop.offsetHeight || pop.getBoundingClientRect().height };
       const next = placePopup(a, size, placement, boundaryFor(anchor, { placement, scope }));
@@ -290,17 +312,19 @@ export function Popover({
     // so near the window's bottom it flips above its anchor instead of running off-screen (QA B10).
     const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
     ro?.observe(pop);
+    if (fitAbove) { ro?.observe(fitAbove); }
+    if (pane) { ro?.observe(pane); }
     window.addEventListener('resize', place);
     return () => { ro?.disconnect(); window.removeEventListener('resize', place); };
-  }, [open, placement, anchorRef, scope]);
+  }, [open, placement, anchorRef, fitAboveRef, scope]);
 
   useEffect(() => {
     if (!open) {
       return undefined;
     }
     const onDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (ref.current?.contains(target) || anchorRef.current?.contains(target)) {
+      const target = event.target;
+      if (isNodeTarget(target) && (ref.current?.contains(target) || anchorRef.current?.contains(target))) {
         return;
       }
       onCloseRef.current();
@@ -335,6 +359,7 @@ export function Popover({
         <m.div
           key="pop"
           ref={ref}
+          id={contentId}
           role={role}
           aria-label={label}
           tabIndex={-1}
@@ -390,7 +415,8 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
     if (all.length === 0) {
       return;
     }
-    const i = all.indexOf(document.activeElement as HTMLElement);
+    const candidates: ReadonlyArray<Element | null> = all;
+    const i = candidates.indexOf(document.activeElement);
     let next: HTMLElement | undefined;
     if (event.key === 'ArrowDown') {
       next = all[(i + 1) % all.length];
@@ -402,7 +428,7 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
       next = all[0];
     }
     else if (event.key === 'End') {
-      next = all[all.length - 1];
+      next = all.at(-1);
     }
     else if (event.key === 'Tab') { event.preventDefault(); onClose(); return; }
     if (next) { event.preventDefault(); next.focus(); }

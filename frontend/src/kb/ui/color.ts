@@ -21,6 +21,8 @@ function channels(body: string): Array<string> {
   return body.replace('/', ' ').split(/[\s,]+/).filter(Boolean);
 }
 
+const encodeLinear = (v: number) => clamp01(v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+
 function fromOklch(l: number, c: number, hDeg: number, a: number): Rgba {
   const h = (hDeg * Math.PI) / 180;
   const A = c * Math.cos(h);
@@ -31,13 +33,12 @@ function fromOklch(l: number, c: number, hDeg: number, a: number): Rgba {
   const L = l_ ** 3;
   const M = m_ ** 3;
   const S = s_ ** 3;
-  const lin = [
+  const [r, g, b] = [
     4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
     -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
     -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S,
-  ];
-  const enc = (v: number) => clamp01(v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
-  return { r: enc(lin[0]!), g: enc(lin[1]!), b: enc(lin[2]!), a };
+  ] as const;
+  return { r: encodeLinear(r), g: encodeLinear(g), b: encodeLinear(b), a };
 }
 
 /** Reads #hex, rgb()/rgba() (comma or space syntax), color(srgb …), oklch(…), transparent. */
@@ -49,11 +50,11 @@ export function parseColor(input: string): Rgba | null {
   if (s === 'transparent') {
     return { r: 0, g: 0, b: 0, a: 0 };
   }
-  const hex = /^#([0-9a-f]{3,8})$/.exec(s);
-  if (hex) {
-    let h = hex[1]!;
+  const hex = /^#([0-9a-f]{3,8})$/.exec(s)?.[1];
+  if (hex !== undefined) {
+    let h = hex;
     if (h.length === 3 || h.length === 4) {
-      h = [...h].map((c) => c + c).join('');
+      h = Array.from(h, (c) => c + c).join('');
     }
     if (h.length !== 6 && h.length !== 8) {
       return null;
@@ -62,33 +63,27 @@ export function parseColor(input: string): Rgba | null {
     return { r: v(0), g: v(2), b: v(4), a: h.length === 8 ? v(6) : 1 };
   }
   const fn = /^([a-z]+)\((.*)\)$/.exec(s);
-  if (!fn) {
+  const [, name, body] = fn ?? [];
+  if (body === undefined) {
     return null;
   }
-  const [, name, body] = fn;
   if (name === 'rgb' || name === 'rgba') {
-    const p = channels(body!);
-    if (p.length < 3) {
-      return null;
-    }
-    return { r: num(p[0]!, 255), g: num(p[1]!, 255), b: num(p[2]!, 255), a: p[3] === undefined ? 1 : num(p[3], 1) };
+    const [r, g, b, a] = channels(body);
+    if (r === undefined || g === undefined || b === undefined) { return null; }
+    return { r: num(r, 255), g: num(g, 255), b: num(b, 255), a: a === undefined ? 1 : num(a, 1) };
   }
   if (name === 'color') {
-    const p = channels(body!);
-    if (p[0] !== 'srgb' || p.length < 4) {
-      return null;
-    }
-    return { r: num(p[1]!, 1), g: num(p[2]!, 1), b: num(p[3]!, 1), a: p[4] === undefined ? 1 : num(p[4], 1) };
+    const [space, r, g, b, a] = channels(body);
+    if (space !== 'srgb' || r === undefined || g === undefined || b === undefined) { return null; }
+    return { r: num(r, 1), g: num(g, 1), b: num(b, 1), a: a === undefined ? 1 : num(a, 1) };
   }
   if (name === 'oklch') {
-    const p = channels(body!);
-    if (p.length < 3) {
-      return null;
-    }
-    const l = num(p[0]!, 1);
-    const c = p[1]!.endsWith('%') ? (Number.parseFloat(p[1]!) / 100) * 0.4 : Number.parseFloat(p[1]!);
-    const h = p[2] === 'none' ? 0 : Number.parseFloat(p[2]!);
-    return fromOklch(l, c, h, p[3] === undefined ? 1 : num(p[3], 1));
+    const [lightness, chroma, hue, alpha] = channels(body);
+    if (lightness === undefined || chroma === undefined || hue === undefined) { return null; }
+    const l = num(lightness, 1);
+    const c = chroma.endsWith('%') ? (Number.parseFloat(chroma) / 100) * 0.4 : Number.parseFloat(chroma);
+    const h = hue === 'none' ? 0 : Number.parseFloat(hue);
+    return fromOklch(l, c, h, alpha === undefined ? 1 : num(alpha, 1));
   }
   return null;
 }
@@ -139,9 +134,10 @@ export function hueDistance(a: number | null, b: number | null): number | null {
   return d > 180 ? 360 - d : d;
 }
 
+const hexChannel = (v: number) => Math.round(clamp01(v) * 255).toString(16).padStart(2, '0');
+
 export function toHex(c: Rgba): string {
-  const h = (v: number) => Math.round(clamp01(v) * 255).toString(16).padStart(2, '0');
-  return `#${h(c.r)}${h(c.g)}${h(c.b)}${c.a < 1 ? h(c.a) : ''}`;
+  return `#${hexChannel(c.r)}${hexChannel(c.g)}${hexChannel(c.b)}${c.a < 1 ? hexChannel(c.a) : ''}`;
 }
 
 /**
@@ -162,14 +158,15 @@ export function cssColor(el: Element, name: string): Rgba | null {
   const probe = el.ownerDocument.createElement('i');
   probe.style.cssText = 'position:absolute;width:0;height:0;visibility:hidden;pointer-events:none';
   probe.style.backgroundColor = `var(${name})`;
-  el.appendChild(probe);
+  el.append(probe);
   const resolved = parseColor(getComputedStyle(probe).backgroundColor);
   probe.remove();
   return resolved;
 }
 
+const cssChannel = (x: number) => Math.round(clamp01(x) * 255);
+
 /** `rgb()/rgba()` text of a colour, for canvas fill styles. */
 export function toCss(c: Rgba): string {
-  const v = (x: number) => Math.round(clamp01(x) * 255);
-  return c.a < 1 ? `rgba(${v(c.r)}, ${v(c.g)}, ${v(c.b)}, ${+c.a.toFixed(3)})` : `rgb(${v(c.r)}, ${v(c.g)}, ${v(c.b)})`;
+  return c.a < 1 ? `rgba(${cssChannel(c.r)}, ${cssChannel(c.g)}, ${cssChannel(c.b)}, ${+c.a.toFixed(3)})` : `rgb(${cssChannel(c.r)}, ${cssChannel(c.g)}, ${cssChannel(c.b)})`;
 }

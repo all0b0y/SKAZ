@@ -5,6 +5,7 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
+import type { HarnessHandle } from '../frontend/src/kb/test/harness';
 
 // Wiki terms v1, variant A (confirmed 2026-10-21) in a real browser on the shared fake backend
 // (frontend/src/kb/test/harness.tsx): “?” on a wiki page and on the Wiki panel, and “Show…” in
@@ -24,10 +25,8 @@ let page: Page;
 let base = '';
 const consoleErrors: Array<string> = [];
 
-type Fake = { services: { ui: { getState: () => {
-  openDocument: (t: { type: 'page'; id: string }) => void;
-  openSettings: (section: string) => void;
-} } } };
+type WikiHarness = Pick<HarnessHandle, 'services'>;
+declare const window: Window & { __kbFake: WikiHarness };
 
 async function open(theme: 'light' | 'dark', size: { width: number; height: number }) {
   await page.setViewportSize(size);
@@ -75,8 +74,8 @@ async function shot(name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
-  info.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
     configFile: false,
@@ -102,7 +101,7 @@ test.afterAll(async () => {
 
 test('a small window: the legend stays inside it and scrolls by itself', async () => {
   await open('light', { width: 820, height: 480 });
-  await page.evaluate(() => (window as unknown as { __kbFake: Fake }).__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
+  await page.evaluate(() => window.__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
   const doc = page.getByRole('complementary', { name: 'Document' });
   await expect(doc.getByRole('heading', { level: 2, name: 'Entropy' })).toBeVisible();
   await doc.getByRole('button', { name: 'What these labels mean' }).click();
@@ -122,7 +121,7 @@ for (const theme of THEMES) {
       const tag = `${theme}-${size.width}`;
       await open(theme, size);
       // A wiki page: “?” in its header.
-      await page.evaluate(() => (window as unknown as { __kbFake: Fake }).__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
+      await page.evaluate(() => window.__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
       const doc = page.getByRole('complementary', { name: 'Document' });
       await expect(doc.getByRole('heading', { level: 2, name: 'Entropy' })).toBeVisible();
       await doc.getByRole('button', { name: 'What these labels mean' }).click();
@@ -142,7 +141,7 @@ for (const theme of THEMES) {
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog', { name: LEGEND })).toHaveCount(0);
       // Settings → Wiki → Help → Wiki terms → Show…
-      await page.evaluate(() => (window as unknown as { __kbFake: Fake }).__kbFake.services.ui.getState().openSettings('wiki'));
+      await page.evaluate(() => window.__kbFake.services.ui.getState().openSettings('wiki'));
       const settings = page.getByRole('dialog', { name: 'Settings' });
       const row = settings.getByRole('group', { name: 'Wiki terms' });
       await row.scrollIntoViewIfNeeded();

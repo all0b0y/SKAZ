@@ -40,7 +40,10 @@ function EntryForm({ item, busy, onSave, onCancel }: {
       </label>
       <label>Applies in
         <select className="kb-select" value={area} disabled={item?.kind === 'observed'}
-          onChange={(e) => setArea(e.currentTarget.value as KbGraphCreate['area'])}>
+          onChange={(e) => {
+            const { value } = e.currentTarget;
+            if (value === 'chat' || value === 'personal' || value === 'practice') { setArea(value); }
+          }}>
           {(Object.entries(AREA)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
@@ -114,7 +117,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
     return () => { current = false; };
   }, [client, inline, view.revision]);
 
-  const run = async (action: () => Promise<unknown>, message = '', after?: () => void) => {
+  const run = async <Result,>(action: () => Promise<Result>, message = '', after?: () => void) => {
     if (pending.current) { return; }
     pending.current = true;
     setBusy(true);
@@ -308,14 +311,16 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
         ))}
       </section>
       {page && page.next_offset !== null && (
-        <Button size="sm" variant="quiet" disabled={busy} onClick={async () => {
-          const offset = page.next_offset;
-          if (offset === null) { return; }
-          try {
-            const next = await client.call('GET /kb/me/entries', { query: { offset } });
-            setPage((current) => current === page
-              ? { entries: [...page.entries, ...next.entries], next_offset: next.next_offset } : current);
-          } catch (error_) { setError(errorText(error_)); }
+        <Button size="sm" variant="quiet" disabled={busy} onClick={() => {
+          void (async () => {
+            const offset = page.next_offset;
+            if (offset === null) { return; }
+            try {
+              const next = await client.call('GET /kb/me/entries', { query: { offset } });
+              setPage((current) => current === page
+                ? { entries: [...page.entries, ...next.entries], next_offset: next.next_offset } : current);
+            } catch (error_) { setError(errorText(error_)); }
+          })();
         }}>Show more entries</Button>
       )}
       <section className="kb-sgroup" aria-label="Access & learning">

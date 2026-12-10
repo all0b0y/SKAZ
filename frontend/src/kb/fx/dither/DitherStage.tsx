@@ -38,41 +38,36 @@ const CALM_REST_MS = 1000;
  * live or while it burns out (review Q3). Its canvas stops by itself when off-screen (FxCanvas).
  */
 export function DitherStage({ show, leaving, active, reduced, calm = false, className, children }: DitherStageProps) {
-  const sceneRef = useRef<DitherScene | null>(null);
-  // A new empty view starts a fresh field: no links left over from the last one.
-  if (show && !sceneRef.current) { sceneRef.current = new DitherScene(MAIN_SCENE); }
-  if (!show) { sceneRef.current = null; }
+  const [scene, setScene] = useState(() => show ? new DitherScene(MAIN_SCENE) : null);
+  // Keep the wrapper mounted but give each new field its own links and clock.
+  if (show !== Boolean(scene)) { setScene(show ? new DitherScene(MAIN_SCENE) : null); }
   const familyRef = useRef<string | null>(null);
   const [fontTick, setFontTick] = useState(0);
   const interactive = show && active && !leaving && !reduced;
   const drifts = !reduced && !calm;
-  const leavingRef = useRef(leaving);
-  leavingRef.current = leaving;
-  const driftsRef = useRef(drifts);
-  driftsRef.current = drifts;
-  const frameMs = useCallback(() => (leavingRef.current || sceneRef.current?.busy ? FX_FRAME_MS
-    : driftsRef.current ? FX_REST_MS : CALM_REST_MS), []);
+  const frameMs = useCallback(() => (leaving || scene?.busy ? FX_FRAME_MS
+    : drifts ? FX_REST_MS : CALM_REST_MS), [leaving, scene, drifts]);
 
   // Hidden (another section, the chat list): the links go, so none of them reappears when shown.
-  useEffect(() => { if (!active) { sceneRef.current?.reset(); } }, [active]);
+  useEffect(() => { if (!active) { scene?.reset(); } }, [active, scene]);
 
   // The wordmark must be measured in the display face: when it arrives, measure again.
   useEffect(() => {
-    if (!show || typeof document === 'undefined' || !document.fonts?.load) { return undefined; }
+    if (!scene || typeof document === 'undefined' || !document.fonts?.load) { return undefined; }
     let alive = true;
     const family = displayFamily(document.documentElement);
     document.fonts.load(`700 100px ${family}`).then(() => {
       if (!alive) { return; }
-      sceneRef.current?.invalidate();
+      scene.invalidate();
       setFontTick((n) => n + 1);
     }, () => undefined);
     return () => { alive = false; };
-  }, [show]);
+  }, [scene]);
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (!interactive) { return; }
     const r = e.currentTarget.getBoundingClientRect();
-    sceneRef.current?.click(e.clientX - r.left, e.clientY - r.top);
+    scene?.click(e.clientX - r.left, e.clientY - r.top);
   };
 
   return (
@@ -84,7 +79,7 @@ export function DitherStage({ show, leaving, active, reduced, calm = false, clas
         <FxCanvas className="kb-fx-field" active={active} reduced={reduced} stillT={FIELD_STILL_T} redrawKey={fontTick} frameMs={frameMs}
           onFrame={(ctx, w, h, t, _dt, colors) => {
             familyRef.current ??= displayFamily(ctx.canvas);
-            sceneRef.current?.draw(ctx, w, h, t, colors, familyRef.current, leaving && !reduced, drifts ? t : FIELD_STILL_T);
+            scene?.draw(ctx, w, h, t, colors, familyRef.current, leaving && !reduced, drifts ? t : FIELD_STILL_T);
           }} />
       )}
       {children}

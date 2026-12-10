@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..ingest.settings import MAX_BUDGET_CHARACTERS, MIN_BUDGET_CHARACTERS
+from ..markdown.page import BlockKind
+from .schemas import KbCitation
 
 KbJobState = Literal["queued", "running", "done", "failed", "cancelled", "interrupted", "paused"]
 KbJobStep = Literal["reading", "checking_recognition", "writing_notes", "concepts", "saving", "done",
@@ -80,6 +82,18 @@ class KbEnginePause(BaseModel):
     retry_at: str | None
 
 
+class KbPartialWikiBlock(BaseModel):
+    id: str
+    kind: BlockKind
+    section: str | None
+    text: str
+    citations: list[KbCitation]
+
+
+class KbPartialWiki(BaseModel):
+    blocks: list[KbPartialWikiBlock]
+
+
 class KbJob(BaseModel):
     id: str
     kind: KbJobKind
@@ -93,7 +107,7 @@ class KbJob(BaseModel):
     #: ``AGENT_UNAVAILABLE``: the agent can't work until it is fixed in Settings → Accounts & keys
     #: (signed out, outdated, none connected); a retry alone won't help. ``BUDGET_REACHED``: the job
     #: is ``paused`` at the material's wiki budget; Continue is ``POST /kb/materials/{id}/ingest``.
-    #: ``null`` otherwise.
+    #: ``CONTEXT_LIMIT``: the model's context window was exceeded, not a usage quota.
     error_code: str | None
     #: Failed, cancelled or interrupted: "Retry" starts a new job (``POST /kb/materials/{id}/ingest``).
     can_retry: bool
@@ -106,6 +120,8 @@ class KbJob(BaseModel):
     step_started_at: str | None = None
     #: Engine quota pause, including queued jobs held behind it. Null for a material budget pause.
     engine_pause: KbEnginePause | None = None
+    #: Verified but unpublished blocks of a context-limited run; null if nothing can be shown.
+    partial_wiki: KbPartialWiki | None
 
 
 class KbWikiChoice(BaseModel):

@@ -20,13 +20,13 @@ const labelOf = (target: string, label: string | undefined) => (label ?? target.
  */
 export function readableBlockText(text: string): string {
   return text
-    .replace(WIKILINK, (_all: string, space: string, target: string, anchor: string | undefined, label: string | undefined) =>
+    .replaceAll(WIKILINK, (_all: string, space: string, target: string, anchor: string | undefined, label: string | undefined) =>
       (isCitation(target.trim(), anchor) ? '' : `${space}${labelOf(target, label)}`))
     .replace(BLOCK_ANCHOR, '')
     .trim();
 }
 
-const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, '\\$&');
+const escapeLabel = (label: string) => label.replaceAll(/[\\[\]]/g, String.raw`\$&`);
 
 /**
  * Block text as Markdown for the page (QA C1/C2): a wikilink to another page or to a material
@@ -37,7 +37,7 @@ const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, '\\$&');
 export function blockMarkdown(text: string, links: Array<KbBlockLink> | undefined, agentText = false): string {
   const byTarget = new Map((links ?? []).map((l) => [l.target, l]));
   const body = text
-    .replace(WIKILINK, (_all: string, space: string, rawTarget: string, anchor: string | undefined, label: string | undefined) => {
+    .replaceAll(WIKILINK, (_all: string, space: string, rawTarget: string, anchor: string | undefined, label: string | undefined) => {
       const target = rawTarget.trim();
       if (isCitation(target, anchor)) { return ''; }
       const shown = labelOf(target, label);
@@ -48,7 +48,7 @@ export function blockMarkdown(text: string, links: Array<KbBlockLink> | undefine
     })
     .replace(BLOCK_ANCHOR, '')
     .trim();
-  return agentText ? body.replace(/^(\d+)\.(\s)/, '$1\\.$2') : body;
+  return agentText ? body.replace(/^(\d+)\.(\s)/, String.raw`$1\.$2`) : body;
 }
 
 /** The in-app target of a `blockMarkdown` link, or null for anything else. */
@@ -78,9 +78,9 @@ export function markQuote(text: string, quote: string | null | undefined): Array
   let length = needle.length;
   if (at < 0) {
     // Whitespace may differ (line breaks, double spaces): match words separated by any spaces.
-    const words = needle.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const words = needle.split(/\s+/).filter(Boolean).map((w) => w.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
     if (!words.length) { return [{ text, mark: false }]; }
-    const found = new RegExp(words.join('\\s+'), 'u').exec(hay);
+    const found = new RegExp(words.join(String.raw`\s+`), 'u').exec(hay);
     if (!found) { return [{ text, mark: false }]; }
     at = found.index;
     length = found[0].length;

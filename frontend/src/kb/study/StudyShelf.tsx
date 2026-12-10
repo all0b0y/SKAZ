@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { KbStudyShelfEntry } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { PAGE_KIND_ICON } from '../document/parts';
@@ -6,13 +6,15 @@ import { useLoad } from '../document/useLoad';
 import { useLibrary, useServices, useUi } from '../state/context';
 import { Button, EmptyState, Icon } from '../ui';
 import { studyApi } from './api';
+import { PageControls, useCursorPage } from '../ui/cursorPage';
 
 const EMPTY_HINT = {
   deck: 'Ask an agent for flashcards from your materials, then “Save to Study” in the block.',
   test: 'Ask an agent for a test from your materials, then “Save to Study” in the block.',
 };
 
-type Act = (work: () => Promise<unknown>) => Promise<void>;
+type ShelfChange = Awaited<ReturnType<typeof studyApi.archive | typeof studyApi.keep>>;
+type Act = (work: () => Promise<ShelfChange>) => Promise<void>;
 
 function ShelfRow({ entry, act }: { entry: KbStudyShelfEntry; act: Act }) {
   const { client } = useServices();
@@ -64,36 +66,49 @@ function Fold({ id, label, count, open, onToggle, children }: {
  * kept apart from the wiki's concept/note/analysis/folder pages. An archived test's questions and
  * mistakes stay with the agent; here it is only hidden.
  */
+function useShelfSection(kind: 'decks' | 'tests' | 'archived', root: string, revision: string, open: boolean) {
+  const { client } = useServices();
+  return useCursorPage(JSON.stringify([root, kind]), revision, open,
+    (cursor, limit) => client.call('GET /kb/study-library/section', { query: { section: kind, limit, ...cursor } }),
+    (row) => ({ after_key: row.title, after_id: row.page_id }));
+}
+
 export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) {
   const { client } = useServices();
-  const { state, reload } = useLoad('study-library', () => studyApi.library(client));
+  const root = useLibrary((s) => s.library?.root) ?? '';
   const [decksOpen, setDecksOpen] = useState(true);
   const [testsOpen, setTestsOpen] = useState(true);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const revision = useLibrary((s) => s.revision);
-  const seen = useRef(revision);
-  useEffect(() => { if (seen.current !== revision) { seen.current = revision; reload(); } }, [revision, reload]);
+  const [version, invalidate] = useState(0);
+  const stamp = `${revision}:${version}`;
+  const { state, reload } = useLoad(JSON.stringify([root, stamp]), () => client.call('GET /kb/study-library/counts'));
+  const decks = useShelfSection('decks', root, stamp, decksOpen);
+  const tests = useShelfSection('tests', root, stamp, testsOpen);
+  const archived = useShelfSection('archived', root, stamp, archivedOpen);
   const act: Act = async (work) => {
     setError(null);
-    try { await work(); reload(); } catch (error_) { setError(errorText(error_)); }
+    try { await work(); invalidate((v) => v + 1); } catch (error_) { setError(errorText(error_)); }
   };
-  const shelf = state.value ?? { decks: [], tests: [], archived: [] };
+  const shelf = state.value;
   const list = (entries: Array<KbStudyShelfEntry>, kind: 'deck' | 'test', label: string) => (entries.length === 0
     ? !wikiEmpty && <EmptyState icon={PAGE_KIND_ICON[kind]} title={`No ${label} yet`} compact>{EMPTY_HINT[kind]}</EmptyState>
     : <ul className="kb-list" aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
   return (
     <div className="kb-side__scroll">
-      <Fold id="deck" label="Decks" count={shelf.decks.length} open={decksOpen} onToggle={() => setDecksOpen(!decksOpen)}>
-        {list(shelf.decks, 'deck', 'decks')}
+      <Fold id="deck" label="Decks" count={shelf?.decks ?? 0} open={decksOpen} onToggle={() => setDecksOpen(!decksOpen)}>
+        {decksOpen && decks.loaded && list(decks.rows, 'deck', 'decks')}
+        <PageControls label="Decks" page={decks} />
       </Fold>
-      <Fold id="test" label="Tests" count={shelf.tests.length} open={testsOpen} onToggle={() => setTestsOpen(!testsOpen)}>
-        {list(shelf.tests, 'test', 'tests')}
+      <Fold id="test" label="Tests" count={shelf?.tests ?? 0} open={testsOpen} onToggle={() => setTestsOpen(!testsOpen)}>
+        {testsOpen && tests.loaded && list(tests.rows, 'test', 'tests')}
+        <PageControls label="Tests" page={tests} />
       </Fold>
-      {shelf.archived.length > 0 && (
-        <Fold id="archived" label="Archived" count={shelf.archived.length} open={archivedOpen} onToggle={() => setArchivedOpen(!archivedOpen)}>
+      {(shelf?.archived ?? 0) > 0 && (
+        <Fold id="archived" label="Archived" count={shelf?.archived ?? 0} open={archivedOpen} onToggle={() => setArchivedOpen(!archivedOpen)}>
           <ul className="kb-list" aria-label="archived">
-            {shelf.archived.map((entry) => (
+            {archivedOpen && archived.rows.map((entry) => (
               <li key={entry.page_id} className="kb-shelf__archived">
                 <div className="kb-shelf__archived-text">
                   <span className="kb-row__text">{entry.title}</span>
@@ -106,13 +121,14 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
               </li>
             ))}
           </ul>
+          <PageControls label="Archived" page={archived} />
           <p className="kb-side__note">Questions and mistakes stay with the agent; here they are only hidden.</p>
         </Fold>
       )}
       <p className="kb-side__note">Concepts and terms stay in the wiki — only flashcards and tests live here.</p>
-      {(error ?? (state.load === 'error' ? state.error : null)) && (
-        <p className="kb-inline-error" role="alert">{error ?? (state.load === 'error' ? state.error : '')}</p>
-      )}
+      {error && <p className="kb-inline-error" role="alert">{error}</p>}
+      {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
+      {[decks, tests, archived].map((page, i) => page.error && <p key={i} role="alert">{page.error} <Button size="sm" onClick={page.reload}>Try again</Button></p>)}
     </div>
   );
 }

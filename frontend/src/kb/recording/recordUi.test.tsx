@@ -31,6 +31,8 @@ async function start() {
   return { ...r, eng, user, bar, record };
 }
 
+const speech = (el: HTMLCanvasElement) => el.classList.contains('kb-fx-speech');
+
 describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–28)', () => {
   it('shows the last folder next to Record; the menu sets folder, microphone, mode and language', async () => {
     const { user, bar, fake } = await start();
@@ -44,7 +46,8 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     expect(within(menu).getByRole('combobox', { name: 'Translate into' })).toHaveValue('ru');
     await user.click(within(menu).getByRole('radio', { name: 'Transcription' }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'PUT' && c.path === '/settings'
-      && (c.body as Record<string, unknown>).native_recording_mode === 'transcription')).toBe(true));
+      && typeof c.body === 'object' && c.body !== null && 'native_recording_mode' in c.body
+      && c.body.native_recording_mode === 'transcription')).toBe(true));
     expect(within(menu).queryByRole('combobox', { name: 'Translate into' })).not.toBeInTheDocument();
   });
 
@@ -75,7 +78,6 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     // A recording 2D context for the speech canvas only (36×14 css px); every other canvas keeps jsdom's null.
     const bars: Array<Array<number>> = [];
     const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn((...a: Array<number>) => { if (a[2] === SPEECH_BAR_W) { bars.at(-1)?.push(a[3]!); } }), fillStyle: '' };
-    const speech = (el: HTMLCanvasElement) => el.classList.contains('kb-fx-speech');
     const realGet = HTMLCanvasElement.prototype.getContext;
     const realRect = HTMLCanvasElement.prototype.getBoundingClientRect;
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, ...a: Array<unknown>) {
@@ -138,7 +140,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     expect(capsule).toHaveAttribute('aria-expanded', 'true');
     // The click pinned it: leaving the capsule no longer closes it.
     act(() => { fireEvent.mouseLeave(wrap); });
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => { setTimeout(r, 450); });
     expect(screen.getByRole('dialog', { name: 'Recording controls' })).toBeInTheDocument();
     // A second click closes it.
     await user.click(capsule);
@@ -158,7 +160,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     await screen.findByRole('dialog', { name: 'Recording controls' });
     await user.click(capsule);
     act(() => { fireEvent.mouseLeave(wrap); });
-    await new Promise((r) => setTimeout(r, 450));
+    await new Promise((r) => { setTimeout(r, 450); });
     expect(screen.getByRole('dialog', { name: 'Recording controls' })).toBeInTheDocument();
   });
 

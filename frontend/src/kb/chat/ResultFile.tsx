@@ -13,7 +13,7 @@ export function ResultFile({ chatId, messageId, file }: { chatId: string; messag
   const [text, setText] = useState('');
   const url = useRef('');
   const current = useRef(true);
-  const mime = file.mime_type.split(';')[0]!.trim().toLowerCase();
+  const mime = (file.mime_type.split(';')[0] ?? '').trim().toLowerCase();
   const image = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime);
   const plain = mime.startsWith('text/') || mime === 'application/json';
   useEffect(() => {

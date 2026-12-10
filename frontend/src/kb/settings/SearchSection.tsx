@@ -9,7 +9,6 @@ import type { ScienceClient } from '../api/science';
 import { createMaintenanceClient } from '../api/maintenance';
 import type { MaintenanceClient } from '../api/maintenance';
 import type {
-  KbOpenAlexKeyUpdate,
   KbScienceEgress,
   KbScienceSettings,
   KbScienceSettingsUpdate,
@@ -113,7 +112,7 @@ export function scienceSettingsStore(client: ScienceClient): StoreApi<ScienceSet
       setKey: async (key: string) => {
         set({ saving: true, error: null });
         try {
-          const settings = await client.set_key({ key } as KbOpenAlexKeyUpdate);
+          const settings = await client.set_key({ key });
           set({ settings, saving: false, error: null });
           return { ok: true };
         } catch (error) {
@@ -373,14 +372,12 @@ export function OpenAlexKeyRow({
     return (
       <form
         className="kb-keyform"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
           if (!value.trim()) { return; }
-          const res = await scienceSettingsStore(client).getState().setKey(value.trim());
-          if (res.ok) {
-            setEditing(false);
-            setValue('');
-          }
+          void scienceSettingsStore(client).getState().setKey(value.trim()).then((res) => {
+            if (res.ok) { setEditing(false); setValue(''); }
+          });
         }}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
@@ -442,9 +439,7 @@ export function OpenAlexKeyRow({
             size="sm"
             variant="quiet"
             busy={saving}
-            onClick={async () => {
-              await scienceSettingsStore(client).getState().setKey('');
-            }}
+            onClick={() => void scienceSettingsStore(client).getState().setKey('')}
           >
             Remove
           </Button>

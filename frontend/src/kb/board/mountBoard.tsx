@@ -18,9 +18,9 @@ import './board.css';
 
 export { parseBoardRoute, type BoardRoute };
 
-const RAW = import.meta.glob(['../styles/*.css', '../fx/*.css', '../material/*.css', '../../brand/*.css', '!../styles/tokens.css'], {
+const RAW = import.meta.glob<string>(['../styles/*.css', '../fx/*.css', '../material/*.css', '../../brand/*.css', '!../styles/tokens.css'], {
   query: '?raw', import: 'default', eager: true,
-}) as Record<string, string>;
+});
 
 const CSS_FILES: Record<string, string> = Object.fromEntries(
   Object.entries(RAW).map(([path, css]) => [path.replace(/^(\.\.\/)+/, ''), css]),

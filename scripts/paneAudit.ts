@@ -29,8 +29,9 @@ export function auditPanes(): Array<PaneViolation> {
   };
   const out: Array<PaneViolation> = [];
   for (const pane of Array.from(document.querySelectorAll<HTMLElement>('[data-pane]'))) {
+    const paneName = pane.dataset.pane;
     const state = pane.getAttribute('data-state');
-    if (state === 'closed') { continue; }
+    if (paneName === undefined || state === 'closed') { continue; }
     const p = pane.getBoundingClientRect();
     if (p.width < 2) { continue; }
     const paneBox = { left: p.left, right: p.right };
@@ -54,12 +55,12 @@ export function auditPanes(): Array<PaneViolation> {
       }
       if (right - left <= 0 || bottom - top <= 0) { continue; }
       if (left < p.left - TOL || right > p.right + TOL) {
-        out.push({ pane: pane.dataset.pane!, kind: 'spill', selector: describe(el), box: { left, right }, pane_box: paneBox });
+        out.push({ pane: paneName, kind: 'spill', selector: describe(el), box: { left, right }, pane_box: paneBox });
       }
       // Text cut away by a box that cannot scroll it back into view: past the
       // left edge (never reachable by scrolling) or past the right edge of a
       // box that does not scroll. Ellipsis is a deliberate cut and is allowed.
-      const ownText = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
+      const ownText = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim());
       if (ownText && r.width > 2 && cs.textOverflow !== 'ellipsis' && !el.closest(ALLOWED_SCROLLERS)) {
         for (let a = el.parentElement; a && a !== pane; a = a.parentElement) {
           const acs = getComputedStyle(a);
@@ -68,14 +69,14 @@ export function auditPanes(): Array<PaneViolation> {
           const ar = a.getBoundingClientRect();
           const scrolls = acs.overflowX === 'auto' || acs.overflowX === 'scroll';
           if (r.left < ar.left - TOL || (!scrolls && r.right > ar.right + TOL)) {
-            out.push({ pane: pane.dataset.pane!, kind: 'cut', selector: describe(el), box: { left: r.left, right: r.right }, pane_box: { left: ar.left, right: ar.right } });
+            out.push({ pane: paneName, kind: 'cut', selector: describe(el), box: { left: r.left, right: r.right }, pane_box: { left: ar.left, right: ar.right } });
             break;
           }
         }
       }
       if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + TOL
         && !el.matches(ALLOWED_SCROLLERS)) {
-        out.push({ pane: pane.dataset.pane!, kind: 'sideways-scroll', selector: describe(el), box: { left: r.left, right: r.right }, pane_box: paneBox });
+        out.push({ pane: paneName, kind: 'sideways-scroll', selector: describe(el), box: { left: r.left, right: r.right }, pane_box: paneBox });
       }
       // A table squeezed into its column one letter per line: a wide table must
       // keep readable cells and scroll inside its own wrapper instead (§3).
@@ -86,7 +87,7 @@ export function auditPanes(): Array<PaneViolation> {
         const lines = new Set(Array.from(range.getClientRects()).map((line) => Math.round(line.top)));
         const words = (el.textContent ?? '').trim().split(/\s+/).filter(Boolean).length;
         if (lines.size > words + 1) {
-          out.push({ pane: pane.dataset.pane!, kind: 'squashed', selector: describe(el.closest('table') ?? el), box: { left: r.left, right: r.right }, pane_box: paneBox });
+          out.push({ pane: paneName, kind: 'squashed', selector: describe(el.closest('table') ?? el), box: { left: r.left, right: r.right }, pane_box: paneBox });
         }
       }
     }

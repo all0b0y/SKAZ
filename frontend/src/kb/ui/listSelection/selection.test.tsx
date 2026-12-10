@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionProvider } from '../motion';
 import { SelectionBar, SelectionCheckbox, ShortcutsPopover, useListSelection } from './index';
@@ -19,11 +19,11 @@ const ROWS = [
 type Handlers = Pick<ListSelectionOptions, 'onOpen' | 'onAttach' | 'onDelete' | 'onMove' | 'onExport'>;
 
 /** A list the way the app wires it: a button per row that opens, the hook on top. */
-function List(props: Handlers & { resetKey?: string; label?: string; omit?: ReadonlyArray<string>; busy?: boolean; inertAlpha?: boolean }) {
-  const rows = ROWS.filter((r) => !props.omit?.includes(r.id));
+function List(props: Handlers & { resetKey?: string; label?: string }) {
+  const rows = ROWS;
   const sel = useListSelection({
     ids: rows.map((r) => r.id),
-    reasonNotSelectable: (id) => id === 'c' ? 'Being recorded — can’t be selected yet' : props.busy && id === 'a' ? 'Processing' : null,
+    reasonNotSelectable: (id) => id === 'c' ? 'Being recorded — can’t be selected yet' : null,
     resetKey: props.resetKey,
     ...props,
   });
@@ -32,7 +32,7 @@ function List(props: Handlers & { resetKey?: string; label?: string; omit?: Read
       <div {...sel.listProps}>
         <ul {...sel.gridProps} aria-label={props.label ?? 'Things'}>
           {rows.map((r) => (
-            <li key={r.id} {...sel.rowProps(r.id)} {...(props.inertAlpha && r.id === 'a' ? { inert: '' } : {})}>
+            <li key={r.id} {...sel.rowProps(r.id)}>
               <div role="gridcell">
                 <button type="button" onClick={() => props.onOpen?.(r.id)}>
                   <SelectionCheckbox checked={sel.selected.has(r.id)} reason={sel.reasonOf(r.id)} />
@@ -57,69 +57,39 @@ function List(props: Handlers & { resetKey?: string; label?: string; omit?: Read
 const row = (name: string): Element => screen.getByRole('button', { name: new RegExp(`^${name}`) }).closest('[role="row"]')!;
 const selectedIds = () => screen.getAllByRole('row').filter((r) => r.getAttribute('aria-selected') === 'true').map((r) => r.getAttribute('data-sel-id'));
 
+function WithField() {
+  const sel = useListSelection({ ids: ['a'] });
+  return (
+    <div {...sel.listProps}>
+      <input aria-label="Name" />
+      <ul {...sel.gridProps} aria-label="L"><li {...sel.rowProps('a')}><div role="gridcell"><button type="button">A</button></div></li></ul>
+    </div>
+  );
+}
+
+function Switching() {
+  const [key, setKey] = useState('one');
+  return <><button type="button" onClick={() => setKey('two')}>Other folder</button><List resetKey={key} /></>;
+}
+
 describe('useListSelection (0.3.1 F2/F5)', () => {
-  it('holding a row for 350 ms selects without opening or toggling it again on release', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const onOpen = vi.fn();
-      render(<List onOpen={onOpen} />);
-      const alpha = screen.getByRole('button', { name: /^Alpha/ });
-      fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
-      expect(document.querySelector('.kb-selection-hold[data-phase="pending"]')).toBeInTheDocument();
-      act(() => { vi.advanceTimersByTime(349); });
-      expect(selectedIds()).toEqual([]);
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(selectedIds()).toEqual(['a']);
-      fireEvent.pointerUp(alpha, { pointerId: 7 });
-      fireEvent.click(alpha, { detail: 1 });
-      expect(selectedIds()).toEqual(['a']);
-      expect(onOpen).not.toHaveBeenCalled();
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
-  });
-
-  it('Escape after the hold completed does not reopen the row on release, but a new click still opens', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const onOpen = vi.fn();
-      render(<List onOpen={onOpen} />);
-      const alpha = screen.getByRole('button', { name: /^Alpha/ });
-      fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true });
-      act(() => { vi.advanceTimersByTime(350); });
-      expect(selectedIds()).toEqual(['a']);
-      fireEvent.keyDown(alpha, { key: 'Escape' });
-      expect(selectedIds()).toEqual([]);
-      fireEvent.pointerUp(alpha, { pointerId: 7 });
-      fireEvent.click(alpha, { detail: 1 });
-      expect(onOpen).not.toHaveBeenCalled();
-      fireEvent.pointerDown(alpha, { button: 0, pointerId: 8, isPrimary: true });
-      fireEvent.pointerUp(alpha, { pointerId: 8 });
-      fireEvent.click(alpha, { detail: 1 });
-      expect(onOpen).toHaveBeenCalledExactlyOnceWith('a');
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
-  });
-
-  it.each(['full', 'calm', 'off'])('the completed hold lifts only the actual row in full motion (%s)', (motion) => {
+  it.each(['full', 'calm', 'off'])('holding a row never starts selection; release clicks normally (%s)', (motion) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const before = document.documentElement.dataset.motion;
     document.documentElement.dataset.motion = motion;
     try {
-      render(<List />);
+      const onOpen = vi.fn();
+      render(<List onOpen={onOpen} />);
       const alpha = screen.getByRole('button', { name: /^Alpha/ });
-      const element = alpha.closest('[data-sel-id]')!;
-      const animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }));
-      Object.defineProperty(element, 'animate', { configurable: true, value: animate });
       fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
-      expect(animate).not.toHaveBeenCalled();
-      act(() => { vi.advanceTimersByTime(350); });
-      expect(selectedIds()).toEqual(['a']);
-      expect(animate).toHaveBeenCalledTimes(motion === 'full' ? 1 : 0);
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(selectedIds()).toEqual([]);
+      expect(screen.queryByRole('toolbar')).toBeNull();
+      expect(onOpen).not.toHaveBeenCalled();
       fireEvent.pointerUp(alpha, { pointerId: 7 });
+      fireEvent.click(alpha, { detail: 1 });
+      expect(selectedIds()).toEqual([]);
+      expect(onOpen).toHaveBeenCalledExactlyOnceWith('a');
     } finally {
       cleanup();
       if (before === undefined) {
@@ -132,47 +102,14 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     }
   });
 
-  it('after holding, sweeps a reversible range, skips unavailable rows and blocks native drag', () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const onOpen = vi.fn();
-      render(<List onOpen={onOpen} />);
-      const alpha = screen.getByRole('button', { name: /^Alpha/ });
-      const bravo = screen.getByRole('button', { name: /^Bravo/ });
-      const delta = screen.getByRole('button', { name: /^Delta/ });
-      fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
-      act(() => { vi.advanceTimersByTime(350); });
-      fireEvent.pointerMove(delta, { pointerId: 7, clientX: 30, clientY: 130 });
-      expect(selectedIds()).toEqual(['a', 'b', 'd']);
-      fireEvent.pointerMove(bravo, { pointerId: 7, clientX: 30, clientY: 60 });
-      expect(selectedIds()).toEqual(['a', 'b']);
-      const drag = new Event('dragstart', { bubbles: true, cancelable: true });
-      alpha.dispatchEvent(drag);
-      expect(drag.defaultPrevented).toBe(true);
-      fireEvent.pointerUp(bravo, { pointerId: 7 });
-      fireEvent.click(bravo, { detail: 1 });
-      expect(selectedIds()).toEqual(['a', 'b']);
-      // The next physical click is a new action, not swallowed by the finished gesture.
-      fireEvent.pointerDown(bravo, { button: 0, pointerId: 8, isPrimary: true });
-      fireEvent.pointerUp(bravo, { pointerId: 8 });
-      fireEvent.click(bravo, { detail: 1 });
-      expect(selectedIds()).toEqual(['a']);
-      expect(onOpen).not.toHaveBeenCalled();
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
-  });
-
-  it('moving before the hold threshold cancels selection and leaves drag-start untouched', () => {
+  it.each([0, 500])('leaves native drag-start untouched after %s ms on a row', (delay) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       render(<List />);
       const alpha = screen.getByRole('button', { name: /^Alpha/ });
       fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
-      act(() => { vi.advanceTimersByTime(100); });
+      act(() => { vi.advanceTimersByTime(delay); });
       fireEvent.pointerMove(alpha, { pointerId: 7, clientX: 40, clientY: 30 });
-      act(() => { vi.advanceTimersByTime(400); });
       expect(selectedIds()).toEqual([]);
       const drag = new Event('dragstart', { bubbles: true, cancelable: true });
       alpha.dispatchEvent(drag);
@@ -184,88 +121,38 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     }
   });
 
-  it.each(['pointercancel', 'blur', 'Escape', 'reset', 'unmount', 'foreign-pointercancel'])(
-    'pending hold respects cancellation and pointer identity (%s)', (how) => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      try {
-        const onOpen = vi.fn();
-        const view = render(<List resetKey="one" onOpen={onOpen} />);
-        const alpha = screen.getByRole('button', { name: /^Alpha/ });
-        fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true, clientX: 30, clientY: 30 });
-        act(() => { vi.advanceTimersByTime(100); });
-        if (how === 'pointercancel') {
-          fireEvent.pointerCancel(alpha, { pointerId: 7 });
-        }
-        if (how === 'foreign-pointercancel') {
-          fireEvent.pointerCancel(alpha, { pointerId: 8 });
-        }
-        if (how === 'blur') {
-          fireEvent(window, new Event('blur'));
-        }
-        if (how === 'Escape') {
-          fireEvent.keyDown(document.body, { key: 'Escape' });
-        }
-        if (how === 'reset') {
-          view.rerender(<List resetKey="two" onOpen={onOpen} />);
-        }
-        if (how === 'unmount') {
-          view.unmount();
-        }
-        act(() => { vi.advanceTimersByTime(400); });
-        if (how === 'unmount') {
-          expect(vi.getTimerCount()).toBe(0);
-        }
-        else {
-          expect(selectedIds()).toEqual(how === 'foreign-pointercancel' ? ['a'] : []);
-          fireEvent.pointerUp(alpha, { pointerId: 7 });
-          fireEvent.click(alpha, { detail: 1 });
-          expect(onOpen).not.toHaveBeenCalled();
-        }
-      } finally {
-        cleanup();
-        vi.useRealTimers();
-      }
-    },
-  );
-
-  it.each(['removed', 'busy', 'inert'])('data changes cancel a pending hold immediately (%s)', (how) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const onOpen = vi.fn();
-      const view = render(<List onOpen={onOpen} />);
-      const alpha = screen.getByRole('button', { name: /^Alpha/ });
-      fireEvent.pointerDown(alpha, { button: 0, pointerId: 7, isPrimary: true });
-      act(() => { vi.advanceTimersByTime(100); });
-      view.rerender(<List onOpen={onOpen} omit={how === 'removed' ? ['a'] : []}
-        busy={how === 'busy'} inertAlpha={how === 'inert'} />);
-      expect(document.querySelector('.kb-selection-hold[data-phase="pending"]')).toBeNull();
-      act(() => { vi.advanceTimersByTime(400); });
-      expect(selectedIds()).toEqual([]);
-      if (how !== 'removed') {
-        fireEvent.pointerUp(alpha, { pointerId: 7 });
-        fireEvent.click(alpha, { detail: 1 });
-        expect(onOpen).not.toHaveBeenCalled();
-      }
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
+  it('can cancel a marquee without a foreign pointer ending it or the next click being swallowed', () => {
+    const onOpen = vi.fn();
+    render(<List onOpen={onOpen} />);
+    const list = screen.getByRole('grid', { name: 'Things' }).parentElement!;
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 220));
+    vi.spyOn(row('Alpha'), 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 210, 25));
+    fireEvent.pointerDown(list, { button: 0, isPrimary: true, pointerId: 7, clientX: 230, clientY: 90 });
+    fireEvent.pointerMove(list, { pointerId: 7, clientX: 0, clientY: 0 });
+    expect(selectedIds()).toEqual(['a']);
+    fireEvent.pointerCancel(list, { pointerId: 8 });
+    expect(document.querySelector('.kb-selection-band')).toBeInTheDocument();
+    fireEvent.keyDown(list, { key: 'Escape' });
+    expect(document.querySelector('.kb-selection-band')).toBeNull();
+    expect(selectedIds()).toEqual([]);
+    const alpha = screen.getByRole('button', { name: /^Alpha/ });
+    fireEvent.pointerDown(alpha, { button: 0, isPrimary: true, pointerId: 9 });
+    fireEvent.click(alpha, { detail: 1 });
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith('a');
   });
 
-  it('Choose enters selection with zero targets, disables actions and never opens the first clicked row', async () => {
+  it('Select enters selection in one step, with no actions until rows are marked; Done restores focus', async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
     render(<List onOpen={onOpen} />);
-    await user.click(screen.getByRole('button', { name: 'Select items' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Choose…' }));
-    const bar = screen.getByRole('toolbar', { name: 'Choose items' });
-    expect(within(bar).getByRole('button', { name: 'Move to…' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Select' }));
+    const bar = screen.getByRole('toolbar', { name: 'Selection actions' });
+    expect(within(bar).queryByRole('button', { name: 'Actions' })).toBeNull();
     expect(selectedIds()).toEqual([]);
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Choose items' })).toBeNull());
-    await user.click(screen.getByRole('button', { name: 'Select items' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Choose…' }));
+    await user.click(within(bar).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('toolbar')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveFocus();
+    await user.keyboard('{Enter}');
     await user.click(screen.getByRole('button', { name: /^Alpha/ }));
     expect(selectedIds()).toEqual(['a']);
     expect(onOpen).not.toHaveBeenCalled();
@@ -275,40 +162,39 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     const user = userEvent.setup();
     render(<List />);
     for (let use = 1; use <= 4; use++) {
-      await user.click(screen.getByRole('button', { name: 'Select items' }));
-      await user.click(screen.getByRole('menuitem', { name: 'Choose…' }));
-      const bar = screen.getByRole('toolbar', { name: 'Choose items' });
-      const hint = within(bar).queryByText(/range/);
+      await user.click(screen.getByRole('button', { name: 'Select' }));
+      const bar = screen.getByRole('toolbar', { name: 'Selection actions' });
       if (use <= 3) {
-        expect(hint).toBeInTheDocument();
+        expect(bar).toHaveAccessibleDescription(/range/);
       }
       else {
-        expect(hint).toBeNull();
-      }
-      if (use === 3) {
-        expect(hint).toHaveAttribute('data-last-use', 'true');
+        expect(bar).not.toHaveAccessibleDescription(/range/);
       }
       if (use === 4) {
         await user.keyboard(' ');
         expect(selectedIds()).toEqual(['a']);
       }
-      await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+      await user.click(screen.getByRole('button', { name: 'Done' }));
     }
   });
 
-  it('smart-set menu replaces; chips widen or narrow without unavailable or foreign IDs', async () => {
+  it('Select all and action menu widen or narrow without selecting unavailable or foreign IDs', async () => {
     const user = userEvent.setup();
     render(<List />);
-    await user.click(screen.getByRole('button', { name: 'Select items' }));
-    await user.click(screen.getByRole('menuitem', { name: /All/ }));
+    await user.click(screen.getByRole('button', { name: 'Select' }));
+    await user.click(screen.getByRole('button', { name: 'Select all' }));
     expect(selectedIds()).toEqual(['a', 'b', 'd']);
-    const bar = screen.getByRole('toolbar', { name: '3 selected' });
-    expect(within(bar).getByRole('button', { name: 'Ends' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(bar).getByRole('button', { name: 'Not in this list' })).toBeDisabled();
-    await user.click(within(bar).getByRole('button', { name: 'Ends' }));
+    const actions = screen.getByRole('button', { name: 'Actions' });
+    await user.click(actions);
+    expect(screen.getByRole('menuitem', { name: /Not in this list/ })).toHaveAttribute('aria-disabled', 'true');
+    await user.click(screen.getByRole('menuitem', { name: /^Deselect: Ends/ }));
     expect(selectedIds()).toEqual(['b']);
-    await user.click(screen.getByRole('button', { name: 'Ends' }));
+    await user.click(actions);
+    await user.click(screen.getByRole('menuitem', { name: /^Select: Ends/ }));
     expect(selectedIds()).toEqual(['a', 'b', 'd']);
+    await user.click(screen.getByRole('button', { name: 'Deselect all' }));
+    expect(selectedIds()).toEqual([]);
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeVisible();
   });
 
   it('removes targets whose eligibility changes without changing their IDs', () => {
@@ -456,14 +342,14 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
   it('nothing selected: an action takes the focused row; ⌘, and ⌘K are left to the app', async () => {
     const user = userEvent.setup();
     const onDelete = vi.fn();
-    const onKey = vi.fn();
+    const onKey = vi.fn<(event: KeyboardEvent) => void>();
     window.addEventListener('keydown', onKey);
     render(<List onDelete={onDelete} />);
     act(() => screen.getByRole('button', { name: /^Bravo/ }).focus());
     await user.keyboard('{Meta>}{Backspace}{/Meta}');
     expect(onDelete).toHaveBeenCalledWith(['b']);
     await user.keyboard('{Meta>}k{/Meta}{Meta>},{/Meta}');
-    const passed = onKey.mock.calls.map(([e]) => (e as KeyboardEvent)).filter((e) => e.metaKey && (e.key === 'k' || e.key === ','));
+    const passed = onKey.mock.calls.flatMap(([e]) => e.metaKey && (e.key === 'k' || e.key === ',') ? [e] : []);
     expect(passed).toHaveLength(2);
     expect(passed.every((e) => !e.defaultPrevented)).toBe(true);
     window.removeEventListener('keydown', onKey);
@@ -471,15 +357,6 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
 
   it('keys typed in a text field inside the list are not taken', async () => {
     const user = userEvent.setup();
-    function WithField() {
-      const sel = useListSelection({ ids: ['a'] });
-      return (
-        <div {...sel.listProps}>
-          <input aria-label="Name" />
-          <ul {...sel.gridProps} aria-label="L"><li {...sel.rowProps('a')}><div role="gridcell"><button type="button">A</button></div></li></ul>
-        </div>
-      );
-    }
     render(<WithField />);
     await user.click(screen.getByRole('textbox', { name: 'Name' }));
     await user.keyboard('hello{Meta>}a{/Meta}');
@@ -488,10 +365,6 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
 
   it('clears when the list changes (folder, filter) and drops rows that left the list', async () => {
     const user = userEvent.setup();
-    function Switching() {
-      const [key, setKey] = useState('one');
-      return <><button type="button" onClick={() => setKey('two')}>Other folder</button><List resetKey={key} /></>;
-    }
     render(<Switching />);
     await user.keyboard('{Meta>}');
     await user.click(screen.getByRole('button', { name: /^Alpha/ }));
@@ -501,20 +374,20 @@ describe('useListSelection (0.3.1 F2/F5)', () => {
     expect(selectedIds()).toEqual([]);
   });
 
-  it('the compact bar names icon buttons, shows shortcuts in tooltips and in ⋯, ✕ clears', async () => {
+  it('one Actions menu contains the existing actions and keyboard shortcuts; Done clears', async () => {
     const user = userEvent.setup();
     const onExport = vi.fn();
     render(<List onExport={onExport} />);
     await user.click(row('Alpha').querySelector('[data-sel-box]')!);
     const bar = screen.getByRole('toolbar', { name: '1 selected' });
-    await user.hover(within(bar).getByRole('button', { name: 'Move to…' }));
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Move to… ⌘⇧M');
-    await user.click(within(bar).getByRole('button', { name: 'More actions' }));
+    expect(within(bar).getAllByRole('button').map((button) => button.textContent)).toEqual(['Select all', 'Actions', 'Done']);
+    await user.click(within(bar).getByRole('button', { name: 'Actions' }));
+    expect(screen.getByRole('menuitem', { name: /Move to/ })).toHaveTextContent('⌘⇧M');
     const item = await screen.findByRole('menuitem', { name: /Export \.md/ });
     expect(item).toHaveTextContent('⌘⇧E');
     await user.click(item);
     expect(onExport).toHaveBeenCalledWith(['a']);
-    await user.click(within(bar).getByRole('button', { name: 'Clear selection' }));
+    await user.click(within(bar).getByRole('button', { name: 'Done' }));
     expect(selectedIds()).toEqual([]);
   });
 });
@@ -568,7 +441,12 @@ describe('Finder-like selection (0.3.1 F7, F7-a)', () => {
     const user = userEvent.setup();
     render(<TwoLists />);
     await user.hover(screen.getByRole('button', { name: /^Yankee/ }));
-    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => {
+      const active = document.activeElement;
+      if (active && Object.prototype.isPrototypeOf.call(HTMLElement.prototype, active)) {
+        HTMLElement.prototype.blur.call(active);
+      }
+    });
     await user.keyboard('{Meta>}a{/Meta}');
     expect(selectedIn('Others')).toEqual(['x', 'y']);
     await user.keyboard('{Escape}');
@@ -634,11 +512,13 @@ describe('Finder-like selection (0.3.1 F7, F7-a)', () => {
     await user.click(row('Alpha').querySelector('[data-sel-box]')!);
     await user.click(row('Bravo').querySelector('[data-sel-box]')!);
     const bar = screen.getByRole('toolbar', { name: '2 selected' });
-    await user.click(within(bar).getByRole('button', { name: 'More actions' }));
+    const actions = within(bar).getByRole('button', { name: 'Actions' });
+    await user.click(actions);
     await user.click(await screen.findByRole('menuitem', { name: /Export \.md/ }));
     expect(onExport).toHaveBeenCalledWith(['a', 'b']);
     expect(selectedIds()).toEqual(['a', 'b']);
-    await user.click(within(bar).getByRole('button', { name: 'Move to…' }));
+    await user.click(actions);
+    await user.click(await screen.findByRole('menuitem', { name: /Move to/ }));
     await user.click(within(screen.getByRole('dialog', { name: 'Move 2 things?' })).getByRole('button', { name: 'Cancel' }));
     expect(selectedIds()).toEqual(['a', 'b']);
   });
@@ -653,15 +533,32 @@ describe('Finder-like selection (0.3.1 F7, F7-a)', () => {
   });
 });
 
+/** In jsdom, model the string store used by an internal item drag. */
+class ItemsDataTransfer implements DataTransfer {
+  dropEffect: DataTransfer['dropEffect'] = 'none';
+  effectAllowed: DataTransfer['effectAllowed'] = 'all';
+
+  constructor(private readonly data = new Map<string, string>()) {}
+
+  get types() { return [...this.data.keys()]; }
+  get files(): FileList { throw new Error('Unexpected file access in a fixture item drag'); }
+  get items(): DataTransferItemList { throw new Error('Unexpected item-list access in a fixture item drag'); }
+
+  setData(format: string, value: string): void { this.data.set(format, value); }
+  getData(format: string): string { return this.data.get(format) ?? ''; }
+
+  clearData(format?: string): void {
+    if (format === undefined) { this.data.clear(); }
+    else { this.data.delete(format); }
+  }
+
+  setDragImage(): void { throw new Error('Unexpected drag image in an item payload test'); }
+}
+
 describe('drag payload (application/x-skaz-items)', () => {
   it('writes [{type, id}] under the SKAZ MIME and reads it back; the current drag is known while it lasts', () => {
     const data = new Map<string, string>();
-    const dt = {
-      setData: (k: string, v: string) => data.set(k, v),
-      getData: (k: string) => data.get(k) ?? '',
-      get types() { return [...data.keys()]; },
-      effectAllowed: 'all',
-    } as unknown as DataTransfer;
+    const dt = new ItemsDataTransfer(data);
     startItemsDrag(dt, { items: [{ type: 'material', id: 'm1' }, { type: 'material', id: 'm2' }], title: 'Lecture', blocked: null });
     expect(JSON.parse(data.get(ITEMS_MIME)!)).toEqual([{ type: 'material', id: 'm1' }, { type: 'material', id: 'm2' }]);
     expect(currentDrag()?.items).toHaveLength(2);
@@ -699,13 +596,12 @@ describe('Toast', () => {
 });
 
 describe('drag end knows whether a target took the drop', () => {
-  const dt = () => ({ setData: vi.fn(), types: [ITEMS_MIME] } as unknown as DataTransfer);
   it('true after a target in the window marked the drop, false when the drag was abandoned', () => {
-    startItemsDrag(dt(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
+    startItemsDrag(new ItemsDataTransfer(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
     markItemsDropped();
     expect(endItemsDrag()).toBe(true);
     expect(currentDrag()).toBeNull();
-    startItemsDrag(dt(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
+    startItemsDrag(new ItemsDataTransfer(), { items: [{ type: 'material', id: 'm1' }], title: 'A', blocked: null });
     expect(endItemsDrag()).toBe(false);
   });
 });

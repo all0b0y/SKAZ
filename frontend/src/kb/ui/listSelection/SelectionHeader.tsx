@@ -32,11 +32,12 @@ export function SelectionHeaderProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
-export function SelectionHeader({ children, ...props }: ComponentPropsWithoutRef<'header'>) {
+export function SelectionHeader({ heading, children, ...props }: ComponentPropsWithoutRef<'header'> & { heading?: ReactNode }) {
   const target = useContext(Context);
   const active = target?.active ?? false;
   return (
     <header {...props} data-selection-active={active ? 'true' : undefined}>
+      {heading}
       <div className="kb-selection-header__normal" hidden={active} {...(active ? { inert: '' } : {})}>{children}</div>
       <div className="kb-selection-header__slot" ref={target?.setHost} />
     </header>

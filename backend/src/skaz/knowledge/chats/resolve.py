@@ -66,17 +66,23 @@ class MaterialReader:
 
 
 class Resolver:
-    def __init__(self, kb: KnowledgeService, reader: MaterialReader) -> None:
+    def __init__(self, kb: KnowledgeService, reader: MaterialReader,
+                 *, library_allows: Callable[[str], bool] | None = None) -> None:
         self.kb = kb
         self.reader = reader
+        self.library_allows = library_allows
 
     def cite(self, token: CiteToken) -> CitePart | None:
+        if self.library_allows is not None and not self.library_allows(token.material_id):
+            return None
         if self.reader.fragment(token.material_id, token.seg) is None:
             return None
         return CitePart(token.material_id, token.seg,
                         self.reader.checked_quote(token.material_id, token.seg, token.quote))
 
     def page(self, token: PageToken) -> PagePart | None:
+        if self.library_allows is not None and not self.library_allows(token.page_id):
+            return None
         record = self.kb.page_repo.get(token.page_id)
         if record is None:
             return None
@@ -105,7 +111,9 @@ class Resolver:
         if len(sides) < 2:
             return TextPart(_fallback_text(data, payload))
         page_id = data.get("page_id")
-        page = self.kb.page_repo.get(page_id) if isinstance(page_id, str) else None
+        page = None
+        if isinstance(page_id, str) and (self.library_allows is None or self.library_allows(page_id)):
+            page = self.kb.page_repo.get(page_id)
         return ConnectionPart(tuple(sides), inference, page.id if page else None)
 
     def _side(self, item: Any) -> ConnectionSide | None:

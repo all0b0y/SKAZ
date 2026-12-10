@@ -7,11 +7,22 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..errors import KnowledgeError
-from ..ingest.jobs import JobRecord
+from ..ingest.jobs import CONTEXT_LIMIT, JobRecord
 from ..ingest.service import IngestService
 from ..ingest.settings import WikiSettings
+from ..ingest.sources import ExclusionsUnreadable, load_source
+from ..markdown.text import quote_in_fragment
 from .deps import kb_call
-from .schemas_ingest import KbJob, KbJobLogEntry, KbJobProgress, KbWikiSettings, KbWikiSettingsUpdate
+from .schemas import KbCitation
+from .schemas_ingest import (
+    KbJob,
+    KbJobLogEntry,
+    KbJobProgress,
+    KbPartialWiki,
+    KbPartialWikiBlock,
+    KbWikiSettings,
+    KbWikiSettingsUpdate,
+)
 
 router = APIRouter(tags=["kb"])
 
@@ -23,7 +34,36 @@ def get_ingest(request: Request) -> IngestService:
 IngestDep = Annotated[IngestService, Depends(get_ingest)]
 
 
-def job_view(record: JobRecord) -> KbJob:
+def _partial_wiki(ingest: IngestService, record: JobRecord) -> KbPartialWiki | None:
+    material_id = record.material_id
+    if record.error_code != CONTEXT_LIMIT or not record.partial_wiki or material_id is None:
+        return None
+    material = ingest.kb.material_repo.get(material_id)
+    if material is None or material.status != "ready":
+        return None
+    try:
+        source = load_source(ingest.kb.require(), material_id, material.rel_dir, ingest.text_layer)
+    except (KnowledgeError, OSError, ExclusionsUnreadable):
+        return None
+    fragments = source.by_seg()
+    blocks = []
+    for block in record.partial_wiki:
+        citations = []
+        for seg, quote in block.quotes:
+            fragment = fragments.get(seg)
+            if fragment is None or not quote_in_fragment(quote, fragment.text):
+                break
+            citations.append(KbCitation(material_id=material_id, seg=seg, available=True,
+                                        material_title=source.title, start_ms=fragment.start_ms,
+                                        end_ms=fragment.end_ms, page=fragment.page, quote=quote,
+                                        index=fragment.index))
+        if citations and len(citations) == len(block.quotes):
+            blocks.append(KbPartialWikiBlock(id=block.id, kind=block.kind, section=block.section,
+                                             text=block.text, citations=citations))
+    return KbPartialWiki(blocks=blocks) if blocks else None
+
+
+def job_view(record: JobRecord, partial: KbPartialWiki | None = None) -> KbJob:
     counters = record.counters
     return KbJob.model_validate({
         "id": record.id, "kind": record.kind, "material_id": record.material_id, "state": record.state,
@@ -34,6 +74,7 @@ def job_view(record: JobRecord) -> KbJob:
         "journal": [KbJobLogEntry(at=entry.at, message=entry.message) for entry in record.journal],
         "created_at": record.created_at, "updated_at": record.updated_at,
         "step_started_at": record.step_started_at,
+        "partial_wiki": partial,
         "engine_pause": {"engine": record.engine_pause.engine,
                          "retry_at": (record.engine_pause.retry_at.isoformat()
                                       if record.engine_pause.retry_at is not None else None)}
@@ -85,12 +126,17 @@ async def request_notes(material_id: str, ingest: IngestDep) -> KbJob:
 
 @router.get("/kb/jobs")
 async def list_jobs(ingest: IngestDep, material_id: str | None = None) -> list[KbJob]:
-    return [job_view(record) for record in await kb_call(ingest.list_jobs, material_id=material_id)]
+    return await kb_call(lambda: [job_view(record, _partial_wiki(ingest, record))
+                                 for record in ingest.list_jobs(material_id=material_id)])
 
 
 @router.get("/kb/jobs/{job_id}")
 async def read_job(job_id: str, ingest: IngestDep) -> KbJob:
-    return job_view(await kb_call(ingest.job, job_id))
+    def read() -> KbJob:
+        record = ingest.job(job_id)
+        return job_view(record, _partial_wiki(ingest, record))
+
+    return await kb_call(read)
 
 
 @router.post("/kb/jobs/{job_id}/cancel")

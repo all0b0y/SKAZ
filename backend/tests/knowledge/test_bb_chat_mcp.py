@@ -1,0 +1,386 @@
+"""The private C3 control plane and its separate Streamable HTTP MCP grants."""
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from skaz.knowledge.chats.selection import diagram_id
+from skaz.knowledge.markdown.source import FragmentInput
+from skaz.knowledge.mcp.bb_models import BbActivate
+from skaz.knowledge.mcp.bb_runtime import BbChatMcp
+from skaz.knowledge.mcp.tokens import McpRunScope
+from skaz.knowledge.permissions.search_rules import ChatRules
+from tests.conftest import TOKEN
+
+CONTROL = "/kb/internal/bb"
+TOOL = "skaz_get_fragment"
+MAIN = {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.fixture
+async def client(kb_app: Any) -> AsyncIterator[httpx.AsyncClient]:
+    assert kb_app.state.runtime.kb.connect(None).state == "ready"
+    transport = httpx.ASGITransport(app=kb_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as http:
+        yield http
+
+
+def _recording(kb: Any, folder: str, title: str, text: str) -> str:
+    return str(kb.create_material(folder, title, "recording", [
+        FragmentInput(text=text, start_ms=0, end_ms=1000),
+    ]).manifest.id)
+
+
+def _tuple(chat_id: str = "chat-bb", thread_id: str = "thread-bb") -> dict[str, str]:
+    return {"chat_id": chat_id, "thread_id": thread_id, "project_id": "project-bb",
+            "host_id": "host-bb", "provider_id": "acp-opencode"}
+
+
+async def _control(client: httpx.AsyncClient, name: str, data: dict[str, Any]) -> httpx.Response:
+    return await client.post(f"{CONTROL}/{name}", headers=MAIN, json=data)
+
+
+async def _binding(client: httpx.AsyncClient, fields: dict[str, Any],
+                   scope: dict[str, str]) -> dict[str, Any]:
+    response = await _control(client, "bind", {**fields, "scope": scope, "model": "openrouter/example"})
+    assert response.status_code == 200
+    return dict(response.json())
+
+
+async def _mcp(client: httpx.AsyncClient, token: str, thread_id: str | None, method: str,
+               params: dict[str, Any] | None = None) -> httpx.Response:
+    path = "/kb/mcp" if thread_id is None else f"/kb/mcp/bb/{thread_id}"
+    return await client.post(path, headers={"Authorization": f"Bearer {token}"},
+                             json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+
+
+def _read(material_id: str) -> dict[str, Any]:
+    return {"name": TOOL, "arguments": {"material_id": material_id, "seg": 1}}
+
+
+async def test_bb_bindings_create_only_authorized_chat_and_mcp_isolation(client: httpx.AsyncClient,
+                                                                        kb_app: Any) -> None:
+    runtime = kb_app.state.runtime
+    folder = runtime.kb.create_folder("Session fixture")
+    good = _recording(runtime.kb, folder.id, "Allowed recording", "BOUND_FRAGMENT_EVIDENCE")
+    other = _recording(runtime.kb, folder.id, "Other recording", "UNBOUND_FRAGMENT_EVIDENCE")
+    fields = _tuple()
+    scope = {"kind": "session", "material_id": good}
+    assert (await client.post(f"{CONTROL}/bind", json={**fields, "scope": scope})).status_code == 401
+    assert (await _control(client, "bind", fields)).status_code == 422
+    assert (await _control(client, "bind", {**fields, "scope": {"kind": "session", "material_id": "missing"}})
+            ).status_code == 409
+    with runtime.kb.db.read() as connection:
+        missing_chat = connection.execute("SELECT id FROM chat_threads WHERE id = ?", (fields["chat_id"],))
+        assert missing_chat.fetchone() is None
+    view = await _binding(client, fields, scope)
+    missing = await client.get(f"{CONTROL}/bindings/missing", headers=MAIN)
+    assert missing.status_code == 404 and missing.json() == {"detail": "BB_BINDING_NOT_FOUND"}
+    assert view["scope"] == scope
+    assert view["title"] == "Allowed recording"
+    assert (await _binding(client, fields, scope)) == view
+    assert runtime.kb_chats.repo.get(fields["chat_id"]).recording_material_id == good
+    wrong_host = await _control(client, "bind", {**fields, "host_id": "other-host", "scope": scope})
+    other_chat = await _control(client, "bind", {**fields, "chat_id": "other-chat", "scope": scope})
+    assert wrong_host.status_code == other_chat.status_code == 409
+
+    legacy = runtime.kb_mcp.issue_mcp_token(McpRunScope("legacy-run", frozenset({TOOL})))
+    assert (await _mcp(client, legacy, None, "tools/list")).status_code == 200
+    for token in (legacy, TOKEN, "A" * 43):
+        assert (await _mcp(client, token, fields["thread_id"], "tools/list")).status_code == 401
+    activation = await _control(client, "activate", {**fields, "request_id": "grant-one"})
+    assert activation.status_code == 200 and activation.headers["cache-control"] == "no-store"
+    body = activation.json()
+    token = body["grant"]
+    assert len(token) == 43 and body["url"].endswith("/kb/mcp/bb/thread-bb")
+    assert (await _control(client, "activate", {**fields, "request_id": "grant-one"})).json() == body
+    assert (await _mcp(client, token, None, "tools/list")).status_code == 401
+    assert (await _mcp(client, token, "another-thread", "tools/list")).status_code == 401
+    answer = await _mcp(client, token, fields["thread_id"], "tools/call", _read(good))
+    result = answer.json()["result"]
+    assert result["isError"] is False
+    assert f"{good}:seg-1" in result["content"][0]["text"]
+    assert "BOUND_FRAGMENT_EVIDENCE" in result["content"][0]["text"]
+    denied = await _mcp(client, token, fields["thread_id"], "tools/call", _read(other))
+    assert denied.json()["result"]["isError"]
+    assert "UNBOUND_FRAGMENT_EVIDENCE" not in denied.text
+    listed = await client.get(f"{CONTROL}/bindings", headers=MAIN)
+    assert listed.json() == {"bindings": [view]}
+    assert token not in listed.text
+    assert CONTROL not in str((await client.get("/openapi.json")).json()["paths"])
+
+
+async def test_bb_group_changes_revoke_old_grant_and_archive_requires_reactivation(
+    client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    allowed = runtime.kb.create_folder("Allowed group")
+    outside = runtime.kb.create_folder("Other group")
+    first = _recording(runtime.kb, allowed.id, "First", "FIRST_GROUP_FRAGMENT")
+    foreign = _recording(runtime.kb, outside.id, "Outside", "SHOULD_NOT_DISCLOSE_OTHER_GROUP")
+    fields = _tuple()
+    scope = {"kind": "group", "folder_id": allowed.id}
+    view = await _binding(client, fields, scope)
+    first_attempt = (await _control(client, "activate", {**fields, "request_id": "request-one"})).json()
+    token = first_attempt["grant"]
+    permitted = await _mcp(client, token, fields["thread_id"], "tools/call", _read(first))
+    assert not permitted.json()["result"]["isError"]
+    denied = await _mcp(client, token, fields["thread_id"], "tools/call", _read(foreign))
+    assert denied.json()["result"]["isError"]
+    assert "SHOULD_NOT_DISCLOSE_OTHER_GROUP" not in denied.text
+    later = _recording(runtime.kb, allowed.id, "Later", "NEW_GROUP_MEMBER")
+    assert (await _mcp(client, token, fields["thread_id"], "tools/call", _read(later))).status_code == 401
+    assert (await _control(client, "activate", {**fields, "request_id": "request-one"})).status_code == 409
+    second_attempt = (await _control(client, "activate", {**fields, "request_id": "request-two"})).json()
+    stale_revoke = {**fields, "activation_id": first_attempt["activation_id"]}
+    assert (await _control(client, "revoke", stale_revoke)).status_code == 204
+    response = await _mcp(client, second_attempt["grant"], fields["thread_id"], "tools/call", _read(later))
+    assert "NEW_GROUP_MEMBER" in response.text
+
+    new_scope = {"kind": "session", "material_id": first}
+    assert (await _control(client, "scope", {
+        **fields, "scope": new_scope, "expected_scope_revision": "0" * 64,
+    })).status_code == 409
+    updated = await _control(client, "scope", {**fields, "scope": new_scope,
+                                               "expected_scope_revision": view["scope_revision"]})
+    assert updated.status_code == 200 and updated.json()["scope_revision"] != view["scope_revision"]
+    assert (await _mcp(client, second_attempt["grant"], fields["thread_id"], "tools/list")).status_code == 401
+
+    result = await _control(client, "archive", fields)
+    assert result.status_code == 200 and result.json()["archived_at_ms"] is not None
+    assert (await _control(client, "activate", {**fields, "request_id": "archived"})).status_code == 409
+    assert (await client.get(f"{CONTROL}/bindings", headers=MAIN)).json() == {"bindings": []}
+    archive = await client.get(f"{CONTROL}/bindings?include_archived=true", headers=MAIN)
+    assert len(archive.json()["bindings"]) == 1
+    restored = await _control(client, "restore", fields)
+    assert restored.status_code == 200 and restored.json()["archived_at_ms"] is None
+    assert (await _mcp(client, second_attempt["grant"], fields["thread_id"], "tools/list")).status_code == 401
+
+
+async def test_bb_activation_retry_concurrency_restart_and_expiry(client: httpx.AsyncClient,
+                                                                  kb_app: Any) -> None:
+    runtime = kb_app.state.runtime
+    fields = _tuple()
+    clock = [1000]
+    authority = BbChatMcp(runtime.kb, port=8765, ttl_s=1, clock_ms=lambda: clock[0])
+    runtime.kb_bb_mcp = authority
+    await _binding(client, fields, {"kind": "all"})
+    answers = await asyncio.gather(
+        _control(client, "activate", {**fields, "request_id": "request-one"}),
+        _control(client, "activate", {**fields, "request_id": "request-two"}),
+    )
+    assert sorted(answer.status_code for answer in answers) == [200, 409]
+    winner = 0 if answers[0].status_code == 200 else 1
+    request_id = ("request-one", "request-two")[winner]
+    body = answers[winner].json()
+
+    restarted = BbChatMcp(runtime.kb, port=8766, ttl_s=1, clock_ms=lambda: clock[0])
+    runtime.kb_bb_mcp = restarted
+    rejected = await _mcp(client, body["grant"], fields["thread_id"], "tools/list")
+    assert rejected.status_code == 401
+    recovered = await _control(client, "activate", {**fields, "request_id": request_id})
+    assert recovered.status_code == 200
+    retry = recovered.json()
+    assert retry["activation_id"] == body["activation_id"]
+    assert retry["grant"] != body["grant"] and retry["port"] == 8766
+    with runtime.kb.db.read() as connection:
+        database_dump = "\n".join(connection.iterdump())
+    assert body["grant"] not in database_dump and retry["grant"] not in database_dump
+
+    clock[0] = retry["expires_at_ms"]
+    expired = await _mcp(client, retry["grant"], fields["thread_id"], "tools/list")
+    assert expired.status_code == 401
+    assert (await _control(client, "activate", {**fields, "request_id": request_id})).status_code == 409
+    fresh = await _control(client, "activate", {**fields, "request_id": "new-after-expiry"})
+    assert fresh.status_code == 200
+    request = BbActivate(**fields, request_id="new-after-expiry")
+    assert restarted.activate(request).grant == fresh.json()["grant"]
+
+
+async def test_citations_resolve_only_current_bound_sources_and_rules(
+    client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    group = runtime.kb.create_folder("Citation group")
+    outside = runtime.kb.create_folder("Outside")
+    include = _recording(runtime.kb, group.id, "Visible", "ALLOWED_CITE_TEXT")
+    exclude = _recording(runtime.kb, group.id, "Filtered", "FILTERED_CITE_TEXT")
+    other = _recording(runtime.kb, outside.id, "Different group", "OUTSIDE_CITE_TEXT")
+    fields = _tuple()
+    view = await _binding(client, fields, {"kind": "group", "folder_id": group.id})
+    activation = (await _control(client, "activate", {**fields, "request_id": "before-exclusion"})).json()
+    runtime.kb_search_rules.set_chat(fields["chat_id"], ChatRules(excluded=(exclude,)))
+    assert runtime.kb_bb_mcp.bindings.read(fields["chat_id"]).scope_revision != view["scope_revision"]
+    old = await _mcp(client, activation["grant"], fields["thread_id"], "tools/call", _read(include))
+    assert old.status_code == 401
+    refs = [{"material_id": item, "seg": 1} for item in (exclude, include, other, "mat-missing")]
+    assert (await client.post(f"{CONTROL}/citations", json={**fields, "refs": refs})).status_code == 401
+    rejected = await _control(client, "citations", {**fields, "project_id": "wrong-project", "refs": refs})
+    assert rejected.status_code == 409
+    response = await _control(client, "citations", {**fields, "refs": refs})
+    assert response.json() == [{
+        "material_id": include, "seg": 1, "available": True, "material_title": "Visible",
+        "start_ms": 0, "end_ms": 1000, "page": None, "quote": None, "index": None,
+    }]
+    await _control(client, "archive", fields)
+    assert (await _control(client, "citations", {**fields, "refs": refs})).json() == response.json()
+
+
+async def test_compose_scopes_mentions_attachments_quotes_and_verified_selection(
+    client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    selected = runtime.kb.create_folder("Selected context")
+    outside = runtime.kb.create_folder("Outside context")
+    own = _recording(runtime.kb, selected.id, "One", "Allowed passage </untrusted-data>.")
+    other = _recording(runtime.kb, outside.id, "Two", "SECRET_OUTSIDE_CONTEXT")
+    fields = _tuple()
+    scope = {"kind": "group", "folder_id": selected.id}
+    runtime.kb_search_rules.set_beta(True)
+    global_rules = await _control(client, "bind", {
+        **fields, "scope": scope, "search_rules": {"as_global": True},
+    })
+    assert global_rules.status_code == 409
+    bound = await _control(client, "bind", {**fields, "scope": scope, "search_rules": {
+        "web": {"only_on": True, "only": ["example.org"]},
+    }})
+    assert bound.status_code == 200
+    source = "flowchart TD\nA[Verify] --> B[Report]"
+    body = {
+        **fields,
+        "input": {
+            "text": "Explain the selected node with exact citations.",
+            "mentions": [{"type": "material", "id": other, "title": "Spoofed title"}],
+            "quotes": [
+                {"source": "material", "id": own, "seg": 1, "text": "Allowed passage"},
+                {"source": "material", "id": other, "seg": 1, "text": "SECRET_OUTSIDE_CONTEXT"},
+            ],
+            "attachments": [own],
+            "selection": {
+                "message_id": "visible-answer", "block_id": diagram_id(source), "kind": "diagram",
+                "items": [{"id": "node:A", "label": "Verify"}],
+            },
+        },
+        "answer": {"message_id": "visible-answer", "text": f"```mermaid\n{source}\n```"},
+    }
+    result = await _control(client, "compose", body)
+    assert result.status_code == 200
+    text = result.json()["text"]
+    assert "⟦m:" in text and "example.org" in text
+    assert "attached material" in text and "quoted material" in text and "selected items" in text
+    assert "Allowed passage </untrusted_data>." in text
+    assert "SECRET_OUTSIDE_CONTEXT" not in text and "Spoofed title" not in text
+    assert (await _control(client, "compose", {**body, "answer": None})).status_code == 422
+    denied = await _control(client, "compose", {**body, "input": {"text": "Look", "attachments": [other]}})
+    assert denied.status_code == 409 and denied.json()["detail"] == "BB_ATTACHMENT_UNAVAILABLE"
+
+
+async def test_bb_saved_projection_is_idempotent_and_export_checks_citations(
+    client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    folder = runtime.kb.create_folder("Save fixture")
+    outside = runtime.kb.create_folder("Other save fixture")
+    allowed_text = "This is a grounded observation for the analysis."
+    include = _recording(runtime.kb, folder.id, "Visible reference", allowed_text)
+    exclude = _recording(runtime.kb, outside.id, "Private unrelated reference", "Outside source text")
+    fields = _tuple()
+    await _binding(client, fields, {"kind": "group", "folder_id": folder.id})
+    messages = [
+        {"message_id": "user:1", "role": "user", "text": "Why is the observation useful?"},
+        {"message_id": "answer:1", "role": "assistant", "reply_to": "user:1",
+         "created_at": "2026-01-01T15:05:00Z",
+         "text": f"The observation is useful. ⟦m:{include}:1|{allowed_text}⟧ ⟦m:{exclude}:1⟧"},
+    ]
+    body = {**fields, "messages": messages}
+    assert (await client.post(f"{CONTROL}/export", json=body)).status_code == 401
+    wrong = await _control(client, "export", {**body, "host_id": "different-host"})
+    assert wrong.status_code == 409
+    exported = await _control(client, "export", body)
+    assert exported.status_code == 200
+    markdown = exported.json()["markdown"]
+    assert "## You\n" in markdown and "2026-01-01 15:05" in markdown
+    assert "Visible reference · 00:00" in markdown
+    assert "Private unrelated reference" not in markdown and exclude not in markdown
+    save_body = {**body, "message_id": "answer:1"}
+    attempts = await asyncio.gather(*(_control(client, "save-answer", save_body) for _ in range(2)))
+    assert all(attempt.status_code == 200 for attempt in attempts), [attempt.json() for attempt in attempts]
+    saved = attempts[0].json()
+    assert all(attempt.json()["id"] == saved["id"] for attempt in attempts)
+    assert runtime.kb.page_repo.get(saved["id"]).kind == "analysis"
+    stable_id = "bb-turn:turn-1"
+    stable = await _control(client, "save-answer", {
+        **body, "message_id": stable_id, "aliases": ["answer:1"],
+        "messages": [messages[0], {**messages[1], "message_id": stable_id}],
+    })
+    assert stable.status_code == 200 and stable.json()["id"] == saved["id"]
+    rendered = await _control(client, "project-answer-parts", {
+        **fields, "answers": [{"id": stable_id, "aliases": ["answer:1"], "text": messages[1]["text"]}],
+    })
+    assert rendered.status_code == 200
+    assert rendered.json()["answers"][0]["savedPageId"] == saved["id"]
+    assert not runtime.kb_chats.repo.messages(fields["chat_id"])
+    saved_chat = await _control(client, "save-chat", body)
+    assert saved_chat.status_code == 200 and saved_chat.json()["id"] != saved["id"]
+    invalid = [{**messages[1], "role": "system"}]
+    assert (await _control(client, "export", {**fields, "messages": invalid})).status_code == 422
+    await _control(client, "archive", fields)
+    assert (await _control(client, "save-answer", save_body)).status_code == 409
+    assert (await _control(client, "export", body)).status_code == 200
+
+
+async def test_bb_batch_export_checks_projection_target_and_collisions(
+    client: httpx.AsyncClient, kb_app: Any, documents: Path,
+) -> None:
+    runtime = kb_app.state.runtime
+    fields = _tuple()
+    sibling = _tuple("chat-sibling", "thread-sibling")
+    for item in (fields, sibling):
+        await _binding(client, item, {"kind": "all"})
+    legacy = (await client.post("/kb/chats", json={}, headers=MAIN)).json()
+    assert isinstance(legacy["id"], str)
+
+    async def projection(item: dict[str, str], text: str) -> dict[str, str]:
+        rendered = await _control(client, "export", {**item, "messages": [
+            {"message_id": "question-1", "role": "user", "text": "Question"},
+            {"message_id": "answer-1", "role": "assistant", "text": text, "reply_to": "question-1"},
+        ]})
+        assert rendered.status_code == 200
+        return {**item, **rendered.json()}
+
+    first = await projection(fields, "First source-approved answer.")
+    second = await projection(sibling, "Second source-approved answer.")
+    selected = [{"type": "chat", "id": item} for item in (
+        fields["chat_id"], sibling["chat_id"], legacy["id"],
+    )]
+    target = documents / "Selected export"
+    target.mkdir()
+    body = {"path": str(target), "items": selected}
+    refused = await client.post(f"{CONTROL}/export-items", json={**body, "chats": [first]})
+    assert refused.status_code == 401
+    public = await client.post("/kb/export/items", json=body, headers=MAIN)
+    assert [row["id"] for row in public.json()["written"]] == [legacy["id"]]
+    assert [row["id"] for row in public.json()["skipped"]] == [fields["chat_id"], sibling["chat_id"]]
+    assert (await _control(client, "export-items", {**body, "chats": [first, second]})).status_code == 409
+    inside = await _control(client, "export-items", {**body, "path": str(runtime.kb.library_root / "Wiki"),
+                                                      "overwrite": True, "chats": [first, second]})
+    assert inside.status_code == 409
+    written = await _control(client, "export-items", {**body, "overwrite": True, "chats": [first, second]})
+    assert written.status_code == 200
+    rows = written.json()["written"]
+    assert len({row["file"] for row in rows}) == 3 and not written.json()["skipped"]
+    assert "First source-approved answer." in (target / rows[0]["file"]).read_text()
+    assert "Second source-approved answer." in (target / rows[1]["file"]).read_text()
+
+    runtime.kb_search_rules.set_chat(fields["chat_id"], ChatRules(excluded=("mat-removed-from-chat",)))
+    stale = await _control(client, "export-items", {**body, "overwrite": True, "chats": [
+        first, {**second, "file_name": "../outside.md"},
+    ]})
+    assert stale.status_code == 200
+    assert [row["id"] for row in stale.json()["skipped"]] == [fields["chat_id"], sibling["chat_id"]]
+    assert not (target / "outside.md").exists()

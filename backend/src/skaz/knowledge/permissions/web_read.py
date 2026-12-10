@@ -95,7 +95,7 @@ class WebPageReader:
             raise ToolInputError(OUTSIDE_SITES)
 
     async def read(self, context: ToolContext | None, args: WebReadArgs) -> dict[str, Any]:
-        ref = self.runs(context.run_id) if context is not None else None
+        ref = await disk_call(self.runs, context.run_id) if context is not None else None
         if ref is None:
             raise ToolInputError("Web page reading is only available in an active chat answer.")
         if len(args.url.encode("utf-8")) > 4096:

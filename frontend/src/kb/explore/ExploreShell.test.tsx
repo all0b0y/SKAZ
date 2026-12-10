@@ -82,7 +82,7 @@ describe('EX3 Explore in the shell', () => {
 
   it('is hidden by the shell while a document is opened full width, and the paper view goes with it', async () => {
     const paper = { show: vi.fn(async () => true), bounds: vi.fn(async () => true), hide: vi.fn(async () => true), navigate: vi.fn(async () => true), onState: vi.fn(() => () => undefined) };
-    (window as unknown as { skaz: unknown }).skaz = { paperReader: paper };
+    Object.defineProperty(window, 'skaz', { configurable: true, writable: true, value: { paperReader: paper } });
     const world = exploreWorld({
       searches: [searchFixture('run-1', 'Model architectures', { area_id: 'arch' })],
       findings: [findingFixture('f1', 'RailS: Load Balancing', { run_id: 'run-1' })],

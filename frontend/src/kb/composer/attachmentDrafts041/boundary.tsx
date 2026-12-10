@@ -26,6 +26,10 @@ function clipboardImages(clipboard: DataTransfer): Array<File> {
   return files.length ? files : Array.from(clipboard.files ?? []).filter((file) => file.type.startsWith('image/'));
 }
 
+function isNode(target: EventTarget | null): target is Node {
+  return target !== null && Object.prototype.isPrototypeOf.call(Node.prototype, target);
+}
+
 function isExternalFileDrag(transfer: DataTransfer | null): boolean {
   return hasDragFiles(transfer) && !hasDragItems(transfer);
 }
@@ -73,14 +77,15 @@ export function useExternalAttachmentBoundary({ chatId, store, intake, inWiki, a
   }, []);
 
   const insideZone = (pane: HTMLElement, target: EventTarget | null) =>
-    target instanceof Node && pane.contains(target) && (acceptsTarget?.(target) ?? true);
+    isNode(target) && pane.contains(target) && (acceptsTarget?.(target) ?? true);
 
   const track = (event: DragEvent<HTMLElement>) => {
     if (chatId === null || event.defaultPrevented || !isExternalFileDrag(event.dataTransfer)) { return null; }
     if (!insideZone(event.currentTarget, event.target)) { return null; }
-    const active = drag.current ?? (drag.current = { chatId, cancelled: false, over: true });
-    active.over = true;
-    return active;
+    const active = drag.current;
+    const next = active ? { ...active, over: true } : { chatId, cancelled: false, over: true };
+    drag.current = next;
+    return next;
   };
 
   const paneHandlers = {

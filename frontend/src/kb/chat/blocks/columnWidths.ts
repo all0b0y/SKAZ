@@ -91,7 +91,7 @@ export function useColumnWidths(key: string, count: number, table: RefObject<HTM
   const finish = (event: PointerEvent<HTMLButtonElement>) => {
     const state = drag.current;
     if (!state || state.id !== event.pointerId) { return; }
-    const next = resize(state.index, state.from[state.index]! + event.clientX - state.x, state.from);
+    const next = resize(state.index, (state.from[state.index] ?? MIN_COLUMN_WIDTH) + event.clientX - state.x, state.from);
     drag.current = null;
     setActive(null);
     apply(next);
@@ -122,7 +122,7 @@ export function useColumnWidths(key: string, count: number, table: RefObject<HTM
     onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
       const state = drag.current;
       if (!state || state.id !== event.pointerId) { return; }
-      apply(resize(state.index, state.from[state.index]! + event.clientX - state.x, state.from));
+      apply(resize(state.index, (state.from[state.index] ?? MIN_COLUMN_WIDTH) + event.clientX - state.x, state.from));
       event.stopPropagation();
     },
     onPointerUp: finish,
@@ -138,7 +138,7 @@ export function useColumnWidths(key: string, count: number, table: RefObject<HTM
       const before = values();
       if (before.length !== count) { return; }
       const px = event.key === 'Home' ? MIN_COLUMN_WIDTH : event.key === 'End' ? MAX_COLUMN_WIDTH
-        : before[index]! + (event.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP);
+        : (before[index] ?? MIN_COLUMN_WIDTH) + (event.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP);
       const next = resize(index, px, before);
       apply(next);
       remember(key, next);

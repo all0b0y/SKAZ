@@ -52,10 +52,12 @@ export function drawConnectGraph(ctx: CanvasRenderingContext2D, t: number, color
     ctx.fillRect(Math.round(x / 2) * 2, Math.round(y / 2) * 2, 2, 2);
   };
   edges.forEach(([a, b], i) => {
-    const p = s.progress[i]!;
-    if (p <= 0) { return; }
-    const [x0, y0] = nodes[a]!;
-    const [x1, y1] = nodes[b]!;
+    const p = s.progress[i];
+    const from = nodes[a];
+    const to = nodes[b];
+    if (p === undefined || p <= 0 || !from || !to) { return; }
+    const [x0, y0] = from;
+    const [x1, y1] = to;
     const len = Math.hypot(x1 - x0, y1 - y0);
     const style = s.current[i] ? rgba(colors.accent, 0.95) : rgba(colors.ink, 0.6);
     for (let d = 0; d <= len * p; d += 2) { dot(x0 + ((x1 - x0) * d) / len, y0 + ((y1 - y0) * d) / len, style); }

@@ -50,8 +50,8 @@ function blockOpener(line: Line): { open: string; close: string } | null {
   if (rest.startsWith('$$')) {
     return { open: '$$', close: '$$' };
   }
-  if (rest.startsWith('\\[')) {
-    return { open: '\\[', close: '\\]' };
+  if (rest.startsWith(String.raw`\[`)) {
+    return { open: String.raw`\[`, close: String.raw`\]` };
   }
   return null;
 }
@@ -105,8 +105,8 @@ export const MathExtension: MarkdownConfig = {
     parse(cx, next, pos) {
       if (next === BACKSLASH) {
         const after = cx.char(pos + 1);
-        if (after === 40) { return closed(cx, pos, 2, '\\)', 'InlineMath'); } // \( … \)
-        if (after === 91) { return closed(cx, pos, 2, '\\]', 'DisplayMath'); } // \[ … \]
+        if (after === 40) { return closed(cx, pos, 2, String.raw`\)`, 'InlineMath'); } // \( … \)
+        if (after === 91) { return closed(cx, pos, 2, String.raw`\]`, 'DisplayMath'); } // \[ … \]
         return -1;
       }
       if (next !== DOLLAR) {
@@ -126,7 +126,7 @@ export type SyntaxNode = ReturnType<typeof markdownParser.parse>['topNode'];
 
 /** The TeX inside a math node's delimiters. */
 export function mathSource(raw: string): string {
-  for (const [open, close] of [['$$', '$$'], ['\\[', '\\]'], ['\\(', '\\)'], ['$', '$']] as const) {
+  for (const [open, close] of [['$$', '$$'], [String.raw`\[`, String.raw`\]`], [String.raw`\(`, String.raw`\)`], ['$', '$']] as const) {
     if (raw.startsWith(open) && raw.endsWith(close) && raw.length >= open.length + close.length) {
       return raw.slice(open.length, raw.length - close.length).trim();
     }

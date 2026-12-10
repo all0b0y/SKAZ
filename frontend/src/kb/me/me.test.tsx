@@ -6,7 +6,6 @@ import { chatWorld } from '../test/fixtures';
 import { freshMe, writeMe } from '../test/fakeMe';
 import type { FakeWorld } from '../test/fakeKb';
 import { ME_STORAGE_NOTE } from './MeSection';
-import type { BridgeRequest, JsonResponse } from '../../api/bridge';
 import type { KbGraphEntries, KbGraphMe } from '../../api/kb/types.gen';
 import { createFakeBridge } from '../test/fakeBridge';
 
@@ -33,13 +32,15 @@ it('renders graph entries inline in Settings Me and returns focus after Escape',
     }],
   };
   const other = createFakeBridge(chatWorld());
-  const request = async <T,>(req: BridgeRequest): Promise<JsonResponse<T>> => {
+  const originalRequest = other.requestMock.getMockImplementation();
+  if (!originalRequest) { throw new Error('Expected the fixture request handler'); }
+  other.requestMock.mockImplementation(async (req) => {
     if (req.method === 'GET' && ['/kb/me', '/kb/me/entries'].includes(req.path)) {
-      return { ok: true, status: 200, data: (req.path === '/kb/me' ? view : rows) as T };
+      return { ok: true, status: 200, data: req.path === '/kb/me' ? view : rows };
     }
-    return other.bridge.request<T>(req);
-  };
-  renderKb({ world: chatWorld(), bridge: { request } });
+    return originalRequest(req);
+  });
+  renderKb({ world: chatWorld(), bridge: { request: other.bridge.request } });
   const dialog = await openMe(user);
   expect(await within(dialog).findByRole('heading', { name: 'What you told me' })).toBeVisible();
   const trigger = await within(dialog).findByRole('button', { name: 'Why this?' });

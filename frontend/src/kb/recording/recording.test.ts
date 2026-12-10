@@ -206,14 +206,14 @@ describe('Recording store over /kb/recordings and the existing capture pipeline'
       let most = 0;
       const slowLive = {
         ...fake.bridge,
-        request: async (req: Parameters<typeof fake.bridge.request>[0]) => {
-          if (!/^\/kb\/recordings\/[^/]+\/live$/.test(req.path)) { return fake.bridge.request(req); }
+        request: async <T = unknown>(req: Parameters<typeof fake.bridge.request>[0]) => {
+          if (!/^\/kb\/recordings\/[^/]+\/live$/.test(req.path)) { return fake.bridge.request<T>(req); }
           inFlight += 1;
           most = Math.max(most, inFlight);
-          await new Promise((resolve) => setTimeout(resolve, 4000)); // a backend busy with a scan
-          try { return await fake.bridge.request(req); } finally { inFlight -= 1; }
+          await new Promise((resolve) => { setTimeout(resolve, 4000); }); // a backend busy with a scan
+          try { return await fake.bridge.request<T>(req); } finally { inFlight -= 1; }
         },
-      } as typeof fake.bridge;
+      };
       const eng = fakeEngine();
       const store = createRecordingStore({
         client: new KbClient(slowLive), bridge: slowLive, ui: createUiStore(), capture: () => eng.engine,

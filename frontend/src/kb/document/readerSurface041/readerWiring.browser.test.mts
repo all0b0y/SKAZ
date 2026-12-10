@@ -81,20 +81,17 @@ async function checkHeaderActions(panel: Locator) {
 }
 
 async function checkViewportBounds(locator: Locator) {
-  const { left, right, top, bottom, width, height, clientWidth, scrollWidth } = await locator.evaluate((el) => ({
-    ...el.getBoundingClientRect().toJSON(),
-    width: innerWidth,
-    height: innerHeight,
-    clientWidth: el.clientWidth,
-    scrollWidth: el.scrollWidth,
-  }));
+  const { left, right, top, bottom, width, height, clientWidth, scrollWidth } = await locator.evaluate((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return { left, right, top, bottom, width: innerWidth, height: innerHeight, clientWidth: el.clientWidth, scrollWidth: el.scrollWidth };
+  });
   assert.ok(left >= 0 && right <= width && top >= 0 && bottom <= height);
   assert.ok(scrollWidth <= clientWidth);
 }
 
 for (const theme of ['light', 'dark']) {
   for (const width of [768, 1040]) {
-    test(theme + ' theme at ' + width + 'px uses opaque readers and legible glass in the live renderer', async (t) => {
+    void test(theme + ' theme at ' + width + 'px uses opaque readers and legible glass in the live renderer', async (t) => {
       const page = await browser.newPage({ viewport: { width, height: 780 }, reducedMotion: 'reduce' });
       t.after(() => page.close());
       const errors: Array<string> = [];
@@ -215,7 +212,7 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-test('keyboard Close returns to the chat citation and Back returns to the remounted Wiki index link', async (t) => {
+void test('keyboard Close returns to the chat citation and Back returns to the remounted Wiki index link', async (t) => {
   const page = await browser.newPage({ viewport: { width: 1040, height: 780 }, reducedMotion: 'reduce' });
   t.after(() => page.close());
   const errors: Array<string> = [];

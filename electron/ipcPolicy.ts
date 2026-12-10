@@ -8,6 +8,8 @@
 //    traversal or absolute URLs smuggled through the `path` field;
 //  - JSON request bodies are bounded before they are proxied to the backend.
 
+import { BB_PICKER_ROUTES } from './bbProviderRoutes';
+
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface BridgeRequestShape {
@@ -29,6 +31,7 @@ interface Route {
 
 // What the renderer (frontend/src/kb) calls. `[^/]+` is a single id/sequence segment.
 const ROUTES: ReadonlyArray<Route> = [
+  ...BB_PICKER_ROUTES,
   // Legacy routes the Knowledge Wiki recorder still uses: recording options, the sample clock of
   // the recording's technical session, and its status fallback (audio/nativeWriter.ts). The live
   // text itself comes from GET /kb/recordings/{id}/live.
@@ -49,12 +52,14 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/library$/ },
   { method: 'POST', pattern: /^\/kb\/library\/retry$/ },
   { method: 'GET', pattern: /^\/kb\/folders$/ },
+  { method: 'GET', pattern: /^\/kb\/folders\/totals$/ },
   { method: 'POST', pattern: /^\/kb\/folders$/ },
   { method: 'PATCH', pattern: /^\/kb\/folders\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/folders\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/display$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/passage$/ },
   { method: 'GET', pattern: /^\/kb\/notifications$/ },
   // Package 2, U2 (chat, composer, ⌘K, notifications, settings, first launch). Ids are one segment;
   // engines and key providers are fixed lists. No route here takes a file path except the composer's
@@ -68,11 +73,11 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'PATCH', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/chats\/[^/]+$/ },
-  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/events$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/answer-frames$/ },
+  { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+\/pin$/ },
-  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/(?:stop|regenerate|resume|save|edit)$/ },
+  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/save$/ },
   // P2: «Fix in wiki» under an answer — the agent's checked proposal, written as the user's edit.
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/wiki-fixes\/[^/]+\/apply$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/(?:save|read)$/ },
@@ -127,6 +132,7 @@ const ROUTES: ReadonlyArray<Route> = [
   // U3 (package 2): wiki page list and block edits, rename/move/delete with preview, all recognition
   // fixes, jobs, graph, recordings. Shared routes are listed once, in the U2 block above.
   { method: 'GET', pattern: /^\/kb\/wiki\/pages$/ },
+  { method: 'GET', pattern: /^\/kb\/wiki\/catalog(?:\/counts)?$/ },
   { method: 'POST', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks$/ },
   { method: 'PUT', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/wiki\/pages\/[^/]+\/blocks\/[^/]+$/ },
@@ -228,6 +234,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/explore\/runs\/[^\/]+\/candidates\/[^\/]+\/fits$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^\/]+\/publication$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/by-publication$/ },
+  { method: 'POST', pattern: /^\/kb\/materials\/publication-index$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/publication-counts$/ },
   { method: 'POST', pattern: /^\/kb\/freshness\/link-checks$/ },
   { method: 'GET', pattern: /^\/kb\/freshness\/link-checks\/[^\/]+$/ },
   { method: 'POST', pattern: /^\/kb\/freshness\/link-checks\/[^\/]+\/pause$/ },
@@ -261,6 +269,7 @@ const ROUTES: ReadonlyArray<Route> = [
   // 0.3.1 S: decks and tests — a block's view and place, grades, answers, Save to wiki (one id segment);
   // the deck page (its marks, "Study"); the daily limit of new cards.
   { method: 'GET', pattern: /^\/kb\/study-library$/ },
+  { method: 'GET', pattern: /^\/kb\/study-library\/(?:counts|section)$/ },
   { method: 'POST', pattern: /^\/kb\/study-library\/[^/]+\/(?:opened|archive|unarchive|keep)$/ },
   { method: 'GET', pattern: /^\/kb\/study-library\/[^/]+\/delete-warning$/ },
   { method: 'GET', pattern: /^\/kb\/study\/settings$/ },
@@ -364,9 +373,7 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
     }
     // Pasted materials have no product length cap. Chat accepts 100,000 characters;
     // JSON may escape each of them to six characters. Keep other routes bounded.
-    const chatInput = req.method === 'POST' && (
-      req.path === '/kb/chats/visual-preflight' || /^\/kb\/chats\/[^/]+\/messages$/.test(req.path)
-    );
+    const chatInput = req.method === 'POST' && req.path === '/kb/chats/visual-preflight';
     const maxChars = req.method === 'POST' && req.path === '/kb/materials/text'
       ? Infinity
       : chatInput

@@ -60,13 +60,16 @@ export function QuestionBlock({ chatId, part }: { chatId: string; part: KbQuesti
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, [contenteditable="true"]')) { return; }
+    const target = event.target;
+    if (target && Object.prototype.isPrototypeOf.call(Element.prototype, target)
+      && Element.prototype.closest.call(target, 'input, textarea, [contenteditable="true"]')) { return; }
     if (event.metaKey || event.ctrlKey || event.altKey) { return; }
     const n = Number(event.key);
     if (!Number.isInteger(n) || n < 1 || n > Math.min(KEYS, rows.length)) { return; }
+    const row = rows[n - 1];
+    if (!row) { return; }
     event.preventDefault();
-    void send({ option_index: rows[n - 1]!.index });
+    void send({ option_index: row.index });
   };
   const submitOther = (event: FormEvent) => {
     event.preventDefault();

@@ -711,6 +711,13 @@ class SourceService:
             if excluded:
                 exclusions.notification_id = self._notify(material_id, files.title, excluded)
             self._write_exclusions(files.directory, exclusions)
+            if prepared.original is not None and prepared.original.name == 'material.html':
+                from .card_window import open_card
+
+                record = self.kb.material_repo.get(material_id)
+                if record is not None:
+                    with open_card(self.kb, record):
+                        pass  # Pay for the seek table at import, before the first interactive page read.
             if not prepared.failure:
                 self.kb.set_material_status(material_id, "ready")
         except SourceRejected:
@@ -747,6 +754,7 @@ class SourceService:
                 with self.kb.db.write() as connection:
                     connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
                     connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+                    connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
 
     # -- layer 3 bookkeeping ---------------------------------------------------
 
@@ -842,6 +850,15 @@ class SourceService:
         if files.manifest.kind in ("image", "pdf", "book") and intake and intake.original:
             return self.visual._authorized_service_file(files, intake.original)
         return files.source_path
+
+    def display_page(self, material_id: str, number: int) -> tuple[str, int]:
+        from .card_window import is_stored_card, open_card
+
+        record = self.kb.material_repo.get(material_id)
+        if record is None or not is_stored_card(record):
+            raise NotFound('No illustrated document is available for this material.')
+        with open_card(self.kb, record) as card:
+            return card.html(number).decode('utf-8'), card.pages
 
     def display_content(self, material_id: str) -> tuple[str, str]:
         from .document_card import CARD_NAME, MAX_CARD_BYTES

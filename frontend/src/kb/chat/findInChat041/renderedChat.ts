@@ -10,12 +10,17 @@ const SKIP = 'script, style, template, textarea, .kb-visually-hidden, .katex-mat
 const SVG = 'http://www.w3.org/2000/svg';
 const SVG_METADATA = new Set(['title', 'desc', 'defs', 'clipPath', 'mask', 'symbol']);
 
+function isElement(node: Node): node is Element {
+  return node.nodeType === Node.ELEMENT_NODE;
+}
+
 function readMessageRuns(message: HTMLElement): Array<RenderedChatTextRun> {
   const view = message.ownerDocument.defaultView;
   if (!view) { return []; }
   const body = message.querySelector<HTMLElement>(':scope > :is(.kb-msg__bubble, .kb-msg__body)');
   if (!body || message.closest('[hidden]') || view.getComputedStyle(message).display === 'none') { return []; }
-  const messageId = message.dataset.messageId!;
+  const messageId = message.dataset.messageId;
+  if (messageId === undefined) { return []; }
   const runs: Array<RenderedChatTextRun> = [];
   let breakBefore = true;
   const walk = (node: Node, svgLabel: Element | null = null) => {
@@ -72,7 +77,7 @@ export function createRenderedChatReader(scroll: HTMLElement) {
     },
     invalidate(records: ReadonlyArray<MutationRecord>) {
       for (const { target, type } of records) {
-        const element = type === 'characterData' ? target.parentElement : target as Element;
+        const element = type === 'characterData' ? target.parentElement : isElement(target) ? target : null;
         const message = element?.closest<HTMLElement>(MESSAGE);
         if (!message || !scroll.contains(message)) {
           // Thread structure and ancestor styles can affect every message.

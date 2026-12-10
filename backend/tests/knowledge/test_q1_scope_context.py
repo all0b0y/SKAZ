@@ -40,11 +40,25 @@ async def test_an_open_material_or_page_outside_the_sources_is_not_sent(env: Env
     assert "open next to the chat, but the user excluded it from this chat" in request
 
     await _rules(env, chat["id"], {"sources_only": True, "sources": [lib.textbook]})
-    await env.answered(chat["id"], "А теперь?", context={"open_material_id": lib.lecture},
+    await env.answered(chat["id"], "А теперь?", context={"open_material_id": lib.lecture})
+    request = _request(env)
+    assert "outside the sources chosen for this chat" in request
+    assert LECTURE_TEXT not in request and 'label="open material"' not in request
+
+    await env.answered(chat["id"], "А с упоминанием?", context={"open_material_id": lib.lecture},
                        mentions=[{"type": "material", "id": lib.lecture, "title": "Лекция 8"}])
     request = _request(env)
     assert "outside the sources chosen for this chat" in request
-    assert request.count(LECTURE_TEXT) == 1  # only through the user's own @mention
+    assert 'label="open material"' not in request
+    mention_tag = '<untrusted-data label="mentioned material">\n'
+    before, tag, rest = request.partition(mention_tag)
+    mentioned, end, after = rest.partition("\n</untrusted-data>")
+    assert tag and end and mention_tag not in after
+    assert LECTURE_TEXT not in before and LECTURE_TEXT not in after
+    excerpt, citation = [line for line in mentioned.splitlines() if LECTURE_TEXT in line]
+    locator, separator, quote = excerpt.partition("] ")
+    assert locator.startswith(f"[{lib.lecture}:1 · ") and separator and quote.startswith(LECTURE_TEXT)
+    assert citation == f"Citation: ⟦m:{lib.lecture}:1|{quote}⟧"
     await finished(env.chats)
 
 

@@ -182,7 +182,7 @@ function SaveRow({ chatId, part }: { chatId: string; part: KbStudyPart }) {
     setBusy(null);
     if (!res.ok) { setError(res.error); }
   };
-  const status = part.save.status;
+  const { status, page_id: pageId } = part.save;
   return (
     <div className="kb-st-save" data-status={status}>
       {status === 'saved' ? (
@@ -190,8 +190,8 @@ function SaveRow({ chatId, part }: { chatId: string; part: KbStudyPart }) {
           <Icon name="allowed" size={15} />
           <span>Saved to Study</span>
           <span className="kb-st-path"><PathText path={part.save.path} /></span>
-          {part.save.page_id && (
-            <span className="kb-st-sv"><Button size="sm" onClick={() => open({ type: 'page', id: part.save.page_id! })}>Open</Button></span>
+          {pageId && (
+            <span className="kb-st-sv"><Button size="sm" onClick={() => open({ type: 'page', id: pageId })}>Open</Button></span>
           )}
         </>
       ) : status === 'denied' ? (
@@ -226,6 +226,10 @@ export function StudyPlaceholder({ chatId, part }: { chatId: string; part: KbStu
   const [error, setError] = useState<string | null>(null);
   const deck = part.kind === 'deck';
   const total = deck ? part.cards.length : part.questions.length;
+  const bringBack = async () => {
+    const result = await moveWithFocus(route, part, 'chat');
+    setError(result.ok ? null : result.error);
+  };
   return (
     <m.div className="kb-st-ph" role="group" aria-label={`${kindLabel(part)}: ${part.title}`} tabIndex={-1}
       data-place="panel" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: { ...SPRING_SMALL, delay: 0.12 } }}>
@@ -235,7 +239,7 @@ export function StudyPlaceholder({ chatId, part }: { chatId: string; part: KbStu
         {total} {deck ? (total === 1 ? 'card' : 'cards') : (total === 1 ? 'question' : 'questions')}
       </span>
       <span className="kb-st-ph__where"><Icon name="panelRight" size={12} />Open beside the chat</span>
-      <Button size="sm" onClick={async () => { const r = await moveWithFocus(route, part, 'chat'); setError(r.ok ? null : r.error); }}>Bring back</Button>
+      <Button size="sm" onClick={() => { void bringBack(); }}>Bring back</Button>
       {error && <p className="kb-inline-error" role="alert">{error}</p>}
     </m.div>
   );

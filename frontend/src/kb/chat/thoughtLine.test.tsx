@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbMessage, KbMessagePart } from '../../api/kb/types.gen';
+import type { KbMessage, KbMessagePart, KbPermissionPart, KbQuestionPart } from '../../api/kb/types.gen';
 import { auditCss } from '../board/audit';
 import { CallChip, FOLD_UNMOUNT_MS, ThoughtLine, callStates, formatSeconds } from './ThoughtLine';
 
@@ -24,6 +24,12 @@ function msg(parts: Array<KbMessagePart>, state: KbMessage['state'] = 'streaming
 }
 const head = (m: KbMessage) => (m.state === 'streaming' && m.parts.every((p) => p.type === 'tool') ? 'Writing an answer…' : null);
 
+function firstCallChip() {
+  const [chip] = within(screen.getByRole('list', { name: 'Tool calls' })).getAllByRole('listitem');
+  if (!chip) { throw new Error('Missing call chip'); }
+  return chip;
+}
+
 afterEach(() => { cleanup(); vi.useRealTimers(); delete document.documentElement.dataset.motion; });
 
 describe('callStates: only explicit persisted tool outcomes', () => {
@@ -36,8 +42,17 @@ describe('callStates: only explicit persisted tool outcomes', () => {
   });
 
   it('a permission, question or following text never completes a call waiting on the user', () => {
-    const permission = { type: 'permission', id: 'perm-1' } as unknown as KbMessagePart;
-    const question = { type: 'question', id: 'q-1' } as unknown as KbMessagePart;
+    const permission: KbPermissionPart = {
+      type: 'permission', id: 'perm-1', kind: 'edit', engine: 'claude_code', page_id: 'page-1',
+      title: 'Entropy', status: 'pending', auto: false, reason: null,
+      summary: { added: 0, changed: 1, removed: 0, user_notes_untouched: true },
+      changes: [{ op: 'replace', block_id: 'b1', label: 'Changed', before: 'Definition', after: 'Updated definition', block_kind: 'explanation' }],
+    };
+    const question: KbQuestionPart = {
+      type: 'question', id: 'q-1', engine: 'claude_code', question: 'What should I read next?',
+      options: [{ label: 'The textbook', description: 'Start with chapter 2.', recommended: true }],
+      allow_other: true, status: 'pending', answer: null,
+    };
     expect(callStates([tool('skaz_search', 'Searched'), permission], 'streaming').map((c) => c.state)).toEqual(['run']);
     expect(callStates([tool('skaz_search', 'Searched'), question], 'streaming').map((c) => c.state)).toEqual(['run']);
     expect(callStates([tool('skaz_search', 'Searched'), permission, text('Found it.')], 'streaming').map((c) => c.state)).toEqual(['run']);
@@ -96,22 +111,21 @@ describe('ThoughtLine while the agent works', () => {
     const m1 = msg([tool('skaz_search', 'Searched «entropy»', { started_at: new Date(START + 1000).toISOString() })]);
     rerender(<ThoughtLine message={m1} head={head(m1)} />);
     act(() => { vi.advanceTimersByTime(1200); });
-    const chip = () => within(screen.getByRole('list', { name: 'Tool calls' })).getAllByRole('listitem')[0]!;
-    expect(chip()).toHaveAttribute('data-live', 'true');
-    expect(chip()).toHaveTextContent('1.2 s');
+    expect(firstCallChip()).toHaveAttribute('data-live', 'true');
+    expect(firstCallChip()).toHaveTextContent('1.2 s');
     // A second call in the same batch: both still run (FIX2 C-M3), the first one's timer keeps going.
     const m2 = msg([...m1.parts, tool('skaz_read_page', 'Read page Entropy')]);
     rerender(<ThoughtLine message={m2} head={head(m2)} />);
     act(() => { vi.advanceTimersByTime(800); });
-    expect(chip()).toHaveAttribute('data-state', 'run');
-    expect(chip()).toHaveTextContent('2.0 s');
+    expect(firstCallChip()).toHaveAttribute('data-state', 'run');
+    expect(firstCallChip()).toHaveTextContent('2.0 s');
     const m3 = msg([tool('skaz_search', 'Searched «entropy»', { status: 'done', duration_ms: 2000 }),
       tool('skaz_read_page', 'Read page Entropy', { status: 'done', duration_ms: 800 }), text('Entropy is…')]);
     rerender(<ThoughtLine message={m3} head={head(m3)} />);
     act(() => { vi.advanceTimersByTime(2000); });
-    expect(chip()).toHaveAttribute('data-state', 'done');
-    expect(chip()).toHaveTextContent('2.0 s'); // the measured backend duration, not when the following text arrived
-    expect(within(chip()).getByLabelText('Done')).toBeInTheDocument();
+    expect(firstCallChip()).toHaveAttribute('data-state', 'done');
+    expect(firstCallChip()).toHaveTextContent('2.0 s'); // the measured backend duration, not when the following text arrived
+    expect(within(firstCallChip()).getByLabelText('Done')).toBeInTheDocument();
   });
 
   it('a call without stored timing gets no invented duration even when already completed', () => {
@@ -165,14 +179,14 @@ describe('ThoughtLine while the agent works', () => {
 });
 
 describe('ThoughtLine after the answer', () => {
-  it('folds into «N tool calls» (with the total time it saw) and unfolds on click', async () => {
+  it('folds into «N tool calls» (with the measured answer duration) and unfolds on click', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.setSystemTime(START + 500);
     const parts = [tool('skaz_search', 'Searched «entropy»'), tool('skaz_read_page', 'Read page Entropy')];
     const working = msg(parts);
     const { rerender, container } = render(<ThoughtLine message={working} head={head(working)} />);
-    vi.setSystemTime(START + 4600);
-    const done = msg([...doneTools(parts), text('Entropy is…')], 'done');
+    vi.setSystemTime(START + 7600);
+    const done = { ...msg([...doneTools(parts), text('Entropy is…')], 'done'), work_duration_ms: 4600 };
     rerender(<ThoughtLine message={done} head={head(done)} />);
     const toggle = screen.getByRole('button', { name: /2 tool calls/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -195,6 +209,12 @@ describe('ThoughtLine after the answer', () => {
     const toggle = screen.getByRole('button', { name: /1 tool call/ });
     expect(toggle.textContent).not.toMatch(/\d s/);
     expect(container.querySelector('.kb-thought')).not.toHaveAttribute('data-arrived');
+  });
+
+  it('shows measured zero duration on an answer opened later', () => {
+    const m = { ...msg([tool('skaz_read_page', 'Read page Entropy')], 'done'), work_duration_ms: 0 };
+    render(<ThoughtLine message={m} head={head(m)} />);
+    expect(screen.getByRole('button', { name: /1 tool call/ })).toHaveTextContent('0.0 s');
   });
 
   it('FIX2 C-L6: folded answers unmount their chips once the fold motion ended; the call-count line stays', async () => {
@@ -279,22 +299,22 @@ describe('CallChip error look (ready for a backend that reports failed calls)', 
   });
 });
 
-describe('CallChip states for assistive tech (FIX2 C-L5)', () => {
-  const chip = (state: 'run' | 'stopped' | 'done' | 'error') => {
-    const { unmount } = render(<ul><CallChip call={{ index: 0, name: 'skaz_search', label: 'Searched «entropy»', state }} /></ul>);
-    const li = screen.getByRole('listitem');
-    const out = { text: li.textContent, hidden: Array.from(li.querySelectorAll('.kb-visually-hidden')).map((e) => e.textContent) };
-    unmount();
-    return out;
-  };
+function renderCallChipState(state: 'run' | 'stopped' | 'done' | 'error') {
+  const { unmount } = render(<ul><CallChip call={{ index: 0, name: 'skaz_search', label: 'Searched «entropy»', state }} /></ul>);
+  const li = screen.getByRole('listitem');
+  const out = { text: li.textContent, hidden: Array.from(li.querySelectorAll('.kb-visually-hidden')).map((e) => e.textContent) };
+  unmount();
+  return out;
+}
 
+describe('CallChip states for assistive tech (FIX2 C-L5)', () => {
   it('running and stopped are said in visually hidden words (the sweep and the dashed border are visual only)', () => {
-    expect(chip('run').hidden).toEqual(['running']);
-    expect(chip('run').text).toContain('Searched «entropy»');
-    expect(chip('stopped').hidden).toEqual(['stopped']);
+    expect(renderCallChipState('run').hidden).toEqual(['running']);
+    expect(renderCallChipState('run').text).toContain('Searched «entropy»');
+    expect(renderCallChipState('stopped').hidden).toEqual(['stopped']);
     // done and error already speak through their icons' labels / the visible «failed».
-    expect(chip('done').hidden).toEqual([]);
-    expect(chip('error').hidden).toEqual([]);
+    expect(renderCallChipState('done').hidden).toEqual([]);
+    expect(renderCallChipState('error').hidden).toEqual([]);
   });
 });
 
@@ -310,7 +330,7 @@ describe('CallChip size (FIX2 S-L2)', () => {
 const makeTools = (count: number, status: 'running' | 'done' = 'done'): Array<KbMessagePart> =>
   Array.from({ length: count }, (_, i) => tool('skaz_search', `Call #${i + 1}`, {
     status,
-    ...(status === 'done' ? { duration_ms: (i + 1) * 100 } : {}),
+    ...(status === 'done' && { duration_ms: (i + 1) * 100 }),
   }));
 
 describe('Earlier tool-calls collapse (A3 / item 07)', () => {

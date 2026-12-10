@@ -3,10 +3,11 @@ import type { Browser, Page } from '@playwright/test';
 import { buildSync } from 'esbuild';
 import fs from 'node:fs';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { auditPanes } from './paneAudit';
 import type { PaneViolation } from './paneAudit';
+
+declare const window: Window & { __bars: { max: number }; __u3: { unknown: Array<string> } };
 
 // U3 screens of the new interface (wiki page, material, all materials, + Material, recording
 // capsule + live panel, graph) on the BUILT renderer (`npm run build` → dist/renderer), served
@@ -32,29 +33,31 @@ interface Extra { kind: 'small-text' | 'empty-icon' | 'header-height' | 'offscre
 
 /** The same extra checks as kb-shell: text ≥ 12px, no empty icons, fixed header heights, nothing off screen. */
 function auditExtras(): Array<Extra> {
-  const out: Array<Extra> = [];
-  const describe = (el: Element) => `${el.tagName.toLowerCase()}.${String(el.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.')}`;
-  const visible = (el: Element) => {
+  const visible = new Map<Element, DOMRect>();
+  for (const el of document.querySelectorAll('*')) {
     const cs = getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { return false; }
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
+    if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('[hidden]')) { continue; }
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) { visible.set(el, rect); }
+  }
+  type Finding = Omit<Extra, 'selector'> & { selector: Element | string };
+  const out: Array<Finding> = [];
   for (const el of Array.from(document.querySelectorAll('body *'))) {
-    if (!visible(el) || el.closest('.kb-visually-hidden')) { continue; }
+    if (!visible.has(el) || el.closest('.kb-visually-hidden')) { continue; }
     const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
     if (!own) { continue; }
-    const size = parseFloat(getComputedStyle(el).fontSize);
-    if (size < 12 && !el.closest('.kb-badge, .kb-cn')) { out.push({ kind: 'small-text', selector: describe(el), detail: `${size}px “${el.textContent.trim().slice(0, 30)}”` }); }
+    const size = Number.parseFloat(getComputedStyle(el).fontSize);
+    if (size < 12 && !el.closest('.kb-badge, .kb-cn')) { out.push({ kind: 'small-text', selector: el, detail: `${size}px “${el.textContent.trim().slice(0, 30)}”` }); }
   }
   // Static Lucide icons are `svg.kb-icon`; animated-icons glyphs are a `div.kb-icon--lib` around their svg.
   for (const svg of Array.from(document.querySelectorAll('svg.kb-icon, .kb-icon--lib > svg'))) {
-    if (visible(svg) && svg.childElementCount === 0) { out.push({ kind: 'empty-icon', selector: describe(svg), detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' }); }
+    if (visible.has(svg) && svg.childElementCount === 0) { out.push({ kind: 'empty-icon', selector: svg, detail: svg.closest('[data-icon]')?.getAttribute('data-icon') ?? '' }); }
   }
   const expectH = (sel: string, h: number) => {
     for (const el of Array.from(document.querySelectorAll(sel))) {
-      if (!visible(el)) { continue; }
-      const got = Math.round(el.getBoundingClientRect().height);
+      const rect = visible.get(el);
+      if (!rect) { continue; }
+      const got = Math.round(rect.height);
       if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
@@ -63,24 +66,28 @@ function auditExtras(): Array<Extra> {
   // The merged rail is the narrow v39 one (U2): 36 px icon buttons.
   expectH('.kb-rail__item', 36);
   for (const el of Array.from(document.querySelectorAll('[data-pane]'))) {
-    if (!visible(el)) { continue; }
-    const r = el.getBoundingClientRect();
+    const r = visible.get(el);
+    if (!r) { continue; }
     if (r.right > window.innerWidth + 1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.top < -1) {
       out.push({ kind: 'offscreen', selector: el.getAttribute('data-pane')!, detail: JSON.stringify({ l: r.left, r: r.right, b: r.bottom }) });
     }
   }
   // A source chip keeps its time/page in view and stays inside its pane (long titles shorten instead).
   for (const chip of Array.from(document.querySelectorAll('.kb-chip, .kb-srcs__item'))) {
-    if (!visible(chip)) { continue; }
+    const c = visible.get(chip);
+    if (!c) { continue; }
     const pane = chip.closest('[data-pane]');
-    const c = chip.getBoundingClientRect();
     const p = pane?.getBoundingClientRect();
     const meta = chip.querySelector('.kb-chip__meta')?.getBoundingClientRect();
     if ((p && c.right > p.right + 1) || (meta && meta.right > c.right + 1)) {
-      out.push({ kind: 'chip-cut', selector: describe(chip), detail: `${chip.textContent.trim().slice(0, 40)} → ${Math.round(c.right)} / ${Math.round(p?.right ?? 0)}` });
+      out.push({ kind: 'chip-cut', selector: chip, detail: `${chip.textContent.trim().slice(0, 40)} → ${Math.round(c.right)} / ${Math.round(p?.right ?? 0)}` });
     }
   }
-  return out;
+  return out.map(({ kind, selector, detail }) => {
+    if (typeof selector === 'string') { return { kind, selector, detail }; }
+    const classes = (selector.getAttribute('class') ?? '').split(/\s+/).slice(0, 2).join('.');
+    return { kind, selector: `${selector.tagName.toLowerCase()}.${classes}`, detail };
+  });
 }
 
 async function check(state: string, shot = true) {
@@ -103,14 +110,15 @@ const rail = (name: string) => page.getByRole('navigation', { name: 'Sections' }
 const doc = () => page.locator('#kb-doc');
 
 function serve(dir: string): Promise<http.Server> {
-  const types: Record<string, string> = {
-    '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json',
-  };
+  const types = new Map([
+    ['.html', 'text/html'], ['.js', 'text/javascript'], ['.css', 'text/css'], ['.woff2', 'font/woff2'],
+    ['.svg', 'image/svg+xml'], ['.png', 'image/png'], ['.json', 'application/json'],
+  ]);
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const file = path.join(dir, url.pathname === '/' ? 'index.html' : decodeURIComponent(url.pathname));
     if (!file.startsWith(dir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' });
+    res.writeHead(200, { 'content-type': types.get(path.extname(file)) ?? 'application/octet-stream' });
     fs.createReadStream(file).pipe(res);
   });
   return new Promise((resolve) => { srv.listen(0, '127.0.0.1', () => resolve(srv)); });
@@ -118,19 +126,22 @@ function serve(dir: string): Promise<http.Server> {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, testInfo) => {
-  testInfo.setTimeout(90_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(90_000);
   if (!fs.existsSync(path.join(renderer, 'index.html'))) { throw new Error('Build the renderer first: npm run build'); }
   fs.mkdirSync(shots, { recursive: true });
-  const fake = buildSync({
+  const [bundle] = buildSync({
     entryPoints: [path.join(__dirname, 'u3-smoke', 'fakeSkaz.ts')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'chrome120',
-  }).outputFiles[0]!.text;
+  }).outputFiles;
+  if (!bundle) { throw new Error('No U3 fake bridge bundle'); }
   server = await serve(renderer);
-  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const address = server.address();
+  if (!address || typeof address === 'string') { throw new Error('Expected a loopback TCP address'); }
+  origin = `http://127.0.0.1:${address.port}`;
   browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.grantPermissions(['microphone'], { origin });
-  await context.addInitScript({ content: fake });
+  await context.addInitScript({ content: bundle.text });
   await context.addInitScript(() => {
     if (!localStorage.getItem('skaz.kb.prefs')) { localStorage.setItem('skaz.kb.prefs', JSON.stringify({ onboardingDone: true, section: 'materials', sideOpen: true })); }
   });
@@ -290,7 +301,10 @@ test('graph: wide panel, drawn on canvas (pixels), node card, legend', async () 
         let painted = 0;
         const colours = new Set<string>();
         for (let i = 0; i < d.length; i += 16) {
-          if (d[i + 3]! > 0) { painted += 1; colours.add(`${d[i]! >> 4},${d[i + 1]! >> 4},${d[i + 2]! >> 4}`); }
+          if ((d[i + 3] ?? 0) > 0) {
+            painted += 1;
+            colours.add(`${(d[i] ?? 0) >> 4},${(d[i + 1] ?? 0) >> 4},${(d[i + 2] ?? 0) >> 4}`);
+          }
         }
         return { painted, colours: colours.size, w: c.width, h: c.height };
       });
@@ -301,22 +315,45 @@ test('graph: wide panel, drawn on canvas (pixels), node card, legend', async () 
       await panel.getByRole('button', { name: 'Close graph' }).click();
     }
   }
-  // Reduced motion: the final layout at once, no animation; still drawn.
+  const launch = page.locator('#kb-side').getByRole('button', { name: 'Graph of connections' });
+  const panel = page.getByRole('complementary', { name: 'Graph of connections' });
+  const stats = panel.getByText('22 concepts · 4 folders');
+  const close = panel.getByRole('button', { name: 'Close graph' });
+  const checkReducedCanvas = async (phase: string) => {
+    const still = await panel.getByTestId('graph-canvas').evaluate(async (el: HTMLCanvasElement) => {
+      const c = el;
+      await new Promise((r) => { setTimeout(r, 300); });
+      const a = c.toDataURL();
+      const pixels = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      let painted = 0;
+      for (let i = 3; i < pixels.length; i += 16) {
+        if ((pixels[i] ?? 0) > 0) { painted += 1; }
+      }
+      await new Promise((r) => { setTimeout(r, 600); });
+      const b = c.toDataURL();
+      return { stable: a === b, first: a.length, second: b.length, painted, w: c.width, h: c.height,
+        media: window.matchMedia('(prefers-reduced-motion: reduce)').matches };
+    });
+    await test.info().attach(`reduced-canvas-${phase}`, { body: JSON.stringify(still), contentType: 'application/json' });
+    expect(still.media, `${phase}: browser is in Reduce Motion`).toBe(true);
+    expect.soft(still.first, `${phase}: length of the first canvas snapshot`).toBeGreaterThan(2000);
+    expect.soft(still.painted, `${phase}: painted canvas samples`).toBeGreaterThan(300);
+    expect(still.stable, `${phase}: the two canvas snapshots must match`).toBe(true);
+  };
+
+  // Reduce Motion must paint the final layout both on entry and on a live setting change.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await setView(1440, 900, 'light');
+  await launch.click();
+  await expect(stats).toBeVisible();
+  await checkReducedCanvas('open-reduced');
+  await close.click();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await launch.click();
+  await expect(stats).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.locator('#kb-side').getByRole('button', { name: 'Graph of connections' }).click();
-  await expect(page.getByRole('complementary', { name: 'Graph of connections' }).getByText('22 concepts · 4 folders')).toBeVisible();
-  const still = await page.evaluate(async () => {
-    const c = document.querySelector<HTMLCanvasElement>('[data-testid="graph-canvas"]')!;
-    const snap = () => c.toDataURL();
-    await new Promise((r) => { setTimeout(r, 300); });
-    const a = snap();
-    await new Promise((r) => { setTimeout(r, 600); });
-    return a === snap() && a.length > 2000;
-  });
-  expect(still).toBe(true);
-  await page.getByRole('button', { name: 'Close graph' }).click();
+  await checkReducedCanvas('switch-while-open');
+  await close.click();
   await page.emulateMedia({ reducedMotion: 'no-preference' });
 });
 
@@ -340,7 +377,7 @@ test('recording: capsule from the real signal, controls row, live panel, pause, 
         new MutationObserver(() => {
           // The Speech bars (FX B1) are a canvas; the real levels it draws are echoed in data-levels (0–1).
           for (const lvl of document.querySelectorAll<HTMLElement>('[data-testid="titlebar"] .kb-lvl')) {
-            for (const v of (lvl.dataset.levels ?? '').split(',')) { seen.max = Math.max(seen.max, parseFloat(v) || 0); }
+            for (const v of (lvl.dataset.levels ?? '').split(',')) { seen.max = Math.max(seen.max, Number.parseFloat(v) || 0); }
           }
         }).observe(document.querySelector('[data-testid="titlebar"]')!, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-levels'] });
       });
@@ -350,7 +387,7 @@ test('recording: capsule from the real signal, controls row, live panel, pause, 
       const live = page.getByRole('complementary', { name: 'Live recording' });
       await expect(live.getByText(/Итак, Больцман записал|So Boltzmann wrote/).first()).toBeVisible({ timeout: 15_000 });
       // The fake capture device plays a tone: the levels must leave silence (0).
-      await expect.poll(() => page.evaluate(() => (window as unknown as { __bars: { max: number } }).__bars.max), { timeout: 10_000 })
+      await expect.poll(() => page.evaluate(() => window.__bars.max), { timeout: 10_000 })
         .toBeGreaterThan(0);
       const animated = await capsule.locator('.kb-lvl canvas').first().evaluate((e) => getComputedStyle(e).animationName);
       expect(animated).toBe('none');
@@ -373,7 +410,7 @@ test('recording: capsule from the real signal, controls row, live panel, pause, 
 });
 
 test('no unknown routes, console stayed clean', async () => {
-  const unknown = await page.evaluate(() => (window as unknown as { __u3: { unknown: Array<string> } }).__u3.unknown);
+  const unknown = await page.evaluate(() => window.__u3.unknown);
   expect([...new Set(unknown)]).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });

@@ -90,7 +90,7 @@ export function RepeatToggle({ hide, onChange }: { hide: boolean; onChange: (hid
   return (
     <label className="kb-rep__toggle">
       <input type="checkbox" checked={hide} onChange={(e) => onChange(e.target.checked)} />
-      <span>Hide what you've read</span>
+      <span>Hide what you&apos;ve read</span>
     </label>
   );
 }

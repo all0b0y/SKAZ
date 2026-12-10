@@ -19,13 +19,9 @@ interface ComposerAudit { violations: Array<string>; composer: Box | null }
 function auditComposer(): ComposerAudit {
   const TOL = 0.5;
   const out: Array<string> = [];
-  const rect = (el: Element) => {
-    const r = el.getBoundingClientRect();
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-  };
   const visible = (el: Element) => {
     for (let a: Element | null = el; a; a = a.parentElement) {
-      if ((a as HTMLElement).hidden) { return false; }
+      if (('hidden' in a && a.hidden)) { return false; }
       const cs = getComputedStyle(a);
       if (cs.display === 'none' || cs.visibility === 'hidden') { return false; }
     }
@@ -34,13 +30,14 @@ function auditComposer(): ComposerAudit {
   };
   const pane = document.querySelector('[data-pane="center"]');
   if (!pane || !visible(pane)) { return { violations: ['the chat pane is not there and visible'], composer: null }; }
-  const P = rect(pane);
+  const P = pane.getBoundingClientRect();
   const composers = Array.from(document.querySelectorAll('.kb-composer')).filter(visible);
   if (composers.length !== 1) { out.push(`${composers.length} visible composers — a user must have exactly one`); }
   const composer = composers[0];
   if (!composer) { return { violations: out, composer: null }; }
   if (!pane.contains(composer)) { out.push('the composer is outside the chat pane'); }
-  const CO = rect(composer);
+  const { left, top, right, bottom } = composer.getBoundingClientRect();
+  const CO = { left, top, right, bottom };
   if (CO.bottom > P.bottom + TOL || CO.top < P.top - TOL
     || CO.left < P.left - TOL || CO.right > P.right + TOL) { out.push('the composer leaves the pane'); }
   if (CO.top < -TOL || CO.bottom > innerHeight + TOL) { out.push('the composer is off screen'); }

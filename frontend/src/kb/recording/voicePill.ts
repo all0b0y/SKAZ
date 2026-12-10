@@ -71,7 +71,7 @@ export function useVoicePill(slot: RefObject<HTMLElement | null>, shape: PillSha
     const plan = swellPlan(level, from, to);
     const played: Array<Animation> = [];
     if (plan.width) {
-      el.dataset.pill = shape;
+      el.setAttribute('data-pill', shape);
       el.classList.add('is-swelling');
       swelling.current = true;
       const swell = el.animate([{ width: `${plan.width[0]}px` }, { width: `${plan.width[1]}px` }],
@@ -85,7 +85,7 @@ export function useVoicePill(slot: RefObject<HTMLElement | null>, shape: PillSha
       swell.finished?.then(done, () => undefined);
       played.push(swell);
     }
-    const content = el.firstElementChild as HTMLElement | null;
+    const content = el.firstElementChild;
     if (plan.fade === 'content' && content && typeof content.animate === 'function') {
       played.push(content.animate([{ opacity: 0 }, { opacity: 1 }],
         { duration: CONTENT_FADE_MS, delay: CONTENT_DELAY_MS, easing: 'ease-out', fill: 'backwards' }));

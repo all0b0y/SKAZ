@@ -21,15 +21,16 @@ export function TopicDialog({ edit, clients, onClose, onSaved }: {
   const pending = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const areaId = edit.area?.id;
   useEffect(() => {
-    if (edit.mode !== 'merge') { return; }
+    if (edit.mode !== 'merge' || areaId === undefined) { return; }
     let active = true; setLoading(true); setError(null);
     void loadTopicOptions(clients.areas).then((items) => {
-      if (active) { setOptions(items.filter((item) => item.area.id !== edit.area?.id && !item.ancestors.includes(edit.area!.id))); }
-    }).catch((error_) => { if (active) { setError(exploreIssue(error_).message); } })
+      if (active) { setOptions(items.filter((item) => item.area.id !== areaId && !item.ancestors.includes(areaId))); }
+    }).catch((error_: unknown) => { if (active) { setError(exploreIssue(error_).message); } })
       .finally(() => { if (active) { setLoading(false); } });
     return () => { active = false; };
-  }, [clients.areas, edit.area?.id, edit.mode, retry]);
+  }, [clients.areas, areaId, edit.mode, retry]);
   const close = () => { if (!pending.current) { onClose(); } };
   const save = async () => {
     if (pending.current || (edit.mode === 'merge' ? !destination : !name.trim())) { return; }
@@ -37,10 +38,11 @@ export function TopicDialog({ edit, clients, onClose, onSaved }: {
     try {
       let area: KbArea;
       if (edit.mode === 'create') { area = await clients.areas.create({ name: name.trim(), parent_id: edit.parentId ?? null }); }
-      else if (edit.mode === 'rename') { area = await clients.areas.update(edit.area!.id, { name: name.trim() }); }
+      else if (areaId === undefined) { throw new KbApiError(404, 'Topic unavailable'); }
+      else if (edit.mode === 'rename') { area = await clients.areas.update(areaId, { name: name.trim() }); }
       else {
         if (!clients.topics) { throw new KbApiError(503, '', 'not_ready'); }
-        area = await clients.topics.merge(edit.area!.id, destination);
+        area = await clients.topics.merge(areaId, destination);
       }
       if (!live.current) { return; }
       onSaved(area, edit.mode); onClose();

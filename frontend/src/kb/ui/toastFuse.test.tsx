@@ -19,6 +19,11 @@ const toastEl = () => screen.getByTestId('toast');
 const fuse = () => toastEl().querySelector<HTMLElement>('.kb-toast__fuse');
 const countdown = () => toastEl().querySelector<HTMLElement>('.kb-toast__countdown');
 
+const setLevel = (level: 'full' | 'calm' | 'off') => act(async () => {
+  document.documentElement.dataset.motion = level;
+  await Promise.resolve();
+});
+
 describe('Toast fuse (B4)', () => {
   it('a toast with an action has the fuse line, decorative and as long as the toast lives; a plain note has none', () => {
     const { rerender } = render(<Toast toast={undo} onClose={() => undefined} />);
@@ -94,10 +99,6 @@ describe('Toast fuse (B4)', () => {
   });
 
   describe('one clock (FIX2 S-L1 + C-L1)', () => {
-    const setLevel = (level: 'full' | 'calm' | 'off') => act(async () => {
-      document.documentElement.dataset.motion = level;
-      await Promise.resolve();
-    });
 
     it('a fresh toast’s fuse starts full (no delay)', () => {
       render(<Toast toast={undo} onClose={() => undefined} />);

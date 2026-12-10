@@ -183,6 +183,8 @@ describe('backdrop: energy', () => {
   });
 });
 
+const at = (energy: number) => render(960, 620, { driftT: 20, flowT: 0.5, energy });
+
 describe('backdrop: renderBackdrop', () => {
   const states: Array<[string, BackdropState]> = [
     ['rest', { driftT: 0, flowT: 0, energy: 0 }],
@@ -219,7 +221,7 @@ describe('backdrop: renderBackdrop', () => {
         expect([px[i * 4], px[i * 4 + 1], px[i * 4 + 2]]).toEqual([...INK]);
       }
     }
-    expect([...alphas].sort()).toEqual([Math.round(255 * 0.06), Math.round(255 * 0.132)].sort());
+    expect([...alphas].sort((a, b) => a - b)).toEqual([Math.round(255 * 0.06), Math.round(255 * 0.132)].sort((a, b) => a - b));
     expect(accentDots / lit).toBeGreaterThan(0.2);
     expect(accentDots / lit).toBeLessThan(0.4);
     expect(render(960, 620, s).px).toEqual(px);
@@ -251,7 +253,6 @@ describe('backdrop: renderBackdrop', () => {
   });
 
   it('while working: more dots (the bottom patch grows), ink dots tinted towards the accent, brighter', () => {
-    const at = (energy: number) => render(960, 620, { driftT: 20, flowT: 0.5, energy });
     const rest = at(0);
     const work = at(1);
     expect(work.lit).toBeGreaterThan(rest.lit);

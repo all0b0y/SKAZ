@@ -6,11 +6,20 @@ import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
 import type { KbAnswerBlockPart, KbMessage, KbWebSearchPart } from '../frontend/src/api/kb/types.gen';
-import type { createServices } from '../frontend/src/kb/state/context';
-import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
 
 // Real renderer and styles; authored API-seam data, no profile, providers or external network.
-type Host = Window & { __kbFake: { world: FakeWorld; services: ReturnType<typeof createServices> } };
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { createServices } from '../frontend/src/kb/state/context';
+
+declare global {
+  interface Window {
+    __kbFake: {
+      world: FakeWorld;
+      services: ReturnType<typeof createServices>;
+      finish: (id: string) => void;
+    };
+  }
+}
 const root = path.resolve(__dirname, '..');
 const shots = path.join(root, '.runtime/shots/kb-feedback');
 let server: ViteDevServer;
@@ -35,7 +44,7 @@ async function open(page: Page, theme: 'light' | 'dark', width = 1440) {
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   await page.goto(`${base}/src/kb/test/harness.html?hold=1`);
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
-  await page.evaluate((theme) => (window as unknown as Host).__kbFake.services.prefs.getState().set({ theme, motion: 'off' }), theme);
+  await page.evaluate((theme) => window.__kbFake.services.prefs.getState().set({ theme, motion: 'off' }), theme);
 }
 
 /** Opt into the real Beta control in this disposable browser harness, never the user's profile. */
@@ -51,14 +60,14 @@ async function enableSearchBeta(page: Page) {
   await expect(settings.getByRole('group', { name: 'Preferred sites', exact: true })).toHaveCount(0);
   await beta.click();
   await expect(beta).toBeChecked();
-  await expect.poll(() => page.evaluate(() => (window as unknown as Host).__kbFake.world.searchSettings?.beta)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__kbFake.world.searchSettings?.beta)).toBe(true);
   await expect(settings.getByRole('group', { name: 'Only these sites', exact: true })).toBeVisible();
   return settings;
 }
 
 async function answer(page: Page, parts: KbMessage['parts']) {
   await page.evaluate((parts) => {
-    const f = (window as unknown as Host).__kbFake;
+    const f = window.__kbFake;
     const chat = f.world.chats.find((c) => c.id === 'c1')!;
     chat.title = 'Feedback regression';
     chat.messages = [{ id: 'feedback-answer', seq: 1, role: 'assistant', engine: 'claude_code', model: null,
@@ -105,7 +114,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (key === 'only') { await settings.getByRole('heading', { name: 'Search', exact: true }).click(); }
       else { await group.getByRole('button', { name: 'Add', exact: true }).click(); }
       await expect(group.getByText(site, { exact: true })).toBeVisible();
-      await expect.poll(() => page.evaluate((key) => (window as unknown as Host).__kbFake.world.searchSettings?.[key], key)).toContain(site);
+      await expect.poll(() => page.evaluate((key) => window.__kbFake.world.searchSettings?.[key], key)).toContain(site);
     }
     await settings.getByRole('switch', { name: 'Only these sites', exact: true }).click();
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
@@ -117,7 +126,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.screenshot({ path: path.join(shots, `saved-site-settings-${theme}.png`) });
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
 
-    await page.evaluate(() => (window as unknown as Host).__kbFake.services.chats.getState().open('c1'));
+    await page.evaluate(() => window.__kbFake.services.chats.getState().open('c1'));
     const composer = page.getByTestId('composer');
     const globe = composer.getByRole('button', { name: /^Search rules for this chat/ });
     await globe.click();
@@ -127,7 +136,7 @@ for (const theme of ['light', 'dark'] as const) {
     await only.getByRole('textbox').fill('https://chat.example.org/evidence');
     await panel.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(panel).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => (window as unknown as Host).__kbFake.world.chatSearchRules?.c1?.web?.only)).toContain('chat.example.org');
+    await expect.poll(() => page.evaluate(() => window.__kbFake.world.chatSearchRules?.c1?.web?.only)).toContain('chat.example.org');
     await globe.click();
     panel = composer.getByRole('dialog', { name: 'Search and sources for this chat' });
     only = panel.getByRole('region', { name: 'Web · only these sites' });
@@ -200,7 +209,7 @@ for (const theme of ['light', 'dark'] as const) {
     await open(page, theme);
     const settings = await enableSearchBeta(page);
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
-    const before = await page.evaluate(() => (window as unknown as Host).__kbFake.world.chats.length);
+    const before = await page.evaluate(() => window.__kbFake.world.chats.length);
     const composer = page.getByTestId('composer');
     await composer.getByRole('button', { name: 'Search rules for this chat', exact: true }).click();
     const panel = composer.getByRole('dialog', { name: 'Search and sources for this chat' });
@@ -216,11 +225,11 @@ for (const theme of ['light', 'dark'] as const) {
     await only.getByRole('textbox', { name: 'Add to only these sites' }).press('Enter');
     await page.screenshot({ path: path.join(shots, `new-chat-rules-${theme}.png`) });
     await panel.getByRole('button', { name: 'Save', exact: true }).click();
-    expect(await page.evaluate(() => (window as unknown as Host).__kbFake.world.chats.length)).toBe(before);
+    expect(await page.evaluate(() => window.__kbFake.world.chats.length)).toBe(before);
     await composer.getByRole('textbox', { name: 'Message', exact: true }).fill('A controlled first question');
     await composer.getByRole('textbox', { name: 'Message', exact: true }).press('Enter');
     await expect.poll(() => page.evaluate(() => {
-      const f = (window as unknown as Host).__kbFake;
+      const f = window.__kbFake;
       const id = f.services.chats.getState().currentId;
       return id ? f.world.chatSearchRules?.[id] : null;
     })).toMatchObject({ sources_only: true, sources: ['m1'], web: { only_on: true, only: ['example.org'] } });
@@ -264,9 +273,11 @@ for (const theme of ['light', 'dark'] as const) {
       [...Array.from({ length: 250 }, (_, i) => [`stale-${i}`, [144, 160]]),
         ['oversized-columns', Array<number>(1000).fill(144)]])));
     await page.keyboard.press('ArrowRight');
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('skaz.kb.compare-widths')!).length)).toBe(200);
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('skaz.kb.compare-widths')!)
-      .some(([id]: [string]) => id === 'oversized-columns'))).toBe(false);
+    const savedWidths = await page.evaluate((): string | null => localStorage.getItem('skaz.kb.compare-widths'));
+    const widths: unknown = JSON.parse(savedWidths ?? 'null');
+    expect(widths).toHaveLength(200);
+    if (!Array.isArray(widths)) { throw new Error('Expected saved column layouts'); }
+    expect(widths.some((entry: unknown) => Array.isArray(entry) && entry[0] === 'oversized-columns')).toBe(false);
     await expect(handle).toHaveAttribute('aria-valuenow', '160');
   });
 

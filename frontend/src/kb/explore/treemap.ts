@@ -81,7 +81,8 @@ export function squarify<T extends WeightedItem>(
 
   while (rest.length > 0) {
     const side = Math.min(w, h);
-    const next = rest[0]!;
+    const next = rest[0];
+      if (next === undefined) { break; }
     if (row.length === 0 || worst([...row, next], side) <= worst(row, side)) {
       row.push(next);
       rest.shift();

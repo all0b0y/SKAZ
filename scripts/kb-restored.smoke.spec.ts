@@ -4,6 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
+import type { BridgeRequest, HttpMethod, JsonResponse } from '../frontend/src/api/bridge';
+
+declare global {
+  var openedPaths: Array<string>;
+  var openedUrls: Array<string>;
+}
 
 // Capabilities the old interface had and the Knowledge Wiki restores (F2), on the REAL built
 // Electron app, real preload/IPC policy and real local backend in an isolated profile.
@@ -21,9 +27,10 @@ const modelCache = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skaz-m
 const SMALL = path.join(modelCache, 'models--Systran--faster-whisper-small');
 const BASE = path.join(modelCache, 'models--Systran--faster-whisper-base');
 
-async function bridge<T>(method: string, reqPath: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T; detail?: string }> {
-  return page.evaluate(({ m, p, b }) => window.skaz.request({ method: m as 'GET', path: p, ...(b === undefined ? {} : { body: b }) }),
-    { m: method, p: reqPath, b: body }) as never;
+async function bridge<T>(method: HttpMethod, reqPath: string, body?: unknown): Promise<JsonResponse<T>> {
+  const req: BridgeRequest = { method, path: reqPath };
+  if (body !== undefined) { req.body = body; }
+  return page.evaluate((request) => window.skaz.request<T>(request), req);
 }
 
 /** A changed screen at 1440 in light and dark (system theme, emulated). */
@@ -48,26 +55,45 @@ async function openSettings(section: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, testInfo) => {
+test.beforeAll(async () => {
+  const testInfo = test.info();
   testInfo.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
-  // Placeholder files where the chosen Whisper model (small) and another one would be: not a model.
-  for (const repo of [SMALL, BASE]) {
-    fs.mkdirSync(path.join(repo, 'blobs'), { recursive: true });
-    fs.writeFileSync(path.join(repo, 'blobs', 'placeholder.bin'), Buffer.alloc(4096));
+  // A complete cache layout for small, with synthetic data only. Keep the on-disk total at 4 KiB.
+  const revision = '0'.repeat(40);
+  const refs = path.join(SMALL, 'refs');
+  const snapshot = path.join(SMALL, 'snapshots', revision);
+  fs.mkdirSync(refs, { recursive: true });
+  fs.mkdirSync(snapshot, { recursive: true });
+  const metadata = [
+    [path.join(refs, 'main'), revision],
+    [path.join(snapshot, 'config.json'), '{}'],
+    [path.join(snapshot, 'preprocessor_config.json'), '{}'],
+    [path.join(snapshot, 'tokenizer.json'), '{}'],
+    [path.join(snapshot, 'vocabulary.txt'), 'synthetic\n'],
+  ] as const;
+  let weightsBytes = 4096;
+  for (const [file, content] of metadata) {
+    fs.writeFileSync(file, content);
+    weightsBytes -= Buffer.byteLength(content);
   }
+  fs.writeFileSync(path.join(snapshot, 'model.bin'), Buffer.alloc(weightsBytes));
+  // The neighboring repository must survive deletion of small.
+  fs.mkdirSync(path.join(BASE, 'blobs'), { recursive: true });
+  fs.writeFileSync(path.join(BASE, 'blobs', 'placeholder.bin'), Buffer.alloc(4096));
   ({ app, close, profile } = await launchIsolatedSmoke('skaz-kb-restored-', { env: { SKAZ_MODEL_CACHE: modelCache } }));
   page = await app.firstWindow();
   await page.waitForLoadState('domcontentloaded');
   await expect.poll(() => page.evaluate(async () => (await window.skaz.getBackendStatus()).phase), { timeout: 60_000 }).toBe('ready');
   const library = await bridge('POST', '/kb/library', { path: path.join(profile, 'Documents', 'SKAZ') });
-  expect(library.ok, library.detail).toBe(true);
+  expect(library.ok, library.ok ? undefined : library.detail).toBe(true);
   await page.evaluate(() => localStorage.setItem('skaz.kb.prefs', JSON.stringify({ onboardingDone: true, theme: 'system' })));
   await page.reload();
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible({ timeout: 30_000 });
 });
 
-test.afterAll(async ({}, testInfo) => {
+test.afterAll(async () => {
+  const testInfo = test.info();
   testInfo.setTimeout(60_000);
   await close?.();
   fs.rmSync(modelCache, { recursive: true, force: true });
@@ -75,7 +101,8 @@ test.afterAll(async ({}, testInfo) => {
 
 test('Settings → Privacy → Activity log reads GET /logs through the real IPC policy and opens the logs folder', async () => {
   const direct = await bridge<{ entries: Array<unknown>; capacity: number; dropped: number }>('GET', '/logs');
-  expect(direct.ok, direct.detail).toBe(true);
+  if (!direct.ok) { throw new Error(direct.detail); }
+  expect(direct.ok).toBe(true);
   expect(direct.data).toMatchObject({ capacity: expect.any(Number), dropped: 0 });
   // Only the read is allowed: the policy refuses anything else under /logs.
   expect((await bridge('POST', '/logs')).ok).toBe(false);
@@ -94,8 +121,8 @@ test('Settings → Privacy → Activity log reads GET /logs through the real IPC
     shell.openPath = async (target: string) => { opened.push(target); return ''; };
   });
   await log.getByRole('button', { name: 'Open logs folder' }).click();
-  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { openedPaths: Array<string> }).openedPaths)).toHaveLength(1);
-  const opened = await app.evaluate(() => (globalThis as unknown as { openedPaths: Array<string> }).openedPaths[0]);
+  await expect.poll(() => app.evaluate(() => globalThis.openedPaths)).toHaveLength(1);
+  const opened = await app.evaluate(() => globalThis.openedPaths[0]);
   expect(fs.realpathSync(opened).startsWith(profile)).toBe(true);
   await log.getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Escape');
@@ -120,7 +147,7 @@ test('a denied microphone offers "Open System Settings", which opens the fixed m
   await expect(popover).toContainText('Microphone access was denied.');
   await shoot('mic-denied');
   await popover.getByRole('button', { name: 'Open System Settings' }).click();
-  await expect.poll(() => app.evaluate(() => (globalThis as unknown as { openedUrls: Array<string> }).openedUrls))
+  await expect.poll(() => app.evaluate(() => globalThis.openedUrls))
     .toEqual(['x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone']);
   // The renderer can only name a pane: a URL or an unknown pane opens nothing.
   const refused = await page.evaluate(async () => {
@@ -128,7 +155,7 @@ test('a denied microphone offers "Open System Settings", which opens the fixed m
     return [await open('https://example.com'), await open('camera')];
   });
   expect(refused).toEqual([false, false]);
-  expect(await app.evaluate(() => (globalThis as unknown as { openedUrls: Array<string> }).openedUrls)).toHaveLength(1);
+  expect(await app.evaluate(() => globalThis.openedUrls)).toHaveLength(1);
   await popover.getByRole('button', { name: 'OK' }).click();
 });
 

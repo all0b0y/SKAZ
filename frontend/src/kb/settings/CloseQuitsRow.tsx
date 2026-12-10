@@ -30,7 +30,7 @@ export function CloseQuitsRow({ label }: { label: string }) {
   }
 
   const change = async (next: boolean) => {
-    const held = await bridge.setCloseQuits!(next).catch(() => on);
+    const held = await bridge.setCloseQuits?.(next).catch(() => on) ?? on;
     setOn(held);
     setError(held === next ? null : 'Couldn’t save this setting. Try again.');
   };

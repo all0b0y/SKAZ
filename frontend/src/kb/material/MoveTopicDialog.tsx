@@ -31,14 +31,16 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
   useEffect(() => {
     let active = true; setLoading(true); setError(null);
     void loadTopicOptions(areas).then((items) => { if (active) { setOptions(items); } })
-      .catch((error_) => { if (active) { setError(exploreIssue(error_).message); } })
+      .catch((error_: unknown) => { if (active) { setError(exploreIssue(error_).message); } })
       .finally(() => { if (active) { setLoading(false); } });
     return () => { active = false; };
   }, [areas, retry]);
   const close = () => { if (!pending.current) { onClose(); } };
   const move = async () => {
     const selected = options.find((option) => option.area.id === choice);
-    if (pending.current || (creating ? !name.trim() : !selected)) {
+    const parent = options.find((option) => option.area.id === parentId);
+    const path = creating ? [parent?.path, name.trim()].filter(Boolean).join(' › ') : selected?.path;
+    if (pending.current || path === undefined || (creating && !name.trim())) {
       return;
     }
     pending.current = true; setBusy(true); setError(null);
@@ -51,8 +53,6 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
         await topics.move(materialId, selected.area.id);
       }
       notifyTopicsChanged();
-      const parent = options.find((option) => option.area.id === parentId);
-      const path = creating ? [parent?.path, name.trim()].filter(Boolean).join(' › ') : selected!.path;
       if (live.current) { onDone({ path }); onClose(); }
     } catch (error_) { if (live.current) { setError(exploreIssue(error_).message); } }
     finally { pending.current = false; if (live.current) { setBusy(false); } }

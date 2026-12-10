@@ -33,6 +33,14 @@ export function searchRulesChanged(chatId: string) {
   window.dispatchEvent(new CustomEvent(SEARCH_RULES_CHANGED, { detail: { chatId } }));
 }
 
+function eventChatId(event: Event): string | undefined {
+  const detail = 'detail' in event ? event.detail : undefined;
+  if (typeof detail === 'object' && detail !== null && 'chatId' in detail && typeof detail.chatId === 'string') {
+    return detail.chatId;
+  }
+  return undefined;
+}
+
 /**
  * The chat's rules, shared by every reader of one window (the button, the overview, each answer's
  * check) — one request per chat, again after a change from the panel or the overview.
@@ -52,7 +60,8 @@ function cacheOf(client: KbClient) {
 
 function loadRules(client: KbClient, chatId: string, force = false): void {
   const store = cacheOf(client);
-  const running = inflight.get(client)!;
+  const running = inflight.get(client);
+  if (!running) { throw new Error('Search rules cache is missing its request map'); }
   if (running.has(chatId) || (!force && chatId in store.getState())) {
     return;
   }
@@ -72,7 +81,7 @@ export function useChatSearchRules(chatId: string | null): [KbChatSearchRules | 
       return undefined;
     }
     loadRules(client, chatId);
-    const changed = (e: Event) => { if ((e as CustomEvent<{ chatId: string }>).detail?.chatId === chatId) { loadRules(client, chatId, true); } };
+    const changed = (e: Event) => { if (eventChatId(e) === chatId) { loadRules(client, chatId, true); } };
     const settings = () => loadRules(client, chatId, true);
     window.addEventListener(SEARCH_RULES_CHANGED, changed);
     window.addEventListener(SEARCH_SETTINGS_CHANGED, settings);
@@ -166,7 +175,7 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
 
   useEffect(() => {
     const ask = (e: Event) => {
-      if ((e as CustomEvent<{ chatId: string }>).detail?.chatId !== chatId) {
+      if (eventChatId(e) !== chatId) {
         return;
       }
       setOpen(true);
@@ -304,7 +313,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
     } finally {
       setBusy(null);
     }
-  }, [client, chatId, draft, webTouched, rules, settings, onSaved, onClose]);
+  }, [client, chatId, draft, webTouched, rules, settings, panel, onSaved, onClose]);
 
   return (
     <div ref={panel} className="kb-spanel" role="dialog" aria-label="Search and sources for this chat" tabIndex={-1}

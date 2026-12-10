@@ -20,6 +20,8 @@ async function each(ids: ReadonlyArray<string>, fn: (id: string) => Promise<{ ok
  * Chats in the side panel, several at once (0.3.1 F4, mockup lib-v2 «Chats»): Pin, Export .md,
  * Delete; ⋯ Unpin, Mark as read, Save to wiki as analyses. Selecting never opens a chat.
  */
+interface ChatSelection { sel: ListSelection; overlays: ReactNode }
+
 export function useChatSelection({ chats: list, onOpen, variant = 'compact', resetKey }: {
   chats: ReadonlyArray<KbChatSummary>;
   onOpen: (id: string) => void;
@@ -27,10 +29,12 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
   variant?: 'full' | 'compact';
   /** Another search, filter or folder: the selection starts over. */
   resetKey?: unknown;
-}): { sel: ListSelection; overlays: ReactNode } {
-  const { chats, ui } = useServices();
+}): ChatSelection {
+  const { chats, ui, bridge } = useServices();
+  const archives = Boolean(bridge.bbChat);
   const exp = useExportItems();
-  const exportMd = exp.run ? (picked: Array<KbChatSummary>) => { exp.run!(picked.map((c) => ({ type: 'chat' as const, id: c.id }))); } : null;
+  const exportItems = exp.run;
+  const exportMd = exportItems ? (picked: Array<KbChatSummary>) => { exportItems(picked.map((c) => ({ type: 'chat' as const, id: c.id }))); } : null;
   const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
   const [keepExperience, setKeepExperience] = useState(true);
   const confirmDelete = (ids: Array<string>) => {
@@ -38,7 +42,10 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     setDeleteIds(ids);
   };
   const byId = new Map(list.map((c) => [c.id, c]));
-  const pick = (ids: ReadonlyArray<string>) => ids.map((id) => byId.get(id)).filter((c): c is KbChatSummary => Boolean(c));
+  const pick = (ids: ReadonlyArray<string>) => ids.flatMap((id) => {
+    const chat = byId.get(id);
+    return chat ? [chat] : [];
+  });
   const sel = useListSelection({
     ids: list.map((c) => c.id),
     onOpen,
@@ -87,7 +94,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
       id: 'export', label: 'Export .md', icon: 'export', shortcut: '⌘⇧E', disabled: !exportMd,
       onSelect: () => exportMd?.(pick(ids())),
     },
-    { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => confirmDelete(ids()) },
+    { id: 'delete', label: archives ? 'Archive' : 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => confirmDelete(ids()) },
   ];
   const more: Array<SelectionAction> = [
     { id: 'unpin', label: 'Unpin', icon: 'unpin', onSelect: () => void setPinned(ids(), false) },
@@ -100,29 +107,29 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     { id: 'all', label: 'All', ids: list.map((c) => c.id) },
     { id: 'unread', label: 'Unread', ids: list.filter((c) => c.unread).map((c) => c.id) },
     { id: 'pinned', label: 'Pinned', ids: list.filter((c) => c.pinned).map((c) => c.id) },
-    { id: 'old', label: 'Older than 30 days', shortLabel: '30+ days',
+    { id: 'old', label: 'Older than 30 days',
       ids: list.filter((c) => Date.parse(c.updated_at) < cutoff).map((c) => c.id) },
   ];
   const doomed = pick(deleteIds ?? []);
   const answering = doomed.filter((c) => c.state === 'answering');
   const overlays = (
     <>
-      <SelectionBar selection={sel} entry={variant !== 'compact'} sets={sets} hintKey="list-selection" count={sel.selected.size} variant={variant} actions={actions} more={more} onClear={sel.clear} />
+      <SelectionBar selection={sel} sets={sets} hintKey="list-selection" count={sel.selected.size} variant={variant} actions={actions} more={more} onClear={sel.clear} />
       {exp.dialog}
       <ShortcutsPopover open={sel.shortcutsOpen} onClose={() => sel.setShortcutsOpen(false)} anchorRef={sel.listRef}
         has={{ delete: true, export: Boolean(exportMd) }} />
       <BatchDeleteDialog open={deleteIds !== null} onClose={() => setDeleteIds(null)} count={doomed.length} testId="delete-chats"
-        title={`Delete ${countOf(doomed.length, 'chat')}?`}
+        verb={archives ? 'Archive' : 'Delete'} title={`${archives ? 'Archive' : 'Delete'} ${countOf(doomed.length, 'chat')}?`}
         preview={async () => (
           <ul className="kb-delprev__list">
             <li>{namesList(doomed.map((c) => c.title))} and {doomed.length === 1 ? 'its messages' : 'their messages'}</li>
-            <li>Wiki pages saved from them stay</li>
+            <li>{archives ? 'Restore archived chats from All chats.' : 'Wiki pages saved from them stay'}</li>
             <li>{answering.length
               ? <>{namesList(answering.map((c) => c.title))} {answering.length === 1 ? 'is' : 'are'} still answering — skipped</>
               : 'A chat that is still answering is skipped — it says so'}</li>
           </ul>
         )}
-        options={<label><input type="checkbox" checked={keepExperience}
+        options={!archives && <label><input type="checkbox" checked={keepExperience}
           onChange={(event) => setKeepExperience(event.currentTarget.checked)} /> Keep anonymous learning counts in Me</label>}
         onDelete={async () => {
           const res: BatchResult = { done: [], skipped: [] };
@@ -133,7 +140,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
           }
           setDeleteIds(null);
           sel.clear();
-          toast(resultText('Deleted', res, 'chat'), res);
+          toast(resultText(archives ? 'Archived' : 'Deleted', res, 'chat'), res);
         }} />
     </>
   );

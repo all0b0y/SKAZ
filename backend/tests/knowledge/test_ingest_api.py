@@ -5,9 +5,23 @@ import asyncio
 from typing import Any
 
 import httpx
+import pytest
 
+from skaz.knowledge.agents.codex import classify
+from skaz.knowledge.agents.engine import AgentTurn, Completed, Failed, TextDelta
+from skaz.knowledge.agents.fake import FakeEngine, ScriptItem
+from skaz.knowledge.ingest import prompts
 from skaz.knowledge.ingest.service import IngestService
-from tests.knowledge.ingest_support import PatternDetector, ScriptedWiki, add_material, settle
+from tests.knowledge.ingest_support import (
+    PatternDetector,
+    ScriptedWiki,
+    add_material,
+    block,
+    cite,
+    concept,
+    concepts,
+    settle,
+)
 from tests.knowledge.test_ingest_pipeline import CONCEPTS_OK, NOTES_OK
 
 
@@ -107,3 +121,91 @@ async def test_cancel_over_http(kb_app: Any, kb_client: httpx.AsyncClient) -> No
 async def test_library_not_connected_refuses_ingest(kb_client: httpx.AsyncClient) -> None:
     response = await kb_client.post("/kb/materials/mat-x/ingest")
     assert response.status_code == 503
+
+
+@pytest.mark.parametrize("stop", ["before", "after", "midstream"])
+async def test_context_limit_keeps_only_verified_wiki_preview(
+    kb_app: Any, kb_client: httpx.AsyncClient, stop: str,
+) -> None:
+    await kb_client.post("/kb/library", json={})
+    runtime = kb_app.state.runtime
+    ingest: IngestService = runtime.kb_ingest
+    material = add_material(runtime.kb, "Physics", "Fixture")
+    path = f"/kb/materials/{material}/ingest"
+    ingest.detector = PatternDetector()
+
+    async def run() -> dict[str, Any]:
+        response = await kb_client.post(path)
+        assert response.status_code == 202, response.text
+        job_id = response.json()["id"]
+        await settle(lambda: not ingest.active_jobs())
+        return dict((await kb_client.get(f"/kb/jobs/{job_id}")).json())
+
+    statement = "Verifiable entropy claim."
+    quote = "Энтропия — это мера беспорядка системы."
+    entropy = concept("Fixture entropy", None, [block("from_source", statement, cite(1, quote))])
+    temperature = concept("Fixture temperature", None, [block("from_source", "A separate temperature fact.",
+                          cite(2, "Температура показывает среднюю кинетическую энергию частиц."))])
+    unverified = concept("Rejected", None, [block("from_source", "Unsupported", cite(2, "Invented quote"))])
+    old = ScriptedWiki(concepts=[CONCEPTS_OK])
+    ingest.engines = lambda _: old.engine
+    assert (await run())["state"] == "done"
+    existing = (await kb_client.get("/kb/wiki/pages", params={"kind": "concept"})).json()
+    assert existing
+    previous = [(await kb_client.get(f"/kb/wiki/pages/{page['id']}")).json() for page in existing]
+    pinned = await kb_client.put("/kb/settings/wiki", json={
+        "wiki_engine": "codex", "wiki_model": "fake-model",
+    })
+    assert pinned.is_success
+
+    sent = 0
+
+    def interrupted(turn: AgentTurn) -> list[ScriptItem]:
+        nonlocal sent
+        assert turn.response_schema is not None
+        if turn.response_schema["title"] != prompts.CONCEPTS_SCHEMA_TITLE:
+            return [TextDelta("", '{"corrections": []}'), Completed("")]
+        sent += 1
+        if stop == "after" and sent == 1:
+            return [TextDelta("", concepts(entropy, unverified, more=True)), Completed("")]
+        kind, reason = classify("contextWindowExceeded")
+        failure = Failed("", kind, reason, unsent=stop != "midstream", permanent=stop != "midstream")
+        if stop == "midstream":
+            closed_items = concepts(entropy, unverified, more=True).rsplit("]", 1)[0]
+            return [TextDelta("", closed_items + ',{"title_in_wiki_language":"Broken'), failure]
+        return [failure]
+
+    engine = FakeEngine("codex", script=interrupted)
+    ingest.engines = lambda _: engine
+    failed = await run()
+    assert failed["state"] == "failed" and failed["error_code"] == "CONTEXT_LIMIT"
+    assert failed["engine_pause"] is None
+    assert sent == (2 if stop == "after" else 1)
+    assert "too long" in failed["error"]
+    listed = (await kb_client.get("/kb/jobs", params={"material_id": material})).json()
+    assert listed[0] == failed
+    if stop != "before":
+        [shown] = failed["partial_wiki"]["blocks"]
+        assert shown["text"] == statement
+        [evidence] = shown["citations"]
+        assert (evidence["material_id"], evidence["seg"], evidence["quote"], evidence["start_ms"]) == (
+            material, 1, quote, 0,
+        )
+    else:
+        assert failed["partial_wiki"] is None
+    assert (await kb_client.get("/kb/wiki/pages", params={"kind": "concept"})).json() == existing
+    assert [(await kb_client.get(f"/kb/wiki/pages/{page['id']}")).json() for page in existing] == previous
+
+    remaining = [entropy, temperature] if stop == "before" else [temperature]
+    retry = ScriptedWiki(concepts=[concepts(*remaining)])
+    ingest.engines = lambda _: retry.engine
+    done = await run()
+    assert done["state"] == "done" and done["partial_wiki"] is None
+    pages = (await kb_client.get("/kb/wiki/pages", params={"kind": "concept"})).json()
+    fixture = [page for page in pages if page["title"].startswith("Fixture ")]
+    assert sorted(page["title"] for page in fixture) == ["Fixture entropy", "Fixture temperature"]
+    entropy_page = next(page for page in fixture if page["title"] == "Fixture entropy")
+    draft = (await kb_client.get(f"/kb/wiki/pages/{entropy_page['id']}")).json()
+    [claim] = [item for item in draft["blocks"] if item["kind"] == "from_source"]
+    assert claim["text"].startswith(statement)
+    assert [item["quote"] for item in claim["citations"]] == [quote]

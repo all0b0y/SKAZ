@@ -75,6 +75,7 @@ def forget_material(db: KnowledgeDatabase, material_id: str) -> None:
         connection.execute("DELETE FROM corrections WHERE material_id = ?", (material_id,))
         # WR1: kept wiki answers don't cascade from the rebuilt index; they go with the material.
         connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+        connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
 
 
 def is_user_part(part: object) -> bool:

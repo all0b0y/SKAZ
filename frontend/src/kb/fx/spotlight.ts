@@ -15,6 +15,14 @@ import type { MotionLevel } from '../ui/motionLevel';
  */
 export type SpotMode = 'follow' | 'flat';
 
+function isElement(target: EventTarget | null): target is Element {
+  return target !== null && Object.prototype.isPrototypeOf.call(Element.prototype, target);
+}
+
+function isNode(target: EventTarget | null): target is Node {
+  return target !== null && Object.prototype.isPrototypeOf.call(Node.prototype, target);
+}
+
 export const spotMode = (level: MotionLevel): SpotMode => (level === 'full' ? 'follow' : 'flat');
 
 /**
@@ -23,7 +31,7 @@ export const spotMode = (level: MotionLevel): SpotMode => (level === 'full' ? 'f
  */
 export function spotAt(container: Element, target: EventTarget | null, x: number, y: number,
   pointerType: string, mode: SpotMode): HTMLElement | null {
-  if (mode !== 'follow' || pointerType !== 'mouse' || !(target instanceof Element)) { return null; }
+  if (mode !== 'follow' || pointerType !== 'mouse' || !(isElement(target))) { return null; }
   const card = target.closest<HTMLElement>('.kb-spot');
   if (!card || !container.contains(card)) { return null; }
   const r = card.getBoundingClientRect();
@@ -36,7 +44,7 @@ export function spotAt(container: Element, target: EventTarget | null, x: number
 export const SPOT_LIT = 'data-spot-lit';
 
 function cardOf(container: Element, target: EventTarget | null): HTMLElement | null {
-  if (!(target instanceof Element)) { return null; }
+  if (!(isElement(target))) { return null; }
   const card = target.closest<HTMLElement>('.kb-spot');
   return card && container.contains(card) ? card : null;
 }
@@ -52,7 +60,7 @@ export function spotEnter(container: Element, target: EventTarget | null, pointe
 /** A pointer left `target` for `related`: the card goes out unless the pointer stays inside it. */
 export function spotLeave(container: Element, target: EventTarget | null, related: EventTarget | null): void {
   const card = cardOf(container, target);
-  if (!card || (related instanceof Node && card.contains(related))) { return; }
+  if (!card || (isNode(related) && card.contains(related))) { return; }
   card.removeAttribute(SPOT_LIT);
 }
 

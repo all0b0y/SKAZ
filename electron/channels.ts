@@ -3,6 +3,13 @@
 // backend-status event.
 
 export const CHANNELS = {
+  bbExportItems: 'bb:export-items',
+  bbWatch: 'bb:watch',
+  bbChanged: 'bb:changed',
+  bbStatus: 'bb:status',
+  bbChat: 'bb:chat',
+  bbProvider: 'bb:provider',
+  bbCapability: 'bb:capability',
   nativeOpen: 'backend:native-open',
   nativeAudio: 'backend:native-audio',
   nativeEnd: 'backend:native-end',

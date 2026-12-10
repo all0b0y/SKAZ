@@ -31,7 +31,7 @@ export const MAX_SELECTED = 20;
 export const LABEL_CHARS = 80;
 
 export function clip(text: string, chars = LABEL_CHARS): string {
-  const one = text.replace(/\s+/g, ' ').trim();
+  const one = text.replaceAll(/\s+/g, ' ').trim();
   return one.length > chars ? `${one.slice(0, chars - 1).trimEnd()}…` : one;
 }
 
@@ -41,7 +41,8 @@ export function sameTarget(a: SelectionTarget, b: SelectionTarget): boolean {
 
 /** «“Timeout”» for one item, «3 items» for more. */
 export function itemsLabel(items: ReadonlyArray<SelectedItem>): string {
-  if (items.length === 1) { return `“${clip(items[0]!.label, 48)}”`; }
+  const [first] = items;
+  if (items.length === 1 && first) { return `“${clip(first.label, 48)}”`; }
   return `${items.length} items`;
 }
 

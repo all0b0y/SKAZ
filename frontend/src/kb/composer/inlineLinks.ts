@@ -1,6 +1,6 @@
 export interface InlineLink { label: string; url: string }
 
-const services: Record<string, Array<string>> = {
+const services = {
   YouTube: ['youtube.com', 'youtu.be', 'youtube-nocookie.com'],
   Vimeo: ['vimeo.com'], Dailymotion: ['dailymotion.com', 'dai.ly'],
   TikTok: ['tiktok.com'], VK: ['vk.com', 'vkvideo.ru'], RUTUBE: ['rutube.ru'],
@@ -15,8 +15,8 @@ export function webAddress(text: string): URL | null {
 }
 
 export function platform(url: URL) {
-  return Object.keys(services).find((name) => services[name]!.some((host) =>
-    url.hostname === host || url.hostname.endsWith(`.${host}`)));
+  return Object.entries(services).find(([, hosts]) => hosts.some((host) =>
+    url.hostname === host || url.hostname.endsWith(`.${host}`)))?.[0];
 }
 
 export function linkLabel(url: URL): string {
@@ -28,7 +28,7 @@ export function linkLabel(url: URL): string {
 }
 
 export function linkMarkdown({ label, url }: InlineLink): string {
-  return `[${label.replace(/[\\[\]]/g, '\\$&')}](<${url}>)`;
+  return `[${label.replaceAll(/[\\[\]]/g, String.raw`\$&`)}](<${url}>)`;
 }
 
 /** Keep prose and punctuation around pasted addresses as ordinary editable text. */
@@ -50,10 +50,11 @@ export function addressRuns(text: string): Array<string | InlineLink> {
 }
 
 export function* inlineLinkMatches(text: string) {
-  for (const match of text.matchAll(/\[((?:\\.|[^\[\]\\])*)\]\(<(https?:\/\/[^\s<>]+)>\)/gi)) {
-    if (webAddress(match[2]!)) { yield {
-      start: match.index, end: match.index + match[0].length,
-      link: { label: match[1]!.replace(/\\(.)/g, '$1'), url: match[2]! },
+  for (const match of text.matchAll(/\[((?:\\.|[^[\]\\])*)\]\(<(https?:\/\/[^\s<>]+)>\)/gi)) {
+    const [whole, label, url] = match;
+    if (label !== undefined && url !== undefined && webAddress(url)) { yield {
+      start: match.index, end: match.index + whole.length,
+      link: { label: label.replaceAll(/\\(.)/g, '$1'), url },
     }; }
   }
 }

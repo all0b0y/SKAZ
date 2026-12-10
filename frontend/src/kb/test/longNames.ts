@@ -20,11 +20,13 @@ export function stretchNames(world: FakeWorld, { agent, providersOf }: Helpers):
     id: `openrouter/very-long-vendor-name/extremely-long-model-identifier-${i}-2026-10-20-preview`,
     label: `extremely-long-model-identifier-${i}`, efforts: ['low', 'medium', 'high'], default_effort: 'medium',
     provider: 'openrouter', provider_label: LONG_PROVIDER, name: `${LONG_MODEL} ${i + 1}`, tag: null,
-    visible: true, default_visible: true, favorite: false,
+    selected: true, visible: true, default_visible: true, favorite: false,
   }));
+  const [currentModel] = models;
+  if (!currentModel) { throw new Error('Missing long-name fixture model'); }
   const at = world.agents.agents.findIndex((a) => a.id === 'hermes');
   world.agents.agents[at] = agent('hermes', 'Hermes Agent', 'ready', {
-    models, current_model: models[0]!.id, providers: providersOf(models), first_run: { checked: true, note: '' },
+    models, current_model: currentModel.id, providers: providersOf(models), first_run: { checked: true, note: '' },
   });
   world.hermesProviders.catalog = world.hermesProviders.catalog.map((item, i) => (i % 2
     ? { ...item, name: `${item.name} — очень длинное название провайдера для проверки отступов` } : item));

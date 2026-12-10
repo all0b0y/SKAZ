@@ -23,7 +23,7 @@ export function drawStrip(ctx: CanvasRenderingContext2D | null, points: Readonly
   if (!ctx) { return; }
   const bx = stripBandX(t, w);
   for (const [x, y] of points) {
-    const measured = progress != null && Number.isFinite(progress);
+    const measured = (progress !== null && progress !== undefined) && Number.isFinite(progress);
     const v = !measured ? stripGain(x, bx, w)
       : progress > 0 && x <= w * progress ? 0.5 + 0.5 * stripGain(x, bx, w) : 0;
     const s = stripDotStyle(v);

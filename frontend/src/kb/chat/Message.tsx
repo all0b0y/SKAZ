@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { copyToClipboard } from '../../lib/clipboard';
+import { hermesPolicyRefusal, HERMES_POLICY_UNAVAILABLE_TEXT } from '../api/hermesPolicy';
 import type { KbAnswerBlockPart, KbAnswerFrame, KbCitation, KbMessage, KbMessageInput, KbMessagePart, KbWikiFixPart } from '../../api/kb/types.gen';
 import { Button, Icon, IconButton, useCopied, useIconPlay } from '../ui';
 import { EngineBadge } from '../ui/EngineBadge';
@@ -27,7 +28,8 @@ import { NotFromSources } from '../searchRules/NotFromSources';
 import { splitWindow, TimeWindowChip } from '../searchRules/TimeWindow';
 import { QuestionActionsRow, QuestionEditor } from './QuestionActions';
 import type { QuestionActions } from './QuestionActions';
-import { ThoughtLine } from './ThoughtLine';
+import { CallChip, ThoughtLine, toolCall } from './ThoughtLine';
+import { BbTurnControl } from './bbCapabilities';
 import { isMemoryPart } from '../me/api';
 import type { KbMemoryPart } from '../../api/kb/types.gen';
 import { MemoryChip } from '../me/MemoryChip';
@@ -50,6 +52,7 @@ export type InlineSlot =
 
 type Block =
   | { kind: 'inline'; pieces: Array<string | number>; slots: Array<InlineSlot> }
+  | { kind: 'tool'; part: Extract<KbMessagePart, { type: 'tool' }> }
   | { kind: 'connection'; part: Extract<KbMessagePart, { type: 'connection' }> }
   | { kind: 'file'; part: Extract<KbMessagePart, { type: 'file' }> }
   | { kind: 'permission'; part: KbPermissionPart }
@@ -65,8 +68,9 @@ type Block =
  * standing next to each other (only spaces between) are one claim's sources: one slot, so the
  * marks merge duplicates; the spaces before them go, so the number sits on the sentence.
  */
-export function toBlocks(parts: ReadonlyArray<AnyMessagePart>): Array<Block> {
+export function toBlocks(parts: ReadonlyArray<AnyMessagePart>, inlineTools = false): Array<Block> {
   const out: Array<Block> = [];
+  const shownToolCalls = new Set<string>();
   let run: Extract<Block, { kind: 'inline' }> | null = null;
   let pendingSpace: string | null = null;
   const lastCites = () => {
@@ -79,7 +83,15 @@ export function toBlocks(parts: ReadonlyArray<AnyMessagePart>): Array<Block> {
     pendingSpace = null;
   };
   for (const part of parts) {
-    if (part.type === 'tool' || part.type === 'knowledge' || part.type === 'text_only') { continue; }
+    if (part.type === 'tool') {
+      if (!inlineTools || (part.call_id && shownToolCalls.has(part.call_id))) { continue; }
+      if (part.call_id) { shownToolCalls.add(part.call_id); }
+      flushSpace();
+      run = null;
+      out.push({ kind: 'tool', part });
+      continue;
+    }
+    if (part.type === 'knowledge' || part.type === 'text_only') { continue; }
     if (part.type === 'file') {
       flushSpace();
       run = null;
@@ -173,14 +185,30 @@ export function plainText(parts: Array<KbMessagePart>): string {
   }).join('').trim();
 }
 
-function Parts({ chatId, messageId, parts, working }: { chatId: string; messageId: string; parts: ReadonlyArray<AnyMessagePart>; working: boolean }) {
+function Parts({ chatId, messageId, parts, state, inlineTools }: {
+  chatId: string; messageId: string; parts: ReadonlyArray<AnyMessagePart>; state: KbMessage['state']; inlineTools: boolean;
+}) {
   const open = useOpenDocument();
   const { ui } = useServices();
   return (
     <>
-      {composeBlocks(toBlocks(parts)).map((b, i) => {
+      {composeBlocks(toBlocks(parts, inlineTools)).map((b, i) => {
+        if (b.kind === 'tool') {
+          const itemId = b.part.call_id;
+          return (
+            <Fragment key={itemId ? `tool:${itemId}` : i}>
+              <ul className="kb-thought__calls" data-bb-tool-call={itemId ?? ''} aria-label="Tool call">
+                <CallChip call={toolCall(b.part, state, i)} />
+              </ul>
+              {itemId && <BbTurnControl messageId={messageId} itemId={itemId} />}
+            </Fragment>
+          );
+        }
         if (b.kind === 'file') { return <ResultFile key={b.part.id} file={b.part} chatId={chatId} messageId={messageId} />; }
-        if (b.kind === 'answers') { return <AnswerBlocks key={b.parts[0]!.id} parts={b.parts} />; } // P1 decision 2
+        if (b.kind === 'answers') {
+          const [first] = b.parts;
+          return first ? <AnswerBlocks key={first.id} parts={b.parts} /> : null;
+        } // P1 decision 2
         if (b.kind === 'connection') { return <ConnectionBlock key={i} folders={b.part.folders} inference={b.part.inference} page={b.part.page} />; }
         if (b.kind === 'permission') {
           const partId = b.part.id;
@@ -191,11 +219,14 @@ function Parts({ chatId, messageId, parts, working }: { chatId: string; messageI
         }
         if (b.kind === 'question') { return <QuestionBlock key={b.part.id} chatId={chatId} part={b.part} />; }
         if (b.kind === 'study') { return <StudyInChat key={b.part.id} chatId={chatId} part={b.part} />; }
-        if (b.kind === 'web') { return <WebSearchCard key={b.part.id} chatId={chatId} part={b.part} working={working} />; }
+        if (b.kind === 'web') { return <WebSearchCard key={b.part.id} chatId={chatId} part={b.part} working={state === 'streaming'} />; }
         if (b.kind === 'memory') { return <MemoryChip key={b.part.edit_id} part={b.part} />; }
         if (b.kind === 'answer') { return <AnswerBlock key={b.part.id} part={b.part} />; }
         if (b.kind === 'fix') { return <WikiFixCard key={b.part.id} chatId={chatId} part={b.part} />; }
-        return <InlineMarkdown key={i} pieces={b.pieces} slot={(index, key) => <InlinePart key={key} part={b.slots[index]!} />} />;
+        return <InlineMarkdown key={i} pieces={b.pieces} slot={(index, key) => {
+          const part = b.slots[index];
+          return part ? <InlinePart key={key} part={part} /> : null;
+        }} />;
       })}
     </>
   );
@@ -210,7 +241,7 @@ function retryText(iso: string | null): string {
   return today ? ` The limit resets at ${time}.` : ` The limit resets on ${t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} at ${time}.`;
 }
 
-const FAILURE_TITLE: Record<string, string> = {
+const FAILURE_TITLE = {
   limit: 'Answer interrupted: subscription limit',
   auth: 'Answer interrupted: signed out',
   incompatible: 'Answer interrupted: the agent needs an update',
@@ -220,8 +251,10 @@ const FAILURE_TITLE: Record<string, string> = {
 };
 
 export interface AnswerActions {
-  onRegenerate: () => void;
-  onResume: () => void;
+  onRegenerate?: () => void;
+  onResume?: () => void;
+  onBranch?: () => void;
+  onRetry?: () => void;
   onSave: () => void;
   onCancelSave?: () => void;
   busy: string | null;
@@ -231,31 +264,48 @@ export interface AnswerActions {
 }
 
 /** One assistant answer: parts, the interruption card, and the actions under it. */
-export function AssistantMessage({ chatId, message, actions, frames = [] }: {
+export function AssistantMessage({ chatId, message, actions, frames = [], frameReadOnly = false, inlineTools = false }: {
   chatId: string; message: KbMessage; actions: AnswerActions; frames?: ReadonlyArray<KbAnswerFrame>;
+  frameReadOnly?: boolean; inlineTools?: boolean;
 }) {
   const [copied, setCopied] = useCopied();
   // Feedback motion (animated-icons spec): the ✓ draws itself after a copy, the arrow turns on Regenerate.
   const [copyPlay, replayCopy] = useIconPlay();
   const [regenPlay, replayRegen] = useIconPlay();
   const open = useOpenDocument();
-  const empty = message.parts.filter((p) => p.type !== 'tool' && p.type !== 'knowledge' && p.type !== 'text_only').length === 0;
-  const shaping = actions.busy === 'save' && !message.saved_page_id;
+  const empty = !message.parts.some((p) => (inlineTools || p.type !== 'tool') && p.type !== 'knowledge' && p.type !== 'text_only');
+  const savedPageId = message.saved_page_id;
+  const shaping = actions.busy === 'save' && !savedPageId;
+  const copyAnswer = async () => {
+    const ok = await copyToClipboard(plainText(message.parts));
+    setCopied(ok);
+    if (ok) { replayCopy(); }
+  };
   const textOnly = message.parts.some((p) => p.type === 'text_only');
   // U1: an answer that waits for its agent's update says so instead of «Writing an answer…».
   const waitingFor = useAgentUpdates((s) => (empty && message.state === 'streaming' ? updateWait(s.view, message.engine, message.id) : null));
   const interrupted = message.state === 'interrupted' || message.state === 'failed';
   const sources = useMemo(() => indexSources(answerCitations(message.parts)), [message.parts]);
   // N7-5: «Looking at 2024–2026» on the first line becomes a chip whose menu changes the window.
-  const timed = useMemo(() => splitWindow(message.parts), [message.parts]);
+  const timed = useMemo(() => inlineTools && message.parts.find((part) => part.type === 'text' || part.type === 'tool')?.type === 'tool'
+    ? { window: null, parts: message.parts } : splitWindow(message.parts), [inlineTools, message.parts]);
   // D-12: a diagram of this answer that can't be drawn asks this chat's agent for a fix (diagramFix.ts).
   const fixDiagram = useDiagramFix(message.id);
   const lastUnclear = useLastUnclearAnswer(chatId);
+  const refusal = hermesPolicyRefusal(message);
+  if (refusal) {
+    return (
+      <div className="kb-msg kb-msg--assistant" data-state={message.state} data-message-id={message.id}>
+        <p className="kb-msg__note">{refusal.message || HERMES_POLICY_UNAVAILABLE_TEXT}</p>
+      </div>
+    );
+  }
   return (
     <article className="kb-msg kb-msg--assistant" data-state={message.state} data-message-id={message.id} aria-label="Answer">
       {/* Stage 6 B3: the agent's work (thinking line, live timer, a chip per tool call) folds into
           `N tool calls · M failed` after the answer. */}
-      <ThoughtLine message={message} head={empty && message.state === 'streaming' ? waitingFor ?? 'Writing an answer…' : null} />
+      <ThoughtLine message={message} inlineTools={inlineTools}
+        head={empty && message.state === 'streaming' ? waitingFor ?? 'Writing an answer…' : null} />
       {textOnly && <TextOnlyDisclosure visible />}
       {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}
       <div className="kb-msg__body" {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
@@ -263,13 +313,14 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
           <AnswerSelectScope messageId={message.id}>
             <DiagramFixProvider value={fixDiagram}>
               {timed.window && <TimeWindowChip window={timed.window} disabled={message.state === 'streaming'} />}
-              <Parts chatId={chatId} messageId={message.id} parts={timed.parts as typeof message.parts} working={message.state === 'streaming'} />
+              <Parts chatId={chatId} messageId={message.id} parts={timed.parts} state={message.state} inlineTools={inlineTools} />
+              {inlineTools && <BbTurnControl messageId={message.id} />}
             </DiagramFixProvider>
           </AnswerSelectScope>
         </SourcesProvider>
       </div>
       <FoldedSourcesRow index={sources} foldKey={`sources:${chatId}/${message.id}`} />
-      {message.state === 'done' && <AnswerFrames chatId={chatId} frames={frames} />}
+      {message.state === 'done' && <AnswerFrames chatId={chatId} frames={frames} readOnly={frameReadOnly} />}
       <NotFromSources chatId={chatId} message={message} />
       {/* P3-b: «Clear now» under the chat's last answer that read the «Unclear» marks. */}
       {message.state === 'done' && lastUnclear === message.id && <UnclearClearRow chatId={chatId} />}
@@ -280,7 +331,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
             <b>{FAILURE_TITLE[message.failure.kind] ?? FAILURE_TITLE.other}</b>
             <p>{message.failure.message}{message.failure.kind === 'limit' ? retryText(message.failure.retry_at) : ''} The answer starts over; your question is kept.</p>
           </div>
-          <Button size="sm" variant="fill" icon="retry" busy={actions.busy === 'resume'} onClick={actions.onResume}>Resume</Button>
+          {actions.onResume && <Button size="sm" variant="fill" icon="retry" busy={actions.busy === 'resume'} onClick={actions.onResume}>Resume</Button>}
         </div>
       )}
       {actions.error && (
@@ -290,18 +341,16 @@ export function AssistantMessage({ chatId, message, actions, frames = [] }: {
       {(message.state === 'done' || message.state === 'cancelled') && (
         <div className="kb-msg__actions" role="group" aria-label="Answer actions">
           <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy'} size="sm"
-            onClick={async () => {
-              const ok = await copyToClipboard(plainText(message.parts));
-              setCopied(ok);
-              if (ok) { replayCopy(); }
-            }} />
-          <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
-            onClick={() => { replayRegen(); actions.onRegenerate(); }} />
+            onClick={() => { void copyAnswer(); }} />
+          {actions.onRegenerate && <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
+            onClick={() => { replayRegen(); actions.onRegenerate?.(); }} />}
+          {actions.onBranch && <IconButton icon="plus" label="Branch from this message" size="sm" disabled={!!actions.busy} onClick={actions.onBranch} />}
+          {actions.onRetry && <IconButton icon="retry" label="Retry this message" size="sm" disabled={!!actions.busy} onClick={actions.onRetry} />}
           {shaping && <Button size="sm" variant="quiet" busy disabled>Shaping for wiki…</Button>}
-          {message.saved_page_id ? (
+          {savedPageId ? (
             <IconButton icon="check" label="Saved to wiki — open" size="sm"
-              onClick={() => open({ type: 'page', id: message.saved_page_id! })} />
-          ) : shaping ? (
+              onClick={() => open({ type: 'page', id: savedPageId })} />
+          ) : shaping && actions.onCancelSave ? (
             <IconButton icon="stop" size="sm" label="Cancel wiki shaping" onClick={actions.onCancelSave} />
           ) : (
             <IconButton icon="saveWiki" label="Save to wiki" size="sm" disabled={!!actions.busy || message.state !== 'done'} onClick={actions.onSave} />

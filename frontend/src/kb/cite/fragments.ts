@@ -24,7 +24,7 @@ function fragmentsOf(client: KbClient, materialId: string): Promise<Map<number, 
 
 /** The start of a fragment, cut at a word boundary near `max` characters. */
 export function excerpt(text: string, max = EXCERPT_CHARS): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = text.replaceAll(/\s+/g, ' ').trim();
   if (flat.length <= max) {
     return flat;
   }

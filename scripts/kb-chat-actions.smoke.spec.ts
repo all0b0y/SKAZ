@@ -5,6 +5,7 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
+import type { KbMessage } from '../frontend/src/api/kb/types.gen';
 
 // Chat actions v1 (confirmed 2026-10-21) in a real browser on the shared fake backend
 // (frontend/src/kb/test/harness.tsx): Copy · Edit · Resend under your own message, Edit in place,
@@ -32,26 +33,39 @@ let page: Page;
 let base = '';
 const consoleErrors: Array<string> = [];
 
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { createServices } from '../frontend/src/kb/state/context';
+
+declare global {
+  interface Window {
+    __kbFake: {
+      world: FakeWorld;
+      services: ReturnType<typeof createServices>;
+      finish: (id: string) => void;
+    };
+  }
+}
+
 /** The mock's conversation in chat c1: a question, an answer with a diagram, a model change, a second question and answer. */
 async function seed() {
   await page.evaluate(({ q1, q2, diagram }) => {
-    type W = { chats: Array<{ id: string; title: string; messages: Array<unknown>; cursor: number; model: string | null }> };
-    const world = (window as unknown as { __kbFake: { world: W } }).__kbFake.world;
+    const { world } = window.__kbFake;
     const c1 = world.chats.find((c) => c.id === 'c1')!;
-    const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-    const msg = (id: string, seq: number, role: string, text: string, extra: Record<string, unknown> = {}) => ({
-      id, seq, role, created_at: at(10 - seq), engine: role === 'user' ? null : 'claude_code', model: role === 'assistant' ? 'claude-opus-5-5' : null,
-      state: 'done', parts: [{ type: 'text', text }], failure: null, saved_page_id: null,
-      input: role === 'user' ? { text, mentions: [], quotes: [], attachments: [] } : null, ...extra,
-    });
-    c1.title = q1;
-    c1.messages = [
-      msg('c1-u1', 1, 'user', q1),
-      msg('c1-a1', 2, 'assistant', `SIEM — системы сбора и корреляции событий безопасности. Ниже упрощённая схема: источники событий отправляют журналы в SIEM, а она поднимает оповещения для SOC.\n\n\`\`\`mermaid\n${diagram}\n\`\`\`\n`),
-      msg('c1-s1', 3, 'system', 'Model changed to Claude Opus 5.5'),
-      msg('c1-u2', 4, 'user', q2),
-      msg('c1-a2', 5, 'assistant', 'Да. Ниже вертикальный эскиз с четырьмя архитектурными областями TOGAF…'),
+    const messages: Array<[id: string, seq: number, role: KbMessage['role'], text: string]> = [
+      ['c1-u1', 1, 'user', q1],
+      ['c1-a1', 2, 'assistant', `SIEM — системы сбора и корреляции событий безопасности. Ниже упрощённая схема: источники событий отправляют журналы в SIEM, а она поднимает оповещения для SOC.\n\n\`\`\`mermaid\n${diagram}\n\`\`\`\n`],
+      ['c1-s1', 3, 'system', 'Model changed to Claude Opus 5.5'],
+      ['c1-u2', 4, 'user', q2],
+      ['c1-a2', 5, 'assistant', 'Да. Ниже вертикальный эскиз с четырьмя архитектурными областями TOGAF…'],
     ];
+    c1.title = q1;
+    c1.messages = messages.map(([id, seq, role, text]) => ({
+      id, seq, role, created_at: new Date(Date.now() - (10 - seq) * 60_000).toISOString(),
+      engine: role === 'user' ? null : 'claude_code',
+      model: role === 'assistant' ? 'claude-opus-5-5' : null,
+      state: 'done', parts: [{ type: 'text', text }], failure: null, saved_page_id: null,
+      input: role === 'user' ? { text, mentions: [], quotes: [], attachments: [] } : null,
+    }));
     c1.cursor = 5;
   }, { q1: Q1, q2: Q2, diagram: DIAGRAM });
 }
@@ -64,8 +78,7 @@ async function open(theme: 'light' | 'dark', size: { width: number; height: numb
   await page.goto(`${base}/src/kb/test/harness.html?hold=1`);
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible({ timeout: 30_000 });
   await seed();
-  await page.evaluate(() => (window as unknown as { __kbFake: { services: { chats: { getState: () => { open: (id: string) => void } } } } })
-    .__kbFake.services.chats.getState().open('c1'));
+  await page.evaluate(() => window.__kbFake.services.chats.getState().open('c1'));
   const chat = page.getByRole('region', { name: 'Chat' });
   await expect(chat.getByRole('figure', { name: 'Diagram' }).locator('svg.pele')).toBeVisible();
   return chat;
@@ -79,7 +92,8 @@ async function shot(name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -110,6 +124,19 @@ for (const theme of THEMES) {
       const tag = `${theme}-${size.width}`;
       const chat = await open(theme, size);
       const second = chat.getByRole('article', { name: 'Your question' }).nth(1);
+      const bubble = second.locator('.kb-msg__bubble');
+      const layout = await bubble.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const article = el.parentElement!.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return { left: box.left - article.left, right: article.right - box.right,
+          textAlign: style.textAlign, background: style.backgroundColor, overflow: el.scrollWidth - el.clientWidth };
+      });
+      expect(layout.left).toBeGreaterThan(layout.right);
+      expect(layout.right).toBeCloseTo(0);
+      expect(['left', 'start']).toContain(layout.textAlign);
+      expect(layout.background).not.toBe('rgba(0, 0, 0, 0)');
+      expect(layout.overflow).toBeLessThanOrEqual(1);
       const row = second.getByRole('group', { name: 'Message actions' });
       // Hidden until the pointer is over the message.
       await page.mouse.move(5, 5);
@@ -149,8 +176,8 @@ for (const theme of THEMES) {
       for (let i = 0; i < 3; i += 1) { await page.mouse.wheel(0, -100); }
       await page.keyboard.up('Meta');
       await expect.poll(async () => Number((await viewer.getByRole('status', { name: 'Zoom' }).textContent())!.replace('%', ''))).toBeGreaterThan(fit);
-      const sharp = await viewer.locator('.kb-dviewer__drawing > svg').evaluate((svg) => ({
-        width: Number(svg.getAttribute('width')), box: (svg as SVGSVGElement).viewBox.baseVal.width, transform: getComputedStyle(svg).transform,
+      const sharp = await viewer.locator('.kb-dviewer__drawing > svg').evaluate((svg: SVGSVGElement) => ({
+        width: Number(svg.getAttribute('width')), box: svg.viewBox.baseVal.width, transform: getComputedStyle(svg).transform,
       }));
       expect(sharp.width).toBeGreaterThan(sharp.box);
       expect(sharp.transform).toBe('none');

@@ -417,7 +417,10 @@ def _page_visual_asset(page: etree._Element) -> str | None:
 
 
 def card_page_png(pages: list[etree._Element], number: int) -> bytes:
-    page = pages[number - 1]
+    return render_card_section(pages[number - 1], number)
+
+
+def render_card_section(page: etree._Element, number: int) -> bytes:
     if page.get("data-blocked") == "1":
         raise PdfRejected(f"SKAZ can't faithfully render page {number} with its hidden text.")
     try:

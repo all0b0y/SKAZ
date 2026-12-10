@@ -79,7 +79,7 @@ describe('D: Mermaid diagrams through Pele', () => {
 
   it('“Ask the agent to fix” asks only when pressed, once, with the source and the error', async () => {
     const user = userEvent.setup();
-    const fix = vi.fn(async () => null);
+    const fix = vi.fn(async (_source: string, _error: string) => null);
     render(
       <DiagramFixProvider value={fix}>
         <MarkdownView className="kb-md" pieces={[fence('flowchart LR\n  A --> ')]} />
@@ -89,7 +89,7 @@ describe('D: Mermaid diagrams through Pele', () => {
     expect(fix).not.toHaveBeenCalled();
     await user.click(button);
     expect(fix).toHaveBeenCalledTimes(1);
-    const [source, error] = fix.mock.calls[0] as unknown as [string, string];
+    const [source, error] = fix.mock.calls[0] ?? [];
     expect(source).toBe('flowchart LR\n  A --> ');
     expect(error).toMatch(/line 3|Expecting|Parse error/i);
     // Asked: the button can't send the same request again.

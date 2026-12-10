@@ -84,8 +84,12 @@ const PREF_FILE = 'tray.json';
 
 export function readTrayPrefs(userDataDir: string): TrayPrefs {
   try {
-    const raw = JSON.parse(readFileSync(path.join(userDataDir, PREF_FILE), 'utf8')) as Partial<Record<keyof TrayPrefs, unknown>> | null;
-    return { closeQuits: raw?.closeQuits === true, hintShown: raw?.hintShown === true };
+    const raw: unknown = JSON.parse(readFileSync(path.join(userDataDir, PREF_FILE), 'utf8'));
+    const prefs = raw && typeof raw === 'object' ? raw : {};
+    return {
+      closeQuits: 'closeQuits' in prefs && prefs.closeQuits === true,
+      hintShown: 'hintShown' in prefs && prefs.hintShown === true,
+    };
   } catch {
     return { closeQuits: false, hintShown: false };
   }
@@ -126,7 +130,7 @@ export function trayMenuTemplate(status: string, actions: { open: () => void; qu
   ];
 }
 
-export function firstCloseHint(platform: NodeJS.Platform): { title: string; body: string } {
+export function firstCloseHint(platform: NodeJS.Platform) {
   const place = platform === 'darwin' ? 'menu bar' : 'tray';
   return {
     title: `SKAZ is still running in the ${place}`,

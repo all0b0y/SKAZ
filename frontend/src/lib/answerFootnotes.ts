@@ -39,10 +39,13 @@ export interface AnswerFootnotes {
 function partKeys(part: string, previous: string): { keys: Array<string>; prefix: string } | null {
   const numbers = [...part.matchAll(/\d{1,4}/g)].map((m) => Number(m[0]));
   const letters = new Set(part.toUpperCase().match(/[SP]/g) ?? []);
-  if (!numbers.length || letters.size > 1) { return null; }
+  const start = numbers[0];
+  if (start === undefined || letters.size > 1) { return null; }
   const prefix = [...letters][0] ?? previous;
   if (numbers.length >= 2 && DASH.test(part)) {
-    const [first, last] = [Math.min(numbers[0]!, numbers.at(-1)!), Math.max(numbers[0]!, numbers.at(-1)!)];
+    const end = numbers.at(-1) ?? start;
+    const first = Math.min(start, end);
+    const last = Math.max(start, end);
     return { keys: Array.from({ length: last - first + 1 }, (_, i) => `${prefix}${first + i}`), prefix };
   }
   return { keys: numbers.map((n) => `${prefix}${n}`), prefix };
@@ -56,11 +59,11 @@ export function answerFootnotes(content: string, citations: ReadonlyArray<Citati
     }
   });
   if (!byLabel.size) {
-    return { text: tidy(content.replace(LABEL_BLOCK, GAP)), footnotes: [], legacy: [...citations] };
+    return { text: tidy(content.replaceAll(LABEL_BLOCK, GAP)), footnotes: [], legacy: [...citations] };
   }
   const footnotes: Array<Footnote> = [];
   const numberOf = new Map<string, number>();
-  const text = content.replace(LABEL_BLOCK, (block) => {
+  const text = content.replaceAll(LABEL_BLOCK, (block) => {
     let prefix = 'S';
     const marks: Array<number> = [];
     for (const part of block.slice(1, -1).split(',')) {
@@ -74,7 +77,12 @@ export function answerFootnotes(content: string, citations: ReadonlyArray<Citati
       if (n === undefined) {
         n = footnotes.length + 1;
         numberOf.set(identity, n);
-        footnotes.push({ n, citations: indexes.map((i) => citations[i]!) });
+        const sources: Array<Citation> = [];
+        for (const index of indexes) {
+          const citation = citations[index];
+          if (citation) { sources.push(citation); }
+        }
+        footnotes.push({ n, citations: sources });
       }
       if (!marks.includes(n)) { marks.push(n); }
     }
@@ -87,7 +95,7 @@ export function answerFootnotes(content: string, citations: ReadonlyArray<Citati
  * mark to the word it follows, as a superscript would be. Only where a label stood: two spaces at a
  * line end (a Markdown line break) and spaces inside code stay as written. */
 function tidy(text: string): string {
-  return text.replace(new RegExp(`[ \\t]+(?=${MARK_OPEN})`, 'g'), '')
-    .replace(new RegExp(`[ \\t]*${GAP}[ \\t]*(?=[.,;:!?)]|$)`, 'gm'), '')
-    .replace(new RegExp(`[ \\t]*${GAP}`, 'g'), '');
+  return text.replaceAll(new RegExp(`[ \\t]+(?=${MARK_OPEN})`, 'g'), '')
+    .replaceAll(new RegExp(`[ \\t]*${GAP}[ \\t]*(?=[.,;:!?)]|$)`, 'gm'), '')
+    .replaceAll(new RegExp(`[ \\t]*${GAP}`, 'g'), '');
 }

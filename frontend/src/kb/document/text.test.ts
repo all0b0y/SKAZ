@@ -20,12 +20,12 @@ describe('wiki block text (QA C1, C2, C11)', () => {
   });
 
   it('an agent list "1. …; 2. …" in one paragraph keeps its first number', () => {
-    expect(blockMarkdown('1. [[Wiki/Notes/A|A]]; 2. [[Wiki/Notes/B|B]]', [], true)).toBe('1\\. A; 2. B');
+    expect(blockMarkdown('1. [[Wiki/Notes/A|A]]; 2. [[Wiki/Notes/B|B]]', [], true)).toBe(String.raw`1\. A; 2. B`);
     expect(blockMarkdown('1. my own list', [], false)).toBe('1. my own list');
   });
 
   it('a bracket in a label stays inside the link text', () => {
     expect(blockMarkdown('[[Wiki/Concepts/X|a [b c]]', [{ target: 'Wiki/Concepts/X', page: { id: 'x', kind: 'concept', title: 'X' } }]))
-      .toBe('[a \\[b c](skaz-page:x)');
+      .toBe(String.raw`[a \[b c](skaz-page:x)`);
   });
 });

@@ -24,7 +24,8 @@ describe('Live settings (package 2)', () => {
     // The gear opens the section with the problem.
     expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
     const titles = await within(dialog).findAllByText('Hermes Agent isn’t installed.');
-    const banner = titles.map((t) => t.closest('.kb-banner')).find(Boolean) as HTMLElement;
+    const banner = titles.map((t) => t.closest<HTMLElement>('.kb-banner')).find(Boolean);
+    if (!banner) { throw new Error('Health banner missing'); }
     expect(banner).toHaveTextContent('Still works: Codex and Claude Code keep working.');
     expect(banner).toHaveTextContent('Stopped: Chats can’t use Hermes.');
     await user.click(within(banner).getByRole('button', { name: 'Install' }));
@@ -135,7 +136,7 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/wiki', body: { auto_add_text: true } })));
     await user.click(within(row(dialog, 'Find connections in the background')).getByRole('switch'));
     const ask = await screen.findByRole('dialog', { name: 'Look for connections in the background?' });
-    expect(fake.calls.some((c) => (c.body as Record<string, unknown> | undefined)?.background_connections !== undefined)).toBe(false);
+    expect(fake.calls.some((c) => typeof c.body === 'object' && c.body !== null && 'background_connections' in c.body && c.body.background_connections !== undefined)).toBe(false);
     await user.click(within(ask).getByRole('button', { name: 'Allow' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ body: { background_connections: true } })));
     await user.click(within(row(dialog, 'Find connections now')).getByRole('button', { name: 'Find now' }));
@@ -171,7 +172,8 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
     expect(consent).toHaveTextContent('Audio of recordings, imports and dictation → Soniox (cloud speech recognition)');
     // The plate offers the consent as an explicit action.
-    const plate = (await within(dialog).findByText('Sending audio to Soniox is off')).closest('.kb-banner') as HTMLElement;
+    const plate = (await within(dialog).findByText('Sending audio to Soniox is off')).closest<HTMLElement>('.kb-banner');
+    if (!plate) { throw new Error('Cloud consent banner missing'); }
     await user.click(within(plate).getByRole('button', { name: 'Allow sending audio to Soniox' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/settings/health/speech-soniox-consent/allow_soniox' })));
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
@@ -181,7 +183,7 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/speech', body: { cloud_consent: false } })));
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
     expect(await within(dialog).findByText('Sending audio to Soniox is off')).toBeInTheDocument();
-    const puts = () => fake.calls.filter((c) => c.path === '/kb/settings/speech' && (c.body as Record<string, unknown> | undefined)?.cloud_consent === true);
+    const puts = () => fake.calls.filter((c) => c.path === '/kb/settings/speech' && typeof c.body === 'object' && c.body !== null && 'cloud_consent' in c.body && c.body.cloud_consent === true);
     await user.click(toggle);
     const ask = await screen.findByRole('dialog', { name: 'Send audio to Soniox?' });
     expect(ask).toHaveTextContent('Soniox');

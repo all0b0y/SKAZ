@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { errorText } from '../api/client';
 import { Button, Modal } from '../ui';
 import { useServices } from '../state/context';
@@ -15,21 +14,24 @@ const folderName = (path: string) => path.split('/').filter(Boolean).pop() ?? pa
  * library; a non-empty one only after a yes), then `POST /kb/export/items` writes one file per item.
  * `run` is null where the host can't choose a folder (outside the desktop app).
  */
-export function useExportItems(): { run: ((items: Array<ExportRef>) => void) | null; dialog: ReactNode } {
+export function useExportItems() {
   const { bridge, client, ui } = useServices();
   const [confirm, setConfirm] = useState<{ path: string; entries: number; items: Array<ExportRef> } | null>(null);
   const toast = ui.getState().showToast;
 
   const write = async (path: string, items: Array<ExportRef>, overwrite: boolean) => {
     try {
-      const res = await client.call('POST /kb/export/items', { body: { path, items, overwrite } });
+      const body = { path, items, overwrite };
+      const res = bridge.bbExportItems && items.some((item) => item.type === 'chat')
+        ? await bridge.bbExportItems(body)
+        : await client.call('POST /kb/export/items', { body });
       const result = { done: res.written.map((w) => w.id), skipped: res.skipped.map((s) => ({ id: s.id, reason: s.reason })) };
       const where = folderName(path);
       toast({
         text: res.skipped.length ? `${resultText('Exported', result, 'file')} · in «${where}»` : `Exported ${countOf(res.written.length, 'file')} to «${where}»`,
         tone: res.skipped.length ? 'problem' : 'done',
         action: bridge.showInFinder && res.written.length
-          ? { label: 'Show in Finder', run: () => void bridge.showInFinder!({ kind: 'export', path }).catch(() => false) } : undefined,
+          ? { label: 'Show in Finder', run: () => void bridge.showInFinder?.({ kind: 'export', path }).catch(() => false) } : undefined,
       });
     } catch (error) {
       toast({ text: `Couldn’t export: ${errorText(error)}`, tone: 'problem' });
@@ -66,5 +68,5 @@ export function useExportItems(): { run: ((items: Array<ExportRef>) => void) | n
       )}
     </Modal>
   );
-  return { run: bridge.chooseExportFolder ? (items) => void run(items) : null, dialog };
+  return { run: bridge.chooseExportFolder ? (items: Array<ExportRef>) => void run(items) : null, dialog };
 }

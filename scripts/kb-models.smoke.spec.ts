@@ -72,7 +72,8 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({

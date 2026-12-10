@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 export function findScrollTarget(container: HTMLElement, key: string): HTMLElement | null {
-  return container.querySelector<HTMLElement>(`[data-target-key="${key.replace(/["\\]/g, '\\$&')}"]`);
+  return container.querySelector<HTMLElement>(`[data-target-key="${key.replaceAll(/["\\]/g, String.raw`\$&`)}"]`);
 }
 
 /**

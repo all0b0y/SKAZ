@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { useServices } from '../state/context';
+import type { KbServices } from '../state/context';
 import { useMotionLevel } from '../ui/motionLevel';
 import { springEasing } from '../ui/ActiveTab';
 import { sessionSlot } from './session';
@@ -44,7 +45,7 @@ export const ENTRANCE_LISTS: ReadonlySet<string> = new Set(['chats', 'materials'
 
 interface StartClaim { id: string | null; shown: string | null }
 
-function startClaim(owner: object, shown: string | null): StartClaim {
+function startClaim(owner: KbServices, shown: string | null): StartClaim {
   return sessionSlot<StartClaim>(owner, START_LIST, () => ({ id: shown !== null && ENTRANCE_LISTS.has(shown) ? shown : null, shown })).value;
 }
 
@@ -62,7 +63,7 @@ export function useStartList(shown: string | null): void {
 }
 
 /** True once, for the start list's first load; false for every other list and every later load. */
-function takeStart(owner: object, id: string): boolean {
+function takeStart(owner: KbServices, id: string): boolean {
   const claim = startClaim(owner, null);
   if (claim.id !== id) { return false; }
   claim.id = null;
@@ -76,19 +77,21 @@ function items(host: HTMLElement): Array<HTMLElement> {
   return all.filter((el) => el.getBoundingClientRect().top < box.bottom);
 }
 
+const delayOf = (i: number) => Math.min(i, ENTRANCE_MAX_STEPS) * ENTRANCE_STEP_MS;
+
+const entranceTiming = (i: number): KeyframeAnimationOptions => ({
+  duration: ENTRANCE_SPRING.duration, easing: ENTRANCE_SPRING.easing, delay: delayOf(i), fill: 'backwards', id: ENTRANCE_ID,
+});
+
 function playEntrance(host: HTMLElement) {
   const list = items(host);
-  const delayOf = (i: number) => Math.min(i, ENTRANCE_MAX_STEPS) * ENTRANCE_STEP_MS;
   const frames = [{ opacity: 0, transform: `translateY(${ENTRANCE_RISE_PX}px)` }, { opacity: 1, transform: 'none' }];
-  const timing = (i: number): KeyframeAnimationOptions => ({
-    duration: ENTRANCE_SPRING.duration, easing: ENTRANCE_SPRING.easing, delay: delayOf(i), fill: 'backwards', id: ENTRANCE_ID,
-  });
-  list.forEach((el, i) => { if (typeof el.animate === 'function') { el.animate(frames, timing(i)); } });
+  list.forEach((el, i) => { if (typeof el.animate === 'function') { el.animate(frames, entranceTiming(i)); } });
   // The open row's tab (bridge / soft tile) is drawn apart from its row: it comes with that row.
   for (const layer of host.querySelectorAll<HTMLElement>('.kb-tablayer')) {
     const open = layer.parentElement?.querySelector<HTMLElement>('[data-tab-key].is-current');
     const at = open ? list.findIndex((el) => el === open || el.contains(open)) : -1;
-    if (at >= 0 && typeof layer.animate === 'function') { layer.animate(frames, timing(at)); }
+    if (at >= 0 && typeof layer.animate === 'function') { layer.animate(frames, entranceTiming(at)); }
   }
 }
 

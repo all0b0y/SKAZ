@@ -8,6 +8,7 @@ import { createFakeKb } from '../../api/fake';
 import { contractFixtures as f } from '../../api/fake/fixtures';
 import { KbClient } from '../../api/client';
 import { createServices } from '../../state/context';
+import { createFakeBridge } from '../../test/fakeBridge';
 import { createExploreClients } from '../types';
 
 export const topic = (id: string, name: string, materials: number, extra: Partial<KbArea> = {}): KbArea => ({
@@ -16,7 +17,8 @@ export const topic = (id: string, name: string, materials: number, extra: Partia
   wiki_share: materials / 93, has_children: false, depth: materials ? 'medium' : 'empty', gap_reason: null,
   ...extra,
 });
-export const roots = [topic('ai', 'AI agents', 60, { has_children: true }), topic('ml', 'ML', 25),
+const ai = topic('ai', 'AI agents', 60, { has_children: true });
+export const roots = [ai, topic('ml', 'ML', 25),
   topic('business', 'Business communication', 6), topic('tiny-a', 'Mechanics', 1), topic('tiny-b', 'Writing', 1)];
 export const children = [topic('agents', 'Agent harnesses', 40, { parent_id: 'ai' }), topic('attention', 'Attention', 20, { parent_id: 'ai' })];
 export const mapFixture = (extra: Partial<KbAreaMap> = {}): KbAreaMap => ({
@@ -34,21 +36,30 @@ export const candidate = (id: string, outcome: KbFunnelCandidate['outcome'], rea
   outcome, reason, overridden: false,
 });
 
+function fixtureArea(id: string): KbArea {
+  const area = [...roots, ...children].find((candidate) => candidate.id === id);
+  if (!area) { throw new Error(`Missing fixture topic ${id}`); }
+  return area;
+}
+
 export function ex2Kb() {
   const kb = createFakeKb('home');
-  kb.areas.map = vi.fn(async (query = {}) => query.parent_id === 'ai'
-    ? mapFixture({ parent_id: 'ai', breadcrumbs: [roots[0]!], areas: children }) : mapFixture());
+  kb.areas.map = vi.fn<typeof kb.areas.map>(async (query = {}) => query.parent_id === 'ai'
+    ? mapFixture({ parent_id: 'ai', breadcrumbs: [ai], areas: children }) : mapFixture());
   kb.areas.opened = vi.fn(async () => ({ ok: true as const }));
-  kb.areas.materials = vi.fn(async () => ({ ...f.KbAreaMaterials, materials: [{ ...f.KbAreaMaterials.materials[0]!, title: 'Local meeting notes', material_id: 'meeting' }], next_cursor: null }));
-  kb.areas.update = vi.fn(async (id, body) => ({ ...[...roots, ...children].find((a) => a.id === id)!, ...body } as KbArea));
-  kb.areas.create = vi.fn(async (body) => topic('created', body.name, 0, { parent_id: body.parent_id ?? null }));
+  kb.areas.materials = vi.fn(async () => ({ ...f.KbAreaMaterials, materials: [material('meeting', 'Local meeting notes')], next_cursor: null }));
+  kb.areas.update = vi.fn<typeof kb.areas.update>(async (id, body) => {
+    const area = fixtureArea(id);
+    return { ...area, name: body.name ?? area.name, hidden: body.hidden ?? area.hidden, pinned: body.pinned ?? area.pinned };
+  });
+  kb.areas.create = vi.fn<typeof kb.areas.create>(async (body) => topic('created', body.name, 0, { parent_id: body.parent_id ?? null }));
   kb.explore.jobs = vi.fn(async () => ({ jobs: [] }));
   kb.explore.run = vi.fn(async () => runFixture());
   kb.explore.findings = vi.fn(async () => ({ ...f.KbFindings, groups: [], covered_count: 0, next_cursor: null, full_text_key_hint_count: 0 }));
   kb.explore.start = vi.fn(async () => runFixture({ state: 'running', stage: 'collect' }));
   const topics = {
     sort: vi.fn(async () => ({ state: 'running' as const, job_id: 'sort-1', done: 0, total: 93, engine: 'codex', reason_code: null })),
-    merge: vi.fn(async (_id: string, intoId: string) => [...roots, ...children].find((a) => a.id === intoId)!),
+    merge: vi.fn(async (_id: string, intoId: string) => fixtureArea(intoId)),
     move: vi.fn(async (materialId: string, areaId: string) => ({ material_id: materialId, area_id: areaId, origin: 'user' as const })),
   };
   const discovery = {
@@ -110,7 +121,11 @@ export interface ExploreWorld {
   failing: Record<string, { status: number; detail: string; code?: string }>;
 }
 
-const material = (id: string, title: string, concepts: number): KbAreaMaterial => ({ ...f.KbAreaMaterials.materials[0]!, material_id: id, title, concepts });
+function material(id: string, title: string, concepts?: number): KbAreaMaterial {
+  const [seed] = f.KbAreaMaterials.materials;
+  if (!seed) { throw new Error('Missing fixture area material'); }
+  return { ...seed, material_id: id, title, ...(concepts !== undefined && { concepts }) };
+}
 
 /** The wiki of the prototype in small: six topics, one with subtopics and a leaf with materials. */
 export function exploreWorld(over: Partial<ExploreWorld> = {}): ExploreWorld {
@@ -140,14 +155,14 @@ const unseenOf = (world: ExploreWorld, runId: string): number => world.findings.
 /** Answers the Explore routes from the world; any other route is refused like the IPC policy refuses it. */
 export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonResponse<unknown> {
   const { method, path } = req;
-  const query = (req.query ?? {}) as Record<string, string | number | boolean | undefined>;
-  const body = (req.body ?? {}) as Record<string, unknown>;
+  const query = req.query ?? {};
+  const body = typeof req.body === 'object' && req.body !== null ? req.body : {};
   const failure = world.failing[`${method} ${path}`];
   if (failure) { return { ok: false, ...failure }; }
 
   if (method === 'GET' && path === '/kb/explore/searches') { return ok({ items: world.searches, parallel_limit: world.parallelLimit }); }
   if (method === 'GET' && path === '/kb/explore/map') {
-    const parent = (query.parent_id as string | undefined) ?? null;
+    const parent = typeof query.parent_id === 'string' ? query.parent_id : null;
     const trail: Array<KbArea> = [];
     for (let id = parent; id;) {
       const a = world.areas.find((x) => x.id === id);
@@ -161,20 +176,23 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
     });
   }
   let m = /^\/kb\/explore\/areas\/([^/]+)\/materials$/.exec(path);
-  if (method === 'GET' && m) { return ok({ materials: world.materials[m[1]!] ?? [], not_checked_count: 0, next_cursor: null }); }
+  if (method === 'GET' && m) { return ok({ materials: world.materials[m[1] ?? ''] ?? [], not_checked_count: 0, next_cursor: null }); }
   if (method === 'POST' && /^\/kb\/explore\/areas\/[^/]+\/opened$/.test(path)) { return ok(f.KbAcknowledged); }
   m = /^\/kb\/explore\/areas\/([^/]+)$/.exec(path);
   if (method === 'PATCH' && m) {
-    const area = world.areas.find((a) => a.id === m![1]);
+    const [, id] = m;
+    const area = world.areas.find((a) => a.id === id);
     if (!area) { return { ok: false, status: 404, detail: 'No such topic.' }; }
     Object.assign(area, body);
     return ok(area);
   }
   m = /^\/kb\/explore\/areas\/([^/]+)\/merge$/.exec(path);
   if (method === 'POST' && m) {
-    const into = world.areas.find((a) => a.id === body.into_id);
+    const [, id] = m;
+    const intoId = 'into_id' in body ? body.into_id : undefined;
+    const into = world.areas.find((a) => a.id === intoId);
     if (!into) { return { ok: false, status: 404, detail: 'No such topic.' }; }
-    world.areas = world.areas.filter((a) => a.id !== m![1]).map((a) => (a.parent_id === m![1] ? { ...a, parent_id: into.id } : a));
+    world.areas = world.areas.filter((a) => a.id !== id).map((a) => (a.parent_id === id ? { ...a, parent_id: into.id } : a));
     return ok(into);
   }
   if (method === 'POST' && path === '/kb/explore/topics/sort') { return ok({ ...f.KbTopicLabelling, state: 'running', job_id: 'sort-1', done: 0, total: 93 }); }
@@ -182,16 +200,16 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
   if (method === 'GET' && /^\/kb\/freshness\/weekly-checks\/[^/]+$/.test(path)) { return ok(world.weeklyCheck); }
 
   if (method === 'GET' && path === '/kb/explore/findings') {
-    const show = (query.show as string | undefined) ?? 'active';
+    const show = query.show ?? 'active';
     const wanted = (x: KbFinding) => (show === 'active' ? x.state === 'new' || x.state === 'seen' || x.state === 'importing' : x.state === show);
     const list = world.findings.filter((x) => x.run_id === query.run_id && wanted(x) && !(query.free_only && x.access === 'paid'));
     return ok({ groups: [{ task_id: null, task_title: null, task_state: null, updated_at: null, findings: list }], covered_count: 0, next_cursor: null, checked_at: null, full_text_key_hint_count: 0 });
   }
   m = /^\/kb\/explore\/findings\/([^/]+)\/(seen|dismiss|restore|materials|discuss)$/.exec(path);
   if (method === 'POST' && m) {
-    const finding = world.findings.find((x) => x.id === m![1]);
+    const [, id, action] = m;
+    const finding = world.findings.find((x) => x.id === id);
     if (!finding) { return { ok: false, status: 404, detail: 'No such paper.' }; }
-    const action = m[2]!;
     if (action === 'seen' && finding.state === 'new') { finding.state = 'seen'; }
     if (action === 'dismiss') { finding.state = 'dismissed'; }
     if (action === 'restore') { finding.state = 'seen'; }
@@ -211,20 +229,24 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
 
   m = /^\/kb\/explore\/searches\/([^/]+)\/name$/.exec(path);
   if (method === 'PUT' && m) {
-    const search = world.searches.find((s) => s.id === m![1]);
+    const [, id] = m;
+    const search = world.searches.find((s) => s.id === id);
     if (!search) { return { ok: false, status: 404, detail: 'No such search.' }; }
-    search.name = String(body.name);
+    search.name = String('name' in body ? body.name : undefined);
     return ok(search);
   }
   m = /^\/kb\/explore\/searches\/([^/]+)$/.exec(path);
   if (method === 'DELETE' && m) {
-    world.searches = world.searches.filter((s) => s.id !== m![1]);
+    const [, id] = m;
+    world.searches = world.searches.filter((s) => s.id !== id);
     return ok(f.KbAcknowledged);
   }
   if (method === 'POST' && path === '/kb/explore/runs') {
-    const area = world.areas.find((a) => a.id === body.area_id);
-    const search = searchFixture(`run-${world.searches.length + 1}`, String(body.query || area?.name || 'All your topics'), {
-      area_id: (body.area_id as string | null | undefined) ?? null, query: String(body.query ?? ''), state: 'running', stage: 'collect',
+    const areaId = 'area_id' in body && typeof body.area_id === 'string' ? body.area_id : null;
+    const text = 'query' in body ? body.query : undefined;
+    const area = world.areas.find((a) => a.id === areaId);
+    const search = searchFixture(`run-${world.searches.length + 1}`, String(text || area?.name || 'All your topics'), {
+      area_id: areaId, query: String(text ?? ''), state: 'running', stage: 'collect',
       found: 0, fit: 0, new: 0, no_text: 0, unseen: 0,
     });
     world.searches = [search, ...world.searches];
@@ -241,18 +263,25 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
   return { ok: false, status: 0, detail: `method/path not allowed: ${method} ${path}` };
 }
 
+function exploreBridge(world: ExploreWorld) {
+  const fake = createFakeBridge();
+  fake.requestMock.mockImplementation(async (req) => serveExplore(world, req));
+  return fake;
+}
+
 /** The fake bridge, the app's services over it, and the real Explore clients — for one test. */
 export function exploreHarness(world: ExploreWorld = exploreWorld()) {
-  const request = vi.fn(async (req: BridgeRequest) => serveExplore(world, req));
-  const bridge = { request } as unknown as Parameters<typeof createServices>[0];
+  const fake = exploreBridge(world);
+  const request = fake.requestMock;
+  const bridge = { request: fake.bridge.request };
   const services = createServices(bridge, null, { capture: null });
   return { world, request, bridge, services, clients: createExploreClients(services.client) };
 }
 
 /** The same without the app's services: the clients alone, for the pieces that take `ExploreClient`s. */
 export function exploreClients(world: ExploreWorld = exploreWorld()) {
-  const request = vi.fn(async (req: BridgeRequest) => serveExplore(world, req));
-  return { world, request, clients: createExploreClients(new KbClient({ request } as never)) };
+  const fake = exploreBridge(world);
+  return { world, request: fake.requestMock, clients: createExploreClients(new KbClient({ request: fake.bridge.request })) };
 }
 
 /** The requests the fake bridge saw for `METHOD /path` (a string, or a pattern for ids and queries). */

@@ -57,11 +57,13 @@ export function useReplyAnchors(
     setState((prev) => reduceAnchors(prev, event));
   }, []);
   const idsRef = useRef(replyIds);
-  idsRef.current = replyIds;
   const reducedRef = useRef(options.reducedMotion ?? false);
-  reducedRef.current = options.reducedMotion ?? false;
   const frozenRef = useRef(options.frozen ?? false);
-  frozenRef.current = options.frozen ?? false;
+  useLayoutEffect(() => {
+    idsRef.current = replyIds;
+    reducedRef.current = options.reducedMotion ?? false;
+    frozenRef.current = options.frozen ?? false;
+  }, [replyIds, options.reducedMotion, options.frozen]);
 
   // The ordered reply ids are host-derived (chat.messages → assistant ids); the reducer's
   // identity guard keeps a fresh array with the same elements a no-op.

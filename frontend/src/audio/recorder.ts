@@ -89,7 +89,7 @@ async function openMicrophone(deviceId: string | undefined): Promise<MediaStream
   try {
     return await navigator.mediaDevices.getUserMedia(microphoneConstraints(deviceId));
   } catch (error) {
-    const name = (error as { name?: string }).name;
+    const name = typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined;
     if (!deviceId || (name !== 'OverconstrainedError' && name !== 'NotFoundError')) {
       throw error;
     }
@@ -106,7 +106,7 @@ async function openSystemAudio(): Promise<MediaStream> {
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({ audio: { ...RAW_AUDIO }, video: false });
   } catch (error) {
-    const name = (error as { name?: string }).name;
+    const name = typeof error === 'object' && error !== null && 'name' in error ? error.name : undefined;
     throw new SystemAudioUnavailable(
       name === 'NotAllowedError' || name === 'SecurityError' ? 'denied'
         : name === 'NotSupportedError' || name === 'TypeError' ? 'unsupported' : 'failed',
@@ -349,7 +349,7 @@ export class AudioRecorder {
     let sum = 0;
     let peak = 0;
     for (let i = 0; i < frame.length; i += 1) {
-      const v = frame[i]!;
+      const v = frame[i] ?? Number.NaN;
       sum += v * v;
       const abs = Math.abs(v);
       if (abs > peak) {
@@ -470,7 +470,8 @@ export class AudioRecorder {
   }
 
   private awaitWorkletBarrier(): Promise<boolean> {
-    if (!this.worklet) {
+    const worklet = this.worklet;
+    if (!worklet) {
       return Promise.resolve(true);
     }
     const id = ++this.barrierId;
@@ -483,7 +484,7 @@ export class AudioRecorder {
       const timer = window.setTimeout(() => finish(false), BARRIER_TIMEOUT_MS);
       this.barrierWaiters.set(id, () => finish(true));
       try {
-        this.worklet!.port.postMessage({ type: 'barrier', id });
+        worklet.port.postMessage({ type: 'barrier', id });
       } catch {
         finish(false);
       }

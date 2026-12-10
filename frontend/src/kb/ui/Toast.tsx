@@ -107,7 +107,8 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
     sync();
   };
   const onBlur = (id: number, event: FocusEvent<HTMLElement>) => {
-    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) {
+    if (event.relatedTarget && Object.prototype.isPrototypeOf.call(Node.prototype, event.relatedTarget)
+      && Node.prototype.contains.call(event.currentTarget, event.relatedTarget)) {
       return;
     }
     hold(id, 'focus', false);
@@ -133,7 +134,7 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
             <span className="kb-toast__countdown" aria-hidden="true">· {Math.max(0, Math.ceil(remaining() / 1000))} s</span>
           )}
           {toast.action && (
-            <button type="button" className="kb-toast__action" onClick={() => { const run = toast.action!.run; onCloseRef.current(); run(); }}>
+            <button type="button" className="kb-toast__action" onClick={() => { const run = toast.action?.run; if (run) { onCloseRef.current(); run(); } }}>
               {toast.action.label}
             </button>
           )}

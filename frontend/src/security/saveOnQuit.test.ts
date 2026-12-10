@@ -14,6 +14,33 @@ function fixture() {
   return { controller: new QuitController(deps), deps, resolve };
 }
 
+function quiet(unsent = false) {
+  const f = fixture();
+  const order: Array<string> = [];
+  const deps = {
+    ...f.deps,
+    hasUnsentAudio: () => unsent,
+    hideWindow: vi.fn(() => { order.push('hide'); }),
+    showWindow: vi.fn(() => { order.push('show'); }),
+    confirmDiscard: vi.fn(() => { order.push('confirm'); return false; }),
+  };
+  return { controller: new QuitController(deps), deps, resolve: f.resolve, order };
+}
+
+function relaunching() {
+  const f = fixture();
+  const order: Array<string> = [];
+  const deps = {
+    ...f.deps,
+    hasUnsentAudio: () => false,
+    stopBackend: vi.fn(async () => { order.push('stop'); }),
+    relaunch: vi.fn(() => { order.push('relaunch'); }),
+    quit: vi.fn(() => { order.push('quit'); }),
+    confirmDiscard: vi.fn(() => false),
+  };
+  return { controller: new QuitController(deps), deps, resolve: f.resolve, order };
+}
+
 describe('save-on-quit lifecycle', () => {
   it('blocks repeated quit and close while saving and stops backend only after the save ACK', async () => {
     const f = fixture();
@@ -59,19 +86,6 @@ describe('save-on-quit lifecycle', () => {
 // The user's rule: SKAZ is gone from the screen within 200 ms of a close. With no audio at risk the window
 // hides at once and saving + stopping the backend finish unseen; with audio at risk it stays as before.
 describe('the window leaves at once when nothing is at risk', () => {
-  function quiet(unsent = false) {
-    const f = fixture();
-    const order: Array<string> = [];
-    const deps = {
-      ...f.deps,
-      hasUnsentAudio: () => unsent,
-      hideWindow: vi.fn(() => { order.push('hide'); }),
-      showWindow: vi.fn(() => { order.push('show'); }),
-      confirmDiscard: vi.fn(() => { order.push('confirm'); return false; }),
-    };
-    return { controller: new QuitController(deps), deps, resolve: f.resolve, order };
-  }
-
   it.each(['close', 'quit'] as const)('hides synchronously on %s, before the save ACK, then quits', async (how) => {
     const f = quiet();
     if (how === 'close') { f.controller.onWindowClose(); } else { f.controller.onBeforeQuit(); }
@@ -106,20 +120,6 @@ describe('the window leaves at once when nothing is at risk', () => {
 // The user's rule: a fast relaunch (Dock click, second launch) while the hidden window is still shutting down
 // must not be lost, and the new SKAZ may start only after this one — backend included — has fully exited.
 describe('a launch during the shutdown relaunches after the old process is gone', () => {
-  function relaunching() {
-    const f = fixture();
-    const order: Array<string> = [];
-    const deps = {
-      ...f.deps,
-      hasUnsentAudio: () => false,
-      stopBackend: vi.fn(async () => { order.push('stop'); }),
-      relaunch: vi.fn(() => { order.push('relaunch'); }),
-      quit: vi.fn(() => { order.push('quit'); }),
-      confirmDiscard: vi.fn(() => false),
-    };
-    return { controller: new QuitController(deps), deps, resolve: f.resolve, order };
-  }
-
   it('is not consumed while running: the caller shows the window as before', () => {
     const f = relaunching();
     expect(f.controller.onLaunchRequest()).toBe(false);

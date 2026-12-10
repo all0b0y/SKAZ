@@ -11,13 +11,14 @@ export function CompareBlock({ block, blockId }: { block: KbCompareBlock; blockI
   const messageId = useAnswerId();
   const labels = ['Row label', ...block.columns];
   const { widths, handle } = useColumnWidths(`${messageId ?? ''}:${blockId}`, labels.length, table);
+  const style: React.CSSProperties = { minWidth: labels.length * MIN_COLUMN_WIDTH };
+  if (widths) { style.width = widths.reduce((sum, n) => sum + n, 0); }
   const grip = (index: number) => <button type="button" className="kb-blk-cmp__resize" {...handle(index)}
     aria-label={`Resize ${labels[index]} column`}
     title="Drag or use arrow keys to resize. Double-click to reset this table." />;
   return (
     <div className="kb-blk-cmp__wrap">
-      <table ref={table} className="kb-blk-cmp" style={{ minWidth: labels.length * MIN_COLUMN_WIDTH,
-        ...(widths ? { width: widths.reduce((sum, n) => sum + n, 0) } : {}) }}>
+      <table ref={table} className="kb-blk-cmp" style={style}>
         <colgroup>{labels.map((_, i) => <col key={i} style={widths ? { width: widths[i] } : undefined} />)}</colgroup>
         <thead>
           <tr><th scope="col" aria-label="Row label">{grip(0)}</th>{block.columns.map((column, i) => (

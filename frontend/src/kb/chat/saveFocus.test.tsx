@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import type { BridgeRequest, JsonResponse } from '../../api/bridge';
 import { chatMessage, serveFake } from '../test/fakeKb';
+import { createFakeBridge } from '../test/fakeBridge';
 import { chatWorld, studyWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 
@@ -62,7 +63,8 @@ it('keeps a newer Study event and the sibling stream after cancelling wiki shapi
   const deliverEvents = gate();
   const stopCalls: Array<string> = [];
   const messagePath = `/kb/chats/${chat.id}/messages/${selected.id}`;
-  const request = async <T,>(req: BridgeRequest): Promise<JsonResponse<T>> => {
+  const fake = createFakeBridge(world);
+  fake.requestMock.mockImplementation(async (req: BridgeRequest): Promise<JsonResponse<unknown>> => {
     if (req.method === 'GET' && req.path === `/kb/chats/${chat.id}/events`) { await deliverEvents.ready; }
     if (req.method === 'POST' && req.path === `${messagePath}/save`) {
       await save.ready;
@@ -75,12 +77,12 @@ it('keeps a newer Study event and the sibling stream after cancelling wiki shapi
       save.release();
       await stopResponse.ready;
       stopReturned.release();
-      return { ok: true, status: 200, data: snapshot as T };
+      return { ok: true, status: 200, data: snapshot };
     }
-    return (serveFake(world, req) ?? { ok: false, status: 404, detail: 'Fixture route unavailable' }) as JsonResponse<T>;
-  };
+    return serveFake(world, req) ?? { ok: false, status: 404, detail: 'Fixture route unavailable' };
+  });
 
-  const { services } = renderKb({ world, bridge: { request } });
+  const { services } = renderKb({ world, bridge: { request: fake.bridge.request } });
   await user.click(await within(screen.getByRole('region', { name: 'Chats' }))
     .findByRole('button', { name: /Lecture 8 — cards/ }));
   const deck = within(await screen.findByRole('region', { name: 'Flashcards: Lecture 8' }));

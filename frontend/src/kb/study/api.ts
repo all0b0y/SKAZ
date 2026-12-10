@@ -48,6 +48,8 @@ export const PRACTICE: ReadonlySet<StudyMode> = new Set(['hard', 'quick10', 'all
 
 export const isStudyPart = (p: { type: string }): p is KbStudyPart => p.type === 'study';
 
+interface UnclearQuery { chat_id?: string; page_id?: string }
+
 export const studyApi = {
   read: (c: KbClient, id: string) => c.call('GET /kb/study/{block_id}', { path: { block_id: id } }),
   move: (c: KbClient, id: string, body: KbStudyMove) => c.call('PATCH /kb/study/{block_id}', { path: { block_id: id }, body }),
@@ -68,11 +70,17 @@ export const studyApi = {
   count: (c: KbClient, id: string, itemId: string, ideaId: string, counted: boolean) =>
     c.call('POST /kb/study/{block_id}/count', { path: { block_id: id }, body: { item_id: itemId, idea_id: ideaId, counted } }),
   /** P3-b: what is marked «Unclear» in a chat's scope (its folders or the whole library), or on a page. */
-  unclear: (c: KbClient, where: { chatId?: string; pageId?: string }) =>
-    c.call('GET /kb/study/unclear', { query: { ...(where.chatId ? { chat_id: where.chatId } : {}), ...(where.pageId ? { page_id: where.pageId } : {}) } }),
+  unclear: (c: KbClient, where: { chatId?: string; pageId?: string }) => {
+    const query: UnclearQuery = {};
+    if (where.chatId) { query.chat_id = where.chatId; }
+    if (where.pageId) { query.page_id = where.pageId; }
+    return c.call('GET /kb/study/unclear', { query });
+  },
   /** «Clear now»: the user clears these marks (the agent never does). */
-  clearUnclear: (c: KbClient, itemIds: Array<string>, chatId?: string) =>
-    c.call('POST /kb/study/unclear/clear', { body: { item_ids: itemIds }, ...(chatId ? { query: { chat_id: chatId } } : {}) }),
+  clearUnclear: (c: KbClient, itemIds: Array<string>, chatId?: string) => {
+    const body = { item_ids: itemIds };
+    return c.call('POST /kb/study/unclear/clear', chatId ? { body, query: { chat_id: chatId } } : { body });
+  },
   finish: (c: KbClient, id: string) => c.call('POST /kb/study/{block_id}/finish', { path: { block_id: id } }),
   retake: (c: KbClient, id: string, mistakesOnly: boolean) =>
     c.call('POST /kb/study/{block_id}/retake', { path: { block_id: id }, body: { mistakes_only: mistakesOnly } }),

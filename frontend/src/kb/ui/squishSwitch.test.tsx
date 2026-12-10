@@ -8,15 +8,15 @@ import { Segmented, Switch, SQUISH_MS } from './Controls';
 interface FakeAnimation { el: HTMLElement; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
 function stubAnimate() {
   const played: Array<FakeAnimation> = [];
-  (HTMLElement.prototype as unknown as { animate?: unknown }).animate = function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
+  Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, writable: true, value: function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
     played.push({ el: this, frames, opts });
     return { cancel: vi.fn(), finish: vi.fn() };
-  };
+  } });
   return played;
 }
 
 afterEach(() => {
-  delete (HTMLElement.prototype as unknown as { animate?: unknown }).animate;
+  Reflect.deleteProperty(HTMLElement.prototype, 'animate');
   delete document.documentElement.dataset.motion;
 });
 
@@ -25,6 +25,11 @@ function Harness({ start = false }: { start?: boolean }) {
   return <Switch label="Sounds" checked={on} onChange={setOn} />;
 }
 const knobAnims = (played: Array<FakeAnimation>) => played.filter((a) => a.el.classList.contains('kb-switch__knob'));
+
+function Seg() {
+  const [v, setV] = useState<'a' | 'b'>('a');
+  return <Segmented label="View" value={v} onChange={setV} options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} />;
+}
 
 describe('SquishSwitch (B10)', () => {
   it('nothing plays on the first render', () => {
@@ -70,10 +75,6 @@ describe('SquishSwitch (B10)', () => {
 
   it('the segmented control is unchanged: no knob animation', () => {
     const played = stubAnimate();
-    function Seg() {
-      const [v, setV] = useState<'a' | 'b'>('a');
-      return <Segmented label="View" value={v} onChange={setV} options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} />;
-    }
     render(<Seg />);
     fireEvent.click(screen.getByRole('radio', { name: 'B' }));
     expect(knobAnims(played)).toHaveLength(0);

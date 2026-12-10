@@ -158,7 +158,8 @@ class UpdateGate:
             self._signal()
 
 
-def guard(engine: Any, gate: UpdateGate) -> None:
+def guard(engine: Any, gate: UpdateGate, *,
+          refuse_route: Callable[[AgentTurn], Awaitable[str | None]] | None = None) -> None:
     """Route every run of ``engine`` through ``gate`` (the instance's ``run`` / ``interrupt``).
 
     A run waiting for an update ends with "Stopped." when it is interrupted meanwhile (or before its
@@ -177,13 +178,18 @@ def guard(engine: Any, gate: UpdateGate) -> None:
             with contextlib.suppress(Exception):
                 await cast(Callable[[], Awaitable[object]], closer)()
 
+    def unlist(turn: AgentTurn, stop: asyncio.Event) -> None:
+        if waiting.get(turn.run_id) is stop:
+            del waiting[turn.run_id]
+
     async def counted(turn: AgentTurn, stop: asyncio.Event) -> AsyncIterator[AgentEvent]:
         try:
             entered = await gate.enter(engine_id, stop, turn.run_id)  # at once unless an update holds it
-        finally:
-            if waiting.get(turn.run_id) is stop:
-                del waiting[turn.run_id]
+        except BaseException:
+            unlist(turn, stop)
+            raise
         if not entered:
+            unlist(turn, stop)
             yield Failed(turn.run_id, "cancelled", STOPPED, unsent=True)
             return
         hold = _Hold(gate, engine_id)
@@ -199,12 +205,23 @@ def guard(engine: Any, gate: UpdateGate) -> None:
 
         events: AsyncIterator[AgentEvent] | None = None
         try:
+            reason = await refuse_route(turn) if refuse_route is not None else None
+            unlist(turn, stop)
+            if stop.is_set():
+                release()
+                yield Failed(turn.run_id, "cancelled", STOPPED, unsent=True)
+                return
+            if reason is not None:
+                release()
+                yield Failed(turn.run_id, "other", reason, unsent=True, permanent=True)
+                return
             events = run(turn)  # only now: a run that never got in left nothing in the engine
             async for event in events:
                 if isinstance(event, Completed | Failed):
                     release()  # the run is over even if its reader never closes the stream
                 yield event
         finally:
+            unlist(turn, stop)
             release()
             if events is not None:
                 await close(events)

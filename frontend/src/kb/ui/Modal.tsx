@@ -7,6 +7,10 @@ import { focusableIn } from './geometry';
 import { IconButton } from './Button';
 import { useMotionLevel } from './motionLevel';
 
+function isHtmlElement(element: Element | null): element is HTMLElement {
+  return element !== null && Object.prototype.isPrototypeOf.call(HTMLElement.prototype, element);
+}
+
 export interface ModalProps {
   open: boolean;
   onClose: () => void;
@@ -42,7 +46,8 @@ export function Modal(props: ModalProps) {
   const wasOpen = useRef(false);
   // Read the opener while rendering the opening frame, before the background turns inert.
   if (open && !wasOpen.current) {
-    openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = document.activeElement;
+    openerRef.current = isHtmlElement(active) ? active : null;
   }
   wasOpen.current = open;
 
@@ -76,7 +81,7 @@ function ModalLayer({
   const layerRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useLayoutEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   // Background is inert while the dialog is open: no tabbing or clicking behind it.
   // A layout effect, so it is lifted before the parent hands focus back to the opener.
@@ -129,7 +134,7 @@ function ModalLayer({
         return;
       }
       const layers = Array.from(document.querySelectorAll('.kb-modal-layer:not([data-closing])'));
-      if (layers[layers.length - 1] !== layerRef.current) {
+      if (layers.at(-1) !== layerRef.current) {
         return;
       }
       event.preventDefault();
@@ -161,7 +166,7 @@ function ModalLayer({
     }
     const items = focusableIn(dialog);
     const first = items[0];
-    const last = items[items.length - 1];
+    const last = items.at(-1);
     if (!first || !last) {
       event.preventDefault();
       dialog.focus();

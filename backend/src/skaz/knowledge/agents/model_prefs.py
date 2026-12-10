@@ -4,8 +4,7 @@ One mechanism for every agent, kept in SKAZ's settings on the backend (key ``mod
 
 * an agent can be hidden from the picker (it stays in Settings and its chats keep working; the
   default agent can't be hidden);
-* a provider of an agent can be hidden (Hermes' providers; Codex and Claude Code are their own
-  single provider);
+* a provider of an agent can be disabled: it cannot receive runs but its model selection is kept;
 * each model is shown or hidden: the user's explicit choice wins, otherwise the first
   ``DEFAULT_VISIBLE_PER_PROVIDER`` of its provider are shown in the order the agent lists them —
   so a model that appears after the user curated the list follows the same default rule;
@@ -19,6 +18,7 @@ variant (``-fast``, ``-preview``…) or a date pin becomes a grey tag instead of
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -30,6 +30,7 @@ from .hermes_providers import pool_name
 PREFS_KEY = "models.visibility"
 DEFAULT_VISIBLE_PER_PROVIDER = 50
 DEFAULT_AGENT_HIDDEN = "The default agent can't be hidden. Choose another default agent first."
+_WRITE_LOCK = threading.Lock()
 
 
 class _Settings(Protocol):
@@ -134,7 +135,7 @@ def display(engine: EngineId, option: ModelOption, agent_name: str) -> ModelDisp
     if engine == "opencode":
         # OpenCode's ``provider/model`` ids and its own model names (W-1); a name that repeats
         # across providers carries `` · <provider>`` in the label, which the section already says.
-        provider = option.id.split("/", 1)[0] if "/" in option.id else "opencode"
+        provider = model_provider(engine, option.id)
         name = option.label.removesuffix(f" · {provider}") or option.id
         label = pool_name(provider) if provider != "opencode" else agent_name
         return ModelDisplay(provider, label, name, None)
@@ -149,6 +150,14 @@ def display(engine: EngineId, option: ModelOption, agent_name: str) -> ModelDisp
     return ModelDisplay(provider or "hermes", provider_label, name, tag)
 
 
+def model_provider(engine: EngineId, model: str) -> str:
+    if engine == "hermes":
+        return hermes_provider(model)[0] or engine
+    if engine == "opencode" and "/" in model:
+        return model.split("/", 1)[0]
+    return engine
+
+
 # -- visibility ---------------------------------------------------------------------------------
 
 
@@ -160,6 +169,7 @@ class ModelView:
     #: Shown by the default rule (first 50 of its provider), whatever the user chose.
     default_visible: bool
     favorite: bool
+    selected: bool
 
 
 @dataclass(frozen=True)
@@ -208,8 +218,30 @@ class ModelPrefs:
             "hidden_agents": [str(x) for x in data.get("hidden_agents") or [] if isinstance(x, str)],
             "providers": {str(k): bool(v) for k, v in (data.get("providers") or {}).items()},
             "models": {str(k): bool(v) for k, v in (data.get("models") or {}).items()},
+            "provider_models": {
+                k: list(dict.fromkeys(item for item in v if isinstance(item, str)))
+                for k, v in (data.get("provider_models") or {}).items() if isinstance(v, list)
+            },
             "favorites": [str(x) for x in data.get("favorites") or [] if isinstance(x, str)],
         }
+
+    def blocked_route(self, engine: EngineId, model: str | None,
+                      data: Mapping[str, Any] | None = None) -> str | None:
+        """Reject a disabled provider, never choose a different provider or modify its credentials."""
+        providers = (data if data is not None else self.raw())["providers"]
+        provider = model_provider(engine, model) if model else None
+        if provider is not None and not providers.get(_key(engine, provider), True):
+            return "This model's provider is disabled in Edit models. Enable it to use this model."
+        unresolved = (not model or (engine == "hermes" and not hermes_provider(model)[0])
+                      or (engine == "opencode" and "/" not in model))
+        if unresolved and any(key.startswith(f"{engine}::") and not flag for key, flag in providers.items()):
+            return "SKAZ couldn't verify the model's provider. Choose a model with an enabled provider."
+        return None
+
+    def disabled_hermes_fallback_providers(self) -> tuple[str, ...]:
+        prefix = "hermes::"
+        return tuple(sorted(key[len(prefix):] for key, enabled in self.raw()["providers"].items()
+                            if key.startswith(prefix) and not enabled))
 
     def favorites(self, data: Mapping[str, Any] | None = None) -> list[tuple[str, str]]:
         """``(engine, model)`` in the order they were added."""
@@ -225,6 +257,7 @@ class ModelPrefs:
         """``data``: :meth:`raw` read earlier (off the event loop); read here when not given."""
         data = data if data is not None else self.raw()
         favorites = set(data["favorites"])
+        provider_models = {key: set(ids) for key, ids in data["provider_models"].items()}
         seen: dict[str, int] = {}
         labels: dict[str, str] = {}
         rows: list[ModelView] = []
@@ -235,8 +268,17 @@ class ModelPrefs:
             labels.setdefault(shown.provider, shown.provider_label)
             default = place < DEFAULT_VISIBLE_PER_PROVIDER
             explicit = data["models"].get(_key(engine, option.id))
-            rows.append(ModelView(option, shown, default if explicit is None else explicit, default,
-                                  _key(engine, option.id) in favorites))
+            provider_key = _key(engine, shown.provider)
+            kept = provider_models.get(provider_key)
+            selected = (default if explicit is None else explicit) if kept is None else option.id in kept
+            active = data["providers"].get(provider_key, True)
+            rows.append(ModelView(option, shown, active and selected, default,
+                                  _key(engine, option.id) in favorites, selected))
+        for key in data["providers"]:
+            owner, _, provider = key.partition("::")
+            if owner == engine and provider:
+                seen.setdefault(provider, 0)
+                labels.setdefault(provider, pool_name(provider) or provider)
         providers = tuple(ProviderView(
             provider, labels[provider], data["providers"].get(_key(engine, provider), True),
             sum(1 for row in rows if row.display.provider == provider and row.visible),
@@ -245,6 +287,12 @@ class ModelPrefs:
 
     def apply(self, changes: Iterable[Change], *, default_engine: EngineId,
               models: Mapping[EngineId, Sequence[ModelOption]], names: Mapping[EngineId, str]) -> None:
+        # Independent Edit models requests must not overwrite each other's provider/model changes.
+        with _WRITE_LOCK:
+            self._apply(changes, default_engine=default_engine, models=models, names=names)
+
+    def _apply(self, changes: Iterable[Change], *, default_engine: EngineId,
+               models: Mapping[EngineId, Sequence[ModelOption]], names: Mapping[EngineId, str]) -> None:
         data = self.raw()
         for change in changes:
             engine = change.engine
@@ -256,18 +304,45 @@ class ModelPrefs:
                     hidden.append(engine)
                 data["hidden_agents"] = hidden
             elif change.kind == "provider" and change.provider:
-                data["providers"][_key(engine, change.provider)] = change.value
+                provider = change.provider
+                key = _key(engine, provider)
+                if data["providers"].get(key, True) == change.value:
+                    continue
+                options = models.get(engine, ())
+                kept = data["provider_models"]
+                if key not in kept:
+                    view = self.agent(engine, options, names.get(engine, ""), data)
+                    kept[key] = [row.option.id for row in view.models
+                                 if row.display.provider == provider and row.selected]
+                if change.value:
+                    available = {option.id for option in options
+                                 if model_provider(engine, option.id) == provider}
+                    kept[key] = [model for model in kept[key] if model in available]
+                data["providers"][key] = change.value
             elif change.kind == "model" and change.model:
                 data["models"][_key(engine, change.model)] = change.value
+                provider_key = _key(engine, model_provider(engine, change.model))
+                saved = data["provider_models"].get(provider_key)
+                if saved is not None:
+                    data["provider_models"][provider_key] = [item for item in saved if item != change.model]
+                    if change.value:
+                        data["provider_models"][provider_key].append(change.model)
             elif change.kind == "favorite" and change.model:
                 key = _key(engine, change.model)
                 data["favorites"] = [item for item in data["favorites"] if item != key]
                 if change.value:
                     data["favorites"].append(key)
             elif change.kind in ("defaults", "hide_all"):
+                sections = {model_provider(engine, option.id) for option in models.get(engine, ())}
+                for section in sections if change.provider is None else {change.provider}:
+                    provider_key = _key(engine, section)
+                    saved = data["provider_models"]
+                    if change.kind == "hide_all" and provider_key in saved:
+                        saved[provider_key] = []
+                    elif change.kind == "defaults":
+                        saved.pop(provider_key, None)
                 for option in models.get(engine, ()):
-                    section = display(engine, option, names.get(engine, "")).provider
-                    if change.provider and section != change.provider:
+                    if change.provider and model_provider(engine, option.id) != change.provider:
                         continue
                     key = _key(engine, option.id)
                     if change.kind == "defaults":

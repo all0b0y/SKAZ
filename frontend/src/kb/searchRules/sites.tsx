@@ -36,7 +36,7 @@ export function siteOf(text: string): string | null {
     return null;
   }
   raw = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//, '');
-  raw = raw.split('/')[0]!.split('?')[0]!.split('#')[0]!.split(':')[0]!;
+  raw = raw.split(/[/?#:]/, 1)[0] ?? '';
   raw = raw.replace(/^\*\./, '').replace(/^\.+/, '').replace(/\.+$/, '').replace(/^www\./, '');
   if (!raw.includes('.') || raw.split('.').some((label) => !label || label.startsWith('-') || label.endsWith('-'))) {
     return null;

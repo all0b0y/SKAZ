@@ -314,7 +314,7 @@ class KnowledgeService:
             before = self.material_repo.list_all() if self._indexed_library_id == library_id else []
             result = scan_library(library, indexer.known_paths(self.db), stop=self._closing)
             indexer.replace_index(self.db, result, stop=self._closing)
-            found = {material.files.manifest.id for material in result.materials}
+            found = result.reused | {material.files.manifest.id for material in result.materials}
             skipped = tuple(result.unreadable)  # QA E9: never "removed" while iCloud still syncs it
             self.vanished = tuple(
                 record for record in before

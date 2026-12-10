@@ -43,6 +43,11 @@ WIKI_STUDY_CHAT_ID = "chat-wiki-study"
 _CHAT_SELECT = ("chat_threads.*, (SELECT research_tasks.id FROM research_tasks"
                  " WHERE research_tasks.chat_id = chat_threads.id) AS research_task_id")
 
+_LEGACY_CHAT = (
+    "NOT EXISTS (SELECT 1 FROM bb_chat_bindings b WHERE b.chat_id = chat_threads.id) "
+    "AND NOT EXISTS (SELECT 1 FROM bb_chat_adoptions a WHERE a.chat_id = chat_threads.id)"
+)
+
 
 def _chat(row: sqlite3.Row) -> Chat:
     return Chat(
@@ -64,6 +69,7 @@ def _message(row: sqlite3.Row) -> Message:
         failure=Failure.from_json(json.loads(row["failure"])) if row["failure"] else None,
         input=MessageInput.from_json(json.loads(row["input"])) if row["input"] else None,
         reply_to=row["reply_to"], saved_page_id=row["saved_page_id"],
+        work_duration_ms=row["work_duration_ms"],
     )
 
 
@@ -84,22 +90,29 @@ class ChatRepository:
 
     def create(self, chat: Chat, *, search_rules: ChatRules | None = None) -> None:
         with self.db.write() as connection:
+            self.insert(connection, chat, search_rules=search_rules)
+
+    @classmethod
+    def insert(cls, connection: sqlite3.Connection, chat: Chat,
+               *, search_rules: ChatRules | None = None) -> None:
+        """Insert a chat in an existing transaction, including its title index and optional rules."""
+        connection.execute(
+            "INSERT INTO chat_threads(id, title, title_auto, pinned, engine, model, effort, "
+            "recording_material_id, folder_ids, unread, last_preview, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat.id, chat.title, int(chat.title_auto), int(chat.pinned), chat.engine, chat.model,
+             chat.effort, chat.recording_material_id, _dump(list(chat.folder_ids)), int(chat.unread),
+             chat.last_preview, chat.created_at, chat.updated_at),
+        )
+        cls._index_title(connection, chat.id, chat.title)
+        if search_rules is not None and not search_rules.is_default:
+            data = search_rules.to_json()
+            if search_rules.sources_only or search_rules.sources or search_rules.excluded:
+                data["sources_since"] = utc_now_ms()
             connection.execute(
-                "INSERT INTO chat_threads(id, title, title_auto, pinned, engine, model, effort, "
-                "recording_material_id, folder_ids, unread, last_preview, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (chat.id, chat.title, int(chat.title_auto), int(chat.pinned), chat.engine, chat.model,
-                 chat.effort, chat.recording_material_id, _dump(list(chat.folder_ids)), int(chat.unread),
-                 chat.last_preview, chat.created_at, chat.updated_at),
-            )
-            self._index_title(connection, chat.id, chat.title)
-            if search_rules is not None and not search_rules.is_default:
-                data = search_rules.to_json()
-                if search_rules.sources_only or search_rules.sources or search_rules.excluded:
-                    data["sources_since"] = utc_now_ms()
-                connection.execute(
-                    "INSERT INTO chat_search_rules(chat_id, rules, updated_at) VALUES (?, ?, ?)",
-                    (chat.id, _dump(data), chat.created_at))
+                "INSERT INTO chat_search_rules(chat_id, rules, updated_at) VALUES (?, ?, ?)",
+                (chat.id, _dump(data), chat.created_at))
+
 
     def get(self, chat_id: str) -> Chat | None:
         with self.db.read() as connection:
@@ -107,13 +120,37 @@ class ChatRepository:
                                      (chat_id,)).fetchone()
         return _chat(row) if row else None
 
+    def legacy_snapshot(self, chat_id: str) -> tuple[Chat, list[Message]] | None:
+        with self.db.read() as connection:
+            row = connection.execute(
+                f"SELECT {_CHAT_SELECT} FROM chat_threads WHERE id = ? AND id != ? AND {_LEGACY_CHAT}",
+                (chat_id, WIKI_STUDY_CHAT_ID),
+            ).fetchone()
+            if row is None:
+                return None
+            messages = self.messages(chat_id)
+        return _chat(row), messages
+
     def list_all(self, *, pinned_only: bool = False, recording_only: bool = False,
                  folder_id: str | None = None, ids: Iterable[str] | None = None,
-                 limit: int | None = None) -> list[Chat]:
+                 limit: int | None = None, query: str | None = None, paged: bool = False,
+                 after_key: str | None = None, after_id: str | None = None,
+                 legacy_only: bool = False) -> list[Chat]:
         clauses: list[str] = ["id != ?"]
         args: list[Any] = [WIKI_STUDY_CHAT_ID]
+        if legacy_only:
+            clauses.append(_LEGACY_CHAT)
         if pinned_only:
             clauses.append("pinned = 1")
+        if query and query.strip():
+            expression = fts_query(query)
+            if expression is None:
+                return []
+            clauses.append('id IN (SELECT chat_id FROM chat_fts WHERE chat_fts MATCH ?)')
+            args.append(expression)
+        if after_id is not None:
+            clauses.append('(updated_at,id) < (?,?)')
+            args.extend((after_key, after_id))
         if recording_only:
             clauses.append("recording_material_id IS NOT NULL")
         if folder_id is not None:
@@ -126,17 +163,20 @@ class ChatRepository:
             clauses.append(f"id IN ({','.join('?' * len(wanted))})")
             args.extend(wanted)
         where = f" WHERE {' AND '.join(clauses)}"
-        sql = f"SELECT {_CHAT_SELECT} FROM chat_threads{where} ORDER BY updated_at DESC, rowid DESC"
+        tie = 'id' if paged else 'rowid'
+        sql = f"SELECT {_CHAT_SELECT} FROM chat_threads{where} ORDER BY updated_at DESC, {tie} DESC"
         if limit is not None:
             sql += " LIMIT ?"
             args.append(limit)
         with self.db.read() as connection:
             return [_chat(row) for row in connection.execute(sql, args).fetchall()]
 
-    def count(self) -> int:
+    def count(self, *, legacy_only: bool = False) -> int:
+        sql = "SELECT COUNT(*) FROM chat_threads WHERE id != ?"
+        if legacy_only:
+            sql += f" AND {_LEGACY_CHAT}"
         with self.db.read() as connection:
-            return int(connection.execute("SELECT COUNT(*) FROM chat_threads WHERE id != ?",
-                                          (WIKI_STUDY_CHAT_ID,)).fetchone()[0])
+            return int(connection.execute(sql, (WIKI_STUDY_CHAT_ID,)).fetchone()[0])
 
     def search(self, query: str) -> set[str]:
         """Chats whose title or messages contain every word of ``query`` (prefix match)."""
@@ -259,24 +299,25 @@ class ChatRepository:
     def _insert(cls, connection: sqlite3.Connection, message: Message) -> None:
         connection.execute(
             "INSERT INTO chat_messages(id, chat_id, seq, role, state, engine, model, effort, parts, "
-            "failure, input, reply_to, saved_page_id, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "failure, input, reply_to, saved_page_id, created_at, work_duration_ms) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (message.id, message.chat_id, message.seq, message.role, message.state, message.engine,
              message.model, message.effort, _dump([part_to_json(part) for part in message.parts]),
              _dump(message.failure.to_json()) if message.failure else None,
              _dump(message.input.to_json()) if message.input else None, message.reply_to,
-             message.saved_page_id, message.created_at),
+             message.saved_page_id, message.created_at, message.work_duration_ms),
         )
         cls._index_message(connection, message)
 
     def save_message(self, message: Message, chat_update: Mapping[str, Any] | None = None) -> None:
-        """Write a message's current parts/state/failure (a checkpoint or the end of an answer)."""
+        """Write the current checkpoint or terminal state, including the measured work duration."""
         with self.db.write() as connection:
             connection.execute(
-                "UPDATE chat_messages SET state = ?, parts = ?, failure = ?, saved_page_id = ? WHERE id = ?",
+                "UPDATE chat_messages SET state = ?, parts = ?, failure = ?, saved_page_id = ?, "
+                "work_duration_ms = ? WHERE id = ?",
                 (message.state, _dump([part_to_json(part) for part in message.parts]),
                  _dump(message.failure.to_json()) if message.failure else None, message.saved_page_id,
-                 message.id),
+                 message.work_duration_ms, message.id),
             )
             self._index_message(connection, message)
             self._set_chat(connection, message.chat_id, chat_update or {})

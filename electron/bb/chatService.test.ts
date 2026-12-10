@@ -1,0 +1,328 @@
+// @vitest-environment node
+
+import { randomUUID } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
+import type { BbChatBinding, BbChatBindings } from './chatBindings';
+import { openBbChatOutbox } from './chatOutbox';
+import { createBbChatService } from './chatService';
+import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread } from './chatSdk';
+
+let closeLedger: (() => void) | undefined;
+afterEach(() => { closeLedger?.(); });
+
+const unsupported = async (): Promise<never> => { throw new Error('Unexpected SDK call'); };
+
+interface AdoptionFixture { row: { chatId: string; scope: BbChatScope; title: string } | null }
+
+function barrier() {
+  let resolveBarrier: (() => void) | undefined;
+  const wait = new Promise<void>((resolve) => { resolveBarrier = resolve; });
+  return { wait, release: () => resolveBarrier?.() };
+}
+
+function setup(onRelease?: () => Promise<void>) {
+  const trace: Array<string> = [];
+  const scenarios = { grantUnavailable: false, bindUnavailable: false, loseRelease: false, loseBeforeRelease: false };
+  const thread: ChatSdkThread = {
+    id: 'hidden-native-thread', projectId: 'project', providerId: 'acp-hermes-agent', title: null,
+    status: 'pending', createdAt: 1, updatedAt: 1, pinnedAt: null,
+  };
+  let queue: ChatSdkQueueItem | undefined;
+  let eventData: { input: Array<ChatSdkPrompt> } | undefined;
+  let binding: BbChatBinding | null = null;
+  const adoption: AdoptionFixture = { row: null };
+  const threads: BbChatSdk['threads'] = {
+    defaultExecutionOptions: unsupported, send: unsupported,
+    fork: unsupported, markRead: unsupported, pin: unsupported, retry: unsupported,
+    stop: unsupported, timeline: unsupported, unpin: unsupported,
+    async spawn(options) {
+      trace.push('reserve');
+      expect(options.sendAt).toBeGreaterThan(Date.now());
+      expect(options.visibility).toBe('hidden');
+      expect(options.permissionMode).toBe('accept-edits');
+      queue = { id: 'row', content: options.input, sendAt: options.sendAt, updatedAt: 1, createdAt: 1 };
+      thread.title = options.title;
+      return thread;
+    },
+    async search() {
+      return { active: { results: [{ thread: { ...thread, id: 'other-library-thread', projectId: 'other-project' } }] }, archived: { results: [] } };
+    },
+    async list({ projectId, threadIds }) {
+      return projectId === thread.projectId && (!threadIds || threadIds.includes(thread.id)) ? [thread] : [];
+    },
+    async get() { return thread; },
+    async update() { trace.push('visible'); return thread; },
+    events: { async list() { return eventData ? [{ type: 'client/turn/requested', data: eventData }] : []; } },
+    queuedMessages: {
+      send: unsupported, delete: unsupported,
+      async list() { return queue ? [queue] : []; },
+      async update(options) {
+        trace.push('release');
+        await onRelease?.();
+        expect(options.expectedUpdatedAt).toBe(queue?.updatedAt);
+        if (scenarios.loseBeforeRelease) { throw new Error('Connection failed before write'); }
+        if (scenarios.loseRelease) {
+          eventData = { input: options.input };
+          queue = undefined;
+          throw new Error('Lost release reply');
+        }
+        queue = { id: 'row', content: options.input, sendAt: options.sendAt ?? null, updatedAt: 2, createdAt: 1 };
+        return queue;
+      },
+    },
+  };
+  const outbox = openBbChatOutbox(':memory:');
+  closeLedger = outbox.close;
+  const bindings: BbChatBindings = {
+    async bind(input) {
+      trace.push('bind');
+      if (scenarios.bindUnavailable) { throw new Error('Binding unavailable'); }
+      return binding = { ...input, scope_revision: '1', archived_at_ms: null, library_id: activeSession.libraryId, model: null };
+    },
+    async find(id) { return binding?.chat_id === id ? binding : null; },
+    async list() { return binding ? [binding] : []; },
+    async adoption(chatId) {
+      if (adoption.row?.chatId !== chatId) { return null; }
+      return { scope: adoption.row.scope, title: adoption.row.title };
+    },
+    async authorize() {
+      trace.push('grant');
+      if (scenarios.grantUnavailable) { throw new Error('Unavailable'); }
+    },
+    async archive() {}, async restore() {}, async resolveSources() { return []; },
+  };
+  let activeSession = { client: { threads }, hostId: 'host', projectId: 'project', libraryId: 'lib', workspace: '/skaz-private' };
+  const service = createBbChatService({ bindings, outbox, getSession: () => activeSession });
+  const switchLibrary = () => {
+    activeSession = { ...activeSession, libraryId: 'other-lib', projectId: 'other-project' };
+  };
+  const request: BbChatSend = { op: 'send', requestId: randomUUID(), providerId: 'acp-hermes-agent', scope: { kind: 'all' }, context: {},
+    input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
+  return { ...service, request, trace, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
+}
+
+describe('C5 trusted send', () => {
+  it('rejects a historical retry before dispatching the exact currently failed native request', async () => {
+    const { dispatch, request, threads, thread, trace } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    thread.failedTurn = { turnRequestId: 'failed-request', inputAccepted: false, retryQueued: false };
+    const row = { kind: 'conversation', role: 'user', initiator: 'user', threadId: thread.id, createdAt: 1000, text: 'Question' };
+    threads.timeline = async () => ({ rows: [
+      { ...row, id: 'historical', sourceSeqStart: 1, sourceSeqEnd: 1 },
+      { ...row, id: 'current', sourceSeqStart: 8, sourceSeqEnd: 8 },
+    ], maxSeq: 10, timelinePage: { olderCursor: null } });
+    threads.events.list = async () => [{ type: 'client/turn/requested', threadId: thread.id, seq: 8,
+      data: { requestId: 'failed-request' } }];
+    threads.retry = async (args) => {
+      expect(args).toEqual({ threadId: thread.id, turnRequestId: 'failed-request' });
+      trace.push('retry');
+      return { ok: true, delivery: 'queued', turnRequestId: 'retry-request', attempt: 1 };
+    };
+    expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'historical' }))
+      .toMatchObject({ kind: 'error', code: 'BB_RETRY_UNAVAILABLE' });
+    expect(trace.filter((step) => step === 'retry')).toEqual([]);
+    expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'current' })).toEqual({ kind: 'done' });
+    expect(trace.filter((step) => step === 'retry')).toEqual(['retry']);
+  });
+
+  it('forks at the selected native end sequence and carries parent binding authority', async () => {
+    const { dispatch, request, threads, thread, binding } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Selected answer' };
+    threads.timeline = async () => ({ rows: [
+      { ...row, id: 'nested-other-thread', threadId: 'other', sourceSeqStart: 3, sourceSeqEnd: 5 },
+      { ...row, id: 'selected', sourceSeqStart: 8, sourceSeqEnd: 12 },
+      { ...row, id: 'later', sourceSeqStart: 21, sourceSeqEnd: 24 },
+    ], maxSeq: 25, timelinePage: { olderCursor: null } });
+    const child: ChatSdkThread = { ...thread, id: 'native-child' };
+    threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
+    threads.fork = async (args) => {
+      expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 12 });
+      return child;
+    };
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'nested-other-thread', requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
+    const branch = await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'selected', requestId: randomUUID() });
+    expect(branch.kind).toBe('forked');
+    expect(binding()).toMatchObject({ thread_id: child.id, parent_chat_id: started.chatId,
+      expected_parent_scope_revision: '1' });
+  });
+
+  it.each(['bb-turn:selected-turn', 'native:first'])('branches %s at the native turn end after paging', async (messageId) => {
+    const { dispatch, request, threads, thread } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Answer text' };
+    threads.timeline = async ({ beforeAnchorSeq }) => beforeAnchorSeq === 20
+      ? { rows: [
+        { ...row, turnId: 'selected-turn', id: 'native:first', sourceSeqStart: 3, sourceSeqEnd: 7 },
+        { ...row, turnId: 'selected-turn', id: 'native:last', sourceSeqStart: 9, sourceSeqEnd: 11 },
+      ], maxSeq: 26, timelinePage: { olderCursor: null } }
+      : { rows: [{ ...row, turnId: 'newer-turn', id: 'recent', sourceSeqStart: 20, sourceSeqEnd: 23 }],
+        maxSeq: 26, timelinePage: { olderCursor: { anchorId: 'recent', anchorSeq: 20 } } };
+    let terminalConfirmed = false;
+    threads.events.list = async (args) => {
+      expect(args).toMatchObject({ threadId: thread.id, beforeSeq: 27, types: ['turn/completed'] });
+      return [
+        { type: 'turn/completed', threadId: thread.id, seq: 25,
+          scope: { kind: 'turn', turnId: 'newer-turn' }, data: { status: 'completed' } },
+        { type: 'turn/completed', threadId: 'foreign-thread', seq: 24,
+          scope: { kind: 'turn', turnId: 'selected-turn' }, data: { status: 'completed' } },
+        ...(terminalConfirmed ? [{ type: 'turn/completed', threadId: thread.id, seq: 14,
+          scope: { kind: 'turn', turnId: 'selected-turn' }, data: { status: 'completed' } }] : []),
+      ];
+    };
+    const child: ChatSdkThread = { ...thread, id: 'native-child' };
+    threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
+    threads.fork = async (args) => {
+      expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 14 });
+      return child;
+    };
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId, requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
+    terminalConfirmed = true;
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId, requestId: randomUUID() }))
+      .toMatchObject({ kind: 'forked' });
+  });
+
+  it('exports only assistant rows with exact completed evidence and preserves interrupted questions', async () => {
+    const { dispatch, snapshotForContent, request, threads, thread } = setup();
+    const started = await dispatch(request);
+    expect(started.kind).toBe('sent');
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    const row = { kind: 'conversation', threadId: thread.id, createdAt: 1000 };
+    threads.timeline = async () => ({ rows: [
+      { ...row, turnId: 'interrupted', id: 'u-interrupted', role: 'user', initiator: 'user', sourceSeqStart: 2,
+        text: 'This question still belongs in the conversation.' },
+      { ...row, turnId: 'interrupted', id: 'partial', role: 'assistant', sourceSeqStart: 3, text: 'Partial fragment.' },
+      { ...row, turnId: 'completed', id: 'answer', role: 'assistant', sourceSeqStart: 6, text: 'Final answer.' },
+      { ...row, turnId: 'unknown', id: 'unknown', role: 'assistant', sourceSeqStart: 9, text: 'No completion proof.' },
+    ], maxSeq: 12, timelinePage: { olderCursor: null } });
+    threads.events.list = async (query) => {
+      expect(query).toEqual({ threadId: 'hidden-native-thread', order: 'desc', types: ['turn/completed'],
+        afterSeq: 2, beforeSeq: 13, limit: 100 });
+      return [
+        { type: 'turn/completed', threadId: 'other-thread', seq: 12,
+          scope: { kind: 'turn', turnId: 'unknown' }, data: { status: 'completed' } },
+        { type: 'turn/completed', threadId: query.threadId, seq: 8,
+          scope: { kind: 'turn', turnId: 'completed' }, data: { status: 'completed' } },
+        { type: 'turn/completed', threadId: query.threadId, seq: 4,
+          scope: { kind: 'turn', turnId: 'interrupted' }, data: { status: 'interrupted' } },
+      ];
+    };
+    const result = await snapshotForContent({ op: 'snapshot', chatId: started.chatId });
+    expect(result).toMatchObject({ kind: 'snapshot', chat: { messages: [
+      { id: 'u-interrupted', role: 'user' }, { id: 'bb-turn:completed', role: 'assistant', state: 'done' },
+    ] } });
+  });
+
+  it('adopts only the approved shell ID and uses its server-owned finding scope', async () => {
+    const { dispatch, request, trace, adoption, binding } = setup();
+    const forgedScope = { kind: 'finding', finding_id: 'fake' } as const;
+    expect(await dispatch({ ...request, requestId: randomUUID(), scope: forgedScope }))
+      .toMatchObject({ kind: 'error', code: 'BB_SCOPE_REQUIRED' });
+    expect(trace).toEqual([]);
+
+    const approved = { chatId: 'trusted-shell', title: 'Discussion', scope: { kind: 'finding', finding_id: 'trusted' } } as const;
+    adoption.row = approved;
+    expect(await dispatch({ op: 'snapshot', chatId: approved.chatId })).toEqual({ kind: 'adoptable', ...approved });
+    expect(await dispatch({ ...request, chatId: approved.chatId, scope: forgedScope }))
+      .toMatchObject({ kind: 'sent', chatId: approved.chatId, delivery: 'queued' });
+    expect(binding()).toMatchObject({ chat_id: approved.chatId, scope: approved.scope, title: approved.title });
+  });
+
+
+  it('requires explicit provider selection before creating a new native chat', async () => {
+    const { dispatch, request, trace } = setup();
+    expect(await dispatch({ ...request, providerId: undefined }))
+      .toMatchObject({ kind: 'error', code: 'BB_PROVIDER_REQUIRED' });
+    expect(trace).toEqual([]);
+  });
+
+  it('never binds an interrupted native reservation to the newly active library', async () => {
+    const { dispatch, request, trace, scenarios, switchLibrary, binding } = setup();
+    scenarios.bindUnavailable = true;
+    expect(await dispatch(request)).toMatchObject({ kind: 'error', retainRequestId: true });
+    expect(trace).toEqual(['reserve', 'bind']);
+    switchLibrary();
+    scenarios.bindUnavailable = false;
+    expect(await dispatch(request)).toMatchObject({ kind: 'error', code: 'BB_LIBRARY_CHANGED' });
+    expect(binding()).toBeNull();
+    expect(trace).toEqual(['reserve', 'bind']);
+  });
+
+  it('rejects competing changes to one chat while its native release is deferred', async () => {
+    const started = barrier();
+    const finish = barrier();
+    const { dispatch, request, binding, threads } = setup(async () => {
+      started.release();
+      await finish.wait;
+    });
+    const sending = dispatch(request);
+    try {
+      await started.wait;
+      const chatId = binding()?.chat_id;
+      if (!chatId) { throw new Error('Expected the C3 binding'); }
+      threads.timeline = async () => ({ rows: [], maxSeq: 0, timelinePage: { olderCursor: null } });
+      expect(await dispatch({ op: 'snapshot', chatId })).toMatchObject({ kind: 'snapshot' });
+      expect(await dispatch({ op: 'archive', chatId })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+      expect(await dispatch({ op: 'restore', chatId })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+      expect(await dispatch({ op: 'fork', chatId, requestId: randomUUID() })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+    } finally {
+      finish.release();
+      await sending;
+    }
+    expect(await sending).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    const chatId = binding()?.chat_id;
+    if (!chatId) { throw new Error('Expected the C3 binding'); }
+    expect(await dispatch({ op: 'restore', chatId })).toEqual({ kind: 'done' });
+  });
+
+  it('keeps project-owned titles discoverable when native search has no scoped matches', async () => {
+    const { dispatch, request } = setup();
+    const sent = await dispatch(request);
+    expect(sent.kind).toBe('sent');
+    if (sent.kind !== 'sent') { throw new Error('Expected a scoped chat'); }
+    expect(await dispatch({ op: 'list', search: 'material' })).toMatchObject({
+      kind: 'list', chats: [{ id: sent.chatId, title: request.input.text }], boundChatIds: [sent.chatId],
+    });
+  });
+
+  it('shares the in-flight reservation and writes the exact prompt only after the grant', async () => {
+    const { dispatch, request, trace } = setup();
+    const [a, b] = await Promise.all([dispatch(request), dispatch(request)]);
+    expect(a).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(b).toEqual(a);
+    expect(trace).toEqual(['reserve', 'bind', 'grant', 'visible', 'release']);
+  });
+
+  it('holds a failed grant before releasing the same reservation on explicit retry', async () => {
+    const { dispatch, request, trace, scenarios } = setup();
+    scenarios.grantUnavailable = true;
+    expect(await dispatch(request)).toMatchObject({ kind: 'error', retainRequestId: true });
+    expect(trace).toEqual(['reserve', 'bind', 'grant']);
+    scenarios.grantUnavailable = false;
+    expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(trace).toEqual(['reserve', 'bind', 'grant', 'grant', 'visible', 'release']);
+  });
+
+  it('recovers a consumed queue row using the exact persisted native receipt', async () => {
+    const { dispatch, request, trace, scenarios } = setup();
+    scenarios.loseRelease = true;
+    expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'uncertain' });
+    expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'sent' });
+    expect(trace.filter((item) => item === 'release')).toHaveLength(1);
+  });
+
+  it('reuses the still-held CAS row when the release never reached BB', async () => {
+    const { dispatch, request, trace, scenarios } = setup();
+    scenarios.loseBeforeRelease = true;
+    expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'uncertain' });
+    scenarios.loseBeforeRelease = false;
+    expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(trace.filter((item) => item === 'reserve')).toHaveLength(1);
+  });
+});

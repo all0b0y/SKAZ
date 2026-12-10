@@ -1,18 +1,20 @@
 import { expect, test } from '@playwright/test';
 import { createServer } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
 import type {} from '../frontend/src/api/bridge';
 
-test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both settings on restart', async ({}, info) => {
+test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both settings on restart', async () => {
+  const info = test.info();
   test.setTimeout(120_000);
   const profile = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'skaz-041-tools-')));
   const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'skaz-041-vendor-home-')));
   const methods: Array<string> = [];
   let toolName = 'create_note';
-  const fixture = createServer(async (req, res) => {
+  const handleFixture = async (req: IncomingMessage, res: ServerResponse) => {
     const chunks: Array<Buffer> = [];
     for await (const chunk of req) { chunks.push(Buffer.from(chunk)); }
     const body = JSON.parse(Buffer.concat(chunks).toString());
@@ -22,7 +24,8 @@ test('V1 desktop chat connects MCP, reviews a dropped SKILL.md and persists both
       capabilities: { tools: {} }, serverInfo: { name: 'Desktop fixture', version: '1' } }
       : { tools: [{ name: toolName, description: 'Save a note', inputSchema: { type: 'object' } }] };
     res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: body.id, jsonrpc: '2.0', result }));
-  });
+  };
+  const fixture = createServer((req, res) => { void handleFixture(req, res); });
   await new Promise<void>(resolve => { fixture.listen(0, '127.0.0.1', resolve); });
   const address = fixture.address();
   if (!address || typeof address === 'string') { throw new Error('Missing fixture port'); }

@@ -76,6 +76,13 @@ export interface Release {
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
+type ReleaseRequestHeaders = {
+  Accept: string;
+  'User-Agent': string;
+  'X-GitHub-Api-Version': string;
+  'If-None-Match'?: string;
+};
+
 function asset(raw: unknown): ReleaseAsset | null {
   const a = raw as { name?: unknown; browser_download_url?: unknown; size?: unknown; digest?: unknown } | null;
   if (!a || typeof a.name !== 'string' || typeof a.browser_download_url !== 'string' || typeof a.size !== 'number') { return null; }
@@ -141,10 +148,14 @@ export function signatureCommands(dmgPath: string, mountPoint: string): Array<{ 
   ];
 }
 
+interface InstallerCommand {
+  command: string;
+  args: Array<string>;
+  env: Record<string, string>;
+}
+
 /** The one-line installer run on the verified download: same script, local folder, this app's place. */
-export function installerLaunch(options: { script: string; version: string; folderUrl: string; installDir: string; home: string }): {
-  command: string; args: Array<string>; env: Record<string, string>;
-} {
+export function installerLaunch(options: { script: string; version: string; folderUrl: string; installDir: string; home: string }): InstallerCommand {
   return {
     command: '/bin/bash',
     args: [options.script],
@@ -225,9 +236,9 @@ export class Updater {
     if (!this.deps.enabled || this.busy) { return this.snapshot; }
     if (['downloading', 'verifying', 'ready', 'installing'].includes(this.state.phase)) { return this.snapshot; }
     this.set({ phase: 'checking', error: null });
-    let json: unknown = null;
+    let json: unknown;
     try {
-      const headers: Record<string, string> = {
+      const headers: ReleaseRequestHeaders = {
         Accept: 'application/vnd.github+json', 'User-Agent': `SKAZ/${this.deps.version}`, 'X-GitHub-Api-Version': '2022-11-28',
       };
       if (this.store.etag && this.store.release) { headers['If-None-Match'] = this.store.etag; }
@@ -235,7 +246,7 @@ export class Updater {
       if (res.status === 304) {
         json = this.store.release;
       } else if (res.ok) {
-        json = await res.json() as unknown;
+        json = await res.json();
         this.store = { ...this.store, etag: res.headers.get('etag'), release: json };
         this.persist();
       } else {

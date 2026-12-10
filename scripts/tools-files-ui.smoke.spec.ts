@@ -5,6 +5,19 @@ import { verifyMotion } from './tools-files041/motion';
 import { compare, dialogShadow, shadow, sizes, themes, visibleAndFits } from './tools-files041/shadows';
 import { openRenderer, rendererServer, tools } from './tools-files041/renderer';
 
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { KbServices } from '../frontend/src/kb/state/context';
+import type { BridgeRequest, JsonResponse } from '../frontend/src/api/bridge';
+import type { KbFilePart, KbMaterial, KbSendResult, KbToolsSettings } from '../frontend/src/api/kb/types.gen';
+import type { KbPermissionPart } from '../frontend/src/kb/api/permissions';
+
+// The fixture intercepts selected routes; the payload contract depends on the route.
+type FixtureRequest = { request(req: BridgeRequest): Promise<JsonResponse<unknown>> };
+declare const window: Window & {
+  __kbFake: { world: FakeWorld; services: KbServices; finish(id: string): void };
+  __seedConnection(): number;
+};
+
 let server: Awaited<ReturnType<typeof rendererServer>>;
 test.beforeAll(async () => { server = await rendererServer(); });
 test.afterAll(async () => { await server?.close(); });
@@ -15,7 +28,7 @@ test.afterEach(async ({ page }, info) => {
     await info.attach('actual-renderer', { path: file, contentType: 'image/png' });
   }
 });
-const tab = (page: Page, name: string) => page.getByRole('tab', { name: new RegExp('^' + name + '(?:\\s|$)') });
+const tab = (page: Page, name: string) => page.getByRole('tab', { name: new RegExp('^' + name + String.raw`(?:\s|$)`) });
 const add = (page: Page) => page.getByRole('button', { name: 'Add MCP', exact: true });
 const sheet = (page: Page) => page.getByRole('tablist', { name: 'Tool type' }).locator('[aria-hidden="true"]').first();
 
@@ -44,7 +57,7 @@ for (const theme of themes) { for (const width of sizes) {
     await url.fill('http://127.0.0.1:4198/mcp');
     await dialog.getByRole('button', { name: 'Send to chat' }).click();
     await expect(settings).toBeHidden();
-    await page.evaluate(() => (window as any).__seedConnection());
+    await page.evaluate(() => window.__seedConnection());
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');
     await settings.getByRole('button', { name: 'Tools', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Local notes' });
@@ -88,25 +101,31 @@ for (const theme of themes) { for (const width of sizes) {
     await openRenderer(page, server.url, width, theme);
     const body = 'Конспект с буквой ё.\n';
     await page.evaluate(async ({ byteCount, encoded }) => {
-      const h = (window as any).__kbFake;
-      await h.services.chats.getState().open('c1');
-      const materials = ['one.txt', 'two.txt', 'three.txt', 'remove.txt'].map((title, i) => ({
-        ...h.world.materials[0], id: 'fixture-mat-' + i, title, kind: 'text', status: 'ready' }));
+      const h = window.__kbFake;
+      await Promise.resolve(h.services.chats.getState().open('c1'));
+      const template = h.world.materials[0];
+      if (!template) { throw new Error('Missing fixture material'); }
+      const materials: Array<KbMaterial> = ['one.txt', 'two.txt', 'three.txt', 'remove.txt'].map((title, i) => ({
+        ...template, id: 'fixture-mat-' + i, title, kind: 'text', status: 'ready' }));
       h.world.materials.push(...materials);
       await h.services.library.getState().loadContent();
       const drafts = h.services.composer.getState().attachmentDrafts.getState();
       await drafts.addFiles('c1', materials.map(m => ({ name: m.title,
         load: async () => ({ id: m.id, ready: true, existing: true }) })), false);
-      const original = h.services.bridge.request.bind(h.services.bridge);
-      const file = { type: 'file', id: 'fixture-result', name: 'Итог.txt', mime_type: 'text/plain', size: byteCount };
-      h.services.bridge.request = async (req: any) => {
+      const serviceBridge = h.services.bridge;
+      const original = serviceBridge.request.bind(serviceBridge);
+      const bridge: FixtureRequest = serviceBridge;
+      const file: KbFilePart = { type: 'file', id: 'fixture-result', name: 'Итог.txt', mime_type: 'text/plain', size: byteCount };
+      bridge.request = async (req) => {
         if (/^\/kb\/chats\/c1\/messages\/[^/]+\/files\/fixture-result$/.test(req.path))
           { return { ok: true, status: 200, data: { ...file, data: encoded } }; }
-        const res = await original(req);
+        const res = await original<KbSendResult>(req);
         if (req.method === 'POST' && req.path === '/kb/chats/c1/messages' && res.ok) {
           const msg = res.data.assistant;
           // The fixture supplies a result from the external application to this answer only.
-          h.world.pendingAnswers.c1.unshift({ type: 'part', message_id: msg.id, part: file });
+          const queue = h.world.pendingAnswers.c1;
+          if (!queue) { throw new Error('Missing queued fixture answer'); }
+          queue.unshift({ seq: 0, type: 'part', message_id: msg.id, part: file });
           h.finish('c1');
         }
         return res;
@@ -154,14 +173,17 @@ test('V4 the original remains downloadable when preview is unavailable', async (
   const bytes = Buffer.from([0, 125, 255, 17]);
   page.on('pageerror', err => console.error('Result file renderer:', err.message));
   await page.evaluate(async encoded => {
-    const h = (window as any).__kbFake, chat = h.world.chats.find((c: any) => c.id === 'c1');
-    const file = { type: 'file', id: 'opaque', name: 'data.bin', size: 4, mime_type: 'application/octet-stream' };
-    const msg = chat.messages.find((m: any) => m.role === 'assistant');
+    const h = window.__kbFake, chat = h.world.chats.find((c) => c.id === 'c1');
+    if (!chat) { throw new Error('Missing fixture chat c1'); }
+    const file: KbFilePart = { type: 'file', id: 'opaque', name: 'data.bin', size: 4, mime_type: 'application/octet-stream' };
+    const msg = chat.messages.find((m) => m.role === 'assistant');
+    if (!msg) { throw new Error('Missing fixture assistant message'); }
     msg.parts = [{ type: 'text', text: 'Binary result.' }, file];
     const request = h.services.bridge.request.bind(h.services.bridge);
-    h.services.bridge.request = (req: any) => req.path === '/kb/chats/c1/messages/' + msg.id + '/files/opaque'
+    const bridge: FixtureRequest = h.services.bridge;
+    bridge.request = (req) => req.path === '/kb/chats/c1/messages/' + msg.id + '/files/opaque'
       ? Promise.resolve({ ok: true, status: 200, data: { ...file, data: encoded } }) : request(req);
-    await h.services.chats.getState().open(chat.id);
+    await Promise.resolve(h.services.chats.getState().open(chat.id));
   }, bytes.toString('base64'));
   const answer = page.getByRole('article', { name: 'Answer' }).filter({ hasText: 'Binary result.' });
   await expect(answer).toBeVisible();
@@ -176,18 +198,22 @@ test('V4 the original remains downloadable when preview is unavailable', async (
 test('V1 an unverified publisher is disclosed before a third-party MCP is added', async ({ page }) => {
   await openRenderer(page, server.url, 820, 'light');
   await page.evaluate(async () => {
-    const h = (window as any).__kbFake;
-    await h.services.chats.getState().open('c1');
-    const bridge = h.services.bridge, original = bridge.request.bind(bridge);
-    bridge.request = async (req: any) => {
-      const res = await original(req);
+    const h = window.__kbFake;
+    await Promise.resolve(h.services.chats.getState().open('c1'));
+    const serviceBridge = h.services.bridge;
+    const original = serviceBridge.request.bind(serviceBridge);
+    const bridge: FixtureRequest = serviceBridge;
+    bridge.request = async (req) => {
+      const res = await original<KbSendResult>(req);
       const match = /^\/kb\/chats\/([^/]+)\/messages$/.exec(req.path);
       if (req.method === 'POST' && match && res.ok) {
-        const id = match[1]!;
-        const part = { type: 'permission', id: 'test-connect', kind: 'mcp_connect', title: 'Notes',
-          engine: 'codex', recipient: 'https://third.test/mcp', arguments: { trust: 'unverified' },
-          changes: [], summary: { added: 0, changed: 0, removed: 0 }, auto: false, status: 'pending' };
-        h.world.pendingAnswers[id].unshift({ type: 'part', message_id: res.data.assistant.id, part });
+        const id = match[1];
+        const part: KbPermissionPart = { type: 'permission', id: 'test-connect', kind: 'mcp_connect', title: 'Notes',
+          engine: 'codex', recipient: 'https://third.test/mcp', arguments: { trust: 'unverified' }, page_id: null, reason: null,
+          changes: [], summary: { added: 0, changed: 0, removed: 0, user_notes_untouched: true }, auto: false, status: 'pending' };
+        const queue = id && h.world.pendingAnswers[id];
+        if (!id || !queue) { throw new Error('Missing queued fixture answer'); }
+        queue.unshift({ seq: 0, type: 'part', message_id: res.data.assistant.id, part });
         h.finish(id);
       }
       return res;
@@ -206,14 +232,16 @@ test('Opening an active MCP shows its current tool catalog', async ({ page }) =>
   await openRenderer(page, server.url, 820, 'light');
   const settings = await tools(page);
   await page.evaluate(() => {
-    (window as any).__seedConnection();
-    const { bridge } = (window as any).__kbFake.services;
-    const original = bridge.request.bind(bridge);
+    window.__seedConnection();
+    const { bridge: serviceBridge } = window.__kbFake.services;
+    const original = serviceBridge.request.bind(serviceBridge);
+    const bridge: FixtureRequest = serviceBridge;
     let refreshes = 0;
-    bridge.request = async (req: any) => {
+    bridge.request = async (req) => {
       if (req.method === 'POST' && req.path === '/kb/settings/tools/local-notes/refresh') {
-        const previous = await original({ path: '/kb/settings/tools', method: 'GET' });
-        const item = previous.data.mcp.find((row: any) => row.id === 'local-notes');
+        const previous = await original<KbToolsSettings>({ path: '/kb/settings/tools', method: 'GET' });
+        if (!previous.ok) { return previous; }
+        const item = previous.data.mcp.find((row) => row.id === 'local-notes');
         const name = ++refreshes === 1 ? 'new_note' : 'update_note';
         return { ok: true, status: 200, data: {
           ...item, tools: [{ name, description: 'Current tool', inputSchema: { type: 'object' } }],

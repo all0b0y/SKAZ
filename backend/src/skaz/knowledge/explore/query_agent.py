@@ -12,10 +12,10 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ...native_io import disk_call
+from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
 from ..agents.last_choice import LastChoice
 from ..agents.prompting import untrusted_block
-from ..agents.registry import EngineRegistry
 from ..errors import KnowledgeError
 from ..sources.guard.detector import detect_instruction
 from ..study.judge import parse_object
@@ -103,7 +103,7 @@ def _parse(text: str) -> QueryPlan:
 
 
 class QueryAgent:
-    def __init__(self, registry: Callable[[], EngineRegistry] | None) -> None:
+    def __init__(self, registry: Callable[[], BackgroundLookup] | None) -> None:
         self._registry = registry
 
     async def plan(

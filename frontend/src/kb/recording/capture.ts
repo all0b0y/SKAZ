@@ -58,7 +58,7 @@ export type PrivacyPane = 'microphone' | 'system-audio';
 export function capturePermission(error: unknown): PrivacyPane | null {
   if (error instanceof SystemAudioUnavailable) { return error.reason === 'denied' ? 'system-audio' : null; }
   const message = error instanceof Error ? error.message : String(error);
-  const name = (error as { name?: string } | null)?.name ?? '';
+  const name = error && typeof error === 'object' && 'name' in error ? error.name : undefined;
   return name === 'NotAllowedError' || /denied|not allowed|permission/i.test(message) ? 'microphone' : null;
 }
 

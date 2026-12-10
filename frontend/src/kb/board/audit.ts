@@ -22,14 +22,16 @@ const COLOR_RE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)/g;
 
 function strip(css: string): string {
   return css
-    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replaceAll(/\/\*[\s\S]*?\*\//g, '')
     // var(--x, fallback): the fallback is not a hand-written use.
-    .replace(/var\(\s*--[\w-]+\s*,[^()]*(?:\([^()]*\)[^()]*)*\)/g, 'var()');
+    .replaceAll(/var\(\s*--[\w-]+\s*,[^()]*(?:\([^()]*\)[^()]*)*\)/g, 'var()');
 }
 
 function decls(css: string): Array<[string, string]> {
   const out: Array<[string, string]> = [];
-  for (const m of css.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) { out.push([m[1]!, m[2]!.trim()]); }
+  for (const [, property, value] of css.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/g)) {
+    if (property !== undefined && value !== undefined) { out.push([property, value.trim()]); }
+  }
   return out;
 }
 
@@ -62,9 +64,10 @@ function isElevation(value: string): boolean {
   return topLevelCommas(value).some((layer) => {
     if (/\binset\b/.test(layer)) { return false; }
     let bare = layer;
-    while (/\([^()]*\)/.test(bare)) { bare = bare.replace(/\([^()]*\)/g, ''); }
+    while (/\([^()]*\)/.test(bare)) { bare = bare.replaceAll(/\([^()]*\)/g, ''); }
     const lengths = bare.match(/-?\d*\.?\d+(px)?\b/g) ?? [];
-    return lengths.length >= 3 && Number.parseFloat(lengths[2]!) !== 0;
+    const blur = lengths[2];
+    return blur !== undefined && Number.parseFloat(blur) !== 0;
   });
 }
 

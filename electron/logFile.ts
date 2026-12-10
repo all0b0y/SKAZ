@@ -31,9 +31,8 @@ const BACKEND_LEVEL = /^(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\b/;
 const PY_WARNING = /\b\w*Warning\b|^\s*warnings\.warn\(/;
 
 function normaliseLevel(raw: string): LogLevel {
-  if (raw === 'WARN') { return 'WARNING'; }
-  if (raw === 'CRITICAL') { return 'ERROR'; }
-  return raw as LogLevel;
+  if (raw === 'DEBUG' || raw === 'INFO' || raw === 'ERROR') { return raw; }
+  return raw === 'CRITICAL' ? 'ERROR' : 'WARNING';
 }
 
 export class AppLog {
@@ -55,7 +54,7 @@ export class AppLog {
 
   /** Roll app.log → app.log.1 → app.log.2 once it outgrows MAX_LOG_BYTES. */
   private rotateIfNeeded(): void {
-    let size = 0;
+    let size: number;
     try {
       size = statSync(this.file).size;
     } catch {
@@ -95,9 +94,9 @@ export class AppLog {
     for (const raw of chunk.split('\n')) {
       const line = raw.trim();
       if (!line) { continue; }
-      const matched = BACKEND_LEVEL.exec(line);
+      const matched = BACKEND_LEVEL.exec(line)?.[1];
       const level = matched
-        ? normaliseLevel(matched[1]!)
+        ? normaliseLevel(matched)
         : stream === 'stderr'
           ? PY_WARNING.test(line)
             ? 'WARNING'

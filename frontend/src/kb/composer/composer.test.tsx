@@ -7,8 +7,8 @@ import { quoteAttrs, readSelectionQuote } from '../ui/Selection';
 import { insertToken, serialize } from './editor';
 
 const capture = { stop: vi.fn(async () => ({ wav: new ArrayBuffer(48), seconds: 2 })), cancel: vi.fn() };
-vi.mock('./dictation', async (load) => ({
-  ...(await load<typeof import('./dictation')>()),
+vi.mock(import('./dictation'), async (load) => ({
+  ...(await load()),
   startCapture: vi.fn(async () => capture),
 }));
 
@@ -17,9 +17,34 @@ const ready = async () => {
   return screen.getByTestId('message-input');
 };
 const sentBody = (calls: Array<{ method: string; path: string; body?: unknown }>) =>
-  calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body as Record<string, unknown> | undefined;
+  calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body;
+
+const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
 
 describe('Message field', () => {
+  it('lets the user queue three SDK messages in order while the first turn is active', async () => {
+    const user = userEvent.setup();
+    const { services } = renderKb({ world: chatWorld() });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const store = services.chats;
+    await waitFor(() => expect(store.getState().chats.c1?.chat?.messages.length).toBeGreaterThan(0));
+    const open = store.getState().chats.c1!;
+    const send = vi.fn<ReturnType<typeof store.getState>['send']>().mockResolvedValue({ ok: true, value: 'c1' });
+    act(() => store.setState({ send, chats: { ...store.getState().chats, c1: {
+      ...open, bbSource: 'bb', chat: { ...open.chat!, state: 'answering' },
+    } } }));
+    expect(screen.getByRole('button', { name: 'Stop the answer' })).toBeEnabled();
+    const editor = screen.getByTestId('message-input');
+    const questions = ['Read the next passage', 'Compare the two examples', 'List the sources'];
+    for (const question of questions) {
+      editor.textContent = question;
+      fireEvent.input(editor);
+      await user.click(screen.getByRole('button', { name: 'Queue message' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Stop the answer' })).toBeEnabled());
+    }
+    expect(send.mock.calls.map(([message]) => message.text)).toEqual(questions);
+  });
+
   beforeEach(() => { capture.stop.mockClear(); capture.cancel.mockClear(); });
 
   it('↑/↓ in the @ list keep the highlighted reference on screen (bug 8, 2026-10-26)', async () => {
@@ -91,7 +116,6 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveAccessibleName(/Claude Code, Opus 5\.5/));
-    const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
     await user.click(screen.getByRole('button', { name: 'Effort: Medium' }));
     await user.click(within(await screen.findByRole('menu', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ effort: 'high' }) })));
@@ -385,8 +409,8 @@ describe('Editor model', () => {
     const host = document.createElement('div');
     host.innerHTML = '<p id="a">first block text</p><p id="b">second block</p>';
     document.body.append(host);
-    const a = host.querySelector('#a') as HTMLElement;
-    const b = host.querySelector('#b') as HTMLElement;
+    const a = host.querySelector<HTMLElement>('#a')!;
+    const b = host.querySelector<HTMLElement>('#b')!;
     Object.entries(quoteAttrs({ source: 'page', id: 'p1', block_id: 'b1' })).forEach(([k, v]) => a.setAttribute(k, v));
     Object.entries(quoteAttrs({ source: 'page', id: 'p1', block_id: 'b2' })).forEach(([k, v]) => b.setAttribute(k, v));
     const sel = window.getSelection()!;

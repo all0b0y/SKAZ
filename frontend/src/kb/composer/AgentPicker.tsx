@@ -6,8 +6,9 @@ import { Icon, Segmented } from '../ui';
 import { Popover } from '../ui/Popover';
 import { EngineBadge } from '../ui/EngineBadge';
 import { ProviderIcon } from '../ui/ProviderIcon';
-import { agentShown, favoritesOf, matchesModel, modelName, ownProvider, sectionsOf, shownInPicker } from './modelCatalog';
+import { agentShown, favoritesOf, matchesModel, modelName, ownProvider, sectionsOf } from './modelCatalog';
 import { answeringModel, ENGINE_ORDER, ENGINE_NAME } from '../state/agents';
+import { disabledModelProvider, providerEnabled } from '../state/modelAvailability';
 import type { AgentChoice } from '../state/chats';
 import { useAgents, useServices, useUi } from '../state/context';
 
@@ -27,12 +28,13 @@ function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   if (event.target instanceof HTMLInputElement && event.key !== 'ArrowDown') { return; }
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'));
   if (!items.length) { return; }
-  const i = items.indexOf(document.activeElement as HTMLElement);
+  const candidates: ReadonlyArray<Element | null> = items;
+  const i = candidates.indexOf(document.activeElement);
   let next: HTMLElement | undefined;
   if (event.key === 'ArrowDown') { next = items[(i + 1) % items.length]; }
   else if (event.key === 'ArrowUp') { next = items[(i - 1 + items.length) % items.length]; }
   else if (event.key === 'Home') { next = items[0]; }
-  else if (event.key === 'End') { next = items[items.length - 1]; }
+  else if (event.key === 'End') { next = items.at(-1); }
   if (next) { event.preventDefault(); next.focus(); }
 }
 
@@ -132,6 +134,8 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const openEditModels = useUi((s) => s.openEditModels);
   const current = choice ? agents?.agents.find((a) => a.id === choice.engine) : undefined;
   const currentModel = choice?.model ? current?.models.find((m) => m.id === choice.model) : undefined;
+  const providerDisabled = !!disabledModelProvider(current, choice?.model);
+  const disabledLabel = providerDisabled ? 'Provider disabled' : null;
   // Bug 5: "as set in the agent" names the model that answers — «Codex · GPT-…», not just «Codex».
   const defaultModel = !choice?.model && current?.id !== 'hermes' ? answeringModel(current, null) : undefined;
   const modelLabel = choice?.model
@@ -141,8 +145,10 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 
   const last = lastOf ?? lastOfAgent(agents);
   const pick = (engine: EngineId, model: string | null) => {
-    const agent = agents?.agents.find((a) => a.id === engine);
-    const m = agent?.models.find((x) => x.id === model);
+    const agent = agentsStore.getState().agents?.agents.find((a) => a.id === engine);
+    if (agent?.state !== 'ready') { return; }
+    const m = agent.models.find((x) => x.id === model);
+    if (model && (!m || !providerEnabled(agent, m.provider))) { return; }
     const remembered = last(engine);
     // The same agent keeps its reasoning; another one gets back what was chosen for that model last.
     const effort = engine === choice?.engine && m?.efforts.includes(choice.effort ?? '') ? choice.effort
@@ -169,6 +175,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
     const remembered = last(agent.id);
     if (!remembered?.model) { return null; }
     const m = agent.models.find((x) => x.id === remembered.model);
+    if (m && !providerEnabled(agent, m.provider)) { return null; }
     return m ? modelName(m) : remembered.model;
   };
   const agentGroup = (agent: KbAgent) => {
@@ -184,7 +191,10 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       </div>
     );
     if (agent.models.length === 0) {
-      if (searching && !matchesModel(query, agent, { id: '', label: '', name: `As set in ${agent.name}`, tag: null, provider: '', provider_label: '' } as KbAgentModel)) { return null; }
+      if (searching && !matchesModel(query, agent, {
+        id: '', label: '', name: `As set in ${agent.name}`, tag: null, provider: '', provider_label: '',
+        efforts: [], default_effort: null, visible: false, selected: false, default_visible: false, favorite: false,
+      })) { return null; }
       return (
         <div key={agent.id} className="kb-agentmenu__group" role="group" aria-label={agent.name}>
           {head}
@@ -198,21 +208,21 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       );
     }
     const sections = sectionsOf(agent).map((section) => {
+      if (!section.provider.visible) { return null; }
       const all = section.models;
       if (searching) {
         const found = all.filter((m) => matchesModel(query, agent, m));
-        return { section, shown: found, hidden: [] as Array<KbAgentModel>, searchHidden: found.filter((m) => !shownInPicker(agent, m)) };
+        return { section, shown: found, hidden: [] as Array<KbAgentModel> };
       }
-      if (!section.provider.visible && !all.some((m) => isChecked(agent.id, m.id))) { return null; }
-      const shown = all.filter((m) => (section.provider.visible && m.visible) || isChecked(agent.id, m.id));
-      return { section, shown, hidden: all.filter((m) => !shown.includes(m)), searchHidden: [] as Array<KbAgentModel> };
+      const shown = all.filter((m) => m.visible || isChecked(agent.id, m.id));
+      return { section, shown, hidden: all.filter((m) => !shown.includes(m)) };
     }).filter((s): s is NonNullable<typeof s> => s !== null && (s.shown.length > 0 || (!searching && s.hidden.length > 0)));
     if (sections.length === 0) { return null; }
     const plain = ownProvider(agent);
     return (
       <div key={agent.id} className="kb-agentmenu__group" role="group" aria-label={agent.name}>
         {head}
-        {sections.map(({ section, shown, hidden, searchHidden }) => {
+        {sections.map(({ section, shown, hidden }) => {
           const key = `${agent.id}::${section.provider.id}`;
           const isFolded = !searching && folded.has(key);
           const more = expanded.has(key);
@@ -226,7 +236,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
                   <Icon name={isFolded ? 'chevronRight' : 'chevronDown'} size={12} />
                 </button>
               )}
-              {!isFolded && shown.map((m) => item(agent, m, searchHidden.includes(m) || (!m.visible && !searching) ? 'hidden' : undefined))}
+              {!isFolded && shown.map((m) => item(agent, m, m.visible ? undefined : 'hidden'))}
               {!isFolded && more && hidden.map((m) => item(agent, m, 'hidden'))}
               {!isFolded && !searching && hidden.length > 0 && (
                 <button type="button" tabIndex={-1} role="menuitem" className="kb-menu__item kb-agentmenu__more"
@@ -250,17 +260,17 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
     <>
       {settings ? (
         <button ref={anchor} type="button" className="kb-picker kb-picker--field" aria-haspopup="menu" aria-expanded={open}
-          aria-label={settings.buttonLabel} onClick={() => setOpen((v) => !v)} data-testid={settings.testId}>
+          aria-label={[settings.buttonLabel, disabledLabel].filter(Boolean).join(', ')} onClick={() => setOpen((v) => !v)} data-testid={settings.testId}>
           {settings.buttonEngine && <EngineBadge engine={settings.buttonEngine} size={16} />}
-          <span className="kb-picker__label">{settings.buttonText}</span>
+          <span className="kb-picker__label">{settings.buttonText}{disabledLabel && ` · ${disabledLabel}`}</span>
           <Icon name="chevronDown" size={12} />
         </button>
       ) : (
         <button ref={anchor} type="button" className="kb-picker" aria-haspopup="menu" aria-expanded={open}
-          aria-label={`Agent and model: ${[choice ? ENGINE_NAME[choice.engine] : 'none', modelLabel].filter((v, i, all) => all.indexOf(v) === i).join(', ')}`}
+          aria-label={`Agent and model: ${[choice ? ENGINE_NAME[choice.engine] : 'none', modelLabel, disabledLabel].filter((v, i, all) => v && all.indexOf(v) === i).join(', ')}`}
           onClick={() => setOpen((v) => !v)} data-testid="agent-picker">
           {choice && <EngineBadge engine={choice.engine} size={16} />}
-          <span className="kb-picker__label">{choice?.model && current ? current.name.replace(/ Agent$/, '') : modelLabel}</span>
+          <span className="kb-picker__label">{disabledLabel ? `${modelLabel} · ${disabledLabel}` : choice?.model && current ? current.name.replace(/ Agent$/, '') : modelLabel}</span>
           <Icon name="chevronDown" size={12} />
         </button>
       )}
@@ -303,7 +313,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
           <div className="kb-agentmenu__reasoning">
             <span aria-hidden="true">Reasoning</span>
             <Segmented<string> label="Reasoning" size="sm" value={settings.reasoning.value ?? ''}
-              onChange={(e) => settings.reasoning!.onChange(e)}
+              onChange={(e) => settings.reasoning?.onChange(e)}
               options={settings.reasoning.efforts.map((e) => ({ value: e, label: effortLabel(e) }))} />
           </div>
         )}
@@ -329,8 +339,9 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 export function EffortPicker({ efforts, value, onChange }: { efforts: Array<string>; value: string | null; onChange: (e: string) => void }) {
   const anchor = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
-  if (efforts.length === 0) { return null; }
-  const shown = value && efforts.includes(value) ? value : efforts[0]!;
+  const [first] = efforts;
+  if (first === undefined) { return null; }
+  const shown = value && efforts.includes(value) ? value : first;
   return (
     <>
       <button ref={anchor} type="button" className="kb-picker kb-effort" aria-haspopup="menu" aria-expanded={open}

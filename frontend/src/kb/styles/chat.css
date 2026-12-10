@@ -117,6 +117,18 @@
   overflow-wrap: anywhere;
 }
 .kb-msg__attach { display: inline-flex; align-items: center; gap: var(--kb-sp-4); margin-top: var(--kb-sp-4); color: var(--kb-muted); font-size: var(--t-xs); }
+
+/* A local type scale, independent of the interface tokens. M matches the standard chat at rest. */
+.kb-center[data-chat-text-size] { --kb-chat-text: 18px; --kb-chat-text-inset: 0px; }
+.kb-center[data-chat-text-size='s'] { --kb-chat-text: 16px; }
+.kb-center[data-chat-text-size='l'] { --kb-chat-text: 22px; }
+@media (max-width: 680px) {
+  .kb-center[data-chat-text-size] { --kb-chat-text-inset: 1px; }
+}
+.kb-center[data-chat-text-size] :is(.kb-msg__bubble, .kb-msg__editfield) { font-size: calc(var(--kb-chat-text) - var(--kb-chat-text-inset)); }
+.kb-center[data-chat-text-size] .kb-msg__body { font-size: calc(var(--kb-chat-text) + 1px - var(--kb-chat-text-inset)); }
+.kb-center[data-chat-text-size] :is(.kb-editor, .kb-editor__placeholder) { font-size: calc(var(--kb-chat-text) - 1px - var(--kb-chat-text-inset)); }
+
 .kb-msg--assistant { align-items: stretch; }
 /* Own stacking context: a citation chip's stipple canvas (z-index:-1) paints above the pane, below the text (F1). */
 .kb-msg__body { line-height: var(--kb-lh-read); overflow-wrap: anywhere; min-width: 0; isolation: isolate; }
@@ -573,9 +585,10 @@
 .kb-attachment__open:focus-visible { outline: 2px solid color-mix(in srgb, var(--kb-text) 40%, transparent); outline-offset: 2px; border-radius: var(--kb-r-xs); }
 .kb-attachment__act.kb-iconbtn { width: 20px; height: 20px; color: var(--kb-muted); }
 .kb-pastepop { display: flex; flex-direction: column; gap: var(--kb-sp-8); padding: var(--kb-sp-6); }
-.kb-popover.kb-pastepop { max-width: min(520px, calc(100vw - 32px)); }
-.kb-pastepop__head { font-size: var(--t-sm); font-weight: 600; }
+.kb-popover.kb-pastepop { max-width: none; overflow: hidden; }
+.kb-pastepop__head { flex: none; font-size: var(--t-sm); font-weight: 600; }
 .kb-pastepop__body {
+  min-height: 0;
   max-height: min(360px, 50vh);
   overflow: auto;
   padding: var(--kb-sp-8) var(--kb-sp-10);
@@ -588,6 +601,8 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.kb-pastepop__foot { display: flex; flex: none; align-items: center; gap: var(--kb-sp-6); }
+.kb-pastepop__foot > button { margin-inline-start: auto; }
 .kb-pastepop__body:focus-visible { outline: 2px solid color-mix(in srgb, var(--kb-text) 30%, transparent); outline-offset: 0; }
 .kb-attachform { display: flex; flex-direction: column; gap: var(--kb-sp-8); padding: var(--kb-sp-4); }
 .kb-attachform__label { font-size: var(--t-sm); font-weight: 600; }

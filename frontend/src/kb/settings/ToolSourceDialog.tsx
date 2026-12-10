@@ -46,7 +46,7 @@ export function ToolSourceDialog({ kind, close }: { kind: ToolKind; close: () =>
     finally { sending.current = false; setBusy(false); }
   }
   return <FileToolDialog title={mcp ? 'Add MCP' : 'Add skill'} close={() => { if (!sending.current) { close(); } }}>
-    <form onSubmit={submit}>
+    <form onSubmit={(event) => { void submit(event); }}>
       <label>{mcp ? 'MCP server URL' : 'Skill source URL'}<input autoFocus type="text" value={url} disabled={busy}
         aria-invalid={!!error} onChange={e => { setUrl(e.target.value); setError(''); }} /></label>
       {error && <p role="alert">{error}</p>}

@@ -40,7 +40,8 @@ const services = createServices({
     if (req.method === 'GET' && id && req.path === '/kb/materials/' + id) {
       readPaths.push(req.path);
       if (lateRead && (readPaths.length === 1 || recoverRead)) {
-        const detail = fake.world.materials.find((material) => material.id === id)!;
+        const detail = fake.world.materials.find((material) => material.id === id);
+        if (!detail) { throw new Error(`Missing fixture material ${id}`); }
         detail.fragments = [fragment(id, 1, 'A sentence from material detail.', { start_ms: 1000 })];
         if (recoverRead) { detail.fragments.push({ ...finalFragment(id), text: 'The authoritative final sentence.' }); }
         return fake.bridge.request<T>(req);
@@ -68,7 +69,8 @@ declare global {
 window.livePanelFixture = {
   failRecognition: () => callbacks.onFailure('The recognition service stopped answering.'),
   addFinalFragment: () => {
-    const id = services.recording.getState().materialId!;
+    const id = services.recording.getState().materialId;
+    if (!id) { throw new Error('Missing active recording material'); }
     services.recording.setState({
       liveFragments: [finalFragment(id)],
       live: { material_id: id, after_seg: 2, stream: 'streaming', monologues: [], partial: null },
@@ -77,4 +79,6 @@ window.livePanelFixture = {
   recoverRead: () => { recoverRead = true; },
   observed: () => ({ id: services.recording.getState().materialId, readPaths, writes, starts }),
 };
-createRoot(document.getElementById('root')!).render(<KbApp services={services} />);
+const root = document.getElementById('root');
+if (!root) { throw new Error('Missing live panel fixture root'); }
+createRoot(root).render(<KbApp services={services} />);

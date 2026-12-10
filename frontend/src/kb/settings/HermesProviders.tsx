@@ -539,7 +539,7 @@ function KeyRow({ pool, c, using, busy, onUse, onReplace, onRemove }: {
   );
 }
 
-const fold = (text: string) => text.normalize('NFKD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+const fold = (text: string) => text.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLocaleLowerCase();
 
 /** "Add provider" (v3): Hermes' whole catalogue in a grid by how it connects, tabs and search; ✓ on added ones. */
 export function AddProviderModal({ open, catalog, checked, added, onClose, onPick, onOpenAdded, onOther }: {

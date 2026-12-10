@@ -84,8 +84,11 @@ function place(scroll: HTMLElement, replies: Array<ReplySpec>, scrollHeight: num
   Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: VIEWPORT });
   Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => height });
   Object.defineProperty(scroll, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect(0, 0, 300, VIEWPORT) });
-  const scrollTo = vi.fn(({ top: to = scroll.scrollTop }: ScrollToOptions) => { scroll.scrollTop = to; });
-  scroll.scrollTo = scrollTo as unknown as HTMLElement['scrollTo'];
+  const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+    const to = typeof options === 'number' ? y : options?.top;
+    scroll.scrollTop = to ?? scroll.scrollTop;
+  });
+  scroll.scrollTo = scrollTo;
   for (const reply of replies) {
     const node = scroll.querySelector<HTMLElement>(`[data-message-id="${reply.id}"]`);
     if (!node) { throw new Error(`no element for reply ${reply.id}`); }

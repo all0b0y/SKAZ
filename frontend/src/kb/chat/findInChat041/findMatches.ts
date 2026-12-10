@@ -46,14 +46,15 @@ function originalOffsets(text: string, normalized: string) {
 export function findChatMatches(runs: ReadonlyArray<RenderedChatRun>, query: string): Array<ChatMatch> {
   const term = query.normalize('NFC').trim();
   if (!term) { return []; }
-  const escaped = term.split(/\s+/u).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const pattern = new RegExp(escaped.join('\\s+'), 'giu');
+  const escaped = term.split(/\s+/u).map((word) => word.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+  const pattern = new RegExp(escaped.join(String.raw`\s+`), 'giu');
   const matches: Array<ChatMatch> = [];
   let messageId: string | undefined;
   let messageOffset = 0;
 
   for (let startRun = 0; startRun < runs.length;) {
-    const first = runs[startRun]!;
+    const first = runs[startRun];
+    if (!first) { throw new Error('Missing rendered chat run'); }
     if (messageId !== first.messageId) {
       messageId = first.messageId;
       messageOffset = 0;
@@ -62,7 +63,8 @@ export function findChatMatches(runs: ReadonlyArray<RenderedChatRun>, query: str
     let text = '';
     let nextRun = startRun;
     for (; nextRun < runs.length; nextRun++) {
-      const run = runs[nextRun]!;
+      const run = runs[nextRun];
+      if (!run) { throw new Error('Missing rendered chat run'); }
       if (nextRun > startRun && (run.messageId !== messageId || run.breakBefore)) { break; }
       text += run.text;
       ends.push(text.length);
@@ -76,11 +78,12 @@ export function findChatMatches(runs: ReadonlyArray<RenderedChatRun>, query: str
       const to = from + hit[0].length;
       const start = offsets?.starts[from] ?? from;
       const end = offsets?.ends[to - 1] ?? to;
-      while (ends[firstRange]! <= start) { firstRange++; }
+      while ((ends[firstRange] ?? Infinity) <= start) { firstRange++; }
       const ranges: Array<ChatMatchRange> = [];
       for (let i = firstRange; i < ends.length; i++) {
         const runStart = ends[i - 1] ?? 0;
-        const runEnd = ends[i]!;
+        const runEnd = ends[i];
+        if (runEnd === undefined) { throw new Error('Missing rendered chat run end'); }
         if (runStart >= end) { break; }
         if (runStart < runEnd) { ranges.push({
           runIndex: startRun + i,
@@ -98,8 +101,9 @@ export function findChatMatches(runs: ReadonlyArray<RenderedChatRun>, query: str
 }
 
 function resultAt(matches: ReadonlyArray<ChatMatch>, index: number): ChatFindResult {
-  return matches.length
-    ? { matches, activeIndex: index, activeMatch: matches[index]! }
+  const activeMatch = matches[index];
+  return activeMatch
+    ? { matches, activeIndex: index, activeMatch }
     : { matches, activeIndex: -1, activeMatch: null };
 }
 

@@ -12,7 +12,7 @@ export const TRAY_IDLE = 'Idle';
 const MAX_LINE = 60;
 
 function oneLine(text: string): string {
-  const line = text.replace(/\s+/g, ' ').trim();
+  const line = text.replaceAll(/\s+/g, ' ').trim();
   return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1).trimEnd()}…` : line;
 }
 

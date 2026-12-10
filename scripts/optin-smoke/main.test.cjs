@@ -1,9 +1,9 @@
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const test = require('node:test');
-const vm = require('node:vm');
+const assert = process.getBuiltinModule('node:assert/strict');
+const fs = process.getBuiltinModule('node:fs');
+const os = process.getBuiltinModule('node:os');
+const path = process.getBuiltinModule('node:path');
+const test = process.getBuiltinModule('node:test');
+const vm = process.getBuiltinModule('node:vm');
 
 const wrapperPath = path.join(__dirname, 'main.cjs');
 const wrapperSource = fs.readFileSync(wrapperPath, 'utf8');
@@ -43,7 +43,7 @@ function executeWrapper(requested, setPath) {
   return { exits, productionImported };
 }
 
-test('refuses before production import when the session directory cannot be created', () => {
+void test('refuses before production import when the session directory cannot be created', () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'skaz-optin-refuse-'));
   try {
     fs.writeFileSync(path.join(profile, 'session'), 'not a directory');
@@ -59,7 +59,7 @@ test('refuses before production import when the session directory cannot be crea
   }
 });
 
-test('refuses before production import when Electron rejects userData relocation', () => {
+void test('refuses before production import when Electron rejects userData relocation', () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'skaz-optin-userdata-refuse-'));
   try {
     assert.doesNotThrow(() => {

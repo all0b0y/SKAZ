@@ -63,8 +63,10 @@ export function ChatOverview({ chatId }: { chatId: string }) {
           : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1;
         if (next < 0) { return; }
         e.preventDefault();
-        setTab(TABS[next]!);
-        document.getElementById(`kb-ov-${TABS[next]!}`)?.focus();
+        const nextTab = TABS[next];
+        if (!nextTab) { return; }
+        setTab(nextTab);
+        document.getElementById(`kb-ov-${nextTab}`)?.focus();
       }}>
         {([['links', 'Links', data.links], ['used', 'Used', used], ['created', 'Created', created]] as const).map(([id, label, count]) => (
           <button key={id} type="button" role="tab" className="kb-ov__tab" aria-selected={tab === id} id={`kb-ov-${id}`}

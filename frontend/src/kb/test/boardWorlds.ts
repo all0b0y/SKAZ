@@ -32,9 +32,11 @@ export function boardWorld(id: BoardWorldId): FakeWorld {
 export const ANSWER_CHAT = 'c1';
 
 /** The messages of the chat exchange pattern: the states one answer can be in. */
-export function exchangeMessages(world: FakeWorld = chatWorld()): {
+interface ExchangeMessages {
   question: KbMessage; answer: KbMessage; thinking: KbMessage; interrupted: KbMessage; stopped: KbMessage;
-} {
+}
+
+export function exchangeMessages(world: FakeWorld = chatWorld()): ExchangeMessages {
   const chat = world.chats.find((c) => c.id === ANSWER_CHAT);
   const [question, answer] = chat?.messages ?? [];
   if (!question || !answer) {
@@ -49,7 +51,7 @@ export function exchangeMessages(world: FakeWorld = chatWorld()): {
       { type: 'text', text: 'Cross-entropy compares the distribution the model predicts with the true one, and ' },
     ], {
       state: 'interrupted',
-      failure: { kind: 'limit', message: 'Claude Code reached the limit of your subscription.', retry_at: null },
+      failure: { kind: 'limit', message: 'Claude Code reached the limit of your subscription.', retry_at: null, code: null },
     }),
     stopped: chatMessage('board-stop', 5, 'assistant', ago(1), [
       { type: 'text', text: 'In short: the logarithm turns products of probabilities into sums' },

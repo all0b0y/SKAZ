@@ -56,7 +56,7 @@ export interface PageSection {
 export function groupSections(blocks: ReadonlyArray<KbBlock>): Array<PageSection> {
   const out: Array<PageSection> = [];
   for (const block of blocks) {
-    const last = out[out.length - 1];
+    const last = out.at(-1);
     if (last && last.title === block.section) {
       last.blocks.push(block);
       continue;
@@ -65,7 +65,7 @@ export function groupSections(blocks: ReadonlyArray<KbBlock>): Array<PageSection
   }
   for (const section of out) {
     const kinds = new Set(section.blocks.map((b) => b.kind));
-    section.kind = kinds.size === 1 && !section.blocks.every(isNavigation) ? section.blocks[0]!.kind : null;
+    section.kind = kinds.size === 1 && !section.blocks.every(isNavigation) ? section.blocks[0]?.kind ?? null : null;
   }
   return out;
 }

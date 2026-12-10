@@ -26,13 +26,17 @@ const MIN_WEIGHT = 8;
 const OTHER_MIN_SHARE = 0.05;
 
 /** Up to nine tiles that each hold ≥ 4 % of the level; the rest share one «Other · N topics» tile. */
-function splitLevel(areas: Array<KbArea>): { big: Array<KbArea>; small: Array<KbArea> } {
+interface MaterialTile { key: string; weight: number; name: string; concepts: number; area?: never }
+
+interface MapLevel { big: Array<KbArea>; small: Array<KbArea> }
+
+function splitLevel(areas: Array<KbArea>): MapLevel {
   const sorted = [...areas].sort((a, b) => (b.concepts ?? 0) - (a.concepts ?? 0));
   const total = sorted.reduce((s, a) => s + (a.concepts ?? 0), 0) || 1;
   const big: Array<KbArea> = [];
   const small: Array<KbArea> = [];
   sorted.forEach((a, i) => ((i < 9 && (a.concepts ?? 0) / total >= 0.04) ? big : small).push(a));
-  if (small.length === 1) { big.push(small.pop()!); }
+  if (small.length === 1) { big.push(...small.splice(0)); }
   if (big.length === 0 && small.length > 0) { return { big: small, small: [] }; }
   return { big, small };
 }
@@ -107,14 +111,15 @@ export function MapPage(props: MapPageProps) {
   useEffect(() => { setOther(false); }, [level]);
 
   // Labelling runs in the background: follow it until it settles.
+  const labellingState = map?.labelling.state;
   useEffect(() => {
-    if (hidden || !map || !['running', 'paused'].includes(map.labelling.state)) { return undefined; }
+    if (hidden || (labellingState !== 'running' && labellingState !== 'paused')) { return undefined; }
     const timer = window.setInterval(() => void load(), 1500);
     return () => window.clearInterval(timer);
-  }, [hidden, map?.labelling.state, load]);
+  }, [hidden, labellingState, load]);
 
-  const here = map && level ? map.breadcrumbs[map.breadcrumbs.length - 1] ?? null : null;
-  const parent = map && map.breadcrumbs.length >= 2 ? map.breadcrumbs[map.breadcrumbs.length - 2]! : null;
+  const here = map && level ? map.breadcrumbs.at(-1) ?? null : null;
+  const parent = map?.breadcrumbs.at(-2) ?? null;
   const leaf = materials !== null;
   const { big, small } = splitLevel(map?.areas ?? []);
   const shownAreas = other ? small : big;
@@ -180,24 +185,25 @@ function Treemap({ tiles, materials, picked, onTile, onMaterial }: {
   onTile: (event: MouseEvent, tile: Tile) => void; onMaterial: (id: string) => void;
 }) {
   const [ref, box] = useBox();
-  const items = materials
+  const materialItems = materials
     ? materials.map((m) => ({ key: m.material_id, weight: Math.max(m.concepts ?? 0, 4), name: m.title, concepts: m.concepts ?? 0 }))
       .sort((a, b) => b.weight - a.weight)
-    : tiles;
-  const rects = box.w > 0 && box.h > 0 ? squarify(items, 0, 0, box.w, box.h) : [];
+    : null;
+  const rects = box.w > 0 && box.h > 0
+    ? squarify<Tile | MaterialTile>(materialItems ?? tiles, 0, 0, box.w, box.h) : [];
   return (
     <div ref={ref} className="kb-ex-treemap__canvas">
       {rects.map((r) => {
         const style = { left: r.x + 2, top: r.y + 2, width: Math.max(r.w - 4, 0), height: Math.max(r.h - 4, 0) };
         const tiny = r.w < 130 || r.h < 56;
-        if (materials) {
+        if (r.area === undefined) {
           return <button key={r.key} type="button" className={`kb-ex-tile is-material${tiny ? ' is-tiny' : ''}`} style={style}
             title={r.name} onClick={() => onMaterial(r.key)}>
             <span className="kb-ex-tile__name">{r.name}</span>
-            <span className="kb-ex-tile__count">{(r as { concepts: number }).concepts} concepts</span>
+            <span className="kb-ex-tile__count">{r.concepts} concepts</span>
           </button>;
         }
-        const t = r as unknown as Tile & { x: number; y: number; w: number; h: number };
+        const t = r;
         const on = picked.includes(t.key);
         return <button key={t.key} type="button" className={`kb-ex-tile${on ? ' is-picked' : ''}${tiny ? ' is-tiny' : ''}`} style={style}
           aria-pressed={on} title={`${t.name} — ${t.concepts} concepts`} onClick={(e) => onTile(e, t)}>
@@ -243,7 +249,7 @@ function Detail(props: MapPageProps & { map: KbAreaMap | null; area: KbArea | nu
     {area && <>
       <h4 className="kb-ex-detail__sub">Main concepts</h4>
       <div className="kb-ex-chips">
-        {(area.top_concepts ?? []).length > 0 ? area.top_concepts!.map((c) => <span key={c} className="kb-ex-chip">{c}</span>) : <span className="kb-ex-muted">—</span>}
+        {area.top_concepts?.length ? area.top_concepts.map((c) => <span key={c} className="kb-ex-chip">{c}</span>) : <span className="kb-ex-muted">—</span>}
       </div>
     </>}
     <h4 className="kb-ex-detail__sub">Searches{area ? ' here' : ''}</h4>

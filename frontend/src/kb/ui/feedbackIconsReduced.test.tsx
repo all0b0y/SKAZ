@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ArrowUpIcon } from '@animateicons/react/lucide/arrow-up-icon';
+import type { SquarePenIcon } from '@animateicons/react/lucide/square-pen-icon';
+import type { CheckIcon } from '@animateicons/react/lucide/check-icon';
+import type { NotificationIcon } from '@animateicons/react/huge/notification-icon';
+import type { Mic01Icon } from '@animateicons/react/huge/mic-0-1-icon';
+import type { Refresh01Icon } from '@animateicons/react/huge/refresh-0-1-icon';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
@@ -19,22 +25,22 @@ vi.stubGlobal('matchMedia', (query: string) => ({
   dispatchEvent: () => false,
 }));
 vi.mock('@animateicons/react/lucide/arrow-up-icon', async (load) => ({
-  ArrowUpIcon: (await import('../test/iconPlays')).spyOnIcon('send', (await load<typeof import('@animateicons/react/lucide/arrow-up-icon')>()).ArrowUpIcon),
+  ArrowUpIcon: (await import('../test/iconPlays')).spyOnIcon('send', (await load<{ ArrowUpIcon: typeof ArrowUpIcon }>()).ArrowUpIcon),
 }));
 vi.mock('@animateicons/react/lucide/square-pen-icon', async (load) => ({
-  SquarePenIcon: (await import('../test/iconPlays')).spyOnIcon('newChat', (await load<typeof import('@animateicons/react/lucide/square-pen-icon')>()).SquarePenIcon),
+  SquarePenIcon: (await import('../test/iconPlays')).spyOnIcon('newChat', (await load<{ SquarePenIcon: typeof SquarePenIcon }>()).SquarePenIcon),
 }));
 vi.mock('@animateicons/react/lucide/check-icon', async (load) => ({
-  CheckIcon: (await import('../test/iconPlays')).spyOnIcon('check', (await load<typeof import('@animateicons/react/lucide/check-icon')>()).CheckIcon),
+  CheckIcon: (await import('../test/iconPlays')).spyOnIcon('check', (await load<{ CheckIcon: typeof CheckIcon }>()).CheckIcon),
 }));
 vi.mock('@animateicons/react/huge/notification-icon', async (load) => ({
-  NotificationIcon: (await import('../test/iconPlays')).spyOnIcon('bell', (await load<typeof import('@animateicons/react/huge/notification-icon')>()).NotificationIcon),
+  NotificationIcon: (await import('../test/iconPlays')).spyOnIcon('bell', (await load<{ NotificationIcon: typeof NotificationIcon }>()).NotificationIcon),
 }));
 vi.mock('@animateicons/react/huge/mic-0-1-icon', async (load) => ({
-  Mic01Icon: (await import('../test/iconPlays')).spyOnIcon('mic', (await load<typeof import('@animateicons/react/huge/mic-0-1-icon')>()).Mic01Icon),
+  Mic01Icon: (await import('../test/iconPlays')).spyOnIcon('mic', (await load<{ Mic01Icon: typeof Mic01Icon }>()).Mic01Icon),
 }));
 vi.mock('@animateicons/react/huge/refresh-0-1-icon', async (load) => ({
-  Refresh01Icon: (await import('../test/iconPlays')).spyOnIcon('retry', (await load<typeof import('@animateicons/react/huge/refresh-0-1-icon')>()).Refresh01Icon),
+  Refresh01Icon: (await import('../test/iconPlays')).spyOnIcon('retry', (await load<{ Refresh01Icon: typeof Refresh01Icon }>()).Refresh01Icon),
 }));
 
 const side = () => screen.getByRole('region', { name: 'Chats' });
@@ -80,7 +86,7 @@ describe('Feedback motion with reduced motion', () => {
   it('record: the mic does not move and the starting spinner takes its place at once', async () => {
     const user = userEvent.setup();
     const stuck: CaptureEngine = {
-      start: vi.fn(() => new Promise<void>(() => undefined)), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
+      start: vi.fn(() => new Promise<void>(() => { /* Intentionally remains pending. */ })), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
       stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
     };
     renderKb({ world: docWorld(), capture: () => stuck });

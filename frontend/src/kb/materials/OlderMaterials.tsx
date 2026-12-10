@@ -28,7 +28,7 @@ export function OlderMaterials() {
     if (!open) { return; }
     let live = true;
     void loadTopicOptions(areas).then((items) => { if (live) { setOptions(items); } })
-      .catch((error_) => { if (live) { setError(exploreIssue(error_).message); } });
+      .catch((error_: unknown) => { if (live) { setError(exploreIssue(error_).message); } });
     return () => { live = false; };
   }, [areas, open]);
   useEffect(() => {
@@ -37,7 +37,7 @@ export function OlderMaterials() {
     const gen = generation.current;
     const timer = window.setTimeout(() => {
       void repeats.check(job.id).then((next) => { if (live && gen === generation.current) { setJob(next); } })
-        .catch((error_) => { if (live) { setError(exploreIssue(error_).message); } })
+        .catch((error_: unknown) => { if (live) { setError(exploreIssue(error_).message); } })
         .finally(() => { if (live && gen === generation.current) { setPoll((n) => n + 1); } });
     }, 1000);
     return () => { live = false; window.clearTimeout(timer); };
@@ -51,9 +51,11 @@ export function OlderMaterials() {
       else if (job) {
         const latest = await repeats.check(job.id);
         setJob(latest);
-        if (latest.state === 'paused' && latest.checkpoint) { setJob(await repeats.resume(latest.id, {
-          checkpoint_id: latest.checkpoint.id, revision: latest.checkpoint.revision, ...(decision_choice ? { decision_choice } : {}),
-        })); }
+        if (latest.state === 'paused' && latest.checkpoint) {
+          const input: KbContinue = { checkpoint_id: latest.checkpoint.id, revision: latest.checkpoint.revision };
+          if (decision_choice) { input.decision_choice = decision_choice; }
+          setJob(await repeats.resume(latest.id, input));
+        }
       }
     } catch (error_) { setError(exploreIssue(error_).message); }
     finally { pending.current = false; setBusy(false); }

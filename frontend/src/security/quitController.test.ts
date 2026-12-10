@@ -16,8 +16,8 @@ function makeHarness(opts: { hasUnsent?: boolean; confirm?: boolean } = {}): Har
   const events: Array<string> = [];
   const hasUnsent = { value: opts.hasUnsent ?? false };
   const confirm = { value: opts.confirm ?? false };
-  let resolveStop = (): void => undefined;
-  let rejectStop = (_err: unknown): void => undefined;
+  let resolveStop: (() => void) | undefined;
+  let rejectStop: ((err: unknown) => void) | undefined;
 
   const deps = {
     hasUnsentAudio: vi.fn(() => hasUnsent.value),
@@ -41,14 +41,14 @@ function makeHarness(opts: { hasUnsent?: boolean; confirm?: boolean } = {}): Har
     }),
   };
 
-  const controller = new QuitController(deps as unknown as QuitDeps);
+  const controller = new QuitController(deps);
   return {
     controller,
     events,
     hasUnsent,
     confirm,
-    resolveStop: () => resolveStop(),
-    rejectStop: (err: unknown) => rejectStop(err),
+    resolveStop: () => resolveStop?.(),
+    rejectStop: (err: unknown) => rejectStop?.(err),
     deps,
   };
 }

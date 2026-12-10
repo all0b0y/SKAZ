@@ -243,6 +243,14 @@ article[data-wiki-file] .md p {
   letter-spacing: -.014em;
 }
 .kb-msg__bubble { max-width: 100%; background: transparent; padding: 0; }
+/* Distinguish only the question from the canvas; keep its text and the action row left-aligned. */
+.kb-reader-finish .kb-msg--user > .kb-msg__bubble {
+  align-self: flex-end;
+  max-inline-size: min(37rem, calc(100% - var(--kb-sp-16)));
+  border-radius: var(--kb-r-lg);
+  background: var(--kb-side);
+  padding: var(--kb-sp-10) var(--kb-sp-12);
+}
 .kb-composer { width: min(calc(100% - 2 * var(--kb-sp-18)), 48rem); margin-inline: auto; }
 .kb-wiki-engines { border: 0; margin: 0; padding: 0; min-width: 0; }
 .kb-wiki-engines label { display: inline-flex; position: relative; cursor: pointer; margin: var(--kb-sp-4) var(--kb-sp-4) 0 0; }

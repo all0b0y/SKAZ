@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
-import { docWorld } from '../test/fakeBridge';
+import type { KbCitation, KbFreshnessMarks } from '../../api/kb/types.gen';
+import { createFakeKb } from '../api/fake';
+import { createFakeBridge, docWorld } from '../test/fakeBridge';
+import { MarksClientsProvider } from '../material/marksClients';
+import { OutdatedFootnote, PageFreshnessProvider } from '../material/OutdatedFootnote';
+import { createServices, KbServicesProvider } from '../state/context';
+import { MotionProvider } from '../ui';
 import { block } from '../test/fakeKb';
 
 async function openPage(id: string) {
@@ -12,6 +18,61 @@ async function openPage(id: string) {
   const doc = await screen.findByRole('complementary', { name: 'Document' });
   return { ...r, doc };
 }
+
+function enclosing(el: Element, selector: string): HTMLElement {
+  const match = el.closest<HTMLElement>(selector);
+  if (!match) { throw new Error(`Expected an ancestor matching ${selector}`); }
+  return match;
+}
+
+it('clears the previous freshness mark and ignores a late reply after switching pages', async () => {
+  const fake = createFakeKb('footnote');
+  const mark = (await fake.maintenance.page_marks('page-eval')).marks[0];
+  const statement = mark?.affected_statements[0];
+  if (!mark || !statement) { throw new Error('Expected a freshness mark and its statement fixture'); }
+  const pending = new Map<string, (value: KbFreshnessMarks) => void>();
+  const maintenance = {
+    ...fake.maintenance,
+    page_marks: (pageId: string) => new Promise<KbFreshnessMarks>((resolve) => { pending.set(pageId, resolve); }),
+  };
+  const services = createServices(createFakeBridge().bridge, null, { capture: null });
+  const citation: KbCitation = {
+    material_id: mark.material_id, seg: 1, available: true, material_title: 'Retrieval evaluation',
+    start_ms: null, end_ms: null, page: null,
+  };
+  const page = (pageId: string) => (
+    <KbServicesProvider services={services}>
+      <MotionProvider>
+        <MarksClientsProvider clients={{ maintenance }}>
+          <PageFreshnessProvider pageId={pageId}>
+            <OutdatedFootnote pageId={pageId} blockId="block-1" citations={[citation]} />
+          </PageFreshnessProvider>
+        </MarksClientsProvider>
+      </MotionProvider>
+    </KbServicesProvider>
+  );
+  const publish = async (requestId: string, affectedPage: string, reason: string) => {
+    const resolve = pending.get(requestId);
+    if (!resolve) { throw new Error(`Expected a pending freshness request for ${requestId}`); }
+    await act(async () => {
+      resolve({
+        marks: [{ ...mark, reason, affected_statements: [{ ...statement, page_id: affectedPage, block_id: 'block-1' }] }],
+        last_link_check: null,
+      });
+    });
+  };
+
+  const { rerender } = render(page('first'));
+  await publish('first', 'first', 'First page mark');
+  expect(screen.getByRole('button', { name: /First page mark/ })).toBeVisible();
+  rerender(page('pending'));
+  expect(screen.queryByRole('button', { name: /First page mark/ })).toBeNull();
+  rerender(page('current'));
+  await publish('pending', 'current', 'Stale page mark');
+  expect(screen.queryByRole('button', { name: /Stale page mark/ })).toBeNull();
+  await publish('current', 'current', 'Current page mark');
+  expect(screen.getByRole('button', { name: /Current page mark/ })).toBeVisible();
+});
 
 describe('Wiki page (v7–v8, decisions 20–22)', () => {
   it('shows type, title, folder tags, meta and sections with statement labels of their own shape', async () => {
@@ -89,7 +150,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
   it('✎ makes an agent block yours ("Edited by you"); re-check asks the agent', async () => {
     const user = userEvent.setup();
     const { doc, fake } = await openPage('p-entropy');
-    const block = (await within(doc).findByText(/Boltzmann’s and Shannon’s formulas/)).closest('[data-block-id]') as HTMLElement;
+    const block = enclosing((await within(doc).findByText(/Boltzmann’s and Shannon’s formulas/)), '[data-block-id]');
     await user.click(within(block).getByRole('button', { name: 'Edit block' }));
     const box = within(block).getByRole('textbox', { name: 'Block text' });
     expect(within(block).getByText(/becomes yours/)).toBeInTheDocument();
@@ -105,13 +166,15 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
   it('a re-check that fails says why next to the block, with the way to Settings (QA C3)', async () => {
     const user = userEvent.setup();
     const { doc, fake, services } = await openPage('p-entropy');
-    const block = (await within(doc).findByText(/The logarithm makes the entropy/)).closest('[data-block-id]') as HTMLElement;
+    const block = enclosing((await within(doc).findByText(/The logarithm makes the entropy/)), '[data-block-id]');
     // The agent isn't installed: the job the backend starts fails at once with that reason.
     const post = fake.requestMock.getMockImplementation()!;
     fake.requestMock.mockImplementation(async (req) => {
       const answer = await post(req);
       if (req.path.endsWith('/recheck') && answer.ok) {
-        const job = fake.world.jobs.find((j) => j.id === (answer.data as { id: string }).id)!;
+        const data = answer.data;
+    if (!data || typeof data !== 'object' || !('id' in data)) { throw new Error('Missing wiki job ID'); }
+    const job = fake.world.jobs.find((j) => j.id === data.id)!;
         Object.assign(job, { state: 'failed', step: null, error: 'The agent couldn’t start: Codex is not installed.', error_code: 'AGENT_UNAVAILABLE' });
       }
       return answer;
@@ -138,7 +201,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => r.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
-    const row = (await within(doc).findByText(/Physics:/)).closest('[data-block-id]') as HTMLElement;
+    const row = enclosing((await within(doc).findByText(/Physics:/)), '[data-block-id]');
     expect(row).toHaveTextContent('Physics: Lecture 7 — the second law; see Second law.');
     expect(row).not.toHaveTextContent('[[');
     // The editor shows what the reader sees, not the raw links (the backend puts them back).
@@ -148,7 +211,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     await user.click(within(row).getByRole('button', { name: 'Second law' }));
     expect(await within(doc).findByRole('heading', { level: 2, name: 'Second law' })).toBeInTheDocument();
     act(() => r.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
-    const again = (await within(doc).findByText(/Physics:/)).closest('[data-block-id]') as HTMLElement;
+    const again = enclosing((await within(doc).findByText(/Physics:/)), '[data-block-id]');
     await user.click(within(again).getByRole('button', { name: 'Lecture 7 — the second law' }));
     expect(await within(doc).findByRole('heading', { level: 2, name: 'Lecture 7 — the second law' })).toBeInTheDocument();
   });
@@ -162,7 +225,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => r.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
-    const nav = (await within(doc).findByText(/Second law, Microstate/)).closest('section') as HTMLElement;
+    const nav = enclosing((await within(doc).findByText(/Second law, Microstate/)), 'section');
     expect(within(nav).queryByText('Connection — agent inference')).not.toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: 'Edit block' })).not.toBeInTheDocument();
     const folderChip = within(doc).getAllByRole('button', { name: 'Wiki page: Physics' }).at(-1)!;
@@ -177,7 +240,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     await user.click(within(doc).getByRole('button', { name: 'Save' }));
     expect(await within(doc).findByText('Ask about this at the seminar.')).toBeInTheDocument();
     expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/kb/wiki/pages/p-entropy/blocks')?.body).toEqual({ text: 'Ask about this at the seminar.' });
-    const note = within(doc).getByText('Ask about this at the seminar.').closest('[data-block-id]') as HTMLElement;
+    const note = enclosing(within(doc).getByText('Ask about this at the seminar.'), '[data-block-id]');
     await user.click(within(note).getByRole('button', { name: 'Delete note' }));
     await waitFor(() => expect(within(doc).queryByText('Ask about this at the seminar.')).not.toBeInTheDocument());
   });
@@ -191,10 +254,10 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => r.services.ui.getState().openDocument({ type: 'page', id: 'p-entropy' }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
-    const link = (await within(doc).findByText(/for a model’s errors/)).closest('[data-block-id]') as HTMLElement;
+    const link = enclosing((await within(doc).findByText(/for a model’s errors/)), '[data-block-id]');
     // Agent statements and connections the agent wrote into the text stay non-deletable.
     for (const text of [/Boltzmann’s and Shannon’s formulas/, /A measure of disorder/, /The logarithm makes the entropy/]) {
-      const other = within(doc).getByText(text).closest('[data-block-id]') as HTMLElement;
+      const other = enclosing(within(doc).getByText(text), '[data-block-id]');
       expect(within(other).queryByRole('button', { name: /^Delete/ })).not.toBeInTheDocument();
     }
     // Cancel changes nothing.

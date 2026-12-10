@@ -191,12 +191,12 @@ describe('nativeIntake041 — trusted disk selection & path scoping', () => {
 
     // Same-length edits (size identical, last byte modified)
     const docxEdited = Buffer.from(docxOriginal);
-    docxEdited[docxEdited.length - 1] = (docxEdited[docxEdited.length - 1] ?? 0) ^ 0x01;
+    docxEdited[docxEdited.length - 1] = (docxEdited.at(-1) ?? 0) ^ 0x01;
     expect(docxEdited.length).toBe(docxOriginal.length);
     writeFileSync(tempDocx, docxEdited);
 
     const pngEdited = Buffer.from(pngOriginal);
-    pngEdited[pngEdited.length - 1] = (pngEdited[pngEdited.length - 1] ?? 0) ^ 0x01;
+    pngEdited[pngEdited.length - 1] = (pngEdited.at(-1) ?? 0) ^ 0x01;
     expect(pngEdited.length).toBe(pngOriginal.length);
     writeFileSync(tempPng, pngEdited);
 
@@ -337,8 +337,8 @@ describe('nativeIntake041 — trusted disk selection & path scoping', () => {
       },
     });
 
-    const realDrop = { name: 'chart.heic' } as unknown as File;
-    const browserFake = { name: 'synthetic.png' } as unknown as File;
+    const realDrop = new File([], 'chart.heic');
+    const browserFake = new File([], 'synthetic.png');
     await boundary.droppedMaterialFiles([realDrop, browserFake]);
     expect(invoke).toHaveBeenCalledWith('app:dropped-material-files', ['/Users/me/Downloads/chart.heic']);
 

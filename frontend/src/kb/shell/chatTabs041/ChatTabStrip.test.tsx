@@ -17,6 +17,18 @@ const SAMPLE_TABS: Array<ChatTabItem> = [
   { id: 'papers', title: 'ML papers — comparison', unread: true },
 ];
 
+function Wrapper() {
+  const [activeId, setActiveId] = useState<string | null>('notes');
+  return (
+    <ChatTabStrip
+      tabs={SAMPLE_TABS}
+      activeId={activeId}
+      onSelect={setActiveId}
+      onClose={() => {}}
+    />
+  );
+}
+
 describe('ChatTabStrip', () => {
   it('renders tabs with non-nested permanently visible close buttons and working/unread marks', () => {
     const onSelect = vi.fn();
@@ -46,17 +58,6 @@ describe('ChatTabStrip', () => {
 
   it('supports keyboard ArrowLeft, ArrowRight, Home and End navigation with wrap-around', async () => {
     const user = userEvent.setup();
-    function Wrapper() {
-      const [activeId, setActiveId] = useState<string | null>('notes');
-      return (
-        <ChatTabStrip
-          tabs={SAMPLE_TABS}
-          activeId={activeId}
-          onSelect={setActiveId}
-          onClose={() => {}}
-        />
-      );
-    }
     render(<Wrapper />);
 
     const first = screen.getByRole('tab', { name: /Lecture notes/ });
@@ -97,11 +98,17 @@ describe('ChatTabStrip', () => {
         papers: { messageId: null, offsetPx: 0, scrollTop: 0, stickToBottom: true, updatedAt: 3 },
       },
     });
-    const titles: Record<string, string> = {
-      notes: 'Lecture notes · Karpathy',
-      gqa: 'GQA discussion',
-      papers: 'ML papers — comparison',
-    };
+    const titles = new Map([
+      ['notes', 'Lecture notes · Karpathy'],
+      ['gqa', 'GQA discussion'],
+      ['papers', 'ML papers — comparison'],
+    ]);
+
+    function titleFor(id: string) {
+      const title = titles.get(id);
+      if (title === undefined) { throw new Error(`No title for fixture tab ${id}`); }
+      return title;
+    }
 
     function IntegratedStrip() {
       const openIds = useStore(store, (s) => s.openIds);
@@ -113,9 +120,7 @@ describe('ChatTabStrip', () => {
       const [focusTabId, setFocusTabId] = useState<string | null>(null);
 
       const items: Array<ChatTabItem> = openIds.map((id) => ({
-        id,
-        title: titles[id]!,
-        working: id === 'gqa',
+        id, title: titleFor(id), working: id === 'gqa',
       }));
 
       return (
@@ -133,7 +138,7 @@ describe('ChatTabStrip', () => {
             <ChatTabsEmptyState
               ref={reopenRef}
               canReopen={lastClosedId !== null}
-              lastClosedTitle={lastClosedId ? titles[lastClosedId] : null}
+              lastClosedTitle={lastClosedId ? titleFor(lastClosedId) : null}
               sidebarHidden
               onReopenLast={() => {
                 const reopened = store.getState().reopenLast();

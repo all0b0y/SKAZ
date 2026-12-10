@@ -64,10 +64,11 @@ describe('media permission request handler trust', () => {
   });
 });
 
+const display = (over: Partial<DisplayMediaContext> = {}): DisplayMediaContext => ({
+  fromTrustedFrame: true, securityOrigin: 'file:///', audioRequested: true, videoRequested: false, ...over,
+});
+
 describe('display-media (system audio) grant', () => {
-  const display = (over: Partial<DisplayMediaContext> = {}): DisplayMediaContext => ({
-    fromTrustedFrame: true, securityOrigin: 'file:///', audioRequested: true, videoRequested: false, ...over,
-  });
 
   it('grants loopback audio only, never video, to the trusted main frame', () => {
     expect(displayMediaGrant(display(), EXPECTED_ORIGIN)).toEqual({ audio: 'loopback' });

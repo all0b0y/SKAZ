@@ -42,12 +42,13 @@ export function connectBurst(nodes: ReadonlyArray<FxNode>, x: number, y: number,
   opts.levels.forEach((count, lvl) => {
     const next: Array<FxNode> = [];
     for (const f of frontier) {
-      const near = nodes
-        .filter((n) => !used.has(n))
-        .map((n) => [n, Math.hypot(n.x - f.x, n.y - f.y)] as const)
-        .filter(([, d]) => d < opts.radius)
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, count);
+      const candidates: Array<readonly [FxNode, number]> = [];
+      for (const node of nodes) {
+        if (used.has(node)) { continue; }
+        const distance = Math.hypot(node.x - f.x, node.y - f.y);
+        if (distance < opts.radius) { candidates.push([node, distance]); }
+      }
+      const near = candidates.sort((a, b) => a[1] - b[1]).slice(0, count);
       for (const [n, d] of near) {
         used.add(n);
         edges.push({ ax: f.x, ay: f.y, bx: n.x, by: n.y, t0: t + lvl * opts.levelDelay, dur: 0.16 + d / 900, lvl });
@@ -86,7 +87,7 @@ export function ovLine(ov: Float32Array, cols: number, rows: number, cell: numbe
   for (let n = 0; n < 400; n++) {
     if (c0 >= 0 && r0 >= 0 && c0 < cols && r0 < rows) {
       const i = r0 * cols + c0;
-      if (v > ov[i]!) { ov[i] = v; }
+      if (v > (ov[i] ?? Number.NaN)) { ov[i] = v; }
     }
     if (c0 === c1 && r0 === r1) { break; }
     const e2 = 2 * err;
@@ -105,7 +106,7 @@ export function ovNode(ov: Float32Array, cols: number, rows: number, cell: numbe
       const rr = r + dr;
       if (cc >= 0 && rr >= 0 && cc < cols && rr < rows) {
         const i = rr * cols + cc;
-        if (v > ov[i]!) { ov[i] = v; }
+        if (v > (ov[i] ?? Number.NaN)) { ov[i] = v; }
       }
     }
   }

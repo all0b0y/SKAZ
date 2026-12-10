@@ -10,7 +10,8 @@ export async function loadTopicOptions(client: Pick<AreasClient, 'map'>): Promis
   const seen = new Set<string>();
   const queue: Array<{ parentId: string | null; names: Array<string>; ancestors: Array<string> }> = [{ parentId: null, names: [], ancestors: [] }];
   while (queue.length) {
-    const branch = queue.shift()!;
+    const branch = queue.shift();
+    if (!branch) { break; }
     const map = await client.map(branch.parentId ? { parent_id: branch.parentId } : {});
     for (const area of ownTopics(map.areas)) {
       if (seen.has(area.id)) { continue; }

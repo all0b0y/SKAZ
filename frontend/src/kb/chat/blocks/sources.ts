@@ -99,7 +99,9 @@ export function blockChips(sources: ReadonlyArray<BlockSource>, items: ReadonlyA
 }
 
 /** The label shown above a hovered item: its source(s), with the time or page of the first one. */
-export function itemTag(item: BlockItemData, sources: ReadonlyArray<BlockSource>): { text: string; icon: IconName; agent: boolean } {
+interface ItemTag { text: string; icon: IconName; agent: boolean }
+
+export function itemTag(item: BlockItemData, sources: ReadonlyArray<BlockSource>): ItemTag {
   if (item.agent) { return { text: 'Agent’s knowledge', icon: 'agent', agent: true }; }
   const own = item.src.map((i) => sources[i]).filter((s): s is BlockSource => !!s);
   const labels = [...new Set(own.map(sourceLabel))];

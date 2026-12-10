@@ -1,6 +1,7 @@
 import type { KbJob, KbMaterial, KbMaterialWiki } from '../../api/kb/types.gen';
 import { useEffect, useState } from 'react';
 import { errorText } from '../api/client';
+import { HERMES_FALLBACK_POLICY_UNAVAILABLE, HERMES_POLICY_UNAVAILABLE_TEXT } from '../api/hermesPolicy';
 import { Button, Icon } from '../ui';
 import type { IconName } from '../ui';
 import { plural } from '../document/text';
@@ -8,14 +9,17 @@ import { useServices, useUi } from '../state/context';
 import { isWithoutSpeech, NO_SPEECH_REASON } from './NoSpeech';
 import { StippleStrip } from '../fx/stipple';
 import { enginePauseText } from './enginePause';
+import { PartialWikiResult } from './PartialWikiResult';
 
-const STEP_LABEL: Record<string, string> = {
-  reading: 'Reading the material',
-  checking_recognition: 'Checking recognition',
-  writing_notes: 'Writing notes',
-  concepts: 'Updating concepts',
-  saving: 'Saving to the wiki',
-};
+export const CONTEXT_LIMIT = 'CONTEXT_LIMIT';
+
+const STEP_LABEL = new Map([
+  ['reading', 'Reading the material'],
+  ['checking_recognition', 'Checking recognition'],
+  ['writing_notes', 'Writing notes'],
+  ['concepts', 'Updating concepts'],
+  ['saving', 'Saving to the wiki'],
+]);
 
 /** Steps whose backend label carries live progress ("part 3 of 4 · 14 sections", C1-f). */
 const LIVE_STEPS = new Set(['writing_notes', 'concepts']);
@@ -25,7 +29,7 @@ export function stepLabel(job: KbJob): string {
   if (job.step && LIVE_STEPS.has(job.step) && job.label) {
     return job.label;
   }
-  const known = job.step ? STEP_LABEL[job.step] : undefined;
+  const known = job.step ? STEP_LABEL.get(job.step) : undefined;
   if (known) {
     return known;
   }
@@ -58,7 +62,7 @@ function RunningPill({ job }: { job: KbJob }) {
   return <Pill tone="run">{elapsed ? `${stepLabel(job)} · ${elapsed}` : stepLabel(job)}</Pill>;
 }
 
-const SPEECH: ReadonlyArray<KbMaterial['kind']> = ['recording', 'audio', 'video', 'video_link'];
+const SPEECH = new Set<KbMaterial['kind']>(['recording', 'audio', 'video', 'video_link']);
 const NO_IMAGE_WIKI_REASON = 'Images are stored without OCR, so there is no text to add.';
 /** `KbMaterialWiki.error_code`: the agent can't work until it is fixed in Settings → Accounts & keys. */
 const AGENT_UNAVAILABLE = 'AGENT_UNAVAILABLE';
@@ -128,7 +132,7 @@ export function Pill({ tone, icon, children, onClick, label, wrap }: {
   return <span className={`kb-pst kb-pst--${tone}${wrap ? ' kb-pst--wrap' : ''}`} role="status">{body}</span>;
 }
 
-const IMPORTED: ReadonlyArray<KbMaterial['kind']> = ['audio', 'video', 'video_link'];
+const IMPORTED = new Set<KbMaterial['kind']>(['audio', 'video', 'video_link']);
 
 /** H5: an import that recognises speech can be stopped from here (it used to spin with no way out). */
 function StopImport({ materialId }: { materialId: string }) {
@@ -162,7 +166,7 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
 }) {
   const openSettings = useUi((s) => s.openSettings);
   const { prefs } = useServices();
-  const speech = SPEECH.includes(material.kind);
+  const speech = SPEECH.has(material.kind);
   const first = speech
     ? 'Recognised'
     : material.kind === 'web'
@@ -176,6 +180,14 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
   const quota = jobs.find((j) => (j.state === 'queued' || j.state === 'paused') && j.engine_pause);
   // Package-1 backends have no `wiki`: then nothing is claimed about the wiki.
   const wiki = material.wiki as KbMaterialWiki | undefined;
+  // A historical failure must not reappear after starting a newer run. The material points
+  // at the latest Wiki job even when an older finished Wiki is still available.
+  const currentJob = jobs.find((job) => job.id === wiki?.job_id);
+  const limited = currentJob?.state === 'failed' && currentJob.error_code === CONTEXT_LIMIT ? currentJob : null;
+  const showLimit = limited !== null || (!currentJob && wiki?.error_code === CONTEXT_LIMIT);
+  const limitReason = limited?.error ?? wiki?.error;
+  const policyRefusal = currentJob?.state === 'failed' && currentJob.error_code === HERMES_FALLBACK_POLICY_UNAVAILABLE;
+  const showPolicyRefusal = policyRefusal || (!currentJob && wiki?.error_code === HERMES_FALLBACK_POLICY_UNAVAILABLE);
   const counts = material.correction_counts;
   const silent = isWithoutSpeech(material);
   const noWikiReason = silent ? NO_SPEECH_REASON : material.kind === 'image' ? NO_IMAGE_WIKI_REASON : null;
@@ -185,10 +197,11 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
     || wiki?.state === 'processing' || (wiki?.state === 'queued' && !quota);
 
   return (
+    <>
     <div className="kb-pipe" aria-label="Processing">
       {material.status === 'recording' && <Pill tone="run">Recording</Pill>}
       {material.status === 'processing' && <Pill tone="run">{speech ? 'Recognising…' : 'Reading…'}</Pill>}
-      {material.status === 'processing' && IMPORTED.includes(material.kind) && <StopImport materialId={material.id} />}
+      {material.status === 'processing' && IMPORTED.has(material.kind) && <StopImport materialId={material.id} />}
       {material.status === 'failed' && <Pill tone="error" icon="warning">{speech ? 'Recognition failed' : 'Couldn’t read'}</Pill>}
       {material.status === 'ready' && (silent ? <Pill tone="warn" icon="warning">No speech recognised</Pill>
         : <Pill tone="done" icon="check">{first}</Pill>)}
@@ -227,7 +240,22 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
           <Button size="sm" variant="outline" icon="play" busy={adding} onClick={onAddToWiki}>Continue</Button>
         </>
       )}
-      {wiki?.state === 'failed' && (
+      {showLimit && (
+        <>
+          <Pill tone="error" icon="warning" wrap>Wiki stopped: model context limit</Pill>
+          {limitReason && <span className="kb-muted kb-pipe__why">{limitReason}</span>}
+          {limited?.can_retry && <Button size="sm" variant="quiet" icon="retry" busy={adding} onClick={onAddToWiki}>Try again</Button>}
+        </>
+      )}
+      {showPolicyRefusal && (
+        <>
+          <Pill tone="error" icon="warning" wrap>Wiki request wasn’t sent</Pill>
+          <span className="kb-muted kb-pipe__why">{currentJob?.error ?? wiki?.error ?? HERMES_POLICY_UNAVAILABLE_TEXT}</span>
+          <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('models')}>Choose a Wiki model</Button>
+          {currentJob?.can_retry && <Button size="sm" variant="quiet" icon="retry" busy={adding} onClick={onAddToWiki}>Try again</Button>}
+        </>
+      )}
+      {wiki?.state === 'failed' && !showLimit && !showPolicyRefusal && (
         <>
           <Pill tone="error" icon="warning" wrap>{wiki.error ? `Wiki: ${wiki.error}` : 'Couldn’t add to the wiki'}</Pill>
           {/* The agent can't work (signed out, outdated, none connected): the fix is in Settings;
@@ -240,5 +268,7 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
       )}
       {inProgress && <StippleStrip />}
     </div>
+    {!!limited?.partial_wiki?.blocks.length && <PartialWikiResult blocks={limited.partial_wiki.blocks} />}
+    </>
   );
 }

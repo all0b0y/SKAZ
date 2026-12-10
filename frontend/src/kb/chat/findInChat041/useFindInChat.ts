@@ -46,7 +46,7 @@ function keepFocusAndSelection(scope: HTMLElement, scroll: HTMLElement) {
   return () => {
     if (scope.contains(target)) { target.focus({ preventScroll: true }); }
     if (doc.activeElement !== target) { scroll.focus({ preventScroll: true }); }
-    if (textField && doc.activeElement === textField && start != null && end != null) {
+    if (textField && doc.activeElement === textField && (start !== null && start !== undefined) && (end !== null && end !== undefined)) {
       textField.setSelectionRange(start, end, direction ?? 'none');
     } else if (selection && offsets && anchor && focus && scope.contains(anchor) && scope.contains(focus)
       && offsets[0] <= length(anchor) && offsets[1] <= length(focus)) {

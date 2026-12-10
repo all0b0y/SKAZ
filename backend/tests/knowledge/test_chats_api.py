@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.agents.engine import AgentTurn, EngineId, ModelOption, ToolCall, ToolResult
+from skaz.knowledge.agents.engine import AgentTurn, EngineId, Failed, ModelOption, ToolCall, ToolResult
 from skaz.knowledge.agents.fake import FakeEngine, Gate, ScriptItem
 from skaz.knowledge.agents.tools import TOOL_NAMES
 from skaz.knowledge.answer_blocks.registry import BLOCKS
@@ -480,6 +480,35 @@ async def test_a_model_check_that_fails_refuses_instead_of_skipping(env: Env) ->
     assert (await env.client.get("/kb/chats")).json() == []
 
 
+async def test_hermes_policy_refusal_is_terminal_and_keeps_the_message(env: Env) -> None:
+    code = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
+    message = "This version of Hermes can’t exclude disabled providers. Your request wasn’t sent."
+    attempts: list[AgentTurn] = []
+
+    def refuse(turn: AgentTurn) -> list[ScriptItem]:
+        attempts.append(turn)
+        return [Failed(turn.run_id, "incompatible", message, unsent=True, permanent=True, code=code)]
+
+    env.agents.scripts["hermes"] = refuse
+    chat = await env.chat(engine="hermes")
+    sent = await env.ask(chat["id"], "Keep this draft.")
+    assert sent["user"]["state"] == "done"
+    assert sent["assistant"]["state"] == "streaming" and sent["assistant"]["failure"] is None
+    await finished(env.chats)
+    answer = await env.message(chat["id"], sent["assistant"]["id"])
+    assert answer["state"] == "failed"
+    assert answer["failure"] == {"kind": "incompatible", "message": message, "retry_at": None, "code": code}
+    reopened = (await env.client.get(f"/kb/chats/{chat['id']}")).json()
+    assert reopened["engine"] == "hermes"
+    assert reopened["messages"][-2]["input"]["text"] == "Keep this draft."
+    assert reopened["messages"][-1]["failure"] == answer["failure"]
+    events = (await env.client.get(f"/kb/chats/{chat['id']}/events", params={"after": chat["cursor"]})).json()
+    terminal = next(event for event in events["events"] if event["type"] == "state")
+    assert terminal["message_id"] == answer["id"]
+    assert terminal["message"]["state"] == "failed" and terminal["message"]["failure"] == answer["failure"]
+    assert len(attempts) == 1
+
+
 async def test_limit_interrupts_and_resume_answers_again(env: Env) -> None:
     attempts: list[AgentTurn] = []
 
@@ -494,7 +523,7 @@ async def test_limit_interrupts_and_resume_answers_again(env: Env) -> None:
     interrupted = await env.answered(chat["id"], "Объясни второе начало")
     assert interrupted["state"] == "interrupted"
     assert interrupted["failure"] == {"kind": "limit", "message": "You've hit your usage limit.",
-                                      "retry_at": "2026-10-15T18:30:00Z"}
+                                      "retry_at": "2026-10-15T18:30:00Z", "code": None}
     assert all_text(interrupted) == "Начинаю отвечать…"
     resumed = await env.client.post(f"/kb/chats/{chat['id']}/messages/{interrupted['id']}/resume")
     assert resumed.status_code == 202

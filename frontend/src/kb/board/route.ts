@@ -43,7 +43,7 @@ export type BoardRoute =
   | ({ kind: 'screen'; id: string; w: ScreenWidth; h: number } & BoardLook);
 
 const oneOf = <T extends string>(v: string | null, all: ReadonlyArray<T>, fallback: T): T =>
-  v !== null && (all as ReadonlyArray<string>).includes(v) ? (v as T) : fallback;
+  all.find((candidate) => candidate === v) ?? fallback;
 
 function readLook(q: URLSearchParams): BoardLook {
   return {

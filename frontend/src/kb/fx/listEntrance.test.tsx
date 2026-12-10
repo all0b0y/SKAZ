@@ -21,7 +21,7 @@ beforeEach(() => {
     configurable: true,
     value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => undefined), onfinish: null } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }), onfinish: null } as unknown as Animation;
     },
   });
 });
@@ -142,7 +142,7 @@ describe('AnimatedList: the first load of the side list', () => {
   ] as const)('the app opens on %s (no list): a later switch to %s shows the list at once', async (start, to, name, row) => {
     const { services } = renderKb({ world: chatWorld(), prefs: { section: start, motion: 'full' } });
     await screen.findByRole('region', { name: start === 'graph' ? 'Graph' : 'Notifications' });
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => { setTimeout(r, 200); });
     played = [];
     act(() => services.prefs.getState().set({ section: to }));
     const list = await screen.findByRole('region', { name });
@@ -152,7 +152,7 @@ describe('AnimatedList: the first load of the side list', () => {
 
   it('the app opens with the side panel closed: opening it later shows the list at once', async () => {
     const { services } = renderKb({ world: chatWorld(), prefs: { sideOpen: false, motion: 'full' } });
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => { setTimeout(r, 300); });
     played = [];
     act(() => services.prefs.getState().set({ sideOpen: true }));
     await within(await screen.findByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ });
@@ -164,7 +164,7 @@ describe('AnimatedList: the first load of the side list', () => {
     // Leave Chats in the same tick, before the list has loaded.
     act(() => services.prefs.getState().set({ section: 'notifications' }));
     await screen.findByRole('region', { name: 'Notifications' });
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => { setTimeout(r, 200); });
     played = [];
     act(() => services.prefs.getState().set({ section: 'chats' }));
     await within(side()).findByRole('button', { name: /Why is there a logarithm/ });

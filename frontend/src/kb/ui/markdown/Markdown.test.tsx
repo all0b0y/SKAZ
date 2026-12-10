@@ -11,12 +11,13 @@ function view(pieces: ReadonlyArray<string | number>) {
   return render(<MarkdownView className="md" pieces={pieces} slot={chip} />).container;
 }
 
+const read = (file: string) => readFileSync(resolve(__dirname, `../../styles/${file}`), 'utf8');
+
 describe('Shared Markdown renderer (H4)', () => {
   it('headings: four visible levels, each at least the body size and larger than the next (bug 3)', () => {
     const style = document.createElement('style');
-    const read = (file: string) => readFileSync(resolve(__dirname, `../../styles/${file}`), 'utf8');
     style.textContent = `${read('tokens.css')}\n${read('chat.css')}`;
-    document.head.appendChild(style);
+    document.head.append(style);
     document.documentElement.setAttribute('data-kb-ui', '');
     try {
       const root = render(<MarkdownView className="kb-md" pieces={['# One\n\n## Two\n\n### Three\n\n#### Four\n\n##### Five\n\nBody text.']} />).container;
@@ -65,10 +66,10 @@ describe('Shared Markdown renderer (H4)', () => {
     const math = root.querySelectorAll('.kb-math');
     expect(math).toHaveLength(4);
     expect(root.querySelectorAll('.kb-math--display')).toHaveLength(2);
-    expect(math[0]?.getAttribute('aria-label')).toBe('a_{ij} = q_i \\cdot k_j');
+    expect(math[0]?.getAttribute('aria-label')).toBe(String.raw`a_{ij} = q_i \cdot k_j`);
     // KaTeX rendered it (no raw delimiters left, no emphasis from the underscores).
     expect(math[0]?.querySelector('.katex')).not.toBeNull();
-    expect(root.textContent).not.toContain('\\[');
+    expect(root.textContent).not.toContain(String.raw`\[`);
     expect(root.querySelector('em')).toBeNull();
     expect(root.textContent).toContain('After.');
   });

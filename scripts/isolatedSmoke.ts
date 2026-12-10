@@ -18,12 +18,10 @@ export interface IsolatedSmokeOptions {
  * environment, and without it Electron can't open a window on Linux at all.
  */
 export function displayEnv(): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const key of ['DISPLAY', 'XAUTHORITY'] as const) {
+  return Object.fromEntries(['DISPLAY', 'XAUTHORITY'].flatMap((key) => {
     const value = process.env[key];
-    if (value) { out[key] = value; }
-  }
-  return out;
+    return value ? [[key, value] as const] : [];
+  }));
 }
 
 /**

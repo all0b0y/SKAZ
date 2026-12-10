@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { KbEnginePause, KbMaterialSummary } from '../../api/kb/types.gen';
 import type { KbWikiState } from '../api/names';
 import { Banner, Button, EmptyState, Icon, IconButton, Segmented, Spinner } from '../ui';
@@ -15,28 +15,17 @@ import { HalftoneArt } from '../fx/halftone/HalftoneArt';
 import { AddToWiki } from '../material/AddToWiki';
 import { ExploreReminder } from './ExploreReminder';
 import { OlderMaterials } from './OlderMaterials';
-import { orderedFolders } from '../library/folderOrder';
+import { FolderSelect } from '../library/folderDirectory';
 import { DateFilter } from './DateFilter';
-import { useDatedMaterials } from './publicationWindow';
+import { usePublicationIndex } from './publicationWindow';
 import type { YearWindow } from './publicationWindow';
 import { enginePauseText } from '../material/enginePause';
+import { PAGE_SIZE, PageControls, useCursorPage } from '../ui/cursorPage';
 
 type TypeFilter = 'all' | 'recordings' | 'documents' | 'images' | 'links' | 'text';
 type Sort = 'newest' | 'oldest' | 'name';
 type Layout = 'table' | 'cards';
 
-const KIND_FILTER: Record<KbMaterialSummary['kind'], Exclude<TypeFilter, 'all'>> = {
-  recording: 'recordings',
-  audio: 'recordings',
-  video: 'recordings',
-  video_link: 'recordings',
-  pdf: 'documents',
-  book: 'documents',
-  docx: 'documents',
-  image: 'images',
-  web: 'links',
-  text: 'text',
-};
 
 const TYPE_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
   { value: 'all', label: 'All' },
@@ -47,15 +36,16 @@ const TYPE_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
   { value: 'text', label: 'Text' },
 ];
 
+const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+
 /** "Today", "yesterday", else "11 Oct". */
 export function addedLabel(iso: string, now = new Date()): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) { return ''; }
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(now) - day(d)) / 86_400_000);
   if (diff === 0) { return 'today'; }
   if (diff === 1) { return 'yesterday'; }
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) });
 }
 
 /** Wiki column (decision 25): processing state honestly, no invented counts. */
@@ -92,7 +82,7 @@ export function WikiCell({ material, enginePause }: { material: KbMaterialSummar
 export function AllMaterials({ hidden }: { hidden: boolean }) {
   const { client } = useServices();
   const folders = useLibrary((s) => s.folders);
-  const libraryCount = useLibrary((s) => s.materials.length);
+  const libraryCount = useLibrary((s) => s.materialTotal);
   const revision = useLibrary((s) => s.revision);
   const showCenter = useUi((s) => s.showCenter);
   const openDocument = useUi((s) => s.openDocument);
@@ -107,25 +97,35 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const [layout, setLayout] = useState<Layout>('table');
   // N7-5: publication window ("Looking at 2024–2026"); materials with an unknown date are listed apart.
   const [pubWindow, setPubWindow] = useState<YearWindow | null>(null);
-  const dated = useDatedMaterials(pubWindow);
-  const { state, reload } = useLoad('all', async () => {
-    const [materials, jobs] = await Promise.all([
-      client.call('GET /kb/materials'), client.call('GET /kb/jobs').catch(() => []),
-    ]);
-    return { materials, jobs };
-  });
-  // The library list changed (added, recorded, deleted, renamed): read again, keeping the table on screen.
-  useEffect(() => { reload(); }, [revision, reload]);
+  const root = useLibrary((s) => s.library?.root);
+  const dates = usePublicationIndex(pubWindow && !hidden ? JSON.stringify([root, revision]) : null);
+  const enabled = !hidden && (!pubWindow || dates.state?.load === 'ready');
+  const scope = JSON.stringify([root, type, folderId, sort, pubWindow]);
+  const filters = { group: type, folder_id: folderId || undefined, order: sort };
+  const years = pubWindow && { year_from: pubWindow.from, year_to: pubWindow.to };
+  const cursorOf = (m: KbMaterialSummary) => ({ after_key: sort === 'name' ? m.title : m.created_at, after_id: m.id });
+  const page = useCursorPage(scope, revision, enabled, (cursor, limit) => client.materialPage({
+    ...filters, ...cursor, limit, ...(years && { ...years, date_section: 'known' }),
+  }), cursorOf);
+  const unknown = useCursorPage(scope, revision, enabled && !!years, (cursor, limit) => client.materialPage({
+    ...filters, ...years, ...cursor, limit, date_section: 'unknown',
+  }), cursorOf);
+  const counts = useLoad(enabled && years ? JSON.stringify([scope, revision]) : null,
+    () => client.call('GET /kb/materials/publication-counts', { query: { ...filters, year_from: pubWindow!.from, year_to: pubWindow!.to } }));
   const gone = useLibrary((s) => s.gone);
-  const all = useMemo(() => (state.value?.materials ?? []).filter((m) => !gone.includes(m.id)), [state.value, gone]);
-  const enginePauses = useMemo(() => new Map((state.value?.jobs ?? [])
+  const rows = useMemo(() => enabled ? page.rows.filter((m) => !gone.includes(m.id)) : [], [page.rows, enabled, gone]);
+  const pausedIds = rows.filter((m) => m.wiki_state === 'queued' || m.wiki_state === 'paused').map((m) => m.id);
+  const jobs = useLoad(pausedIds.length ? JSON.stringify([root, revision, pausedIds]) : null, async () =>
+    (await Promise.all(pausedIds.map((id) => client.call('GET /kb/jobs', { query: { material_id: id } }).catch(() => [])))).flat());
+  const enginePauses = useMemo(() => new Map((jobs.state.value ?? [])
     .flatMap((job) => job.material_id && job.engine_pause && (job.state === 'queued' || job.state === 'paused')
-      ? [[job.material_id, job.engine_pause] as const] : [])), [state.value]);
-  const busy = all.some((m) => m.status === 'processing' || m.status === 'recording'
+      ? [[job.material_id, job.engine_pause] as const] : [])), [jobs.state.value]);
+  const busy = rows.some((m) => m.status === 'processing' || m.status === 'recording'
     || m.wiki_state === 'processing' || m.wiki_state === 'queued')
-    || [...enginePauses.values()].some((pause) => pause.retry_at !== null);
-  useInterval(busy && !hidden, 3000, reload);
-  const failedCount = all.filter((m) => m.wiki_state === 'failed' && m.status !== 'failed').length;
+    || (pausedIds.length > 0 && [...enginePauses.values()].some((pause) => pause.retry_at !== null));
+  const reload = () => { page.reload(); if (pausedIds.length) { jobs.reload(); } };
+  useInterval(busy && enabled && !page.loading, 3000, reload);
+  const failedCount = rows.filter((m) => m.wiki_state === 'failed' && m.status !== 'failed').length;
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   /** H2: every material whose wiki job failed or was interrupted goes back in the queue, in one click. */
@@ -142,18 +142,9 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
     }
   };
 
-  const rows = useMemo(() => {
-    const inside = dated.load === 'ready' ? dated.ids.inside : null;
-    const out = all.filter((m) => (type === 'all' || KIND_FILTER[m.kind] === type) && (!folderId || m.folder_id === folderId)
-      && (!inside || inside.has(m.id)));
-    out.sort((a, b) => (sort === 'name' ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
-      : sort === 'oldest' ? a.created_at.localeCompare(b.created_at) : b.created_at.localeCompare(a.created_at)));
-    return out;
-  }, [all, type, folderId, sort, dated]);
-  const unknownDate = useMemo(() => (dated.load === 'ready'
-    ? all.filter((m) => dated.ids.unknown.has(m.id) && (!folderId || m.folder_id === folderId)) : []), [all, dated, folderId]);
+  const unknownDate = enabled && years ? unknown.rows.filter((m) => !gone.includes(m.id)) : [];
   const { sel, overlays, dragProps } = useMaterialSelection({
-    rows, resetKey: `${type}|${folderId}|${layout}`, variant: 'full',
+    rows, resetKey: JSON.stringify([scope, layout, page.number]), variant: 'full',
     onOpen: (id) => openDocument({ type: 'material', id }),
   });
   const selectable = rows.filter((m) => !sel.reasonOf(m.id)).length;
@@ -163,14 +154,13 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   return (
     <SelectionHeaderProvider>
     <section className="kb-center kb-allmat" data-selection-surface="" data-pane="materials" aria-label="All materials" hidden={hidden}>
-      <SelectionHeader className="kb-head">
-        <h1 className="kb-head__title kb-allmat__title">All materials</h1>
-        <span className="kb-muted kb-allmat__count">{all.length || libraryCount}</span>
+      <SelectionHeader className="kb-head" heading={<h1 className="kb-head__title kb-allmat__title">All materials</h1>}>
+        <span className="kb-muted kb-allmat__count">{libraryCount || rows.length}</span>
         <span className="kb-head__spacer" />
-        {failedCount > 0 && (
+        {(failedCount > 0 || libraryCount > PAGE_SIZE) && (
           <Button size="sm" icon="retry" busy={retrying} onClick={() => void retryFailed()}
             title={retryError ?? 'Add the materials that failed to the wiki again'}>
-            Retry failed ({failedCount})
+            {libraryCount > PAGE_SIZE ? 'Retry failed' : `Retry failed (${failedCount})`}
           </Button>
         )}
         <Button size="sm" variant="fill" icon="plus" onClick={() => setAddOpen(true)}>Add</Button>
@@ -185,15 +175,15 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           <span className="kb-head__spacer" />
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Folder</span>
-            <select value={folderId} onChange={(e) => setFolderId(e.target.value)} aria-label="Folder">
-              <option value="">Folder: all</option>
-              {orderedFolders(folders).map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-            </select>
+            <FolderSelect value={folderId} onValue={setFolderId} aria-label="Folder" initialLabel="Folder: all" />
             <Icon name="chevronDown" size={12} className="kb-select__chev" />
           </label>
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Sort</span>
-            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">
+            <select value={sort} onChange={(e) => {
+              const next = e.target.value;
+              if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
+            }} aria-label="Sort">
               <option value="newest">Newest first</option>
               <option value="oldest">Oldest first</option>
               <option value="name">By name</option>
@@ -207,17 +197,18 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
         </div>
         <ExploreReminder active={!hidden} />
         {folderId === 'fld-explore' && <p className="kb-side__note kb-muted">Papers you add from Explore land here, apart from your folders.</p>}
-        {state.load === 'loading' && !state.value && <div className="kb-doc__wait"><Spinner label="Loading materials" /></div>}
-        {state.load === 'error' && (
-          <Banner tone="error" title="Couldn’t load materials." actions={<Button size="sm" icon="retry" onClick={reload}>Try again</Button>}>{state.error}</Banner>
+        {page.loading && !page.loaded && <div className="kb-doc__wait"><Spinner label="Loading materials" /></div>}
+        {enabled && page.error && (
+          <Banner tone="error" title="Couldn’t load materials." actions={<Button size="sm" icon="retry" onClick={reload}>Try again</Button>}>{page.error}</Banner>
         )}
-        {dated.load === 'error' && (
-          <p className="kb-inline-error" role="alert">Couldn’t filter by publication date. {dated.error}</p>
+        {pubWindow && !enabled && dates.state?.load !== 'error' && <p role="status">Checking publication dates… {dates.state?.checked || ''}</p>}
+        {pubWindow && dates.state?.load === 'error' && (
+          <p className="kb-inline-error" role="alert">Couldn’t filter by publication date. {dates.state.error} <Button size="sm" onClick={dates.retry}>Try again</Button></p>
         )}
-        {state.value && rows.length === 0 && (
-          <EmptyState icon="materials" art={all.length ? undefined : <HalftoneArt id="materials" />} title={all.length ? 'Nothing matches these filters' : 'No materials yet'}
-            action={all.length ? undefined : <Button size="sm" variant="fill" icon="plus" onClick={() => setAddOpen(true)}>Add material</Button>}>
-            {all.length ? (pubWindow ? 'No material was published in this window. Choose another one.' : 'Choose another type or folder.') : 'Record, drop files or paste a link — everything lands here.'}
+        {enabled && page.loaded && rows.length === 0 && (
+          <EmptyState icon="materials" art={libraryCount || years ? undefined : <HalftoneArt id="materials" />} title={libraryCount || years ? 'Nothing matches these filters' : 'No materials yet'}
+            action={libraryCount || years ? undefined : <Button size="sm" variant="fill" icon="plus" onClick={() => setAddOpen(true)}>Add material</Button>}>
+            {pubWindow ? 'No publication in this window. Choose another window.' : libraryCount ? 'Choose another type or folder.' : 'Record, drop files or paste a link — everything lands here.'}
           </EmptyState>
         )}
         {rows.length > 0 && layout === 'table' && (
@@ -252,9 +243,11 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           </table>
         )}
         {overlays}
-        {unknownDate.length > 0 && (
+        {enabled && years && (unknownDate.length > 0 || unknown.number > 1 || unknown.error || counts.state.load === 'error') && (
           <section className="kb-amu" aria-label="Publication date unknown">
-            <h2 className="kb-amu__head">Publication date unknown · {unknownDate.length}</h2>
+            <h2 className="kb-amu__head">Publication date unknown{counts.state.value && ` · ${counts.state.value.unknown}`}</h2>
+            {counts.state.load === 'error' && <Button size="sm" onClick={counts.reload}>Retry count</Button>}
+            {unknown.error && <p role="alert">{unknown.error} <Button size="sm" onClick={unknown.reload}>Try again</Button></p>}
             <ul>
               {unknownDate.map((m) => (
                 <li key={m.id}>
@@ -262,6 +255,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
                 </li>
               ))}
             </ul>
+            <PageControls label="Unknown dates" page={unknown} />
           </section>
         )}
         {rows.length > 0 && layout === 'cards' && (
@@ -281,6 +275,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
             ))}
           </ul>
         )}
+        {enabled && <PageControls label="Catalog" page={page} />}
       </div>
     </section>
     </SelectionHeaderProvider>

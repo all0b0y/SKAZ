@@ -10,8 +10,17 @@ import type { BridgeRequest, HttpMethod } from '../../api/bridge';
 import { createFakeBridge } from '../test/fakeBridge';
 
 const call = (w: FakeWorld, method: HttpMethod, path: string, body?: unknown) => serveFake(w, { method, path, body });
-const block = (w: FakeWorld, id: string) =>
-  w.chats.flatMap((c) => c.messages.flatMap((m) => m.parts)).find((p) => p.type === 'study' && p.id === id) as KbStudyPart;
+function block(w: FakeWorld, id: string): KbStudyPart {
+  const part = w.chats.flatMap((c) => c.messages.flatMap((m) => m.parts)).find((p) => p.type === 'study' && p.id === id);
+  if (part?.type !== 'study') { throw new Error('Missing study block'); }
+  return part;
+}
+
+function studyRoute(host: HTMLElement) {
+  const route = host.querySelector<HTMLElement>('.kb-st-route');
+  if (!route) { throw new Error('Missing study route'); }
+  return route;
+}
 
 describe('Fake backend: the /kb/study routes of the phase-S contract', () => {
   it('grades move to the next card, marks change groups, and every change is a part_update of the message', () => {
@@ -31,10 +40,19 @@ describe('Fake backend: the /kb/study routes of the phase-S contract', () => {
     expect([block(w, 'st-deck').place, block(w, 'st-test').place]).toEqual(['chat', 'window']);
     expect(call(w, 'POST', '/kb/study/st-deck/save', { decision: 'allow' })).toMatchObject({ ok: true, data: { save: { status: 'saved' } } });
     expect(call(w, 'POST', '/kb/study/st-deck/save', { decision: 'allow' })).toMatchObject({ ok: false, status: 409 });
-    const studied = call(w, 'POST', '/kb/study/decks/p-deck/study', { mode: 'hard' }) as { data: { chat_id: string; study: KbStudyPart } };
-    expect(studied.data.study).toMatchObject({ place: 'panel', origin: 'show', mode: 'hard', total: 1 });
-    expect(studied.data.chat_id).toBe('chat-wiki-study');
-    expect((call(w, 'GET', '/kb/chats') as { data: Array<{ id: string }> }).data.map((c) => c.id)).not.toContain('chat-wiki-study');
+    const studied = call(w, 'POST', '/kb/study/decks/p-deck/study', { mode: 'hard' });
+    expect(studied).toMatchObject({ data: {
+      study: { place: 'panel', origin: 'show', mode: 'hard', total: 1 }, chat_id: 'chat-wiki-study',
+    } });
+    const listed = call(w, 'GET', '/kb/chats');
+    if (!listed?.ok || !Array.isArray(listed.data)) { throw new Error('Missing chat list'); }
+    const ids = listed.data.map((chat: unknown) => {
+      if (typeof chat !== 'object' || chat === null || !('id' in chat) || typeof chat.id !== 'string') {
+        throw new Error('Missing chat list ID');
+      }
+      return chat.id;
+    });
+    expect(ids).not.toContain('chat-wiki-study');
     expect(block(w, 'st-test').place).toBe('chat');
   });
 });
@@ -104,7 +122,10 @@ describe('Flashcards in the chat (variant C)', () => {
     expect(within(deck).getByText('done')).toBeInTheDocument();
     await user.click(within(done).getByRole('button', { name: 'Go through again' }));
     await waitFor(() => expect(within(deck).getByText('3 left')).toBeInTheDocument());
-    expect(fake.calls.filter((c) => c.path.endsWith('/pass')).map((c) => (c.body as { action: string }).action))
+    expect(fake.calls.filter((c) => c.path.endsWith('/pass')).map(({ body }) => {
+      if (typeof body !== 'object' || body === null || !('action' in body)) { throw new Error('Missing pass action'); }
+      return body.action;
+    }))
       .toEqual(['skip', 'back', 'know', 'know', 'know', 'restart']);
   });
 
@@ -149,7 +170,7 @@ describe('Flashcards in the chat (variant C)', () => {
 
     title.focus();
     await user.keyboard('{Enter}');
-    let field = within(deck).getByRole('textbox', { name: 'Deck name' });
+    const field = within(deck).getByRole('textbox', { name: 'Deck name' });
     expect(field).toHaveFocus();
     await user.keyboard(' x');
     expect(field).toHaveValue('Lecture 8 x');
@@ -160,7 +181,7 @@ describe('Flashcards in the chat (variant C)', () => {
     expect(back).toHaveFocus();
 
     await user.keyboard(' ');
-    field = await within(deck).findByRole('textbox', { name: 'Deck name' }); // Space activates the title: rename, no flip
+    await within(deck).findByRole('textbox', { name: 'Deck name' }); // Space activates the title: rename, no flip
     expect(within(deck).queryByRole('region', { name: 'Answer' })).toBeNull();
     await user.keyboard('{Escape}');
     within(deck).getByRole('button', { name: 'Rename: Lecture 8' }).focus();
@@ -250,8 +271,8 @@ describe('Flashcards in the chat (variant C)', () => {
     await user.click(screen.getByRole('textbox', { name: 'Message' }));
     await user.keyboard('explain this card{Enter}');
     await waitFor(() => expect(fake.calls.some((c) => c.path === '/kb/chats/c12/messages')).toBe(true));
-    const sent = fake.calls.find((c) => c.path === '/kb/chats/c12/messages')!.body as { context: Record<string, unknown> };
-    expect(sent.context.open_study_id).toBe('st-deck');
+    const sent = fake.calls.find((c) => c.path === '/kb/chats/c12/messages')?.body;
+    expect(sent).toMatchObject({ context: { open_study_id: 'st-deck' } });
 
     await user.click(within(placeholder).getByRole('button', { name: 'Bring back' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Flashcards and tests' })).toBeNull());
@@ -262,16 +283,16 @@ describe('Flashcards in the chat (variant C)', () => {
   it('one size button, two states: ⤢ in the chat, ⤡ beside it; beside it × too, and no header of its own', async () => {
     const { user, fake } = await openChat(/Lecture 8 — cards/);
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
-    const route = deck.querySelector('.kb-st-route')!;
-    expect(within(route as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Bigger — beside the chat']);
+    const route = studyRoute(deck);
+    expect(within(route).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Bigger — beside the chat']);
     expect(route.querySelector('[data-icon="grow"]')).not.toBeNull();
     await user.click(within(deck).getByRole('button', { name: 'Bigger — beside the chat' }));
 
     const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     const beside = within(panel).getByRole('region', { name: 'Flashcards: Lecture 8' });
-    const sized = beside.querySelector('.kb-st-route')!;
+    const sized = studyRoute(beside);
     // Bug 1 (2026-10-26): × is always there beside the chat; ⤡ because this chat is open in the centre.
-    expect(within(sized as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Smaller — back into the chat', 'Close']);
+    expect(within(sized).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Smaller — back into the chat', 'Close']);
     expect(sized.querySelector('[data-icon="shrink"]')).not.toBeNull();
     expect(within(beside).getByText('Flashcards ·')).toBeInTheDocument(); // the full «Kind · Title» beside the chat too
     expect(within(beside).getByRole('button', { name: 'Rename: Lecture 8' })).toBeInTheDocument();
@@ -304,8 +325,8 @@ describe('Flashcards in the chat (variant C)', () => {
     await user.click(within(deck).getByRole('button', { name: 'Bigger — beside the chat' }));
     const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     act(() => services.ui.getState().showCenter('materials'));
-    const route = within(panel).getByRole('region', { name: 'Flashcards: Lecture 8' }).querySelector('.kb-st-route')!;
-    await waitFor(() => expect(within(route as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']));
+    const route = studyRoute(within(panel).getByRole('region', { name: 'Flashcards: Lecture 8' }));
+    await waitFor(() => expect(within(route).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']));
     await user.click(within(panel).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Flashcards and tests' })).toBeNull());
     await waitFor(() => expect(block(fake.world, 'st-deck').place).toBe('chat'));
@@ -360,7 +381,7 @@ describe('A block stored in the retired own window (place «window»)', () => {
     await waitFor(() => expect(block(fake.world, 'st-deck').place).toBe('chat'));
     const moves = fake.calls.filter((c) => c.method === 'PATCH' && c.path === '/kb/study/st-deck');
     expect(moves.map((c) => c.body)).toEqual([{ place: 'chat' }]);
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     expect(fake.calls.filter((c) => c.method === 'PATCH' && c.path === '/kb/study/st-deck')).toHaveLength(1);
     expect(screen.queryByRole('note', { name: /window/ })).toBeNull();
   });
@@ -369,13 +390,15 @@ describe('A block stored in the retired own window (place «window»)', () => {
     const world = studyWorld();
     call(world, 'PATCH', '/kb/study/st-deck', { place: 'window' });
     const inner = createFakeBridge(world);
-    const request = vi.fn((req: BridgeRequest) => (req.method === 'PATCH' && req.path === '/kb/study/st-deck'
-      ? Promise.resolve({ ok: false as const, status: 503, detail: 'Backend is busy' })
-      : inner.bridge.request(req)));
-    await openChat(/Lecture 8 — cards/, { world, bridge: { request: request as never } });
+    const downstream = inner.requestMock.getMockImplementation();
+    if (!downstream) { throw new Error('Missing study route handler'); }
+    const request = inner.requestMock.mockImplementation((req: BridgeRequest) => (req.method === 'PATCH' && req.path === '/kb/study/st-deck'
+      ? Promise.resolve({ ok: false, status: 503, detail: 'Backend is busy' })
+      : downstream(req)));
+    await openChat(/Lecture 8 — cards/, { world, bridge: { request: inner.bridge.request } });
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
     await waitFor(() => expect(request.mock.calls.filter(([r]) => r.method === 'PATCH' && r.path === '/kb/study/st-deck')).toHaveLength(1));
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => { setTimeout(r, 50); });
     expect(screen.getByRole('region', { name: 'Flashcards: Lecture 8' })).toBe(deck);
     expect(within(deck).queryByRole('alert')).toBeNull();
     expect(screen.queryByText('Backend is busy')).toBeNull();
@@ -556,7 +579,7 @@ describe('The deck page (S12)', () => {
     // No chat is made or opened for it, and there is no chat to take it back into: × only.
     expect(services.chats.getState().currentId).toBeNull();
     expect(services.chats.getState().list.map((c) => c.title)).not.toContain('Studied from the wiki');
-    expect(within(deck.querySelector('.kb-st-route') as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
+    expect(within(studyRoute(deck)).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
     await user.click(within(panel).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Flashcards and tests' })).toBeNull());
   });

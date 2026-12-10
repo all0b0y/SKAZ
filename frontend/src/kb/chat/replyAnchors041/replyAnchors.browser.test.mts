@@ -79,7 +79,7 @@ async function openThread(t: TestContext, motion: 'full' | 'off' = 'off', stream
 
 const gap = (log: Locator) => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
 
-test('a full-motion marker jump lands in history and Return resumes bottom follow', async (t) => {
+void test('a full-motion marker jump lands in history and Return resumes bottom follow', async (t) => {
   const { log, markers, latest } = await openThread(t, 'full');
   const target = log.locator('[data-message-id="reply-1"]');
   const initial = await log.evaluate((el) => el.scrollTop);
@@ -96,7 +96,7 @@ test('a full-motion marker jump lands in history and Return resumes bottom follo
   t.diagnostic(JSON.stringify({ initial, destination, returnGap: await gap(log) }));
 });
 
-test('a smooth Return follows the latest message when a delta extends the thread during the jump', async (t) => {
+void test('a smooth Return follows the latest message when a delta extends the thread during the jump', async (t) => {
   const { page, log, latest } = await openThread(t, 'full', true);
   await log.evaluate((el) => new Promise<void>((resolve) => {
     el.addEventListener('scrollend', () => resolve(), { once: true });
@@ -142,7 +142,7 @@ test('a smooth Return follows the latest message when a delta extends the thread
     (window as unknown as Host).__kbFake.services.chats.getState().getReadingAnchor('c1')?.stickToBottom)).toBe(true);
 });
 
-test('an inactive expanded row accepts an edge click outside its painted dot', async (t) => {
+void test('an inactive expanded row accepts an edge click outside its painted dot', async (t) => {
   const { page, markers } = await openThread(t);
   const marker = markers.nth(1);
   const rail = page.getByRole('navigation', { name: 'Answers in this chat' });
@@ -160,7 +160,7 @@ test('an inactive expanded row accepts an edge click outside its painted dot', a
 });
 
 for (const accepted of [true, false]) {
-  test('only canonical replies receive focusable markers through a delayed ' + (accepted ? 'acknowledgement' : 'refusal'), async (t) => {
+  void test('only canonical replies receive focusable markers through a delayed ' + (accepted ? 'acknowledgement' : 'refusal'), async (t) => {
     const { page, log, markers } = await openThread(t);
     await page.evaluate(() => {
       const host = window as unknown as Host;
@@ -179,7 +179,7 @@ for (const accepted of [true, false]) {
     await draft.press('Enter');
     const pending = log.locator('[data-message-id^="local-a"]');
     await expect(pending).toHaveCount(1);
-    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
     await markers.last().focus();
     const focused = await markers.last().elementHandle();
     assert.ok(focused);
@@ -201,7 +201,7 @@ for (const accepted of [true, false]) {
   });
 }
 
-test('two exact hits in the same reply retain the viewport until Escape restores history', async (t) => {
+void test('two exact hits in the same reply retain the viewport until Escape restores history', async (t) => {
   const { page, log, latest } = await openThread(t);
   const start = await log.evaluate((el) => { el.scrollTop -= 420; return el.scrollTop; });
   await expect(latest).toBeVisible();
@@ -232,7 +232,7 @@ test('two exact hits in the same reply retain the viewport until Escape restores
 });
 
 for (const query of ['', 'absent']) {
-  test(`Find with ${query ? 'no matches' : 'an empty query'} holds the viewport during a smooth Return`, { timeout: 15_000 }, async (t) => {
+  void test(`Find with ${query ? 'no matches' : 'an empty query'} holds the viewport during a smooth Return`, { timeout: 15_000 }, async (t) => {
     const { page, log, latest } = await openThread(t, 'full');
     const start = await log.evaluate((el) => new Promise<number>((resolve) => {
       el.addEventListener('scrollend', () => resolve(el.scrollTop), { once: true });
@@ -264,7 +264,7 @@ for (const query of ['', 'absent']) {
 
     // Observe every scroll event and the final position through the native animation window.
     const { opening, positions } = await log.evaluate(async (el) => {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await new Promise((resolve) => { setTimeout(resolve, 1000); });
       const trace = (window as unknown as FindHost).findDuringReturn;
       return { opening: trace.opening, positions: [...trace.positions, el.scrollTop] };
     });
@@ -273,7 +273,7 @@ for (const query of ['', 'absent']) {
     await field.press('Escape');
     await expect(panel).toHaveCount(0);
     const restored = await log.evaluate((el) => new Promise<number>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve(el.scrollTop)))));
+      { requestAnimationFrame(() => requestAnimationFrame(() => resolve(el.scrollTop))); }));
 
     const held = [Math.min(...positions), Math.max(...positions)];
     t.diagnostic(JSON.stringify({ start, opening, held, restored }));

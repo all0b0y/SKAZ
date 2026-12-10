@@ -57,14 +57,14 @@ export function segmentText(text: string, quote: string | null | undefined, fixe
   const points = [...cuts].sort((a, b) => a - b);
   const pieces: Array<TextPiece> = [];
   for (let i = 0; i < points.length - 1; i += 1) {
-    const start = points[i]!;
-    const end = points[i + 1]!;
-    if (end <= start) {
+    const start = points[i];
+    const end = points[i + 1];
+    if (start === undefined || end === undefined || end <= start) {
       continue;
     }
     const inQuote = quoteRange !== null && start >= quoteRange.start && end <= quoteRange.end;
     const fix = fixRanges.find((r) => start >= r.start && end <= r.end)?.fix ?? null;
-    const last = pieces[pieces.length - 1];
+    const last = pieces.at(-1);
     if (last && last.quote === inQuote && last.fix === fix) {
       last.text += text.slice(start, end);
     }
@@ -86,7 +86,7 @@ export interface Monologue {
 export function monologues(fragments: ReadonlyArray<KbFragment>): Array<Monologue> {
   const out: Array<Monologue> = [];
   for (const f of fragments) {
-    const last = out[out.length - 1];
+    const last = out.at(-1);
     if (last && last.speaker === f.speaker && f.speaker !== null) { last.fragments.push(f); continue; }
     out.push({ key: f.id, speaker: f.speaker, startMs: f.start_ms, fragments: [f] });
   }
@@ -101,7 +101,7 @@ export interface PdfPage {
 export function byPage(fragments: ReadonlyArray<KbFragment>): Array<PdfPage> {
   const out: Array<PdfPage> = [];
   for (const f of fragments) {
-    const last = out[out.length - 1];
+    const last = out.at(-1);
     if (last && last.page === f.page) {
       last.fragments.push(f);
     }
@@ -117,12 +117,12 @@ export function translationBySeg(translation: KbTranslation | null): Map<number,
   if (!translation || translation.fragments.length === 0) {
     return null;
   }
-  if (translation.fragments.some((f) => f.seg === null)) {
-    return null;
-  }
   const map = new Map<number, string>();
   for (const f of translation.fragments) {
-    map.set(f.seg!, map.has(f.seg!) ? `${map.get(f.seg!)} ${f.text}` : f.text);
+    const { seg } = f;
+    if (seg === null) { return null; }
+    const previous = map.get(seg);
+    map.set(seg, previous === undefined ? f.text : `${previous} ${f.text}`);
   }
   return map;
 }

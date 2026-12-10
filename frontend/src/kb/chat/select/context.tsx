@@ -7,7 +7,6 @@ import { attachSelection } from './items';
 import type { Attached } from './items';
 import { markDiagram } from './mermaid';
 import { diagramId } from './model';
-import type { Selection } from './model';
 import { createSelectionStore } from './store';
 import type { SelectionState, SelectionStore } from './store';
 
@@ -30,10 +29,10 @@ export function useSelectionStore(): SelectionStore | null {
 }
 
 const NONE: SelectionState = { selection: null, toggle: () => {}, clear: () => {}, set: () => {} };
-const noStore = { getState: () => NONE, subscribe: () => () => {} } as unknown as SelectionStore;
+const noStore = { getState: () => NONE, getInitialState: () => NONE, subscribe: () => () => {} } satisfies Pick<SelectionStore, 'getState' | 'getInitialState' | 'subscribe'>;
 
 /** The current selection (null without a provider). */
-export function useSelection(): { selection: Selection | null; clear: () => void } {
+export function useSelection() {
   const store = useSelectionStore();
   const selection = useStore(store ?? noStore, (s) => s.selection);
   return { selection, clear: (store ?? noStore).getState().clear };

@@ -171,16 +171,17 @@ export function createNavSlice(set: SetNav): NavState & NavActions {
     docMaterialId: null,
     recentPages: [],
     docHistory: [],
-    openDocument: (target, navigation) => set((s) => ({
-      ...show({
+    openDocument: (target, navigation) => set((s) => {
+      const next = show({
         kind: 'doc', target: normalizeTarget(target), nonce: ++nonce,
         focus: navigation && { destination: navigation.destination, origin: navigation.origin },
         closeFocus: navigation?.closeFocus ?? (
           navigation?.preserveCloseFocus && s.right?.kind === 'doc' ? s.right.closeFocus : undefined
         ),
-      }, navigation?.returnFocus)(s),
-      ...(target.type === 'page' ? { recentPages: [target.id, ...s.recentPages.filter((id) => id !== target.id)].slice(0, RECENT_PAGES) } : {}),
-    })),
+      }, navigation?.returnFocus)(s);
+      if (target.type !== 'page') { return next; }
+      return { ...next, recentPages: [target.id, ...s.recentPages.filter((id) => id !== target.id)].slice(0, RECENT_PAGES) };
+    }),
     openDoc: (materialId) => set(show({ kind: 'doc', target: { type: 'material', id: materialId }, nonce: ++nonce })),
     openGraph: (focus) => set(show(focus ? { kind: 'graph', focus } : { kind: 'graph' })),
     goBack: () => set((s) => {

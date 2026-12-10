@@ -36,7 +36,8 @@ export const FLOW = 'flowchart LR\n  A[Timeout] --> B(Candidate)\n  B -->|votes|
 export async function openAnswer(parts: Array<KbMessagePart>) {
   const user = userEvent.setup();
   const world = chatWorld();
-  const c1 = world.chats.find((c) => c.id === 'c1')!;
+  const c1 = world.chats.find((c) => c.id === 'c1');
+  if (!c1) { throw new Error('Missing c1 fixture chat'); }
   c1.messages.push(chatMessage('c1-a2', 3, 'assistant', new Date().toISOString(),
     [{ type: 'text', text: 'In short:\n' }, ...parts, { type: 'text', text: 'That is all.' }]));
   c1.cursor = 3;

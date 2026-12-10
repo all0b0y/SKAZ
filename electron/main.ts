@@ -5,7 +5,12 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 import { fileURLToPath } from 'node:url';
 import { BackendManager } from './backend';
+import { BbRuntime } from './bbRuntime';
+import { BbBootstrap } from './bb/bootstrap';
+import { createBbBackend } from './bb/backend';
 import { registerIpc } from './ipc';
+import { createBbExportTarget } from './bb/exportTarget';
+import { startBbFeatures } from './bb/features';
 import type { NativeLiveClient } from './nativeLive';
 import { CHANNELS } from './channels';
 import { isAllowedExternalUrl } from './ipcPolicy';
@@ -86,6 +91,13 @@ const crashDirectory = path.join(app.getPath('userData'), 'crashes');
 mkdirSync(crashDirectory, { recursive: true, mode: 0o700 });
 app.setPath('crashDumps', crashDirectory);
 const DATA_DIR = path.join(app.getPath('userData'), 'data');
+const bb = new BbRuntime({
+  dataDir: path.join(app.getPath('userData'), 'bb'),
+  executable: process.execPath,
+  runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, 'bb-runtime') : path.join(REPO_ROOT, '.runtime', 'bb'),
+  prepareGrants: (dataDir, signal) => bbFeatures?.prepareRuntimeGrants(dataDir, signal,
+    () => manager.getStatus().phase === 'ready' ? (manager.getHandle() ?? undefined) : undefined) ?? Promise.resolve(),
+});
 
 // Latest capture snapshot reported by the renderer (validated). Consulted on
 // close/quit so unsent audio is never dropped without a warning.
@@ -97,6 +109,16 @@ const manager = new BackendManager({
   onStatus: (status: BackendStatus) => {
     mainWindow?.webContents.send(CHANNELS.statusEvent, status);
   },
+});
+
+let bbFeatures: ReturnType<typeof startBbFeatures> | undefined;
+const bbBackend = createBbBackend(manager);
+const bbBootstrap = new BbBootstrap({
+  startRuntime: () => bb.start(),
+  currentRuntime: () => bb.getHandle(),
+  readLibrary: async (signal) => manager.getHandle() ? bbBackend.request('GET', '/kb/library', undefined, signal) : undefined,
+  documentsPath: app.getPath('documents'),
+  pluginPath: app.isPackaged ? path.join(process.resourcesPath, 'skaz-bb-plugin') : path.join(REPO_ROOT, 'integrations', 'bb-plugin-skaz'),
 });
 
 // Single authority for close/quit: authorize (warn) before any shutdown, keep
@@ -162,14 +184,21 @@ const quitController = new QuitController({
     const choice = mainWindow?.isVisible() ? dialog.showMessageBoxSync(mainWindow, options) : dialog.showMessageBoxSync(options);
     return choice === 1;
   },
-  stopBackend: () => manager.stop(),
+  stopBackend: async () => {
+    const cleanup = await Promise.allSettled([bbFeatures?.close()]);
+    const outcomes = await Promise.allSettled([bbBootstrap.stop(), bb.stop()]);
+    outcomes.push(...await Promise.allSettled([manager.stop()]), ...cleanup);
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') { throw outcome.reason; }
+    }
+  },
   quit: () => app.quit(),
   hideWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.hide(); } },
   showWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { showMainWindow(); } },
   relaunch: () => app.relaunch(),
   closeToTray: () => trayBehavior.onWindowClose(),
   onShutdownError: (err) => {
-    console.error('[main] backend shutdown failed; quitting anyway:', err instanceof Error ? err.message : err);
+    console.error('[main] service shutdown failed; quitting anyway:', err instanceof Error ? err.message : err);
   },
 });
 
@@ -360,10 +389,19 @@ app.whenReady().then(() => {
       console.error('[main] microphone access request failed:', error instanceof Error ? error.message : error);
     });
   }
+  const exportTarget = createBbExportTarget();
   nativeClient = registerIpc(manager, () => mainWindow?.webContents.id ?? null, (failure) => {
     if (mainWindow && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(CHANNELS.nativeFailure, failure);
     }
+  }, (chosen) => exportTarget.remember(chosen));
+  bbFeatures = startBbFeatures({
+    consumeTarget: (chosen) => exportTarget.consume(chosen),
+    bootstrap: bbBootstrap, backend: bbBackend, profileDirectory: app.getPath('userData'),
+    invalidate: (chatId, text) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) { mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text); }
+    },
+    expectedId: () => mainWindow?.webContents.id ?? null,
   });
   ipcMain.on(CHANNELS.quitPrepared, (event, id: unknown, saved: unknown) => {
     if (!isTrustedFrame({
@@ -427,10 +465,12 @@ app.whenReady().then(() => {
   createWindow();
 
   // Start the backend after the window exists so status events reach the UI.
-  manager.start().catch((error) => {
+  manager.start().catch((error: unknown) => {
     // Status is already set to 'error' inside the manager; log for the operator.
     console.error('[main] backend failed to start:', error instanceof Error ? error.message : error);
   });
+
+  bbBootstrap.start();
 
   app.on('activate', () => {
     // A Dock click while the hidden window is still shutting down reaches THIS process on macOS.

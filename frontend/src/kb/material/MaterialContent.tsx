@@ -4,10 +4,11 @@ import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { Button } from '../ui';
 
+function textOf(element: Element) { return element.textContent ?? ''; }
+
 /** Render only the elements in SKAZ's own card format. Source markup never enters the app DOM. */
 function DocumentContent({ content }: { content: string }) {
   const doc = new DOMParser().parseFromString(content, 'text/html');
-  function textOf(element: Element) { return element.textContent ?? ''; }
   return <div className="kb-document-content">{Array.from(doc.querySelectorAll('section[data-page]'), (page) =>
     <section key={page.getAttribute('data-page')} aria-label={`Page ${page.getAttribute('data-page')}`}>
       {Array.from(page.children, (block, i) => {

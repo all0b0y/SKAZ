@@ -48,6 +48,10 @@ function mount(chatId: string | null = 'chat-a') {
   return { ...render(<Harness {...props} />), props, store, intake, onText, onInternal };
 }
 
+const clipboard = (text: string, items: Array<object>) => ({
+  getData: (type: string) => type === 'text/plain' ? text : '', items, files: [],
+});
+
 describe('external attachment boundary', () => {
   it('accepts external files over the history and leaves sidebar and internal drops available', () => {
     const { intake, onInternal } = mount();
@@ -67,9 +71,6 @@ describe('external attachment boundary', () => {
   it('keeps text paste available, including when the clipboard also contains an image', () => {
     const { intake, onText } = mount();
     const editor = screen.getByRole('textbox');
-    const clipboard = (text: string, items: Array<object>) => ({
-      getData: (type: string) => type === 'text/plain' ? text : '', items, files: [],
-    });
     const images = [{ kind: 'file', type: 'image/png', getAsFile: () => picture }];
     expect(fireEvent.paste(editor, { clipboardData: clipboard('ordinary', []) })).toBe(true);
     expect(intake).not.toHaveBeenCalled();

@@ -2,9 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ExploreClient } from '../api/explore';
 import { DiscussPaperBar } from './DiscussPaperBar';
+import { createFakeExploreClient } from '../api/fake/explore';
 
 function fakeExplore(overrides: Partial<ExploreClient> = {}): ExploreClient {
   return {
+    ...createFakeExploreClient(),
     add_to_materials: vi.fn(async () => ({
       finding_id: 'finding-1',
       material_id: 'mat-42',
@@ -13,7 +15,7 @@ function fakeExplore(overrides: Partial<ExploreClient> = {}): ExploreClient {
       to_wiki: false,
     })),
     ...overrides,
-  } as unknown as ExploreClient;
+  };
 }
 
 describe('DiscussPaperBar (FX-3)', () => {

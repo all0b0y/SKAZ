@@ -3,7 +3,6 @@ import type { KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import type { MenuItem } from '../ui/Popover';
 import { Button } from '../ui';
-import { agentOf } from '../state/agents';
 import { useAgents, useServices, useSettings, useUi } from '../state/context';
 
 const SPEECH = new Set<KbMaterial['kind']>(['recording', 'audio', 'video', 'video_link']);
@@ -60,7 +59,7 @@ export function useRecognitionRecheck(material: KbMaterial | null, jobs: Array<K
     return { item: null, message: null };
   }
   const engine = choice && choice !== 'same_as_wiki' && choice !== 'off' ? choice : (wiki?.wiki_engine ?? agents?.default ?? null);
-  const agent = engine ? agentOf(agents, engine as Parameters<typeof agentOf>[1]) : undefined;
+  const agent = engine ? agents?.agents.find((candidate) => candidate.id === engine) : undefined;
   const running = jobs.some((j) => j.state === 'running');
   const reason = material.status !== 'ready' ? 'Not finished'
     : material.fragments.length === 0 ? 'No speech'

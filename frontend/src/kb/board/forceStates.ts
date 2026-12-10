@@ -5,14 +5,14 @@
  * extra <style> of the board page only; the app never loads this module.
  */
 
-export type ForcedState = 'hover' | 'focus' | 'pressed';
+const STATES = ['hover', 'focus', 'pressed'] as const;
+export type ForcedState = (typeof STATES)[number];
 
 const PSEUDO: Record<ForcedState, Array<string>> = {
   hover: [':hover'],
   focus: [':focus-visible', ':focus-within'],
   pressed: [':active'],
 };
-const STATES = Object.keys(PSEUDO) as Array<ForcedState>;
 
 /** Split a selector list at commas that are not inside parentheses. */
 export function splitSelectorList(list: string): Array<string> {
@@ -34,7 +34,7 @@ export function splitSelectorList(list: string): Array<string> {
 
 /** The pseudo-classes as whole tokens (`:focus` must not match `:focus-within`). */
 function pseudoRe(state: ForcedState): RegExp {
-  const alts = PSEUDO[state].map((p) => p.replace(/[-:]/g, (m) => `\\${m}`)).join('|');
+  const alts = PSEUDO[state].map((p) => p.replaceAll(/[-:]/g, (m) => `\\${m}`)).join('|');
   return new RegExp(`(?:${alts})(?![\\w-])`, 'g');
 }
 
@@ -51,13 +51,13 @@ export function forcedSelector(selectorText: string, state: ForcedState): string
       // A pseudo-class standing alone (`html :focus-visible`, the global focus ring) means «the control
       // itself»: the cell's own button/input/link — not a wrapper such as a text field's label box.
       const bare = sel
-        .replace(new RegExp(`(^|[\\s>+~])${re.source}`, 'g'), '$1\u0000')
+        .replaceAll(new RegExp(`(^|[\\s>+~])${re.source}`, 'g'), '$1\u0000')
         .replace(re, '')
-        .replace(/\s+/g, ' ')
+        .replaceAll(/\s+/g, ' ')
         .trim();
       const lead = LEAD.exec(bare);
-      const [head, rest] = lead ? [lead[1]!, lead[2]!] : ['', bare];
-      const tail = rest === '\u0000' ? `${scope} > :is(button, input, a)` : `${scope} ${rest.replace(/\u0000/g, '*')}`;
+      const [, head = '', rest = bare] = lead ?? [];
+      const tail = rest === '\u0000' ? `${scope} > :is(button, input, a)` : `${scope} ${rest.replaceAll('\u0000', '*')}`;
       return `${head} ${tail}`.trim();
     });
   return parts.length ? parts.join(', ') : null;
@@ -86,16 +86,17 @@ const STYLE_ID = 'kb-board-forced-states';
 export function installForcedStates(doc: Document = document): number {
   const out: Array<string> = [];
   for (const sheet of Array.from(doc.styleSheets)) {
-    if ((sheet.ownerNode as Element | null)?.id === STYLE_ID) { continue; }
+    const owner = sheet.ownerNode;
+    if (owner && 'id' in owner && owner.id === STYLE_ID) { continue; }
     let rules: CSSRuleList;
     try { rules = sheet.cssRules; } catch { continue; }
     collect(rules, (body) => body, out);
   }
-  let style = doc.getElementById(STYLE_ID) as HTMLStyleElement | null;
+  let style = doc.getElementById(STYLE_ID);
   if (!style) {
     style = doc.createElement('style');
     style.id = STYLE_ID;
-    doc.head.appendChild(style);
+    doc.head.append(style);
   }
   style.textContent = out.join('\n');
   return out.length;

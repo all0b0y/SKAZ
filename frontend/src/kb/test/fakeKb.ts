@@ -48,6 +48,7 @@ export interface FakeWorld {
   library: KbLibrary;
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
+  publicationYears?: Record<string, number>;
   corrections: Array<KbCorrection>;
   /** Fragments left out as instructions to an AI, by material. */
   excluded: Record<string, Array<FakeExcluded>>;
@@ -239,7 +240,7 @@ function newJob(world: FakeWorld, kind: KbJob['kind'], materialId: string | null
   const job: KbJob = {
     id: `j${++world.seq}`, kind, material_id: materialId, state, step: state === 'done' ? 'done' : 'reading', label, error: null, error_code: null, can_retry: false,
     progress: { parts_total: 1, parts_done: state === 'done' ? 1 : 0, concepts_found: 0, blocks_written: 0, blocks_dropped: 0, blocks_blocked: 0, concepts_created: 0, concepts_updated: 0 },
-    execution: null, journal: [], created_at: stamp(world), updated_at: stamp(world),
+    execution: null, journal: [], created_at: stamp(world), updated_at: stamp(world), partial_wiki: null,
   };
   world.jobs.push(job);
   return job;
@@ -343,7 +344,7 @@ function touchList(world: FakeWorld, c: KbChat): void {
 
 function applyToMessage(m: KbMessage, e: Omit<KbChatEvent, 'seq'>): void {
   if (e.type === 'delta' && e.text) {
-    const last = m.parts[m.parts.length - 1];
+    const last = m.parts.at(-1);
     if (last && last.type === 'text') {
       last.text += e.text;
     }
@@ -352,7 +353,7 @@ function applyToMessage(m: KbMessage, e: Omit<KbChatEvent, 'seq'>): void {
     }
   } else if (e.type === 'part' && e.part) {
     m.parts.push(e.part);
-  } else if ((e as KbChatEventP).type === 'part_update' && e.part) {
+  } else if (e.type === 'part_update' && e.part) {
     const part = e.part;
     const i = partsOf(m).findIndex((p) => 'id' in p && 'id' in part && p.id === part.id);
     if (i >= 0) {
@@ -391,7 +392,7 @@ function answerEvents(world: FakeWorld, id: string, question: string): Array<Omi
   const concept = world.pages.find((p) => p.kind === 'concept');
   const page = world.answerPage ?? (concept ? pageRef(concept) : null);
   const cited = world.materials.find((m) => m.fragments.length > 0);
-  const last = cited?.fragments[cited.fragments.length - 1];
+  const last = cited?.fragments.at(-1);
   const citation: KbCitation | null = world.answerCite ?? (cited && last ? {
     material_id: cited.id, seg: last.seg, available: true, material_title: cited.title, start_ms: last.start_ms, end_ms: last.end_ms, page: last.page, quote: null,
   } : null);
@@ -400,8 +401,7 @@ function answerEvents(world: FakeWorld, id: string, question: string): Array<Omi
     events.push({ type: 'part', message_id: id, part: { type: 'page', page, block_id: null } });
   }
   if (citation) {
-    events.push({ type: 'delta', message_id: id, text: '. See the classifier example ' });
-    events.push({ type: 'part', message_id: id, part: { type: 'cite', citation } });
+    events.push({ type: 'delta', message_id: id, text: '. See the classifier example ' }, { type: 'part', message_id: id, part: { type: 'cite', citation } });
   }
   events.push({ type: 'delta', message_id: id, text: '.' });
   return events;
@@ -423,10 +423,10 @@ function startAnswer(world: FakeWorld, c: KbChat, question: string): KbMessage {
     const queued = world.pendingAnswers[c.id] ?? rest;
     delete world.pendingAnswers[c.id];
     delete finishers.get(world)?.[c.id];
-    const m = c.messages.find((x) => x.id === id)!;
+    const m = findMessage(c, id);
     if (queued[0]?.text === 'limit') {
       emit(world, c, [{ type: 'state', message_id: id, message: {
-        ...structuredClone(m), state: 'interrupted', failure: { kind: 'limit', message: 'ChatGPT subscription limit reached.', retry_at: '2026-10-15T18:00:00Z' },
+        ...structuredClone(m), state: 'interrupted', failure: { kind: 'limit', message: 'ChatGPT subscription limit reached.', retry_at: '2026-10-15T18:00:00Z', code: null },
       } }]);
     } else {
       emit(world, c, queued);
@@ -548,12 +548,14 @@ function bump(world: FakeWorld, n: KbNotification): void {
 
 type FakeWaiting<T> = { chat: KbChat; message: KbMessage; part: T };
 
-function findPart<T extends KbPermissionPart | KbQuestionPart>(w: FakeWorld, type: T['type'], id: string): FakeWaiting<T> {
+function findPart(w: FakeWorld, type: 'permission', id: string): FakeWaiting<KbPermissionPart>;
+function findPart(w: FakeWorld, type: 'question', id: string): FakeWaiting<KbQuestionPart>;
+function findPart(w: FakeWorld, type: 'permission' | 'question', id: string): FakeWaiting<KbPermissionPart | KbQuestionPart> {
   for (const chat of w.chats) {
     for (const message of chat.messages) {
       const part = partsOf(message).find((p) => p.type === type && p.id === id);
-      if (part) {
-        return { chat, message, part: part as T };
+      if (part?.type === 'permission' || part?.type === 'question') {
+        return { chat, message, part };
       }
     }
   }
@@ -595,7 +597,7 @@ type PEntry<R extends keyof KbPermissionEndpoints> = readonly [PSpec<R>['status'
  */
 const PERMISSION_ROUTES: { [R in keyof KbPermissionEndpoints]: PEntry<R> } = {
   'POST /kb/permissions/{permission_id}/decide': [200, (w, { path, body }) => {
-    const found = findPart<KbPermissionPart>(w, 'permission', path.permission_id);
+    const found = findPart(w, 'permission', path.permission_id);
     const { part, chat } = found;
     if (!['allow', 'allow_chat', 'deny'].includes(body.decision)) {
       fail(422, 'Unknown decision.');
@@ -619,7 +621,7 @@ const PERMISSION_ROUTES: { [R in keyof KbPermissionEndpoints]: PEntry<R> } = {
     return structuredClone(part);
   }],
   'POST /kb/permissions/{permission_id}/undo': [200, (w, { path }) => {
-    const found = findPart<KbPermissionPart>(w, 'permission', path.permission_id);
+    const found = findPart(w, 'permission', path.permission_id);
     if (found.part.status !== 'allowed') {
       fail(409, 'Only an applied change can be undone.');
     }
@@ -632,14 +634,15 @@ const PERMISSION_ROUTES: { [R in keyof KbPermissionEndpoints]: PEntry<R> } = {
     return structuredClone(found.part);
   }],
   'POST /kb/questions/{question_id}/answer': [200, (w, { path, body }) => {
-    const found = findPart<KbQuestionPart>(w, 'question', path.question_id);
+    const found = findPart(w, 'question', path.question_id);
     const { part, chat } = found;
     const index = body.option_index ?? null;
     const text = body.text?.trim() ?? '';
     if (index === null && !text) {
       fail(422, 'Pick an option or write an answer.');
     }
-    if (index !== null && !part.options[index]) {
+    const option = index === null ? undefined : part.options[index];
+    if (index !== null && !option) {
       fail(422, 'There is no such option.');
     }
     if (part.status === 'answered' || part.status === 'cancelled') {
@@ -647,7 +650,7 @@ const PERMISSION_ROUTES: { [R in keyof KbPermissionEndpoints]: PEntry<R> } = {
     }
     const late = part.status === 'superseded';
     part.status = 'answered';
-    part.answer = index !== null ? part.options[index]!.label : text;
+    part.answer = option?.label ?? text;
     updated(w, found);
     if (late) {
       // A pick after the user wrote their own message goes to the agent as a new message (Q-A2).
@@ -697,8 +700,8 @@ function findStudy(w: FakeWorld, id: string): FakeStudy {
   for (const chat of w.chats) {
     for (const message of chat.messages) {
       const part = partsOf(message).find((p) => p.type === 'study' && p.id === id);
-      if (part) {
-        return { chat, message, part: normalizeStudyPart(part as KbStudyPart) };
+      if (part?.type === 'study') {
+        return { chat, message, part: normalizeStudyPart(part) };
       }
     }
   }
@@ -720,7 +723,7 @@ function studyChanged(w: FakeWorld, found: FakeStudy): KbStudyPart {
   return structuredClone(found.part);
 }
 
-const GRADE_GROUP: Record<string, KbStudyCard['group']> = { again: 'learning', hard: 'learning', good: 'learning', easy: 'known' };
+const GRADE_GROUP = { again: 'learning', hard: 'learning', good: 'learning', easy: 'known' } as const;
 
 function studyCardsOf(w: FakeWorld, pageId: string): Array<KbStudyCard> {
   return w.decks?.[pageId]?.cards ?? fail(404, 'This page is not a deck.');
@@ -790,7 +793,7 @@ function savedTestQuestions(w: FakeWorld, testPage: KbPage): Array<KbStudyQuesti
     const explanation = exBlock ? exBlock.text.replace(/^Agent explanation:\s*/, '') : null;
     if (b.text.includes('\n- [x] ')) {
       const lines = b.text.split('\n');
-      const question = lines[0]!;
+      const [question = ''] = lines;
       const answers = lines.slice(1).filter((l) => l.startsWith('- [x] ')).map((l) => l.slice(6).trim());
       const options = [
         ...wrong.slice(0, 1).map((text, n) => ({ id: `w${n}`, text, origin: 'agent' as const, right: false })),
@@ -817,8 +820,8 @@ function findWebSearch(w: FakeWorld, id: string): FakeWaiting<KbWebSearchPart> {
   for (const chat of w.chats) {
     for (const message of chat.messages) {
       const part = partsOf(message).find((p) => p.type === 'web_search' && p.id === id);
-      if (part) {
-        return { chat, message, part: part as KbWebSearchPart };
+      if (part?.type === 'web_search') {
+        return { chat, message, part };
       }
     }
   }
@@ -894,10 +897,10 @@ const STUDY_ROUTES: FakeRoutes = {
         (other).place = 'chat';
       }
     }
-    const again = chat.messages.flatMap((m) => partsOf(m)).map((p) => p as unknown as KbStudyPart)
+    const again = chat.messages.flatMap((m) => partsOf(m))
       .find((p) => p.type === 'study' && p.save.page_id === path.page_id && p.origin === 'show'
         && (testPage ? p.kind === 'test' : p.mode === mode && !body.card_ids && p.position < p.total));
-    if (again) {
+    if (again?.type === 'study') {
       again.place = 'panel';
       return { chat_id: chat.id, study: structuredClone(normalizeStudyPart(again)) };
     }
@@ -914,15 +917,16 @@ const STUDY_ROUTES: FakeRoutes = {
         result: null, chat_id: chat.id, message_id: messageId, unclear: questions.filter((q) => q.unclear).length,
       });
     } else {
-      const live = deck!.cards.filter((c) => !c.suspended && (!body.card_ids || body.card_ids.includes(c.id)));
+      if (!deck) { return fail(404, 'Deck or test not found.'); }
+      const live = deck.cards.filter((c) => !c.suspended && (!body.card_ids || body.card_ids.includes(c.id)));
       const cards = mode === 'hard' ? live.filter((c) => c.group === 'hard') : mode === 'new' ? live.filter((c) => c.group === 'new') : live;
       part = normalizeStudyPart({
-        type: 'study', id, kind: 'deck', title: deck!.title, engine: chat.engine, origin: 'show', mode, place: 'panel', position: 0, side: 'question',
-        total: cards.length, cards: structuredClone(cards), questions: [], groups: deck!.groups, held_back: 0,
-        save: { status: 'saved', path: `Study/Decks/${deck!.title}.md`, page_id: path.page_id }, result: null, chat_id: chat.id, message_id: messageId,
+        type: 'study', id, kind: 'deck', title: deck.title, engine: chat.engine, origin: 'show', mode, place: 'panel', position: 0, side: 'question',
+        total: cards.length, cards: structuredClone(cards), questions: [], groups: deck.groups, held_back: 0,
+        save: { status: 'saved', path: `Study/Decks/${deck.title}.md`, page_id: path.page_id }, result: null, chat_id: chat.id, message_id: messageId,
       });
     }
-    const message = chatMessage(messageId, (chat.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [part as unknown as KbMessage['parts'][number]]);
+    const message = chatMessage(messageId, (chat.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [part]);
     chat.messages.push(message);
     pushEvent(w, chat.id, { type: 'message', message_id: message.id, message: structuredClone(message) });
     return { chat_id: chat.id, study: structuredClone(part) };
@@ -957,13 +961,11 @@ const STUDY_ROUTES: FakeRoutes = {
   'POST /kb/study/{block_id}/grade': [200, (w, { path, body }) => {
     const found = findStudy(w, path.block_id);
     const i = found.part.cards.findIndex((c) => c.id === body.item_id);
-    if (i < 0) {
-      fail(404, 'This card is not in the block.');
-    }
-    const card = found.part.cards[i]!;
+    const card = found.part.cards[i];
+    if (!card) { return fail(404, 'This card is not in the block.'); }
     card.graded = body.grade;
     if (!card.marked_hard) {
-      card.group = GRADE_GROUP[body.grade]!;
+      card.group = GRADE_GROUP[body.grade];
     }
     card.state = body.grade === 'easy' ? 'review' : 'learning';
     found.part.position = i + 1;
@@ -1079,7 +1081,10 @@ const STUDY_ROUTES: FakeRoutes = {
     }
     const blocks = studySavedBlocks(part);
     const sources = [...new Set(blocks.flatMap((b) => b.citations.map((c) => c.material_id)))];
-    const folders = [...new Set(sources.map((id) => w.materials.find((m) => m.id === id)?.folder_id).filter((id): id is string => Boolean(id)))];
+    const folders = [...new Set(sources.flatMap((id) => {
+      const folderId = w.materials.find((m) => m.id === id)?.folder_id;
+      return folderId ? [folderId] : [];
+    }))];
     const folderNames = folders.map((id) => folderName(w, id));
     w.pages.push({
       id: pageId, kind: part.kind, title: part.title, original: null, aliases: [], folders, sources, language: 'en', blocks,
@@ -1105,7 +1110,7 @@ const STUDY_ROUTES: FakeRoutes = {
     if (!title) {
       fail(422, 'The name is empty. Choose another name.');
     }
-    const fileName = title.replace(/[/\\:*?"<>|#^[\]]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+    const fileName = title.replaceAll(/[/\\:*?"<>|#^[\]]/g, ' ').split(/\s+/).filter(Boolean).join(' ');
     const dir = part.kind === 'deck' ? 'Study/Decks' : 'Study/Tests';
     if (part.save.status === 'saved') {
       part.title = fileName;
@@ -1121,6 +1126,12 @@ const STUDY_ROUTES: FakeRoutes = {
   }],
 };
 
+function scopedMaterials(w: FakeWorld, query: { folder_id?: string | null; group?: string | null; kind?: string | null }) {
+  const groups: Record<string, Array<KbMaterial['kind']>> = { documents: ['pdf', 'book', 'docx'], recordings: ['audio', 'video', 'video_link', 'recording'], images: ['image'], links: ['web'], text: ['text'] };
+  const group = groups[String(query.group)];
+  return w.materials.filter((m) => (!query.folder_id || m.folder_id === query.folder_id) && (!query.kind || m.kind === query.kind) && (!group || group.includes(m.kind)));
+}
+
 // ---- The typed route table ------------------------------------------------------------------
 
 type Spec<R extends KbRoute> = KbEndpoints[R];
@@ -1133,6 +1144,8 @@ type Handler<R extends KbRoute> = (world: FakeWorld, call: Call<R>) => Spec<R>['
 /** [success status, handler]: the status literal is checked against the generated route. */
 type Entry<R extends KbRoute> = readonly [Spec<R>['status'], Handler<R>];
 export type FakeRoutes = { [R in KbRoute]?: Entry<R> };
+
+const folderNameKey = (name: string) => name.normalize('NFC').toLocaleLowerCase();
 
 const ROUTES: FakeRoutes = {
   // -- 0.4.0 reads a material and a wiki page make on open (F5): the document world has nothing to show --
@@ -1159,14 +1172,22 @@ const ROUTES: FakeRoutes = {
     return w.library;
   }],
   'POST /kb/library/retry': [200, (w) => w.library],
-  'GET /kb/folders': [200, (w) => w.folders.map((f) => ({ ...f, material_count: w.materials.filter((m) => m.folder_id === f.id).length }))],
+  'GET /kb/folders/totals': [200, (w) => ({ folders: w.folders.length, materials: w.materials.length })],
+  'GET /kb/folders': [200, (w, { query }) => {
+    const rank = (f: KbFolder) => f.id === 'fld-inbox' ? 0 : f.id === 'fld-explore' ? 1 : f.system ? 2 : 3;
+    const cmp = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1;
+    return w.folders.filter((f) => (!query.id || f.id === query.id) && (!query.user_only || !f.system)
+      && (!query.q || f.name.toLowerCase().includes(String(query.q).toLowerCase()))
+      && (!query.after_id || (rank(f) - Number(query.after_rank) || cmp(f.name.toLowerCase(), String(query.after_key).toLowerCase()) || cmp(f.id, String(query.after_id))) > 0))
+      .sort((a, b) => rank(a) - rank(b) || cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.id, b.id))
+      .slice(0, Number(query.limit ?? w.folders.length)).map((f) => ({ ...f, material_count: w.materials.filter((m) => m.folder_id === f.id).length }));
+  }],
   'POST /kb/folders': [201, (w, { body }) => {
     const name = String(body.name ?? '').trim();
     if (!name) {
       fail(422, 'Enter a name.');
     }
-    const key = (s: string) => s.normalize('NFC').toLocaleLowerCase();
-    if (w.folders.some((f) => key(f.name) === key(name))) {
+    if (w.folders.some((f) => folderNameKey(f.name) === folderNameKey(name))) {
       fail(409, 'An item with this name already exists. Choose another name.');
     }
     const folder: KbFolder = { id: `f${++w.seq}`, name, system: false, material_count: 0, created_at: stamp(w) };
@@ -1176,11 +1197,10 @@ const ROUTES: FakeRoutes = {
   'PATCH /kb/folders/{folder_id}': [200, (w, { path, body }) => {
     const folder = w.folders.find((f) => f.id === path.folder_id) ?? fail(404, 'Folder not found.');
     const name = String(body.name ?? '').trim();
-    const key = (s: string) => s.normalize('NFC').toLocaleLowerCase();
     if (folder.system) {
       fail(409, 'Inbox can’t be renamed.');
     }
-    if (w.folders.some((f) => f.id !== folder.id && key(f.name) === key(name))) {
+    if (w.folders.some((f) => f.id !== folder.id && folderNameKey(f.name) === folderNameKey(name))) {
       fail(409, 'An item with this name already exists. Choose another name.');
     }
     folder.name = name;
@@ -1198,9 +1218,32 @@ const ROUTES: FakeRoutes = {
   }],
 
   // -- materials --
-  'GET /kb/materials': [200, (w, { query }) => w.materials
-    .filter((m) => (!query.folder_id || m.folder_id === query.folder_id) && (!query.kind || m.kind === query.kind))
-    .map((m) => summaryOf(w, m))],
+  'POST /kb/materials/publication-index': [200, () => ({ checked: 0, next_id: null })],
+  'GET /kb/materials/publication-counts': [200, (w, { query }) => {
+    const result = { known: 0, unknown: 0 };
+    for (const m of scopedMaterials(w, query)) {
+      const year = w.publicationYears?.[m.id];
+      if (year === undefined) { result.unknown++; }
+      else if (year >= Number(query.year_from) && year <= Number(query.year_to)) { result.known++; }
+    }
+    return result;
+  }],
+  'GET /kb/materials': [200, (w, { query }) => {
+    let matches = scopedMaterials(w, query).filter((m) => {
+      const year = w.publicationYears?.[m.id];
+      return !query.date_section || (query.date_section === 'unknown' ? year === undefined : year !== undefined && year >= Number(query.year_from) && year <= Number(query.year_to));
+    });
+    if (query.limit !== undefined) {
+      const key = (m: KbMaterial) => query.order === 'name' ? m.title.toLowerCase() : m.created_at;
+      const compare = (a: string, b: string) => a < b ? -1 : Number(a > b);
+      const direction = query.order === 'name' || query.order === 'oldest' ? 1 : -1;
+      const cmp = (m: KbMaterial, value: string, id: string) => direction * (compare(key(m), value) || compare(m.id, id));
+      const after = String(query.after_key);
+      matches = matches.filter((m) => !query.after_id || cmp(m, query.order === 'name' ? after.toLowerCase() : after, String(query.after_id)) > 0)
+        .sort((a, b) => cmp(a, key(b), b.id)).slice(0, Number(query.limit));
+    }
+    return matches.map((m) => summaryOf(w, m));
+  }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
   'PATCH /kb/materials/{material_id}': [200, (w, { path, body }) => {
     const m = findMaterial(w, path.material_id);
@@ -1257,7 +1300,7 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/materials/text': [201, (w, { body }) => {
     const text = String(body.text ?? '');
-    const title = body.title ?? `Pasted text: ${text.split('\n')[0]!.slice(0, 40)}`;
+    const title = body.title ?? `Pasted text: ${(text.split('\n')[0] ?? '').slice(0, 40)}`;
     return added(w, newMaterial(w, title, 'text', body.folder_id, 'ready', [text]));
   }],
   'POST /kb/materials/file': [201, (w, { body }) => {
@@ -1279,7 +1322,7 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/links/classify': [200, (_w, { body }) => classifyFake(body.url)],
   'POST /kb/imports': [201, (w, { body }) => {
-    const name = body.title ?? (body.url ? classifyFake(body.url).title ?? 'Video' : (body.path ?? '').split('/').pop()!.replace(/\.[^.]+$/, ''));
+    const name = body.title ?? (body.url ? classifyFake(body.url).title ?? 'Video' : ((body.path ?? '').split('/').pop() ?? '').replace(/\.[^.]+$/, ''));
     const m = newMaterial(w, name, body.url ? 'video_link' : 'audio', body.folder_id ?? w.lastFolderId, 'processing', []);
     return { ...speechView(m, `s-${m.id}`, null), import_state: 'running', import_stage: 'transcribing' };
   }],
@@ -1338,6 +1381,18 @@ const ROUTES: FakeRoutes = {
   }],
 
   // -- wiki --
+  'GET /kb/wiki/catalog/counts': [200, (w) => {
+    const counts: Record<string, number> = {};
+    for (const p of w.pages) { if (p.kind !== 'deck' && p.kind !== 'test') { counts[p.kind] = (counts[p.kind] ?? 0) + 1; } }
+    return counts;
+  }],
+  'GET /kb/wiki/catalog': [200, (w, { query }) => {
+    const list = query.ids ? String(query.ids).split(',').flatMap((id) => w.pages.filter((p) => p.id === id && p.kind !== 'deck' && p.kind !== 'test'))
+      : w.pages.filter((p) => p.kind === query.kind && (!query.after_id || p.title.toLowerCase() > String(query.after_key).toLowerCase()
+        || (p.title.toLowerCase() === String(query.after_key).toLowerCase() && p.id > String(query.after_id))))
+        .sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()) || a.id.localeCompare(b.id));
+    return list.slice(0, Number(query.limit ?? 50)).map(({ id, title, kind }) => ({ id, title, kind }));
+  }],
   // Decks and tests are not in the wiki's list unless asked by kind (N4-7).
   'GET /kb/wiki/pages': [200, (w, { query }) => w.pages.filter((p) => (query.kind ? p.kind === query.kind : p.kind !== 'deck' && p.kind !== 'test')
     && (!query.folder_id || p.folders.includes(query.folder_id))).map(pageSummary)],
@@ -1416,10 +1471,9 @@ const ROUTES: FakeRoutes = {
     return newJob(w, 'connections', null, 'running', 'Finding connections');
   }],
   'GET /kb/graph': [200, (w, { query }) => {
-    if (!query.folder_id) {
-      return w.graph;
-    }
-    const nodes = w.graph.nodes.filter((n) => n.folder_ids.includes(query.folder_id!));
+    const folder = query.folder_id;
+    if (!folder) { return w.graph; }
+    const nodes = w.graph.nodes.filter((n) => n.folder_ids.includes(folder));
     const ids = new Set(nodes.map((n) => n.id));
     return { nodes, edges: w.graph.edges.filter((e) => ids.has(e.source) && ids.has(e.target)) };
   }],
@@ -1441,7 +1495,7 @@ const ROUTES: FakeRoutes = {
     if (material.status === 'recording' && w.liveOpen === undefined) {
       growLive(material);
     }
-    const last = material.fragments[material.fragments.length - 1];
+    const last = material.fragments.at(-1);
     const at = last?.end_ms ?? 0;
     return {
       material_id: material.id, after_seg: last?.seg ?? 0, stream: w.liveTranscription ?? 'streaming',
@@ -1457,6 +1511,7 @@ const ROUTES: FakeRoutes = {
   'POST /kb/recordings/{material_id}/resume': [200, (w, { path }) => setRecording(w, path.material_id, 'recording', 'recording')],
 
   // -- chats --
+  'GET /kb/chats/count': [200, (w) => w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT).length],
   'GET /kb/chats': [200, (w, { query }) => {
     const text = typeof query.q === 'string' ? query.q.trim() : '';
     const chats = w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT); // never listed (bug 1)
@@ -1467,10 +1522,12 @@ const ROUTES: FakeRoutes = {
     if (query.filter === 'recording') {
       list = list.filter((c) => c.recording_material_id);
     }
-    if (query.folder_id) {
-      list = list.filter((c) => c.folder_ids.includes(query.folder_id!));
+    const folder = query.folder_id;
+    if (folder) {
+      list = list.filter((c) => c.folder_ids.includes(folder));
     }
-    list.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    if (query.after_id) { list = list.filter((c) => c.updated_at < String(query.after_key) || (c.updated_at === query.after_key && c.id < String(query.after_id))); }
+    list.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || (query.paged ? b.id.localeCompare(a.id) : 0));
     return typeof query.limit === 'number' ? list.slice(0, query.limit) : list;
   }],
   'GET /kb/chats/events': [200, (w, { query }) => ({
@@ -1480,13 +1537,13 @@ const ROUTES: FakeRoutes = {
     const engine = body?.engine ?? w.agents.default;
     const a = w.agents.agents.find((x) => x.id === engine);
     if (!a || a.state !== 'ready') {
-      fail(409, `${a?.name ?? 'This agent'} isn’t ready: ${a?.reason ?? 'unavailable'}`);
+      return fail(409, `${a?.name ?? 'This agent'} isn’t ready: ${a?.reason ?? 'unavailable'}`);
     }
     const recording = body?.recording_material_id ?? null;
     const at = clock(w, ++w.seq);
     const c: KbChat = {
       id: `c${w.seq}`, title: body?.title ?? (recording ? w.materials.find((m) => m.id === recording)?.title ?? 'Recording' : 'New chat'),
-      pinned: false, engine: a!.id, model: body?.model ?? a!.current_model, effort: body?.effort ?? 'medium', created_at: at, updated_at: at,
+      pinned: false, engine: a.id, model: body?.model ?? a.current_model, effort: body?.effort ?? 'medium', created_at: at, updated_at: at,
       last_preview: '', recording_material_id: recording, folder_ids: [], state: 'idle', unread: false, messages: [], cursor: 0,
     };
     if (body?.search_rules) {
@@ -1496,7 +1553,7 @@ const ROUTES: FakeRoutes = {
     w.chatEvents[c.id] = [];
     touchList(w, c);
     if (body?.model) {
-      a!.last_choice = { model: body.model, effort: body.effort ?? null };
+      a.last_choice = { model: body.model, effort: body.effort ?? null };
     }
     return structuredClone(c);
   }],
@@ -1504,16 +1561,16 @@ const ROUTES: FakeRoutes = {
   'PUT /kb/chats/last-choice': [204, (w, { body }) => {
     const a = w.agents.agents.find((x) => x.id === body.engine);
     if (!a) {
-      fail(422, 'Unknown agent.');
+      return fail(422, 'Unknown agent.');
     }
-    const m = body.model ? a!.models.find((x) => x.id === body.model) : undefined;
+    const m = body.model ? a.models.find((x) => x.id === body.model) : undefined;
     if (body.model && !m) {
-      fail(422, `${a!.name} has no model ${body.model}.`);
+      fail(422, `${a.name} has no model ${body.model}.`);
     }
     if (body.effort && !m?.efforts.includes(body.effort)) {
       fail(422, 'This model has no such reasoning.');
     }
-    a!.last_choice = { model: body.model ?? null, effort: body.effort ?? null };
+    a.last_choice = { model: body.model ?? null, effort: body.effort ?? null };
     return undefined;
   }],
   'GET /kb/chats/{chat_id}': [200, (w, { path }) => structuredClone(findChat(w, path.chat_id))],
@@ -1528,11 +1585,11 @@ const ROUTES: FakeRoutes = {
     if (body.engine && body.engine !== c.engine) {
       const a = w.agents.agents.find((x) => x.id === body.engine);
       if (!a || a.state !== 'ready') {
-        fail(409, `${a?.name ?? 'This agent'} can’t answer now: ${a?.reason ?? 'unavailable'}`);
+        return fail(409, `${a?.name ?? 'This agent'} can’t answer now: ${a?.reason ?? 'unavailable'}`);
       }
-      c.engine = a!.id;
-      c.model = body.model ?? a!.current_model;
-      const sys = chatMessage(`${c.id}-s${++w.seq}`, (c.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [{ type: 'text', text: `Switched to ${a!.name}` }], { engine: a!.id });
+      c.engine = a.id;
+      c.model = body.model ?? a.current_model;
+      const sys = chatMessage(`${c.id}-s${++w.seq}`, (c.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [{ type: 'text', text: `Switched to ${a.name}` }], { engine: a.id });
       c.messages.push(sys);
       pushEvent(w, c.id, { type: 'message', message_id: sys.id, message: structuredClone(sys) });
     } else if (typeof body.model === 'string' && body.model !== c.model) {
@@ -1571,7 +1628,7 @@ const ROUTES: FakeRoutes = {
     }
     const user = chatMessage(`${c.id}-u${++w.seq}`, (c.messages.at(-1)?.seq ?? 0) + 1, 'user', clock(w), [{ type: 'text', text: body.text }], {
       input: { text: body.text, mentions: body.mentions ?? [], quotes: body.quotes ?? [], attachments: body.attachments ?? [],
-        ...(body.selection ? { selection: body.selection } : {}) },
+        ...(body.selection && { selection: body.selection }) },
     });
     c.messages.push(user);
     pushEvent(w, c.id, { type: 'message', message_id: user.id, message: structuredClone(user) });
@@ -1581,7 +1638,7 @@ const ROUTES: FakeRoutes = {
     }
     const assistant = startAnswer(w, c, body.text);
     touchList(w, c);
-    return { user: structuredClone(user), assistant: structuredClone(c.messages.find((x) => x.id === assistant.id)!) };
+    return { user: structuredClone(user), assistant: structuredClone(findMessage(c, assistant.id)) };
   }],
   'POST /kb/chats/{chat_id}/messages/{message_id}/stop': [200, (w, { path }) => {
     const c = findChat(w, path.chat_id);
@@ -1625,7 +1682,7 @@ const ROUTES: FakeRoutes = {
     pushEvent(w, c.id, { type: 'message', message_id: msg.id, message: structuredClone(msg) });
     const assistant = startAnswer(w, c, body.text);
     touchList(w, c);
-    return { user: structuredClone(msg), assistant: structuredClone(c.messages.find((x) => x.id === assistant.id)!) };
+    return { user: structuredClone(msg), assistant: structuredClone(findMessage(c, assistant.id)) };
   }],
   'POST /kb/chats/{chat_id}/messages/{message_id}/resume': [202, (w, { path }) => answerAgain(w, path.chat_id, path.message_id, true)],
   'POST /kb/chats/{chat_id}/messages/{message_id}/save': [200, (w, { path }) => {
@@ -1954,7 +2011,7 @@ const ROUTES: FakeRoutes = {
       } else if (change.kind === 'model') {
         const m = a.models.find((x) => x.id === change.model);
         if (m) {
-          m.visible = value;
+          m.selected = value;
         }
       } else if (change.kind === 'favorite') {
         w.agents.favorites = w.agents.favorites.filter((f) => !(f.engine === a.id && f.model === change.model));
@@ -1966,10 +2023,11 @@ const ROUTES: FakeRoutes = {
           m.favorite = value;
         }
       } else if (change.kind === 'defaults') {
-        a.models.filter(inProvider).forEach((m) => { m.visible = m.default_visible; });
+        a.models.filter(inProvider).forEach((m) => { m.selected = m.default_visible; });
       } else {
-        a.models.filter(inProvider).forEach((m) => { m.visible = false; });
+        a.models.filter(inProvider).forEach((m) => { m.selected = false; });
       }
+      a.models.forEach((m) => { m.visible = m.selected && a.providers.find((p) => p.id === m.provider)?.visible !== false; });
       a.providers = a.providers.map((p) => ({
         ...p, shown: a.models.filter((m) => m.provider === p.id && m.visible).length, total: a.models.filter((m) => m.provider === p.id).length,
       }));
@@ -2115,9 +2173,9 @@ function findRecording(w: FakeWorld, id: string) {
   const view = w.recordings[id];
   const m = w.materials.find((x) => x.id === id);
   if (!view || !m) {
-    fail(404, 'This material is not a recording.');
+    return fail(404, 'This material is not a recording.');
   }
-  return { view: view!, material: m! };
+  return { view, material: m };
 }
 
 function setRecording(w: FakeWorld, id: string, status: KbMaterial['status'], state: KbSpeechMaterial['recording_state']): KbSpeechMaterial {
@@ -2135,7 +2193,7 @@ function answerAgain(w: FakeWorld, chatId: string, messageId: string, resume: bo
     fail(409, 'This answer wasn’t interrupted.');
   }
   const idx = c.messages.indexOf(msg);
-  const question = [...c.messages.slice(0, idx)].reverse().find((x) => x.role === 'user');
+  const question = c.messages.slice(0, idx).reverse().find((x) => x.role === 'user');
   if (resume) {  // like the backend (2026-10-21): the interrupted answer gives its place to the new one
     c.messages.splice(idx, 1);
     pushEvent(w, c.id, { type: 'removed', message_id: msg.id });
@@ -2144,11 +2202,12 @@ function answerAgain(w: FakeWorld, chatId: string, messageId: string, resume: bo
   if (resume) {
     const at = c.messages.findIndex((x) => x.id === answer.id);
     const [moved] = c.messages.splice(at, 1);
-    moved!.seq = msg.seq;
-    c.messages.splice(idx, 0, moved!);
+    if (!moved) { return fail(404, 'This message is not in the chat.'); }
+    moved.seq = msg.seq;
+    c.messages.splice(idx, 0, moved);
   }
   touchList(w, c);
-  return { user: structuredClone(question ?? msg), assistant: structuredClone(c.messages.find((x) => x.id === answer.id)!) };
+  return { user: structuredClone(question ?? msg), assistant: structuredClone(findMessage(c, answer.id)) };
 }
 
 // ---- Old routes the recording reuses (not part of /kb) ----------------------------------------
@@ -2162,10 +2221,9 @@ const LIVE_LINES = [
 
 function growLive(m: KbMaterial) {
   const i = m.fragments.length;
-  if (i >= LIVE_LINES.length) {
-    return;
-  }
-  const [en, ru] = LIVE_LINES[i]!;
+  const line = LIVE_LINES[i];
+  if (!line) { return; }
+  const [en, ru] = line;
   const at = Math.round((8.2 + i * 1.5) * 60_000);
   m.fragments.push(fragment(m.id, i + 1, en, { start_ms: at, end_ms: at + 12_000, speaker: i === 2 ? 'Speaker 2' : 'Speaker 1' }));
   m.translation?.fragments.push({ seg: i + 1, speaker: null, text: ru });
@@ -2208,7 +2266,7 @@ const ME_ROUTES: FakeRoutes = meRoutes((w, editId) => {
         continue;
       }
       part.undone = true;
-      pushEvent(w, chat.id, { type: 'message', message_id: message.id, message: structuredClone(message) } as Omit<KbChatEvent, 'seq'>);
+      pushEvent(w, chat.id, { type: 'message', message_id: message.id, message: structuredClone(message) });
       touchList(w, chat);
       return;
     }
@@ -2216,13 +2274,13 @@ const ME_ROUTES: FakeRoutes = meRoutes((w, editId) => {
 });
 
 /** P3 study routes (fakeStudyP3.ts): «I did say this», «counted by you». */
-const P3_STUDY_ROUTES: FakeRoutes = p3StudyRoutes({ findStudy, studyChanged: studyChanged as never, fail });
+const P3_STUDY_ROUTES: FakeRoutes = p3StudyRoutes({ findStudy, studyChanged, fail });
 const STUDY_SHELF_ROUTES: FakeRoutes = studyShelfRoutes(fail);
 
 const COMPILED: Array<Compiled> = ([...Object.entries(ROUTES), ...Object.entries(PERMISSION_ROUTES), ...Object.entries(P3_STUDY_ROUTES), ...Object.entries(STUDY_ROUTES), ...Object.entries(STUDY_SHELF_ROUTES), ...Object.entries(WEB_ROUTES), ...Object.entries(ME_ROUTES), ...Object.entries(AGENT_UPDATE_ROUTES), ...Object.entries(SEARCH_RULES_ROUTES)] as Array<[KbRoute, Entry<KbRoute>]>).map(([route, entry]) => {
   const space = route.indexOf(' ');
   const names: Array<string> = [];
-  const source = route.slice(space + 1).replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{([^}]+)\}/g, (_, name: string) => {
+  const source = route.slice(space + 1).replaceAll(/[.*+?^$()|[\]\\]/g, String.raw`\$&`).replaceAll(/\{([^}]+)\}/g, (_, name: string) => {
     names.push(name);
     return '([^/]+)';
   });
@@ -2275,7 +2333,7 @@ export function serveFake(world: FakeWorld, req: BridgeRequest): JsonResponse<un
     });
     const [status, handle] = route.entry;
     try {
-      const data = handle(world, { path: params as never, query: (req.query ?? {}) as never, body: (req.body ?? {}) as never });
+      const data = handle(world, { path: params as never, query: (req.query ?? {}), body: (req.body ?? {}) });
       return ok(data === undefined ? null : data, status);
     } catch (error) {
       if (error instanceof FakeHttpError) {

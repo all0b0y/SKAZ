@@ -23,8 +23,9 @@ for (const how of ['window close, "Closing the window quits SKAZ" on', 'Cmd+Q (a
       const marks = path.join(fs.realpathSync(os.tmpdir()), `skaz-quit-marks-${process.pid}-${Date.now()}.json`);
       const exited = new Promise<void>((resolve) => { app.process().once('exit', () => resolve()); });
       await app.evaluate(({ BrowserWindow, app: main }, { mode, file }) => {
-        const nodeFs = (process as unknown as { getBuiltinModule: (m: string) => typeof import('fs') }).getBuiltinModule('fs');
+        const nodeFs = process.getBuiltinModule('node:fs');
         const win = BrowserWindow.getAllWindows()[0];
+        if (!win) { throw new Error('Expected the smoke window'); }
         const out: Record<string, number> = {};
         const start = performance.now();
         const mark = (k: string) => { out[k] ??= Math.round(performance.now() - start); nodeFs.writeFileSync(file, JSON.stringify(out)); };
@@ -34,12 +35,15 @@ for (const how of ['window close, "Closing the window quits SKAZ" on', 'Cmd+Q (a
         if (!win.isVisible()) { mark('hidden'); }
       }, { mode: closeQuits, file: marks });
       await Promise.race([exited, new Promise((_, reject) => { setTimeout(() => reject(new Error('SKAZ did not exit within 15 s')), 15_000); })]);
-      const out = JSON.parse(fs.readFileSync(marks, 'utf8')) as { hidden?: number; willQuit?: number };
+      const out: unknown = JSON.parse(fs.readFileSync(marks, 'utf8'));
       fs.rmSync(marks, { force: true });
-      console.log(`[kb-quit] ${how}: hidden after ${out.hidden} ms, quit after ${out.willQuit} ms`);
-      expect(out.hidden, 'the window never left the screen').toBeDefined();
-      expect(out.hidden!).toBeLessThanOrEqual(BUDGET_MS);
-      expect(out.willQuit, 'the app never reached will-quit').toBeDefined();
+      if (!out || typeof out !== 'object') { throw new Error('Missing quit timing results'); }
+      const hidden = 'hidden' in out && typeof out.hidden === 'number' ? out.hidden : undefined;
+      const willQuit = 'willQuit' in out && typeof out.willQuit === 'number' ? out.willQuit : undefined;
+      process.stdout.write(`[kb-quit] ${how}: hidden after ${hidden} ms, quit after ${willQuit} ms\n`);
+      expect(hidden, 'the window never left the screen').toBeDefined();
+      expect(hidden).toBeLessThanOrEqual(BUDGET_MS);
+      expect(willQuit, 'the app never reached will-quit').toBeDefined();
     } finally {
       await close().catch(() => undefined);
     }
@@ -52,7 +56,8 @@ test(`closing the window keeps SKAZ running in the tray, off the screen within $
   test.setTimeout(120_000);
   const { app, close, profile } = await launchIsolatedSmoke('skaz-tray-');
   const closeWindow = () => app.evaluate(({ BrowserWindow }) => new Promise<number>((resolve) => {
-    const win = BrowserWindow.getAllWindows()[0]!;
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) { throw new Error('Expected the smoke window'); }
     const start = performance.now();
     const done = () => resolve(Math.round(performance.now() - start));
     // Measured as the quit tests above do: off the screen once hidden (macOS fires 'hide' only after its
@@ -77,7 +82,7 @@ test(`closing the window keeps SKAZ running in the tray, off the screen within $
 
     // The hint is recorded as shown wherever this system can show one, so it never comes back.
     const notifications = await app.evaluate(({ Notification }) => Notification.isSupported());
-    const prefs = JSON.parse(fs.readFileSync(path.join(profile, 'tray.json'), 'utf8')) as { closeQuits: boolean; hintShown: boolean };
+    const prefs: unknown = JSON.parse(fs.readFileSync(path.join(profile, 'tray.json'), 'utf8'));
     expect(prefs).toEqual({ closeQuits: false, hintShown: notifications });
 
     // A Dock click brings it back; closing again hides again.
@@ -111,26 +116,28 @@ test('a fast relaunch during the shutdown waits for the old backend, then a new 
     const marks = path.join(fs.realpathSync(os.tmpdir()), `skaz-relaunch-marks-${process.pid}-${Date.now()}.json`);
     const exited = new Promise<void>((resolve) => { first.app.process().once('exit', () => resolve()); });
     await first.app.evaluate(({ BrowserWindow, app: main }, { pid, file }) => {
-      const nodeFs = (process as unknown as { getBuiltinModule: (m: string) => typeof import('fs') }).getBuiltinModule('fs');
+      const nodeFs = process.getBuiltinModule('node:fs');
       const out: Record<string, number | boolean> = {};
       const save = () => nodeFs.writeFileSync(file, JSON.stringify(out));
       // The real app.relaunch would start an app this test can't control; record when it is asked for instead.
       main.relaunch = () => {
-        out.relaunches = ((out.relaunches as number | undefined) ?? 0) + 1;
+        out.relaunches = (typeof out.relaunches === 'number' ? out.relaunches : 0) + 1;
         try { process.kill(pid, 0); out.backendAliveAtRelaunch = true; } catch { out.backendAliveAtRelaunch = false; }
         save();
       };
       save();
-      BrowserWindow.getAllWindows()[0].close();
+      const win = BrowserWindow.getAllWindows()[0];
+      if (!win) { throw new Error('Expected the smoke window'); }
+      win.close();
       // The user clicks SKAZ in the Dock (macOS 'activate') and launches it again (second instance) at once.
       main.emit('activate');
       main.emit('second-instance', {}, [], '');
     }, { pid: backendPid, file: marks });
     await Promise.race([exited, new Promise((_, reject) => { setTimeout(() => reject(new Error('SKAZ did not exit within 15 s')), 15_000); })]);
-    const out = JSON.parse(fs.readFileSync(marks, 'utf8')) as { relaunches?: number; backendAliveAtRelaunch?: boolean };
+    const out: unknown = JSON.parse(fs.readFileSync(marks, 'utf8'));
     fs.rmSync(marks, { force: true });
-    expect(out.relaunches, 'the launch during the shutdown was lost').toBe(1);
-    expect(out.backendAliveAtRelaunch, 'relaunch was asked for while the old backend still ran').toBe(false);
+    expect(out, 'the launch during the shutdown was lost').toHaveProperty('relaunches', 1);
+    expect(out, 'relaunch was asked for while the old backend still ran').toHaveProperty('backendAliveAtRelaunch', false);
     // Launch again right away on the same profile: the new backend must come up.
     const second = await launchIsolatedSmoke('skaz-relaunch-', { profile, keepProfile: true });
     try {

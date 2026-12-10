@@ -62,9 +62,8 @@ async function settled(dialog: Locator) {
 async function checkDialog(dialog: Locator, name: string) {
   const frame = (await dialog.boundingBox())!;
   const problems = await dialog.evaluate((el, inset) => {
-    const out: Array<string> = [];
+    const out: Array<{ element: Element; reason: string }> = [];
     const f = el.getBoundingClientRect();
-    const describe = (n: Element) => `${n.tagName.toLowerCase()}.${String((n as HTMLElement).className).split(' ')[0]}`;
     for (const n of Array.from(el.querySelectorAll<HTMLElement>('p, input, button, h4, li, footer > *'))) {
       const cs = getComputedStyle(n);
       if (cs.display === 'none' || cs.visibility === 'hidden') { continue; }
@@ -74,14 +73,14 @@ async function checkDialog(dialog: Locator, name: string) {
       // Rows inside a scrolling list are clipped by the list itself; check the list, not each row.
       const scroller = n.parentElement?.closest('.kb-addprovider__list, .kb-editmodels__side, .kb-editmodels__main');
       const limit = scroller ? scroller.getBoundingClientRect() : f;
-      if (r.left < limit.left - 1 || r.right > limit.right + 1) { out.push(`${describe(n)} outside ${Math.round(r.left)}–${Math.round(r.right)}`); }
-      if (!scroller && (r.left - f.left < inset - 1 || f.right - r.right < inset - 1)) { out.push(`${describe(n)} touches the frame`); }
+      if (r.left < limit.left - 1 || r.right > limit.right + 1) { out.push({ element: n, reason: `outside ${Math.round(r.left)}–${Math.round(r.right)}` }); }
+      if (!scroller && (r.left - f.left < inset - 1 || f.right - r.right < inset - 1)) { out.push({ element: n, reason: 'touches the frame' }); }
     }
     for (const n of Array.from(el.querySelectorAll<HTMLElement>('*'))) {
       const cs = getComputedStyle(n);
-      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) { out.push(`${describe(n)} scrolls sideways`); }
+      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) { out.push({ element: n, reason: 'scrolls sideways' }); }
     }
-    return out;
+    return out.map(({ element, reason }) => `${element.tagName.toLowerCase()}.${String(element.className).split(' ')[0]} ${reason}`);
   }, INSET);
   expect(problems, `${name}: ${JSON.stringify(problems, null, 1)}`).toEqual([]);
   expect(frame.width).toBeGreaterThan(200);
@@ -89,7 +88,8 @@ async function checkDialog(dialog: Locator, name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({

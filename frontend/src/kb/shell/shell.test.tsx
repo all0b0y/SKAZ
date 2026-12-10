@@ -7,6 +7,8 @@ import { renderKb, storedPrefs } from '../test/renderKb';
 import { CENTER_MIN, computeLayout, GUTTER, RAIL_W, resizeLimits, usedWidth } from './layout';
 import { unconfiguredWorld } from '../test/fakeBridge';
 
+const body = () => document.querySelector('.kb-side__body')!;
+
 describe('Window shell', () => {
   it('shows title bar, narrow icon rail (v39) with named sections, search and settings, side panel, chat centre; no document panel', async () => {
     renderKb();
@@ -123,10 +125,10 @@ describe('Window shell', () => {
   });
 
   it('the rail mark re-measures when the items move without a section change (density, text size, window height; FIX1 R1)', async () => {
-    const observers: Array<{ cb: ResizeObserverCallback; els: Array<Element> }> = [];
+    const observers: Array<{ cb: ResizeObserverCallback; observer: ResizeObserver; els: Array<Element> }> = [];
     class FakeResizeObserver {
       els: Array<Element> = [];
-      constructor(cb: ResizeObserverCallback) { observers.push({ cb, els: this.els }); }
+      constructor(cb: ResizeObserverCallback) { observers.push({ cb, observer: this, els: this.els }); }
       observe(el: Element) { this.els.push(el); }
       unobserve() {}
       disconnect() { this.els.length = 0; }
@@ -143,7 +145,7 @@ describe('Window shell', () => {
       Object.defineProperty(chats, 'offsetHeight', { configurable: true, value: 36 });
       const watching = observers.filter((o) => o.els.includes(list));
       expect(watching.length).toBeGreaterThan(0);
-      act(() => { for (const o of watching) { o.cb([], {} as ResizeObserver); } });
+      act(() => { for (const o of watching) { o.cb([], o.observer); } });
       expect(mark).toHaveAttribute('data-y', String(100 + (36 - 20) / 2));
     } finally {
       vi.unstubAllGlobals();
@@ -153,23 +155,24 @@ describe('Window shell', () => {
   it('a section switch crossfades the side panel body in 140 ms (opacity only); nothing at calm', async () => {
     const user = userEvent.setup();
     const played: Array<{ el: Element; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }> = [];
-    const proto = HTMLElement.prototype as unknown as { animate?: unknown };
-    proto.animate = function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
+    const proto = HTMLElement.prototype;
+    const animate = Object.getOwnPropertyDescriptor(proto, 'animate');
+    Object.defineProperty(proto, 'animate', { configurable: true, writable: true, value: function animate(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
       return { cancel() {}, finish() {}, onfinish: null };
-    };
+    } });
     try {
       renderKb();
       const rail = await screen.findByRole('navigation', { name: 'Sections' });
       await user.click(within(rail).getByRole('button', { name: /^Materials/ }));
-      const body = () => document.querySelector('.kb-side__body')!;
       const fades = () => played.filter((p) => p.el === body());
       expect(fades().map((p) => [p.frames, p.opts.duration])).toEqual([[[{ opacity: 0 }, { opacity: 1 }], 140]]);
       document.documentElement.dataset.motion = 'calm';
       await user.click(within(rail).getByRole('button', { name: /^Wiki/ }));
       expect(fades()).toHaveLength(1);
     } finally {
-      delete proto.animate;
+      if (animate) { Object.defineProperty(proto, 'animate', animate); }
+      else { Reflect.deleteProperty(proto, 'animate'); }
       delete document.documentElement.dataset.motion;
     }
   });

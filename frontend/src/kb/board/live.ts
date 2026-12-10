@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createServices } from '../state/context';
 import type { KbServices } from '../state/context';
 import { PREFS_KEY } from '../state/prefs';
@@ -35,7 +35,9 @@ export function lookPrefs(look: BoardLook, extra: Partial<Prefs> = {}): Partial<
   };
 }
 
-export function boardServices(world: FakeWorld, prefs: Partial<Prefs>): { services: KbServices; world: FakeWorld } {
+interface BoardServices { services: KbServices; world: FakeWorld }
+
+export function boardServices(world: FakeWorld, prefs: Partial<Prefs>): BoardServices {
   const fake = createBrowserFake(world);
   const storage = memoryStorage({ [PREFS_KEY]: JSON.stringify(prefs) });
   return { services: createServices(fake.bridge, storage, { capture: null }), world: fake.world };
@@ -86,7 +88,7 @@ export const settle = (ms = 120) => new Promise<void>((r) => { window.setTimeout
 export function useOnce(start: boolean, job: () => Promise<void>, then: (error?: string) => void): void {
   const running = useRef<Promise<void> | null>(null);
   const latest = useRef(then);
-  latest.current = then;
+  useLayoutEffect(() => { latest.current = then; }, [then]);
   useEffect(() => {
     if (!start) { return undefined; }
     running.current ??= job();

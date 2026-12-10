@@ -22,7 +22,7 @@ function copyViaExecCommand(text: string): boolean {
     textarea.setAttribute('readonly', '');
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
+    document.body.append(textarea);
     textarea.select();
     const ok = document.execCommand('copy');
     document.body.removeChild(textarea);

@@ -21,7 +21,7 @@ export function callSweepPoints(w: number, h: number): Array<Pt> {
 }
 
 /** Dot radius and alpha for a band gain v: nearly invisible at rest, the band lights them. */
-export function callSweepDot(v: number): { radius: number; alpha: number } {
+export function callSweepDot(v: number) {
   return { radius: 0.8 + v * 0.4, alpha: 0.06 + 0.42 * v };
 }
 

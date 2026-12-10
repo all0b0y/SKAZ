@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, MouseEvent, FocusEvent, RefObject, PointerEvent as ReactPointerEvent, DragEvent as ReactDragEvent } from 'react';
+import type { KeyboardEvent, MouseEvent, FocusEvent, RefObject, PointerEvent as ReactPointerEvent } from 'react';
 import { onScrollbar, usePointerSelection } from './pointerSelection';
 import type { PointerFeedback } from './pointerSelection';
 
@@ -41,8 +41,7 @@ export interface RowSelectionProps {
   'data-sel-id': string;
   role: 'row';
   'aria-selected': boolean;
-  onPointerDownCapture: (event: ReactPointerEvent<HTMLElement>) => void;
-  onDragStartCapture: (event: ReactDragEvent<HTMLElement>) => void;
+
   onClickCapture: (event: MouseEvent<HTMLElement>) => void;
   onContextMenu: (event: MouseEvent<HTMLElement>) => void;
   onFocus: (event: FocusEvent<HTMLElement>) => void;
@@ -62,6 +61,7 @@ export interface ListSelection {
   toggle: (id: string) => void;
   clear: () => void;
   selectAll: () => void;
+  deselectAll: () => void;
   /** What an action applies to: the selection, else the focused row (if selectable). */
   targets: () => Array<string>;
   reasonOf: (id: string) => string | null;
@@ -117,6 +117,20 @@ function focusTarget(row: HTMLElement): HTMLElement {
   return row.querySelector<HTMLElement>('button:not([data-sel-ignore] button), a[href], [tabindex="0"]') ?? row;
 }
 
+function isSelectionElement(target: EventTarget | null): target is Element {
+  return target !== null && 'nodeType' in target && target.nodeType === Node.ELEMENT_NODE
+    && 'closest' in target && typeof target.closest === 'function';
+}
+
+// Space on a focused button would "click" it on key up: the toggle above already happened.
+const onKeyUp = (event: KeyboardEvent<HTMLElement>) => {
+  const target = event.target;
+  if (!isSelectionElement(target)) { return; }
+  if (event.key === ' ' && target.closest('[data-sel-id]') && !target.closest(TEXT_ENTRY)) {
+    event.preventDefault();
+  }
+};
+
 export function useListSelection(options: ListSelectionOptions): ListSelection {
   const { ids, resetKey } = options;
   const opts = useRef(options);
@@ -138,7 +152,9 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
 
   // Rows that left the list (deleted, moved out, filtered) leave the selection too.
   useEffect(() => {
-    const present = new Set<string>(JSON.parse(availableKey));
+    const parsed: unknown = JSON.parse(availableKey);
+    if (!Array.isArray(parsed)) { throw new Error('Invalid selectable IDs'); }
+    const present = new Set(parsed.filter((id): id is string => typeof id === 'string'));
     setSelected((s) => {
       const keep = [...s].filter((id) => present.has(id) && can(id));
       return keep.length === s.size ? s : new Set(keep);
@@ -190,12 +206,18 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     }
     setSelected((s) => (ok.every((id) => s.has(id)) ? s : new Set([...s, ...ok])));
   }, [can]);
+  const { reset: resetPointer } = pointer;
   const clear = useCallback(() => {
-    pointer.reset();
+    resetPointer();
     setSelected(EMPTY);
     setChoosing(false);
     setShortcutsOpen(false);
-  }, [pointer.reset]);
+  }, [resetPointer]);
+  const deselectAll = () => {
+    setSelected(EMPTY);
+    setChoosing(true);
+    anchor.current = null;
+  };
   const choose = useCallback((chosen?: ReadonlyArray<string>) => {
     setChoosing(true);
     if (chosen !== undefined) {
@@ -344,15 +366,15 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     'data-sel-id': id,
     role: 'row',
     'aria-selected': selected.has(id),
-    onPointerDownCapture: (event) => pointer.rowDown(id, event),
-    onDragStartCapture: pointer.dragStart,
+
     onClickCapture: (event) => {
       if (pointer.consumeClick(event)) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
-      const target = event.target as HTMLElement;
+      const target = event.target;
+      if (!isSelectionElement(target)) { return; }
       if (target.closest('[data-sel-ignore]')) {
         return;
       }
@@ -379,7 +401,8 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     },
     onContextMenu: (event) => {
       const handler = opts.current.onContextMenu;
-      if ((event.target as Element).closest(`[data-sel-ignore], ${TEXT_ENTRY}`) || (!handler && !can(id))) {
+      const target = event.target;
+      if (!isSelectionElement(target) || target.closest(`[data-sel-ignore], ${TEXT_ENTRY}`) || (!handler && !can(id))) {
         return;
       }
       event.preventDefault();
@@ -399,8 +422,8 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
   });
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement;
-    if (!listRef.current?.contains(target)) { return; } // a portal (menu, tooltip) of something inside
+    const target = event.target;
+    if (!isSelectionElement(target) || !listRef.current?.contains(target)) { return; } // a portal (menu, tooltip) of something inside
     if (target.closest(TEXT_ENTRY)) {
       return;
     }
@@ -446,7 +469,8 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       }
       event.preventDefault();
       const i = current ? list.indexOf(current) : -1;
-      const next = list[i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + (key === 'ArrowDown' ? 1 : -1)))]!;
+      const next = list[i < 0 ? 0 : Math.max(0, Math.min(list.length - 1, i + (key === 'ArrowDown' ? 1 : -1)))];
+      if (next === undefined) { return; }
       if (event.shiftKey) {
         add([...(current ? [current] : []), next]);
         anchor.current = anchor.current ?? current;
@@ -472,13 +496,10 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     if (key === 'e' && event.shiftKey) { run(o.onExport); return; }
     if ((key === 'Backspace' || key === 'Delete') && !event.shiftKey) { run(o.onDelete); }
   };
-  // Space on a focused button would "click" it on key up: the toggle above already happened.
-  const onKeyUp = (event: KeyboardEvent<HTMLElement>) => {
-    const target = event.target as HTMLElement;
-    if (event.key === ' ' && target.closest('[data-sel-id]') && !target.closest(TEXT_ENTRY)) {
-      event.preventDefault();
-    }
+  const listProps: ListSelection['listProps'] = {
+    ref: setListRef, onKeyDown, onKeyUp, onPointerDownCapture: pointer.emptyDown, tabIndex: -1, 'data-sel-list': '',
   };
+  if (selecting) { listProps['data-selecting'] = true; }
 
   return {
     selected,
@@ -493,10 +514,11 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     toggle,
     clear,
     selectAll,
+    deselectAll,
     targets,
     reasonOf,
     rowProps,
-    listProps: { ref: setListRef, onKeyDown, onKeyUp, onPointerDownCapture: pointer.emptyDown, tabIndex: -1, 'data-sel-list': '', ...(selecting ? { 'data-selecting': true as const } : {}) },
+    listProps,
     gridProps: { role: 'grid', 'aria-multiselectable': true },
     listRef,
     controlsRef,

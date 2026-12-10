@@ -23,9 +23,9 @@ for (const theme of themes) { for (const width of sizes) {
           const sample = await measure(page, target);
           if (process.env[dialog ? 'SKAZ_RECORD_DIALOG_GROUND' : 'SKAZ_RECORD_APPROVED_HTML'] === '1') { saveReference(name, sample); }
           expect(await compare(page, name, sample.delta)).toBe(0);
-          await target.evaluate(el => (el as HTMLElement).style.setProperty('box-shadow', 'none', 'important'));
+          await target.evaluate(el => el.style.setProperty('box-shadow', 'none', 'important'));
           const missing = await measure(page, target);
-          await target.evaluate(el => (el as HTMLElement).style.removeProperty('box-shadow'));
+          await target.evaluate(el => el.style.removeProperty('box-shadow'));
           const diff = await compare(page, name, missing.delta);
           if (kind === 'idle') { expect(diff).toBe(0); }
           else { expect(diff, name + ' must detect a removed shadow').toBeGreaterThan(4); }

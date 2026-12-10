@@ -20,6 +20,8 @@ async function setup(world: FakeWorld = chatWorld()) {
   return { ...r, user, input, record };
 }
 
+const draft = () => within(screen.getByRole('list', { name: 'Draft attachments' }));
+
 describe('Quick questions while recording (v39 rec)', () => {
   it('three chips over the message field, only while a recording runs', async () => {
     const { record } = await setup();
@@ -44,7 +46,8 @@ describe('Quick questions while recording (v39 rec)', () => {
     record('recording');
     await user.click(within(await screen.findByRole('group', { name: GROUP })).getByRole('button', { name: 'What did I miss?' }));
     await waitFor(() => expect(sent(fake.calls)).toHaveLength(1));
-    const body = sent(fake.calls)[0]!.body as Record<string, unknown>;
+    const body = sent(fake.calls)[0]?.body;
+    if (typeof body !== 'object' || body === null) { throw new Error('Missing sent message body'); }
     expect(body).toMatchObject({ text: 'What did I miss?', mentions: [], quotes: [], attachments: ['m1'] });
     expect(Object.keys(body).sort()).toEqual(['attachments', 'context', 'mentions', 'quotes', 'text']);
     expect(input.textContent).toBe(''); // the field is left as it was
@@ -67,7 +70,6 @@ describe('Quick questions while recording (v39 rec)', () => {
     record('recording');
     const group = await screen.findByRole('group', { name: GROUP });
     const explain = () => within(group).getByRole('button', { name: 'Explain a term' });
-    const draft = () => within(screen.getByRole('list', { name: 'Draft attachments' }));
     await user.click(explain());
     expect(input.textContent).toBe('Explain the term: ');
     expect(input).toHaveFocus();

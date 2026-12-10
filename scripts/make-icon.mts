@@ -19,10 +19,9 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { iconAssets, iconDocument } from '../frontend/src/brand/appIcon.ts';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const ICON_DOC = path.join(REPO_ROOT, 'build', 'icon.icon');
 const ICNS = path.join(REPO_ROOT, 'build', 'icon.icns');
 const PNG = path.join(REPO_ROOT, 'icon', 'icon.png');
@@ -90,8 +89,8 @@ function main(argv: Array<string>): void {
       for (const size of PREVIEW_SIZES) { render(ictool, rendition, path.join(previews, `${rendition}-${size}.png`), size); }
     }
   }
-  console.log(`wrote ${path.relative(REPO_ROOT, ICON_DOC)}, ${path.relative(REPO_ROOT, ICNS)}, ${path.relative(REPO_ROOT, PNG)}` +
-    (previews ? ` and ${RENDITIONS.length + 2 * PREVIEW_SIZES.length} previews in ${previews}` : ''));
+  process.stdout.write(`wrote ${path.relative(REPO_ROOT, ICON_DOC)}, ${path.relative(REPO_ROOT, ICNS)}, ${path.relative(REPO_ROOT, PNG)}` +
+    (previews ? ` and ${RENDITIONS.length + 2 * PREVIEW_SIZES.length} previews in ${previews}` : '') + '\n');
 }
 
 main(process.argv.slice(2));

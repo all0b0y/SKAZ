@@ -70,8 +70,9 @@ function take(ctx: Ctx, from: number, to: number): Array<Slot> {
 
 /** Source text `from`…`to` with the slots that stand inside it (at `to` too, unless `openEnd`). */
 function text(ctx: Ctx, from: number, to: number, key: string, openEnd = false): ReactNode {
-  const slots = ctx.slot ? take(ctx, from, openEnd ? to - 1 : to) : [];
-  if (!slots.length) {
+  const slot = ctx.slot;
+  const slots = slot ? take(ctx, from, openEnd ? to - 1 : to) : [];
+  if (!slot || !slots.length) {
     return ctx.src.slice(from, to);
   }
   const out: Array<ReactNode> = [];
@@ -80,7 +81,7 @@ function text(ctx: Ctx, from: number, to: number, key: string, openEnd = false):
     if (s.at > last) {
       out.push(ctx.src.slice(last, s.at));
     }
-    out.push(ctx.slot!(s.index, `${key}-s${s.id}`));
+    out.push(slot(s.index, `${key}-s${s.id}`));
     last = s.at;
   }
   if (to > last) {
@@ -91,11 +92,12 @@ function text(ctx: Ctx, from: number, to: number, key: string, openEnd = false):
 
 /** Slots that stand between blocks (after a blank line): their own paragraph. */
 function between(ctx: Ctx, from: number, to: number, key: string): ReactNode {
-  const slots = ctx.slot ? take(ctx, from, to) : [];
-  if (!slots.length) {
+  const slot = ctx.slot;
+  const slots = slot ? take(ctx, from, to) : [];
+  if (!slot || !slots.length) {
     return null;
   }
-  return <p key={key}>{slots.map((s) => ctx.slot!(s.index, `${key}-s${s.id}`))}</p>;
+  return <p key={key}>{slots.map((s) => slot(s.index, `${key}-s${s.id}`))}</p>;
 }
 
 function children(node: SyntaxNode, ctx: Ctx, inline: boolean): Array<ReactNode> {
@@ -155,11 +157,11 @@ function ExternalLink({ href, label, className }: { href: string | null; label: 
 }
 
 function inlineCodeText(raw: string): string {
-  return raw.replace(/^`+|`+$/g, '');
+  return raw.replaceAll(/^`+|`+$/g, '');
 }
 
 function imageDescription(raw: string): string {
-  return raw.replace(/^!\[|\]\([^)]*\)$/g, '');
+  return raw.replaceAll(/^!\[|\]\([^)]*\)$/g, '');
 }
 
 /** Look for visible title content in the parse tree before placing any inline slots. */
@@ -194,7 +196,7 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
     case 'Document': return inner();
     case 'Paragraph': return <p key={key}>{inner()}</p>;
     case 'ATXHeading1': case 'SetextHeading1': {
-      if (ctx.mainHeadingMark == null || node.parent?.name !== 'Document') {
+      if (ctx.mainHeadingMark === null || ctx.mainHeadingMark === undefined || node.parent?.name !== 'Document') {
         return <h3 key={key}>{inner()}</h3>;
       }
       // Preserve source chips at a bare opener as a standalone block, like chips between paragraphs.
@@ -216,7 +218,7 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
     case 'OrderedList': return <ol key={key} start={listStart(node, ctx.src)}>{inner()}</ol>;
     case 'ListItem': return <li key={key}>{inner()}</li>;
     case 'Task': return <Fragment key={key}>
-      <input type="checkbox" disabled checked={/^\[[xX]\]/.test(slice)} aria-label="Task" /> {inner()}
+      <input type="checkbox" disabled readOnly checked={/^\[[xX]\]/.test(slice)} aria-label="Task" /> {inner()}
     </Fragment>;
     case 'Blockquote': return <blockquote key={key}>{inner()}</blockquote>;
     case 'HorizontalRule': return <hr key={key} />;
@@ -239,7 +241,7 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
       return <ExternalLink key={key} className={ctx.linkClassName} href={url ? safeUrl(ctx.src.slice(url.from, url.to)) : null} label={inner()} />;
     }
     case 'URL': case 'Autolink': {
-      const raw = slice.replace(/^<|>$/g, '');
+      const raw = slice.replaceAll(/^<|>$/g, '');
       return <ExternalLink key={key} className={ctx.linkClassName} href={safeUrl(raw)} label={raw} />;
     }
     // Images are not loaded: the model paraphrases untrusted text, and a remote image is a request
@@ -275,6 +277,7 @@ export function MarkdownView({ pieces, className, ...options }: MarkdownOptions 
   const ctx: Ctx = { ...options, src, slots, done: new Set() };
   const body = render(markdownParser.parse(src).topNode, ctx);
   // A slot inside syntax that shows no text (a link's URL): still shown, after the text.
-  const rest = options.slot ? slots.filter((s) => !ctx.done.has(s.id)) : [];
-  return <div className={className}>{body}{rest.length > 0 && <p>{rest.map((s) => options.slot!(s.index, `rest-${s.id}`))}</p>}</div>;
+  const slot = options.slot;
+  const rest = slot ? slots.filter((s) => !ctx.done.has(s.id)) : [];
+  return <div className={className}>{body}{slot && rest.length > 0 && <p>{rest.map((s) => slot(s.index, `rest-${s.id}`))}</p>}</div>;
 }

@@ -38,7 +38,7 @@ export function finished(
   running: (state: string) => boolean,
   done: (state: string) => UiSound | null,
   at: number,
-): { next: Map<string, Tracked>; events: Array<SoundEvent> } {
+) {
   const next = new Map<string, Tracked>();
   const events: Array<SoundEvent> = [];
   for (const item of now) {

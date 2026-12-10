@@ -1,3 +1,4 @@
+import { FolderSelect } from '../library/folderDirectory';
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { errorText } from '../api/client';
@@ -187,7 +188,7 @@ export function AddMaterialModal() {
       return;
     }
     if (!bridge.droppedMediaFile) { setDropError('Dropping files works in the SKAZ window.'); return; }
-    const picked = files.map((f) => ({ choice: bridge.droppedMediaFile!(f), size: f.size }))
+    const picked = files.map((f) => ({ choice: bridge.droppedMediaFile?.(f) ?? null, size: f.size }))
       .filter((x): x is { choice: NonNullable<typeof x.choice>; size: number } => x.choice !== null)
       .map((x) => ({ path: x.choice.path, name: x.choice.name, size: x.size }));
     if (picked.length < files.length) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
@@ -225,7 +226,7 @@ export function AddMaterialModal() {
       leaveNew();
     }
     const failed: Record<string, string> = {};
-    const known: Record<string, { openId: string; text: string }> = { ...already };
+    const known = { ...already };
     const left: Array<AddItem> = items.filter((i) => broken(i) || already[i.id]);
     let added = 0;
     const background = sendable.filter((item) => item.type === 'file' && /\.pdf$/i.test(item.name)
@@ -310,44 +311,47 @@ export function AddMaterialModal() {
         <p className="kb-muted">Added materials are saved in your library on this computer.</p>
         {items.length > 0 && (
           <ul className="kb-aq" aria-label="To add">
-            {items.map((item) => (
-              <li key={item.id} className="kb-aqi">
-                <Icon name={item.type === 'text' ? 'text' : item.type === 'link' ? (item.info?.kind === 'video' ? 'video' : 'web') : item.kind === 'speech' ? (item.video ? 'video' : 'audio') : item.kind === 'image' ? 'image' : 'pdf'} size={15} />
-                <span className="kb-aqi__main">
-                  <span className="kb-aqi__title">{itemTitle(item)}</span>
-                  {errors[item.id] ? (
-                    <span className="kb-aqi__meta is-error" role="alert">{errors[item.id]}</span>
-                  ) : already[item.id] ? (
-                    <span className="kb-aqi__meta" data-testid="already-in-library">
-                      {already[item.id]!.text} ·{' '}
-                      <button type="button" className="kb-linkbtn" onClick={() => {
-                        setOpen(false);
-                        ui.getState().openDocument({ type: 'material', id: already[item.id]!.openId });
-                      }}>Open it</button>
-                    </span>
-                  ) : (
-                    <span className={`kb-aqi__meta${(item.type === 'link' && item.error) || (item.type === 'file' && item.kind === 'unsupported') ? ' is-error' : ''}`}>{itemMeta(item)}</span>
+            {items.map((item) => {
+              const duplicate = already[item.id];
+              return (
+                <li key={item.id} className="kb-aqi">
+                  <Icon name={item.type === 'text' ? 'text' : item.type === 'link' ? (item.info?.kind === 'video' ? 'video' : 'web') : item.kind === 'speech' ? (item.video ? 'video' : 'audio') : item.kind === 'image' ? 'image' : 'pdf'} size={15} />
+                  <span className="kb-aqi__main">
+                    <span className="kb-aqi__title">{itemTitle(item)}</span>
+                    {errors[item.id] ? (
+                      <span className="kb-aqi__meta is-error" role="alert">{errors[item.id]}</span>
+                    ) : duplicate ? (
+                      <span className="kb-aqi__meta" data-testid="already-in-library">
+                        {duplicate.text} ·{' '}
+                        <button type="button" className="kb-linkbtn" onClick={() => {
+                          setOpen(false);
+                          ui.getState().openDocument({ type: 'material', id: duplicate.openId });
+                        }}>Open it</button>
+                      </span>
+                    ) : (
+                      <span className={`kb-aqi__meta${(item.type === 'link' && item.error) || (item.type === 'file' && item.kind === 'unsupported') ? ' is-error' : ''}`}>{itemMeta(item)}</span>
+                    )}
+                    {blocked && isSpeech(item) && !errors[item.id] && (
+                      <span className="kb-aqi__meta is-error" data-testid="speech-block">{blocked.reason}</span>
+                    )}
+                  </span>
+                  {blocked && item.id === firstSpeech && (
+                    <Button size="sm" variant="outline" icon="settings" onClick={openPlace}>{blocked.action}</Button>
                   )}
-                  {blocked && isSpeech(item) && !errors[item.id] && (
-                    <span className="kb-aqi__meta is-error" data-testid="speech-block">{blocked.reason}</span>
+                  {item.type === 'link' && item.info?.embedded_video && (
+                    <Segmented label="Take from the article" size="sm" value={item.mode}
+                      options={[{ value: 'text', label: 'Text' }, { value: 'video', label: 'Video' }, { value: 'both', label: 'Both' }]}
+                      onChange={(mode) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, mode } : i)))} />
                   )}
-                </span>
-                {blocked && item.id === firstSpeech && (
-                  <Button size="sm" variant="outline" icon="settings" onClick={openPlace}>{blocked.action}</Button>
-                )}
-                {item.type === 'link' && item.info?.embedded_video && (
-                  <Segmented label="Take from the article" size="sm" value={item.mode}
-                    options={[{ value: 'text', label: 'Text' }, { value: 'video', label: 'Video' }, { value: 'both', label: 'Both' }]}
-                    onChange={(mode) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, mode } : i)))} />
-                )}
-                {item.type === 'link' && item.info?.kind === 'site' && !item.info.embedded_video && (
-                  <Segmented label="Save from the page" size="sm" value={item.page ? 'page' : 'article'}
-                    options={[{ value: 'article', label: 'Article' }, { value: 'page', label: 'Whole page' }]}
-                    onChange={(v) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, page: v === 'page' } : i)))} />
-                )}
-                <IconButton icon="close" size="sm" label={`Remove ${itemTitle(item)}`} onClick={() => setItems((list) => list.filter((i) => i.id !== item.id))} />
-              </li>
-            ))}
+                  {item.type === 'link' && item.info?.kind === 'site' && !item.info.embedded_video && (
+                    <Segmented label="Save from the page" size="sm" value={item.page ? 'page' : 'article'}
+                      options={[{ value: 'article', label: 'Article' }, { value: 'page', label: 'Whole page' }]}
+                      onChange={(v) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, page: v === 'page' } : i)))} />
+                  )}
+                  <IconButton icon="close" size="sm" label={`Remove ${itemTitle(item)}`} onClick={() => setItems((list) => list.filter((i) => i.id !== item.id))} />
+                </li>
+              );
+            })}
           </ul>
         )}
         {items.length > 0 && (
@@ -367,11 +371,9 @@ export function AddMaterialModal() {
                 </span>
               ) : (
                 <span className="kb-select">
-                  <select aria-labelledby="kb-add-folder" value={folderId}
-                    onChange={(e) => { if (e.target.value === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(e.target.value); } }}>
-                    {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                    <option value="__new">New folder…</option>
-                  </select>
+                  <FolderSelect aria-labelledby="kb-add-folder" value={folderId}
+                    finalOption={<option value="__new">New folder…</option>}
+                    onValue={(id) => { if (id === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(id); } }} />
                   <Icon name="chevronDown" size={12} className="kb-select__chev" />
                 </span>
               )}
@@ -435,8 +437,9 @@ export function AddMaterialModal() {
   );
 }
 
+const key = (s: string) => s.normalize('NFC').toLocaleLowerCase();
+
 /** Folder names compare like the backend does: Unicode-normalised, case-insensitive. */
 function sameName(a: string, b: string): boolean {
-  const key = (s: string) => s.normalize('NFC').toLocaleLowerCase();
   return key(a.trim()) === key(b.trim());
 }

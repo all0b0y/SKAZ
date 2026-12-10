@@ -15,12 +15,14 @@ export interface TokenBlocks {
 }
 
 function stripComments(css: string): string {
-  return css.replace(/\/\*[\s\S]*?\*\//g, '');
+  return css.replaceAll(/\/\*[\s\S]*?\*\//g, '');
 }
 
 function declarations(body: string): TokenMap {
   const map: TokenMap = new Map();
-  for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) { map.set(m[1]!, m[2]!.trim().replace(/\s+/g, ' ')); }
+  for (const [, token, value] of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+    if (token !== undefined && value !== undefined) { map.set(token, value.trim().replaceAll(/\s+/g, ' ')); }
+  }
   return map;
 }
 
@@ -50,14 +52,14 @@ export function parseTokenBlocks(raw: string): TokenBlocks {
     const block = blockAfter(css, i);
     if (!block) { break; }
     const decls = declarations(block.body);
-    const size = /data-text-size='([sl])'/.exec(head);
+    const size = /data-text-size='([sl])'/.exec(head)?.[1];
     const knob = /data-(base|accent|density)='([\w-]+)'/.exec(head);
     // `html[data-kb-ui]` alone, or listed first (the default variant of a knob), declares defaults.
     if (head === 'html[data-kb-ui]' || head.startsWith('html[data-kb-ui],')) { for (const [k, v] of decls) { result.light.set(k, v); } }
-    if (size) { result.textSize[size[1] as 's' | 'l'] = decls; }
-    else if (knob) {
+    if (size === 's' || size === 'l') { result.textSize[size] = decls; }
+    else if (knob?.[2] !== undefined) {
       const kind = knob[1] === 'base' ? 'bases' : knob[1] === 'accent' ? 'accents' : 'density';
-      result[kind][knob[2]!] = decls;
+      result[kind][knob[2]] = decls;
     } else if (head !== 'html[data-kb-ui]' && decls.size > 0) { result.stray.push(head); }
     i = block.end;
   }
@@ -66,7 +68,7 @@ export function parseTokenBlocks(raw: string): TokenBlocks {
 
 /** The value a token has in one theme: picks a side of every `light-dark(a, b)` (not nested). */
 export function themeValue(value: string, theme: 'light' | 'dark'): string {
-  return value.replace(
+  return value.replaceAll(
     /light-dark\(((?:[^(),]|\([^()]*\))+),\s*((?:[^(),]|\([^()]*\))+)\)/g,
     (_m, a: string, b: string) => (theme === 'light' ? a : b).trim(),
   );

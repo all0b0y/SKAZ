@@ -1,4 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ArrowUpIcon } from '@animateicons/react/lucide/arrow-up-icon';
+import type { SquarePenIcon } from '@animateicons/react/lucide/square-pen-icon';
+import type { CheckIcon } from '@animateicons/react/lucide/check-icon';
+import type { NotificationIcon } from '@animateicons/react/huge/notification-icon';
+import type { Mic01Icon } from '@animateicons/react/huge/mic-0-1-icon';
+import type { Refresh01Icon } from '@animateicons/react/huge/refresh-0-1-icon';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
@@ -12,22 +18,22 @@ import { ICON_PLAY_MS } from './index';
 // The six feedback buttons of the animated-icons spec (2026-10-22): each icon moves when its action happens,
 // once, and never on hover. The real icons render; `iconPlays` records what was asked of them.
 vi.mock('@animateicons/react/lucide/arrow-up-icon', async (load) => ({
-  ArrowUpIcon: (await import('../test/iconPlays')).spyOnIcon('send', (await load<typeof import('@animateicons/react/lucide/arrow-up-icon')>()).ArrowUpIcon),
+  ArrowUpIcon: (await import('../test/iconPlays')).spyOnIcon('send', (await load<{ ArrowUpIcon: typeof ArrowUpIcon }>()).ArrowUpIcon),
 }));
 vi.mock('@animateicons/react/lucide/square-pen-icon', async (load) => ({
-  SquarePenIcon: (await import('../test/iconPlays')).spyOnIcon('newChat', (await load<typeof import('@animateicons/react/lucide/square-pen-icon')>()).SquarePenIcon),
+  SquarePenIcon: (await import('../test/iconPlays')).spyOnIcon('newChat', (await load<{ SquarePenIcon: typeof SquarePenIcon }>()).SquarePenIcon),
 }));
 vi.mock('@animateicons/react/lucide/check-icon', async (load) => ({
-  CheckIcon: (await import('../test/iconPlays')).spyOnIcon('check', (await load<typeof import('@animateicons/react/lucide/check-icon')>()).CheckIcon),
+  CheckIcon: (await import('../test/iconPlays')).spyOnIcon('check', (await load<{ CheckIcon: typeof CheckIcon }>()).CheckIcon),
 }));
 vi.mock('@animateicons/react/huge/notification-icon', async (load) => ({
-  NotificationIcon: (await import('../test/iconPlays')).spyOnIcon('bell', (await load<typeof import('@animateicons/react/huge/notification-icon')>()).NotificationIcon),
+  NotificationIcon: (await import('../test/iconPlays')).spyOnIcon('bell', (await load<{ NotificationIcon: typeof NotificationIcon }>()).NotificationIcon),
 }));
 vi.mock('@animateicons/react/huge/mic-0-1-icon', async (load) => ({
-  Mic01Icon: (await import('../test/iconPlays')).spyOnIcon('mic', (await load<typeof import('@animateicons/react/huge/mic-0-1-icon')>()).Mic01Icon),
+  Mic01Icon: (await import('../test/iconPlays')).spyOnIcon('mic', (await load<{ Mic01Icon: typeof Mic01Icon }>()).Mic01Icon),
 }));
 vi.mock('@animateicons/react/huge/refresh-0-1-icon', async (load) => ({
-  Refresh01Icon: (await import('../test/iconPlays')).spyOnIcon('retry', (await load<typeof import('@animateicons/react/huge/refresh-0-1-icon')>()).Refresh01Icon),
+  Refresh01Icon: (await import('../test/iconPlays')).spyOnIcon('retry', (await load<{ Refresh01Icon: typeof Refresh01Icon }>()).Refresh01Icon),
 }));
 
 const side = () => screen.getByRole('region', { name: 'Chats' });
@@ -43,6 +49,22 @@ async function openC1() {
 }
 
 beforeEach(() => { iconPlays.length = 0; });
+
+async function loaded() {
+  const r = renderKb();
+  const bell = await screen.findByRole('button', { name: /^Notifications/ });
+  await waitFor(() => expect(bell).toHaveAccessibleName('Notifications, 1 unread'));
+  return { ...r, bell };
+}
+
+function engine(): CaptureEngine {
+  return {
+    start: vi.fn(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
+    stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
+  };
+}
+
+const unread = (r: Awaited<ReturnType<typeof loaded>>, n: number) => act(() => { r.services.notifications.setState({ unread: n }); });
 
 describe('Feedback motion of the six buttons', () => {
   it('copy: the ✓ that replaces Copy draws itself once per click; hovering moves nothing', async () => {
@@ -157,14 +179,6 @@ describe('Feedback motion of the six buttons', () => {
   describe('bell', () => {
     afterEach(() => { vi.useRealTimers(); });
 
-    async function loaded() {
-      const r = renderKb();
-      const bell = await screen.findByRole('button', { name: /^Notifications/ });
-      await waitFor(() => expect(bell).toHaveAccessibleName('Notifications, 1 unread'));
-      return { ...r, bell };
-    }
-    const unread = (r: Awaited<ReturnType<typeof loaded>>, n: number) => act(() => { r.services.notifications.setState({ unread: n }); });
-
     it('does not move for the unread count the first read brings, nor on hover', async () => {
       const { bell } = await loaded();
       await userEvent.setup().hover(bell);
@@ -191,12 +205,6 @@ describe('Feedback motion of the six buttons', () => {
   });
 
   describe('record', () => {
-    function engine(): CaptureEngine {
-      return {
-        start: vi.fn(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
-        stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
-      };
-    }
 
     it('the mic plays once when a recording starts, not on hover', async () => {
       const user = userEvent.setup();
@@ -212,7 +220,7 @@ describe('Feedback motion of the six buttons', () => {
     it('the starting spinner takes the mic’s place only after it has moved', async () => {
       const user = userEvent.setup();
       const stuck = engine();
-      stuck.start = vi.fn(() => new Promise<void>(() => undefined)); // the capture never comes up: stays «starting»
+      stuck.start = vi.fn(() => new Promise<void>(() => { /* Intentionally remains pending. */ })); // the capture never comes up: stays «starting»
       renderKb({ world: docWorld(), capture: () => stuck });
       const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
       await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));

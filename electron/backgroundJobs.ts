@@ -45,8 +45,8 @@ const STAGE: Record<string, string> = {
 /** The tray line for the running jobs (the most recently updated one), or null when none runs. */
 export function trayLine(jobs: ReadonlyArray<JobSummary>): string | null {
   const running = jobs.filter((job) => job.state === 'running');
-  if (running.length === 0) { return null; }
-  const latest = [...running].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0]!;
+  const [latest] = running.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  if (!latest) { return null; }
   const kind = KIND[latest.owner] ?? 'Working in the background';
   const stage = STAGE[latest.stage];
   const more = running.length > 1 ? ` · +${running.length - 1} more` : '';
@@ -55,14 +55,14 @@ export function trayLine(jobs: ReadonlyArray<JobSummary>): string | null {
 
 function parseJobs(data: unknown): Array<JobSummary> | null {
   if (typeof data !== 'object' || data === null) { return null; }
-  const jobs = (data as { jobs?: unknown }).jobs;
+  const jobs = 'jobs' in data ? data.jobs : undefined;
   if (!Array.isArray(jobs)) { return null; }
-  return jobs.filter((job): job is JobSummary =>
+  return jobs.filter((job: unknown): job is JobSummary =>
     typeof job === 'object' && job !== null
-    && typeof (job as JobSummary).owner === 'string'
-    && typeof (job as JobSummary).state === 'string'
-    && typeof (job as JobSummary).stage === 'string'
-    && typeof (job as JobSummary).updated_at === 'string');
+    && 'owner' in job && typeof job.owner === 'string'
+    && 'state' in job && typeof job.state === 'string'
+    && 'stage' in job && typeof job.stage === 'string'
+    && 'updated_at' in job && typeof job.updated_at === 'string');
 }
 
 export class BackgroundJobs {

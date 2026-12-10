@@ -15,6 +15,8 @@ from .schemas_freshness import (
     KbLinkCheck,
     KbLinkCheckStart,
     KbMaterialPublication,
+    KbPublicationIndexBatch,
+    KbPublicationIndexQuery,
 )
 
 router = APIRouter(prefix="/kb", tags=["kb-freshness"], route_class=ContractRoute, responses=ERROR_RESPONSES)
@@ -36,6 +38,11 @@ async def publication(material_id: EntityPath, service: ServiceDep) -> KbMateria
 @router.post("/materials/by-publication", response_model=KbDatedMaterials)
 async def filter_dates(body: KbLibraryDateQuery, service: ServiceDep) -> KbDatedMaterials:
     return await service.filter_dates(body)
+
+
+@router.post('/materials/publication-index')
+async def prepare_index(body: KbPublicationIndexQuery, service: ServiceDep) -> KbPublicationIndexBatch:
+    return await service.prepare_index(body)
 
 
 @router.post("/freshness/link-checks", response_model=KbLinkCheck)

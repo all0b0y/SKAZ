@@ -4,6 +4,20 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
+import type { BridgeRequest } from '../frontend/src/api/bridge';
+
+interface CaptureFixture {
+  barrier: number;
+  attempts: number;
+  emit: (voiced: boolean) => void;
+  release: () => void;
+}
+
+declare global {
+  interface Window {
+    captureFixture?: CaptureFixture;
+  }
+}
 
 /** An agent CLI the app started (e.g. Hermes setting up its tool environment in SKAZ's own agent folder)
  *  may still be finishing for a few seconds after quit; retry instead of failing the test on cleanup. */
@@ -41,9 +55,12 @@ async function launch(prefix: string, env: Record<string, string>, profile?: str
   return { app, page, close, profile: dir };
 }
 
-async function bridge<T>(page: Page, method: string, reqPath: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T; detail?: string }> {
-  return page.evaluate(({ m, p, b }) => window.skaz.request({ method: m as 'GET', path: p, ...(b === undefined ? {} : { body: b }) }),
-    { m: method, p: reqPath, b: body }) as never;
+async function bridge<T>(page: Page, method: BridgeRequest['method'], reqPath: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T; detail?: string }> {
+  return page.evaluate(({ m, p, b }) => {
+    const request: BridgeRequest = { method: m, path: p };
+    if (b !== undefined) { request.body = b; }
+    return window.skaz.request(request);
+  }, { m: method, p: reqPath, b: body }) as never;
 }
 
 /** First launch done through the real routes: the library in the isolated Documents, a placeholder Soniox key, consent. */
@@ -98,8 +115,8 @@ async function stopRecording(page: Page) {
  */
 async function injectCapture(page: Page, mode: 'normal' | 'holdFlush' | 'neverFlush' = 'normal') {
   await page.evaluate(({ mode: m, frame }) => {
-    const fixture = { barrier: 0, emit: (_voiced: boolean) => {}, release: () => {}, attempts: 0 };
-    Object.assign(window, { captureFixture: fixture });
+    const fixture: CaptureFixture = { barrier: 0, emit: (_voiced) => {}, release: () => {}, attempts: 0 };
+    window.captureFixture = fixture;
     const track = { stop() {}, addEventListener() {} };
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
       enumerateDevices: async () => [],
@@ -133,7 +150,9 @@ async function injectCapture(page: Page, mode: 'normal' | 'holdFlush' | 'neverFl
 
 /** Frames through the injected source: voiced ones get the fixture word, silent ones none. */
 const emit = (page: Page, frames: Array<boolean> = [true]) => page.evaluate((list) => {
-  for (const voiced of list) { (window as unknown as { captureFixture: { emit: (v: boolean) => void } }).captureFixture.emit(voiced); }
+  const fixture = window.captureFixture;
+  if (!fixture) { throw new Error('Missing capture fixture'); }
+  for (const voiced of list) { fixture.emit(voiced); }
 }, frames);
 /** Speech, a pause longer than a monologue gap (2.5 s), speech: the first monologue closes and shows live. */
 const PHRASES = [true, ...Array<boolean>(27).fill(false), true];
@@ -186,7 +205,7 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       // The recognised (fixture) text reaches the live panel through the real stream and projection.
       await expect(livePanel(page)).toContainText('fixture', { timeout: 20_000 });
       const [materialId] = await recordingIds(page);
-      expect(materialId).toBeTruthy();
+      if (!materialId) { throw new Error('Expected a recorded material'); }
 
       // Replace only the native dialog decision, keeping the production quit orchestration.
       await app.evaluate(({ dialog }) => {
@@ -196,16 +215,25 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       });
       const closed = app.waitForEvent('close');
       await app.evaluate(({ app: main }) => { setImmediate(() => main.quit()); });
-      await page.waitForFunction(() => (window as unknown as { captureFixture: { barrier: number } }).captureFixture.barrier > 0);
+      await page.waitForFunction(() => (window.captureFixture?.barrier ?? 0) > 0);
       // A second quit and a window close while the flush is pending must not cut it short.
       await app.evaluate(({ app: main, BrowserWindow }) => { main.quit(); BrowserWindow.getAllWindows()[0]?.close(); });
       expect(page.isClosed()).toBe(false);
       expect(await page.evaluate(() => window.skaz.getBackendStatus())).toMatchObject({ phase: 'ready' });
       if (outcome === 'acknowledged') {
-        await page.evaluate(() => (window as unknown as { captureFixture: { release: () => void } }).captureFixture.release());
+        await page.evaluate(() => {
+          if (!window.captureFixture) { throw new Error('Missing capture fixture'); }
+          window.captureFixture.release();
+        });
       } else {
         // The flush never confirms (2 s barrier timeout): SKAZ asks before quitting instead of exiting silently.
-        await expect.poll(() => app.evaluate(() => (globalThis as unknown as { quitDecisions: { calls: number } }).quitDecisions.calls), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+        await expect.poll(() => app.evaluate(() => {
+          const decisions: unknown = Object.getOwnPropertyDescriptor(globalThis, 'quitDecisions')?.value;
+          if (!decisions || typeof decisions !== 'object' || !('calls' in decisions) || typeof decisions.calls !== 'number') {
+            throw new Error('Missing quit decisions fixture');
+          }
+          return decisions.calls;
+        }), { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
         expect(page.isClosed()).toBe(false);
         // "Stay" kept SKAZ running with the backend up; the recording itself was stopped and settled.
         await expect(recordButton(page)).toBeVisible();
@@ -213,7 +241,9 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
         await shoot(page, 'quit-unconfirmed-flush');
         expect(await page.evaluate(() => window.skaz.getBackendStatus())).toMatchObject({ phase: 'ready' });
         await app.evaluate(({ app: main }) => {
-          (globalThis as unknown as { quitDecisions: { discard: boolean } }).quitDecisions.discard = true;
+          const decisions: unknown = Object.getOwnPropertyDescriptor(globalThis, 'quitDecisions')?.value;
+          if (!decisions || typeof decisions !== 'object' || !('discard' in decisions)) { throw new Error('Missing quit decisions fixture'); }
+          decisions.discard = true;
           setImmediate(() => main.quit());
         });
       }
@@ -226,7 +256,7 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       await again.evaluate(() => localStorage.setItem('skaz.kb.prefs', JSON.stringify({ onboardingDone: true, theme: 'system' })));
       await again.reload();
       await expect(recordButton(again)).not.toHaveAttribute('aria-disabled', /./, { timeout: 30_000 });
-      const after = await material(again, materialId!);
+      const after = await material(again, materialId);
       expect(after.ok).toBe(true);
       expect(after.data.status).toBe('ready');
       expect(after.data.fragments.map((f) => f.text).join(' ')).toContain('fixture');
@@ -253,7 +283,7 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       await expect.poll(async () => (await live(again, view.data.session_id)).data.saved_samples, { timeout: 15_000 })
         .toBe(first.data.saved_samples + FRAME);
       await stopRecording(again);
-      const continued = await material(again, materialId!);
+      const continued = await material(again, materialId);
       expect(continued.data.status).toBe('ready');
       // Text from before the quit is kept; text of the continued part follows it, later in time.
       const times = continued.data.fragments.map((f) => f.start_ms ?? 0);
@@ -290,12 +320,13 @@ test('continuous speech with no pause: the live panel shows the words before any
     await recordButton(page).click();
     await expect(capsule(page)).toBeVisible();
     const [materialId] = await recordingIds(page);
+    if (!materialId) { throw new Error('Expected a recorded material'); }
     // One speaker, voiced frames only: 2 s of speech without a single silent frame, so no
     // monologue can close (pause > 2.5 s, another speaker, or 2 minutes) — the old panel showed nothing here.
     for (let i = 0; i < 20; i += 1) { await emit(page, [true]); }
     const panel = livePanel(page);
     await expect(panel.locator('.kb-live-final')).toContainText('fixture', { timeout: 10_000 });
-    const text = await material(page, materialId!);
+    const text = await material(page, materialId);
     expect(text.data.fragments).toEqual([]);  // nothing closed: the words came through the live route
     await expect(panel.getByText(/Listening/)).toHaveCount(0);
     await shoot(page, 'live-continuous');
@@ -306,7 +337,7 @@ test('continuous speech with no pause: the live panel shows the words before any
       .toBeGreaterThan(before);
     await stopRecording(page);
     // Stop closes it into the material: the same words, shown once.
-    const done = await material(page, materialId!);
+    const done = await material(page, materialId);
     expect(done.data.fragments).toHaveLength(1);
     await expect(panel.locator('.kb-live-final')).toHaveCount(0, { timeout: 10_000 });
     await expect(panel).toContainText('fixture');
@@ -352,6 +383,7 @@ test('provider error: Record says why without a key; recognition stops on its ow
     await shoot(page, 'retry-stopped');
     const [materialId, ...extra] = (await recordingIds(page)).filter((id) => !before.has(id));
     expect(extra).toEqual([]);
+    if (!materialId) { throw new Error('Expected a recording to continue'); }
 
     // The provider is back: Continue recording reconnects into the same material and recognises.
     fs.writeFileSync(control, 'words');
@@ -361,7 +393,7 @@ test('provider error: Record says why without a key; recognition stops on its ow
     await expect(panel).toContainText('fixture', { timeout: 20_000 });
     await expect(panel.getByRole('alert')).toHaveCount(0);
     await stopRecording(page);
-    const done = await material(page, materialId!);
+    const done = await material(page, materialId);
     expect(done.data.status).toBe('ready');
     expect(done.data.fragments.map((f) => f.text).join(' ')).toContain('fixture');
     // Continue recorded into the same material: no new one appeared.

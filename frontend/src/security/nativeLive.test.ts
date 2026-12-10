@@ -6,14 +6,14 @@ const servers: Array<WebSocketServer> = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {
     for (const socket of server.clients) { socket.terminate(); }
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await new Promise<void>((resolve) => { server.close(() => resolve()); });
   }
 });
 
 async function fixture(acknowledge = true, transcription = 'unavailable') {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   servers.push(server);
-  await new Promise<void>((resolve) => server.once('listening', resolve));
+  await new Promise<void>((resolve) => { server.once('listening', resolve); });
   const address = server.address();
   if (typeof address !== 'object' || !address) { throw new Error('missing test address'); }
   const frames: Array<Buffer> = [];

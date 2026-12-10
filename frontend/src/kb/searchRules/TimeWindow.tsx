@@ -14,8 +14,10 @@ const WINDOW_LINE = /^\s*(?:\*\*|_)?Looking at (\d{4})\s*[–—-]\s*(\d{4})(?:\
 
 export interface TimeWindow { from: number; to: number }
 
+interface WindowSplit { window: TimeWindow | null; parts: ReadonlyArray<KbMessagePart> }
+
 /** The window line taken out of the answer's first text part (it is shown as the chip instead). */
-export function splitWindow(parts: ReadonlyArray<KbMessagePart>): { window: TimeWindow | null; parts: ReadonlyArray<KbMessagePart> } {
+export function splitWindow(parts: ReadonlyArray<KbMessagePart>): WindowSplit {
   const index = parts.findIndex((p) => p.type === 'text');
   const first = index >= 0 ? parts[index] : undefined;
   if (!first || first.type !== 'text') {
@@ -85,8 +87,7 @@ export function QueryWithYears({ query }: { query: string }) {
   const out: Array<string | JSX.Element> = [];
   let last = 0;
   for (const match of query.matchAll(YEAR)) {
-    out.push(query.slice(last, match.index));
-    out.push(<mark key={match.index} className="kb-web__year">{match[0]}</mark>);
+    out.push(query.slice(last, match.index), <mark key={match.index} className="kb-web__year">{match[0]}</mark>);
     last = (match.index ?? 0) + match[0].length;
   }
   out.push(query.slice(last));

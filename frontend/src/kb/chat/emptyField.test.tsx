@@ -112,7 +112,7 @@ describe('Empty chat: the dither field', () => {
     expect(messages.children).toHaveLength(1);
     expect(within(centre()).queryByText('Writing an answer…')).toBeNull();
     // However long the test takes, it stays leaving until the leave timer ends it.
-    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { await new Promise((r) => { setTimeout(r, 20); }); });
     expect(field()).toBeInTheDocument();
     leave.end();
     expect(field()).toBeNull();
@@ -147,7 +147,7 @@ describe('Empty chat: the dither field', () => {
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('What is entropy?{Enter}');
     await within(centre()).findByRole('article', { name: 'Your question' });
-    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    await act(async () => { await new Promise((r) => { setTimeout(r, 0); }); });
     mo.disconnect();
     expect(frames.filter((f) => f.plate?.includes('No messages yet'))).toEqual([]);
     // Every committed state with the question already has the plate leaving, the field burning and the rise.

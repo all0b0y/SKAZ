@@ -45,33 +45,33 @@ async function activityHost({ refusedSend, initialPermission, beforeSwitch, deci
   const list = deferred<{ chats: Array<KbChatSummary>; cursor: number }>();
   const details: Array<ReturnType<typeof deferred<{ events: Array<KbChatEvent>; cursor: number }>>> = [];
   let listCount = 0;
-  const { services } = renderKb({ bridge: {
-    ...fake.bridge,
-    request: async <T,>(req: BridgeRequest) => {
-      if (refusedSend && req.method === 'POST' && req.path === '/kb/chats/c2/messages') {
-        await refusedSend.promise;
-        return { ok: false as const, status: 409, detail: 'Fixture refused this send' };
+  const downstream = fake.requestMock.getMockImplementation();
+  if (!downstream) { throw new Error('Missing fake route handler'); }
+  fake.requestMock.mockImplementation(async (req) => {
+    if (refusedSend && req.method === 'POST' && req.path === '/kb/chats/c2/messages') {
+      await refusedSend.promise;
+      return { ok: false as const, status: 409, detail: 'Fixture refused this send' };
+    }
+    if (req.path === '/kb/chats/c2/events') {
+      const step = deferred<{ events: Array<KbChatEvent>; cursor: number }>();
+      details.push(step);
+      return { ok: true as const, status: 200, data: await step.promise };
+    }
+    if (req.path === '/kb/chats/events') {
+      if (listCount++) {
+        return new Promise<never>(() => {});
       }
-      if (req.path === '/kb/chats/c2/events') {
-        const step = deferred<{ events: Array<KbChatEvent>; cursor: number }>();
-        details.push(step);
-        return { ok: true as const, status: 200, data: await step.promise as T };
+      return { ok: true as const, status: 200, data: await list.promise };
+    }
+    if (req.method === 'POST' && req.path.endsWith('/decide')) {
+      decisionCalls.push(req);
+      if (decisionGate) {
+        await decisionGate;
       }
-      if (req.path === '/kb/chats/events') {
-        if (listCount++) {
-          return new Promise<never>(() => {});
-        }
-        return { ok: true as const, status: 200, data: await list.promise as T };
-      }
-      if (req.method === 'POST' && req.path.endsWith('/decide')) {
-        decisionCalls.push(req);
-        if (decisionGate) {
-          await decisionGate;
-        }
-      }
-      return fake.bridge.request<T>(req);
-    },
-  } });
+    }
+    return downstream(req);
+  });
+  const { services } = renderKb({ bridge: fake.bridge });
   const side = within(screen.getByRole('region', { name: 'Chats' }));
   await user.click(await side.findByRole('button', { name: lecture }));
   const heading = screen.getByRole('heading', { name: lecture });

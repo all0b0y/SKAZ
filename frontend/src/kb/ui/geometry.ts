@@ -51,7 +51,7 @@ export function placePopup(
   size: { width: number; height: number },
   placement: Placement,
   bounds: Rect,
-): { left: number; top: number } {
+) {
   let left: number;
   let top: number;
   switch (placement) {

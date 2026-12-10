@@ -18,7 +18,7 @@ const STRIP_STILL_T = 1.5;
  * still frame. Off-screen, in a hidden section or a hidden window FxCanvas stops its loop.
  */
 export function StippleStrip({ className, value }: { className?: string; value?: number | null }) {
-  const progress = value != null && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : null;
+  const progress = (value !== null && value !== undefined) && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : null;
   const reduced = useStillIndicators() ?? false;
   const cache = useRef<{ w: number; pts: Array<Pt> } | null>(null);
   return (

@@ -18,7 +18,7 @@ function stubRect(el: HTMLElement, top: number, height: number) {
       x: 0,
       y: top,
       toJSON() {},
-    }) as DOMRect;
+    });
 }
 
 function makeScrollContainer(scrollTop: number, scrollHeight: number, clientHeight: number) {
@@ -46,9 +46,9 @@ function addMsg(container: HTMLElement, id: string, docTop: number, height: numb
       x: 0,
       y: top,
       toJSON() {},
-    } as DOMRect;
+    };
   };
-  container.appendChild(msg);
+  container.append(msg);
   return msg;
 }
 
@@ -62,7 +62,7 @@ describe('captureReadingAnchor & restoreReadingAnchor', () => {
     const foreignMsg = document.createElement('div');
     foreignMsg.setAttribute('data-message-id', 'foreign-msg');
     stubRect(foreignMsg, 110, 80);
-    outside.appendChild(foreignMsg);
+    outside.append(foreignMsg);
 
     const container = makeScrollContainer(150, 1200, 400);
     addMsg(container, 'm1', 0, 120);
@@ -175,70 +175,71 @@ describe('captureReadingAnchor & restoreReadingAnchor', () => {
   });
 });
 
-describe('useScopedReadingAnchor', () => {
-  function Harness({ store }: { store: ReturnType<typeof createChatTabsStore> }) {
-    const [chatId, setChatId] = useState<string | null>('c1');
-    const [ready, setReady] = useState(true);
-    const [hidden, setHidden] = useState(false);
-    const scrollRef = useRef<HTMLDivElement | null>(null);
-    const stickRef = useRef(true);
+function Harness({ store }: { store: ReturnType<typeof createChatTabsStore> }) {
+  const [chatId, setChatId] = useState<string | null>('c1');
+  const [ready, setReady] = useState(true);
+  const [hidden, setHidden] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickRef = useRef(true);
 
-    const handle = useScopedReadingAnchor({
-      chatId,
-      scrollRef,
-      ready,
-      hidden,
-      stickRef,
-      getAnchor: (id) => store.getState().getAnchor(id),
-      setAnchor: (id, a) => store.getState().setAnchor(id, a),
-    });
+  const handle = useScopedReadingAnchor({
+    chatId,
+    scrollRef,
+    ready,
+    hidden,
+    stickRef,
+    getAnchor: (id) => store.getState().getAnchor(id),
+    setAnchor: (id, a) => store.getState().setAnchor(id, a),
+  });
 
-    return (
-      <div>
-        <button
-          type="button"
-          onClick={() => {
-            handle.captureNow();
-            setChatId('c2');
-          }}
-        >
-          to-c2
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            handle.captureNow();
-            setChatId('c1');
-          }}
-        >
-          to-c1
-        </button>
-        <button type="button" onClick={() => setReady((v) => !v)}>
-          toggle-ready
-        </button>
-        <button type="button" onClick={() => setHidden((v) => !v)}>
-          toggle-hidden
-        </button>
-        <div
-          ref={(el) => {
-            scrollRef.current = el;
-            if (el) {
-              Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 1000 });
-              Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 });
-            }
-          }}
-          data-testid="scroller"
-        >
-          {ready && (
-            <>
-              <div data-message-id={`${chatId}-m1`} />
-              <div data-message-id={`${chatId}-m2`} />
-            </>
-          )}
-        </div>
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          handle.captureNow();
+          setChatId('c2');
+        }}
+      >
+        to-c2
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          handle.captureNow();
+          setChatId('c1');
+        }}
+      >
+        to-c1
+      </button>
+      <button type="button" onClick={() => setReady((v) => !v)}>
+        toggle-ready
+      </button>
+      <button type="button" onClick={() => setHidden((v) => !v)}>
+        toggle-hidden
+      </button>
+      <div
+        ref={(el) => {
+          scrollRef.current = el;
+          if (el) {
+            Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 1000 });
+            Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 });
+          }
+        }}
+        data-testid="scroller"
+      >
+        {ready && (
+          <>
+            <div data-message-id={`${chatId}-m1`} />
+            <div data-message-id={`${chatId}-m2`} />
+          </>
+        )}
       </div>
-    );
-  }
+    </div>
+  );
+}
+
+describe('useScopedReadingAnchor', () => {
 
   it('preserves per-chat scroll positions across switches and never zeroes anchors while hidden or loading', () => {
     const store = createChatTabsStore({ openIds: ['c1', 'c2'], activeId: 'c1' });
@@ -311,7 +312,7 @@ describe('useScopedReadingAnchor', () => {
           getAnchor: (id) => store.getState().getAnchor(id),
           setAnchor: (id, a) => store.getState().setAnchor(id, a),
         }),
-      { initialProps: { chatId: 'c1' as string | null, ready: true, hidden: false } },
+      { initialProps: { chatId: 'c1', ready: true, hidden: false } },
     );
 
     // c1 starts at bottom (800). Scroll up to 180 (c1-m2 at -60px) and capture pre-switch.

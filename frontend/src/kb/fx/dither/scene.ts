@@ -107,7 +107,8 @@ export class DitherScene {
       this.bursts = this.bursts.filter((b) => burstAlive(b, t));
       drawOverlay(layout.ov, layout.mask.cols, layout.mask.rows, this.opts.cell, this.edges, this.bursts, t);
     }
-    const image = this.image!;
+    const image = this.image;
+    if (!image) { return; }
     renderDither(image.data, { mask: layout.mask, nodeCells: layout.cells, ov: layout.ov }, out === null ? driftT : t, out, colors.ink, colors.accent, this.opts.alpha);
     this.offCtx.putImageData(image, 0, 0);
     ctx.imageSmoothingEnabled = false;

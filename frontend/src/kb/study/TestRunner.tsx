@@ -257,7 +257,8 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
 function TestResult({ part, busy, onRetake, onReview }: {
   part: KbStudyPart; busy: string | null; onRetake: (mistakesOnly: boolean) => void; onReview: (index: number) => void;
 }) {
-  const result = part.result!;
+  const { result } = part;
+  if (!result) { return null; }
   const byId = new Map(part.questions.map((q, i) => [q.id, { q, i }]));
   return (
     <div className="kb-st-stage">

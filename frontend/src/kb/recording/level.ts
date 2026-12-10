@@ -14,6 +14,8 @@ const norm = (dbfs: number): number => {
   return Math.min(1, Math.max(0, (dbfs - SILENCE_DBFS) / (0 - SILENCE_DBFS - 6)));
 };
 
+const round = (v: number) => Math.round(v * 20) / 20;
+
 /**
  * Three bars from a real meter snapshot only: RMS, peak and their mean. No animation of its own,
  * no random jitter — silence (or no snapshot) gives three still bars.
@@ -23,6 +25,5 @@ export function barsFrom(snapshot: MeterSnapshot | null): Bars {
   const rms = norm(snapshot.dbfs);
   const peak = norm(snapshot.peakDbfs);
   if (rms === 0 && peak === 0) { return SILENT_BARS; }
-  const round = (v: number) => Math.round(v * 20) / 20;
   return [round(rms), round(peak), round((rms + peak) / 2)];
 }

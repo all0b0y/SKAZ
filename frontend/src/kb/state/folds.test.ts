@@ -19,10 +19,11 @@ describe('Folded blocks in chats (U2-a): one choice per block, kept across resta
   it('keeps only the newest choices and ignores a broken record', () => {
     const store = createFoldsStore(localStorage);
     for (let i = 0; i < FOLDS_MAX + 5; i += 1) { store.getState().setFolded(`study:${i}`, true); }
-    const kept = JSON.parse(localStorage.getItem(FOLDS_KEY)!) as Record<string, boolean>;
+    const kept: unknown = JSON.parse(localStorage.getItem(FOLDS_KEY)!);
+    if (typeof kept !== "object" || kept === null) { throw new Error("Missing stored folds"); }
     expect(Object.keys(kept)).toHaveLength(FOLDS_MAX);
-    expect(kept['study:0']).toBeUndefined();
-    expect(kept[`study:${FOLDS_MAX + 4}`]).toBe(true);
+    expect(Reflect.has(kept, 'study:0')).toBe(false);
+    expect(kept).toHaveProperty(`study:${FOLDS_MAX + 4}`, true);
     localStorage.setItem(FOLDS_KEY, '{not json');
     expect(createFoldsStore(localStorage).getState().isFolded('study:x', false)).toBe(false);
   });

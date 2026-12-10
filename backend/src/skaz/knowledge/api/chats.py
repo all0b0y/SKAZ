@@ -10,12 +10,13 @@ from collections.abc import Callable, Coroutine
 from dataclasses import replace
 from typing import Annotated, Any, cast
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from ...visual_transport041.runtime import VisualUnsupportedError
 from ..agents.registry import EngineUnavailable
+from ..agents.runtime_mode import bb_desktop_mode
 from ..agents.web import site_of
 from ..answer_blocks.part import BlockPart
 from ..chats.blocks import finish_drawing
@@ -49,6 +50,7 @@ from ..chats.resolve import tool_label
 from ..chats.service import ChatConflict, ChatService, ChatView, memory_view
 from ..errors import KnowledgeError
 from ..explore.discuss import discuss_badge, discuss_badges
+from ..mcp.bb_adoptions import recording_shell
 from ..permissions.broker import PermissionConflict
 from ..permissions.search_rules import ActiveRules, SearchRulesStore
 from ..permissions.store import ControlStore, PermissionRecord, QuestionRecord
@@ -56,7 +58,7 @@ from ..permissions.web_search import WebSearchRecord, WebSearchStore
 from ..service import KnowledgeService
 from ..store.database import MAX_DB_INT
 from ..study.service import StudyService
-from .chat_frames import list_answer_frames, pin_answer_frame
+from .chat_frames import list_answer_frames, pin_answer_frame, read_answer_frame
 from .deps import kb_call
 from .schemas import KbCitation, KbPageRef
 from .schemas_blocks import answer_block_part
@@ -145,6 +147,7 @@ class ChatRoute(APIRoute):
 
 router = APIRouter(prefix="/kb/chats", tags=["kb"], route_class=ChatRoute)
 router.add_api_route("/{chat_id}/answer-frames", list_answer_frames, methods=["GET"])
+router.add_api_route("/{chat_id}/messages/{message_id}/frames/{frame_id}", read_answer_frame, methods=["GET"])
 router.add_api_route(
     "/{chat_id}/messages/{message_id}/frames/{frame_id}/pin", pin_answer_frame, methods=["POST"],
 )
@@ -269,10 +272,13 @@ class Presenter:
         return KbMessage(
             id=message.id, seq=message.seq, role=message.role, created_at=message.created_at,
             engine=message.engine, model=message.model, state=message.state,
+            work_duration_ms=message.work_duration_ms,
             # P1: unfinished blocks in a recovered checkpoint remain unfinished.
             parts=[self.part(part) for part in parts],
-            failure=KbFailure(kind=message.failure.kind, message=message.failure.message,
-                              retry_at=message.failure.retry_at) if message.failure else None,
+            failure=KbFailure(
+                kind="other" if message.failure.kind == "context_limit" else message.failure.kind,
+                message=message.failure.message, retry_at=message.failure.retry_at, code=message.failure.code,
+            ) if message.failure else None,
             saved_page_id=message.saved_page_id,
             input=KbMessageInput(
                 text=given.text,
@@ -402,17 +408,33 @@ def to_input(body: KbSend | KbMessageEdit) -> MessageInput:
     )
 
 
+def _require_legacy_foreground() -> None:
+    if bb_desktop_mode():
+        raise ChatConflict("This chat uses the desktop agent service.", "BB_FOREGROUND_REQUIRED")
+
+
 # -- routes ---------------------------------------------------------------------------
 
 
 @router.get("")
 async def list_chats(chats: ChatsDep, q: Annotated[str | None, Query(max_length=300)] = None,
                      filter: KbChatFilter = "all", folder_id: str | None = None,
-                     limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = MAX_LIST) -> list[KbChatSummary]:
+                     limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = MAX_LIST,
+                     paged: bool = False, after_key: str | None = None,
+                     after_id: str | None = None, legacy_only: bool = False) -> list[KbChatSummary]:
     """Newest activity first; ``q`` searches chat titles and messages."""
-    views = await chats.list_chats(query=q, filter=filter, folder_id=folder_id, limit=limit)
+    if (after_key is None) != (after_id is None):
+        raise HTTPException(422, 'The cursor needs both its activity time and chat ID.')
+    views = await chats.list_chats(query=q, filter=filter, folder_id=folder_id, limit=limit,
+                                  paged=paged or after_id is not None, after_key=after_key,
+                                  after_id=after_id, legacy_only=legacy_only)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return [summary(view, badges.get(view.chat.id)) for view in views]
+
+
+@router.get('/count')
+async def chat_count(chats: ChatsDep, legacy_only: bool = False) -> int:
+    return await kb_call(chats.repo.count, legacy_only=legacy_only)
 
 
 @router.post("", status_code=201)
@@ -422,6 +444,13 @@ async def create_chat(chats: ChatsDep, body: KbChatCreate | None = None) -> KbCh
     if request.search_rules is not None:
         settings = await kb_call(SearchRulesStore(chats.kb.db, chats.kb.settings).global_rules)
         initial = request.search_rules.initial(settings)
+    if bb_desktop_mode() and request.recording_material_id is not None:
+        chat = await kb_call(
+            recording_shell, chats.kb, request.recording_material_id, request.title,
+            request.engine or chats.registry.default(), initial,
+        )
+        return await kb_call(full_chat, chats.kb, await chats.get(chat.id), chats.study)
+    _require_legacy_foreground()
     view = await chats.create(title=request.title, engine=request.engine, model=request.model,
                               effort=request.effort, recording_material_id=request.recording_material_id,
                               initial_search_rules=initial)
@@ -497,22 +526,26 @@ async def visual_preflight(body: KbVisualPreflightRequest, chats: ChatsDep) -> K
 
 
 @router.get("/events")
-async def chat_list_events(chats: ChatsDep, after: After = 0, wait: Wait = 0) -> KbChatListEvents:
+async def chat_list_events(chats: ChatsDep, after: After = 0, wait: Wait = 0,
+                           limit: Annotated[int | None, Query(ge=1, le=101)] = None) -> KbChatListEvents:
     """Changes of the chat list (answering / new answer / renamed …) after the cursor."""
-    views, cursor = await chats.list_events(after, wait)
+    views, cursor = await chats.list_events(after, wait, limit=limit)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return KbChatListEvents(chats=[summary(view, badges.get(view.chat.id)) for view in views], cursor=cursor)
 
 
 @router.get("/{chat_id}")
-async def read_chat(chat_id: str, chats: ChatsDep) -> KbChat:
-    return await kb_call(full_chat, chats.kb, await chats.get(chat_id), chats.study)
+async def read_chat(chat_id: str, chats: ChatsDep, legacy_only: bool = False) -> KbChat:
+    view = await (chats.get_legacy(chat_id) if legacy_only else chats.get(chat_id))
+    return await kb_call(full_chat, chats.kb, view, chats.study)
 
 
 @router.patch("/{chat_id}")
 async def change_chat(chat_id: str, body: KbChatPatch, chats: ChatsDep) -> KbChatSummary:
     """Rename, pin, or switch the agent/model/effort (a ``system`` message records the switch)."""
     changes = {name: getattr(body, name) for name in body.model_fields_set}
+    if changes.keys() & {"engine", "model", "effort"}:
+        _require_legacy_foreground()
     for name in ("title", "pinned", "engine"):
         if changes.get(name, ...) is None:
             del changes[name]
@@ -530,7 +563,7 @@ async def read_answers(chat_id: str, chats: ChatsDep) -> None:
     await chats.mark_read(chat_id)
 
 
-@router.post("/{chat_id}/messages", status_code=202)
+@router.post("/{chat_id}/messages", status_code=202, dependencies=[Depends(_require_legacy_foreground)])
 async def send_message(chat_id: str, body: KbSend, chats: ChatsDep) -> KbSendResult:
     """Starts the answer; follow it with ``GET /kb/chats/{id}/events``."""
     target = body.expected_target
@@ -556,19 +589,22 @@ async def stop_answer(chat_id: str, message_id: str, chats: ChatsDep) -> KbMessa
     return (await kb_call(_messages, chats.kb, [message], chats.study))[0]
 
 
-@router.post("/{chat_id}/messages/{message_id}/regenerate", status_code=202)
+@router.post("/{chat_id}/messages/{message_id}/regenerate", status_code=202,
+             dependencies=[Depends(_require_legacy_foreground)])
 async def regenerate_answer(chat_id: str, message_id: str, chats: ChatsDep) -> KbSendResult:
     """A new answer to the same question; the earlier answer stays."""
     return await kb_call(_send_result, chats.kb, await chats.regenerate(chat_id, message_id), chats.study)
 
 
-@router.post("/{chat_id}/messages/{message_id}/resume", status_code=202)
+@router.post("/{chat_id}/messages/{message_id}/resume", status_code=202,
+             dependencies=[Depends(_require_legacy_foreground)])
 async def resume_answer(chat_id: str, message_id: str, chats: ChatsDep) -> KbSendResult:
     """After an interrupted answer: the same question is answered again from the start."""
     return await kb_call(_send_result, chats.kb, await chats.resume(chat_id, message_id), chats.study)
 
 
-@router.post("/{chat_id}/messages/{message_id}/edit", status_code=202)
+@router.post("/{chat_id}/messages/{message_id}/edit", status_code=202,
+             dependencies=[Depends(_require_legacy_foreground)])
 async def edit_question(chat_id: str, message_id: str, body: KbMessageEdit, chats: ChatsDep) -> KbSendResult:
     """Your question, changed: every later message goes and it is answered again (409 while answering)."""
     edited = await chats.edit(chat_id, message_id, to_input(body))

@@ -13,14 +13,14 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const readEmptySearches = async () => list();
 const newStore = (read: () => Promise<KbSearches> = async () => list()) => exploreState({}, read);
 
 describe('EX3 explore state — what the page and the side list share', () => {
   it('gives one store per library, so the side list and the page read the same state', () => {
     const key = {};
-    const read = async () => list();
-    expect(exploreState(key, read)).toBe(exploreState(key, read));
-    expect(exploreState({}, read)).not.toBe(exploreState(key, read));
+      expect(exploreState(key, readEmptySearches)).toBe(exploreState(key, readEmptySearches));
+    expect(exploreState({}, readEmptySearches)).not.toBe(exploreState(key, readEmptySearches));
   });
 
   it('starts on the map at the top level with nothing picked', () => {
@@ -211,8 +211,9 @@ describe('EX3 explore state — watching the searches while someone shows them',
   });
 });
 
+const s = (extra: Partial<ReturnType<typeof searchFixture>>) => searchStatus(searchFixture('run-1', 'A', extra));
+
 describe('EX3 explore state — the status a search shows in the side list', () => {
-  const s = (extra: Partial<ReturnType<typeof searchFixture>>) => searchStatus(searchFixture('run-1', 'A', extra));
 
   it('says how far a running search has come', () => {
     expect(s({ state: 'running', found: 12 })).toEqual({ text: '12 found…', tone: 'run' });

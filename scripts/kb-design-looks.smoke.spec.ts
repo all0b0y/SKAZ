@@ -39,7 +39,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.reload();
       await page.waitForSelector('[aria-label="Sections"]', { timeout: 30_000 });
       await page.waitForTimeout(600);
-      expect(await page.evaluate(() => ({ ...document.documentElement.dataset }))).toMatchObject({ theme, ...look });
+      expect(await page.evaluate(() => Object.fromEntries(Object.entries(document.documentElement.dataset)))).toMatchObject({ theme, ...look });
       await page.screenshot({ path: path.join(shots, `${name}-${theme}.png`) });
       if (name === 'skaz' || name === 'lecture') {
         await page.keyboard.press('Meta+,');

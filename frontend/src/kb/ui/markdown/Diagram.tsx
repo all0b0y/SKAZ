@@ -65,7 +65,8 @@ export function mermaidSources(text: string): Array<string> {
 function shortError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   const lines = raw.split('\n').map((l) => l.trim()).filter((l) => l && l !== '^');
-  const text = lines.length > 1 ? `${lines[0]!.replace(/:$/, '')}: ${lines.at(-1)}` : (lines[0] ?? 'Unknown error');
+  const first = lines[0];
+  const text = lines.length > 1 && first !== undefined ? `${first.replace(/:$/, '')}: ${lines.at(-1)}` : (first ?? 'Unknown error');
   return text.length > ERROR_CHARS ? `${text.slice(0, ERROR_CHARS - 1)}…` : text;
 }
 
@@ -139,7 +140,7 @@ export function DiagramView({ source, preview = false }: { source: string; previ
   const fix = useContext(DiagramFixContext);
   const select = useContext(DiagramSelectContext);
   const canvas = useRef<HTMLDivElement>(null);
-  const prefix = `skaz-d${useId().replace(/[^a-zA-Z0-9]/g, '')}-`;
+  const prefix = `skaz-d${useId().replaceAll(/[^a-zA-Z0-9]/g, '')}-`;
   const [error, setError] = useState<string | null>(null);
   const [drawn, setDrawn] = useState(false);
   const [asked, setAsked] = useState<FixState>({ status: 'idle' });

@@ -64,7 +64,7 @@ function DeleteSummary({ preview }: { preview: KbPageDeletePreview }) {
           <li><b>{preview.user_notes === 1 ? 'Your note on this page' : `Your ${preview.user_notes} notes on this page`}</b> {preview.user_notes === 1 ? 'is' : 'are'} deleted with it.</li>
         )}
         <li>{preview.sources.length === 0 ? 'No materials are touched.'
-          : preview.sources.length === 1 ? `The source “${preview.sources[0]!.title}” stays in the library.`
+          : preview.sources.length === 1 && preview.sources[0] ? `The source “${preview.sources[0].title}” stays in the library.`
             : `Its ${preview.sources.length} sources stay in the library.`}</li>
       </ul>
       {preview.linking_pages.length > 0 && (

@@ -36,7 +36,9 @@ if TYPE_CHECKING:
     from ...visual_transport041.authorization import AuthorizedVisualPayload
 
 EngineId = Literal["codex", "claude_code", "hermes", "opencode"]
-FailureKind = Literal["limit", "auth", "incompatible", "network", "cancelled", "other"]
+FailureKind = Literal["limit", "context_limit", "auth", "incompatible", "network", "cancelled", "other"]
+FailureCode = Literal["HERMES_FALLBACK_POLICY_UNAVAILABLE"]
+HERMES_FALLBACK_POLICY_UNAVAILABLE: FailureCode = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
 Role = Literal["user", "assistant"]
 
 
@@ -220,6 +222,9 @@ class Failed:
     #: N6: the live session of a ``continue``/``revert`` plan can't be used (gone, locked, refused the
     #: revert); nothing was sent to the model. The caller may start a new seeded session instead.
     session_lost: bool = field(default=False, compare=False)
+    code: FailureCode | None = None
+    #: The outcome may include a dispatched job whose result could not be recovered.
+    retry_blocked: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)

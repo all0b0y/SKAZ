@@ -4,7 +4,7 @@ import { NewCardsRow } from '../study/StudySettingsRow';
 import { Banner, Button, Icon, Modal, PathText, Segmented } from '../ui';
 import { usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
-import type { TextSize, ThemePref } from '../state/prefs';
+import type { ThemePref } from '../state/prefs';
 import { useProblems } from '../shell/problems';
 import {
   AgentRow, AsrRow, BackgroundLinksRow, ChatModelRow, DecisionsRow, DefaultAgentRow, FindLinksNowRow, HealthPlates, KeyRow,
@@ -12,6 +12,7 @@ import {
   SpeechLanguagesRow, SpeechModelRow,
   TranslationRow, VersionRow,
   WikiLanguageRow, WikiModelNote, WikiModelRow, WikiSwitchRow,
+  AgentSetupHint,
 } from './LiveRows';
 import { EngineBadge } from '../ui/EngineBadge';
 import { ActivityLogRow } from './ActivityLog';
@@ -33,9 +34,8 @@ import { MeIntro, MeSkills, MeStorageNote, MeSwitchRow } from '../me/MeSection';
 import { MeGraphSection } from '../me/MeGraphSection';
 import { isGraphMe } from '../me/api';
 import { SearchRowControl, SearchRowList, SEARCH_ROWS } from '../searchRules/SearchSettings';
-import type { SearchRowId } from '../searchRules/SearchSettings';
 import { useSearchSettings } from '../searchRules/sites';
-import { AccentRow, BaseRow, DensityRow, MotionRow, PresetGallery, SoundsRow } from './Appearance';
+import { AccentRow, BaseRow, DensityRow, MotionRow, PresetGallery, SoundsRow, TextSizeRow } from './Appearance';
 import { OpenAlexKeyRow, ScienceJournalRow, ScienceSwitchRow, WeeklyCheckRow } from './SearchSection';
 
 /**
@@ -45,7 +45,7 @@ import { OpenAlexKeyRow, ScienceJournalRow, ScienceSwitchRow, WeeklyCheckRow } f
 function RowControl({ row }: { row: RowDef }) {
   const { prefs } = useServices();
   const theme = usePrefs((s) => s.theme);
-  const textSize = usePrefs((s) => s.textSize);
+
   const library = useLibrary((s) => s.library);
   const setLibrarySetupOpen = useUi((s) => s.setLibrarySetupOpen);
   switch (row.id) {
@@ -91,7 +91,7 @@ function RowControl({ row }: { row: RowDef }) {
     case 'openalex-key': return <OpenAlexKeyRow label={row.label} />;
     case 'science-journal': return <ScienceJournalRow />;
     case 'weekly-check': return <WeeklyCheckRow label={row.label} />;
-    case 'search-beta': case 'search-never': case 'search-only': case 'search-prefer': return <SearchRowControl id={row.id as SearchRowId} label={row.label} />;
+    case 'search-beta': case 'search-never': case 'search-only': case 'search-prefer': return <SearchRowControl id={row.id} label={row.label} />;
     // N6 decision 9: a statement, nothing to switch (no "one-off sessions" option).
     case 'p-sessions': return null;
     case 'lib-folder':
@@ -126,11 +126,8 @@ function RowControl({ row }: { row: RowDef }) {
         <Segmented<ThemePref> label="Theme" value={theme} size="sm" onChange={(v) => prefs.getState().set({ theme: v })}
           options={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
       );
-    case 'text-size':
-      return (
-        <Segmented<TextSize> label="Text size" value={textSize} size="sm" onChange={(v) => prefs.getState().set({ textSize: v })}
-          options={[{ value: 's', label: 'S', name: 'Small' }, { value: 'm', label: 'M', name: 'Medium' }, { value: 'l', label: 'L', name: 'Large' }]} />
-      );
+    case 'text-size': return <TextSizeRow field="textSize" label={row.label} />;
+    case 'chat-text-size': return <TextSizeRow field="chatTextSize" label={row.label} />;
     case 'base': return <BaseRow />;
     case 'accent': return <AccentRow />;
     case 'density': return <DensityRow />;
@@ -164,23 +161,27 @@ function PickerModelsRow() {
   return <Button size="sm" icon="editModels" onClick={() => openEditModels()}>Edit models…</Button>;
 }
 
-const ENGINE_OF_ROW: Record<string, EngineId | undefined> = {
-  'agent-codex': 'codex', 'agent-claude': 'claude_code', 'agent-hermes': 'hermes', 'agent-opencode': 'opencode',
-  'skill-codex': 'codex', 'skill-claude': 'claude_code', 'skill-hermes': 'hermes', 'skill-opencode': 'opencode',
-};
+const ENGINE_OF_ROW = new Map<string, EngineId>([
+  ['agent-codex', 'codex'], ['agent-claude', 'claude_code'], ['agent-hermes', 'hermes'], ['agent-opencode', 'opencode'],
+  ['skill-codex', 'codex'], ['skill-claude', 'claude_code'], ['skill-hermes', 'hermes'], ['skill-opencode', 'opencode'],
+]);
 
 function Row({ row }: { row: RowDef }) {
   const labelId = useId();
+  const engine = ENGINE_OF_ROW.get(row.id);
+  const searchRow = SEARCH_ROWS.find((id) => id === row.id);
+  const native = typeof window.skaz?.bbProvider === 'function';
+  if (native && (row.id === 'agent-claude' || row.id === 'agent-updates' || row.id === 'skill-claude')) { return null; }
   return (
     <div className="kb-srow" data-row={row.id} role="group" aria-labelledby={labelId}>
       <div className="kb-srow__text">
-        <div id={labelId} className="kb-srow__label">{ENGINE_OF_ROW[row.id] && <EngineBadge engine={ENGINE_OF_ROW[row.id]!} />}{row.label}</div>
+        <div id={labelId} className="kb-srow__label">{engine && <EngineBadge engine={engine} />}{row.label}</div>
         {row.hint && <div className="kb-srow__hint">{row.hint}</div>}
         {row.id === 'wiki-model' && <WikiModelNote />}
       </div>
       <div className="kb-srow__control"><RowControl row={row} /></div>
-      {row.id === 'agent-hermes' && <HermesProviders />}
-      {(SEARCH_ROWS as ReadonlyArray<string>).includes(row.id) && <SearchRowList id={row.id as SearchRowId} />}
+      {!native && row.id === 'agent-hermes' && <HermesProviders />}
+      {searchRow && <SearchRowList id={searchRow} />}
     </div>
   );
 }
@@ -188,7 +189,7 @@ function Row({ row }: { row: RowDef }) {
 function groupsOf(rows: ReadonlyArray<RowDef>): Array<{ title: string; rows: Array<RowDef> }> {
   const out: Array<{ title: string; rows: Array<RowDef> }> = [];
   for (const row of rows) {
-    const last = out[out.length - 1];
+    const last = out.at(-1);
     if (last && last.title === row.group) { last.rows.push(row); }
     else { out.push({ title: row.group, rows: [row] }); }
   }
@@ -224,7 +225,10 @@ function StorageBanner() {
         actions={(
           <>
             <Button size="sm" variant="fill" icon="retry" busy={busy}
-              onClick={async () => { setBusy(true); await store.getState().retry(); setBusy(false); }}>Try again</Button>
+              onClick={() => {
+                  setBusy(true);
+                  void store.getState().retry().then(() => setBusy(false));
+                }}>Try again</Button>
             <Button size="sm" onClick={() => setLibrarySetupOpen(true)}>Choose another place</Button>
           </>
         )}>
@@ -271,6 +275,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
       {groupsOf(rows).map((g, i) => (
         <section key={`${g.title}-${i}`} className="kb-sgroup" aria-label={g.title || undefined}>
           {g.title && <h4 className="kb-sgroup__title">{g.title}</h4>}
+          {section === 'conn' && g.title === 'Agent' && <AgentSetupHint />}
           {g.rows.map((row) => <Row key={row.id} row={row} />)}
         </section>
       ))}
@@ -337,7 +342,10 @@ export function SettingsModal() {
             />
           </div>
           <select className="kb-settings__section" aria-label="Settings section" value={results ? '' : section}
-            onChange={(event) => { setQuery(''); setSection(event.target.value as typeof section); }}>
+            onChange={(event) => {
+              const next = NAV.flatMap((group) => group.items).find((item) => item.id === event.target.value);
+              if (next) { setQuery(''); setSection(next.id); }
+            }}>
             {results && <option value="" disabled>Search results</option>}
             {NAV.map((group) => <optgroup key={group.group} label={group.group}>
               {group.items.map((item) => <option key={item.id} value={item.id}>
@@ -385,7 +393,10 @@ export function SettingsModal() {
               ) : groupsOf(results.map((r) => ({ ...r, group: SECTION_LABEL[r.section] }))).map((g) => (
                 <section key={g.title} className="kb-sgroup" aria-label={g.title}>
                   <h4 className="kb-sgroup__title">{g.title}</h4>
-                  {g.rows.map((row) => <Row key={row.id} row={ROWS.find((r) => r.id === row.id)!} />)}
+                  {g.rows.map(({ id }) => {
+                    const row = ROWS.find((r) => r.id === id);
+                    return row && <Row key={id} row={row} />;
+                  })}
                 </section>
               ))}
             </>

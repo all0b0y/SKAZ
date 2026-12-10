@@ -12,6 +12,8 @@ import { createAgentsStore } from './agents';
 import type { AgentsActions, AgentsData, AgentsStore } from './agents';
 import { createAgentUpdatesStore } from './agentUpdates';
 import type { AgentUpdatesActions, AgentUpdatesData, AgentUpdatesStore } from './agentUpdates';
+import { createBbSendIdentity } from './bbSendIdentity';
+import { connectBbChats } from './bbChats';
 import { createChatsStore } from './chats';
 import type { ChatsActions, ChatsData, ChatsStore } from './chats';
 import { createComposerBus } from './composer';
@@ -35,7 +37,7 @@ type OptionalBridge = 'chooseStorageRoot' | 'getBackendStatus' | 'onBackendStatu
   | 'openNative' | 'sendNativeAudio' | 'endNative' | 'onNativeFailure' | 'reportCaptureState'
   | 'chooseAudioFile' | 'systemAudioSupported' | 'mediaAccess' | 'chooseExportFolder' | 'showInFinder' | 'openInObsidian'
   | 'updateState' | 'checkForUpdates' | 'prepareUpdate' | 'cancelUpdate' | 'installUpdate' | 'onUpdateState'
-  | 'getCloseQuits' | 'setCloseQuits';
+  | 'getCloseQuits' | 'setCloseQuits' | 'bbStatus' | 'bbChat' | 'bbProvider' | 'bbCapability' | 'bbWatch' | 'onBbChanged' | 'bbExportItems';
 
 export type KbBridge = Pick<BridgeApi, 'request'> & Partial<Pick<BridgeApi, OptionalBridge>>;
 
@@ -69,6 +71,8 @@ function defaultCapture(bridge: KbServices['bridge']): CaptureFactory | null {
   return () => nativeCapture(bridge as Parameters<typeof nativeCapture>[0]);
 }
 
+const agentStates = (a: KbAgents | null) => a?.agents.map((x) => `${x.id}:${x.state}`).join(',') ?? '';
+
 export function createServices(
   bridge: KbServices['bridge'],
   storage: Storage | null = safeStorage(),
@@ -88,6 +92,9 @@ export function createServices(
       if (shows) { closeDoc(); }
     },
   });
+  if (bridge.bbChat) {
+    connectBbChats(chats, bridge.bbChat, client, bridge, createBbSendIdentity(storage, () => library.getState().library?.library_id ?? null));
+  }
   const recording = createRecordingStore({
     client, bridge, ui,
     capture: options.capture !== undefined ? options.capture : defaultCapture(bridge),
@@ -97,7 +104,6 @@ export function createServices(
   const settings = createSettingsStore(client);
   // 0.3.1 H: whether an agent's answers carry a SKAZ skill follows its state (installed, updated,
   // checked) — re-read the skills already on screen when an agent's state changes, no reopening.
-  const agentStates = (a: KbAgents | null) => a?.agents.map((x) => `${x.id}:${x.state}`).join(',') ?? '';
   agents.subscribe((next, prev) => {
     const loaded = settings.getState().skills;
     if (agentStates(next.agents) === agentStates(prev.agents) || (!loaded.value && !loaded.error)) { return; }

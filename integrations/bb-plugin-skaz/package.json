@@ -1,0 +1,19 @@
+{
+  "name": "bb-plugin-skaz",
+  "version": "0.4.2",
+  "private": true,
+  "type": "module",
+  "description": "Connect the SKAZ tool registry to private BB threads.",
+  "engines": {
+    "bb": "0.51.1",
+    "bbPluginSdk": "0.6.252"
+  },
+  "bb": {
+    "name": "SKAZ",
+    "description": "Connect the SKAZ tool registry to private BB threads.",
+    "server": "./server.mjs",
+    "branding": {
+      "icon": "Plug02"
+    }
+  }
+}

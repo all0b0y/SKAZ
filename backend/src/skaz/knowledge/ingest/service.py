@@ -30,6 +30,7 @@ from .budget import BUDGET_REACHED, BudgetReached, paused_follow_ups
 from .execution import ProcessingProfile, current_execution, execution_scope, stored_scope
 from .jobs import (
     AGENT_UNAVAILABLE,
+    CONTEXT_LIMIT,
     ENGINE_LIMIT,
     INTERRUPTED_REASON,
     QUEUED_KINDS,
@@ -582,7 +583,9 @@ class IngestService:
                 else:
                     await disk_call(lambda: self.jobs.finish(
                         job_id, state, error=error or None,
-                        error_code=code if state in ("failed", "paused") else None))
+                        error_code=code if state in ("failed", "paused") else None,
+                        partial_wiki=active.run.partial_wiki()
+                        if code == CONTEXT_LIMIT and active.run is not None else ()))
                 await disk_call(self._notify_blocked, job_id, active)
             finally:
                 self._active.pop(job_id, None)

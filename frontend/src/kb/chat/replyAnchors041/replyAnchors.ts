@@ -130,7 +130,7 @@ function activeIdOf(ids: ReadonlyArray<ReplyId>, measurements: Partial<Record<Re
   const first = ids[0];
   if (first === undefined) { return null; }
   if (view === null) { return first; }
-  if (distanceToBottom(view) < ACTIVE_PIN_SLACK_PX) { return ids[ids.length - 1] ?? first; }
+  if (distanceToBottom(view) < ACTIVE_PIN_SLACK_PX) { return ids.at(-1) ?? first; }
   const line = view.scrollTop + READING_LINE_PX;
   let active: ReplyId | null = null;
   let top = -Infinity;

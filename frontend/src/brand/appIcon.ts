@@ -26,8 +26,13 @@ interface Appearance {
   readonly folders: Readonly<Record<FolderColour, string>>;
 }
 
+interface IconPalette {
+  readonly default: Appearance;
+  readonly dark: Appearance;
+}
+
 /** Decision 38 palette (mockup `icon-final-v36.html`, `const T`). */
-export const APP_ICON_PALETTE: { readonly default: Appearance; readonly dark: Appearance } = {
+export const APP_ICON_PALETTE: IconPalette = {
   default: {
     plate: ['#FFFFFB', '#E9E7DF'],
     tree: '#2C2E31',
@@ -124,8 +129,8 @@ export function rootsSvg(layer: RootLayer): string {
 
 /** `#RRGGBB` → Icon Composer's `srgb:r,g,b,a`. */
 export function srgb(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255);
-  return `srgb:${r!.toFixed(5)},${g!.toFixed(5)},${b!.toFixed(5)},1.00000`;
+  const channels = [1, 3, 5].map((i) => (Number.parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(5));
+  return `srgb:${channels.join(',')},1.00000`;
 }
 
 type Pick = (appearance: Appearance) => string;
@@ -146,10 +151,11 @@ function fill(pick: Pick) {
 
 /** File name → SVG text for `build/icon.icon/Assets`. */
 export function iconAssets(): Record<string, string> {
-  const assets: Record<string, string> = { 'tree.svg': treeSvg() };
-  for (const { colour } of GROVE_CROWNS) { assets[`grove-${colour}.svg`] = groveSvg(colour); }
-  for (const layer of ROOT_LAYERS) { assets[`${layer.name}.svg`] = rootsSvg(layer); }
-  return assets;
+  return Object.fromEntries([
+    ['tree.svg', treeSvg()],
+    ...GROVE_CROWNS.map(({ colour }) => [`grove-${colour}.svg`, groveSvg(colour)] as const),
+    ...ROOT_LAYERS.map((layer) => [`${layer.name}.svg`, rootsSvg(layer)] as const),
+  ]);
 }
 
 /** `build/icon.icon/icon.json`. Groups and layers are listed front to back. */

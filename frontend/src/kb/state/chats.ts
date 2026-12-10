@@ -5,14 +5,20 @@ import type { EngineId } from '../api/names';
 import type { KbChatSearchRules } from '../api/searchRules';
 import { errorText, KbApiError } from '../api/client';
 import type { KbClient } from '../api/client';
+import { hermesPolicyRefusal, HERMES_POLICY_UNAVAILABLE_TEXT } from '../api/hermesPolicy';
 import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
 import { adjacentSelection } from '../shell/chatTabs041';
 import type { CloseResult, ReadingAnchor } from '../shell/chatTabs041';
 import { answerQuestion, decidePermission, isWaitingPart, partsOf, undoPermission } from '../api/permissions';
-import type { AnyMessagePart, KbChatEventP, KbChatSummaryP, KbPermissionDecision, KbPermissionPart, KbQuestionAnswer, KbQuestionPart } from '../api/permissions';
+import type { AnyMessagePart, KbChatSummaryP, KbPermissionDecision, KbPermissionPart, KbQuestionAnswer, KbQuestionPart } from '../api/permissions';
 
 export interface OpenChat {
+  bbSource?: 'bb' | 'adoptable' | 'legacy' | 'archive';
+  bbRetryMessageId?: string;
+  bbAdoptionChoice?: AgentChoice;
+  bbExpanded?: boolean;
+  bbOlder?: import('../../api/bbChat').BbChatCursor | null;
   chat: KbChat | null;
   load: Load;
   error: string | null;
@@ -28,8 +34,15 @@ export interface AgentChoice {
   effort: string | null;
 }
 
+type DraftGroup = { id: string; name: string };
+
+type SendResult = { ok: true; value: string } | {
+  ok: false; error: string; visualRefusal?: KbVisualPreflightResponse; policyRefused?: true;
+};
+
 export interface ChatsData {
   list: Array<KbChatSummary>;
+  listTotal: number;
   listLoad: Load;
   listError: string | null;
   listCursor: number;
@@ -48,6 +61,7 @@ export interface ChatsData {
   chats: Record<string, OpenChat>;
   /** Agent/model/effort picked for the new chat before its first message. */
   draftAgent: AgentChoice | null;
+  draftGroup: DraftGroup | null;
   /** Search and source choices for New chat, kept in memory until its first send. */
   draftSearchRules: KbChatSearchRules | null;
   /** How the user answered a permission request in this window (to say «Allowed in this chat»). */
@@ -60,7 +74,7 @@ export interface ChatsActions {
   loadList: () => Promise<void>;
   /** Keep the list live (answering / new answer indicators). Returns stop. */
   startListPoll: () => () => void;
-  open: (id: string | null) => void;
+  open: (id: string | null, draftGroup?: DraftGroup) => void;
   selectTab: (chatId: string) => boolean;
   closeTab: (chatId: string) => CloseResult;
   reopenLastTab: () => string | null;
@@ -71,14 +85,20 @@ export interface ChatsActions {
   load: (id: string) => Promise<void>;
   /** Follow one chat's events (streamed text, states, title). Returns stop. */
   follow: (id: string) => () => void;
-  /** Create the chat if needed (or always, with `newChat`), then send. Resolves with the chat id. */
+  loadOlder?: (id: string) => Promise<ActionResult>;
+  /** Create the chat if needed, then send. A Hermes receipt alone does not commit the draft. */
   send: (input: KbMessageInput, context: KbOpenContext, options?: {
     newChat?: boolean;
+    /** The caller opens the new chat only when its draft is no longer needed (Search). */
+    deferOpen?: boolean;
     draftChatId?: string | null;
+    recordingMaterialId?: string;
     onDraftChatCreated?: (chatId: string) => void;
+    /** SKAZ recorded this turn; its outcome is not known yet. The next draft can be edited. */
+    onAwaitingOutcome?: () => void;
     initialAgent?: AgentChoice | null;
     expectedTarget?: AgentChoice;
-  }) => Promise<ActionResult<string> & { visualRefusal?: KbVisualPreflightResponse }>;
+  }) => Promise<SendResult>;
   stop: (chatId: string, messageId: string, intent?: 'answer' | 'shaping') => Promise<ActionResult>;
   regenerate: (chatId: string, messageId: string) => Promise<ActionResult>;
   /** Your question changed in place: the messages after it go and it is answered again (409 while answering). */
@@ -110,7 +130,23 @@ export interface ChatsActions {
 
 export type ChatsStore = StoreApi<ChatsData & ChatsActions>;
 
+async function act<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (error) {
+    return { ok: false, error: errorText(error) };
+  }
+}
+
 const byUpdated = (a: KbChatSummary, b: KbChatSummary) => b.updated_at.localeCompare(a.updated_at);
+
+const RECENT_CHATS = 50;
+const PINNED_PREVIEW = 8;
+function sidebarSummaries(rows: Array<KbChatSummary>): Array<KbChatSummary> {
+  const sorted = [...new Map(rows.map((c) => [c.id, c])).values()].sort(byUpdated);
+  let pinned = 0, recent = 0;
+  return sorted.filter((c) => c.pinned ? ++pinned <= PINNED_PREVIEW : ++recent <= RECENT_CHATS);
+}
 
 function summaryOf(chat: KbChat): KbChatSummary {
   const { messages: _m, cursor: _c, ...rest } = chat;
@@ -121,8 +157,8 @@ function summaryOf(chat: KbChat): KbChatSummary {
 export function latestStreamingAnswer(chat: Pick<KbChat, 'messages'> | null) {
   if (!chat) { return null; }
   for (let i = chat.messages.length - 1; i >= 0; i--) {
-    const message = chat.messages[i]!;
-    if (message.role === 'assistant' && message.state === 'streaming') { return message; }
+    const message = chat.messages[i];
+    if (message?.role === 'assistant' && message.state === 'streaming') { return message; }
   }
   return null;
 }
@@ -204,7 +240,8 @@ export function replacePart(messages: Array<KbMessage>, part: AnyMessagePart, me
   const id = tool ? part.call_id : 'id' in part ? part.id : null;
   if (!id || (tool && !messageId)) { return null; }
   for (let i = 0; i < messages.length; i += 1) {
-    const m = messages[i]!;
+    const m = messages[i];
+    if (!m) { continue; }
     if (messageId && m.id !== messageId) { continue; }
     const at = partsOf(m).findIndex((p) => tool ? p.type === 'tool' && p.call_id === id
       : p.type === part.type && 'id' in p && p.id === id);
@@ -270,7 +307,7 @@ export function applyEvents(chat: KbChat, events: Array<KbChatEvent>): KbChat {
   let messages = chat.messages;
   let title = chat.title;
   for (const event of events) {
-    const e = event as KbChatEventP;
+    const e = event;
     if (e.type === 'part_update') {
       if (e.part) { messages = replacePart(messages, e.part, e.message_id) ?? messages; }
       continue;
@@ -291,11 +328,12 @@ export function applyEvents(chat: KbChat, events: Array<KbChatEvent>): KbChat {
     }
     const i = messages.findIndex((m) => m.id === e.message_id);
     if (i < 0) { continue; }
-    const m = messages[i]!;
+    const m = messages[i];
+    if (!m) { continue; }
     let next: KbMessage = m;
     if (e.type === 'delta' && e.text) {
       const parts = m.parts.slice();
-      const last = parts[parts.length - 1];
+      const last = parts.at(-1);
       if (last && last.type === 'text') { parts[parts.length - 1] = { type: 'text', text: last.text + e.text }; }
       else { parts.push({ type: 'text', text: e.text }); }
       next = { ...m, parts };
@@ -314,10 +352,46 @@ export function applyEvents(chat: KbChat, events: Array<KbChatEvent>): KbChat {
 export function createChatsStore(client: KbClient): ChatsStore {
   return createStore<ChatsData & ChatsActions>()((set, get, store) => {
     let beforeSwitch: ((outgoingId: string | null) => void) | null = null;
+    const lastSendReceipt = new Map<string, { userId: string; answerId: string }>();
+    const feeds = new Map<string, { readers: number; stop: () => void }>();
+    const retainFeed = (id: string, start: () => () => void) => {
+      const feed = feeds.get(id) ?? { readers: 0, stop: start() };
+      feeds.set(id, feed);
+      feed.readers++;
+      let released = false;
+      return () => {
+        if (released) { return; }
+        released = true;
+        if (--feed.readers === 0) {
+          feed.stop();
+          feeds.delete(id);
+        }
+      };
+    };
+    const awaitHermesOutcome = (id: string, answerId: string) => new Promise<SendResult>((resolve) => {
+      // Share the chat's feed with the screen. Leaving a tab must not lose the result of its send.
+      const release = get().follow(id);
+      const check = (s: ChatsData) => {
+        const open = s.chats[id];
+        const answer = open?.chat?.messages.find((message) => message.id === answerId);
+        // A real agent question/permission can only be raised after the turn has started. Let the
+        // user answer it. A snapshot without this ID is not a verdict on the send.
+        if (open && (!answer || (answer.state === 'streaming' && !partsOf(answer).some(isWaitingPart)))) { return; }
+        unsubscribe();
+        release();
+        if (!answer) { resolve({ ok: false, error: 'Couldn’t confirm the request. Your draft was kept.' }); return; }
+        const refusal = hermesPolicyRefusal(answer);
+        resolve(refusal ? { ok: false, error: refusal.message || HERMES_POLICY_UNAVAILABLE_TEXT, policyRefused: true }
+          : { ok: true, value: id });
+      };
+      const unsubscribe = store.subscribe(check);
+      check(get());
+    });
     const putChat = (chat: KbChat) => {
       set((s) => ({
         chats: { ...s.chats, [chat.id]: { chat, load: 'ready', error: null } },
-        list: [summaryOf(chat), ...s.list.filter((c) => c.id !== chat.id)].sort(byUpdated),
+        list: sidebarSummaries([summaryOf(chat), ...s.list.filter((c) => c.id !== chat.id)]),
+        listTotal: s.list.some((c) => c.id === chat.id) ? s.listTotal : s.listTotal + 1,
       }));
     };
     const patchSummary = (id: string, patch: Partial<KbChatSummary>) => {
@@ -365,16 +439,9 @@ export function createChatsStore(client: KbClient): ChatsStore {
         for (const p of partsOf(m)) { if (p.type === 'question' && p.status === 'pending') { putPart(chatId, { ...p, status: 'superseded' }); } }
       }
     };
-    const act = async <T,>(fn: () => Promise<T>): Promise<ActionResult<T>> => {
-      try {
-        return { ok: true, value: await fn() };
-      } catch (error) {
-        return { ok: false, error: errorText(error) };
-      }
-    };
-
     return {
       list: [],
+      listTotal: 0,
       listLoad: 'idle',
       listError: null,
       listCursor: 0,
@@ -386,6 +453,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
       readingAnchors: {},
       chats: {},
       draftAgent: null,
+      draftGroup: null,
       draftSearchRules: null,
       decisions: {},
       permissionDecisionsInFlight: {},
@@ -393,15 +461,19 @@ export function createChatsStore(client: KbClient): ChatsStore {
       loadList: async () => {
         set({ listLoad: get().listLoad === 'ready' ? 'ready' : 'loading', listError: null });
         try {
-          const list = await client.call('GET /kb/chats');
-          set({ list: [...list].sort(byUpdated), listLoad: 'ready' });
+          const [recent, pinned, total] = await Promise.all([
+            client.call('GET /kb/chats', { query: { limit: RECENT_CHATS } }),
+            client.call('GET /kb/chats', { query: { limit: PINNED_PREVIEW, filter: 'pinned' } }),
+            client.call('GET /kb/chats/count'),
+          ]);
+          set({ list: sidebarSummaries([...recent, ...pinned]), listTotal: total, listLoad: 'ready' });
         } catch (error) {
           set({ listLoad: 'error', listError: errorText(error) });
         }
       },
 
       startListPoll: () => longPoll(async (cursor, wait, signal) => {
-        const res = await client.call('GET /kb/chats/events', { query: { after: cursor, wait } });
+        const res = await client.call('GET /kb/chats/events', { query: { after: cursor, wait, limit: RECENT_CHATS } });
         if (signal.aborted) { return { cursor, changed: false }; }
         if (res.chats.length) {
           set((s) => {
@@ -430,25 +502,27 @@ export function createChatsStore(client: KbClient): ChatsStore {
                     title: c.title,
                     pinned: c.pinned,
                     unread: c.unread,
-                    ...(useSummary
-                      ? { state: c.state, waiting_for_user: (c).waiting_for_user }
-                      : {}),
+                    ...(useSummary && { state: c.state, waiting_for_user: (c).waiting_for_user }),
                   },
                 };
               }
             }
-            return { list: [...byId.values()].sort(byUpdated), chats };
+            return { list: sidebarSummaries([...byId.values()]), chats };
           });
+        }
+        if (res.cursor !== cursor && cursor !== 0) {
+          const total = await client.call('GET /kb/chats/count');
+          if (!signal.aborted) { set({ listTotal: total }); }
         }
         set({ listCursor: res.cursor });
         return { cursor: res.cursor, changed: res.chats.length > 0 };
       }, get().listCursor),
 
-      open: (id) => {
+      open: (id, draftGroup) => {
         const prevId = get().currentId;
         if (prevId && prevId !== id) { beforeSwitch?.(prevId); }
         if (!id) {
-          set({ currentId: null, allTabsClosed: false });
+          set({ currentId: null, allTabsClosed: false, draftGroup: draftGroup ?? null });
           return;
         }
         set((s) => {
@@ -536,21 +610,38 @@ export function createChatsStore(client: KbClient): ChatsStore {
       },
 
       load: async (id) => {
+        const receiptAtStart = lastSendReceipt.get(id);
+        const cursorAtStart = get().chats[id]?.chat?.cursor;
         set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], chat: s.chats[id]?.chat ?? null, load: 'loading', error: null } } }));
         try {
           const chat = await client.call('GET /kb/chats/{chat_id}', { path: { chat_id: id } });
           set((s) => {
-            const activity = s.chats[id]?.backgroundActivity;
-            const stalePermissionIds = s.chats[id]?.stalePermissionIds;
+            const open = s.chats[id];
+            if (!open) { return s; } // The chat was explicitly removed while reading it.
+            const receipt = lastSendReceipt.get(id);
+            const current = open.chat;
+            const missedReceipt = receipt && receipt !== receiptAtStart &&
+              (!chat.messages.some((m) => m.id === receipt.userId) || !chat.messages.some((m) => m.id === receipt.answerId));
+            // A GET can predate a persisted POST pair or overlap a newer detail response. A lower
+            // cursor is still allowed for an in-order read after a backend restart.
+            if (current && (missedReceipt || (current.cursor !== cursorAtStart && chat.cursor < current.cursor))) {
+              return { chats: { ...s.chats, [id]: { ...open, load: 'ready', error: null } } };
+            }
+            const { backgroundActivity: activity, stalePermissionIds } = open;
             return { chats: { ...s.chats, [id]: { chat, load: 'ready', error: null,
               stalePermissionIds, backgroundActivity: activity && unmatchedActivity(chat, activity, stalePermissionIds) } } };
           });
         } catch (error) {
-          set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], chat: s.chats[id]?.chat ?? null, load: 'error', error: errorText(error) } } }));
+          set((s) => {
+            const open = s.chats[id];
+            if (!open) { return s; }
+            const overtaken = open.chat && (lastSendReceipt.get(id) !== receiptAtStart || open.chat.cursor !== cursorAtStart);
+            return { chats: { ...s.chats, [id]: { ...open, load: overtaken ? 'ready' : 'error', error: overtaken ? null : errorText(error) } } };
+          });
         }
       },
 
-      follow: (id) => longPoll(async (_cursor, wait, signal) => {
+      follow: (id) => retainFeed(id, () => longPoll(async (_cursor, wait, signal) => {
         const open = get().chats[id];
         if (!open?.chat) { return { cursor: 0, changed: false }; }
         const after = open.chat.cursor;
@@ -558,7 +649,14 @@ export function createChatsStore(client: KbClient): ChatsStore {
         if (signal.aborted) { return { cursor: after, changed: false }; }
         const now = get().chats[id];
         if (!now?.chat) { return { cursor: res.cursor, changed: false }; }
-        const fresh = res.events.filter((e) => e.seq > now.chat!.cursor);
+        const current = now.chat;
+        if (res.cursor < after && current.cursor === after) {
+          // A process restart can rebase the feed. Read the canonical snapshot rather than
+          // discarding a refusal as an old event, or interpreting cursor movement as acceptance.
+          await get().load(id);
+          return { cursor: res.cursor, changed: true };
+        }
+        const fresh = res.events.filter((e) => e.seq > current.cursor);
         if (fresh.length) {
           const chat = applyEvents(now.chat, fresh);
           // A replay of the same streaming answer can update its text without advancing activity.
@@ -575,12 +673,13 @@ export function createChatsStore(client: KbClient): ChatsStore {
           }));
         }
         return { cursor: res.cursor, changed: fresh.length > 0 };
-      }, 0),
+      }, 0)),
 
       send: async (input, context, options = {}) => {
         let id = options.draftChatId !== undefined ? options.draftChatId : options.newChat ? null : get().currentId;
         if (!id) {
-          const draft = options.expectedTarget ?? get().draftAgent ?? (options.newChat ? null : options.initialAgent ?? null);
+          const draft = options.expectedTarget ?? (options.newChat
+            ? options.initialAgent ?? get().draftAgent : get().draftAgent ?? options.initialAgent);
           const rules = options.newChat ? null : get().draftSearchRules;
           const scoped = options.draftChatId === null;
           let activate = !scoped || (get().currentId === null && !get().allTabsClosed);
@@ -590,25 +689,26 @@ export function createChatsStore(client: KbClient): ChatsStore {
           }) : undefined;
           try {
             const chat = await client.call('POST /kb/chats', {
-              body: { ...(draft ? { engine: draft.engine, model: draft.model, effort: draft.effort } : {}),
-                ...(rules ? { search_rules: { web: rules.web, sources_only: rules.sources_only,
-                  sources: rules.sources.map((s) => s.id), excluded: rules.excluded.map((s) => s.id), as_global: false } } : {}) },
+              body: { ...(draft && { engine: draft.engine, model: draft.model, effort: draft.effort }),
+                ...(rules && { search_rules: { web: rules.web, sources_only: rules.sources_only,
+                  sources: rules.sources.map((s) => s.id), excluded: rules.excluded.map((s) => s.id), as_global: false } }) },
             });
             putChat(chat);
             id = chat.id;
             const prevId = get().currentId;
-            if (activate && prevId && prevId !== id) { beforeSwitch?.(prevId); }
+            if (!options.deferOpen && activate && prevId && prevId !== id) { beforeSwitch?.(prevId); }
             // Creation commits before message admission. Move draft ownership even when its tab stays inactive.
             options.onDraftChatCreated?.(id);
             // A chat asked from ⌘K leaves New chat's own agent choice alone.
             set((s) => {
+              if (options.deferOpen) { return s; }
               if (!activate) {
-                return s.allTabsClosed || s.openTabIds.includes(id!) ? s : { openTabIds: [...s.openTabIds, id!] };
+                return s.allTabsClosed || s.openTabIds.includes(chat.id) ? s : { openTabIds: [...s.openTabIds, chat.id] };
               }
-              const nextOpenIds = s.openTabIds.includes(id!) ? s.openTabIds : [...s.openTabIds, id!];
-              const nextHistory = s.closedTabHistory.filter((x) => x !== id);
+              const nextOpenIds = s.openTabIds.includes(chat.id) ? s.openTabIds : [...s.openTabIds, chat.id];
+              const nextHistory = s.closedTabHistory.filter((x) => x !== chat.id);
               return {
-                currentId: id,
+                currentId: chat.id,
                 openTabIds: nextOpenIds,
                 closedTabHistory: nextHistory,
                 lastClosedTabId: nextHistory.at(-1) ?? null,
@@ -624,14 +724,16 @@ export function createChatsStore(client: KbClient): ChatsStore {
           }
         }
         const chatId = id;
+        const answeringId = latestStreamingAnswer(get().chats[chatId]?.chat ?? null)?.id;
         let settled = false;
         // A microtask, not now: the click that sent it finishes its own render first (the Send arrow,
         // Resend's turn), then the question shows — still before the next frame.
         queueMicrotask(() => {
-          const shown = get().chats[chatId]?.chat;
+          const open = get().chats[chatId];
+          const shown = open?.chat;
           if (settled || !shown) { return; }
           const messages = [...withoutLocal(shown.messages), ...localPair(shown, input)];
-          set((s) => ({ chats: { ...s.chats, [chatId]: { ...s.chats[chatId]!, chat: { ...shown, messages, state: 'answering' } } } }));
+          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...shown, messages, state: 'answering' } } } }));
         });
         const dropLocal = () => {
           const open = get().chats[chatId];
@@ -645,23 +747,29 @@ export function createChatsStore(client: KbClient): ChatsStore {
           const res = await client.call('POST /kb/chats/{chat_id}/messages', {
             path: { chat_id: chatId },
             body: { text: input.text, mentions: input.mentions, quotes: input.quotes, attachments: input.attachments, context,
-              ...(input.selection ? { selection: input.selection } : {}),
-              ...(input.text_only ? { text_only: true } : {}),
-              ...(options.expectedTarget ? { expected_target: options.expectedTarget } : {}) },
+              ...(input.selection && { selection: input.selection }),
+              ...(input.text_only && { text_only: true }),
+              ...(options.expectedTarget && { expected_target: options.expectedTarget }) },
           });
           settled = true;
+          lastSendReceipt.set(chatId, { userId: res.user.id, answerId: res.assistant.id });
           // Q-A2: a message of your own closes a waiting question (its part_update confirms it).
           supersedeQuestions(chatId);
           merge(chatId, [res.user], res.assistant);
           patchSummary(chatId, { updated_at: res.user.created_at });
           set((s) => ({ list: [...s.list].sort(byUpdated) }));
+          if (res.assistant.engine === 'hermes' && res.assistant.id !== answeringId) {
+            if (!get().chats[chatId]?.chat) { void get().load(chatId); }
+            options.onAwaitingOutcome?.();
+            return awaitHermesOutcome(chatId, res.assistant.id);
+          }
           return { ok: true, value: chatId };
         } catch (error) {
           settled = true;
           dropLocal(); // the field gets the text back (Composer)
           return {
             ok: false, error: errorText(error),
-            ...(error instanceof KbApiError && error.visualRefusal ? { visualRefusal: error.visualRefusal } : {}),
+            ...(error instanceof KbApiError && error.visualRefusal && { visualRefusal: error.visualRefusal }),
           };
         }
       },
@@ -676,13 +784,14 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const res = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/edit', {
           path: { chat_id: chatId, message_id: messageId },
           body: { text: input.text, mentions: input.mentions, quotes: input.quotes, attachments: input.attachments,
-            ...(input.text_only ? { text_only: true } : {}) },
+            ...(input.text_only && { text_only: true }) },
         });
         const open = get().chats[chatId];
-        if (open?.chat) {
+        const current = open?.chat;
+        if (current) {
           // What followed the question is gone (the `removed` events say the same to other windows).
-          const kept = open.chat.messages.filter((m) => m.seq <= res.user.seq || m.id === res.assistant.id);
-          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...open.chat!, messages: kept } } } }));
+          const kept = current.messages.filter((m) => m.seq <= res.user.seq || m.id === res.assistant.id);
+          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...current, messages: kept } } } }));
         }
         merge(chatId, [res.user], res.assistant);
       }),
@@ -694,9 +803,10 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const res = await client.call('POST /kb/chats/{chat_id}/messages/{message_id}/resume', { path: { chat_id: chatId, message_id: messageId } });
         // The new answer takes the interrupted one's place (2026-10-21; `removed` tells other windows).
         const open = get().chats[chatId];
-        if (open?.chat) {
-          const kept = open.chat.messages.filter((m) => m.id !== messageId);
-          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...open.chat!, messages: kept } } } }));
+        const current = open?.chat;
+        if (current) {
+          const kept = current.messages.filter((m) => m.id !== messageId);
+          set((s) => ({ chats: { ...s.chats, [chatId]: { ...open, chat: { ...current, messages: kept } } } }));
         }
         merge(chatId, [], res.assistant);
       }),
@@ -721,6 +831,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         await client.call('DELETE /kb/chats/{chat_id}', {
           path: { chat_id: chatId }, query: { keep_experience: keepExperience },
         });
+        lastSendReceipt.delete(chatId);
         const adj = adjacentSelection(get().openTabIds, chatId);
         const wasActive = get().currentId === chatId;
         const nextCurrentId = wasActive ? adj.nextActiveId : get().currentId;
@@ -733,6 +844,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           delete nextAnchors[chatId];
           return {
             list: s.list.filter((c) => c.id !== chatId),
+            listTotal: Math.max(0, s.listTotal - 1),
             chats,
             currentId: nextCurrentId,
             openTabIds: nextOpenIds,
@@ -745,7 +857,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
         if (wasActive && nextCurrentId && !get().chats[nextCurrentId]) { void get().load(nextCurrentId); }
       }),
       markRead: async (chatId) => {
-        if (!get().list.find((c) => c.id === chatId)?.unread) { return; }
+        if ((get().list.find((c) => c.id === chatId) ?? get().chats[chatId]?.chat)?.unread === false) { return; }
         patchSummary(chatId, { unread: false });
         try {
           await client.call('POST /kb/chats/{chat_id}/read', { path: { chat_id: chatId } });

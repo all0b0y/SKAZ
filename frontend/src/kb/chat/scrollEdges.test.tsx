@@ -63,8 +63,12 @@ class FakeResizeObserver {
   unobserve(el: Element) { this.targets.delete(el); }
   disconnect() { this.targets.clear(); }
   static resize(el: Element) {
+    const entry: ResizeObserverEntry = {
+      target: el, contentRect: el.getBoundingClientRect(),
+      borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+    };
     for (const ro of FakeResizeObserver.all) {
-      if (ro.targets.has(el)) { ro.cb([{ target: el } as ResizeObserverEntry], ro as unknown as ResizeObserver); }
+      if (ro.targets.has(el)) { ro.cb([entry], ro); }
     }
   }
 }
@@ -118,7 +122,10 @@ describe('FIX2 C-L4: ScrollEdges follows content growth and coalesces streamed m
     let reads = 0;
     Object.defineProperty(el, 'clientHeight', { value: 300, configurable: true });
     Object.defineProperty(el, 'scrollHeight', { get: () => { reads += 1; return 1000; }, configurable: true });
-    const textNode = el.querySelector('p')!.firstChild as Text;
+    const textNode = el.querySelector('p')?.firstChild;
+    if (!textNode || textNode.nodeType !== Node.TEXT_NODE || !('data' in textNode) || typeof textNode.data !== 'string') {
+      throw new Error('Missing first streamed text node');
+    }
     reads = 0;
     for (let i = 0; i < 5; i++) {
       textNode.data += ` token${i}`; // one streamed batch
@@ -130,9 +137,11 @@ describe('FIX2 C-L4: ScrollEdges follows content growth and coalesces streamed m
   });
 });
 
+const side = () => screen.getByRole('region', { name: 'Chats' });
+
+const centre = () => screen.getByRole('region', { name: 'Chat' });
+
 describe('GradualBlur in the chat', () => {
-  const side = () => screen.getByRole('region', { name: 'Chats' });
-  const centre = () => screen.getByRole('region', { name: 'Chat' });
 
   it('a chat with messages has both edges over its thread, outside the conversation log; the empty view has none', async () => {
     const user = userEvent.setup();

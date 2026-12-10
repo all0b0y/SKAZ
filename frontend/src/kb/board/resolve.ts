@@ -14,12 +14,12 @@ export function useResolvedColors(names: ReadonlyArray<string>): Map<string, Rgb
   useLayoutEffect(() => {
     const root = document.createElement('div');
     root.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden';
-    document.body.appendChild(root);
+    document.body.append(root);
     const out = new Map<string, Rgba | null>();
     for (const name of names) {
       const probe = document.createElement('i');
       probe.style.backgroundColor = `var(${name})`;
-      root.appendChild(probe);
+      root.append(probe);
       out.set(name, parseColor(getComputedStyle(probe).backgroundColor));
     }
     root.remove();

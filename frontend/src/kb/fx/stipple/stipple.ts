@@ -119,6 +119,6 @@ export function stripGain(x: number, bandX: number, w: number): number {
 }
 
 /** Dot radius and alpha for a gain v: quiet ink at rest, larger and brighter inside the band. */
-export function stripDotStyle(v: number): { radius: number; alpha: number } {
+export function stripDotStyle(v: number) {
   return { radius: 0.8 + v * 0.4, alpha: 0.15 + 0.8 * v };
 }

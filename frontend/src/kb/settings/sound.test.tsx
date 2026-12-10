@@ -23,7 +23,7 @@ vi.mock('../recording/micLevel', () => ({
 const MICS = [
   { deviceId: 'mic-usb', kind: 'audioinput', label: 'USB Microphone', groupId: 'g1' },
   { deviceId: 'mic-built-in', kind: 'audioinput', label: 'MacBook Pro Microphone', groupId: 'g2' },
-] as unknown as Array<MediaDeviceInfo>;
+];
 
 function stubDevices() {
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -46,10 +46,10 @@ const openSound = async () => {
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
 function captureFake() {
-  const e: CaptureEngine = {
-    start: vi.fn(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
+  const e = {
+    start: vi.fn<CaptureEngine["start"]>(async () => undefined), pause: vi.fn(async () => undefined), resume: vi.fn(async () => undefined),
     stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
-  };
+  } satisfies CaptureEngine;
   return e;
 }
 
@@ -95,7 +95,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
     await user.click(record);
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
-    expect((engine.start as ReturnType<typeof vi.fn>).mock.calls[0]![0].sources).toEqual({ deviceId: 'mic-usb', systemAudio: false });
+    expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ deviceId: 'mic-usb', systemAudio: false });
   });
 
   it('microphone access off: says so with the privacy pane, and never opens the input', async () => {
@@ -125,7 +125,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     const { fake } = renderKb({
       world: docWorld(), capture: () => engine,
       // Screen Recording off is a different permission: system audio needs "System Audio Recording Only".
-      bridge: { systemAudioSupported: true, mediaAccess: vi.fn(async () => ({ microphone: 'granted', screen: 'denied' } as MediaAccess)), openSystemAudioSettings: vi.fn(async () => true) },
+      bridge: { systemAudioSupported: true, mediaAccess: vi.fn(async (): Promise<MediaAccess> => ({ microphone: 'granted', screen: 'denied' })), openSystemAudioSettings: vi.fn(async () => true) },
     });
     const dialog = await openSound();
     const sys = row(dialog, 'Computer audio');
@@ -138,7 +138,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
     await user.click(await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' }));
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
-    expect((engine.start as ReturnType<typeof vi.fn>).mock.calls[0]![0].sources).toEqual({ systemAudio: true });
+    expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ systemAudio: true });
   });
 
   it('Computer audio Check: sound heard → it reaches SKAZ, and the capture is closed', async () => {

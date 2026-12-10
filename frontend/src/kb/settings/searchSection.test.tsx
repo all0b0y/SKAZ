@@ -535,7 +535,6 @@ describe('OpenAlex key that SKAZ could not read (user decision B1-6 A)', () => {
               problems: [
                 {
                   id: 'key-openalex-unreadable',
-                  section: 'accounts',
                   severity: 'warning',
                   title: "SKAZ couldn't read your OpenAlex key",
                   reason: 'r',
@@ -549,7 +548,7 @@ describe('OpenAlex key that SKAZ could not read (user decision B1-6 A)', () => {
           ],
         },
       },
-    } as never);
+    });
     render(
       <KbServicesProvider services={services}>
         <OpenAlexKeyRow label="OpenAlex key" client={createFakeKb().science} />

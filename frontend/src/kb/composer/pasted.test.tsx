@@ -11,7 +11,7 @@ const ready = async () => {
 };
 const paste = (input: HTMLElement, text: string) => fireEvent.paste(input, { clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') } });
 type Call = { method: string; path: string; body?: unknown };
-const sentBody = (calls: Array<Call>) => calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body as Record<string, unknown> | undefined;
+const sentBody = (calls: Array<Call>) => calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).at(-1)?.body;
 const textAdds = (calls: Array<Call>) => calls.filter((c) => c.method === 'POST' && c.path === '/kb/materials/text');
 
 const long = (n: number) => 'x'.repeat(n);

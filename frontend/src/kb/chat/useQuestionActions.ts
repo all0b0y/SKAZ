@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { KbChat, KbMessage, KbOpenContext } from '../../api/kb/types.gen';
 import { useServices, useUi } from '../state/context';
 import { openTarget } from '../state/document';
@@ -20,11 +20,12 @@ export function useQuestionActions(chatId: string | null, chat: KbChat | null): 
   const doc = useUi(openTarget);
   const study = useOpenStudy(chatId);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
-  useEffect(() => { setError(null); }, [chatId]);
+  const [previousChatId, setPreviousChatId] = useState(chatId);
+  if (previousChatId !== chatId) { setPreviousChatId(chatId); setError(null); }
   const waitReason = chat && (chat.state === 'answering' || isAnswering(chat)) ? WAIT_REASON : null;
   const context = (): KbOpenContext => ({
-    ...(doc ? (doc.type === 'page' ? { open_page_id: doc.id } : { open_material_id: doc.id }) : {}),
-    ...(study ? { open_study_id: study.id } : {}),
+    ...(doc && (doc.type === 'page' ? { open_page_id: doc.id } : { open_material_id: doc.id })),
+    ...(study && { open_study_id: study.id }),
   });
   return (message) => ({
     waitReason,

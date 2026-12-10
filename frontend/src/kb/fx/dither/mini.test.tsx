@@ -54,7 +54,7 @@ describe('fx/dither/mini maths', () => {
 /** A recording 2D context: enough surface for FxCanvas and MiniScene. */
 function fakeCtx() {
   const accentRects: Array<number> = [];
-  const ctx: Record<string, unknown> = {
+  const ctx = {
     setTransform: vi.fn(), clearRect: vi.fn(), drawImage: vi.fn(), putImageData: vi.fn(),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
     fillRect: vi.fn(() => { accentRects.push(1); }),
@@ -68,7 +68,7 @@ describe('MiniScene', () => {
 
   it('draws the resting frame without any link; a click grows links that die out', () => {
     const { ctx, fills } = fakeCtx();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
     const scene = new MiniScene();
     expect(scene.draw(ctx, 200, 70, 0, colors)).toBe(false);
     expect(fills).toHaveLength(0);
@@ -83,7 +83,7 @@ describe('MiniScene', () => {
 
   it('a click before the first frame is ignored', () => {
     const { ctx } = fakeCtx();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
     const scene = new MiniScene();
     scene.click(10, 10);
     expect(scene.draw(ctx, 200, 70, 0, colors)).toBe(false);
@@ -122,7 +122,7 @@ describe('MiniDither / EmptyState', () => {
 
   it('a click starts the loop with accent pixels and the loop stops by itself', () => {
     const { ctx, fills } = fakeCtx();
-    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 200, height: 70, left: 0, top: 0, right: 200, bottom: 70, x: 0, y: 0, toJSON: () => ({}) });
     let now = 0;
     const queue = new Map<number, (t: number) => void>();

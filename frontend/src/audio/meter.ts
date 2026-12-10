@@ -109,7 +109,7 @@ export class SignalMeter {
 
   private trimWindow(): void {
     const cutoff = this.audioMs - WINDOW_MS;
-    while (this.window.length > 0 && this.window[0]!.endAudioMs <= cutoff) {
+    while (this.window[0] && this.window[0].endAudioMs <= cutoff) {
       this.window.shift();
     }
     while (this.window.length > MAX_BUFFERED_FRAMES) {

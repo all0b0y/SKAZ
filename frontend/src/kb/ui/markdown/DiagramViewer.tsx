@@ -25,8 +25,9 @@ const clamp = (s: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, s));
 /** The drawing's own size: its viewBox, else its width/height, else a sane default. */
 export function naturalSize(svg: SVGSVGElement): { w: number; h: number } {
   const box = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
-  if (box.length === 4 && box[2]! > 0 && box[3]! > 0) {
-    return { w: box[2]!, h: box[3]! };
+  const [, , boxWidth, boxHeight] = box;
+  if (box.length === 4 && boxWidth !== undefined && boxHeight !== undefined && boxWidth > 0 && boxHeight > 0) {
+    return { w: boxWidth, h: boxHeight };
   }
   const w = Number.parseFloat(svg.getAttribute('width') ?? '');
   const h = Number.parseFloat(svg.getAttribute('height') ?? '');
@@ -51,7 +52,7 @@ export function viewerCopy(svg: SVGSVGElement, prefix: string): SVGSVGElement {
           continue;
         }
         const next = attr.value
-          .replace(/url\(\s*(['"]?)#([^'")\s]+)\1\s*\)/g, (whole, q: string, id: string) => (renamed.has(id) ? `url(${q}#${renamed.get(id)}${q})` : whole))
+          .replaceAll(/url\(\s*(['"]?)#([^'")\s]+)\1\s*\)/g, (whole, q: string, id: string) => (renamed.has(id) ? `url(${q}#${renamed.get(id)}${q})` : whole))
           .replace(/^#(.+)$/, (whole, id: string) => (renamed.has(id) ? `#${renamed.get(id)}` : whole));
         if (next !== attr.value) {
           el.setAttribute(attr.name, next);
@@ -244,7 +245,7 @@ function ViewerBody({ svg, source, onClose, canvas }: {
         <IconButton icon="fit" label="Fit" size="sm" onClick={button(fit)} />
         <Button size="sm" className="kb-dviewer__actual" aria-label="Zoom to 100%" onClick={button(() => zoomTo(1))}>100%</Button>
         <IconButton icon={copied ? 'check' : 'copy'} label={copied ? 'Copied' : 'Copy Mermaid source'} size="sm"
-          onClick={async () => setCopied(await copyToClipboard(source))} />
+          onClick={() => { void copyToClipboard(source).then(setCopied); }} />
         <IconButton icon="close" label="Close" size="sm" onClick={onClose} />
       </header>
       <div ref={canvas} className="kb-dviewer__canvas" tabIndex={0} role="application"

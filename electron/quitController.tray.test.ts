@@ -10,7 +10,7 @@ import type { TrayPrefs } from './trayBehavior';
 function fixture(options: { unsent?: boolean; closeQuits?: boolean; saved?: boolean; discard?: boolean } = {}) {
   const order: Array<string> = [];
   const state = { unsent: options.unsent ?? false, saved: options.saved ?? true, discard: options.discard ?? false };
-  let release: () => void = () => undefined;
+  let release: (() => void) | undefined;
   const prefs: TrayPrefs = { closeQuits: options.closeQuits ?? false, hintShown: false };
   const tray = new TrayBehavior({
     prefs: { read: () => ({ ...prefs }), write: (next) => { Object.assign(prefs, next); return true; } },
@@ -29,7 +29,7 @@ function fixture(options: { unsent?: boolean; closeQuits?: boolean; saved?: bool
     relaunch: vi.fn(),
     closeToTray: () => tray.onWindowClose(),
   } satisfies QuitDeps;
-  return { controller: new QuitController(deps), deps, order, state, prefs, tray, releaseStop: () => release() };
+  return { controller: new QuitController(deps), deps, order, state, prefs, tray, releaseStop: () => release?.() };
 }
 
 /** Let the save promise (a resolved async) reach the stop or the warning. */

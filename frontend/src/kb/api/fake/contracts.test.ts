@@ -16,6 +16,7 @@ import { createFakeRepeatsClient } from './repeats';
 import { contractFixtures } from './fixtures';
 import { createFakeKb } from './index';
 import { scenes } from './scenes';
+import { createFakeBridge } from '../../test/fakeBridge';
 
 describe('0.4.0 fake contract', () => {
   it('implements the same generated contract as each real client', () => {
@@ -59,7 +60,13 @@ describe('0.4.0 fake contract', () => {
     const walk = (value: unknown): void => {
       if (Array.isArray(value)) { value.forEach(walk); return; }
       if (value === null || typeof value !== 'object') { return; }
-      if ('total_used' in value) { budgets.push(value as (typeof budgets)[number]); }
+      if ('total_used' in value) {
+        const { total_used } = value;
+        if (typeof total_used !== 'number' || !('unit' in value) || typeof value.unit !== 'string'
+          || !('limit' in value) || typeof value.limit !== 'number' || !('used' in value) || typeof value.used !== 'number'
+          || !('remaining' in value) || typeof value.remaining !== 'number') { throw new Error('Invalid fixture budget'); }
+        budgets.push({ total_used, unit: value.unit, limit: value.limit, used: value.used, remaining: value.remaining });
+      }
       Object.values(value).forEach(walk);
     };
     walk(scenes);
@@ -91,13 +98,11 @@ describe('0.4.0 fake contract', () => {
   });
 
   it('real client retains the exact generated route/body/query through KbClient', async () => {
-    const requests: Array<unknown> = [];
-    const client = new KbClient({ request: async <T,>(request: unknown) => {
-      requests.push(request);
-      return { ok: true as const, status: 200, data: contractFixtures.KbScienceSettings as T };
-    } });
+    const fake = createFakeBridge();
+    fake.requestMock.mockResolvedValue({ ok: true, status: 200, data: contractFixtures.KbScienceSettings });
+    const client = new KbClient(fake.bridge);
     await createScienceClient(client).update_settings({ enabled: true, consent: 'topics_dois_ids' });
-    expect(requests[0]).toEqual({ method: 'PUT', path: '/kb/settings/science', query: undefined,
+    expect(fake.requestMock.mock.calls[0]?.[0]).toEqual({ method: 'PUT', path: '/kb/settings/science', query: undefined,
       body: { enabled: true, consent: 'topics_dois_ids' } });
   });
 });

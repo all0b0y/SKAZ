@@ -207,7 +207,7 @@ def derive_visual_intent(
         ordered_ids.append((given.context.material_id, False))
 
     explicit_pages = tuple(parse_explicit_pages(given.text))
-    explicit_page_set = frozenset(explicit_pages)
+
     pdf_cue = has_visual_query_cue(given.text, allow_pages=True)
     media_cue = has_visual_query_cue(given.text, allow_pages=False)
 
@@ -223,8 +223,33 @@ def derive_visual_intent(
             continue
 
         allowed = scope is None or scope.allows(material_id)
-        visible = _visible_fragments(sources, material_id) if allowed else []
-        has_text = bool(visible)
+        selected_text: bool | None = None
+        if source_kind == 'pdf' and explicit_pages:
+            from ..knowledge.sources.guard.visibility import ExclusionsUnreadable, read_excluded
+
+            has_text = False
+            selected_text = False
+            if allowed:
+                try:
+                    hidden = read_excluded(kb.require().root / record.rel_dir)
+                except ExclusionsUnreadable:
+                    hidden = None
+                if hidden is not None:
+                    has_text = record.fragment_count > len(hidden)
+                    with kb.db.read() as conn:
+                        for number in explicit_pages:
+                            if not 0 < number < 2**63:
+                                continue
+                            rows = conn.execute(
+                                "SELECT seg FROM fragments WHERE material_id=? AND page=? "
+                                "AND trim(text) != ''",
+                                (record.id, number),
+                            )
+                            if any(r[0] not in hidden for r in rows):
+                                selected_text = True
+                                break
+        else:
+            has_text = bool(_visible_fragments(sources, material_id)) if allowed else False
         include = False
         if source_kind == "image":
             include = is_attachment or media_cue
@@ -255,11 +280,7 @@ def derive_visual_intent(
                 permitted=allowed,
                 permission_reason=scope.refusal(material_id) if (scope is not None and not allowed) else None,
                 explicit_pages=explicit_pages,
-                has_selected_pdf_text=(
-                    any(fragment.page in explicit_page_set and fragment.text.strip() for fragment in visible)
-                    if page is not None
-                    else None
-                ),
+                has_selected_pdf_text=selected_text,
             )
         )
 
@@ -504,8 +525,13 @@ def _preflight_source(
         has_selected_text = candidate.has_source_text and candidate.has_selected_pdf_text is not False
         selected_text_available = text_only_available and has_selected_text
         try:
+            from ..knowledge.sources.card_window import is_stored_card
             from ..knowledge.sources.native_intake041.formats import MAX_PDF_BYTES
             from ..knowledge.sources.pdf import PdfRejected, open_pdf
+            record = sources.kb.material_repo.get(candidate.material_id)
+            if candidate.explicit_pages and record is not None and is_stored_card(record):
+                sources.visual._card_selection(record, candidate.explicit_pages, probe=True)
+                return selected_text_available
 
             files = sources.visual._material_files(candidate.material_id)
             intake = read_intake(files.directory)
@@ -603,7 +629,7 @@ async def preflight_visual_turn(
     *,
     kb: KnowledgeService,
     sources: SourceService,
-    registry: EngineRegistry,
+    registry: EngineRegistry | None,
     engine_id: EngineId,
     model_id: str | None,
     given: MessageInput,
@@ -634,7 +660,17 @@ async def preflight_visual_turn(
 
     assert plan.candidates
     primary = plan.candidates[0]
-    decision, _transport, compatible = await evaluate_target_capability(registry, engine_id, model_id)
+    if registry is None:
+        decision = VisualCapabilityDecision(
+            engine=engine_id, model_id=model_id, state="unverified",
+            supported=False, transport_supports_image=False, model_supports_image=None,
+            reason_code="model_capability_unverified",
+            reason="SKAZ cannot verify image delivery for the current agent.",
+            verified_by="bb",
+        )
+        compatible: tuple[CompatibleModelHint, ...] = ()
+    else:
+        decision, _transport, compatible = await evaluate_target_capability(registry, engine_id, model_id)
 
     blocked, locator, text_only_available = await disk_call(
         _check_sources,
@@ -645,6 +681,11 @@ async def preflight_visual_turn(
         compatible,
         given.text,
     )
+    if (registry is None and plan.has_text_for_all_sources
+            and all(candidate.source_kind in ("local_video", "video_link") for candidate in plan.candidates)):
+        text_only_available = True
+        if blocked is not None:
+            blocked = replace(blocked, text_only_available=True)
     if blocked is not None:
         return VisualPreflightOutcome(
             requires_visual=True,
@@ -665,6 +706,8 @@ async def preflight_visual_turn(
             locator=primary.locator,
             text_only_available=text_only_available,
             compatible_models=compatible,
+            custom_title="Image delivery unavailable" if registry is None else None,
+            custom_detail=decision.reason if registry is None else None,
         )
         return VisualPreflightOutcome(
             requires_visual=True,

@@ -20,8 +20,9 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
   const [state, setState] = useState<{ reason: ObsidianFailure; target: ObsidianTarget } | null>(null);
   const [busy, setBusy] = useState(false);
   const run = async (target: ObsidianTarget, restart: boolean) => {
+    if (!bridge.openInObsidian) { return; }
     setBusy(true);
-    const result = await (restart ? bridge.openInObsidian!(target, { restart: true }) : bridge.openInObsidian!(target))
+    const result = await (restart ? bridge.openInObsidian(target, { restart: true }) : bridge.openInObsidian(target))
       .catch(() => ({ ok: false as const, reason: 'unavailable' as const }));
     setBusy(false);
     setState(result.ok ? null : { reason: result.reason, target });
@@ -32,10 +33,10 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
       Obsidian isn’t installed on this Mac.{' '}
       <a className="kb-link" href={OBSIDIAN_DOWNLOAD} target="_blank" rel="noreferrer noopener">Download Obsidian<Icon name="external" size={12} /></a>
     </span>
-  ) : reason === 'obsidian_running' ? (
+  ) : state?.reason === 'obsidian_running' ? (
     <span className="kb-obsidian-ask" role="alert">
       <span className="kb-muted">Obsidian is open and doesn’t know the library yet. To add it as a vault, Obsidian has to close and open again.</span>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(state!.target, true)}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(state.target, true)}>
         {busy ? 'Restarting Obsidian…' : 'Restart Obsidian and open'}
       </Button>
       <Button size="sm" variant="quiet" disabled={busy} onClick={() => setState(null)}>Cancel</Button>

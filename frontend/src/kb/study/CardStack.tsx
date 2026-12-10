@@ -22,6 +22,10 @@ const THROW_PX = 120;
 const pose = (d: number) => `translateY(${d * 13}px) scale(${1 - d * 0.035})`;
 
 type Pile = NonNullable<KbStudyPart['pile']>;
+function isElement(target: EventTarget): target is Element {
+  return Object.prototype.isPrototypeOf.call(Element.prototype, target);
+}
+
 type PassAction = 'know' | 'skip' | 'back' | 'restart';
 
 /** The pass as the block has it: the backend's, or (a block from before P3-d) the cards from its position on. */
@@ -35,7 +39,8 @@ function next(pile: Pile, action: PassAction, cardId: string | null, all: Array<
   if (action === 'back') { return pile; } // the backend knows which card was skipped last
   const rest = pile.queue.filter((id) => id !== cardId);
   if (action === 'know') { return { ...pile, queue: rest, known: pile.known + 1 }; }
-  return { ...pile, queue: [...rest, cardId!], can_back: true };
+  if (cardId === null) { return pile; }
+  return { ...pile, queue: [...rest, cardId], can_back: true };
 }
 
 /**
@@ -55,7 +60,8 @@ export function CardStack({ part, actions, onError, keys }: {
   const pile = pileOf(part);
   const byId = new Map(part.cards.map((c) => [c.id, c]));
   const queue = pile.queue.filter((id) => byId.has(id));
-  const top = queue[0] ? byId.get(queue[0])! : null;
+  const first = queue[0];
+  const top = first ? byId.get(first) ?? null : null;
   const back = part.side === 'answer';
   const [busy, setBusy] = useState(false);
   /** The card that just left the pile («I know this»): drawn until its drop ends. */
@@ -107,10 +113,11 @@ export function CardStack({ part, actions, onError, keys }: {
     const id = motion.kind === 'back' ? queue[0] ?? null : motion.id;
     if (motion.kind === 'back' && (busy || !id)) { return; } // wait for the answer that says which card
     pending.current = null;
-    const el = id ? els.current.get(id) : undefined;
+    if (!id) { return; }
+    const el = els.current.get(id);
     if (!el || reduced || typeof el.animate !== 'function') { return; }
     if (motion.kind === 'skip') {
-      const end = pose(Math.min(queue.indexOf(id!), DEPTH - 1));
+      const end = pose(Math.min(queue.indexOf(id), DEPTH - 1));
       const dir = motion.dir;
       el.animate([
         { transform: motion.from === 'none' ? pose(0) : motion.from, zIndex: 70 },
@@ -137,7 +144,8 @@ export function CardStack({ part, actions, onError, keys }: {
 
   // Keys act on the focused block only (the composer and other fields keep theirs).
   keys.current = (event: React.KeyboardEvent) => {
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!isElement(target)) { return; }
     if (target.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) { return; }
     if (event.metaKey || event.ctrlKey || event.altKey) { return; }
     if (target.closest('button') && (event.key === ' ' || event.key === 'Enter')) { return; } // the button's own
@@ -150,7 +158,7 @@ export function CardStack({ part, actions, onError, keys }: {
   // Dragging the top card: a press without moving flips it; far enough sideways, it goes under the pile.
   const drag = useRef<{ x: number; y: number; dx: number; dy: number; el: HTMLDivElement } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (busy || (e.target as HTMLElement).closest('button, a, .kb-cns, [role="dialog"]')) { return; }
+    if (busy || (isElement(e.target) && e.target.closest('button, a, .kb-cns, [role="dialog"]'))) { return; }
     drag.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, el: e.currentTarget };
     e.currentTarget.setPointerCapture?.(e.pointerId);
     e.currentTarget.classList.add('is-drag');
@@ -193,7 +201,8 @@ export function CardStack({ part, actions, onError, keys }: {
       <div className="kb-st-deck">
         {!top && <DonePile part={part} pile={pile} onAgain={() => step('restart', null)} busy={busy} />}
         {queue.slice(0, DEPTH + 1).map((id, d) => {
-          const card = byId.get(id)!;
+          const card = byId.get(id);
+          if (!card) { return null; }
           const isTop = d === 0;
           return (
             <div key={id} ref={(el) => { if (el) { els.current.set(id, el); } else { els.current.delete(id); } }}

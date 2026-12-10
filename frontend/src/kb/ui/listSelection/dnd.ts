@@ -9,8 +9,8 @@ import { useSyncExternalStore } from 'react';
 export const ITEMS_MIME = 'application/x-skaz-items';
 
 export type DragItemType = 'material' | 'page' | 'chat';
-/** `title` travels only inside the window (in `currentDrag`); the MIME payload is `{type, id}`. */
-export interface DragItem { type: DragItemType; id: string; title?: string }
+/** Display and undo metadata stay inside this window; the transferable payload remains `{type, id}`. */
+export interface DragItem { type: DragItemType; id: string; title?: string; folderId?: string }
 export interface DragInfo {
   items: Array<DragItem>;
   /** Shown on the dragged card: the first title. */
@@ -36,14 +36,14 @@ export function startItemsDrag(dt: DataTransfer, info: DragInfo, ghostFrom?: HTM
     ghost.className = 'kb-dragghost';
     const t = document.createElement('span');
     t.textContent = info.title;
-    ghost.appendChild(t);
+    ghost.append(t);
     if (info.items.length > 1) {
       const n = document.createElement('span');
       n.className = 'kb-dragghost__n';
       n.textContent = `+${info.items.length - 1}`;
-      ghost.appendChild(n);
+      ghost.append(n);
     }
-    ghostFrom.ownerDocument.body.appendChild(ghost);
+    ghostFrom.ownerDocument.body.append(ghost);
     dt.setDragImage(ghost, 12, 12);
     window.setTimeout(() => ghost.remove(), 0);
   }

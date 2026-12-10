@@ -126,9 +126,9 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-txt' }));
     let doc = await screen.findByRole('complementary', { name: 'Document' });
     const para = await waitFor(() => {
-      const el = doc.querySelector('[data-seg="1"]')!;
+      const el = doc.querySelector('[data-seg="1"]');
       expect(el).toHaveAttribute('data-excluded');
-      return el as HTMLElement;
+      return el;
     });
     expect(para).toHaveTextContent('Excluded · instruction to an AI');
     expect(para).toHaveTextContent('Problem 1. Compute the entropy of a fair die.');
@@ -363,7 +363,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     const move = await screen.findByRole('dialog', { name: 'Move to folder' });
     await user.click(within(move).getByRole('radio', { name: /Mathematics/ }));
     await user.click(within(move).getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(fake.calls.some((c) => c.method === 'PATCH' && (c.body as { folder_id?: string })?.folder_id === 'math')).toBe(true));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === 'PATCH' && c.body && typeof c.body === 'object' && 'folder_id' in c.body && c.body.folder_id === 'math')).toBe(true));
 
     await user.click(within(doc).getByRole('button', { name: 'Material actions' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Delete…' }));

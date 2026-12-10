@@ -21,7 +21,7 @@ const ID = /[\p{L}\p{N}_]+/uy;
 /** Node shapes, longest openers first; the label is between the brackets. */
 const SHAPES: Array<[string, string]> = [
   ['(((', ')))'], ['((', '))'], ['([', '])'], ['[[', ']]'], ['[(', ')]'], ['{{', '}}'],
-  ['[/', '/]'], ['[\\', '\\]'], ['[/', '\\]'], ['[\\', '/]'], ['[', ']'], ['(', ')'], ['{', '}'], ['>', ']'],
+  ['[/', '/]'], ['[\\', String.raw`\]`], ['[/', String.raw`\]`], ['[\\', '/]'], ['[', ']'], ['(', ')'], ['{', '}'], ['>', ']'],
 ];
 /** A link, with its text inline (`-- yes -->`, `-. maybe .->`, `== sure ==>`) or none. */
 const LINK_TEXT = /\s*<?(--|==|-\.)\s+([^\n]*?)\s+(-{2,}>|-{3,}|={2,}>|={3,}|\.+->|\.+-|-{2,}[xo]|={2,}[xo])\s*/y;
@@ -86,7 +86,7 @@ function readStatement(line: string): { nodes: Array<FlowNode>; edges: Array<Flo
     else {
       const plain = sticky(LINK);
       if (!plain) { return null; }
-      invisible = plain[1]!.startsWith('~');
+      invisible = plain[1]?.startsWith('~') ?? false;
       const pipe = sticky(PIPE);
       if (pipe) { text = pipe[1] ?? ''; }
     }
@@ -104,10 +104,11 @@ function readStatement(line: string): { nodes: Array<FlowNode>; edges: Array<Flo
 /** The flowchart's nodes and edges as written; null for any other diagram type. */
 export function readFlowchart(source: string): Flowchart | null {
   const lines = source.split('\n').map((l) => l.replace(/%%.*$/, '').trim()).filter(Boolean);
-  if (!lines.length || !HEADER.test(lines[0]!)) { return null; }
+  const [header, ...statements] = lines;
+  if (!header || !HEADER.test(header)) { return null; }
   const nodes = new Map<string, FlowNode>();
   const edges: Array<FlowEdge> = [];
-  for (const raw of lines.slice(1)) {
+  for (const raw of statements) {
     for (const statement of raw.split(';').map((s) => s.trim()).filter(Boolean)) {
       if (SKIP.test(statement)) { continue; }
       const read = readStatement(statement);
@@ -137,9 +138,10 @@ export function markDiagram(svg: SVGSVGElement, source: string): number {
   const drawnNodes = Array.from(svg.querySelectorAll<SVGGElement>('g.pele-node[data-id]'));
   for (const node of chart.nodes.values()) {
     const drawn = drawnNodes.filter((g) => g.getAttribute('data-id') === node.id);
-    if (drawn.length !== 1) { continue; }
-    drawn[0]!.setAttribute('data-item-id', nodeItem(node.id));
-    drawn[0]!.setAttribute('data-item-label', clip(node.label || node.id));
+    const [g] = drawn;
+    if (!g || drawn.length !== 1) { continue; }
+    g.setAttribute('data-item-id', nodeItem(node.id));
+    g.setAttribute('data-item-label', clip(node.label || node.id));
     marked += 1;
   }
   const pairs = new Map<string, Array<FlowEdge>>();
@@ -156,20 +158,20 @@ export function markDiagram(svg: SVGSVGElement, source: string): number {
     };
     // Two pairs whose ids run together (a_b→c vs a→b_c) can't be told apart: neither is selectable.
     const drawn = drawnEdges.filter(ofPair);
-    if (list.length !== 1 || drawn.length !== 1) { continue; }
-    const edge = list[0]!;
-    const g = drawn[0]!;
+    const [edge] = list;
+    const [g] = drawn;
+    if (!edge || !g || list.length !== 1 || drawn.length !== 1) { continue; }
     const id = edgeItem(edge.from, edge.to);
     const from = chart.nodes.get(edge.from)?.label || edge.from;
     const to = chart.nodes.get(edge.to)?.label || edge.to;
     g.setAttribute('data-item-id', id);
     g.setAttribute('data-item-label', clip(`${from} → ${to}${edge.label ? `: ${edge.label}` : ''}`));
     const line = g.querySelector('path:not(.pele-marker)');
-    if (line) {
-      const hit = line.cloneNode(false) as SVGPathElement;
-      hit.setAttribute('class', 'kb-sel-hit');
-      hit.removeAttribute('marker-end');
-      hit.removeAttribute('marker-start');
+    const hit = line?.cloneNode(false);
+    if (hit && hit.nodeType === Node.ELEMENT_NODE) {
+      Element.prototype.setAttribute.call(hit, 'class', 'kb-sel-hit');
+      Element.prototype.removeAttribute.call(hit, 'marker-end');
+      Element.prototype.removeAttribute.call(hit, 'marker-start');
       g.insertBefore(hit, g.firstChild);
     }
     labels.filter((l) => l.getAttribute('data-id') === g.getAttribute('data-id')).forEach((l) => l.setAttribute('data-item-for', id));

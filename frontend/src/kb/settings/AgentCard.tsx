@@ -9,6 +9,7 @@ import { useAgents, useServices } from '../state/context';
 import { WebSearchNote } from '../chat/webSearch';
 import { AgentUpdateOffer } from './AgentUpdates';
 import { InstallSummary } from './InstallProgress';
+import { BbAgentSetup } from './BbAgentSetup';
 
 const ACCOUNT: Record<EngineId, string> = {
   codex: 'ChatGPT subscription',
@@ -57,6 +58,12 @@ const CLAUDE_OWN_SIGN_IN = 'Claude Code in SKAZ has its own sign-in, separate fr
 
 const HERMES_SERVICES_NOTE = 'Running Hermes services keep the old version until you restart them.';
 
+interface CardMessage {
+  text: string;
+  error: boolean;
+  checkedStatus?: Pick<KbAgent, 'state' | 'reason'>;
+}
+
 /**
  * One agent with its real state (v21): Connected / Not installed / Not signed in / Needs an
  * update, the action that fixes it, and the install log while a task runs. Hermes says that SKAZ
@@ -66,8 +73,9 @@ const HERMES_SERVICES_NOTE = 'Running Hermes services keep the old version until
 export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant?: 'card' | 'row' }) {
   const { agents: store } = useServices();
   const install = useAgents((s) => s.installs[agent.id]);
+  const checkError = useAgents((s) => s.checkErrors[agent.id]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [message, setMessage] = useState<CardMessage | null>(null);
   const [consent, setConsent] = useState(false);
   const [checkedHere, setCheckedHere] = useState(false);
   const signIn = useAgents((s) => s.signIns[agent.id]);
@@ -75,16 +83,25 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmOut, setConfirmOut] = useState(false);
 
-  const running = install?.task.state === 'running';
+  // A Check result describes the status it returned. Drop a superseded result before it paints;
+  // messages about sign-in, installation or a failed request aren't a snapshot of the status.
+  const checkedStatus = message?.checkedStatus;
+  if (checkedStatus && (checkedStatus.state !== agent.state
+    || (checkedStatus.state !== 'ready' && checkedStatus.reason !== agent.reason))) {
+    setMessage(null);
+  }
+
+  const taskState = install?.task.state;
+  const running = taskState === 'running';
   const taskId = install?.task.id ?? agent.install_task;
 
   // Pick up a task that was already running (after a reload) and follow the one just started.
   useEffect(() => {
     if (!taskId) { return undefined; }
-    if (install && install.task.state !== 'running') { return undefined; }
+    if (taskState !== undefined && taskState !== 'running') { return undefined; }
     store.getState().followInstall(agent.id, taskId);
     return undefined; // Observation belongs to the store, not the mounted card.
-  }, [store, agent.id, taskId, install?.task.state]);
+  }, [store, agent.id, taskId, taskState]);
 
   const act = async (what: 'install' | 'update' | 'first_check' | 'repair' | 'login' | 'check' | 'cancel' | 'logout') => {
     setBusy(what);
@@ -109,8 +126,14 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
     } else {
       setCheckedHere(true);
       const r = await s.check(agent.id);
-      if (!r.ok) { setMessage({ text: r.error, error: true }); }
-      else { setMessage({ text: r.value.state === 'ready' ? 'Connected.' : r.value.reason ?? STATE_TEXT[r.value.state], error: r.value.state !== 'ready' }); }
+      if (r.ok) {
+        const { state, reason } = r.value;
+        setMessage({
+          text: state === 'ready' ? 'Connected.' : reason ?? STATE_TEXT[state],
+          error: state !== 'ready',
+          checkedStatus: { state, reason },
+        });
+      }
     }
     setBusy(null);
   };
@@ -122,9 +145,10 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
   const label = action === 'install' ? 'Install' : action === 'update' ? 'Update' : action === 'login' ? 'Sign in' : action === 'check' ? 'Check again'
     : action === 'first_check' ? 'Check' : action === 'repair' ? 'Repair' : null;
 
+  const neutral = variant === 'row' && agent.state !== 'ready';
   const status = (
-    <span className={`kb-status kb-status--${tone(agent.state)}`}>
-      <Icon name={agent.state === 'ready' ? 'check' : agent.state === 'unavailable' ? 'error' : 'warning'} size={13} />
+    <span className={neutral ? 'kb-status kb-muted' : `kb-status kb-status--${tone(agent.state)}`}>
+      {!neutral && <Icon name={agent.state === 'ready' ? 'check' : agent.state === 'unavailable' ? 'error' : 'warning'} size={13} />}
       {STATE_TEXT[agent.state]}{agent.version && agent.state === 'ready' ? ` · ${agent.version}` : ''}
     </span>
   );
@@ -168,6 +192,9 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
   const details = (
     <>
       {agent.reason && agent.state !== 'ready' && agent.state !== 'not_installed' && variant === 'card' && <p className="kb-agentcard__reason">{agent.reason}</p>}
+      {variant === 'row' && agent.state === 'unavailable' && agent.reason && !checkError && message?.text !== agent.reason && (
+        <p className="kb-agentcard__reason">{agent.reason}</p>
+      )}
       {variant === 'card' && agent.installed && <WebSearchNote agent={agent} />}
       {agent.id === 'claude_code' && agent.state === 'signed_out' && <p className="kb-agentcard__note" role="note">{CLAUDE_OWN_SIGN_IN}</p>}
       {agent.installed && !running && <AgentUpdateOffer engine={agent.id} />}
@@ -182,6 +209,7 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
         </p>
       )}
       <InstallSummary engine={agent.id} />
+      {checkError && <p className="kb-inline-error kb-inline-error--flat" role="alert">{checkError}</p>}
       {message && (
         <p className={message.error ? 'kb-inline-error kb-inline-error--flat' : 'kb-agentcard__msg'} role={message.error ? 'alert' : 'status'}>
           {message.text}
@@ -257,7 +285,6 @@ function CheckedWhen({ engine, checkedAt }: { engine: EngineId; checkedAt: strin
   const checking = useAgents((s) => s.checking[engine] ?? false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setNow(Date.now());
     const id = setInterval(() => { if (document.visibilityState === 'visible') { setNow(Date.now()); } }, 30_000);
     return () => clearInterval(id);
   }, [checkedAt]);
@@ -267,6 +294,15 @@ function CheckedWhen({ engine, checkedAt }: { engine: EngineId; checkedAt: strin
 
 /** All three agents; a short honest line when they can't be read. */
 export function AgentCards() {
+  if (window.skaz?.bbProvider) {
+    return <ul className="kb-agentcards">{(['codex', 'hermes', 'opencode'] as const).map((engine) => (
+      <BbAgentSetup key={engine} engine={engine} variant="card" />
+    ))}</ul>;
+  }
+  return <LegacyAgentCards />;
+}
+
+function LegacyAgentCards() {
   const { agents: store } = useServices();
   const agents = useAgents((s) => s.agents);
   const load = useAgents((s) => s.load);

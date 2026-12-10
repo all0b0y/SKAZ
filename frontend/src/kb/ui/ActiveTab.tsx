@@ -39,7 +39,7 @@ const TUCKED = 'inset(-12px 0px -12px 100%)';
  * (motion's undamped frequency is ω = 2π / (1.2 × vd) ≈ 5.24 / vd, motion-dom `spring.mjs`, so the
  * mock's curve settles faster for the same visualDuration).
  */
-export function springEasing(visualDuration: number, bounce: number): { duration: number; easing: string } {
+export function springEasing(visualDuration: number, bounce: number) {
   const z = 1 - bounce;
   const w = 6.6 / visualDuration;
   const wd = w * Math.sqrt(Math.max(1e-6, 1 - z * z));
@@ -57,6 +57,10 @@ export function springEasing(visualDuration: number, bounce: number): { duration
 
 interface Box { top: number; left: number; width: number; height: number }
 
+function isHtmlElement(value: Node | null): value is HTMLElement {
+  return value !== null && Object.prototype.isPrototypeOf.call(HTMLElement.prototype, value);
+}
+
 /** The row's box in the host's content coordinates (scroll included, transforms ignored). */
 export function boxIn(host: HTMLElement, row: HTMLElement): Box {
   let top = 0;
@@ -65,8 +69,8 @@ export function boxIn(host: HTMLElement, row: HTMLElement): Box {
   while (el && el !== host) {
     top += el.offsetTop;
     left += el.offsetLeft;
-    const parent = el.offsetParent as HTMLElement | null;
-    if (!parent || !host.contains(parent)) {
+    const parent: Element | null = el.offsetParent;
+    if (!isHtmlElement(parent) || !host.contains(parent)) {
       // The host is not on the offset chain: fall back to the visual boxes.
       const r = row.getBoundingClientRect();
       const h = host.getBoundingClientRect();
@@ -94,7 +98,7 @@ function place(el: HTMLElement, box: Box, variant: TabVariant) {
   el.style.width = variant === 'soft' ? `${box.width}px` : '';
 }
 
-const canAnimate = (el: Element) => typeof (el as HTMLElement).animate === 'function';
+const canAnimate = (el: Element) => typeof el.animate === 'function';
 
 export interface ActiveTabProps {
   host: RefObject<HTMLElement | null>;
@@ -122,7 +126,8 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
       return;
     }
     if (variant === 'bridge' && level === 'calm') { return; } // calm: the tab appears in place
-    const ghost = tab.cloneNode(false) as HTMLDivElement;
+    const ghost: Node = tab.cloneNode(false);
+    if (!isHtmlElement(ghost)) { throw new Error('Expected an element clone for the active tab'); }
     ghost.removeAttribute('data-tab-for');
     ghost.removeAttribute('data-testid');
     ghost.classList.add('kb-tab--ghost');
@@ -169,7 +174,7 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
       return;
     }
     const row = activeKey === null ? null : findRow(el, activeKey);
-    if (!row) {
+    if (activeKey === null || !row) {
       stopAll();
       tab.hidden = true;
       tab.removeAttribute('data-tab-for');
@@ -180,8 +185,8 @@ export function ActiveTab({ host, activeKey, variant }: ActiveTabProps) {
     const before = shown.current;
     place(tab, box, variant);
     tab.hidden = false;
-    tab.dataset.tabFor = activeKey!;
-    shown.current = { key: activeKey!, box };
+    tab.dataset.tabFor = activeKey;
+    shown.current = { key: activeKey, box };
     if (before && before.key !== activeKey) {
       switchTo(tab, before.box);
     }

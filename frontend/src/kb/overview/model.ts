@@ -2,7 +2,7 @@
 // that came up, the library items the agent cited or read, and what the chat created. Pure, so tests
 // check it without rendering.
 
-import type { KbCitation, KbMessage, KbMessagePart, KbRulesInForce, KbWebSearchPart } from '../../api/kb/types.gen';
+import type { KbCitation, KbMessage, KbMessagePart, KbRulesInForce } from '../../api/kb/types.gen';
 
 /** Every citation of an answer: its cite chips, a connection's sides and answer blocks' sources (as the Sources row). */
 export function citationsOf(parts: ReadonlyArray<KbMessagePart>): Array<KbCitation> {
@@ -104,10 +104,10 @@ export function linksIn(text: string): Array<{ url: string; title: string }> {
   const out: Array<{ url: string; title: string }> = [];
   const seen = new Set<string>();
   for (const match of text.matchAll(MD_LINK)) {
-    const url = match[2]!;
-    if (!seen.has(url)) { seen.add(url); out.push({ url, title: match[1]!.trim() }); }
+    const [, title, url] = match;
+    if (title !== undefined && url !== undefined && !seen.has(url)) { seen.add(url); out.push({ url, title: title.trim() }); }
   }
-  const rest = text.replace(MD_LINK, ' ');
+  const rest = text.replaceAll(MD_LINK, ' ');
   for (const match of rest.matchAll(BARE)) {
     const url = match[0].replace(/[.,;:!?…»”]+$/, '');
     if (!seen.has(url)) { seen.add(url); out.push({ url, title: siteOfUrl(url) }); }
@@ -122,8 +122,8 @@ const textOf = (message: KbMessage): string => (message.role === 'user'
 /** Which question an answer belongs to (for the analysis page's name). */
 function questionBefore(messages: ReadonlyArray<KbMessage>, index: number): string {
   for (let i = index - 1; i >= 0; i -= 1) {
-    const m = messages[i]!;
-    if (m.role === 'user') { return textOf(m).trim().split('\n')[0]!.slice(0, 120); }
+    const m = messages[i];
+    if (m?.role === 'user') { return (textOf(m).trim().split('\n')[0] ?? '').slice(0, 120); }
   }
   return 'Answer';
 }
@@ -135,13 +135,13 @@ export function chatOverview(messages: ReadonlyArray<KbMessage>, rules?: Pick<Kb
   const inMessages: Array<OvLink> = [];
   let hidden = 0;
   let inMessagesHidden = 0;
-  const answers = messages.filter((m) => m.role === 'assistant').map((m) => ({ id: m.id, text: textOf(m) }));
+  const answers = messages.flatMap((m) => m.role === 'assistant' ? [{ id: m.id, text: textOf(m) }] : []);
 
   // Links: search results first (each address once in the whole chat), then the ones written in messages.
   messages.forEach((message, index) => {
     for (const part of message.parts) {
       if (part.type !== 'web_search') { continue; }
-      const search = part as KbWebSearchPart;
+      const search = part;
       if (search.status !== 'allowed') { continue; }
       const later = answers.slice(answers.findIndex((a) => a.id === message.id)).map((a) => a.text).join('\n');
       const links: Array<OvLink> = [];

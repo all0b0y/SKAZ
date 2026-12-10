@@ -1,0 +1,91 @@
+// Trusted Electron main client for SKAZ-owned state and grants. This is never exposed over preload.
+import { request as httpRequest } from 'node:http';
+import { record } from './capabilityValues';
+import type { BackendManager } from '../backend';
+
+type Method = 'GET' | 'POST';
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+export class BbBackendError extends Error {
+  constructor(readonly status: number, readonly code?: string) {
+    super(`SKAZ backend request failed (HTTP ${status}).`);
+  }
+}
+
+export interface BbBackend {
+  request<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T>;
+}
+
+function permitted(method: Method, path: string): boolean {
+  if (method === 'GET' && (path === '/kb/library' || path === '/kb/status')) { return true; }
+  if (/[\r\n]/u.test(path)) { return false; }
+  if (method === 'GET') {
+    return /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
+      || path === '/kb/internal/bb/deletions'
+      || path === '/kb/internal/bb/settings/humanizer'
+      || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
+      || /^\/kb\/internal\/bb\/bindings(?:\/(?:[a-zA-Z0-9_-]{1,128})|\?include_archived=(?:true|false))?$/u.test(path);
+  }
+  return method === 'POST' && (
+    /^\/kb\/internal\/bb\/(?:bind|scope|archive|restore|activate|revoke|citations|compose|project-answer-parts|export|export-items|save-answer|save-chat)$/u.test(path)
+    || path === '/kb/internal/bb/settings/humanizer'
+    || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/(?:decide|undo)$/u.test(path)
+    || /^\/kb\/internal\/bb\/deletions\/(?:prepare|cancel|finish)$/u.test(path)
+    || path === '/kb/internal/bb/artifacts/read'
+    || path === '/kb/internal/bb/background/claim'
+    || /^\/kb\/internal\/bb\/background\/jobs\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
+  );
+}
+
+export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbBackend {
+  return {
+    async request<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+      if (!permitted(method, path) || (method === 'GET' && body !== undefined)) {
+        throw new Error('Invalid SKAZ internal request.');
+      }
+      const handle = manager.getHandle();
+      if (!handle) { throw new Error('SKAZ backend is unavailable.'); }
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      const deadline = AbortSignal.timeout(35_000);
+      return new Promise<T>((resolve, reject) => {
+        const req = httpRequest({
+          hostname: '127.0.0.1', port: handle.port, path, method, agent: false,
+          headers: { Authorization: `Bearer ${handle.token}`, ...(payload !== undefined && {
+            'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
+          }) }, signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
+        }, (response) => {
+          const status = response.statusCode ?? 0;
+          const success = status >= 200 && status < 300;
+          const limit = success ? MAX_RESPONSE_BYTES : 8192;
+          const chunks: Array<Buffer> = [];
+          let length = 0;
+          response.on('error', reject);
+          response.on('data', (chunk: Buffer) => {
+            length += chunk.length;
+            if (length > limit) {
+              response.destroy(success ? new Error('SKAZ internal response is too large.') : new BbBackendError(status));
+              return;
+            }
+            chunks.push(chunk);
+          });
+          response.on('end', () => {
+            try {
+              const data: unknown = length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              if (!success) {
+                const responseBody = record(data);
+                const code = record(responseBody?.detail)?.error_code ?? responseBody?.error_code ?? responseBody?.detail;
+                reject(new BbBackendError(status, typeof code === 'string' && /^BB_[A-Z_]{1,64}$/u.test(code) ? code : undefined));
+              } else {
+                // The authenticated Python route owns its response schema. Callers check security-sensitive IDs and grants.
+                // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+                resolve(data as T);
+              }
+            } catch { reject(success ? new Error('Invalid SKAZ internal response.') : new BbBackendError(status)); }
+          });
+        });
+        req.on('error', reject);
+        req.end(payload);
+      });
+    },
+  };
+}

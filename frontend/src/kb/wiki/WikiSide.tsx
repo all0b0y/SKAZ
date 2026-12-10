@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { KbPageSummary, KbSnippetPart } from '../../api/kb/types.gen';
+import type { KbPageRef, KbSnippetPart } from '../../api/kb/types.gen';
+import { PageControls, useCursorPage } from '../ui/cursorPage';
 import type { PageKind } from '../api/names';
 import { Banner, Button, EmptyState, Icon, Spinner } from '../ui';
 import { PAGE_KIND_ICON } from '../document/parts';
@@ -159,7 +160,7 @@ function useOpenPageId(): string | null {
   return useUi((s) => (s.right?.kind === 'doc' && s.right.target.type === 'page' ? s.right.target.id : null));
 }
 
-function PageRow({ page, sel, drag }: { page: KbPageSummary; sel: ListSelection; drag: DragRowProps }) {
+function PageRow({ page, sel, drag }: { page: KbPageRef; sel: ListSelection; drag: DragRowProps }) {
   const openDocument = useUi((s) => s.openDocument);
   const current = useUi((s) => s.right?.kind === 'doc' && s.right.target.type === 'page' && s.right.target.id === page.id);
   return (
@@ -180,7 +181,7 @@ function PageRow({ page, sel, drag }: { page: KbPageSummary; sel: ListSelection;
 type PageSelection = Pick<ReturnType<typeof usePageSelection>, 'sel' | 'dragProps'>;
 
 function PageList({ pages, labelledBy, sel, dragProps }: {
-  pages: Array<KbPageSummary>; labelledBy: string;
+  pages: Array<KbPageRef>; labelledBy: string;
 } & PageSelection) {
   const host = useRef<HTMLDivElement | null>(null);
   const openId = useOpenPageId();
@@ -201,8 +202,17 @@ function PageList({ pages, labelledBy, sel, dragProps }: {
  * pages says how pages of its kind appear — unless the whole wiki is empty (`wikiEmpty`): then the
  * panel's one «The wiki is empty» says it (FIX1 R6).
  */
-function KindSection({ kind, pages, wikiEmpty, sel, dragProps }: {
-  kind: PageSection; pages: Array<KbPageSummary>; wikiEmpty: boolean;
+function useSection(kind: PageSection, revision: number) {
+  const { client } = useServices();
+  const open = usePrefs((s) => s.wikiOpen[kind]);
+  const root = useLibrary((s) => s.library?.root);
+  return useCursorPage(JSON.stringify([root, kind]), revision, open,
+    (cursor, limit) => client.call('GET /kb/wiki/catalog', { query: { kind, limit, ...cursor } }),
+    (row) => ({ after_key: row.title, after_id: row.id }));
+}
+
+function KindSection({ kind, window, count, wikiEmpty, sel, dragProps }: {
+  kind: PageSection; window: ReturnType<typeof useSection>; count: number; wikiEmpty: boolean;
 } & PageSelection) {
   const { prefs } = useServices();
   const open = usePrefs((s) => s.wikiOpen[kind]);
@@ -218,23 +228,22 @@ function KindSection({ kind, pages, wikiEmpty, sel, dragProps }: {
           onClick={() => prefs.getState().setWikiOpen(kind, !open)}>
           <Icon name="chevronRight" size={14} className={`kb-wfold__chev${open ? ' is-open' : ''}`} />
           <span className="kb-row__text kb-wfold__label" id={labelId}>{label}</span>
-          <span className="kb-row__count">{pages.length}</span>
+          <span className="kb-row__count">{count}</span>
         </button>
       </h3>
       <div className={`kb-fold${open ? ' is-open' : ''}`} id={bodyId} data-open={open ? 'true' : 'false'}>
         <div className="kb-fold__in" {...(open ? {} : { inert: '' })}>
-          {pages.length === 0 ? (
-            !wikiEmpty && <EmptyState icon="wiki" title={`No ${label.toLowerCase()} yet`} compact>{EMPTY_HINT[kind]}</EmptyState>
-          ) : (
-            <PageList pages={pages} labelledBy={labelId} sel={sel} dragProps={dragProps} />
-          )}
+          {open && window.loading && !window.loaded && <Spinner size="sm" label={`Loading ${label}`} />}
+          {open && window.error && <Banner tone="error" title={`Couldn’t load ${label.toLowerCase()}.`} actions={<Button size="sm" onClick={window.reload}>Try again</Button>}>{window.error}</Banner>}
+          {window.rows.length > 0 && <PageList pages={window.rows} labelledBy={labelId} sel={sel} dragProps={dragProps} />}
+          {open && window.loaded && count === 0 && !wikiEmpty && <EmptyState icon="wiki" title={`No ${label.toLowerCase()} yet`} compact>{EMPTY_HINT[kind]}</EmptyState>}
+          {open && <PageControls label={label} page={window} />}
         </div>
       </div>
     </div>
   );
 }
 
-const byTitle = (a: KbPageSummary, b: KbPageSummary) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
 
 /** Side panel "Wiki" (v39): search, kind sections that fold in place, the graph, Index / Log, recently opened pages. */
 export function WikiSide() {
@@ -246,20 +255,27 @@ export function WikiSide() {
   const recent = useUi((s) => s.recentPages);
   const openWikiFile = useUi((s) => s.openWikiFile);
   const fileOpen = useUi((s) => (s.right?.kind === 'wikifile' ? s.right.name : null));
-  const { state, reload } = useLoad('wiki-pages', () => client.call('GET /kb/wiki/pages'));
+  const root = useLibrary((s) => s.library?.root);
+  const { state, reload } = useLoad(`wiki-counts:${root}`, () => client.call('GET /kb/wiki/catalog/counts'));
   // A page renamed or deleted (or anything else that reloads the library) shows here too.
   const revision = useLibrary((s) => s.revision);
   const seen = useRef(revision);
   useEffect(() => { if (seen.current !== revision) { seen.current = revision; reload(); } }, [revision, reload]);
-  const pages = state.value ?? [];
+  const sections = { concept: useSection('concept', revision), note: useSection('note', revision),
+    analysis: useSection('analysis', revision), folder: useSection('folder', revision) };
+  const pages = PAGE_SECTIONS.flatMap((kind) => sections[kind].rows);
   const byId = new Map(pages.map((p) => [p.id, p]));
-  const recentPages = recent.map((id) => byId.get(id)).filter((p): p is KbPageSummary => Boolean(p));
-  const visible = [...PAGE_SECTIONS.flatMap((kind) => openKinds[kind]
-    ? pages.filter((p) => p.kind === kind).sort(byTitle) : []), ...recentPages];
+  const missing = recent.filter((id) => !byId.has(id)).join(',');
+  const prior = useLoad(missing ? JSON.stringify([root, revision, missing]) : null,
+    () => client.call('GET /kb/wiki/catalog', { query: { ids: missing } }));
+  for (const p of prior.state.value ?? []) { if (!byId.has(p.id)) { byId.set(p.id, p); } }
+  const recentPages = recent.map((id) => byId.get(id)).filter((p): p is KbPageRef => Boolean(p));
+  const wikiEmpty = !!state.value && !Object.values(state.value).some(Boolean);
+  const visible = [...PAGE_SECTIONS.flatMap((kind) => openKinds[kind] ? sections[kind].rows : []), ...recentPages];
   const unique = [...new Map(visible.map((p) => [p.id, p])).values()];
   const sets = [{ id: 'all', label: 'All', ids: unique.map((p) => p.id) },
     ...PAGE_SECTIONS.filter((kind) => openKinds[kind]).map((kind) => ({ id: kind, label: LABEL[kind],
-      ids: unique.filter((p) => p.kind === kind).map((p) => p.id) }))];
+      ids: unique.flatMap((p) => p.kind === kind ? [p.id] : []) }))];
   const { sel, overlays, dragProps } = usePageSelection({ pages: unique, sets,
     onOpen: (id) => openDocument({ type: 'page', id }) });
   // AnimatedList (stage 6): the rows enter once, on the first load; a page added later fades in alone.
@@ -284,8 +300,8 @@ export function WikiSide() {
         <WikiTermsButton size="sm" placement="bottom-start" />
       </div>
       {PAGE_SECTIONS.map((kind) => (
-        <KindSection key={kind} kind={kind} pages={pages.filter((p) => p.kind === kind).sort(byTitle)}
-          wikiEmpty={pages.length === 0} sel={sel} dragProps={dragProps} />
+        <KindSection key={kind} kind={kind} window={sections[kind]} count={state.value?.[kind] ?? 0}
+          wikiEmpty={wikiEmpty} sel={sel} dragProps={dragProps} />
       ))}
       <ul className="kb-list kb-wiki-more" aria-label="More of the wiki">
         <li data-entrance="">
@@ -311,7 +327,7 @@ export function WikiSide() {
         </>
       )}
       {overlays}
-      {pages.length === 0 && (
+      {wikiEmpty && (
         <EmptyState icon="wiki" title="The wiki is empty" compact art={<HalftoneArt id="wiki" compact />}>
           Concepts, notes and analyses appear as materials are added to the wiki.
         </EmptyState>

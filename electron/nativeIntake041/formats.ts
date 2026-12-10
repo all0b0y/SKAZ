@@ -65,7 +65,7 @@ const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1']);
 
 export function baseName(filePath: string): string {
   const parts = filePath.split(/[\\/]/);
-  return parts[parts.length - 1] ?? filePath;
+  return parts.at(-1) ?? filePath;
 }
 
 export function extensionOf(fileNameOrPath: string): string | null {

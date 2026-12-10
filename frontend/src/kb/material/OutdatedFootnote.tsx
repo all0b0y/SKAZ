@@ -15,19 +15,23 @@ import './marks.css';
 
 const CLOSE_DELAY_MS = 160;
 
-const MarksContext = createContext<ReadonlyArray<KbFreshnessMark>>([]);
+const NO_MARKS: ReadonlyArray<KbFreshnessMark> = [];
+const MarksContext = createContext(NO_MARKS);
 
 /** The marks of one wiki page; empty (no marker anywhere) while they cannot be read. */
 export function PageFreshnessProvider({ pageId, children }: { pageId: string; children: ReactNode }) {
   const { maintenance } = useMarksClients();
-  const [marks, setMarks] = useState<ReadonlyArray<KbFreshnessMark>>([]);
+  const [snapshot, setSnapshot] = useState(() => ({ maintenance, pageId, marks: NO_MARKS }));
+  const current = snapshot.maintenance === maintenance && snapshot.pageId === pageId;
+  if (!current) { setSnapshot({ maintenance, pageId, marks: NO_MARKS }); }
   useEffect(() => {
     let live = true;
-    setMarks([]);
-    maintenance.page_marks(pageId).then((m) => { if (live) { setMarks(m.marks); } }, () => undefined);
+    maintenance.page_marks(pageId).then(({ marks }) => {
+      if (live) { setSnapshot({ maintenance, pageId, marks }); }
+    }, () => undefined);
     return () => { live = false; };
   }, [maintenance, pageId]);
-  return <MarksContext.Provider value={marks}>{children}</MarksContext.Provider>;
+  return <MarksContext.Provider value={current ? snapshot.marks : NO_MARKS}>{children}</MarksContext.Provider>;
 }
 
 /** The marks that touch this statement through one of its own citations. */

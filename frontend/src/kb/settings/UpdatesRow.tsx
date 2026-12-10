@@ -16,6 +16,10 @@ export function UpdatesRow() {
   const [state, setState] = useState<UpdateState | null>(null);
   const [asking, setAsking] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const install = async () => {
+    const ok = await bridge.installUpdate?.().catch(() => false);
+    if (!ok) { setInstallError('The update couldn’t start. Try again from here.'); }
+  };
 
   useEffect(() => {
     if (!bridge.updateState) { return undefined; }
@@ -62,7 +66,9 @@ export function UpdatesRow() {
           </span>
           <span className="kb-muted">{pct === null ? '…' : `${pct}%`}</span>
           {bridge.cancelUpdate && (
-            <Button size="sm" variant="quiet" onClick={async () => { const s = await bridge.cancelUpdate?.().catch(() => null); if (s) { setState(s); } }}>Cancel</Button>
+            <Button size="sm" variant="quiet" onClick={() => {
+              void bridge.cancelUpdate?.().catch(() => null).then((s) => { if (s) { setState(s); } });
+            }}>Cancel</Button>
           )}
         </span>
       )}
@@ -87,10 +93,9 @@ export function UpdatesRow() {
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setAsking(false)}>Later</Button>
-          <Button variant="fill" onClick={async () => {
+          <Button variant="fill" onClick={() => {
             setAsking(false);
-            const ok = await bridge.installUpdate?.().catch(() => false);
-            if (!ok) { setInstallError('The update couldn’t start. Try again from here.'); }
+            void install();
           }}>Update and restart</Button>
         </footer>
       </Modal>

@@ -5,6 +5,7 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
+import type { HarnessHandle } from '../frontend/src/kb/test/harness';
 import { auditPanes } from './paneAudit';
 
 // Phase S in a real browser on the shared fake backend (frontend/src/kb/test/harness.tsx?world=study):
@@ -13,6 +14,9 @@ import { auditPanes } from './paneAudit';
 // 1440 in light and dark, with real and reduced motion. Card A (STUDY-CARDS-SPEC): a 560 px 3:2 sheet in
 // the chat, narrower beside it with nothing scrolling sideways or cut. Layout audit 0; console clean.
 // Screenshots go to .runtime/shots/kb-s for the visual comparison with the mocks.
+
+type StudyHarness = Pick<HarnessHandle, 'services'>;
+declare const window: Window & { __kbFake: StudyHarness };
 
 const root = path.resolve(__dirname, '..');
 const shots = process.env.SKAZ_S_SHOTS ?? path.join(root, '.runtime', 'shots', 'kb-s');
@@ -55,11 +59,12 @@ async function fitsBeside(block: ReturnType<Page['getByRole']>) {
   }
   const report = await block.evaluate((el) => {
     const box = el.getBoundingClientRect();
-    const body = el.closest('.kb-st-panel__body') as HTMLElement | null;
-    const out = [...el.querySelectorAll('*')].filter((n) => {
+    const body = el.closest<HTMLElement>('.kb-st-panel__body');
+    const out: Array<string> = [];
+    for (const n of el.querySelectorAll('*')) {
       const r = n.getBoundingClientRect();
-      return r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1);
-    }).map((n) => `${n.tagName}.${(n as HTMLElement).className}`);
+      if (r.width > 0 && (r.right > box.right + 1 || r.left < box.left - 1)) { out.push(`${n.tagName}.${n.className}`); }
+    }
     return { width: box.width, sideways: body ? body.scrollWidth - body.clientWidth : -1, out };
   });
   expect(report.out, 'elements past the block').toEqual([]);
@@ -76,8 +81,8 @@ async function notClipped(face: ReturnType<Page['locator']>) {
 }
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
-  info.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
     configFile: false,
@@ -219,8 +224,7 @@ for (const theme of THEMES) {
 
   test(`the deck page: groups, Study, marks — 1440 ${theme}`, async () => {
     await open(theme);
-    await page.evaluate(() => (window as unknown as { __kbFake: { services: { ui: { getState: () => { openDocument: (t: object) => void } } } } })
-      .__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
+    await page.evaluate(() => window.__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
     await expect(page.getByRole('list', { name: 'Cards by group' })).toBeVisible();
     await page.getByRole('row', { name: /What is a microstate/ }).hover();
     await check(`deck-page-${theme}`);

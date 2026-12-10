@@ -1059,9 +1059,10 @@ async def test_visual_preflight_reads_one_verified_original_per_request(
         })
         assert response.status_code == 200, response.text
         assert response.json()["supported"]
-        assert len(bytes_read) == request_number + 1
-    assert len(set(bytes_read)) == 1
-    assert 0 < bytes_read[0] < 10_000
+        # New portable cards validate their indexed revision; only a source image needs a full snapshot.
+        assert len(bytes_read) == (request_number + 1 if kind == 'image' else 0)
+    if kind == 'image':
+        assert len(set(bytes_read)) == 1 and 0 < bytes_read[0] < 10_000
 
 
 @pytest.mark.asyncio
@@ -1603,6 +1604,6 @@ def test_answer_frame_schema_and_v2_scan_capability_share_the_generated_contract
     assert frame_type == "".join(
         f"  {name}: {'number' if kind == 'integer' else kind};\n" for name, kind in fields.items()
     )
-    for route, result in [(f"GET {listing}", "KbAnswerFrame[]"), (f"POST {pinning}", "KbAnswerFrame")]:
+    for route, result in [(f"GET {listing}", "Array<KbAnswerFrame>"), (f"POST {pinning}", "KbAnswerFrame")]:
         operation_type = generated.split(f'  "{route}": {{\n', 1)[1].split("\n  };", 1)[0]
         assert f"    body: never;\n    response: {result};\n    status: 200;" in operation_type

@@ -26,7 +26,9 @@ async function setView(theme: 'light' | 'dark', reducedMotion: 'reduce' | 'no-pr
 /** What main sends the window when the backend changes phase. */
 async function sendStatus(status: { phase: string; detail?: string }) {
   await app.evaluate(({ BrowserWindow }, s) => {
-    BrowserWindow.getAllWindows()[0]!.webContents.send('backend:status-event', s);
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) { throw new Error('Missing smoke test window'); }
+    win.webContents.send('backend:status-event', s);
   }, status);
 }
 
@@ -56,8 +58,8 @@ async function animationOf(selector: string): Promise<string> {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, testInfo) => {
-  testInfo.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   ({ app, close } = await launchIsolatedSmoke('skaz-kb-x3-'));
   page = await app.firstWindow();
@@ -67,8 +69,8 @@ test.beforeAll(async ({}, testInfo) => {
   await expect(page.getByTestId('loading-tree')).toHaveCount(0, { timeout: 10_000 });
 });
 
-test.afterAll(async ({}, testInfo) => {
-  testInfo.setTimeout(60_000);
+test.afterAll(async () => {
+  test.info().setTimeout(60_000);
   await close?.();
 });
 

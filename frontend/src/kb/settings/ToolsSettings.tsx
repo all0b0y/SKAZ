@@ -26,7 +26,7 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
   useEffect(() => {
     let live = true;
     client.call('GET /kb/settings/tools').then(value => { if (live) { setData(value); } },
-      error_ => { if (live) { setError(errorText(error_)); } });
+      (error_: unknown) => { if (live) { setError(errorText(error_)); } });
     return () => { live = false; };
   }, [client]);
 

@@ -114,7 +114,7 @@ interface Deps {
   sleep?: (ms: number) => Promise<void>;
 }
 
-const LIVE_STATES: ReadonlyArray<RecPhase> = ['recording', 'pausing', 'paused', 'resuming'];
+const LIVE_STATES: ReadonlySet<RecPhase> = new Set(['recording', 'pausing', 'paused', 'resuming']);
 const SETTLE_TRIES = 60;
 const STREAM_POLL_MS = 1500;
 /** Background retries of audio that couldn't be saved when a recording stopped (~2 minutes). */
@@ -136,11 +136,11 @@ interface LegacySettings {
 }
 
 export function isLive(phase: RecPhase): boolean {
-  return LIVE_STATES.includes(phase);
+  return LIVE_STATES.has(phase);
 }
 
 export function createRecordingStore(deps: Deps): RecordingStore {
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   let engine: CaptureEngine | null = null;
   /**
    * A stopped capture whose audio isn't all saved yet. It stays referenced so the quit guard keeps

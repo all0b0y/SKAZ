@@ -14,7 +14,9 @@ from typing import Any, cast
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .server import MAX_BODY_BYTES, McpReply, McpServer
+from ...native_io import disk_call
+from .bb_runtime import BbChatMcp
+from .server import MAX_BODY_BYTES, UNAUTHORIZED, McpReply, McpServer
 
 #: Seconds between keep-alive comments on a call that waits for the user.
 KEEPALIVE_S = 20.0
@@ -25,6 +27,28 @@ router = APIRouter(prefix="/kb/mcp", include_in_schema=False)
 @router.post("")
 async def mcp_post(request: Request) -> Response:
     server = cast(McpServer, request.app.state.runtime.kb_mcp)
+    return await _serve(request, server)
+
+
+def _unauthorized() -> JSONResponse:
+    return JSONResponse({"detail": UNAUTHORIZED}, status_code=401,
+                        headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
+
+
+@router.post("/bb/{thread_id}")
+async def bb_mcp_post(thread_id: str, request: Request) -> Response:
+    runtime = cast(BbChatMcp, request.app.state.runtime.kb_bb_mcp)
+    if not await disk_call(runtime.authorize, thread_id, request.headers):
+        return _unauthorized()
+    response = await _serve(request, runtime.server)
+    # A read finishing after a changed scope, archive, or revoke cannot deliver old data.
+    if not await disk_call(runtime.authorize, thread_id, request.headers):
+        return _unauthorized()
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def _serve(request: Request, server: McpServer) -> Response:
     if not server.authorized(request.headers):
         # Before reading a byte of the body: an unauthenticated sender can't make SKAZ buffer it.
         reply = await server.handle(headers=request.headers, body=b"")
@@ -78,6 +102,8 @@ async def _bounded_body(request: Request) -> bytes:
 
 @router.get("")
 @router.delete("")
+@router.get("/bb/{thread_id}")
+@router.delete("/bb/{thread_id}")
 async def mcp_other() -> Response:
     # No standalone SSE stream and no sessions to end (Streamable HTTP allows 405 for both).
     return Response(status_code=405, headers={"Allow": "POST"})

@@ -69,7 +69,8 @@ describe('LoadingTree geometry (the icon\'s own tree, variant A)', () => {
   });
 
   it('the whole tree is centred in the frame and the roots end inside it, well above the bottom edge', () => {
-    const [x, y, w, h] = VIEW_BOX.split(' ').map(Number) as [number, number, number, number];
+    const [x, y, w, h] = VIEW_BOX.split(' ').map(Number);
+    if (x === undefined || y === undefined || w === undefined || h === undefined) { throw new Error('Incomplete viewBox'); }
     const circles = [...CROWN_CIRCLES, ...GROVE_CROWNS.flatMap((g) => g.circles)];
     const top = Math.min(...circles.map(([, cy, r]) => cy - r));
     const bottom = Math.max(...ROOT_CELLS.map((c) => c.y + c.size));

@@ -48,7 +48,9 @@ export const BAYER4: ReadonlyArray<number> = Object.freeze(
 
 /** The threshold of cell (c, r). */
 export function bayerAt(c: number, r: number): number {
-  return BAYER4[(r & 3) * 4 + (c & 3)]!;
+  const threshold = BAYER4[(r & 3) * 4 + (c & 3)];
+  if (threshold === undefined) { throw new Error('Incomplete Bayer matrix'); }
+  return threshold;
 }
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

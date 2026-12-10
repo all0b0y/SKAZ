@@ -73,8 +73,9 @@ export function DeckPage({ page }: { page: KbPage }) {
   const sel = useListSelection({ ids, onDelete: (targets) => { void mark(targets, 'hide'); }, resetKey: page.id });
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const key = event.key.toLowerCase();
+    const target = event.target;
     if (!event.metaKey && !event.ctrlKey && !event.altKey && (key === 'h' || key === 'k')
-      && !(event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) {
+      && !Element.prototype.closest.call(target, 'input, textarea, [contenteditable="true"]')) {
       event.preventDefault();
       void mark(sel.targets(), key === 'h' ? 'hard' : 'known');
       return;
@@ -149,7 +150,10 @@ export function TestPage({ page }: { page: KbPage }) {
     <div className="kb-deck">
       <p className="kb-deck__meta">Test · {questions.length} {questions.length === 1 ? 'question' : 'questions'}</p>
       <div className="kb-deck__actions">
-        <Button size="sm" variant="fill" icon="test" busy={busy} onClick={async () => { setBusy(true); setError(await study(page.id, 'all')); setBusy(false); }}>
+        <Button size="sm" variant="fill" icon="test" busy={busy} onClick={() => {
+          setBusy(true);
+          void study(page.id, 'all').then((result) => { setError(result); setBusy(false); });
+        }}>
           Take the test
         </Button>
         <DiscussUnclear count={unclear} chatId={null} page={{ id: page.id, title: page.title }} />
@@ -159,7 +163,7 @@ export function TestPage({ page }: { page: KbPage }) {
         {questions.map((b) => (
           <li key={b.id} className="kb-deck__row">
             <span className="kb-deck__q">
-              {b.text.split('::')[0]!.split('\n')[0]}
+              {b.text.split(/::|\n/, 1)[0]}
               {isAgentBasis(b) && <span className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</span>}
             </span>
           </li>

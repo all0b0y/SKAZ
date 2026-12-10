@@ -33,6 +33,8 @@ const OFFER: Partial<KbAgentUpdate> = { channel: 'npm', installed: '0.160.0', la
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+const centre = () => screen.getByRole('region', { name: 'Chat' });
+
 describe('Agent updates (U1)', () => {
   it('a dot on Settings until the offer is seen; Settings opens on Accounts & keys, which clears it', async () => {
     const { fake } = renderKb({ world: withUpdate(OFFER) });
@@ -101,7 +103,6 @@ describe('Agent updates (U1)', () => {
     world.hold = true;
     world.agentUpdates = emptyAgentUpdates();
     const { services, fake } = renderKb({ world });
-    const centre = () => screen.getByRole('region', { name: 'Chat' });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     await within(centre()).findByRole('article', { name: 'Answer' });
     await user.click(screen.getByTestId('message-input'));

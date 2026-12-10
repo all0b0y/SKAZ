@@ -151,7 +151,7 @@ describe('the intent is one-shot', () => {
   });
 
   it('a repeated identical view with no pending intent changes nothing (no re-render churn)', () => {
-    let s = reduceAnchors(thread(), { type: 'view', view: view(1000) });
+    const s = reduceAnchors(thread(), { type: 'view', view: view(1000) });
     const again = reduceAnchors(s, { type: 'view', view: view(1000) });
     expect(again).toBe(s);
   });

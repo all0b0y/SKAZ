@@ -92,8 +92,8 @@ export function lastUnclearAnswer(messages: ReadonlyArray<KbMessage>): string | 
   if (known !== undefined) { return known; }
   let found: string | null = null;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const m = messages[i]!;
-    if (m.role === 'assistant' && (m.parts as ReadonlyArray<{ type: string; name?: string }>)
+    const m = messages[i];
+    if (m?.role === 'assistant' && (m.parts as ReadonlyArray<{ type: string; name?: string }>)
       .some((p) => p.type === 'tool' && p.name === 'skaz_study_unclear')) { found = m.id; break; }
   }
   lastUnclearOf.set(messages, found);

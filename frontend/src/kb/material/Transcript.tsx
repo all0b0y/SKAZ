@@ -103,7 +103,7 @@ function Pieces({ pieces, onChanged }: { pieces: Array<TextPiece>; onChanged: (c
     <>
       {pieces.map((p, i) => {
         if (p.fix) {
-          return <FixMark key={i} piece={p as TextPiece & { fix: KbCorrection }} onChanged={onChanged} />;
+          return <FixMark key={i} piece={{ ...p, fix: p.fix }} onChanged={onChanged} />;
         }
         if (p.quote) {
           return <mark key={i} className="kb-quote">{p.text}</mark>;
@@ -139,6 +139,7 @@ export interface LiveSpeech {
 }
 
 interface LiveBlock { key: string; speaker: string | null; startMs: number | null; final: Array<string>; partial: string }
+interface LiveBlocks { last: LiveBlock; blocks: Array<LiveBlock> }
 
 /**
  * Live speech laid out like the material lays out fragments (`monologues`): words of the speaker of
@@ -147,13 +148,13 @@ interface LiveBlock { key: string; speaker: string | null; startMs: number | nul
  * starts a block of its own, as undiarised fragments do; grey words without a speaker yet continue
  * the last block.
  */
-function liveBlocks(live: LiveSpeech | undefined, lastSpeaker: string | null | undefined): { last: LiveBlock; blocks: Array<LiveBlock> } {
+function liveBlocks(live: LiveSpeech | undefined, lastSpeaker: string | null | undefined): LiveBlocks {
   const last: LiveBlock = { key: 'last', speaker: lastSpeaker ?? null, startMs: null, final: [], partial: '' };
   const blocks: Array<LiveBlock> = [];
   if (!live) {
     return { last, blocks };
   }
-  const current = () => blocks[blocks.length - 1] ?? (lastSpeaker !== undefined ? last : null);
+  const current = () => blocks.at(-1) ?? (lastSpeaker !== undefined ? last : null);
   for (const m of live.monologues) {
     const block = current();
     if (block && m.speaker !== null && block.speaker === m.speaker) {
@@ -238,7 +239,7 @@ function SpeechText(props: TranscriptProps) {
   const paragraphs = material.translation && !translation ? material.translation.fragments : null;
   const groups = monologues(material.fragments);
   const paragraphMode = paragraphs !== null && view !== 'original';
-  const live = liveBlocks(props.live, groups.length ? groups[groups.length - 1]!.speaker : undefined);
+  const live = liveBlocks(props.live, groups.at(-1)?.speaker);
 
   const originalColumn = (
     <div className="kb-spk-list">
@@ -278,7 +279,7 @@ function SpeechText(props: TranscriptProps) {
 
   if (paragraphMode) {
     const translated = (
-      <div className="kb-tr-paras" lang={material.translation!.language ?? undefined}>
+      <div className="kb-tr-paras" lang={material.translation?.language ?? undefined}>
         {paragraphs.map((p, i) => <p key={i} className="kb-spk__text">{p.text}</p>)}
       </div>
     );
@@ -315,6 +316,8 @@ function SpeechText(props: TranscriptProps) {
   return originalColumn;
 }
 
+interface RepeatDataAttributes { 'data-repeat'?: string; 'data-repeat-hidden'?: string }
+
 /**
  * One fragment's element attributes: target, seg, role, quote source — the element itself depends on
  * the role. An excluded fragment keeps its place, marked, and is not a quote source.
@@ -328,7 +331,11 @@ function fragmentAttrs(props: TranscriptProps) {
     }
     const spot = props.repeats?.bySeg.get(f.seg);
     const folded = spot && props.repeats ? isFolded(props.repeats, spot, props.target.seg) : false;
-    const rep = spot ? { 'data-repeat': spot.paragraph.paragraph_id, ...(folded && !spot.first ? { 'data-repeat-hidden': '' } : {}) } : {};
+    const rep: RepeatDataAttributes = {};
+    if (spot) {
+      rep['data-repeat'] = spot.paragraph.paragraph_id;
+      if (folded && !spot.first) { rep['data-repeat-hidden'] = ''; }
+    }
     return { className: `kb-mtext__p${spot ? ' kb-rep' : ''}${target}`, ...base, ...rep, ...quoteAttrs({ source: 'material', id: props.material.id, seg: f.seg }) };
   };
 }
@@ -339,12 +346,13 @@ function fragmentText(props: TranscriptProps) {
     if (isExcluded(props, f.seg)) {
       return <><ExcludedTag /><FragmentText fragment={f} props={props} /></>;
     }
-    const spot = props.repeats?.bySeg.get(f.seg);
-    if (!spot || !props.repeats || !spot.first) {
+    const repeats = props.repeats;
+    const spot = repeats?.bySeg.get(f.seg);
+    if (!spot || !repeats || !spot.first) {
       return <FragmentText fragment={f} props={props} />;
     }
-    if (isFolded(props.repeats, spot, props.target.seg)) {
-      return <RepeatFolded spot={spot} onShow={() => props.repeats!.show(spot.paragraph.paragraph_id)} />;
+    if (isFolded(repeats, spot, props.target.seg)) {
+      return <RepeatFolded spot={spot} onShow={() => repeats.show(spot.paragraph.paragraph_id)} />;
     }
     return <><RepeatLabel spot={spot} /><FragmentText fragment={f} props={props} /></>;
   };

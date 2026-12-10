@@ -5,6 +5,12 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { KbServices } from '../frontend/src/kb/state/context';
+
+declare const window: Window & {
+  __kbFake: { world: FakeWorld; services: KbServices; };
+};
 
 // Web results v1 «Folded line + quiet rows» (confirmed 2026-10-21) in a real browser on the shared fake
 // backend: folded by default, quiet title · site rows, the Add to wiki icon on hover, «In library»,
@@ -30,8 +36,7 @@ const consoleErrors: Array<string> = [];
 
 async function seed() {
   await page.evaluate(({ links }) => {
-    type W = { chats: Array<{ id: string; title: string; messages: Array<unknown>; cursor: number; engine: string }> };
-    const world = (window as unknown as { __kbFake: { world: W } }).__kbFake.world;
+    const { world } = window.__kbFake;
     const c1 = world.chats.find((c) => c.id === 'c1')!;
     const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
     const q = 'А найди мне источник TOGAF в интернете и скинь ссылку';
@@ -60,8 +65,7 @@ async function open(theme: 'light' | 'dark', size: { width: number; height: numb
   await page.goto(`${base}/src/kb/test/harness.html?hold=1`);
   await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible({ timeout: 30_000 });
   await seed();
-  await page.evaluate(() => (window as unknown as { __kbFake: { services: { chats: { getState: () => { open: (id: string) => void } } } } })
-    .__kbFake.services.chats.getState().open('c1'));
+  await page.evaluate(() => window.__kbFake.services.chats.getState().open('c1'));
   return page.getByRole('region', { name: 'Chat' });
 }
 
@@ -73,7 +77,8 @@ async function shot(name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -131,7 +136,7 @@ for (const theme of THEMES) {
       await shot(`added-error-${tag}`);
       // One-line rows: nothing spills out of the chat column.
       const spill = await list.evaluate((el) => [...el.querySelectorAll('.kb-web__row, .kb-web__error')]
-        .filter((r) => r.scrollWidth > r.clientWidth + 1).map((r) => r.className));
+        .flatMap((r) => r.scrollWidth > r.clientWidth + 1 ? [r.className] : []));
       expect(spill).toEqual([]);
 
       await chat.getByRole('button', { name: 'Show 4 more' }).click();

@@ -70,7 +70,7 @@ interface CallOptions<R extends AnyRoute> {
 
 /** Fill `{param}` segments; every value is percent-encoded so it stays one path segment. */
 export function buildPath(template: string, params: Record<string, string | number> | undefined): string {
-  return template.replace(/\{([^}]+)\}/g, (_, key: string) => {
+  return template.replaceAll(/\{([^}]+)\}/g, (_, key: string) => {
     const value = params?.[key];
     if (value === undefined || value === '') { throw new Error(`Missing path parameter: ${key}`); }
     return encodeURIComponent(String(value));
@@ -94,11 +94,11 @@ export class KbClient {
     const space = route.indexOf(' ');
     const method = route.slice(0, space) as HttpMethod;
     const template = route.slice(space + 1);
-    const path = buildPath(template, options.path as Record<string, string> | undefined);
+    const path = buildPath(template, options.path);
     const res = await this.bridge.request<Spec<R>['response']>({
       method,
       path,
-      query: cleanQuery(options.query as Record<string, unknown> | undefined),
+      query: cleanQuery(options.query),
       body: options.body,
     });
     if (!res.ok) {
@@ -112,7 +112,9 @@ export class KbClient {
   connectLibrary(path: string | null): Promise<KbLibrary> { return this.call('POST /kb/library', { body: { path } }); }
   retryLibrary(): Promise<KbLibrary> { return this.call('POST /kb/library/retry'); }
 
-  folders(): Promise<Array<KbFolder>> { return this.call('GET /kb/folders'); }
+  folders(query: Partial<KbEndpoints['GET /kb/folders']['query']> = { limit: 50 }): Promise<Array<KbFolder>> {
+    return this.call('GET /kb/folders', { query });
+  }
   createFolder(name: string): Promise<KbFolder> { return this.call('POST /kb/folders', { body: { name } }); }
   renameFolder(id: string, name: string): Promise<KbFolder> {
     return this.call('PATCH /kb/folders/{folder_id}', { path: { folder_id: id }, body: { name } });
@@ -123,6 +125,9 @@ export class KbClient {
 
   materials(folderId?: string): Promise<Array<KbMaterialSummary>> {
     return this.call('GET /kb/materials', { query: folderId ? { folder_id: folderId } : {} });
+  }
+  materialPage(query: Partial<KbEndpoints['GET /kb/materials']['query']>): Promise<Array<KbMaterialSummary>> {
+    return this.call('GET /kb/materials', { query: { ...query, limit: query.limit ?? 50 } });
   }
   material(id: string): Promise<KbMaterial> {
     return this.call('GET /kb/materials/{material_id}', { path: { material_id: id } });

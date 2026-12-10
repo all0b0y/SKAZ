@@ -4,7 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { kbBridgeHandlers } from '../../../../../electron/kbBridge';
 import type { NativeIntakeApi, TrustedMaterialSelection } from '../../../api/bridge';
-import type { KbVisualPreflightRequest, KbVisualPreflightResponse } from '../../../api/kb/types.gen';
+import { assertVisualPreflightFixture } from '../../test/fakeBridge';
+import type { VisualPreflightFixture } from '../../test/fakeBridge';
+import type { KbVisualPreflightResponse } from '../../../api/kb/types.gen';
 import { LOCAL_VIDEO_AUDIO_ONLY_NOTICE } from '../../materials/addItems';
 import { fragment } from '../../test/fakeKb';
 import { chatWorld } from '../../test/fixtures';
@@ -73,6 +75,10 @@ async function pickFiles(user: ReturnType<typeof userEvent.setup>) {
 const videoPrompt = (name: string) => screen.findByRole('group', { name: `Import audio from ${name}` });
 const speechAdded = (id: string) => ({ ok: true, status: 201, data: { material_id: id, status: 'ready' } }) as const;
 
+const send = () => screen.getByRole('button', { name: 'Send' });
+
+const data = (text: string, files: Array<File> = []) => ({ getData: () => text, items: [], files });
+
 describe('attachments in the production chat', () => {
   it.each([
     { source: 'clipboard', withoutCaption: true, hasText: false, document: 'none' },
@@ -121,13 +127,15 @@ describe('attachments in the production chat', () => {
       return { ok: true, status: 201, data: { material: saved, already_in_library: false } };
     });
     const originalRequest = fake.requestMock.getMockImplementation()!;
-    const preflights: Array<KbVisualPreflightRequest> = [];
+    const preflights: Array<VisualPreflightFixture> = [];
     fake.requestMock.mockImplementation((request) => {
       if (request.method === 'POST' && request.path === '/kb/chats/visual-preflight') {
-        const body = request.body as KbVisualPreflightRequest;
+        const body = request.body;
+        assertVisualPreflightFixture(body);
         preflights.push(body);
+        if (!body.engine || typeof body.model !== 'string') { throw new Error('Expected the active engine and model'); }
         const response: KbVisualPreflightResponse = {
-          requires_visual: true, supported: true, engine: body.engine!, model_id: body.model!, state: 'supported',
+          requires_visual: true, supported: true, engine: body.engine, model_id: body.model, state: 'supported',
           reason_code: null, title: null, detail: null, text_only_available: hasText,
           draft_preserved: true, locator: null, compatible_models: [],
         };
@@ -142,7 +150,6 @@ describe('attachments in the production chat', () => {
     const draft = () => services.composer.getState().attachmentDrafts.getState();
     const wikiCalls = () => fake.calls.filter(({ method, path }) => method === 'POST' && path.endsWith('/ingest'))
       .map(({ path }) => path);
-    const send = () => screen.getByRole('button', { name: 'Send' });
 
     await openA(user);
     if (source === 'clipboard') {
@@ -322,7 +329,9 @@ describe('attachments in the production chat', () => {
     await waitFor(() => expect(card.closest('li')).toHaveAttribute('data-state', 'ready'));
     const [item] = services.composer.getState().attachmentDrafts.getState().getDraft('c1').attachments;
     expect(item).toMatchObject({ materialId: 'pasted-chart', state: 'ready' });
-    expect(Buffer.compare(fetchFixture.mock.calls[0]![1]!.body as Buffer, Buffer.from(bytes))).toBe(0);
+    const body = fetchFixture.mock.calls[0]?.[1]?.body;
+    if (!Buffer.isBuffer(body)) { throw new Error('Expected a buffered import'); }
+    expect(Buffer.compare(body, Buffer.from(bytes))).toBe(0);
     if (available) {
       expect(item?.thumbnail).toMatchObject({ type: 'image/png', size: png.byteLength });
     } else {
@@ -372,7 +381,7 @@ describe('attachments in the production chat', () => {
     expect(editor()).toHaveTextContent('Draft in A');
     expect(row()).toHaveTextContent('notes.docx');
     await user.click(screen.getByRole('button', { name: /Close tab: Why is there a logarithm/ }));
-    act(() => services.chats.getState().reopenLastTab());
+    await act(() => services.chats.getState().reopenLastTab());
     expect(editor()).toHaveTextContent('Draft in A');
     expect(row()).toHaveTextContent('notes.docx');
   });
@@ -546,7 +555,6 @@ describe('attachments in the production chat', () => {
     const image = new File(['test'], 'image.png', { type: 'image/png' });
     const bytes = new Uint8Array([1, 2, 3, 4]).buffer;
     Object.defineProperty(image, 'arrayBuffer', { value: async () => bytes });
-    const data = (text: string, files: Array<File> = []) => ({ getData: () => text, items: [], files });
     fireEvent.paste(editor(), { clipboardData: data('ordinary text') });
     fireEvent.paste(editor(), { clipboardData: data('from a mixed paste', [image]) });
     expect(editor()).toHaveTextContent('ordinary text');

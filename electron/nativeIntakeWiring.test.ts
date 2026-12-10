@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MATERIAL_EXTENSIONS } from '../frontend/src/api/bridge';
+import type { BridgeApi } from '../frontend/src/api/bridge';
 import { CHANNELS } from './channels';
 import { kbBridgeHandlers } from './kbBridge';
 import type { KbBridgeDeps } from './kbBridge';
@@ -28,7 +29,7 @@ afterEach(() => {
 function diskDeps(over: Partial<KbBridgeDeps> = {}): KbBridgeDeps {
   return {
     handle: () => ({ port: 5432, token: 'test-token' }),
-    fetch: vi.fn(async () => new Response(JSON.stringify({ material: { id: 'mat-1' }, already_in_library: false }), { status: 201 })) as unknown as typeof fetch,
+    fetch: vi.fn(async () => new Response(JSON.stringify({ material: { id: 'mat-1' }, already_in_library: false }), { status: 201 })),
     showSaveDialog: vi.fn(async () => ({ canceled: true })),
     showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] })),
     writeTextFile: vi.fn(),
@@ -114,7 +115,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     const bridge = kbBridgeHandlers(
       diskDeps({
         showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: picked })),
-        fetch: fetchMock as unknown as typeof fetch,
+        fetch: fetchMock,
         newId: () => `sel-${++seq}`,
       }),
     );
@@ -156,11 +157,15 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     const heicSha = createHash('sha256').update(readFileSync(heicPath)).digest('hex');
     const heicImport = await bridge.importSelection({ selectionId: 'sel-5', folderId: 'fld-1', toWiki: true });
     expect(heicImport).toMatchObject({ ok: true, status: 201 });
-    const heicCallBody = JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string) as Record<string, unknown>;
-    expect(heicCallBody.to_wiki).toBe(false);
-    expect(heicCallBody.selection_source).toBe('picker');
-    expect(heicCallBody.expected_size).toBe(statSync(heicPath).size);
-    expect(heicCallBody.expected_sha256).toBe(heicSha);
+    const heicCallBody = fetchMock.mock.calls[1]?.[1]?.body;
+    if (typeof heicCallBody !== 'string') { throw new Error('Expected a JSON HEIC import'); }
+    const heicPayload: unknown = JSON.parse(heicCallBody);
+    expect(heicPayload).toMatchObject({
+      to_wiki: false,
+      selection_source: 'picker',
+      expected_size: statSync(heicPath).size,
+      expected_sha256: heicSha,
+    });
 
     // Preview authorized HEIC selection hits /kb/materials/image-preview with expected_size and expected_sha256
     const preview = await bridge.imagePreview('sel-5');
@@ -223,7 +228,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     const bridge = kbBridgeHandlers(
       diskDeps({
         showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [tempDocx, tempHeic] })),
-        fetch: fetchMock as unknown as typeof fetch,
+        fetch: fetchMock,
         newId: () => `tok-${++seq}`,
       }),
     );
@@ -233,10 +238,10 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
     // Edit both files with the exact same byte length
     const docxEdited = Buffer.from(docxOriginal);
-    docxEdited[docxEdited.length - 1] = (docxEdited[docxEdited.length - 1] ?? 0) ^ 0x01;
+    docxEdited[docxEdited.length - 1] = (docxEdited.at(-1) ?? 0) ^ 0x01;
     writeFileSync(tempDocx, docxEdited);
     const heicEdited = Buffer.from(heicOriginal);
-    heicEdited[heicEdited.length - 1] = (heicEdited[heicEdited.length - 1] ?? 0) ^ 0x01;
+    heicEdited[heicEdited.length - 1] = (heicEdited.at(-1) ?? 0) ^ 0x01;
     writeFileSync(tempHeic, heicEdited);
 
     // Neither preview nor import hits backend for changed files, and old tokens never refresh
@@ -289,12 +294,12 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     writeFileSync(insideData, pngBytes);
     writeFileSync(badHeic, 'not a heic');
 
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ material: { id: 'mat-clip' } }), { status: 201 }));
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ material: { id: 'mat-clip' } }), { status: 201 }));
     let seq = 0;
     const bridge = kbBridgeHandlers(
       diskDeps({
         skazDataDir,
-        fetch: fetchMock as unknown as typeof fetch,
+        fetch: fetchMock,
         newId: () => `id-${++seq}`,
       }),
     );
@@ -320,39 +325,32 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
     const imported = await bridge.importSelection({ selectionId: clip.selection.selectionId, folderId: 'inbox' });
     expect(imported).toMatchObject({ ok: true, status: 201 });
-    const [url, init] = fetchMock.mock.calls[0]! as unknown as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe('http://127.0.0.1:5432/kb/materials/clipboard-image?folder_id=inbox&file_name=Diagram.png');
-    expect((init.headers as Record<string, string>)['Content-Type']).toBe('image/png');
+    expect(new Headers(init?.headers).get('Content-Type')).toBe('image/png');
   });
 
   it('exposes window.skaz.nativeIntake in preload and registers trusted-sender IPC handlers', async () => {
     vi.resetModules();
     const invoke = vi.fn(async () => ({ accepted: [], rejected: [] }));
-    let exposed: Record<string, unknown> = {};
+    const exposeInMainWorld = vi.fn<(name: string, api: BridgeApi) => void>();
     vi.doMock('electron', () => ({
-      contextBridge: { exposeInMainWorld: (_: string, api: Record<string, unknown>) => { exposed = api; } },
+      contextBridge: { exposeInMainWorld },
       ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn(), send: vi.fn() },
       webUtils: { getPathForFile: (file: { name?: string }) => (file.name === 'chart.heic' ? '/Users/me/Downloads/chart.heic' : '') },
     }));
-    const proc = process as unknown as { getSystemVersion?: () => string };
-    const had = proc.getSystemVersion;
-    proc.getSystemVersion = () => '15.0.0';
+    const had = process.getSystemVersion;
+    process.getSystemVersion = () => '15.0.0';
     await import('./preload');
-    proc.getSystemVersion = had;
+    process.getSystemVersion = had;
 
-    const nativeIntake = exposed.nativeIntake as {
-      chooseMaterialFiles: () => Promise<unknown>;
-      droppedMaterialFiles: (files: Array<File>) => Promise<unknown>;
-      validateClipboardImage: (input: { bytes: ArrayBuffer; mimeType: string; suggestedName?: string }) => Promise<unknown>;
-      importSelection: (req: { selectionId: string; folderId: string }) => Promise<unknown>;
-      imagePreview: (id: string) => Promise<unknown>;
-    };
-    expect(nativeIntake).toBeDefined();
+    const nativeIntake = exposeInMainWorld.mock.calls[0]?.[1]?.nativeIntake;
+    if (!nativeIntake) { throw new Error('Expected the native intake preload bridge'); }
 
     await nativeIntake.chooseMaterialFiles();
     await nativeIntake.droppedMaterialFiles([
-      { name: 'chart.heic' } as unknown as File,
-      { name: 'spoof.png' } as unknown as File,
+      new File([], 'chart.heic'),
+      new File([], 'spoof.png'),
     ]);
     const ab = new ArrayBuffer(8);
     await nativeIntake.validateClipboardImage({ bytes: ab, mimeType: 'image/png', suggestedName: 'Clip' });
@@ -385,11 +383,11 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
       shell: { openPath: vi.fn(), showItemInFolder: vi.fn(), openExternal: vi.fn() },
       systemPreferences: { getMediaAccessStatus: () => 'granted' },
     }));
+    const { BackendManager } = await import('./backend');
     const { registerIpc } = await import('./ipc');
-    registerIpc(
-      { getHandle: () => null, getStatus: () => ({ phase: 'stopped' }), getLog: () => ({ directory: '/tmp' }), getDataDir: () => '/tmp/data', restart: () => false } as never,
-      () => 1,
-    );
+    const profile = makeTempDir();
+    const manager = new BackendManager({ repoRoot: profile, dataDir: profile, onStatus: () => {} });
+    registerIpc(manager, () => 1);
     const untrusted = { sender: { id: 999 }, senderFrame: { parent: null } };
     expect(await registered.get(CHANNELS.chooseMaterialBatch)!(untrusted)).toEqual({ accepted: [], rejected: [] });
     expect(await registered.get(CHANNELS.droppedMaterialFiles)!(untrusted, ['/etc/passwd'])).toEqual({ accepted: [], rejected: [] });
@@ -415,7 +413,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     const bridge = kbBridgeHandlers(
       diskDeps({
         showOpenDialog: vi.fn(async () => ({ canceled: false, filePaths: [docPath] })),
-        fetch: fetchMock as unknown as typeof fetch,
+        fetch: fetchMock,
         newId: () => `resp-${++seq}`,
         hashBoundedFile: async (path, maxBytes) => {
           if (pauseNextHash) {
@@ -438,7 +436,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
     // Modify the file with an identical byte length before import
     const edited = Buffer.from(docBytes);
-    edited[edited.length - 1] = (edited[edited.length - 1] ?? 0) ^ 0x01;
+    edited[edited.length - 1] = (edited.at(-1) ?? 0) ^ 0x01;
     writeFileSync(docPath, edited);
 
     pauseNextHash = true;

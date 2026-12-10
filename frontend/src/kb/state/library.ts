@@ -3,6 +3,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { KbFolder, KbLibrary, KbMaterialSummary } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import type { KbClient } from '../api/client';
+import type { PageCursor } from '../ui/cursorPage';
 
 export type Load = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -15,13 +16,17 @@ export interface LibraryData {
   libraryLoad: Load;
   libraryError: string | null;
   folders: Array<KbFolder>;
-  /** All materials, newest first (for "Recent" and "All materials · N"). */
+  folderTotal: number;
+  materialTotal: number;
+  /** Recent summaries only; folder counters give the total, not this window's length. */
   materials: Array<KbMaterialSummary>;
   contentLoad: Load;
   contentError: string | null;
   /** Folder currently opened in the side panel, its materials from `/kb/materials?folder_id=`. */
   openFolderId: string | null;
   folderMaterials: Array<KbMaterialSummary>;
+  folderTrail: Array<PageCursor>;
+  folderHasNext: boolean;
   folderLoad: Load;
   folderError: string | null;
   /** Bumped whenever the set of materials may have changed (reload, deletion): other lists re-read on it. */
@@ -39,6 +44,9 @@ export interface LibraryActions {
   renameFolder: (id: string, name: string) => Promise<ActionResult<KbFolder>>;
   deleteFolder: (id: string) => Promise<ActionResult>;
   openFolder: (id: string | null) => Promise<void>;
+  moreInFolder: () => Promise<void>;
+  previousInFolder: () => Promise<void>;
+  refreshFolder: () => Promise<void>;
   /**
    * A material is gone (deleted from any place, or the backend answered "not found"): drop it from
    * every list now, tell the window (`onForget`: close a panel that shows it), then re-read the lists.
@@ -69,7 +77,21 @@ export function sortFolders(folders: Array<KbFolder>): Array<KbFolder> {
 
 export function createLibraryStore(client: KbClient, options: LibraryOptions = {}): LibraryStore {
   let indexingTimer: ReturnType<typeof setTimeout> | null = null;
+  let folderGeneration = 0;
+  let contentGeneration = 0;
   return createStore<LibraryData & LibraryActions>()((set, get) => {
+    const fetchFolder = async (id: string, trail: Array<PageCursor>) => {
+      const gen = ++folderGeneration;
+      set({ folderLoad: 'loading', folderError: null });
+      try {
+        const batch = await client.materialPage({ folder_id: id, limit: 51, ...trail.at(-1) });
+        if (gen !== folderGeneration || get().openFolderId !== id) { return; }
+        if (trail.length && !batch.length) { await fetchFolder(id, trail.slice(0, -1)); return; }
+        set({ folderMaterials: batch.slice(0, 50), folderHasNext: batch.length > 50, folderTrail: trail, folderLoad: 'ready' });
+      } catch (error) {
+        if (gen === folderGeneration && get().openFolderId === id) { set({ folderLoad: 'error', folderError: errorText(error) }); }
+      }
+    };
     /**
      * Follow a running scan: the next read starts after the previous answered; content reloads at the
      * end. A failed read waits twice as long each time (up to 30 s), so a backend that is down isn't
@@ -99,11 +121,14 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       libraryLoad: 'idle',
       libraryError: null,
       folders: [],
+      folderTotal: 0, materialTotal: 0,
       materials: [],
       contentLoad: 'idle',
       contentError: null,
       openFolderId: null,
       folderMaterials: [],
+      folderTrail: [],
+      folderHasNext: false,
       folderLoad: 'idle',
       folderError: null,
       revision: 0,
@@ -122,22 +147,21 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       },
 
       loadContent: async () => {
+        const gen = ++contentGeneration, root = get().library?.root;
         set({ contentLoad: 'loading', contentError: null });
         try {
-          const folderId = get().openFolderId;
-          const [folders, materials, inFolder] = await Promise.all([
-            client.folders(), client.materials(), folderId ? client.materials(folderId).catch(() => null) : Promise.resolve(null),
+          const [folders, materials, totals] = await Promise.all([
+            client.folders({ limit: 50 }), client.materialPage({ limit: 50 }), client.call('GET /kb/folders/totals'), get().refreshFolder(),
           ]);
+          if (gen !== contentGeneration || root !== get().library?.root) { return; }
           set((s) => ({
-            folders: sortFolders(folders),
+            folders, folderTotal: totals.folders ?? 0, materialTotal: totals.materials ?? 0,
             materials: [...materials].sort(newestFirst),
             contentLoad: 'ready',
             revision: s.revision + 1,
-            // The open folder follows the same reload (a recording, an import or a deletion changes it too).
-            ...(folderId && inFolder && s.openFolderId === folderId
-              ? { folderMaterials: [...inFolder].sort(newestFirst), folderLoad: 'ready' as const, folderError: null } : {}),
           }));
         } catch (error) {
+          if (gen !== contentGeneration || root !== get().library?.root) { return; }
           set({ contentLoad: 'error', contentError: errorText(error) });
         }
       },
@@ -182,7 +206,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       createFolder: async (name) => {
         try {
           const folder = await client.createFolder(name.trim());
-          set({ folders: sortFolders([...get().folders, folder]) });
+          await get().loadContent();
           return { ok: true, value: folder };
         } catch (error) {
           return { ok: false, error: errorText(error) };
@@ -192,7 +216,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       renameFolder: async (id, name) => {
         try {
           const folder = await client.renameFolder(id, name.trim());
-          set({ folders: sortFolders(get().folders.map((f) => (f.id === id ? folder : f))) });
+          await get().loadContent();
           return { ok: true, value: folder };
         } catch (error) {
           return { ok: false, error: errorText(error) };
@@ -204,8 +228,9 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
           await client.deleteFolder(id);
           set({
             folders: get().folders.filter((f) => f.id !== id),
-            ...(get().openFolderId === id ? { openFolderId: null, folderMaterials: [] } : {}),
+            ...(get().openFolderId === id && { openFolderId: null, folderMaterials: [] }),
           });
+          await get().loadContent();
           return { ok: true, value: undefined };
         } catch (error) {
           return { ok: false, error: errorText(error) };
@@ -213,19 +238,23 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       },
 
       openFolder: async (id) => {
-        if (id === null) {
-          set({ openFolderId: null, folderMaterials: [], folderLoad: 'idle', folderError: null });
-          return;
+        ++folderGeneration;
+        set({ openFolderId: id, folderMaterials: [], folderTrail: [], folderHasNext: false, folderLoad: 'idle', folderError: null });
+        if (id) { await fetchFolder(id, []); }
+      },
+      moreInFolder: async () => {
+        const s = get(), last = s.folderMaterials.at(-1);
+        if (s.openFolderId && s.folderHasNext && last && s.folderLoad !== 'loading') {
+          await fetchFolder(s.openFolderId, [...s.folderTrail, { after_key: last.created_at, after_id: last.id }]);
         }
-        set({ openFolderId: id, folderMaterials: [], folderLoad: 'loading', folderError: null });
-        try {
-          const list = await client.materials(id);
-          if (get().openFolderId !== id) { return; }
-          set({ folderMaterials: [...list].sort(newestFirst), folderLoad: 'ready' });
-        } catch (error) {
-          if (get().openFolderId !== id) { return; }
-          set({ folderLoad: 'error', folderError: errorText(error) });
-        }
+      },
+      previousInFolder: async () => {
+        const s = get();
+        if (s.openFolderId && s.folderTrail.length) { await fetchFolder(s.openFolderId, s.folderTrail.slice(0, -1)); }
+      },
+      refreshFolder: async () => {
+        const s = get();
+        if (s.openFolderId) { await fetchFolder(s.openFolderId, s.folderTrail); }
       },
     };
   });

@@ -215,6 +215,7 @@ export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideV
   const center = useUi((s) => s.center);
   const setSearchOpen = useUi((s) => s.setSearchOpen);
   const problems = useProblems();
+  const firstProblem = problems[0];
   // U1: an agent update not seen yet — a dot only (no popup), and Settings opens on Accounts & keys.
   const agentUpdate = useAgentUpdatesDot();
   const labels = useRailLabels();
@@ -259,13 +260,13 @@ export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideV
       <RailButton id="search" label="Search" hint="⌘K" icon="search" open={searchOpen} labels={labels} ariaLabel="Search"
         attrs={{ 'aria-keyshortcuts': 'Meta+K', 'aria-haspopup': 'dialog' }} onClick={() => setSearchOpen(true)} />
       <RailButton
-        id="settings" label="Settings" hint={problems.length ? problems[0]!.short : '⌘,'} icon="settings" open={settingsOpen}
+        id="settings" label="Settings" hint={firstProblem?.short ?? '⌘,'} icon="settings" open={settingsOpen}
         labels={labels} ariaLabel={problems.length ? 'Settings, needs attention' : agentUpdate ? 'Settings, agent update available' : 'Settings'}
         attrs={{ 'aria-keyshortcuts': 'Meta+Comma', 'aria-haspopup': 'dialog' }}
-        onClick={() => openSettings(problems[0]?.section ?? (agentUpdate ? 'conn' : undefined))}
+        onClick={() => openSettings(firstProblem?.section ?? (agentUpdate ? 'conn' : undefined))}
       >
-        {problems.length > 0 && (
-          <span className={`kb-dot kb-dot--${problems[0]!.tone}`} aria-hidden="true" data-testid="settings-dot" />
+        {firstProblem && (
+          <span className={`kb-dot kb-dot--${firstProblem.tone}`} aria-hidden="true" data-testid="settings-dot" />
         )}
         {problems.length === 0 && agentUpdate && (
           <span className="kb-dot kb-dot--update" aria-hidden="true" data-testid="settings-update-dot" />

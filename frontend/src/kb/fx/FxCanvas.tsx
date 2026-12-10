@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { readFxColors } from './colors';
 import type { FxColors } from './colors';
 import { useFxLoop } from './loop';
@@ -41,7 +41,7 @@ export function FxCanvas({ className, dpr = 1, active, reduced, onFrame, stillT 
   const colorsRef = useRef<FxColors | null>(null);
   const lastT = useRef(stillT);
   const frameRef = useRef(onFrame);
-  frameRef.current = onFrame;
+  useLayoutEffect(() => { frameRef.current = onFrame; }, [onFrame]);
   const still = reduced ? stillT : null;
   /** The canvas intersects the viewport (true until the first IntersectionObserver answer, and where there is none). */
   const [onScreen, setOnScreen] = useState(true);
@@ -72,7 +72,7 @@ export function FxCanvas({ className, dpr = 1, active, reduced, onFrame, stillT 
     const canvas = ref.current;
     if (!canvas || typeof IntersectionObserver === 'undefined') { return undefined; }
     const io = new IntersectionObserver((entries) => {
-      const last = entries[entries.length - 1];
+      const last = entries.at(-1);
       if (last) { setOnScreen(!!last.isIntersecting); }
     });
     io.observe(canvas);

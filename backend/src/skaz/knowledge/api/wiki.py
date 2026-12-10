@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..corrections.settings import RecognitionSettings
 from ..errors import KnowledgeError
@@ -121,6 +121,23 @@ def page_view(detail: PageDetail) -> KbPage:
             "is_analysis_source_forbidden": view.kind == "analysis",
         }
     )
+
+
+@router.get('/catalog/counts')
+async def section_counts(kb: KbDep) -> dict[str, int]:
+    return await kb_call(kb.page_repo.section_counts)
+
+
+@router.get('/catalog')
+async def catalog(kb: KbDep, kind: Literal['concept', 'note', 'analysis', 'folder'] | None = None,
+                  ids: Annotated[str | None, Query(max_length=2048)] = None,
+                  limit: Annotated[int, Query(ge=1, le=101)] = 50,
+                  after_key: str | None = None, after_id: str | None = None) -> list[KbPageRef]:
+    recent = list(dict.fromkeys(ids.split(','))) if ids else []
+    if (kind is None) == (ids is None) or len(recent) > 16 or (after_key is None) != (after_id is None) or (ids and after_id):
+        raise HTTPException(422, 'Choose one section with a complete cursor, or up to 16 recent page IDs.')
+    rows = await kb_call(kb.page_repo.catalog, kind, recent, after_key, after_id, limit)
+    return [KbPageRef.model_validate(row) for row in rows]
 
 
 @router.get("/pages")

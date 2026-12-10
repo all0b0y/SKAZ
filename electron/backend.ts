@@ -32,6 +32,7 @@ export interface BackendHandle {
 }
 
 type StatusListener = (status: BackendStatus) => void;
+interface BackendLaunch { command: string; args: Array<string> }
 
 /** What the backend may see of this process's environment (L3); everything else stays here. */
 const SYSTEM_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LANGUAGE', 'TZ',
@@ -147,7 +148,7 @@ export class BackendManager {
     this.onStatus?.(this.status);
   }
 
-  private resolveSpawn(port: number): { command: string; args: Array<string> } {
+  private resolveSpawn(port: number): BackendLaunch {
     // Packaged app: the backend is a frozen binary inside the bundle's
     // Resources, because an installed .app has neither the repo nor uv.
     const bundled = path.join(process.resourcesPath ?? '', 'backend', 'skaz-backend');
@@ -216,6 +217,7 @@ export class BackendManager {
         ...(!app.isPackaged ? { PYTHONPATH: path.join(this.repoRoot, 'backend', 'src') } : {}),
         SKAZ_TOKEN: token,
         SKAZ_DATA_DIR: this.dataDir,
+        SKAZ_AGENT_RUNTIME: 'bb',
         SKAZ_ME_GRAPH_ISOLATED: !app.isPackaged && process.env.SKAZ_OPTIN_SMOKE_USER_DATA
           ? process.env.SKAZ_ME_GRAPH_ISOLATED ?? '' : '',
         // Settings → About shows the app's version, not the backend package's (QA A21).

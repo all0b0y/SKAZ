@@ -53,7 +53,7 @@ export interface PersistenceQueueOptions {
 
 const DEFAULT_MAX_PENDING = 64;
 const DEFAULT_MAX_ATTEMPTS = 4;
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 const backoff = (attempt: number): number => Math.min(8000, 250 * 2 ** (attempt - 1));
 const message = (error: unknown): string => error instanceof Error ? error.message : String(error);
 
@@ -156,7 +156,7 @@ export class PersistenceQueue {
     if (!this.processing && this.retainedRawCount() === 0) {
       return Promise.resolve(true);
     }
-    return new Promise((resolve) => this.drainWaiters.push(resolve));
+    return new Promise((resolve) => { this.drainWaiters.push(resolve); });
   }
 
   private emit(): void {
@@ -175,8 +175,9 @@ export class PersistenceQueue {
       return;
     }
     this.processing = true;
-    while (this.items.length > 0 && !this.blocked) {
-      const item = this.items.shift()!;
+    while (!this.blocked) {
+      const item = this.items.shift();
+      if (item === undefined) { break; }
       this.current = item;
       this.emit();
       let stored = false;

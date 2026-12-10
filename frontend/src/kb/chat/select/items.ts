@@ -22,6 +22,15 @@ const FLASH_MS = 2400;
 
 type El = HTMLElement | SVGElement;
 
+function isElement(target: EventTarget | null): target is Element {
+  return target !== null && Object.prototype.isPrototypeOf.call(Element.prototype, target);
+}
+
+function isItemElement(target: EventTarget | null): target is El {
+  return target !== null && (Object.prototype.isPrototypeOf.call(HTMLElement.prototype, target)
+    || Object.prototype.isPrototypeOf.call(SVGElement.prototype, target));
+}
+
 function itemsOf(root: Element): Array<El> {
   return Array.from(root.querySelectorAll<El>(ITEM));
 }
@@ -32,7 +41,8 @@ function itemById(root: Element, id: string): El | undefined {
 
 /** What the user sees in the item: its text without the hover source tag. */
 function visibleText(el: El): string {
-  const copy = el.cloneNode(true) as Element;
+  const copy = el.cloneNode(true);
+  if (!isElement(copy)) { throw new Error('Expected an element clone'); }
   copy.querySelectorAll('.kb-blk__tag, [aria-hidden="true"]').forEach((n) => n.remove());
   // Text by text node: a title and its detail in two elements stay two words apart.
   const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
@@ -46,7 +56,7 @@ export function itemOf(el: El): SelectedItem {
   return { id, label: clip(el.getAttribute('data-item-label') ?? visibleText(el)) || id };
 }
 
-const isSvg = (el: El): el is SVGElement => el instanceof SVGElement;
+const isSvg = (el: El): el is SVGElement => Object.prototype.isPrototypeOf.call(SVGElement.prototype, el);
 
 export interface Attached {
   detach: () => void;
@@ -79,24 +89,25 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
   const toggle = (el: El) => store.getState().toggle(target, itemOf(el));
 
   const onClick = (event: Event) => {
-    const from = event.target as Element | null;
-    const hit = from?.closest?.(`${ITEM}, ${ALIAS}`);
+    const from = event.target;
+    if (!isElement(from)) { return; }
+    const hit = from.closest(`${ITEM}, ${ALIAS}`);
     if (!hit || !root.contains(hit)) { return; }
-    const control = from!.closest(INTERACTIVE);
+    const control = from.closest(INTERACTIVE);
     if (control && hit.contains(control)) { return; }
     if (!(window.getSelection()?.isCollapsed ?? true)) { return; }
-    const el = hit.matches(ITEM) ? hit as El : itemById(root, hit.getAttribute('data-item-for') ?? '');
-    if (!el) { return; }
+    const el = hit.matches(ITEM) ? hit : itemById(root, hit.getAttribute('data-item-for') ?? '');
+    if (!el || !isItemElement(el)) { return; }
     // A picked diagram node is not a click on the drawing (which opens the full-size viewer).
     event.stopPropagation();
     stop = el.getAttribute('data-item-id');
     toggle(el);
   };
 
-  const onKey = (event: Event) => {
-    const e = event as KeyboardEvent;
-    const el = e.target as El | null;
-    if (!el?.matches?.(ITEM) || !root.contains(el)) { return; }
+  const onKey = (e: Event) => {
+    if (!('key' in e) || typeof e.key !== 'string') { return; }
+    const el = e.target;
+    if (!isItemElement(el) || !el.matches(ITEM) || !root.contains(el)) { return; }
     const items = itemsOf(root);
     const at = items.indexOf(el);
     let next: El | undefined;
@@ -124,8 +135,8 @@ export function attachSelection(root: El, target: SelectionTarget, store: Select
   };
 
   const onFocus = (event: Event) => {
-    const el = event.target as El | null;
-    if (el?.matches?.(ITEM) && root.contains(el) && el.getAttribute('data-item-id') !== stop) {
+    const el = event.target;
+    if (isElement(el) && el.matches(ITEM) && root.contains(el) && el.getAttribute('data-item-id') !== stop) {
       stop = el.getAttribute('data-item-id');
       sync();
     }

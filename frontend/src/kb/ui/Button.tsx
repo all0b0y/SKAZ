@@ -35,7 +35,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <button
       ref={ref}
-      type={type}
+      type={type === 'submit' ? 'submit' : type === 'reset' ? 'reset' : 'button'}
       className={cx('kb-btn', `kb-btn--${variant}`, `kb-btn--${size}`, feedback && 'kb-action-feedback', className)}
       aria-busy={busy || undefined}
       {...rest}
@@ -73,7 +73,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   const button = (
     <button
       ref={ref}
-      type={type}
+      type={type === 'submit' ? 'submit' : type === 'reset' ? 'reset' : 'button'}
       aria-label={label}
       className={cx('kb-iconbtn', `kb-iconbtn--${size}`, active && 'is-active', className)}
       {...rest}

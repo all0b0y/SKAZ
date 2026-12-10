@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { KbMessage, KbMessagePart } from '../../../api/kb/types.gen';
 import { Icon, IconButton } from '../../ui';
 import type { IconName } from '../../ui';
@@ -26,9 +26,7 @@ export interface WhereRow {
   agent: boolean;
 }
 
-type Node = Record<string, unknown>;
-
-function findItem(node: unknown, id: string, top = true): Node | null {
+function findItem(node: unknown, id: string, top = true): object | null {
   if (Array.isArray(node)) {
     for (const child of node) {
       const found = findItem(child, id, false);
@@ -37,9 +35,8 @@ function findItem(node: unknown, id: string, top = true): Node | null {
     return null;
   }
   if (!node || typeof node !== 'object') { return null; }
-  const n = node as Node;
-  if (!top && n.id === id) { return n; }
-  for (const value of Object.values(n)) {
+  if (!top && 'id' in node && node.id === id) { return node; }
+  for (const value of Object.values(node)) {
     const found = findItem(value, id, false);
     if (found) { return found; }
   }
@@ -50,10 +47,9 @@ function findItem(node: unknown, id: string, top = true): Node | null {
 function collect(node: unknown, src: Set<number>, agent: { on: boolean }): void {
   if (Array.isArray(node)) { node.forEach((child) => collect(child, src, agent)); return; }
   if (!node || typeof node !== 'object') { return; }
-  const n = node as Node;
-  if (Array.isArray(n.src)) { (n.src as Array<unknown>).forEach((i) => { if (typeof i === 'number') { src.add(i); } }); }
-  if (n.agent === true) { agent.on = true; }
-  Object.entries(n).forEach(([key, value]) => { if (key !== 'src') { collect(value, src, agent); } });
+  if ('src' in node && Array.isArray(node.src)) { node.src.forEach((i: unknown) => { if (typeof i === 'number') { src.add(i); } }); }
+  if ('agent' in node && node.agent === true) { agent.on = true; }
+  Object.entries(node).forEach(([key, value]) => { if (key !== 'src') { collect(value, src, agent); } });
 }
 
 /** A closed ```mermaid fence (as `chats/selection.py` reads it). */
@@ -61,8 +57,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*mermaid[ \t]*\n([\s\S]*?)\n {0,3}\1[ \t
 
 /** The cites standing right after a diagram's closing fence (the agent is told to put them there). */
 function diagramCites(parts: ReadonlyArray<KbMessagePart>, blockId: string): Array<BlockSource> | null {
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i]!;
+  for (const [i, part] of parts.entries()) {
     if (part.type !== 'text') { continue; }
     const fence = [...part.text.matchAll(FENCE)].find((m) => diagramId(m[2] ?? '') === blockId);
     if (!fence) { continue; }
@@ -93,11 +88,18 @@ export function whereRows(message: KbMessage | undefined, selection: Selection):
     const src = new Set<number>();
     const agent = { on: false };
     collect(node, src, agent);
-    return { label: item.label, agent: agent.on, sources: [...src].map((i) => part.sources[i]).filter((s): s is BlockSource => !!s) };
+    const sources: Array<BlockSource> = [];
+    for (const index of src) {
+      const source = part.sources[index];
+      if (source) { sources.push(source); }
+    }
+    return { label: item.label, agent: agent.on, sources };
   });
 }
 
-function describe(source: BlockSource): { label: string; meta: string | null; icon: IconName; available: boolean } {
+interface SourceDescription { label: string; meta: string | null; icon: IconName; available: boolean }
+
+function describe(source: BlockSource): SourceDescription {
   if (source.type === 'cite') {
     const c = source.citation;
     const meta = c.start_ms !== null ? clock(c.start_ms) : c.page !== null ? `p. ${c.page}` : null;
@@ -166,8 +168,13 @@ export function SelectionPanel({ selection, onClear, onQuick, disabledReason }: 
   disabledReason: string | null;
 }) {
   const [where, setWhere] = useState(false);
-  const key = `${selection.message_id}/${selection.block_id}/${selection.items.map((i) => i.id).join(',')}`;
-  useEffect(() => { setWhere(false); }, [selection.message_id, selection.block_id]);
+  const block = `${selection.message_id}/${selection.block_id}`;
+  const [last, setLast] = useState(selection);
+  const key = `${block}/${selection.items.map((i) => i.id).join(',')}`;
+  if (last.message_id !== selection.message_id || last.block_id !== selection.block_id) {
+    setLast(selection);
+    setWhere(false);
+  }
   // P3-c: a test question asks in the field below; its own quick asks and sources are for answer items.
   if (selection.kind === 'study') { return <SelectionBar selection={selection} onClear={onClear} />; }
   return (

@@ -13,8 +13,10 @@ export type DraftAttachment = Attachment & {
 
 export interface Draft {
   readonly attachments: ReadonlyArray<DraftAttachment>;
-  readonly sending: boolean;
+  /** Posting locks editing. A recorded request only locks the next submit, not the next draft. */
+  readonly sendPhase: 'idle' | 'posting' | 'awaiting-outcome';
   readonly error: string | null;
+  readonly policyRefused: boolean;
 }
 
 export type ExternalAttachmentSource = 'drop' | 'clipboard';
@@ -51,8 +53,9 @@ interface AttachmentDraftState {
   readonly drafts: ReadonlyMap<string, Draft>;
   getDraft(chatId: string): Draft;
   update(chatId: string, change: DraftUpdate): void;
-  setSending(chatId: string, sending: boolean): void;
-  setError(chatId: string, error: string | null): void;
+  setPosting(chatId: string, posting: boolean): void;
+  awaitOutcome(chatId: string, submittedKeys?: ReadonlySet<string>): void;
+  setError(chatId: string, error: string | null, policyRefused?: boolean): void;
   move(source: string, destination: string): void;
   resolveVideo(chatId: string, itemKey: string, proceed: boolean): boolean;
   addFiles(chatId: string, files: ReadonlyArray<DraftFile>, inWiki: boolean, replaceKey?: string): Promise<void>;
@@ -61,7 +64,7 @@ interface AttachmentDraftState {
   ): Promise<void>;
 }
 
-const EMPTY_DRAFT: Draft = { attachments: [], sending: false, error: null };
+const EMPTY_DRAFT: Draft = { attachments: [], sendPhase: 'idle', error: null, policyRefused: false };
 const MAX_ACTIVE_FILE_LOADS = 4;
 export const NEW_CHAT_DRAFT = 'new';
 
@@ -76,7 +79,7 @@ export function createAttachmentDraftStore() {
       const draft = change(previous);
       if (draft === previous) { return state; }
       const drafts = new Map(state.drafts);
-      if (draft.attachments.length || draft.sending || draft.error) { drafts.set(chatId, draft); }
+      if (draft.attachments.length || draft.sendPhase !== 'idle' || draft.error) { drafts.set(chatId, draft); }
       else { drafts.delete(chatId); }
       return { drafts };
     });
@@ -95,8 +98,8 @@ export function createAttachmentDraftStore() {
             alreadyInLibrary: added.existing,
             thumbnail: added.thumbnail,
             previewUnavailable: added.previewUnavailable,
-            ...(added.wikiIneligible ? { wikiIneligible: true, inWiki: false } : {}),
-            ...(added.name ? { name: added.name } : {}),
+            ...(added.wikiIneligible && { wikiIneligible: true, inWiki: false }),
+            ...(added.name && { name: added.name }),
           };
         }
       } catch (error) {
@@ -127,7 +130,7 @@ export function createAttachmentDraftStore() {
       }
     };
     const addFiles: AttachmentDraftState['addFiles'] = async (chatId, files, inWiki, replaceKey) => {
-      if (!files.length || get().getDraft(chatId).sending) { return; }
+      if (!files.length || get().getDraft(chatId).sendPhase === 'posting') { return; }
       const { attachments } = get().getDraft(chatId);
       const replaced = attachments.find((item) => item.key === replaceKey && item.state === 'failed');
       if (replaceKey && (!replaced || attachments.some((item) => item.replaceKey === replaceKey))) { return; }
@@ -156,10 +159,17 @@ export function createAttachmentDraftStore() {
         const attachments = change(draft.attachments);
         return attachments === draft.attachments ? draft : { ...draft, attachments };
       }),
-      setSending: (chatId, sending) => changeDraft(chatId, (draft) =>
-        sending === draft.sending ? draft : { ...draft, sending }),
-      setError: (chatId, error) => changeDraft(chatId, (draft) =>
-        error === draft.error ? draft : { ...draft, error }),
+      setPosting: (chatId, posting) => changeDraft(chatId, (draft) => {
+        const sendPhase = posting ? 'posting' : 'idle';
+        return sendPhase === draft.sendPhase ? draft : { ...draft, sendPhase };
+      }),
+      awaitOutcome: (chatId, submittedKeys) => changeDraft(chatId, (draft) => draft.sendPhase !== 'posting' ? draft : {
+        ...draft,
+        sendPhase: 'awaiting-outcome',
+        attachments: submittedKeys?.size ? draft.attachments.filter((item) => !submittedKeys.has(item.key)) : draft.attachments,
+      }),
+      setError: (chatId, error, policyRefused = false) => changeDraft(chatId, (draft) =>
+        error === draft.error && policyRefused === draft.policyRefused ? draft : { ...draft, error, policyRefused }),
       move: (source, destination) => set((state) => {
         const draft = state.drafts.get(source);
         if (!draft) { return state; }
@@ -169,16 +179,16 @@ export function createAttachmentDraftStore() {
         return { drafts };
       }),
       resolveVideo: (chatId, itemKey, proceed) => {
-        const { getDraft, update } = get();
-        const draft = getDraft(chatId);
+        const state = get();
+        const draft = state.getDraft(chatId);
         const item = draft.attachments.find((entry) => entry.key === itemKey && entry.state === 'confirming');
-        if (draft.sending || !item?.importVideo) { return false; }
+        if (draft.sendPhase === 'posting' || !item?.importVideo) { return false; }
         if (!proceed) {
-          update(chatId, (items) => items.filter((entry) => entry.key !== itemKey));
+          state.update(chatId, (items) => items.filter((entry) => entry.key !== itemKey));
         } else {
           const load = item.importVideo;
           // Consume the decision before entering the import boundary, including on repeated activation.
-          update(chatId, (items) => items
+          state.update(chatId, (items) => items
             .filter((entry) => entry.key !== item.replaceKey)
             .map((entry) => entry.key === itemKey
               ? { ...entry, state: 'adding', importVideo: undefined, replaceKey: undefined }

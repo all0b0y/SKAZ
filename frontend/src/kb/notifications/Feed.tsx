@@ -126,9 +126,10 @@ export function NotificationsFeed() {
                       {/* B20: a finished export opens its folder (main checks it was chosen for an export). */}
                       {n.kind === 'export_done' && bridge.showInFinder && typeof n.payload.path === 'string' && (
                         <span className="kb-note__actions">
-                          <button type="button" className="kb-note__act is-quiet" onClick={async () => {
-                            const ok = await bridge.showInFinder!({ kind: 'export', path: String(n.payload.path) }).catch(() => false);
-                            if (!ok) { setRowError({ id: n.id, text: 'Finder couldn’t open that folder. It may have been moved or deleted.' }); }
+                          <button type="button" className="kb-note__act is-quiet" onClick={() => {
+                            void bridge.showInFinder?.({ kind: 'export', path: String(n.payload.path) }).catch(() => false).then((ok) => {
+                              if (!ok) { setRowError({ id: n.id, text: 'Finder couldn’t open that folder. It may have been moved or deleted.' }); }
+                            });
                           }}>Show in Finder</button>
                         </span>
                       )}
@@ -138,7 +139,11 @@ export function NotificationsFeed() {
                       {rowError?.id === n.id && <span className="kb-inline-error kb-inline-error--flat" role="alert">{rowError.text}</span>}
                     </div>
                     <button type="button" className="kb-note__x" aria-label={`Dismiss “${n.title}”`}
-                      onClick={async () => { const r = await notifications.getState().dismiss(n.id); if (!r.ok) { setRowError({ id: n.id, text: r.error }); } }}>
+                      onClick={() => {
+                        void notifications.getState().dismiss(n.id).then((r) => {
+                          if (!r.ok) { setRowError({ id: n.id, text: r.error }); }
+                        });
+                      }}>
                       <Icon name="close" size={12} />
                     </button>
                   </m.li>

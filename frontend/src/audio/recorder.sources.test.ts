@@ -106,7 +106,7 @@ describe('capture sources', () => {
     const recorder = new AudioRecorder({ onChunk: () => undefined });
     const error = await recorder.start({ systemAudio: true }).catch((error_: unknown) => error_);
     expect(error).toBeInstanceOf(SystemAudioUnavailable);
-    expect((error as SystemAudioUnavailable).reason).toBe(reason);
+    expect(error).toHaveProperty('reason', reason);
     expect(mic.stop).toHaveBeenCalled();
     expect(recorder.state).toBe('idle');
   });

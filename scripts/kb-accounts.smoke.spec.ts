@@ -5,6 +5,9 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
+import type { HarnessHandle } from '../frontend/src/kb/test/harness';
+
+declare const window: Window & { __kbFake: Pick<HarnessHandle, 'world'> };
 
 // Accounts & keys v3 (confirmed 2026-10-21, .dev/ui-redesign/accounts/accounts-v3.html, frames3/):
 // the real Settings screen on the browser fake (harness `accounts=v3`): Hermes chips, a provider's
@@ -37,8 +40,10 @@ async function openAccounts(theme: 'light' | 'dark', size: (typeof WIDTHS)[numbe
   // The world is the fake backend's own object: a scene changes it before Settings reads it.
   if (tweak === 'signedout') {
     await page.evaluate(() => {
-      const w = (window as unknown as { __kbFake: { world: { hermesProviders: { providers: Array<{ credentials: Array<{ state: string }> }> } } } }).__kbFake.world;
-      w.hermesProviders.providers[0]!.credentials[0]!.state = 'signed_out';
+      const w = window.__kbFake.world;
+      const credential = w.hermesProviders.providers[0]?.credentials[0];
+      if (!credential) { throw new Error('Missing fixture credential'); }
+      credential.state = 'signed_out';
     });
   }
   await page.getByRole('button', { name: /^Settings/ }).click();
@@ -72,14 +77,14 @@ async function checkInside(frame: Locator, name: string) {
   const problems = await frame.evaluate((el) => {
     const out: Array<string> = [];
     const f = el.getBoundingClientRect();
-    const describe = (n: Element) => `${n.tagName.toLowerCase()}.${String((n as HTMLElement).className).split(' ')[0]}`;
     for (const n of Array.from(el.querySelectorAll<HTMLElement>('*'))) {
       const cs = getComputedStyle(n);
       if (cs.display === 'none' || cs.visibility === 'hidden') { continue; }
-      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) { out.push(`${describe(n)} scrolls sideways`); }
+      const name = `${n.tagName.toLowerCase()}.${String(n.className).split(' ')[0]}`;
+      if ((cs.overflowX === 'auto' || cs.overflowX === 'scroll') && n.scrollWidth > n.clientWidth + 1) { out.push(`${name} scrolls sideways`); }
       const r = n.getBoundingClientRect();
       if (r.width === 0 || r.height === 0 || n.closest('.kb-addprovider__list')) { continue; }
-      if (r.left < f.left - 1 || r.right > f.right + 1) { out.push(`${describe(n)} outside ${Math.round(r.left)}–${Math.round(r.right)}`); }
+      if (r.left < f.left - 1 || r.right > f.right + 1) { out.push(`${name} outside ${Math.round(r.left)}–${Math.round(r.right)}`); }
     }
     return out;
   });
@@ -88,8 +93,8 @@ async function checkInside(frame: Locator, name: string) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
-  info.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.info().setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
     configFile: false,
@@ -176,8 +181,10 @@ for (const theme of THEMES) {
       await block.scrollIntoViewIfNeeded();
       await shot(`adding-${tag}`);
       await page.evaluate(() => {
-        const w = (window as unknown as { __kbFake: { world: { hermesProviders: { terminal: { state: string }; providers: Array<unknown> } } } }).__kbFake.world;
-        w.hermesProviders.terminal.state = 'done';
+        const w = window.__kbFake.world;
+        const { terminal } = w.hermesProviders;
+        if (!terminal) { throw new Error('Missing fixture terminal'); }
+        terminal.state = 'done';
         w.hermesProviders.providers.push({ id: 'kimi-coding', name: 'Kimi / Moonshot', order: 2, free_tier: null, credentials: [
           { index: 1, id: 'k1m1', label: 'api-key-1', auth_type: 'api_key', priority: 0, state: 'ready', until: null, detail: null, current: true },
         ] });

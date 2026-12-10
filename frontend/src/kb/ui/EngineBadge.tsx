@@ -5,6 +5,8 @@ import claudeMark from '../../brand/agents/claude-code.svg';
 import hermesMark from '../../brand/agents/hermes.png';
 import opencodeMark from '../../brand/agents/opencode.svg';
 
+interface EngineBadgeStyle extends CSSProperties { '--kb-engine-size': string }
+
 /** Colour brand marks (v42), bundled with the app (brand/agents/NOTICE.md): no external URL. */
 const MARK: Record<EngineId, { src: string; cls: string; name: string }> = {
   codex: { src: codexMark, cls: 'codex', name: 'Codex' },
@@ -21,7 +23,7 @@ export type EngineBadgeSize = 16 | 20 | 32;
  */
 export function EngineBadge({ engine, label = false, size = 20 }: { engine: EngineId; label?: boolean; size?: EngineBadgeSize }) {
   const m = MARK[engine];
-  const style = { '--kb-engine-size': `${size}px` } as CSSProperties;
+  const style: EngineBadgeStyle = { '--kb-engine-size': `${size}px` };
   return (
     <span className={`kb-engine kb-engine--${m.cls}`} data-engine={engine} style={style}
       {...(label ? { role: 'img', 'aria-label': m.name } : { 'aria-hidden': true })}>

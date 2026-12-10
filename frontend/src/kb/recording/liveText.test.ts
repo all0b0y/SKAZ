@@ -11,7 +11,11 @@ const answer = (after_seg: number, texts: Array<string>, partial: string | null 
 describe('Live text after the material (G1)', () => {
   it('the last fragment is the highest seg', () => {
     expect(lastSeg([])).toBe(0);
-    expect(lastSeg([{ seg: 1 }, { seg: 3 }, { seg: 2 }] as Array<KbFragment>)).toBe(3);
+    const fragments: Array<KbFragment> = [1, 3, 2].map((seg) => ({
+      id: String(seg), seg, text: '', start_ms: null, end_ms: null, speaker: null,
+      page: null, index: seg - 1, role: 'paragraph', level: null, original_text: null, corrections: [],
+    }));
+    expect(lastSeg(fragments)).toBe(3);
   });
 
   it('fits a material at the same step as is: open monologue and grey words', () => {

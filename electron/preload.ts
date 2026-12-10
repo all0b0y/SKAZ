@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { CHANNELS } from './channels';
+import type { BbLiveAssistantText } from '../frontend/src/api/bbChat';
 import { createPreloadIntakeBoundary } from './nativeIntake041/preloadBoundary';
 import { systemAudioSupported } from './systemAudio';
 import type {
@@ -23,6 +24,17 @@ import type {
 // no filesystem, no shell — just the narrow backend request channels and status.
 
 const api: BridgeApi = {
+  bbExportItems: (request) => ipcRenderer.invoke(CHANNELS.bbExportItems, request),
+  bbWatch: (id) => ipcRenderer.invoke(CHANNELS.bbWatch, id),
+  onBbChanged: (receive) => {
+    const listener = (_event: unknown, chatId: string, text?: BbLiveAssistantText) => receive(chatId, text);
+    ipcRenderer.on(CHANNELS.bbChanged, listener);
+    return () => ipcRenderer.removeListener(CHANNELS.bbChanged, listener);
+  },
+  bbStatus: () => ipcRenderer.invoke(CHANNELS.bbStatus),
+  bbChat: (request) => ipcRenderer.invoke(CHANNELS.bbChat, request),
+  bbProvider: (request) => ipcRenderer.invoke(CHANNELS.bbProvider, request),
+  bbCapability: (request) => ipcRenderer.invoke(CHANNELS.bbCapability, request),
   share: (item) => ipcRenderer.invoke(CHANNELS.share, item.kind === 'text'
     ? { kind: 'text', text: item.text } : { kind: item.kind, id: item.id }),
   openNative: (sessionId, sampleRate) => ipcRenderer.invoke(CHANNELS.nativeOpen, sessionId, sampleRate),

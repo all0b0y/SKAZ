@@ -34,7 +34,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); delete (w
 
 const reader = () => screen.getByRole('region', { name: 'Paper' });
 const row = (title: RegExp) => screen.findByRole('button', { name: title });
-const listitem = (title: RegExp) => screen.getByRole('button', { name: title }).closest('[role="listitem"]') as HTMLElement;
+function listitem(title: RegExp) {
+  const item = screen.getByRole('button', { name: title }).closest<HTMLElement>('[role="listitem"]');
+  if (!item) { throw new Error(`Missing paper list item for ${title}`); }
+  return item;
+}
 const divider = () => screen.getByRole('separator', { name: 'Resize papers list' });
 /** The fake bridge's request mock, as the harnesses build it. */
 type RequestMock = ReturnType<typeof exploreClients>['request'];
@@ -143,7 +147,10 @@ describe('FX-4 — the search page splits only when a paper is open', () => {
       getItem: (k: string) => keep.get(k) ?? null,
       setItem: (k: string, v: string) => { keep.set(k, v); },
       removeItem: (k: string) => { keep.delete(k); },
-    } as Storage;
+      clear: () => keep.clear(),
+      key: (index: number) => Array.from(keep.keys())[index] ?? null,
+      get length() { return keep.size; },
+    } satisfies Storage;
     const store = createPrefsStore(storage);
     store.getState().setExploreListWidth(520);
     expect(JSON.parse(keep.get(PREFS_KEY)!).exploreListWidth).toBe(520);
@@ -172,6 +179,8 @@ describe('FX-4 — the search page splits only when a paper is open', () => {
     expect(screen.getByRole('separator', { name: 'Resize side panel' })).toHaveAttribute('aria-valuenow', '264');
   });
 });
+
+const at = (stage: string) => liveSteps(searchFixture('s', 'S', { stage })).findIndex((s) => s.on);
 
 // ---- FX-5: the live line of steps while a search runs ----------------------------------------------------
 
@@ -207,7 +216,6 @@ describe('FX-5 — the live line of steps while a search runs', () => {
   });
 
   it('liveSteps maps each stage to its step (ready still shows the comparison active)', () => {
-    const at = (stage: string) => liveSteps(searchFixture('s', 'S', { stage })).findIndex((s) => s.on);
     expect(at('plan')).toBe(0);
     expect(at('collect')).toBe(1);
     expect(at('rules')).toBe(1);
@@ -233,14 +241,15 @@ describe('FX-1 — the terms a finished search went out with', () => {
   });
 });
 
+async function emptySearch(h: ReturnType<typeof section>) {
+  await openSearch(h);
+  await screen.findByText('Nothing found');
+  return h;
+}
+
 // ---- FX-5: an empty answer says the words and offers to edit them ----------------------------------------
 
 describe('FX-5 — an empty answer says the words, and offers to edit them and search again', () => {
-  async function emptySearch(h: ReturnType<typeof section>) {
-    await openSearch(h);
-    await screen.findByText('Nothing found');
-    return h;
-  }
 
   it('nothing found: the words are shown, and the section opens the new search with the edited words', async () => {
     const h = section(exploreWorld({
@@ -365,15 +374,16 @@ describe('FX-1 — agent_required: a stop without silent substitutions', () => {
   });
 });
 
+const note = (id: string, jobId: string): KbNotification => ({
+  id, kind: 'explore_finished', title: 'Search finished', body: '4 new · 2 repeat what you have',
+  payload: { job_id: jobId }, requires_action: false, created_at: '2026-11-13T10:00:00Z', dismissed_at: null,
+  seq: 9, actions: [{ id: 'open_explore', label: 'Open in Explore', primary: true, needs_text: false }],
+  subject: null, resolved_at: null, resolution: null,
+});
+
 // ---- FX-5: the finished note of the search you are looking at does not ring the bell ---------------------
 
 describe('FX-5 — the finished note is dismissed while you look at that search', () => {
-  const note = (id: string, jobId: string): KbNotification => ({
-    id, kind: 'explore_finished', title: 'Search finished', body: '4 new · 2 repeat what you have',
-    payload: { job_id: jobId }, requires_action: false, created_at: '2026-11-13T10:00:00Z', dismissed_at: null,
-    seq: 9, actions: [{ id: 'open_explore', label: 'Open in Explore', primary: true, needs_text: false }],
-    subject: null, resolved_at: null, resolution: null,
-  });
 
   it('dismisses the note of the open search when it arrives, and keeps every other note', async () => {
     const h = section();

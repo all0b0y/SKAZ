@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
 import re
 import shutil
@@ -41,6 +42,7 @@ from ..library.layout import SERVICE_DIR
 from ..library.library import MaterialFiles
 from ..markdown.source import Fragment
 from ..service import KnowledgeService
+from ..store.records import MaterialRecord
 from .duplicates import content_hash
 from .guard.exclusions import EXCLUDED_FILE, ExclusionFile
 from .links import VIDEO_EXTENSIONS
@@ -689,6 +691,53 @@ class VisualSourcePreparer:
 
     # -- 2. On-demand selected PDF pages ----------------------------------------
 
+    def _card_selection(self, record: MaterialRecord, numbers: Sequence[int], *, probe: bool = False) -> tuple[PreparedVisual, ...]:
+        from .card_window import CardChanged, open_card
+        from .document_card import CARD_NAME, card_pages, render_card_section
+        from .guard.visibility import ExclusionsUnreadable, read_excluded
+
+        directory = self.kb.require().root / record.rel_dir
+        try:
+            hidden = read_excluded(directory)
+        except ExclusionsUnreadable as error:
+            raise VisualSourceUnsupported('unauthorized_path', str(error)) from error
+        has_text = record.fragment_count > len(hidden)
+        detail = PDF_TEXT_AVAILABLE if has_text else NO_SOURCE_TEXT_AVAILABLE
+        out: list[PreparedVisual] = []
+        locator = None
+        count = None
+        try:
+            with open_card(self.kb, record) as card:
+                count = card.pages
+                invalid = next((p for p in numbers if p < 1 or p > count), None)
+                if invalid is not None:
+                    raise VisualSourceUnsupported('page_out_of_range', f'Page {invalid} is out of range. This PDF has {count} pages (1–{count}).',
+                                                  page_count=count, has_source_text=has_text, text_fallback_detail=detail)
+                if len(numbers) > MAX_SELECTED_PDF_PAGES:
+                    raise VisualSourceUnsupported('page_range_required', f'Specify at most {MAX_SELECTED_PDF_PAGES} pages at a time (1–{count}).',
+                                                  ask_page_range=True, page_count=count, has_source_text=has_text, text_fallback_detail=detail)
+                if hidden:
+                    with self.kb.db.read() as conn:
+                        forbidden = conn.execute('SELECT 1 FROM fragments WHERE material_id=? AND seg IN '
+                                                 '(SELECT value FROM json_each(?)) AND page IN (SELECT value FROM json_each(?)) LIMIT 1',
+                                                 (record.id, json.dumps(sorted(hidden)), json.dumps(numbers))).fetchone()
+                    if forbidden:
+                        raise VisualSourceUnsupported('unauthorized_path', 'A requested page contains excluded source text.')
+                if not probe:
+                    for p in numbers:
+                        locator = VisualSourceLocator(version=1, kind='pdf_page', material_id=record.id,
+                            source_sha256=(record.origin or {}).get('sha256') or card.digest, page=p, file_name=CARD_NAME)
+                        section, = card_pages(card.html(p, visual=True))
+                        image = render_card_section(section, p)
+                        header = inspect_image_bytes(image)
+                        out.append(PreparedVisual(locator=locator, data=image, media_type=header.media_type, width=header.width,
+                                                  height=header.height, sha256=content_hash(image), retention_permitted=False))
+        except PdfRejected as error:
+            raise VisualSourceUnsupported('unauthorized_path' if isinstance(error, CardChanged) else 'pdf_render_unavailable',
+                                         error.message, locator=locator, page_count=count, has_source_text=has_text,
+                                         text_fallback_detail=detail) from error
+        return tuple(out)
+
     def prepare_pdf_pages(
         self,
         material_id: str,
@@ -700,6 +749,14 @@ class VisualSourcePreparer:
         read_original: Callable[[MaterialFiles, Path], bytes] | None = None,
     ) -> tuple[PreparedVisual, ...]:
         """Render selected pages from the stored material card or a legacy PDF."""
+        from .card_window import is_stored_card
+
+        record = self.kb.material_repo.get(material_id)
+        if record is not None and is_stored_card(record):
+            numbers = (list(dict.fromkeys(int(n) for n in pages)) if pages else
+                       _explicit_page_range(*page_range) if page_range is not None else parse_explicit_pages(query))
+            if numbers:
+                return self._card_selection(record, numbers)
         files = self._material_files(material_id)
         if files.manifest.kind not in ("pdf", "book"):
             raise VisualSourceUnsupported(
@@ -1269,6 +1326,8 @@ class VisualSourcePreparer:
         self,
         material_id: str,
         frame_id_or_timestamp_ms: str | int,
+        *,
+        max_bytes: int = MAX_IMAGE_BYTES,
     ) -> PreparedVisual:
         """Read a persisted cited/pinned frame back with authorized path verification."""
         files = self._material_files(material_id)
@@ -1287,22 +1346,32 @@ class VisualSourcePreparer:
         )
         if record is None:
             raise NotFound("Retained video frame not found.")
-        frames_dir = (files.directory / SERVICE_DIR / FRAMES_DIR).resolve(strict=True)
+        frames_dir = files.directory.resolve(strict=True) / SERVICE_DIR / FRAMES_DIR
+        if frames_dir.resolve(strict=True) != frames_dir or Path(record.file_name).name != record.file_name:
+            raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
         candidate = files.directory / SERVICE_DIR / FRAMES_DIR / record.file_name
         if candidate.is_symlink():
             raise VisualSourceUnsupported("unauthorized_path", "Retained frame cannot be a symbolic link.")
         resolved = candidate.resolve(strict=True)
         if resolved.parent != frames_dir:
             raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
-        data = resolved.read_bytes()
-        header = inspect_image_bytes(data)
+        with os.fdopen(os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+                raise NotFound("Retained video frame not found.")
+            data = stream.read(max_bytes + 1)
+        header = inspect_image_bytes(data, max_bytes=max_bytes)
+        digest = content_hash(data)
+        if (digest != record.sha256 or header.media_type != record.media_type
+                or header.width != record.width or header.height != record.height):
+            raise NotFound("Retained video frame not found.")
         return PreparedVisual(
             locator=record.locator,
             data=data,
             media_type=header.media_type,
             width=header.width,
             height=header.height,
-            sha256=content_hash(data),
+            sha256=digest,
             retention_permitted=True,
         )
 

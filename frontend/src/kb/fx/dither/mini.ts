@@ -98,8 +98,8 @@ export class MiniScene {
     ctx.fillStyle = rgba(colors.accent, 1);
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const o = ov[r * cols + c]!;
-        if (!overlayOn(o, c, r)) { continue; }
+        const o = ov[r * cols + c];
+        if (o === undefined || !overlayOn(o, c, r)) { continue; }
         ctx.globalAlpha = overlayAlpha(o);
         ctx.fillRect(c * MINI_CELL, r * MINI_CELL, MINI_CELL, MINI_CELL);
       }

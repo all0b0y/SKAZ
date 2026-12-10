@@ -28,7 +28,7 @@ test('renders the SKAZ shell once the backend is really ready', async () => {
 
 test('exposes the secure preload bridge and hides the token', async () => {
   const shape = await page.evaluate(() => {
-    const bridge = (window as unknown as { skaz?: Record<string, unknown> }).skaz;
+    const bridge = window.skaz;
     return {
       hasBridge: typeof bridge === 'object' && bridge !== null,
       methods: bridge ? Object.keys(bridge).sort() : [],

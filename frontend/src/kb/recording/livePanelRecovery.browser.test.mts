@@ -40,7 +40,7 @@ after(async () => {
 });
 
 for (const theme of ['light', 'dark']) {
-  test(theme + ': keyboard Retry reads the material and Continue resumes the same recording', async (t) => {
+  void test(theme + ': keyboard Retry reads the material and Continue resumes the same recording', async (t) => {
     const page = await browser.newPage({ viewport: { width: 768, height: 780 }, reducedMotion: 'reduce' });
     const errors: Array<string> = [];
     t.after(async () => {
@@ -101,7 +101,7 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
-test('keeps final speech visible and retries a stopped recording read by keyboard', async (t) => {
+void test('keeps final speech visible and retries a stopped recording read by keyboard', async (t) => {
   const page = await browser.newPage({ viewport: { width: 768, height: 780 }, reducedMotion: 'reduce' });
   t.after(() => page.close());
   const errors: Array<string> = [];

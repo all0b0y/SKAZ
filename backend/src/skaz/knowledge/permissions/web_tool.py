@@ -20,11 +20,13 @@ Offered only in chats (``ChatService._tools_for``); wiki jobs and ingest run wit
 """
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import Field
 
+from ...native_io import disk_call
 from ..agents.codex import ENGINE_LABELS
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
 from ..agents.web import MAX_QUERY, NO_SEARCHER, WebQuery, clean_links, query_problem
@@ -54,9 +56,9 @@ class WebSearchArgs(_Args):
 
 
 def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None],
-                    runner: WebSearchRunner) -> SkazTool:
+                    runner: WebSearchRunner, *, approval_timeout_s: float | None = None) -> SkazTool:
     async def run(context: ToolContext | None, args: Any) -> dict[str, Any]:
-        ref = runs(context.run_id) if context is not None else None
+        ref = await disk_call(runs, context.run_id) if context is not None else None
         if ref is None:
             raise ToolInputError(NOT_IN_CHAT)
         # S-01/S-04: refused with the reason (never silently changed), before any card or search.
@@ -68,11 +70,18 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
         if searcher is None:
             return {"status": "error", "reason": NO_SEARCHER}
         gate = ChatWebGate(broker, ref)
-        verdict = await gate.approve(WebQuery(WEB_TOOL, query, searcher=searcher))
+        try:
+            async with asyncio.timeout(approval_timeout_s):
+                verdict = await gate.approve(WebQuery(WEB_TOOL, query, searcher=searcher))
+        except TimeoutError:
+            return {"status": "cancelled", "message": "This search approval expired. Nothing was sent."}
         if not verdict.allowed:
             status = "denied" if verdict.message == DENIED else "cancelled"
             return {"status": status, "message": verdict.message}
         if verdict.search_id and await gate.started(verdict.search_id) is None:
+            return {"status": "cancelled", "message": CANCELLED}
+        if approval_timeout_s is not None and await disk_call(runs, ref.run_id) != ref:
+            await broker.cancel_run(ref.run_id)
             return {"status": "cancelled", "message": CANCELLED}
         try:
             outcome = await runner.search(searcher, verdict.effective_query or query)

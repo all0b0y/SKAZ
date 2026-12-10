@@ -24,6 +24,19 @@ const consoleErrors: Array<string> = [];
 
 const rail = (name: string) => page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: new RegExp(`^${name}`) });
 
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+import type { createServices } from '../frontend/src/kb/state/context';
+
+declare global {
+  interface Window {
+    __kbFake: {
+      world: FakeWorld;
+      services: ReturnType<typeof createServices>;
+      finish: (id: string) => void;
+    };
+  }
+}
+
 interface Boxes { rows: number; selected: number; widths: Array<number>; opacities: Array<number>; textLeft: Array<number> }
 
 /** The boxes of the list holding `grid` (the element with the list's keys and `data-selecting`). */
@@ -31,14 +44,13 @@ async function boxes(grid: Locator): Promise<Boxes> {
   return grid.evaluate((el) => {
     const list = el.closest('[data-sel-list]') ?? el;
     const rows = Array.from(list.querySelectorAll<HTMLElement>('[data-sel-id]'));
-    const box = (r: HTMLElement) => r.querySelector<HTMLElement>('[data-sel-box]');
     return {
       rows: rows.length,
       selected: rows.filter((r) => r.getAttribute('aria-selected') === 'true').length,
-      widths: rows.map((r) => Math.round((box(r)?.getBoundingClientRect().width ?? -1) * 10) / 10),
+      widths: rows.map((r) => Math.round((r.querySelector<HTMLElement>('[data-sel-box]')?.getBoundingClientRect().width ?? -1) * 10) / 10),
       // What shows: the slot's opacity times the box's own (a dashed box that can't be selected is dimmer).
       opacities: rows.map((r) => {
-        const b = box(r);
+        const b = r.querySelector<HTMLElement>('[data-sel-box]');
         if (!b) { return -1; }
         const inner = b.querySelector('.kb-selbox');
         return Number(getComputedStyle(b).opacity) * (inner ? Number(getComputedStyle(inner).opacity) : 1);
@@ -71,7 +83,7 @@ async function clickOutside() {
 }
 
 async function blur() {
-  await page.evaluate(() => { (document.activeElement as HTMLElement | null)?.blur(); });
+  await page.evaluate(() => { const active = document.activeElement; if (active && Object.prototype.isPrototypeOf.call(HTMLElement.prototype, active)) { HTMLElement.prototype.blur.call(active); } });
 }
 
 /** The whole F7 round on one list. `first` is a row's main button (the one a plain click opens). */
@@ -84,7 +96,7 @@ async function round(name: string, grid: Locator, first: Locator) {
   // ⌘-click: the box on every row, the text moves right to make room.
   await first.click({ modifiers: ['ControlOrMeta'] });
   const after = await shown(grid, `${name} ⌘-click`, 1);
-  expect(after.textLeft[0]! - before.textLeft[0]!, `${name}: the row widens for the box`).toBeGreaterThanOrEqual(14);
+  expect(after.textLeft[0] - before.textLeft[0], `${name}: the row widens for the box`).toBeGreaterThanOrEqual(14);
   await page.screenshot({ path: path.join(shots, `${name}-selected.png`) });
 
   // A click outside: cleared at once, the room goes too.
@@ -103,7 +115,8 @@ async function round(name: string, grid: Locator, first: Locator) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.beforeAll(async ({}, info) => {
+test.beforeAll(async () => {
+  const info = test.info();
   info.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
@@ -170,8 +183,7 @@ test('wiki side pages', async () => {
 });
 
 test('the deck page', async () => {
-  await page.evaluate(() => (window as unknown as { __kbFake: { services: { ui: { getState: () => { openDocument: (t: unknown) => void } } } } })
-    .__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
+  await page.evaluate(() => window.__kbFake.services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
   const grid = page.getByRole('grid', { name: 'Cards' });
   await expect(grid.getByRole('row').nth(1)).toBeVisible();
   await round('deck', grid, grid.getByRole('row').first().locator('.kb-deck__q'));

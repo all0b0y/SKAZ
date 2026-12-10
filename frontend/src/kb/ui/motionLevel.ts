@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from 'react';
-import { useReducedMotion as useSystemReducedMotion } from 'motion/react';
 
 /**
  * The one motion switch of the renderer (DESIGN-SYSTEM.md, decision 15): the Appearance knob
@@ -27,6 +26,25 @@ function subscribe(onChange: () => void): () => void {
   return () => obs.disconnect();
 }
 
+function systemMotionQuery() {
+  return typeof window === 'undefined' ? undefined : window.matchMedia?.('(prefers-reduced-motion: reduce)');
+}
+
+function subscribeSystemMotion(onChange: () => void): () => void {
+  const media = systemMotionQuery();
+  media?.addEventListener?.('change', onChange);
+  return () => media?.removeEventListener?.('change', onChange);
+}
+
+function readSystemMotion(): boolean {
+  return systemMotionQuery()?.matches ?? false;
+}
+
+// Read the live preference on mount and re-render mounted consumers when it changes.
+function useSystemReducedMotion(): boolean {
+  return useSyncExternalStore(subscribeSystemMotion, readSystemMotion, () => false);
+}
+
 export function effectiveMotion(knob: MotionLevel, systemReduced: boolean): MotionLevel {
   if (knob === 'off') {
     return 'off';
@@ -36,7 +54,7 @@ export function effectiveMotion(knob: MotionLevel, systemReduced: boolean): Moti
 
 export function useMotionLevel(): MotionLevel {
   const knob = useSyncExternalStore(subscribe, readKnob, () => 'full' as const);
-  const system = useSystemReducedMotion() ?? false;
+  const system = useSystemReducedMotion();
   return effectiveMotion(knob, system);
 }
 
@@ -51,6 +69,6 @@ export function useReducedMotion(): boolean {
  */
 export function useStillIndicators(): boolean {
   const knob = useSyncExternalStore(subscribe, readKnob, () => 'full' as const);
-  const system = useSystemReducedMotion() ?? false;
+  const system = useSystemReducedMotion();
   return knob === 'off' || system;
 }

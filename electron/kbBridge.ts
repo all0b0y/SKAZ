@@ -51,7 +51,7 @@ export function validateDictation(wav: unknown, language: unknown): string | nul
  */
 export function saveFileName(suggested: unknown): string | null {
   if (typeof suggested !== 'string') { return null; }
-  let base = suggested.replace(/[/\\:]/g, ' ').replace(/\.{2,}/g, ' ').replace(/\s+/g, ' ').trim();
+  let base = suggested.replaceAll(/[/\\:]/g, ' ').replaceAll(/\.{2,}/g, ' ').replaceAll(/\s+/g, ' ').trim();
   for (let i = 0; i < base.length; i += 1) { if (base.charCodeAt(i) < 0x20 || base.charCodeAt(i) === 0x7f) { return null; } }
   const ext = /\.(md|txt)$/i.exec(base)?.[0]?.toLowerCase() ?? '.md';
   base = base.replace(/\.(md|txt)$/i, '').replace(/^\.+/, '').replace(/[ .]+$/, '').slice(0, MAX_FILE_NAME).trim();

@@ -30,7 +30,7 @@ export class SampleTimeline {
     return Math.round((this.acceptedSamples / this.sampleRate) * 1000);
   }
 
-  rangeFor(sampleCount: number): { startMs: number; endMs: number } {
+  rangeFor(sampleCount: number) {
     if (!Number.isInteger(sampleCount) || sampleCount < 0) {
       throw new Error('sampleCount must be a non-negative integer');
     }

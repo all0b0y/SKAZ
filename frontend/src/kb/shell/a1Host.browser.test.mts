@@ -61,7 +61,7 @@ async function openHost(t: TestContext, theme: 'light' | 'dark', width: number) 
 
 for (const theme of ['light', 'dark'] as const) {
   for (const fullScreen of [false, true]) {
-    test(`${theme} title toggle uses the hover tint and outline on keyboard focus (fullscreen CSS: ${fullScreen})`, async (t) => {
+    void test(`${theme} title toggle uses the hover tint and outline on keyboard focus (fullscreen CSS: ${fullScreen})`, async (t) => {
       const page = await openHost(t, theme, 1040);
       if (fullScreen) {
         await page.evaluate(() => { document.documentElement.dataset.fullScreen = ''; });
@@ -98,7 +98,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const width of [768, 1040]) {
-  test(`Check links and Write notes fit the material reader at ${width}px`, async (t) => {
+  void test(`Check links and Write notes fit the material reader at ${width}px`, async (t) => {
     const page = await openHost(t, 'light', width);
     await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Materials' }).click({ timeout: 5000 });
     await page.getByTestId('all-materials').click({ timeout: 5000 });

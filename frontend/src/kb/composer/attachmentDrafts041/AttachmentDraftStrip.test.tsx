@@ -24,6 +24,17 @@ function Harness({ initial }: { initial: Array<DraftAttachment> }) {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+function ComposerAttachments() {
+  const [menu, setMenu] = useState(true);
+  const anchor = useRef<HTMLButtonElement>(null);
+  return <>
+    <button ref={anchor} type="button">Add a file</button>
+    <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Add to the question"
+      items={[{ id: 'file', label: 'File…', onSelect: () => {} }]} />
+    <Harness initial={[attachment('first'), attachment('second'), attachment('third')]} />
+  </>;
+}
+
 describe('attachment draft strip', () => {
   it('shows two attachments, prioritizes failures and lets the user act on every file from overflow', () => {
     render(<Harness initial={[
@@ -59,16 +70,6 @@ describe('attachment draft strip', () => {
   });
 
   it('keeps focus on the overflow trigger when Escape exposes the exiting file menu under the pointer', () => {
-    function ComposerAttachments() {
-      const [menu, setMenu] = useState(true);
-      const anchor = useRef<HTMLButtonElement>(null);
-      return <>
-        <button ref={anchor} type="button">Add a file</button>
-        <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Add to the question"
-          items={[{ id: 'file', label: 'File…', onSelect: () => {} }]} />
-        <Harness initial={[attachment('first'), attachment('second'), attachment('third')]} />
-      </>;
-    }
     render(<MotionProvider><ComposerAttachments /></MotionProvider>);
     const file = screen.getByRole('menuitem', { name: 'File…' });
     fireEvent.click(file);

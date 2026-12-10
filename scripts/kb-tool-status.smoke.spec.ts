@@ -5,6 +5,13 @@ import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { createServer } from 'vite';
 import type { ViteDevServer } from 'vite';
+import type { createServices } from '../frontend/src/kb/state/context';
+import type { FakeWorld } from '../frontend/src/kb/test/fakeKb';
+
+// Browser test handle installed by harness.tsx.
+declare const window: Window & {
+  __kbFake: { world: FakeWorld; services: ReturnType<typeof createServices> };
+};
 
 // Real renderer/CSS on the established browser fake seam. This checks how saved lifecycle facts
 // render, not model quality or a real provider. Backend persistence/event handling has API tests.
@@ -17,8 +24,8 @@ let base = '';
 const errors: Array<string> = [];
 
 test.describe.configure({ mode: 'serial' });
-test.beforeAll(async ({}, info) => {
-  info.setTimeout(120_000);
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({
     configFile: false, root: path.join(root, 'frontend'), plugins: [react()],
@@ -37,11 +44,7 @@ test.afterAll(async () => { await browser?.close(); await server?.close(); });
 
 async function seed() {
   await page.evaluate(() => {
-    type Harness = {
-      world: { chats: Array<{ id: string; title: string; engine: string; messages: Array<unknown>; cursor: number }> };
-      services: { chats: { getState(): { open(id: string): void } } };
-    };
-    const fake = (window as unknown as { __kbFake: Harness }).__kbFake;
+    const fake = window.__kbFake;
     const chat = fake.world.chats.find((c) => c.id === 'c1')!;
     const at = new Date(Date.now() - 60_000).toISOString();
     chat.title = 'Tool lifecycle acceptance';

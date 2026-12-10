@@ -86,7 +86,7 @@ export function ActivityLogRow() {
               {entries.map((e) => <Entry key={e.sequence} entry={e} />)}
             </ul>
           )}
-          {(state.data?.dropped ?? 0) > 0 && <p className="kb-muted">{state.data!.dropped} older entries were dropped.</p>}
+          {state.data && state.data.dropped > 0 && <p className="kb-muted">{state.data.dropped} older entries were dropped.</p>}
         </div>
         <footer className="kb-confirm__foot">
           {bridge.openLogsFolder && (

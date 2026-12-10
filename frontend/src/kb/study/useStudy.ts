@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { errorText } from '../api/client';
 import type { ActionResult } from '../state/library';
 import { useChats, useServices, useUi } from '../state/context';
-import type { partsOf } from '../api/permissions';
 import { isStudyPart, studyApi } from './api';
 import type { KbStudyPart, StudyPlace } from './api';
 
@@ -15,15 +14,15 @@ export function useStudyPart(chatId: string, studyId: string): KbStudyPart | nul
 
 export function findStudy(messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string }> }>, studyId: string): KbStudyPart | null {
   for (const m of messages) {
-    const part = (m.parts as ReturnType<typeof partsOf>).find((p) => isStudyPart(p) && p.id === studyId);
-    if (part) { return part as KbStudyPart; }
+    const part = m.parts.find((p): p is KbStudyPart => isStudyPart(p) && p.id === studyId);
+    if (part) { return part; }
   }
   return null;
 }
 
 /** Every study block of a chat, oldest first. */
 export function studyParts(messages: ReadonlyArray<{ parts: ReadonlyArray<{ type: string }> }>): Array<KbStudyPart> {
-  return messages.flatMap((m) => (m.parts as ReturnType<typeof partsOf>).filter(isStudyPart) as Array<KbStudyPart>);
+  return messages.flatMap((m) => m.parts.filter(isStudyPart));
 }
 
 /**

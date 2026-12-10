@@ -62,8 +62,9 @@ function find(w: FakeWorld, id: string): FakeMeSkill {
   return meOf(w).skills.find((s) => s.id === id) ?? fail(404, 'This skill no longer exists.');
 }
 
+const rank = (skill: FakeMeSkill) => (skill.builtin ? BUILTIN_ORDER.indexOf(skill.id) : BUILTIN_ORDER.length);
+
 function ordered(me: FakeMe): Array<KbMeSkill> {
-  const rank = (s: FakeMeSkill) => (s.builtin ? BUILTIN_ORDER.indexOf(s.id) : BUILTIN_ORDER.length);
   return [...me.skills].sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title)).map(summary);
 }
 
@@ -78,7 +79,7 @@ export function writeMe(w: FakeWorld, id: string, text: string, source: KbMeSour
   return s;
 }
 
-const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'skill';
+const slug = (title: string) => title.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-').replaceAll(/^-+|-+$/g, '').slice(0, 48) || 'skill';
 
 type MeSpec<R extends KbMeRoute> = KbEndpoints[R];
 type MeEntry<R extends KbMeRoute> = readonly [MeSpec<R>['status'], (world: FakeWorld, call: {
@@ -100,22 +101,22 @@ export function meRoutes(undone: (w: FakeWorld, editId: string) => void): FakeMe
       // `null` = unchanged, as the backend's KbMeUpdate.
       const { title, description, text, enabled } = body;
       // Only a rename of a built-in is a conflict (backend MeStore.update; N6-ME-API.md 409).
-      if (s.builtin && title != null && title !== s.title) {
+      if (s.builtin && (title !== null && title !== undefined) && title !== s.title) {
         fail(409, 'Built-in skills keep their name.');
       }
-      if (title != null && !title.trim()) {
+      if ((title !== null && title !== undefined) && !title.trim()) {
         fail(422, 'A skill needs a name.');
       }
-      if (text != null && text !== textOf(s)) {
+      if ((text !== null && text !== undefined) && text !== textOf(s)) {
         writeMe(w, s.id, text, 'user', 'Edited by you');
       }
-      if (title != null) {
+      if ((title !== null && title !== undefined)) {
         s.title = title.trim();
       }
-      if (description != null) {
+      if ((description !== null && description !== undefined)) {
         s.description = description.trim();
       }
-      if (enabled != null) {
+      if ((enabled !== null && enabled !== undefined)) {
         s.enabled = enabled;
       }
       return detail(s);

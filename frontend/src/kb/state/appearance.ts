@@ -32,14 +32,18 @@ export interface Look { base: BasePref; accent: AccentPref; density: DensityPref
 
 export type PresetId = 'skaz' | 'lecture' | 'focus' | 'slate';
 
-export const PRESETS: ReadonlyArray<{ id: PresetId; label: string; note: string; look: Look }> = [
-  { id: 'skaz', label: 'SKAZ', note: 'The default look', look: { base: 'milk', accent: 'ink', density: 'comfortable' } },
+interface LookPreset { id: PresetId; label: string; note: string; look: Look }
+
+const DEFAULT_PRESET: LookPreset = { id: 'skaz', label: 'SKAZ', note: 'The default look', look: { base: 'milk', accent: 'ink', density: 'comfortable' } };
+
+export const PRESETS: ReadonlyArray<LookPreset> = [
+  DEFAULT_PRESET,
   { id: 'lecture', label: 'Lecture', note: 'Long reading, warm and roomy', look: { base: 'sand', accent: 'clay', density: 'spacious' } },
   { id: 'focus', label: 'Focus', note: 'Dense, highest contrast', look: { base: 'paper', accent: 'ink', density: 'compact' } },
   { id: 'slate', label: 'Slate', note: 'Cool and composed', look: { base: 'slate', accent: 'slate', density: 'comfortable' } },
 ];
 
-export const DEFAULT_LOOK: Look = PRESETS[0]!.look;
+export const DEFAULT_LOOK: Look = DEFAULT_PRESET.look;
 
 /** The preset these knobs make, or 'custom' once any knob differs from every preset. */
 export function presetOf(look: Look): PresetId | 'custom' {
@@ -49,5 +53,5 @@ export function presetOf(look: Look): PresetId | 'custom' {
 }
 
 export function presetLook(id: PresetId): Look {
-  return { ...(PRESETS.find((p) => p.id === id) ?? PRESETS[0]!).look };
+  return { ...(PRESETS.find((p) => p.id === id) ?? DEFAULT_PRESET).look };
 }

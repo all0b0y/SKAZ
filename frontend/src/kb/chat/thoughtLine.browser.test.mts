@@ -83,7 +83,7 @@ async function append(page: Page, kind: 'tool' | 'text') {
   }, kind);
 }
 
-test('hover holds the trigger under the pointer at the bottom, including during a tool arrival', async (t) => {
+void test('hover holds the trigger under the pointer at the bottom, including during a tool arrival', async (t) => {
   const { page, log, trigger } = await openChat(t, true);
   const position = () => log.evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight }));
   const before = await position();
@@ -119,7 +119,7 @@ test('hover holds the trigger under the pointer at the bottom, including during 
   await expect.poll(gap).toBeLessThanOrEqual(1);
 });
 
-test('a sticky chat keeps the last reply visible as a six-line draft and a smaller window shrink the log', async (t) => {
+void test('a sticky chat keeps the last reply visible as a six-line draft and a smaller window shrink the log', async (t) => {
   const { page, log, composer } = await openChat(t, true);
   await append(page, 'text');
   const lastLine = log.getByText('A streamed paragraph.', { exact: true }).last();
@@ -143,7 +143,7 @@ test('a sticky chat keeps the last reply visible as a six-line draft and a small
   await expectSticky();
 });
 
-test('resizing leaves a reader who scrolled up at their reading position', async (t) => {
+void test('resizing leaves a reader who scrolled up at their reading position', async (t) => {
   const { page, log } = await openChat(t, true);
   await log.hover();
   await page.mouse.wheel(0, -480);
@@ -153,11 +153,11 @@ test('resizing leaves a reader who scrolled up at their reading position', async
   await page.setViewportSize({ width: 1200, height: 570 });
   await expect.poll(() => log.evaluate((el) => el.clientHeight)).toBeLessThan(height);
   // Allow the resize observer and its React layout effect to run before checking the reading position.
-  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await page.evaluate(() => new Promise<void>((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done())); }));
   assert.equal(await log.evaluate((el) => el.scrollTop), top);
 });
 
-test('Escape dismisses hovered calls with focus still in the composer', async (t) => {
+void test('Escape dismisses hovered calls with focus still in the composer', async (t) => {
   const { page, trigger, composer } = await openChat(t);
   await composer.fill('Retained draft');
   await trigger.hover();
@@ -169,7 +169,7 @@ test('Escape dismisses hovered calls with focus still in the composer', async (t
   await expect(composer).toHaveText('Retained draft');
 });
 
-test('Find owns Escape when its input is focused over a hover disclosure', async (t) => {
+void test('Find owns Escape when its input is focused over a hover disclosure', async (t) => {
   const { page, trigger, composer } = await openChat(t);
   await composer.press('Control+f');
   const find = page.getByRole('textbox', { name: 'Text to find in this chat' });
@@ -191,7 +191,7 @@ test('Find owns Escape when its input is focused over a hover disclosure', async
   await expect(composer).toBeFocused();
 });
 
-test('a mounted full-motion answer follows live media preference changes on each reveal', async (t) => {
+void test('a mounted full-motion answer follows live media preference changes on each reveal', async (t) => {
   const { page, trigger } = await openChat(t);
   const chip = page.locator('.kb-thought__earlier-list > li').nth(1);
   for (const preference of ['no-preference', 'reduce', 'no-preference'] as const) {
@@ -205,7 +205,7 @@ test('a mounted full-motion answer follows live media preference changes on each
   }
 });
 
-test('enabling full motion after mounting with reduced motion restores the chip entrance', async (t) => {
+void test('enabling full motion after mounting with reduced motion restores the chip entrance', async (t) => {
   const { page, trigger } = await openChat(t, false, 'reduce');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await trigger.hover();
@@ -214,7 +214,7 @@ test('enabling full motion after mounting with reduced motion restores the chip 
   await expect(chip).toHaveCSS('animation-delay', '0.04s');
 });
 
-test('releasing outside an already focused trigger permits the next keyboard focus reveal', async (t) => {
+void test('releasing outside an already focused trigger permits the next keyboard focus reveal', async (t) => {
   const { page, trigger } = await openChat(t);
   await trigger.focus();
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');

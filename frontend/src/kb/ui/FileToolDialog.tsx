@@ -8,7 +8,8 @@ export function FileToolDialog({ title, close, children, preview = false }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    const el = dialog.current!;
+    const el = dialog.current;
+    if (!el) { return undefined; }
     el.showModal();
     return () => el.close();
   }, []);

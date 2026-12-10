@@ -41,7 +41,7 @@ export function readSelectionQuote(selection: Selection | null): KbQuote | null 
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
     return null;
   }
-  const text = selection.toString().replace(/\s+/g, ' ').trim();
+  const text = selection.toString().replaceAll(/\s+/g, ' ').trim();
   if (!text) {
     return null;
   }
@@ -127,7 +127,7 @@ export function SelectionToolbar() {
       <button type="button" className="kb-selbar__btn" onClick={() => { composer.getState().push([{ kind: 'quote', quote }], { focus: false }); done(); }}>
         <Icon name="quote" size={14} />Add to question
       </button>
-      <button type="button" className="kb-selbar__btn" onClick={async () => { setCopied(await copyToClipboard(quote.text)); }}>
+      <button type="button" className="kb-selbar__btn" onClick={() => { void copyToClipboard(quote.text).then(setCopied); }}>
         <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy'}
       </button>
     </div>,

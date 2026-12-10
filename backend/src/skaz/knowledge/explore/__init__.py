@@ -84,7 +84,7 @@ def build_explore(runtime: Any) -> tuple[SqliteJobStore, ExploreFunnel]:
         finding_mark=areas.store.get_finding_read_mark,
         publication_dates=runtime.kb_freshness,
         deciders=DecisionChoices(runtime.kb_decisions),
-        novelty=AgentNoveltyChecker(claims, lambda: runtime.kb_agents.registry),
+        novelty=AgentNoveltyChecker(claims, lambda: runtime.kb_background_agents),
         claims=claims,
         search_rules=lambda: active_rules(rules_store.global_rules(), None, beta=rules_store.beta()),
         reading=ReadingDesk(
@@ -94,6 +94,6 @@ def build_explore(runtime: Any) -> tuple[SqliteJobStore, ExploreFunnel]:
             move_mark=areas.move_finding_mark_to_material,
         ),
         area_scope=areas.store.scope_ids,
-        agents=lambda: runtime.kb_agents.registry,
+        agents=lambda: runtime.kb_background_agents,
     )
     return jobs, funnel

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
+import { finishAnswer } from '../test/fakeKb';
 import { toHits } from './CommandK';
 import { openTarget } from '../state/document';
 
@@ -117,7 +118,7 @@ describe('⌘K', () => {
     await user.type(within(dialog).getByRole('combobox'), 'hello search');
     await user.keyboard('{Meta>}{Enter}{/Meta}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument());
-    const sent = () => fake.calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).map((c) => (c.body as { text: string }).text);
+    const sent = () => fake.calls.filter((c) => c.method === 'POST' && /\/messages$/.test(c.path)).map((c) => c.body && typeof c.body === 'object' && 'text' in c.body ? c.body.text : undefined);
     await waitFor(() => expect(sent()).toEqual(['hello search']));
     // The question went to a new chat; its field is empty, New chat still holds the draft.
     await waitFor(() => expect(services.chats.getState().currentId).not.toBeNull());
@@ -156,9 +157,51 @@ describe('⌘K', () => {
     expect(await screen.findByRole('heading', { name: 'Compare regularisation approaches' })).toBeInTheDocument();
   });
 
+  it('keeps an unsent Hermes query in Search and lets the user choose a different agent without sending it', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.agents.default = 'hermes';
+    Object.assign(world.agents.agents.find((a) => a.id === 'hermes')!, { state: 'ready', signed_in: true, installed: true });
+    world.hold = true;
+    const { fake, services } = renderKb({ world });
+    const dialog = await openK();
+    const input = within(dialog).getByRole('combobox');
+    await user.type(input, 'Keep this search query');
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    const sent = () => fake.calls.filter((call) => call.method === 'POST' && call.path.endsWith('/messages'));
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    const id = sent()[0]!.path.split('/')[3]!;
+    const chat = fake.world.chats.find((c) => c.id === id)!;
+    const assistant = chat.messages.at(-1)!;
+    const rejected = { ...assistant, state: 'failed' as const, failure: {
+      code: 'HERMES_FALLBACK_POLICY_UNAVAILABLE' as const, kind: 'incompatible' as const, retry_at: null,
+      message: 'This version of Hermes can’t exclude disabled providers. Your request wasn’t sent.',
+    } };
+    act(() => {
+      chat.messages[chat.messages.length - 1] = rejected;
+      chat.state = 'idle';
+      fake.world.chatEvents[id]!.push({ seq: ++chat.cursor, type: 'state', message_id: assistant.id, message: rejected });
+    });
+    expect(await within(dialog).findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent('Your request wasn’t sent.');
+    expect(input).toHaveValue('Keep this search query');
+    expect(services.chats.getState().currentId).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Choose another agent' }));
+    await user.click(within(await screen.findByRole('menu', { name: 'Search agent and model' }))
+      .getByRole('menuitemradio', { name: 'GPT-5.6-luna' }));
+    expect(sent()).toHaveLength(1);
+    expect(input).toHaveValue('Keep this search query');
+    await user.click(input);
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    await waitFor(() => expect(sent()).toHaveLength(2));
+    const success = fake.world.chats.find((c) => c.id === sent()[1]!.path.split('/')[3])!;
+    expect(success.engine).toBe('codex');
+    expect(sent()[1]!.body).toMatchObject({ text: 'Keep this search query' });
+    await act(async () => { finishAnswer(fake.world, success.id); });
+  }, 12_000);
+
   it('a page and its blocks are one row; fragments of one material are one row', () => {
     const hits = toHits({
-      query: 'e', counts: null,
+      query: 'e', counts: { wiki: 0, materials: 0, chats: 0 }, degraded: false,
       pages: [{ id: 'p1', title: 'Entropy', kind: 'concept', matched_alias: null }],
       blocks: [
         { page_id: 'p1', page_title: 'Entropy', page_kind: 'concept', block_id: 'b1', kind: 'from_source', owner: 'agent', snippet: [] },
@@ -169,22 +212,22 @@ describe('⌘K', () => {
         { material_id: 'm1', material_title: 'Lecture', material_kind: 'recording', seg: 2, start_ms: 2000, page: null, snippet: [] },
       ],
       materials: [],
-    } as never, null);
+    }, null);
     expect(hits.map((h) => h.key)).toEqual(['p-p1', 'b-p2-b2', 'f-m1-1']);
   });
 
   it('maps docx and image material hits to their truthful icons', () => {
     const hits = toHits({
-      query: 'c', counts: null,
+      query: 'c', counts: { wiki: 0, materials: 0, chats: 0 }, degraded: false,
       pages: [],
       blocks: [],
       fragments: [
         { material_id: 'm-docx', material_title: 'Notes', material_kind: 'docx', seg: 1, start_ms: null, page: null, snippet: [] },
       ],
       materials: [
-        { id: 'm-img', title: 'Chart', kind: 'image', folder_id: 'inbox', folder_name: 'Inbox', created_at: '2026-11-18T10:00:00Z' },
+        { id: 'm-img', title: 'Chart', kind: 'image', folder_id: 'inbox', folder_name: 'Inbox', created_at: '2026-11-18T10:00:00Z', snippet: [] },
       ],
-    } as never, null);
+    }, null);
     expect(hits.map((h) => [h.key, h.icon])).toEqual([
       ['m-m-img', 'image'],
       ['f-m-docx-1', 'pdf'],

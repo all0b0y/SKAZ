@@ -73,7 +73,7 @@ def _http(error: KnowledgeError) -> HTTPException:
 # -- health ---------------------------------------------------------------------
 
 
-async def _health(runtime: Runtime) -> KbSettingsHealth:
+async def _health(runtime: Runtime, *, include_agents: bool = True) -> KbSettingsHealth:
     health: SettingsHealth = runtime.kb_settings_health
     return KbSettingsHealth(sections=[
         KbSettingsSection(id=section.id, state=section.state, problems=[
@@ -83,21 +83,22 @@ async def _health(runtime: Runtime) -> KbSettingsHealth:
                                for action in problem.actions])
             for problem in section.problems
         ])
-        for section in await health.sections()
+        for section in await health.sections(include_agents=include_agents)
     ])
 
 
 @router.get("/health")
-async def read_health(runtime: RuntimeDep) -> KbSettingsHealth:
+async def read_health(runtime: RuntimeDep, include_agents: bool = True) -> KbSettingsHealth:
     """Problems per settings section, for the banners, the section dots and the dot on the gear."""
-    return await _health(runtime)
+    return await _health(runtime, include_agents=include_agents)
 
 
 @router.post("/health/{problem_id}/{action_id}")
-async def fix_problem(problem_id: ProblemId, action_id: ActionId, runtime: RuntimeDep) -> KbSettingsHealth:
+async def fix_problem(problem_id: ProblemId, action_id: ActionId, runtime: RuntimeDep,
+                      include_agents: bool = True) -> KbSettingsHealth:
     """Download / retry / sign in / check / switch the service — only what the problem offers."""
     try:
-        await runtime.kb_settings_health.act(problem_id, action_id)
+        await runtime.kb_settings_health.act(problem_id, action_id, include_agents=include_agents)
     except KnowledgeError as error:
         raise _http(error) from error
     except LocalModelBusy as error:
@@ -105,7 +106,7 @@ async def fix_problem(problem_id: ProblemId, action_id: ActionId, runtime: Runti
                             ) from error
     except LocalUnavailable as error:
         raise HTTPException(status_code=503, detail=error.message) from error
-    return await _health(runtime)
+    return await _health(runtime, include_agents=include_agents)
 
 
 # -- keys -----------------------------------------------------------------------

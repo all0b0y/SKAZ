@@ -17,7 +17,10 @@ import sqlite3
 NAME = "chats"
 #: v2 (0.3.1 P): agents' permission requests, "Allow in this chat" grants and agents' questions.
 #: v3: preserve earlier wiki decisions and add chat-scoped permissions for external MCP.
-VERSION = 4
+#: v5: measured work for a finished assistant attempt.
+VERSION = 5
+
+_WORK_DURATION_COLUMN = "work_duration_ms INTEGER CHECK (work_duration_ms >= 0)"
 
 _TOKENIZE = "tokenize='unicode61 remove_diacritics 2'"
 
@@ -99,9 +102,17 @@ def _mcp_permissions(connection: sqlite3.Connection) -> None:
             connection.execute("RELEASE migrate_mcp_permissions")
 
 
-UPGRADES = {2: PERMISSIONS_SQL, 3: _mcp_permissions, 4: _mcp_permissions}
+def _add_work_duration(connection: sqlite3.Connection) -> None:
+    columns = connection.execute("PRAGMA table_info(chat_messages)")
+    if not any(column[1] == "work_duration_ms" for column in columns):
+        connection.execute(f"ALTER TABLE chat_messages ADD COLUMN {_WORK_DURATION_COLUMN}")
 
-_CHATS_V1 = f"""
+
+UPGRADES = {2: PERMISSIONS_SQL, 3: _mcp_permissions, 4: _mcp_permissions, 5: _add_work_duration}
+
+
+def _chat_tables_sql(message_columns: str = "") -> str:
+    return f"""
 CREATE TABLE IF NOT EXISTS chat_threads (
     id                    TEXT PRIMARY KEY,
     title                 TEXT NOT NULL,
@@ -138,7 +149,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     reply_to      TEXT,
     saved_page_id TEXT,
     created_at    TEXT NOT NULL,
-    UNIQUE (chat_id, seq)
+{message_columns}    UNIQUE (chat_id, seq)
 );
 CREATE INDEX IF NOT EXISTS chat_messages_by_chat ON chat_messages(chat_id, seq);
 
@@ -148,5 +159,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(
 );
 """
 
-#: v1 tables first: the agent-control tables reference ``chat_threads``.
-SQL = _CHATS_V1 + PERMISSIONS_SQL
+_CHATS_V1 = _chat_tables_sql()
+
+#: Chat tables first: the agent-control tables reference ``chat_threads``.
+SQL = _chat_tables_sql(f"    {_WORK_DURATION_COLUMN},\n") + PERMISSIONS_SQL

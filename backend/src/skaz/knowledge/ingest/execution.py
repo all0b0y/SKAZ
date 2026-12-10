@@ -234,7 +234,7 @@ def stored_scope(db: KnowledgeDatabase, job_id: str) -> ExecutionScope | None:
 
 
 #: A break the next call would repeat (limit, sign-in, incompatible agent) or the user's stop: no retry.
-STOP_KINDS = frozenset({"cancelled", "limit", "auth", "incompatible"})
+STOP_KINDS = frozenset({"cancelled", "limit", "context_limit", "auth", "incompatible"})
 #: Retries of a call that failed before it was sent (user decision 2026-10-20); one after possible dispatch.
 UNSENT_RETRIES = 3
 #: Seconds before each retry (the last value repeats).

@@ -3,14 +3,14 @@ import {
 } from './appIcon';
 import { CROWN_CIRCLES, ROOT_CELLS } from './treeGeometry';
 
-type Fill = { appearance?: string; value: { solid?: string; 'linear-gradient'?: Array<string> } };
-type Layer = { name: string; 'image-name': string; opacity?: number; 'fill-specializations': Array<Fill> };
-type Group = { name: string; layers: Array<Layer> };
-
-const doc = iconDocument() as unknown as { 'fill-specializations': Array<Fill>; groups: Array<Group> };
+const doc = iconDocument();
+type Layer = (typeof doc.groups)[number]['layers'][number] & { opacity?: number };
 const group = (name: string) => doc.groups.find((g) => g.name === name)!;
 const solid = (layer: Layer, appearance?: string) =>
   layer['fill-specializations'].find((f) => f.appearance === appearance)?.value.solid;
+
+const centre = (circles: ReadonlyArray<readonly [number, number, number]>) =>
+  circles.reduce((sum, [x]) => sum + x, 0) / circles.length;
 
 describe('SKAZ app icon (decision 38: «Роща + цветные корни»)', () => {
   it('uses the decision 38 palette in both appearances', () => {
@@ -45,8 +45,6 @@ describe('SKAZ app icon (decision 38: «Роща + цветные корни»)'
     expect(GROVE).toMatchObject({ scale: 0.72, offset: 190 });
     expect(GROVE_CROWNS.map((c) => c.colour)).toEqual(['blue', 'purple']);
     const [left, right] = GROVE_CROWNS;
-    const centre = (circles: ReadonlyArray<readonly [number, number, number]>) =>
-      circles.reduce((sum, [x]) => sum + x, 0) / circles.length;
     const main = centre(CROWN_CIRCLES);
     expect(centre(left!.circles)).toBeCloseTo(main - 190, 0);
     expect(centre(right!.circles)).toBeCloseTo(main + 190, 0);

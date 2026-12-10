@@ -4,7 +4,8 @@ import type {} from '../frontend/src/api/bridge';
 
 const instruction = 'When introducing a term, give one example.';
 
-test('Settings Me uses the default graph over the Electron bridge', async ({}, testInfo) => {
+test('Settings Me uses the default graph over the Electron bridge', async () => {
+  const testInfo = test.info();
   test.setTimeout(90_000);
   const { app, close } = await launchIsolatedSmoke('skaz-me-graph-');
   try {

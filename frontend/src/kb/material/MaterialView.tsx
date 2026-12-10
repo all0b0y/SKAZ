@@ -22,7 +22,8 @@ import { DeleteDialog, MoveDialog, RenameDialog } from './MaterialDialogs';
 import type { MaterialDialog } from './MaterialDialogs';
 import { requestWikiIngest } from './AddToWiki';
 import { MoveTopicDialog } from './MoveTopicDialog';
-import { StatusChips } from './StatusChips';
+import { CONTEXT_LIMIT, StatusChips } from './StatusChips';
+import { HERMES_FALLBACK_POLICY_UNAVAILABLE } from '../api/hermesPolicy';
 import { OverlapLine } from './OverlapLine';
 import { changeNote, Transcript } from './Transcript';
 import type { TranscriptView } from './Transcript';
@@ -146,7 +147,7 @@ export function useMaterialData(materialId: string) {
     () => (data && material && material !== data.material ? { ...loader.state, value: { ...data, material } } : loader.state),
     [loader.state, data, material],
   );
-  return { ...loader, state: state as typeof loader.state };
+  return { ...loader, state };
 }
 
 /**
@@ -326,7 +327,9 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
                     <Button size="sm" variant="quiet" busy={freshness.checking} disabled={freshness.checking}
                       onClick={() => void freshness.check()}>Check links</Button>
                   )}
-                  {notesReady && material.wiki.error && <p className="kb-inline-error" role="alert">{material.wiki.error}</p>}
+                  {notesReady && material.wiki.error && material.wiki.error_code !== CONTEXT_LIMIT
+                    && material.wiki.error_code !== HERMES_FALLBACK_POLICY_UNAVAILABLE
+                    && <p className="kb-inline-error" role="alert">{material.wiki.error}</p>}
                 </div>
               )}
               <OverlapLine overlap={material.overlap} />
@@ -372,7 +375,9 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
                 <Icon name="link" size={14} />
                 <span className="kb-arturl__t">{material.origin.url}</span>
                 <a className="kb-link" href={material.origin.url} rel="noreferrer noopener"
-                  onClick={(e) => { e.preventDefault(); window.open(material.origin!.url!, '_blank', 'noopener'); }}>
+                  onClick={(e) => { e.preventDefault();
+                    const url = material.origin?.url;
+                    if (url) { window.open(url, '_blank', 'noopener'); } }}>
                   Original ↗
                 </a>
               </p>

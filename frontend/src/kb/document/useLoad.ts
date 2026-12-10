@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorText } from '../api/client';
 
 export type Loaded<T> =
@@ -13,7 +13,7 @@ export type Loaded<T> =
 export function useLoad<T>(key: string | null, fetch: () => Promise<T>) {
   const [state, setState] = useState<Loaded<T>>({ load: 'loading', value: null });
   const fetchRef = useRef(fetch);
-  fetchRef.current = fetch;
+  useLayoutEffect(() => { fetchRef.current = fetch; }, [fetch]);
   const generation = useRef(0);
 
   const run = useCallback((keepValue: boolean) => {
@@ -44,7 +44,7 @@ export function useLoad<T>(key: string | null, fetch: () => Promise<T>) {
 /** Call `tick` every `ms` while `active`; stops on unmount. */
 export function useInterval(active: boolean, ms: number, tick: () => void) {
   const ref = useRef(tick);
-  ref.current = tick;
+  useLayoutEffect(() => { ref.current = tick; }, [tick]);
   useEffect(() => {
     if (!active) { return undefined; }
     const id = setInterval(() => ref.current(), ms);

@@ -20,14 +20,21 @@ const MAC_PRIVACY_PANES: Record<PrivacyPane, string> = {
   'system-audio': 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
 };
 
+function isPrivacyPane(pane: unknown): pane is PrivacyPane {
+  return typeof pane === 'string' && Object.hasOwn(MAC_PRIVACY_PANES, pane);
+}
+
 /** Fixed destination for a named pane (macOS only); anything else gets null, never a renderer URL. */
 export function privacySettingsUrl(platform: string, pane: unknown): string | null {
-  if (platform !== 'darwin' || typeof pane !== 'string' || !Object.hasOwn(MAC_PRIVACY_PANES, pane)) { return null; }
-  return MAC_PRIVACY_PANES[pane as PrivacyPane];
+  if (platform !== 'darwin' || !isPrivacyPane(pane)) { return null; }
+  return MAC_PRIVACY_PANES[pane];
 }
 
 export type MediaAccessStatus = 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown';
-const STATUSES: ReadonlySet<string> = new Set(['granted', 'denied', 'restricted', 'not-determined']);
+interface MediaAccess {
+  microphone: MediaAccessStatus;
+  screen: MediaAccessStatus;
+}
 
 /**
  * SKAZ's macOS privacy state for the microphone and for screen & system audio recording, read only
@@ -36,12 +43,20 @@ const STATUSES: ReadonlySet<string> = new Set(['granted', 'denied', 'restricted'
 export function mediaAccessOf(
   platform: string,
   read: (kind: 'microphone' | 'screen') => string,
-): { microphone: MediaAccessStatus; screen: MediaAccessStatus } {
+): MediaAccess {
   const one = (kind: 'microphone' | 'screen'): MediaAccessStatus => {
     if (platform !== 'darwin') { return 'unknown'; }
     try {
       const value = read(kind);
-      return STATUSES.has(value) ? (value as MediaAccessStatus) : 'unknown';
+      switch (value) {
+        case 'granted':
+        case 'denied':
+        case 'restricted':
+        case 'not-determined':
+          return value;
+        default:
+          return 'unknown';
+      }
     } catch {
       return 'unknown';
     }

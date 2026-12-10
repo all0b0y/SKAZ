@@ -22,7 +22,10 @@ export function allowedCount(order: ReadonlyArray<string>, ready: ReadonlySet<st
   let n = Math.min(order.length, AT_ONCE + stalls);
   for (;;) {
     let r = 0;
-    for (let i = 0; i < n; i++) { if (ready.has(order[i]!)) { r++; } }
+    for (let i = 0; i < n; i++) {
+      const hash = order[i];
+      if (hash !== undefined && ready.has(hash)) { r++; }
+    }
     const next = Math.min(order.length, AT_ONCE + stalls + r);
     if (next <= n) { return n; }
     n = next;
@@ -57,8 +60,9 @@ export function useFrameQueue(order: ReadonlyArray<string>): (hash: string) => b
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) { return; }
-      const d = event.data as { kbBoard?: string; hash?: unknown };
-      if (d?.kbBoard !== 'ready' || typeof d.hash !== 'string') { return; }
+      const d: unknown = event.data;
+      if (!d || typeof d !== 'object' || !('kbBoard' in d) || d.kbBoard !== 'ready'
+        || !('hash' in d) || typeof d.hash !== 'string') { return; }
       const hash = d.hash;
       setState((now) => {
         if (now.reset !== reset || now.ready.has(hash)) { return now; }

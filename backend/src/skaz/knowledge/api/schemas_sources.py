@@ -30,6 +30,7 @@ class _Request(BaseModel):
 class KbMaterialDisplay(BaseModel):
     format: Literal["image", "document", "text"]
     content: str
+    page_count: int | None = None
 
 
 class KbAddText(_Request):

@@ -47,10 +47,7 @@ export function MeSwitchRow({ label }: { label: string }) {
   if (!me.value) { return me.error ? <Failed error={me.error} retry={() => void settings.getState().loadMe()} /> : <Reading />; }
   return (
     <>
-      <Switch label={label} checked={me.value.enabled} onChange={async (v) => {
-        const res = await settings.getState().setMeEnabled(v);
-        setError(res.ok ? null : res.error);
-      }} />
+      <Switch label={label} checked={me.value.enabled} onChange={(v) => { void settings.getState().setMeEnabled(v).then((res) => setError(res.ok ? null : res.error)); }} />
       {error && <span className="kb-inline-error kb-inline-error--flat" role="alert">{error}</span>}
     </>
   );
@@ -91,13 +88,11 @@ function SkillRow({ skill, onOpen }: { skill: KbMeSkill; onOpen: () => void }) {
       </div>
       <div className="kb-srow__control">
         <Button size="sm" onClick={onOpen} aria-label={`Open ${skill.title}`}>Open</Button>
-        <Switch label={skill.title} checked={skill.enabled} onChange={async (enabled) => {
-          try {
-            putSkill(await updateMeSkill(client, skill.id, { enabled }));
+        <Switch label={skill.title} checked={skill.enabled} onChange={(enabled) => {
+          void updateMeSkill(client, skill.id, { enabled }).then((updated) => {
+            putSkill(updated);
             setError(null);
-          } catch (error_) {
-            setError(errorText(error_));
-          }
+          }).catch((error_: unknown) => setError(errorText(error_)));
         }} />
       </div>
     </div>

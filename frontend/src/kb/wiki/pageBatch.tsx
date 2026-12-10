@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { KbPageDeletePreview, KbPageSummary } from '../../api/kb/types.gen';
+import type { KbPageDeletePreview, KbPageRef } from '../../api/kb/types.gen';
 import { plural } from '../document/text';
 import { useOpenInObsidian } from '../document/fileActions';
 import { useServices } from '../state/context';
@@ -13,7 +13,7 @@ import { useMakeStudy } from '../study/makeFrom';
 /** Pages as @-mentions in the current chat's field (as "Ask about page"). */
 export function useAskAboutPages() {
   const { ui, composer } = useServices();
-  return (list: ReadonlyArray<Pick<KbPageSummary, 'id' | 'title'>>) => {
+  return (list: ReadonlyArray<Pick<KbPageRef, 'id' | 'title'>>) => {
     if (!list.length) {
       return;
     }
@@ -28,26 +28,36 @@ export function useAskAboutPages() {
   };
 }
 
+interface PageSelection {
+  sel: ListSelection;
+  overlays: ReactNode;
+  dragProps: (page: KbPageRef) => DragRowProps;
+}
+
 /**
  * Wiki pages in the side panel, several at once (0.3.1 F4, mockup lib-v2 «Wiki pages»): Ask in
  * chat, Export .md, Delete; ⋯ Open in Obsidian. Deleting is the user's own act: one consequences
  * window from the page delete previews, no agent permission card.
  */
 export function usePageSelection({ pages, resetKey, onOpen, sets }: {
-  pages: ReadonlyArray<KbPageSummary>;
+  pages: ReadonlyArray<KbPageRef>;
   sets?: ReadonlyArray<SelectionSet>;
   resetKey?: unknown;
   onOpen: (id: string) => void;
-}): { sel: ListSelection; overlays: ReactNode; dragProps: (p: KbPageSummary) => DragRowProps } {
+}): PageSelection {
   const { client, chats, ui, library } = useServices();
   const exp = useExportItems();
-  const exportMd = exp.run ? (picked: Array<KbPageSummary>) => { exp.run!(picked.map((p) => ({ type: 'page' as const, id: p.id }))); } : null;
+  const runExport = exp.run;
+  const exportMd = runExport ? (picked: Array<KbPageRef>) => { runExport(picked.map((p) => ({ type: 'page' as const, id: p.id }))); } : null;
   const ask = useAskAboutPages();
   const make = useMakeStudy();
   const obsidian = useOpenInObsidian();
   const [deleteIds, setDeleteIds] = useState<Array<string> | null>(null);
   const byId = new Map(pages.map((p) => [p.id, p]));
-  const pick = (ids: ReadonlyArray<string>) => ids.map((id) => byId.get(id)).filter((p): p is KbPageSummary => Boolean(p));
+  const pick = (ids: ReadonlyArray<string>) => ids.flatMap((id) => {
+    const page = byId.get(id);
+    return page ? [page] : [];
+  });
   const sel = useListSelection({
     ids: pages.map((p) => p.id),
     resetKey,
@@ -92,7 +102,7 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
     );
   };
 
-  const dragProps = (p: KbPageSummary): DragRowProps => ({
+  const dragProps = (p: KbPageRef): DragRowProps => ({
     draggable: true,
     onDragStart: (e) => {
       const list = sel.selected.has(p.id) ? pick(sel.ordered) : [p];
@@ -104,7 +114,7 @@ export function usePageSelection({ pages, resetKey, onOpen, sets }: {
 
   const overlays = (
     <>
-      <SelectionBar entry={false} selection={sel} sets={sets} hintKey="list-selection" count={sel.selected.size} variant="compact" actions={actions} more={more} onClear={sel.clear} />
+      <SelectionBar selection={sel} sets={sets} hintKey="list-selection" count={sel.selected.size} variant="compact" actions={actions} more={more} onClear={sel.clear} />
       {obsidian.message && <div className="kb-side__pad">{obsidian.message}</div>}
       {exp.dialog}
       <ShortcutsPopover open={sel.shortcutsOpen} onClose={() => sel.setShortcutsOpen(false)} anchorRef={sel.listRef}

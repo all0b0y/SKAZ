@@ -11,12 +11,11 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { APP_ICON_PALETTE } from '../frontend/src/brand/appIcon.ts';
 import { CROWN_CIRCLES, GROUND, TRUNK_PATH } from '../frontend/src/brand/treeGeometry.ts';
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const OUT = path.join(REPO_ROOT, 'electron', 'trayIcons.ts');
 
 type Point = readonly [number, number];
@@ -32,7 +31,8 @@ function flatten(d: string): Array<Point> {
     const command = tokens[i++];
     if (command === 'M' || command === 'L') { out.push(point()); }
     else if (command === 'Q') {
-      const p0 = out[out.length - 1]!;
+      const p0 = out.at(-1);
+      if (!p0) { throw new Error('Expected a starting point before Q'); }
       const c = point();
       const p1 = point();
       for (let t = 1; t <= 12; t += 1) {
@@ -51,10 +51,13 @@ const TRUNK = flatten(TRUNK_PATH);
 
 function inPolygon(x: number, y: number, polygon: ReadonlyArray<Point>): boolean {
   let inside = false;
-  for (let a = 0, b = polygon.length - 1; a < polygon.length; b = a, a += 1) {
-    const [ax, ay] = polygon[a]!;
-    const [bx, by] = polygon[b]!;
+  let previous = polygon.at(-1);
+  if (!previous) { return false; }
+  for (const current of polygon) {
+    const [ax, ay] = current;
+    const [bx, by] = previous;
     if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) { inside = !inside; }
+    previous = current;
   }
   return inside;
 }
@@ -130,7 +133,7 @@ function template(size: number): Buffer {
 }
 
 function rgb(hex: string): Rgb {
-  return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)) as unknown as Rgb;
+  return [Number.parseInt(hex.slice(1, 3), 16), Number.parseInt(hex.slice(3, 5), 16), Number.parseInt(hex.slice(5, 7), 16)];
 }
 
 function plate(size: number): Buffer {

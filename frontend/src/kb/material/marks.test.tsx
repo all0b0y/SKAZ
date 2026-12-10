@@ -136,10 +136,11 @@ describe('read marks at the end of a material (N4-11)', () => {
   });
 });
 
+const withMark = (kb: FakeKb, mark: KbFreshnessMark) => {
+  kb.maintenance.act = vi.fn(async (_id, body) => ({ mark: { ...mark, kept_marked: body.action === 'keep_marked' }, ingest_job_id: body.action === 'replace_version' ? 'job-1' : null }));
+};
+
 describe('N1 marks on a material (v4 states 20–23)', () => {
-  const withMark = (kb: FakeKb, mark: KbFreshnessMark) => {
-    kb.maintenance.act = vi.fn(async (_id, body) => ({ mark: { ...mark, kept_marked: body.action === 'keep_marked' }, ingest_job_id: body.action === 'replace_version' ? 'job-1' : null }));
-  };
 
   it('a newer version: the reason, where it comes from, and Replace with v3', async () => {
     const { kb, user } = mount('new_version', (k) => withMark(k, scenes.new_version.freshness.marks[0]!));
@@ -247,7 +248,7 @@ describe('N1 marks on a material (v4 states 20–23)', () => {
     let polls = 0;
     const { kb, user } = mount('couldnt_check', (k) => {
       k.freshness.check_links = vi.fn(async () => ({ ...scenes.couldnt_check.linkCheck, id: 'check-9', state: 'running' as const }));
-      k.freshness.link_check = vi.fn(async () => ({ ...scenes.couldnt_check.linkCheck, id: 'check-9', state: (++polls > 1 ? 'done' : 'running') as 'done' | 'running' }));
+      k.freshness.link_check = vi.fn<FakeKb['freshness']['link_check']>(async () => ({ ...scenes.couldnt_check.linkCheck, id: 'check-9', state: ++polls > 1 ? 'done' : 'running' }));
     });
     await user.click(await screen.findByRole('button', { name: 'Check links' }));
     expect(await screen.findByText('Checking the link…')).toBeInTheDocument();
@@ -280,8 +281,9 @@ describe('N1 marks on a material (v4 states 20–23)', () => {
   });
 });
 
+const citation = (material_id: string): KbCitation => ({ material_id, seg: 1, available: true, material_title: 'Retrieval evaluation', start_ms: null, end_ms: null, page: null });
+
 describe('outdated footnote in the wiki (v4 state 24)', () => {
-  const citation = (material_id: string): KbCitation => ({ material_id, seg: 1, available: true, material_title: 'Retrieval evaluation', start_ms: null, end_ms: null, page: null });
   const mark = scenes.footnote.freshness.marks[0]!;
 
   function page(blockId: string, material = mark.material_id) {

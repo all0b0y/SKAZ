@@ -58,18 +58,19 @@ const active = (view: KbAgentUpdates | null) => !!view && (view.checking || view
 
 export function createAgentUpdatesStore(client: KbClient, agents?: AgentsStore,
   clock: { hidden: () => boolean } = { hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden' }): AgentUpdatesStore {
+  const follow = (view: KbAgentUpdates) => {
+    if (!agents) { return; }
+    for (const a of view.agents) {
+      if (a.task_id) { agents.getState().followInstall(a.engine, a.task_id); }
+    }
+  };
+
   return createStore<AgentUpdatesData & AgentUpdatesActions>()((set, get) => {
     let reading: Promise<void> | null = null;
     let starts = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     /** An update started by the backend joins the store-owned reader, even with Settings closed. */
-    const follow = (view: KbAgentUpdates) => {
-      if (!agents) { return; }
-      for (const a of view.agents) {
-        if (a.task_id) { agents.getState().followInstall(a.engine, a.task_id); }
-      }
-    };
     const put = (view: KbAgentUpdates) => {
       const before = get().view;
       set({ view, error: null });

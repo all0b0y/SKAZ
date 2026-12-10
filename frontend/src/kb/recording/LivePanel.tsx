@@ -136,7 +136,7 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
           : phase === 'starting' || phase === 'resuming' ? <span className="kb-live__status"><Spinner label="Starting" size="sm" />Starting…</span>
             : failed ? <span className="kb-live__status kb-live__status--error"><Icon name="warning" size={14} />Stopped</span>
               : null;
-  const folderName = material ? folders.find((f) => f.id === material.folder_id)?.name : undefined;
+  const folderName = material?.folder_name || folders.find((f) => f.id === material?.folder_id)?.name;
   const meta = material ? [folderName, material.languages.map(languageName).join(', ')
     + (material.translation?.language ? ` → ${languageName(material.translation.language)}` : '')].filter(Boolean).join(' · ') : '';
 

@@ -102,14 +102,15 @@ function openSource(source: BlockSource, open: ReturnType<typeof useOpenDocument
 function CopyBlock({ markdown }: { markdown: string }) {
   const [copied, setCopied] = useCopied();
   const [play, replay] = useIconPlay();
+  const copyBlock = async () => {
+    const ok = await copyToClipboard(markdown);
+    setCopied(ok);
+    if (ok) { replay(); }
+  };
   return (
     <IconButton className="kb-blk__copy" icon={copied ? 'check' : 'copy'} iconPlay={play} size="sm"
       label={copied ? 'Copied' : 'Copy as Markdown'} tooltipPlacement="top"
-      onClick={async () => {
-        const ok = await copyToClipboard(markdown);
-        setCopied(ok);
-        if (ok) { replay(); }
-      }} />
+      onClick={() => void copyBlock()} />
   );
 }
 

@@ -137,6 +137,18 @@
 
 /* ---- Material ---- */
 .kb-pipe { display: flex; flex-wrap: wrap; gap: var(--kb-sp-4); align-items: center; }
+.kb-partial-wiki {
+  margin-block: var(--kb-sp-10);
+  padding: var(--kb-sp-12);
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-r-md);
+  font-size: var(--t-sm);
+  overflow-wrap: anywhere;
+}
+.kb-partial-wiki :is(h3, h4, p) { margin: 0; }
+.kb-partial-wiki h3 { margin-block-end: var(--kb-sp-4); font-size: var(--t-base); }
+.kb-partial-wiki__block { margin-block-start: var(--kb-sp-8); padding-block-start: var(--kb-sp-8); border-top: 1px solid var(--kb-line); }
+.kb-partial-wiki__block p { margin-block-start: var(--kb-sp-4); white-space: pre-wrap; }
 .kb-pst {
   display: inline-flex;
   align-items: center;

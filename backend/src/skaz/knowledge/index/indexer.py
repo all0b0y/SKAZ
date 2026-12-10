@@ -15,7 +15,7 @@ from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanS
 #: Tables rebuilt from files, children first (the FTS tables before their rows, so the delete
 #: triggers find nothing left to drop). Corrections and edges belong to their areas, which rebuild
 #: them from their own files after a scan.
-_REBUILT = ("blocks_fts", "fragments_fts", "citations", "blocks", "aliases", "page_folders", "page_sources",
+_REBUILT = ("publication_pending", "card_ranges", "card_heads", "material_access", "folder_access", "blocks_fts", "citations", "blocks", "aliases", "page_folders", "page_sources",
             "pages", "fragments", "materials", "folders")
 
 
@@ -25,6 +25,9 @@ def known_paths(db: KnowledgeDatabase) -> KnownPaths:
             folders={row[0]: row[1] for row in connection.execute("SELECT id, rel_path FROM folders")},
             materials={row[0]: row[1] for row in connection.execute("SELECT id, rel_dir FROM materials")},
             pages={row[0]: row[1] for row in connection.execute("SELECT id, rel_path FROM pages")},
+            cached={r[0]: (r[1], r[2], r[3], r[4]) for r in connection.execute(
+                'SELECT m.rel_dir,m.id,m.folder_id,m.source_file,a.stamp FROM materials m '
+                'JOIN material_access a ON a.id=m.id WHERE a.stamp IS NOT NULL')},
         )
 
 
@@ -34,6 +37,9 @@ def replace_index(db: KnowledgeDatabase, result: ScanResult, *, stop: StopCheck 
     ``stop()`` returning ``True`` between objects (SKAZ is closing) rolls the whole rebuild back.
     """
     with db.write() as connection:
+        if result.incremental:
+            _merge_scan(connection, result, stop)
+            return
         if result.unreadable:
             _clear_except_unreadable(connection, result)
         else:
@@ -61,6 +67,40 @@ def _prune_checkpoints(connection: sqlite3.Connection) -> None:
     an unread material may come back, so nothing is pruned then. The answers go with their head.
     """
     connection.execute("DELETE FROM wiki_checkpoints WHERE material_id NOT IN (SELECT id FROM materials)")
+    connection.execute("DELETE FROM wiki_partial_results WHERE material_id NOT IN (SELECT id FROM materials)")
+
+
+def _merge_scan(conn: sqlite3.Connection, result: ScanResult, stop: StopCheck | None) -> None:
+    """Only publish changed objects. Reparent survivors before deleting their former folder."""
+    def check() -> None:
+        if stop and stop():
+            raise ScanStopped
+
+    for folder in result.folders:
+        check()
+        path = result.folder_paths[folder.id]
+        row = conn.execute('SELECT name,rel_path,system FROM folders WHERE id=?', (folder.id,)).fetchone()
+        if row is None or tuple(row) != (folder.name, path, int(folder.system)):
+            _put_folder(conn, folder.id, folder.name, path, folder.system, folder.created_at)
+    for material in result.materials:
+        check()
+        _put_material(conn, material)
+    for page in result.pages:
+        check()
+        existing = conn.execute('SELECT rel_path,file_sha256 FROM pages WHERE id=?', (page.meta.skaz_id,)).fetchone()
+        if existing is None or tuple(existing) != (page.rel_path, page.file_sha256):
+            _put_page(conn, page)
+    seen = result.reused | {m.files.manifest.id for m in result.materials}
+    for table, path, keep in [('materials', 'rel_dir', seen), ('pages', 'rel_path', {p.meta.skaz_id for p in result.pages}),
+                              ('folders', 'rel_path', set(result.folder_paths))]:
+        removed = [row[0] for row in conn.execute(f'SELECT id,{path} FROM {table}')
+                   if row[0] not in keep and not _under(row[1], result.unreadable)]
+        for key in removed:
+            check()
+            conn.execute(f'DELETE FROM {table} WHERE id=?', (key,))
+    if not result.unreadable:
+        _prune_checkpoints(conn)
+    check()
 
 
 def clear_index(db: KnowledgeDatabase) -> None:
@@ -166,12 +206,13 @@ def _put_material(connection: sqlite3.Connection, material: ScannedMaterial) -> 
         "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
         "folder_id = excluded.folder_id, kind = excluded.kind, status = excluded.status, "
         "title = excluded.title, rel_dir = excluded.rel_dir, source_file = excluded.source_file, "
-        "origin = excluded.origin, languages = excluded.languages",
+        "origin = excluded.origin, languages = excluded.languages, created_at = excluded.created_at",
         (material_id, files.folder_id, manifest.kind, manifest.status, files.title, material.rel_dir,
          material.source_file,
          json.dumps(manifest.origin.model_dump(), ensure_ascii=False) if manifest.origin else None,
          json.dumps(manifest.languages, ensure_ascii=False), manifest.created_at),
     )
+    connection.execute('UPDATE material_access SET stamp=?, span_ms=0 WHERE id=?', (files.stamp, material_id))
     for ordinal, fragment in enumerate(files.fragments, start=1):
         _insert_fragment(connection, material_id, ordinal, fragment)
 

@@ -93,7 +93,12 @@ describe('board canvas · frame queue (B3)', () => {
 
   it('a frame says which address is ready (live.ts markReady)', () => {
     const postMessage = vi.fn();
-    const parent = vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage } as unknown as Window);
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const frameWindow = iframe.contentWindow;
+    if (!frameWindow) { throw new Error('Missing test frame window'); }
+    frameWindow.postMessage = postMessage;
+    const parent = vi.spyOn(window, 'parent', 'get').mockReturnValue(frameWindow);
     window.history.replaceState(null, '', '#design-board/pattern?id=toast&theme=dark');
     try {
       markReady();
@@ -101,6 +106,7 @@ describe('board canvas · frame queue (B3)', () => {
       expect(postMessage).toHaveBeenCalledWith({ kbBoard: 'ready', hash: '#design-board/pattern?id=toast&theme=dark' }, window.location.origin);
     } finally {
       parent.mockRestore();
+      iframe.remove();
       window.history.replaceState(null, '', '#');
       delete document.documentElement.dataset.boardReady;
     }

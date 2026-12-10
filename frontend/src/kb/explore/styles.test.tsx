@@ -25,10 +25,11 @@ const rule = (css: string, selector: string): string => {
 
 afterEach(cleanup);
 
+const spacingAllowed = (value: string) => value === '1px' || Number.parseFloat(value) > 34;
+
 describe('Explore styles — tokens only (DESIGN-SYSTEM.md, token lint)', () => {
   const audit = auditCss({ 'explore.css': shared, 'explore-v2.css': v2 });
   /** 1px hairlines and offsets above the largest step are not rhythm (as in kb/styles/tokens.lint.test.ts). */
-  const spacingAllowed = (value: string) => value === '1px' || Number.parseFloat(value) > 34;
 
   it('has no literal colours', () => expect(audit.colors).toEqual([]));
   it('has no font sizes in px', () => expect(audit.fontSizes.filter((t) => !t.value.endsWith('em'))).toEqual([]));
@@ -40,12 +41,13 @@ describe('Explore styles — tokens only (DESIGN-SYSTEM.md, token lint)', () => 
     const defined = new Set([...tokens.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
     for (const own of v2.matchAll(/(--kb-ex-[\w-]+)\s*:/g)) { defined.add(own[1]); }
     const used = new Set([...(v2 + shared).matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]));
-    expect([...used].filter((token) => !defined.has(token!))).toEqual([]);
+    expect([...used].filter((token) => !defined.has(token))).toEqual([]);
   });
 });
 
+const classesIn = (text: string) => new Set([...text.matchAll(/(?<![\w-])(kb-ex(?:-[a-z0-9]+)*(?:__[a-z0-9-]+)?(?:--[a-z0-9-]+)?)(?![\w-])/g)].map((m) => m[1]!));
+
 describe('Explore styles — every class is drawn, and every rule is used', () => {
-  const classesIn = (text: string) => new Set([...text.matchAll(/(?<![\w-])(kb-ex(?:-[a-z0-9]+)*(?:__[a-z0-9-]+)?(?:--[a-z0-9-]+)?)(?![\w-])/g)].map((m) => m[1]!));
   const cssClasses = classesIn(v2);
   const used = classesIn(sources.map((s) => s.text).join('\n'));
 

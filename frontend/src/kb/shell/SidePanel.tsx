@@ -56,8 +56,7 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
   return (
     <SelectionHeaderProvider>
     <section id="kb-side" className="kb-side" data-selection-surface="" data-pane="side" aria-label={TITLES[section]} style={{ width: width + GUTTER }}>
-      <SelectionHeader className="kb-head kb-head--side">
-        <h2 className="kb-side__title">{TITLES[section]}</h2>
+      <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title">{TITLES[section]}</h2>}>
         <span className="kb-head__spacer" />
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
           aria-haspopup="dialog" disabled={!libraryReady} data-testid="add-material"

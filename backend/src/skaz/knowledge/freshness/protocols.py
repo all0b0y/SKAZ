@@ -13,10 +13,13 @@ if TYPE_CHECKING:
         KbLinkCheck,
         KbLinkCheckStart,
         KbMaterialPublication,
+        KbPublicationIndexBatch,
+        KbPublicationIndexQuery,
     )
 
 
 class FreshnessService(Protocol):
+    async def prepare_index(self, body: KbPublicationIndexQuery) -> KbPublicationIndexBatch: ...
     async def publication(self, material_id: str) -> KbMaterialPublication: ...
     async def filter_dates(self, body: KbLibraryDateQuery) -> KbDatedMaterials: ...
     async def check_links(self, body: KbLinkCheckStart) -> KbLinkCheck: ...

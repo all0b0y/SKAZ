@@ -5,10 +5,9 @@
 // `npm run dev` brings up renderer + desktop shell + backend together.
 
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(import.meta.dirname, '..');
 const bin = process.platform === 'win32' ? 'electron-vite.cmd' : 'electron-vite';
 const electronVite = path.join(root, 'node_modules', '.bin', bin);
 

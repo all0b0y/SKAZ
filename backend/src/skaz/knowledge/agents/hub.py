@@ -5,9 +5,11 @@ import asyncio
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from ...gateways.codex_connection import CodexConnection
+from ...native_io import disk_call
 from ..install.errors import StepWatch
 from ..install.recipes import RECIPES, Action
 from ..install.runner import Executor
@@ -15,10 +17,11 @@ from ..install.system import LocateFn, locate
 from ..install.tasks import InstallManager
 from ..install.terminal import TerminalLauncher
 from .claude_code import ClaudeCodeEngine
-from .engine import AgentEngine, EngineId, EngineStatus
+from .engine import AgentEngine, AgentTurn, EngineId, EngineStatus
 from .hermes import HermesEngine
 from .hermes_accounts import HermesAccounts
 from .mcp_access import McpAccessProvider
+from .model_prefs import ModelPrefs
 from .opencode import OpenCodeEngine, locate_opencode
 from .registry import AgentAction, AgentState, AgentView, CodexStatusEngine, EngineRegistry, SettingsStore
 from .update_gate import UpdateGate, guard
@@ -84,6 +87,7 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     finder: LocateFn = locate_cli or locate
     #: OpenCode's installer puts it in ``~/.opencode/bin``, outside the usual search path.
     opencode_finder: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
+    prefs = ModelPrefs(settings)
     if engines is None:
         launcher = TerminalLauncher(agents_dir / "launch")
         engines = {
@@ -92,9 +96,12 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
             "claude_code": ClaudeCodeEngine(agents_dir / "claude-code", mcp=mcp, locate_cli=finder,
                                             launcher=launcher),
             "hermes": HermesEngine(data_dir, mcp=mcp, locate_cli=finder, launcher=launcher,
-                                   user_home=user_home, first_run_gate=True),
+                                   user_home=user_home, first_run_gate=True,
+                                   refuse_route=partial(prefs.blocked_route, "hermes"),
+                                   disabled_fallbacks=prefs.disabled_hermes_fallback_providers),
             "opencode": OpenCodeEngine(data_dir, mcp=mcp, locate_cli=opencode_finder, launcher=launcher,
-                                       user_home=user_home),
+                                       user_home=user_home,
+                                       refuse_route=partial(prefs.blocked_route, "opencode")),
         }
     registry = EngineRegistry(engines, settings)
 
@@ -139,8 +146,19 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     accounts = HermesAccounts(hermes) if isinstance(hermes, HermesEngine) else None
     # U1 decision 5: an agent's work waits while it is updated (every run passes the gate).
     gate = UpdateGate()
+
+    async def refuse_route(target: AgentEngine, turn: AgentTurn) -> str | None:
+        if not turn.model and isinstance(target, (HermesEngine, OpenCodeEngine)):
+            # Native-default turns are checked at the adapter's authoritative ACP selection seam.
+            return None
+        model = turn.model or getattr(target, "current_model", None)
+        if not model and target.id in ("codex", "claude_code"):
+            # A native default cannot change provider for these single-provider adapters.
+            model = target.id
+        return await disk_call(prefs.blocked_route, target.id, model)
+
     for target in registry.engines.values():
-        guard(target, gate)
+        guard(target, gate, refuse_route=partial(refuse_route, target))
 
     async def after_update(engine: EngineId) -> None:
         # U1 decision 8 / FIX-1 F3.8: ``hermes update --no-gateway-restart`` leaves running gateways on the

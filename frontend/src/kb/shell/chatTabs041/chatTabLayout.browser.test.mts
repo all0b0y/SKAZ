@@ -13,7 +13,13 @@ async function isWithinTrack(tab: Locator) {
   });
 }
 
-test('background updates preserve horizontal browsing, explicit selection and focus reveal the tab', async (t) => {
+declare global {
+  interface Window {
+    fixture: { deliverUpdate(): void };
+  }
+}
+
+void test('background updates preserve horizontal browsing, explicit selection and focus reveal the tab', async (t) => {
   const bundle = await build({
     entryPoints: ['frontend/src/kb/shell/chatTabs041/chatTabLayout.fixture.tsx'],
     outfile: 'fixture.js', format: 'iife', globalName: 'fixture', bundle: true, write: false, jsx: 'automatic',
@@ -53,7 +59,7 @@ test('background updates preserve horizontal browsing, explicit selection and fo
   await page.mouse.wheel(-geometry.total, 0);
   await expect.poll(() => track.evaluate((el) => el.scrollLeft)).toBe(0);
   assert.equal(await isWithinTrack(last), false);
-  await page.evaluate(() => (window as unknown as { fixture: { deliverUpdate(): void } }).fixture.deliverUpdate());
+  await page.evaluate(() => window.fixture.deliverUpdate());
   await expect(page.getByRole('log')).toContainText('Measured delta', { timeout: 7500 });
   await expect(track.getByRole('tab', { name: /^Conversation 1\b/ }).getByLabel('New answer')).toBeAttached();
   const left = await track.evaluate((el) => el.scrollLeft);
