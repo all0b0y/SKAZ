@@ -1331,7 +1331,9 @@ async def test_invalid_pdf_page_reference_preserves_source_wide_text_only(
     engine = _setup_routing_matrix(runtime)["claude_code"]
     path = tmp_path / "report.pdf"
     path.write_bytes(make_pdf([line("Chart caption", 690), b""]))
-    material = runtime.kb_sources.add_file(path, INBOX_ID)
+    # Only the fake chat adapter should use this PDF.
+    material = runtime.kb_sources.add_file(path, INBOX_ID, to_wiki=False)
+    assert not runtime.kb_auto_ingest.running
     chat = await kb_client.post("/kb/chats", json={"engine": "claude_code", "model": "sonnet"})
     assert chat.status_code == 201, chat.text
     cid = chat.json()["id"]
