@@ -442,10 +442,13 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
 
   // Every live read of the package-2 screens answers on this backend (no 404 behind a screen).
   for (const route of ['/kb/chats', '/kb/chats/events', '/kb/notifications', '/kb/agents', '/kb/settings/health', '/kb/settings/keys',
-    '/kb/settings/speech', '/kb/settings/wiki', '/kb/settings/privacy', '/kb/settings/about', '/kb/settings/skills', '/kb/decisions', '/kb/graph', '/kb/wiki/pages', '/kb/jobs']) {
+    '/kb/settings/speech', '/kb/settings/wiki', '/kb/settings/privacy', '/kb/settings/about', '/kb/settings/skills', '/kb/decisions', '/kb/graph', '/kb/jobs']) {
     const res = await bridgeRequest('GET', route);
     expect(res, `GET ${route}`).toMatchObject({ ok: true });
   }
+  await expect(bridgeRequest('GET', '/kb/wiki/pages')).resolves.toEqual({
+    ok: false, status: 0, detail: 'method/path not allowed: GET /kb/wiki/pages',
+  });
 
   let added = false;
   for (const theme of THEMES) {
@@ -520,7 +523,8 @@ test('package 2 on the real backend: chats, notifications, ⌘K, all materials, 
       const list = await bridgeRequest<Array<{ id: string; title: string; folder_id: string }>>('GET', '/kb/materials');
       const lecture = list.data!.find((m) => m.title.startsWith('Lecture 8'))!;
       seedPage(lecture.id, lecture.folder_id);
-      await expect.poll(async () => (await bridgeRequest<Array<unknown>>('GET', '/kb/wiki/pages')).data?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(() => bridgeRequest('GET', '/kb/wiki/pages/pg-entropy'), { timeout: 30_000 })
+        .toMatchObject({ ok: true, status: 200, data: { id: 'pg-entropy', title: 'Entropy' } });
       await page.reload();
       await rail('Wiki').click();
     }
