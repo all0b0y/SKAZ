@@ -75,10 +75,10 @@ describe('Updates — versions and release JSON (B20)', () => {
 
   it('the signature check pins SKAZ’s certificate; the installer is install.sh on the local folder', () => {
     const [attach, verify] = signatureCommands('/c/SKAZ-0.3.0-arm64.dmg', '/tmp/mnt');
-    expect(attach!.args).toEqual(['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', '/tmp/mnt', '/c/SKAZ-0.3.0-arm64.dmg']);
-    expect(verify!.command).toBe('/usr/bin/codesign');
-    expect(verify!.args).toContain(`-R=certificate leaf = H"${CERT_SHA1}"`);
-    expect(verify!.args.at(-1)).toBe('/tmp/mnt/SKAZ.app');
+    expect(attach.args).toEqual(['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', '/tmp/mnt', '/c/SKAZ-0.3.0-arm64.dmg']);
+    expect(verify.command).toBe('/usr/bin/codesign');
+    expect(verify.args).toContain(`-R=certificate leaf = H"${CERT_SHA1}"`);
+    expect(verify.args.at(-1)).toBe('/tmp/mnt/SKAZ.app');
     const launch = installerLaunch({ script: '/Applications/SKAZ.app/Contents/Resources/install.sh', version: '0.3.0', folderUrl: 'file:///c/0.3.0', installDir: '/Applications', home: '/Users/me' });
     expect(launch).toEqual({
       command: '/bin/bash', args: ['/Applications/SKAZ.app/Contents/Resources/install.sh'],

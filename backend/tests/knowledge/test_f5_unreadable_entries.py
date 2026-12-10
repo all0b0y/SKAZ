@@ -182,7 +182,7 @@ def test_background_retry_verifies_only_unreadable_paths_and_indexes_edits(
     ready.clock = lambda: now
     assert ready.retry_unreadable()
     assert placeholders.material_reads == [stuck_marker]
-    assert ready.unreadable == ()
+    assert list(ready.unreadable) == []
     assert not ready.retry_unreadable()
 
 
