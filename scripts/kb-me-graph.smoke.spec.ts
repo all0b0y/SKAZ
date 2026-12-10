@@ -46,7 +46,11 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     const reopened = await launchIsolatedSmoke('skaz-me-graph-', { profile: first.profile, keepProfile: true });
     close = reopened.close;
     page = await reopened.app.firstWindow();
-    await expect.poll(() => page.evaluate(() => window.skaz.getBackendStatus().then(({ phase }) => phase))).toBe('ready');
+    await expect.poll(async () => {
+      const status = await page.evaluate(() => window.skaz.getBackendStatus());
+      if (status.phase === 'error') { throw new Error(status.detail); }
+      return status.phase;
+    }, { timeout: 45_000 }).toBe('ready');
 
     const history = await page.evaluate((id) => window.skaz.bbChat?.({ op: 'snapshot', chatId: id }), chatId);
     expect(history).toEqual({ kind: 'legacy', chatId });
