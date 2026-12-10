@@ -2,9 +2,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../frontend/src/api/bbChat';
 import type { KbChatSummary } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
+import { readBbChatPage, readTurnOutcomes } from './chatPages';
 import type { ChatSendRecord, ChatSendStore } from './chatOutbox';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread, ChatSdkTimeline } from './chatSdk';
-import { assistantTurnSequences, isReservation, projectChatRows } from './chatTimeline';
+import { isReservation, projectChatRows, timelineMessageIdentities } from './chatTimeline';
 
 const HOLD_MS = 100 * 365 * 24 * 60 * 60 * 1000;
 const PERMISSION_MODE = 'accept-edits' as const;
@@ -14,8 +15,11 @@ export interface BbChatSession {
   client: BbChatSdk;
   hostId: string;
   projectId: string;
+  libraryId: string;
   workspace: string;
 }
+type BoundRequest = Exclude<BbChatRequest, { op: 'list' | 'send' | 'saveAnswer' | 'saveChat' | 'export' | 'deleteArchived' }>;
+
 export interface BbChatServiceOptions {
   getSession: () => BbChatSession | undefined;
   bindings: BbChatBindings;
@@ -86,12 +90,12 @@ function mustSupportInput(request: BbChatSend, composer: boolean): void {
 }
 
 function checkBinding(bound: BbChatBinding, conn: BbChatSession, forWrite = true): void {
-  if (bound.project_id !== conn.projectId || bound.host_id !== conn.hostId) {
+  if (bound.library_id !== conn.libraryId || bound.project_id !== conn.projectId || bound.host_id !== conn.hostId) {
     fail('BB_CHAT_UNAVAILABLE', 'This chat belongs to a different library or workspace.');
   }
   if (forWrite && bound.archived_at_ms !== null) { fail('BB_CHAT_ARCHIVED', 'Restore this chat before making changes.'); }
 }
-function checkThread(bound: BbChatBinding, thread: ChatSdkThread): void {
+function checkThread(bound: Pick<BbChatBinding, 'thread_id' | 'project_id' | 'provider_id'>, thread: ChatSdkThread): void {
   if (thread.id !== bound.thread_id || thread.projectId !== bound.project_id || thread.providerId !== bound.provider_id) {
     fail('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.');
   }
@@ -110,36 +114,71 @@ function result(row: ChatSendRecord, delivery: 'sent' | 'queued' | 'uncertain'):
   return { kind: 'sent', chatId: row.chatId, requestId: row.requestId, delivery };
 }
 
+async function retryMessage(threads: BbChatSdk['threads'], thread: ChatSdkThread, timeline: ChatSdkTimeline) {
+  const failed = thread.failedTurn;
+  if (!failed || failed.retryQueued || typeof failed.turnRequestId !== 'string' || !failed.turnRequestId) { return; }
+  const events = await threads.events.list({ threadId: thread.id, order: 'desc', limit: 100,
+    types: ['client/turn/requested', 'turn/input/accepted'], beforeSeq: timeline.maxSeq + 1 });
+  const authored = new Set<number>();
+  const accepted = new Set<string>();
+  for (const event of events) {
+    const { data, scope } = event;
+    if (event.threadId !== thread.id || data === null || typeof data !== 'object') { continue; }
+    if (event.type === 'client/turn/requested' && 'requestId' in data && data.requestId === failed.turnRequestId
+      && typeof event.seq === 'number' && Number.isSafeInteger(event.seq)) { authored.add(event.seq); }
+    if (event.type === 'turn/input/accepted' && 'clientRequestId' in data && data.clientRequestId === failed.turnRequestId
+      && scope?.kind === 'turn' && typeof scope.turnId === 'string') { accepted.add(scope.turnId); }
+  }
+  const rows = timelineMessageIdentities(timeline.rows, thread.id).reverse();
+  const question = rows.find((row) => row.role === 'user' && authored.has(row.sourceSeqStart));
+  const answer = rows.find((row) => row.role === 'assistant' && row.turnId !== undefined && accepted.has(row.turnId));
+  return { turnRequestId: failed.turnRequestId, messageId: (question ?? answer)?.id };
+}
 
-async function completedTurns(threads: BbChatSdk['threads'], threadId: string, timeline: ChatSdkTimeline) {
-  const pending = assistantTurnSequences(timeline.rows);
-  const completed = new Set<string>();
-  if (!pending.size) { return completed; }
-  const afterSeq = Math.max(0, Math.min(...pending.values()) - 1);
-  let beforeSeq = timeline.maxSeq + 1;
-  for (let pages = 0; pending.size && pages < 10; pages++) {
-    const events = await threads.events.list({ threadId, order: 'desc', limit: 100, types: ['turn/completed'],
-      beforeSeq, afterSeq });
-    for (const event of events) {
-      const { data, scope, seq } = event;
-      const turnId = scope?.kind === 'turn' ? scope.turnId : undefined;
-      const answerSeq = turnId ? pending.get(turnId) : undefined;
-      if (event.threadId !== threadId || event.type !== 'turn/completed' || !turnId || answerSeq === undefined
-        || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq > timeline.maxSeq || seq < answerSeq) { continue; }
-      pending.delete(turnId);
-      if (data !== null && typeof data === 'object' && 'status' in data && data.status === 'completed') {
-        completed.add(turnId);
+async function terminalForkPoint(threads: BbChatSdk['threads'], threadId: string, turnId: string,
+  sourceSeqEnd: number, maxSeq: number): Promise<number> {
+  const afterSeq = Math.max(0, sourceSeqEnd - 1);
+  let beforeSeq = maxSeq + 1;
+  for (let page = 0; page < 10; page++) {
+    const events = await threads.events.list({ threadId, order: 'desc', limit: 100,
+      types: ['turn/completed'], beforeSeq, afterSeq });
+    const terminal = events.find((event) => event.threadId === threadId && event.type === 'turn/completed'
+      && event.scope?.kind === 'turn' && event.scope.turnId === turnId);
+    if (terminal) {
+      const { seq, data } = terminal;
+      if (typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= sourceSeqEnd && seq <= maxSeq
+        && data !== null && typeof data === 'object' && 'status' in data
+        && (data.status === 'completed' || data.status === 'failed' || data.status === 'interrupted')) { return seq; }
+      break;
+    }
+    const cursor = events.at(-1)?.seq;
+    if (events.length < 100 || typeof cursor !== 'number' || !Number.isSafeInteger(cursor) || cursor >= beforeSeq) { break; }
+    beforeSeq = cursor;
+  }
+  return fail('BB_FORK_POINT_UNAVAILABLE', 'The end of this turn could not be confirmed.');
+}
+
+async function forkPoint(threads: BbChatSdk['threads'], threadId: string, id: string) {
+  const turnId = id.startsWith('bb-turn:') ? id.slice('bb-turn:'.length) : undefined;
+  let before: { anchorSeq: number; anchorId: string } | null = null;
+  for (let page = 0; page < 25; page++) {
+    const timeline = await threads.timeline({ threadId, includeNestedRows: true, segmentLimit: 40,
+      beforeAnchorSeq: before?.anchorSeq, beforeAnchorId: before?.anchorId });
+    const matching = timelineMessageIdentities(timeline.rows, threadId).filter((row) => turnId === undefined
+      ? row.nativeRowId === id
+      : row.role === 'assistant' && row.turnId === turnId);
+    if (matching.length > 0) {
+      const end = Math.max(...matching.map((row) => row.sourceSeqEnd));
+      const selectedTurn = turnId ?? matching.find((row) => row.role === 'assistant')?.turnId;
+      if (end <= timeline.maxSeq) {
+        return selectedTurn === undefined ? end : terminalForkPoint(threads, threadId, selectedTurn, end, timeline.maxSeq);
       }
     }
-    if (!pending.size || events.length < 100) { return completed; }
-    const next = events.at(-1)?.seq;
-    if (typeof next !== 'number' || !Number.isSafeInteger(next) || next >= beforeSeq || next <= afterSeq) {
-      return fail('BB_CONTENT_UNAVAILABLE', 'Couldn’t verify the conversation history.');
-    }
-    beforeSeq = next;
+    const older = timeline.timelinePage.olderCursor;
+    if (!older || (before && older.anchorSeq >= before.anchorSeq)) { break; }
+    before = older;
   }
-  if (pending.size) { return fail('BB_CONTENT_UNAVAILABLE', 'This conversation exceeds the export size limit.'); }
-  return completed;
+  return fail('BB_FORK_POINT_UNAVAILABLE', 'This message is no longer available as a branch point.');
 }
 
 
@@ -147,9 +186,25 @@ export function createBbChatService(options: BbChatServiceOptions) {
   const { getSession, bindings, outbox } = options;
   const pending = new Map<string, { fingerprint: string; reply: Promise<BbChatResponse> }>();
 
+  const writing = new Set<string>();
+
+  async function exclusive(chatId: string, run: () => Promise<BbChatResponse>): Promise<BbChatResponse> {
+    if (writing.has(chatId)) { return fail('BB_CHAT_BUSY', 'Wait for the current chat action to finish.'); }
+    writing.add(chatId);
+    try { return await run(); } finally { writing.delete(chatId); }
+  }
+
   function session(): BbChatSession {
     return getSession() ?? fail('BB_NOT_READY', 'The chat engine is still starting.');
   }
+  function checkCurrent(conn: BbChatSession) {
+    const current = getSession();
+    if (current?.client !== conn.client || current.libraryId !== conn.libraryId
+      || current.projectId !== conn.projectId || current.hostId !== conn.hostId) {
+      fail('BB_LIBRARY_CHANGED', 'Return to the original library to continue this chat action.');
+    }
+  }
+
   async function reserve(request: BbChatSend, conn: BbChatSession, row: ChatSendRecord, bound: BbChatBinding | null, plannedProvider: BbChatProvider) {
     const threads = conn.client.threads;
     if (bound) {
@@ -158,6 +213,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       row.threadId = bound.thread_id;
     }
     if (row.phase === 'reserve') {
+      checkCurrent(conn);
       row.phase = 'reserving';
       outbox.save(row);
       const task: Array<ChatSdkPrompt> = [{ type: 'text', text: reservation(row.requestId) }];
@@ -194,15 +250,35 @@ export function createBbChatService(options: BbChatServiceOptions) {
     return row.threadId;
   }
 
-  async function send(request: BbChatSend, fingerprint: string): Promise<BbChatResponse> {
+  function send(request: BbChatSend, fingerprint: string): Promise<BbChatResponse> {
     const previous = outbox.get(request.requestId);
     if (previous && previous.fingerprint !== fingerprint) { fail('BB_REQUEST_IN_USE', 'This send ID belongs to a different draft.'); }
-    if (previous?.phase === 'sent' || previous?.phase === 'queued') { return result(previous, previous.phase); }
+    const chatId = request.chatId ?? previous?.chatId ?? randomUUID();
+    return exclusive(chatId, () => scheduleSend(request, fingerprint, chatId, previous));
+  }
+
+  async function scheduleSend(request: BbChatSend, fingerprint: string, chatId: string, previous: ChatSendRecord | null): Promise<BbChatResponse> {
+    const resumed = previous ? session() : undefined;
+    if (previous?.libraryId && previous.libraryId !== resumed?.libraryId) {
+      fail('BB_LIBRARY_CHANGED', 'Return to the original library to continue this send.');
+    }
+    const acknowledged = previous?.phase === 'sent' || previous?.phase === 'queued' ? previous.phase : null;
+    if (previous?.libraryId && acknowledged) { return result(previous, acknowledged); }
     const knownId = request.chatId ?? previous?.chatId;
     let bound = knownId ? await bindings.find(knownId) : null;
     const adoption = !bound && request.chatId ? await bindings.adoption?.(request.chatId) : null;
     if (!bound && !adoption && request.chatId) {bound = await bindings.find(request.chatId); }
     if (!previous && request.chatId && !bound && !adoption) { return { kind: 'legacy', chatId: request.chatId }; }
+    if (previous && acknowledged) {
+      if (!resumed || !bound || bound.chat_id !== previous.chatId) {
+        return fail('BB_LIBRARY_CHANGED', 'Return to the original library to continue this send.');
+      }
+      checkBinding(bound, resumed, false);
+      checkCurrent(resumed);
+      previous.libraryId = resumed.libraryId;
+      outbox.save(previous);
+      return result(previous, acknowledged);
+    }
     mustSupportInput(request, bindings.compose !== undefined);
     const scope = adoption?.scope ?? request.scope ?? (request.context.open_material_id
       ? { kind: 'material' as const, material_id: request.context.open_material_id } : null);
@@ -215,12 +291,20 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (!bound && !scope) { fail('BB_SCOPE_REQUIRED', 'Choose what this chat can read.'); }
     const provider = bound?.provider_id ?? request.providerId
       ?? fail('BB_PROVIDER_REQUIRED', 'Choose Codex, Hermes, or OpenCode before sending. Your draft is still here.');
-    const conn = session();
+    const conn = resumed ?? session();
+    checkCurrent(conn);
     const threads = conn.client.threads;
-    if (bound) {checkBinding(bound, conn); }
-    const row = previous ?? { requestId: request.requestId, chatId: request.chatId ?? randomUUID(), fingerprint,
-      phase: 'reserve', threadId: null, queuedId: null } satisfies ChatSendRecord;
-    if (!previous) {outbox.save(row); }
+    if (bound) { checkBinding(bound, conn); }
+    const row: ChatSendRecord = previous ?? { requestId: request.requestId, chatId, fingerprint,
+      phase: 'reserve', threadId: null, queuedId: null, libraryId: conn.libraryId };
+    if (!previous) { outbox.save(row); }
+    if (!row.libraryId && row.threadId) {
+      const savedThread = await threads.get({ threadId: row.threadId });
+      checkThread({ thread_id: row.threadId, project_id: conn.projectId, provider_id: provider }, savedThread);
+      checkCurrent(conn);
+      row.libraryId = conn.libraryId;
+      outbox.save(row);
+    }
     if (row.phase === 'sending') {
       if (!row.threadId || !row.queuedId || !bound) { return result(row, 'uncertain'); }
       checkThread(bound, await threads.get({ threadId: row.threadId }));
@@ -243,26 +327,34 @@ export function createBbChatService(options: BbChatServiceOptions) {
     }
     const threadId = row.phase === 'reserved' || row.phase === 'sending' ? row.threadId : await reserve(request, conn, row, bound, provider);
     if (!threadId || !row.queuedId) { return result(row, 'uncertain'); }
+    const thread = await threads.get({ threadId });
+    checkThread({ thread_id: threadId, project_id: conn.projectId, provider_id: provider }, thread);
+    checkCurrent(conn);
+    if (!row.libraryId) {
+      row.libraryId = conn.libraryId;
+      outbox.save(row);
+    }
     if (!bound) {
       const selectedScope = scope ?? fail('BB_SCOPE_REQUIRED', 'Choose what this chat can read.');
       bound = await bindings.bind({ chat_id: row.chatId, thread_id: threadId, project_id: conn.projectId, host_id: conn.hostId,
         provider_id: provider, scope: selectedScope, title: adoption?.title ?? titleFrom(request.input.text),
-        model: request.model ?? undefined, search_rules: request.searchRules });
+        model: request.model ?? undefined, search_rules: request.searchRules, expected_library_id: conn.libraryId });
       checkBinding(bound, conn);
     }
-    const thread = await threads.get({ threadId });
     checkThread(bound, thread);
     const prepared = await bindings.compose?.(bound, request);
     const target = { threadId, queuedMessageId: row.queuedId };
     const item = (await threads.queuedMessages.list({ threadId })).find((entry) => entry.id === target.queuedMessageId);
     if (!item) { return result(row, 'uncertain'); }
     await bindings.authorize(bound, request.requestId);
+    checkCurrent(conn);
     const input: Array<ChatSdkPrompt> = [
       { type: 'text', text: request.input.text.trim() ? request.input.text : 'Review the attached material.' },
       { type: 'text', text: receipt(request.requestId), visibility: 'agent-only' },
     ];
     if (prepared) {input.push({ type: 'text', text: prepared, visibility: 'agent-only' }); }
     if (!request.chatId || adoption || thread.title === pendingTitle(row.chatId)) { await threads.update({ threadId, title: bound.title, visibility: 'visible' }); }
+    checkCurrent(conn);
     row.phase = 'sending';
     outbox.save(row);
     try {
@@ -284,28 +376,31 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const bound = await bindings.list();
     if (!bound.length) { return { kind: 'list', chats: [], boundChatIds: [] }; }
     const conn = session();
-    const byThread = new Map(bound.filter((row) => row.project_id === conn.projectId && row.host_id === conn.hostId
-      && (request.includeArchived || row.archived_at_ms === null)).map((row) => [row.thread_id, row]));
+    const byThread = new Map(bound.filter((row) => row.library_id === conn.libraryId && row.project_id === conn.projectId
+      && row.host_id === conn.hostId && (request.includeArchived || row.archived_at_ms === null)).map((row) => [row.thread_id, row]));
     const query = request.search?.trim() ?? '';
+    const titleQuery = query.toLocaleLowerCase();
     const threads = conn.client.threads;
-    const found: Array<ChatSdkThread> = [];
-    if (query.length >= 2 && byThread.size > 0) {
-      const result = await threads.search({ query, limitPerGroup: 100 });
-      found.push(...[...result.active.results, ...result.archived.results].map((match) => match.thread));
-    } else {
-      const ids = [...byThread.keys()];
-      for (let i = 0; i < ids.length; i += 100) {
-        found.push(...await threads.list({ projectId: conn.projectId, includeHidden: true, limit: 100, threadIds: ids.slice(i, i + 100) }));
-      }
-    }
-    const chats = found.flatMap((thread) => {
-      if (thread.visibility === 'hidden') { return []; }
+    const matches = new Map<string, KbChatSummary>();
+    function add(thread: ChatSdkThread, nativeMatch: boolean) {
       const row = byThread.get(thread.id);
-      if (!row) { return []; }
+      if (!row || thread.visibility === 'hidden') { return; }
       checkThread(row, thread);
       const summary = asSummary(thread, row);
-      return query.length === 1 && !summary.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()) ? [] : [summary];
-    });
+      if (nativeMatch || summary.title.toLocaleLowerCase().includes(titleQuery)) { matches.set(thread.id, summary); }
+    }
+    if (query.length >= 2 && byThread.size > 0) {
+      const result = await threads.search({ query, limitPerGroup: 100 });
+      for (const match of [...result.active.results, ...result.archived.results]) { add(match.thread, true); }
+    }
+    // The native full-text search is global and capped. Check the owned titles independently.
+    const ids = [...byThread.keys()].filter((id) => !matches.has(id));
+    for (let i = 0; i < ids.length; i += 100) {
+      const page = await threads.list({ projectId: conn.projectId, includeHidden: true, limit: 100, threadIds: ids.slice(i, i + 100) });
+      for (const thread of page) { add(thread, false); }
+    }
+    checkCurrent(conn);
+    const chats = [...matches.values()];
     return { kind: 'list', chats, boundChatIds: bound.map(({ chat_id }) => chat_id) };
   }
 
@@ -314,8 +409,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const threadId = row.thread_id;
     const thread = await threads.get({ threadId });
     checkThread(row, thread);
-    const timeline = await threads.timeline({ threadId, includeNestedRows: true, segmentLimit: 40,
-      beforeAnchorSeq: request.before?.anchorSeq, beforeAnchorId: request.before?.anchorId });
+    const timeline = await readBbChatPage(threads, threadId, request.before);
     const summary = asSummary(thread, row);
     if (!request.before) {
       const execution = await threads.defaultExecutionOptions({ threadId }).catch(() => null);
@@ -328,8 +422,13 @@ export function createBbChatService(options: BbChatServiceOptions) {
         summary.waiting_for_user ||= interactions.some(({ status }) => status === 'pending');
       }
     }
+    const outcomes = raw || !active(thread) ? await readTurnOutcomes(threads, threadId, timeline).catch((error: unknown) => {
+      if (raw) { throw error; }
+      return undefined;
+    }) : undefined;
+    const completedAnswerTurns = raw ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
     const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
-      completedAnswerTurns: raw ? await completedTurns(threads, threadId, timeline) : undefined,
+      threadId, completedAnswerTurns, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
       live: !raw && summary.state === 'answering' && request.before === undefined,
       resolveSources: (refs) => raw ? Promise.resolve([]) : bindings.resolveSources(row, refs),
       resolveAnswerParts: raw || !bindings.resolveAnswerParts ? undefined
@@ -338,7 +437,10 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const last = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
     const text = last?.parts.find((part) => part.type === 'text');
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
+    const retryMessageId = raw || request.before || row.archived_at_ms !== null
+      ? undefined : (await retryMessage(threads, thread, timeline))?.messageId;
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
+      retryMessageId,
       chat: { ...summary, messages, cursor: timeline.maxSeq } };
   }
 
@@ -349,12 +451,21 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex');
     const existing = outbox.get(request.requestId);
     if (existing && existing.fingerprint !== fingerprint) { fail('BB_REQUEST_IN_USE', 'This send ID belongs to a different action.'); }
-    const row = existing ?? { requestId: request.requestId, chatId: randomUUID(), fingerprint, phase: 'reserving', threadId: null, queuedId: null };
+    if (existing?.libraryId && existing.libraryId !== conn.libraryId) {
+      return fail('BB_LIBRARY_CHANGED', 'The active library changed. Reopen the conversation before branching.');
+    }
+    const row = existing ?? { requestId: request.requestId, chatId: randomUUID(), fingerprint,
+      phase: 'reserving', threadId: null, queuedId: null, libraryId: conn.libraryId };
     if (existing?.phase === 'sent') { return { kind: 'forked', chatId: row.chatId }; }
     if (!existing) {
+      const source = await conn.client.threads.get({ threadId: bound.thread_id });
+      checkThread(bound, source);
+      if (active(source)) { return fail('BB_CHAT_BUSY', 'Wait for the current turn before branching.'); }
+      const sourceSeqEnd = request.messageId === undefined ? undefined
+        : await forkPoint(conn.client.threads, bound.thread_id, request.messageId);
       outbox.save(row);
       try {
-        const created = await conn.client.threads.fork({ sourceThreadId: bound.thread_id, sourceSeqEnd: request.throughSeq,
+        const created = await conn.client.threads.fork({ sourceThreadId: bound.thread_id, sourceSeqEnd,
           visibility: 'hidden', title: pendingTitle(row.chatId), permissionMode: PERMISSION_MODE });
         row.threadId = created.id;
         outbox.save(row);
@@ -366,7 +477,8 @@ export function createBbChatService(options: BbChatServiceOptions) {
       return fail('BB_CHAT_MISMATCH', 'The chat engine reported a different branch.');
     }
     const branch = await bindings.bind({ chat_id: row.chatId, thread_id: thread.id, project_id: conn.projectId,
-      host_id: conn.hostId, provider_id: bound.provider_id, scope: bound.scope, title: `Branch of ${bound.title}` });
+      host_id: conn.hostId, provider_id: bound.provider_id, scope: bound.scope, title: `Branch of ${bound.title}`,
+      parent_chat_id: bound.chat_id, expected_parent_scope_revision: bound.scope_revision, expected_library_id: bound.library_id });
     checkThread(branch, thread);
     await conn.client.threads.update({ threadId: thread.id, title: branch.title, visibility: 'visible' });
     row.phase = 'sent';
@@ -394,6 +506,17 @@ export function createBbChatService(options: BbChatServiceOptions) {
       const fingerprint = digest(request);
       return sameRequest(request.requestId, fingerprint, () => send(request, fingerprint));
     }
+    if (request.op === 'fork') {
+      const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex');
+      return sameRequest(request.requestId, fingerprint, () => exclusive(request.chatId, () => handleBound(request, raw)));
+    }
+    if (request.op === 'archive' || request.op === 'restore') {
+      return exclusive(request.chatId, () => handleBound(request, raw));
+    }
+    return handleBound(request, raw);
+  }
+
+  async function handleBound(request: BoundRequest, raw: boolean): Promise<BbChatResponse> {
     const row = await bindings.find(request.chatId);
     if (!row) {
       if (request.op === 'snapshot') {
@@ -411,11 +534,24 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const threads = conn.client.threads;
     const threadId = row.thread_id;
     if (request.op === 'snapshot') { return snapshot(request, row, conn, raw); }
-    if (request.op === 'fork') { return sameRequest(request.requestId, createHash('sha256').update(JSON.stringify(request)).digest('hex'),
-      () => fork(request, conn, row)); }
+    if (request.op === 'fork') {
+      checkCurrent(conn);
+      return fork(request, conn, row);
+    }
     switch (request.op) {
       case 'stop': await threads.stop({ threadId }); break;
-      case 'retry': await bindings.authorize(row, randomUUID()); await threads.retry({ threadId }); break;
+      case 'retry': {
+        const thread = await threads.get({ threadId });
+        checkThread(row, thread);
+        const timeline = await threads.timeline({ threadId, includeNestedRows: true, segmentLimit: 40 });
+        const target = await retryMessage(threads, thread, timeline);
+        if (!target || target.messageId !== request.messageId) {
+          return fail('BB_RETRY_UNAVAILABLE', 'Only the current failed message can be retried.');
+        }
+        await bindings.authorize(row, randomUUID());
+        await threads.retry({ threadId, turnRequestId: target.turnRequestId });
+        break;
+      }
       case 'archive':
         if (row.archived_at_ms === null) {
           const thread = await threads.get({ threadId });
@@ -423,10 +559,14 @@ export function createBbChatService(options: BbChatServiceOptions) {
           if (active(thread) || (await threads.queuedMessages.list({ threadId })).some((entry) => !hiddenReservation(entry))) {
             fail('BB_CHAT_BUSY', 'Stop the agent and clear pending messages before archiving this chat.');
           }
+          checkCurrent(conn);
           await bindings.archive(row);
         }
         break;
-      case 'restore': await bindings.restore(row); break;
+      case 'restore':
+        checkCurrent(conn);
+        await bindings.restore(row);
+        break;
       case 'markRead': await threads.markRead({ threadId }); break;
       case 'configure': await threads.update({ threadId, model: request.model, reasoningLevel: request.reasoning }); break;
       case 'rename': await threads.update({ threadId, title: request.title }); break;
@@ -442,9 +582,13 @@ export function createBbChatService(options: BbChatServiceOptions) {
         const item = (await threads.queuedMessages.list({ threadId })).find(({ id }) => id === request.queuedId);
         if (!item || hiddenReservation(item)) { return fail('BB_QUEUE_ITEM_UNAVAILABLE', 'This pending message is no longer available.'); }
         const target = { threadId, queuedMessageId: item.id };
-        if (request.op === 'queueDelete') { await threads.queuedMessages.delete(target); }
-        else { await bindings.authorize(row, randomUUID()); await threads.queuedMessages.send({ ...target, mode: 'auto' }); }
-        break;
+        if (request.op === 'queueDelete') {
+          await threads.queuedMessages.delete(target);
+          break;
+        }
+        await bindings.authorize(row, randomUUID());
+        const reply = await threads.queuedMessages.send({ ...target, mode: 'auto' });
+        return { kind: 'done', delivery: reply.delivery };
       }
     }
     return { kind: 'done' };

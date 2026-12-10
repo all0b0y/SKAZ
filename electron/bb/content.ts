@@ -1,5 +1,6 @@
 import type { BbChatCursor, BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
 import type { KbChatExport, KbMessage, KbSavedAnalysis } from '../../frontend/src/api/kb/types.gen';
+import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding, BbChatTuple } from './chatBindings';
@@ -37,21 +38,22 @@ export async function bbChatContent(
     const row = await backend.request<BbChatBinding>('GET', `/kb/internal/bb/bindings/${request.chatId}`);
     if (row.library_id !== session.libraryId || row.project_id !== session.projectId || row.host_id !== session.hostId
       || row.chat_id !== request.chatId) { return failure('This conversation belongs to another library.'); }
-    const rows = new Map<string, KbMessage>();
+    const pages: Array<Array<KbMessage>> = [];
     const cursors = new Set<string>();
     let bytes = 0;
+    let received = 0;
     let before: BbChatCursor | undefined;
     do {
       if (bootstrap.getSession() !== session) { return failure('The active library changed.'); }
       const page = await dispatch({ op: 'snapshot', chatId: request.chatId, before });
       if (page.kind === 'error') { return page; }
       if (page.kind !== 'snapshot' || page.chat.id !== request.chatId) { return failure('Couldn’t confirm this conversation.'); }
+      pages.push(page.chat.messages);
+      received += page.chat.messages.length;
       for (const message of page.chat.messages) {
-        if (rows.has(message.id)) { continue; }
-        rows.set(message.id, message);
         bytes += message.parts.reduce((sum, part) => sum + (part.type === 'text' ? Buffer.byteLength(part.text) : 0), 0);
       }
-      if (rows.size > 10_000 || bytes > 8 * 1024 * 1024) { return failure('This conversation exceeds the export size limit.'); }
+      if (received > 10_000 || pages.length > 500 || bytes > 8 * 1024 * 1024) { return failure('This conversation exceeds the export size limit.'); }
       before = page.older ?? undefined;
       if (before) {
         const key = JSON.stringify(before);
@@ -59,18 +61,26 @@ export async function bbChatContent(
         cursors.add(key);
       }
     } while (before);
+    let rows: ReturnType<typeof mergeBbChatMessages> = [];
+    for (const page of pages.reverse()) { rows = mergeBbChatMessages(rows, page); }
     let question: Projection | undefined;
     const messages: Array<Projection> = [];
-    for (const message of [...rows.values()].sort((a, b) => a.seq - b.seq)) {
+    const aliases = new Map<string, Array<string>>();
+    for (const message of rows.sort((a, b) => a.seq - b.seq)) {
       const line = project(message);
       if (!line) { continue; }
+      if (message.bbAssistant?.beforePartial) { return failure('Couldn’t verify the full answer. Open the chat and try again.'); }
       if (line.role === 'user') { question = line; }
       else if (question) { line.reply_to = question.message_id; }
+      if (line.role === 'assistant' && message.bbAssistant) {
+        aliases.set(line.message_id, [...new Set(message.bbAssistant.fragments.map((fragment) => fragment.id))]);
+      }
       messages.push(line);
     }
     if (!messages.length || bootstrap.getSession() !== session) { return failure('No completed conversation is available.'); }
     const answer = request.op === 'saveAnswer'
-      ? messages.find((line) => line.message_id === request.messageId && line.role === 'assistant') : undefined;
+      ? messages.find((line) => line.role === 'assistant'
+        && (line.message_id === request.messageId || aliases.get(line.message_id)?.includes(request.messageId))) : undefined;
     if (request.op === 'saveAnswer' && !answer) { return failure('This answer is unavailable or still being written.'); }
     const projected = answer ? messages.filter((line) => line === answer || line.message_id === answer.reply_to) : messages;
     if (projected.length > 1000 || projected.some((line) => line.text.length > 200_000)
@@ -87,8 +97,13 @@ export async function bbChatContent(
       }
       return { kind: 'export', file_name: file.file_name, markdown: file.markdown };
     }
-    const body: BbChatTuple & { messages: Array<Projection>; message_id?: string } = { ...identity, messages: projected };
-    if (answer) { body.message_id = answer.message_id; }
+    const body: BbChatTuple & { messages: Array<Projection>; message_id?: string; aliases?: Array<string> } = {
+      ...identity, messages: projected,
+    };
+    if (answer) {
+      body.message_id = answer.message_id;
+      body.aliases = aliases.get(answer.message_id) ?? [];
+    }
     const page = await backend.request<KbSavedAnalysis>('POST', request.op === 'saveAnswer' ? '/kb/internal/bb/save-answer' : '/kb/internal/bb/save-chat', body);
     return { kind: 'saved', page };
   } catch { return failure('Couldn’t read or save this conversation.'); }

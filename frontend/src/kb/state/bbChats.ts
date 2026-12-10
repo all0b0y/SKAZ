@@ -2,7 +2,7 @@ import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '
 import type { BridgeApi } from '../../api/bridge';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
-import { createBbChatClient } from '../api/bbChatClient';
+import { createBbChatClient, mergeBbChatMessages, refreshBbChatMessages } from '../api/bbChatClient';
 import type { KbClient } from '../api/client';
 import type { AgentChoice, ChatsActions, ChatsStore, OpenChat } from './chats';
 import { createBbSendIdentity } from './bbSendIdentity';
@@ -28,6 +28,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
   identities = createBbSendIdentity(null, () => null)): void {
   const previous = store.getState();
   const revisions = new Map<string, number>();
+  const pendingLoads = new Map<string, Promise<void>>();
   const inflight = new Set<string>();
   let listRevision = 0;
 
@@ -37,27 +38,44 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
     store.setState((state) => ({ chats: { ...state.chats, [id]: { ...(state.chats[id] ?? { chat: null, load: 'idle', error: null }), ...update } } }));
   }
 
+  const readHistorical = (id: string) => client.call('GET /kb/chats/{chat_id}', {
+    path: { chat_id: id }, query: { legacy_only: true },
+  });
+
   async function read(id: string, signal?: AbortSignal) {
     const revision = (revisions.get(id) ?? 0) + 1;
     revisions.set(id, revision);
-    if (!store.getState().chats[id]?.chat) { patchOpen(id, { load: 'loading', error: null }); }
+    const existing = store.getState().chats[id];
+    if (!existing?.chat && existing?.load !== 'error') { patchOpen(id, { load: 'loading', error: null }); }
     const current = () => !signal?.aborted && revisions.get(id) === revision;
     try {
-      const snapshot = await api.request({ op: 'snapshot', chatId: id });
+      const snapshot = await api.request({ op: 'snapshot', chatId: id }).catch(async (error: unknown) => {
+        const chat = await readHistorical(id).catch(() => null);
+        if (!chat || chat.id !== id) { throw error; }
+        return { kind: 'historical' as const, chat };
+      });
       let entry: Partial<OpenChat>;
-      if (snapshot.kind === 'legacy' || snapshot.kind === 'adoptable') {
-        const chat = await client.call('GET /kb/chats/{chat_id}', { path: { chat_id: id } });
+      if (snapshot.kind === 'historical') {
+        entry = { chat: snapshot.chat, bbSource: 'legacy' };
+      } else if (snapshot.kind === 'legacy' || snapshot.kind === 'adoptable') {
+        const chat = snapshot.kind === 'legacy' ? await readHistorical(id)
+          : await client.call('GET /kb/chats/{chat_id}', { path: { chat_id: id } });
         if (snapshot.kind === 'adoptable' && (snapshot.chatId !== chat.id || chat.messages.length > 0)) {
           throw new Error('The pending conversation has changed. Reopen it to continue.');
         }
         entry = { chat, bbSource: snapshot.kind };
       } else if (snapshot.kind === 'snapshot') {
         const existing = store.getState().chats[id];
-        const first = snapshot.chat.messages[0];
-        const earlier = existing?.bbExpanded && first ? existing.chat?.messages.filter((message) => message.seq < first.seq) : undefined;
-        const chat = earlier?.length ? { ...snapshot.chat, messages: [...earlier, ...snapshot.chat.messages] } : snapshot.chat;
+        const previousChat = existing?.chat;
+        const nativeHistory = existing?.bbSource === 'bb' || existing?.bbSource === 'archive';
+        const latest = snapshot.chat.messages;
+        const messages = nativeHistory && previousChat && latest.length
+          ? refreshBbChatMessages(previousChat.messages, latest) : latest;
+        const retainedEarlier = !!latest[0] && !!messages[0] && messages[0].seq < latest[0].seq;
+        const chat = { ...snapshot.chat, messages };
         entry = { chat, bbSource: snapshot.archived ? 'archive' : 'bb', bbAdoptionChoice: undefined,
-          bbOlder: earlier?.length ? existing?.bbOlder : snapshot.older };
+          bbRetryMessageId: snapshot.retryMessageId,
+          bbOlder: retainedEarlier ? existing?.bbOlder : snapshot.older };
       } else { throw new Error('Couldn’t open this conversation.'); }
       if (current()) { patchOpen(id, { ...entry, load: 'ready', error: null }); }
     } catch (error) {
@@ -66,22 +84,33 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
     }
   }
 
+  function load(id: string): Promise<void> {
+    const pending = pendingLoads.get(id);
+    if (pending) { return pending; }
+    const started = read(id).finally(() => { pendingLoads.delete(id); });
+    pendingLoads.set(id, started);
+    return started;
+  }
+
   async function list(signal?: AbortSignal) {
     const revision = ++listRevision;
     if (store.getState().listLoad !== 'ready') { store.setState({ listLoad: 'loading' }); }
     try {
-      const [sdk, recent, pinned, total] = await Promise.all([
-        api.request({ op: 'list' }), client.call('GET /kb/chats', { query: { limit: 50 } }),
-        client.call('GET /kb/chats', { query: { limit: 8, filter: 'pinned' } }), client.call('GET /kb/chats/count'),
+      const reply = await api.request({ op: 'list' }).catch(() => null);
+      const sdk = reply?.kind === 'list' ? reply : undefined;
+      const legacy = sdk ? {} : { legacy_only: true };
+      const [recent, pinned, total] = await Promise.all([
+        client.call('GET /kb/chats', { query: { ...legacy, limit: 50 } }),
+        client.call('GET /kb/chats', { query: { ...legacy, limit: 8, filter: 'pinned' } }),
+        client.call('GET /kb/chats/count', { query: legacy }),
       ]);
-      if (sdk.kind !== 'list') { throw new Error('Couldn’t read chat history.'); }
       if (signal?.aborted || listRevision !== revision) { return; }
-      const bound = new Set(sdk.boundChatIds);
+      const bound = new Set(sdk?.boundChatIds);
       const rows = new Map<string, KbChatSummary>();
       for (const chat of [...recent, ...pinned]) { if (!bound.has(chat.id)) { rows.set(chat.id, chat); } }
-      for (const chat of sdk.chats) { rows.set(chat.id, chat); }
+      for (const chat of sdk?.chats ?? []) { rows.set(chat.id, chat); }
       store.setState({ list: [...rows.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
-        listTotal: Math.max(rows.size, total - bound.size + sdk.chats.length), listLoad: 'ready', listError: null });
+        listTotal: Math.max(rows.size, total - bound.size + (sdk?.chats.length ?? 0)), listLoad: 'ready', listError: null });
     } catch (error) {
       if (!signal?.aborted && listRevision === revision) { store.setState({ listLoad: 'error', listError: errorText(error) }); }
       throw error;
@@ -104,24 +133,26 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
     const open = chatId ? store.getState().chats[chatId] : undefined;
     const choice = options.expectedTarget ?? (source === 'adoptable' ? open?.bbAdoptionChoice ?? options.initialAgent ?? open?.chat
       : chatId ? null : options.newChat ? options.initialAgent ?? state.draftAgent : state.draftAgent ?? options.initialAgent);
+    const group = !chatId && !options.newChat ? state.draftGroup : null;
     const rules = !chatId && !options.newChat && state.draftSearchRules;
-    const scope = options.recordingMaterialId
-      ? { kind: 'session' as const, material_id: options.recordingMaterialId }
-      : context.open_material_id ? { kind: 'material' as const, material_id: context.open_material_id }
-        : { kind: 'all' as const };
+    const scope = group ? { kind: 'group' as const, folder_id: group.id }
+      : options.recordingMaterialId ? { kind: 'session' as const, material_id: options.recordingMaterialId }
+        : context.open_material_id ? { kind: 'material' as const, material_id: context.open_material_id }
+          : { kind: 'all' as const };
     const draft: Omit<BbChatSend, 'requestId'> = {
-      op: 'send', ...(chatId && { chatId }), input, context, providerId: provider(choice),
+      op: 'send', ...(chatId && { chatId }), input, context: group ? {} : context, providerId: provider(choice),
       ...(!chatId && { scope }),
       ...(choice && { model: choice.model, reasoning: choice.effort }),
       ...(rules && { searchRules: { sources_only: rules.sources_only, sources: rules.sources.map((ref) => ref.id),
         excluded: rules.excluded.map((ref) => ref.id), web: rules.web } }),
     };
-    const slot = chatId ?? (options.newChat ? 'search:new' : 'composer:new');
+    const slot = chatId ?? (group ? `composer:folder:${group.id}` : options.newChat ? 'search:new' : 'composer:new');
     if (inflight.has(slot)) { throw new Error('Your message is already being sent.'); }
     inflight.add(slot);
     let activate = !options.deferOpen;
     const unsubscribe = store.subscribe((next) => {
-      if (next.currentId !== state.currentId || next.allTabsClosed !== state.allTabsClosed) { activate = false; }
+      if (next.currentId !== state.currentId || next.allTabsClosed !== state.allTabsClosed
+          || next.draftGroup?.id !== state.draftGroup?.id) { activate = false; }
     });
     try {
       const pending = await identities.begin(slot, JSON.stringify(draft));
@@ -142,6 +173,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
         }
         if (!options.newChat && state.draftAgent === store.getState().draftAgent) { store.setState({ draftAgent: null }); }
         if (rules && rules === store.getState().draftSearchRules) { store.setState({ draftSearchRules: null }); }
+        if (group && group === store.getState().draftGroup) { store.setState({ draftGroup: null }); }
       }
       // The persisted receipt commits the draft even if a subsequent detail request loses its socket.
       void read(sent.chatId).catch(() => undefined);
@@ -161,7 +193,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
 
   store.setState({
     send,
-    load: async (id) => { await read(id).catch(() => undefined); },
+    load: async (id) => { await load(id).catch(() => undefined); },
     loadOlder: (id) => result(async () => {
       const open = store.getState().chats[id];
       const before = open?.bbOlder;
@@ -170,15 +202,14 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
       if (page.kind !== 'snapshot' || page.chat.id !== id) { throw new Error('Couldn’t load earlier messages.'); }
       const current = store.getState().chats[id];
       if (!current?.chat || current.bbOlder?.anchorId !== before.anchorId || current.bbOlder.anchorSeq !== before.anchorSeq) { return; }
-      const ids = new Set(current.chat.messages.map((message) => message.id));
-      const earlier = page.chat.messages.filter((message) => !ids.has(message.id));
       if (page.older?.anchorId === before.anchorId && page.older.anchorSeq === before.anchorSeq) { throw new Error('This history page has changed. Reopen the chat.'); }
-      patchOpen(id, { chat: { ...current.chat, messages: [...earlier, ...current.chat.messages] }, bbOlder: page.older, bbExpanded: true });
+      patchOpen(id, { chat: { ...current.chat, messages: mergeBbChatMessages(page.chat.messages, current.chat.messages) }, bbOlder: page.older, bbExpanded: true });
     }),
     follow: (id) => {
       const controller = new AbortController();
       let dirty = false;
       let reading = false;
+      let firstPoll = true;
       const refresh = async () => {
         dirty = true;
         if (reading) { return; }
@@ -186,7 +217,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
         try {
           while (dirty && !controller.signal.aborted) {
             dirty = false;
-            await read(id, controller.signal);
+            await (pendingLoads.get(id) ?? read(id, controller.signal));
           }
         } finally { reading = false; }
       };
@@ -194,6 +225,15 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
         if (id === changed) { void refresh().catch(() => undefined); }
       });
       const poll = longPoll(async (cursor) => {
+        if (firstPoll) {
+          firstPoll = false;
+          const open = store.getState().chats[id];
+          // open() can finish an initial snapshot before this effect runs. Its failure
+          // enters the same backoff as a failure observed by this follower.
+          if (!pendingLoads.has(id) && open?.load === 'error') {
+            throw new Error(open.error ?? 'Couldn’t open this conversation.');
+          }
+        }
         await refresh();
         const source = store.getState().chats[id]?.bbSource;
         if (source === 'bb' && !controller.signal.aborted) { await events.bbWatch?.(id); }
@@ -243,9 +283,9 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
       return { file_name: reply.file_name, markdown: reply.markdown };
     }),
     stop: (chatId) => result(() => mutate({ op: 'stop', chatId })),
-    regenerate: (chatId) => result(() => mutate({ op: 'retry', chatId })),
-    resume: (chatId) => result(() => mutate({ op: 'retry', chatId })),
-    edit: () => unsupported('Create a branch from this message to edit its question.'),
+    regenerate: (chatId, messageId) => result(() => mutate({ op: 'retry', chatId, messageId })),
+    resume: (chatId, messageId) => result(() => mutate({ op: 'retry', chatId, messageId })),
+    edit: () => unsupported('Branch from the question to continue in a new chat.'),
     rename: (chatId, title) => result(() => mutate({ op: 'rename', chatId, title })),
     setPinned: (chatId, pinned) => result(() => mutate({ op: 'pin', chatId, pinned })),
     remove: (chatId) => result(async () => {

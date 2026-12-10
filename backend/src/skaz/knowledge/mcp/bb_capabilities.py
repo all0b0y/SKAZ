@@ -17,7 +17,7 @@ from ..permissions.web_search import WebSearchRecord
 from ..skills.settings import is_enabled, set_enabled
 from .bb_artifacts import BbArtifactRead, read_artifact
 from .bb_bindings import BbBindingConflict
-from .bb_chat_actions import saved_answer_page_id
+from .bb_chat_actions import saved_answer_page
 from .bb_me import PREVIEW_KIND, BbMeEdits
 from .bb_models import BbThread, Identifier, MessageId, MessageText
 from .bb_projection import project_answer
@@ -266,6 +266,7 @@ class DisplayAnswerInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: MessageId
     text: MessageText
+    aliases: list[MessageId] = Field(default_factory=list, max_length=1000)
 
 
 class AnswerPresentationRequest(BbThread):
@@ -275,6 +276,8 @@ class AnswerPresentationRequest(BbThread):
     def bounded(self) -> AnswerPresentationRequest:
         if sum(len(answer.text) for answer in self.answers) > 1_000_000:
             raise ValueError("The completed answer batch is too large.")
+        if sum(len(answer.aliases) for answer in self.answers) > 2000:
+            raise ValueError("The completed answer references exceed the batch limit.")
         if len({answer.id for answer in self.answers}) != len(self.answers):
             raise ValueError("Duplicate completed answer ID.")
         return self
@@ -296,11 +299,10 @@ def _answer_parts(runtime: Runtime, request: AnswerPresentationRequest) -> list[
     answers: list[DisplayAnswer] = []
     for answer in request.answers:
         parts = project_answer(reader, binding.sources, request.chat_id, answer.text)
-        saved_id = saved_answer_page_id(request, answer.id)
-        saved = kb.page_repo.get(saved_id)
+        saved = saved_answer_page(kb, request, (answer.id, *answer.aliases))
         answers.append(DisplayAnswer(
             id=answer.id, parts=[presenter.part(part) for part in parts],
-            savedPageId=saved_id if saved is not None and saved.kind == "analysis" else None,
+            savedPageId=saved.id if saved is not None else None,
         ))
     with kb.db.read() as connection:
         current = bindings.resolve(connection, request, allow_archived=True)

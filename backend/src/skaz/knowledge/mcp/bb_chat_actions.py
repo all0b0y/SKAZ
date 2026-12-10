@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable
 from datetime import UTC
 
 from ..api.schemas_chats import KbChatExport, KbSavedAnalysis
@@ -15,6 +16,8 @@ from ..ids import utc_now
 from ..ingest.protocols import TextLayer
 from ..ingest.settings import read_settings
 from ..permissions.source_scope import SourceScope
+from ..service import KnowledgeService
+from ..store.records import PageRecord
 from .bb_bindings import BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_models import BbSaveAnswer, BbThread, BbTranscript
 from .bb_projection import project_answer
@@ -71,6 +74,14 @@ def saved_answer_page_id(request: BbThread, message_id: str) -> str:
     return _analysis_key(request, True, message_id)
 
 
+def saved_answer_page(kb: KnowledgeService, request: BbThread, ids: Iterable[str]) -> PageRecord | None:
+    for message_id in dict.fromkeys(ids):
+        saved = kb.page_repo.get(saved_answer_page_id(request, message_id))
+        if saved is not None and saved.kind == "analysis":
+            return saved
+    return None
+
+
 def _page_id(request: BbTranscript, target: str | None) -> str:
     if target is not None:
         return saved_answer_page_id(request, target)
@@ -97,6 +108,8 @@ def save(bindings: BbChatBindings, text_layer: TextLayer, request: BbTranscript)
     with kb.writing():
         current = _resolve(bindings, request)
         existing = kb.page_repo.get(page_id)
+        if existing is None and isinstance(request, BbSaveAnswer):
+            existing = saved_answer_page(kb, request, request.aliases)
         if existing is not None:
             if existing.kind != "analysis":
                 raise BbBindingConflict("BB_SAVED_PAGE_MISMATCH")

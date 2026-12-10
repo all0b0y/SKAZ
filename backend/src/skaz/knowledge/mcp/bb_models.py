@@ -61,6 +61,9 @@ class BbBind(BbThread):
     title: str | None = Field(default=None, max_length=300)
     model: str | None = Field(default=None, min_length=1, max_length=200)
     search_rules: KbChatSearchRulesUpdate | None = None
+    parent_chat_id: Identifier | None = None
+    expected_parent_scope_revision: Revision | None = None
+    expected_library_id: Identifier | None = None
 
 
 class BbActivate(BbThread):
@@ -142,3 +145,4 @@ class BbTranscript(BbThread):
 
 class BbSaveAnswer(BbTranscript):
     message_id: MessageId
+    aliases: list[MessageId] = Field(default_factory=list, max_length=1000)

@@ -313,6 +313,17 @@ async def test_bb_saved_projection_is_idempotent_and_export_checks_citations(
     saved = attempts[0].json()
     assert all(attempt.json()["id"] == saved["id"] for attempt in attempts)
     assert runtime.kb.page_repo.get(saved["id"]).kind == "analysis"
+    stable_id = "bb-turn:turn-1"
+    stable = await _control(client, "save-answer", {
+        **body, "message_id": stable_id, "aliases": ["answer:1"],
+        "messages": [messages[0], {**messages[1], "message_id": stable_id}],
+    })
+    assert stable.status_code == 200 and stable.json()["id"] == saved["id"]
+    rendered = await _control(client, "project-answer-parts", {
+        **fields, "answers": [{"id": stable_id, "aliases": ["answer:1"], "text": messages[1]["text"]}],
+    })
+    assert rendered.status_code == 200
+    assert rendered.json()["answers"][0]["savedPageId"] == saved["id"]
     assert not runtime.kb_chats.repo.messages(fields["chat_id"])
     saved_chat = await _control(client, "save-chat", body)
     assert saved_chat.status_code == 200 and saved_chat.json()["id"] != saved["id"]

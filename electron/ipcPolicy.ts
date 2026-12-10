@@ -75,6 +75,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'DELETE', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/events$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/answer-frames$/ },
+  { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+\/pin$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/save$/ },
   // P2: «Fix in wiki» under an answer — the agent's checked proposal, written as the user's edit.

@@ -4,6 +4,21 @@ import { projectChatRows } from './chatTimeline';
 const row = { turnId: 'turn-1', sourceSeqStart: 2, sourceSeqEnd: 3, createdAt: 1000 };
 
 describe('BB timeline', () => {
+  it('shows a safe activity notice for the pinned Hermes fresh-session warning', async () => {
+    const system = { ...row, kind: 'system', systemKind: 'operation', operationKind: 'warning', status: 'completed' };
+    const messages = await projectChatRows([
+      { ...system, id: 'known-reset',
+        title: 'hermes acp could not restore the previous session; continuing in a fresh session without in-agent history.',
+        detail: 'Private runtime diagnostic' },
+      { ...system, id: 'unrelated', title: 'Some other provider warning', detail: 'Private runtime diagnostic' },
+    ], { engine: 'hermes', model: null, live: false, resolveSources: async () => [] });
+    expect(messages.map(({ id, role, parts }) => ({ id, role, parts }))).toEqual([{
+      id: 'known-reset', role: 'system',
+      parts: [{ type: 'text', text: 'Hermes reopened without the earlier chat context. Send your request again to continue.' }],
+    }]);
+  });
+
+
   it('keeps existing SKAZ message roles and stable IDs and resolves source citations', async () => {
     const rows = [
       { ...row, id: 'u', kind: 'conversation', role: 'user', initiator: 'user', sourceSeqStart: 1, text: 'Question' },
@@ -18,7 +33,7 @@ describe('BB timeline', () => {
         return [citation];
       },
     });
-    expect(messages.map(({ id, role }) => [id, role])).toEqual([['u', 'user'], ['a', 'assistant']]);
+    expect(messages.map(({ id, role }) => [id, role])).toEqual([['u', 'user'], ['bb-turn:turn-1', 'assistant']]);
     expect(messages[1]?.parts).toContainEqual({ type: 'cite', citation });
     expect(messages[1]?.parts.filter(({ type }) => type === 'cite')).toHaveLength(1);
   });
@@ -63,7 +78,7 @@ it('projects only completed SDK assistant text and restores its saved page', asy
   ], {
     engine: 'hermes', model: null, live: true, resolveSources: async () => [],
     async resolveAnswerParts(answers) {
-      expect(answers).toEqual([{ id: 'answer', text }]);
+      expect(answers).toEqual([{ id: 'answer', text, aliases: ['bb-turn:turn-1'] }]);
       return [
         { id: 'user', savedPageId: 'pg-wrong', parts: [{ type: 'text', text: 'Unexpected projection' }] },
         { id: 'answer', savedPageId: 'pg-analysis', parts: [{ type: 'knowledge' }] },

@@ -5,6 +5,7 @@ import type { EngineId, KeyProviderId } from '../api/names';
 import { KbApiError, errorText } from '../api/client';
 import { Banner, Button, Icon, Modal, Segmented, Switch } from '../ui';
 import { ENGINE_NAME, ENGINE_ORDER, agentOf, startingChoice } from '../state/agents';
+import { NATIVE_ENGINE_ORDER } from '../state/bbAgentCatalog';
 import { effortLabel } from '../composer/AgentPicker';
 import { EngineBadge } from '../ui/EngineBadge';
 import { HEALTH_TO_SECTION } from '../state/settings';
@@ -93,9 +94,10 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
 // ---- Accounts & keys -------------------------------------------------------------------------
 
 export function AgentSetupHint() {
-  const { agents } = useServices();
+  const { agents, bridge } = useServices();
+  const engineOrder = bridge.bbProvider ? NATIVE_ENGINE_ORDER : ENGINE_ORDER;
   const readError = useAgents((s) => s.agents ? s.error : null);
-  const noAgentReady = useAgents((s) => s.load === 'ready' && !s.error && ENGINE_ORDER.every((id) => {
+  const noAgentReady = useAgents((s) => s.load === 'ready' && !s.error && engineOrder.every((id) => {
     const agent = agentOf(s.agents, id);
     return agent && agent.state !== 'ready' && agent.state !== 'preparing' && !s.checking[id] && !s.checkErrors[id]
       && !agent.install_task && s.installs[id]?.task.state !== 'running' && s.signIns[id]?.state !== 'waiting';
@@ -335,7 +337,8 @@ export function LocalDecisionsRow() {
 // ---- Models ------------------------------------------------------------------------------------
 
 export function DefaultAgentRow({ label }: { label: string }) {
-  const { agents } = useServices();
+  const { agents, bridge } = useServices();
+  const engineOrder = bridge.bbProvider ? NATIVE_ENGINE_ORDER : ENGINE_ORDER;
   const data = useAgents((s) => s.agents);
   const [result, show] = useResult();
   if (!data) { return <Reading />; }
@@ -349,7 +352,7 @@ export function DefaultAgentRow({ label }: { label: string }) {
             show(await agents.getState().setDefault(v));
           })();
         }}
-        options={ENGINE_ORDER.map((e) => ({
+        options={engineOrder.map((e) => ({
           value: e, name: `${ENGINE_NAME[e]}${ready.has(e) ? '' : ' (not connected)'}`,
           label: <span className="kb-seg__agent"><EngineBadge engine={e} size={16} />{ENGINE_NAME[e].replace(' Agent', '')}</span>,
         }))} />

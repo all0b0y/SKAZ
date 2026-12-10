@@ -162,3 +162,33 @@ async def test_open_document_scope_stays_on_current_material(env: Any) -> None:
     assert filtered.status_code == 200
     text = filtered.json()["text"]
     assert "OPEN_DOCUMENT_BODY" not in text and "SIBLING_BODY" not in text
+
+
+async def test_legacy_archive_excludes_pending_and_bound_metadata(
+    env: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = (await env.client.post("/kb/chats", json={"title": "Offline archive"})).json()["id"]
+    await ask(env, old, "My saved history")
+    kb = env.runtime.kb
+    recording = add_material(kb, "Recordings", "Offline archive recording",
+                             [FragmentInput(text="Recording", start_ms=0)], kind="recording")
+    monkeypatch.setenv("SKAZ_AGENT_RUNTIME", "bb")
+    first = await env.client.post("/kb/chats", json={"recording_material_id": recording})
+    pending = first.json()["id"]
+    fields = target(pending)
+    binding = await env.client.post(f"{CONTROL}/bind", json={
+        **fields, "scope": {"kind": "session", "material_id": recording},
+    })
+    assert binding.status_code == 200
+    second = await env.client.post("/kb/chats", json={"recording_material_id": recording})
+    adoptable = second.json()["id"]
+    params = {"legacy_only": "true"}
+    legacy = await env.client.get("/kb/chats", params={**params, "q": "offline archive", "limit": 1})
+    assert [chat["id"] for chat in legacy.json()] == [old]
+    count = await env.client.get("/kb/chats/count", params=params)
+    assert count.json() == 1
+    assert (await env.client.get(f"/kb/chats/{old}", params=params)).json()["messages"]
+    for chat_id in (pending, adoptable):
+        assert (await env.client.get(f"/kb/chats/{chat_id}", params=params)).status_code == 404
+        assert (await env.client.get(f"/kb/chats/{chat_id}")).json()["id"] == chat_id
+    assert len(env.turns) == 1

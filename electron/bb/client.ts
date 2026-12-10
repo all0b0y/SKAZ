@@ -71,7 +71,7 @@ export interface BbThreads extends CapabilityThreads {
   output(args: ThreadQuery): Promise<{ output: string | null }>;
   stop(args: ThreadRef): Promise<BbJson>;
   retry(args: ThreadRef & { turnRequestId?: string; sendAt?: number }): Promise<BbJson>;
-  delete(args: ThreadRef & { childThreadsConfirmed: false }): Promise<unknown>;
+  delete(args: ThreadRef & { childThreadsConfirmed: false }): Promise<{ ok: true; progress: 'complete' | 'in-progress' }>;
   archive(args: ThreadRef): Promise<BbJson>;
   unarchive(args: ThreadRef): Promise<BbJson>;
   pin(args: ThreadRef): Promise<BbJson>;
@@ -103,7 +103,7 @@ export interface BbSdk extends BbProviderSdk, BbCapabilitySdk {
     get(args: { projectId: string; signal?: AbortSignal }): Promise<BbProject>;
     create(args: { name: string; source: BbProjectSource }): Promise<BbProject>;
   };
-  hosts: BbProviderSdk['hosts'] & { list(): Promise<Array<BbHost>> };
+  hosts: { list(): Promise<Array<BbHost>> };
   plugins: {
     list(): Promise<{ plugins: Array<BbPlugin> }>;
     install(args: { source: string }): Promise<BbPlugin>;

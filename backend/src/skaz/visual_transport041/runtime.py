@@ -681,6 +681,11 @@ async def preflight_visual_turn(
         compatible,
         given.text,
     )
+    if (registry is None and plan.has_text_for_all_sources
+            and all(candidate.source_kind in ("local_video", "video_link") for candidate in plan.candidates)):
+        text_only_available = True
+        if blocked is not None:
+            blocked = replace(blocked, text_only_available=True)
     if blocked is not None:
         return VisualPreflightOutcome(
             requires_visual=True,

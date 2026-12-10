@@ -139,11 +139,13 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNative
   const row = record(value);
   if (!row || !identity(row.id) || row.threadId !== binding.threadId || row.providerId !== binding.providerId
     || row.status !== 'pending') {return null;}
+  const turnId = text(row.turnId, 256);
+  const messageId = turnId ? `bb-turn:${turnId}` : null;
   const payload = record(row.payload);
   if (payload?.kind === 'user_question' && Array.isArray(payload.questions) && payload.questions.length <= 10) {
     const questions = payload.questions.map(question).filter((item): item is BbNativeQuestion => item !== null);
     return questions.length && questions.length === payload.questions.length && new Set(questions.map(({ id }) => id)).size === questions.length
-      ? { id: row.id, kind: 'question', questions } : null;
+      ? { id: row.id, kind: 'question', questions, messageId, itemId: null } : null;
   }
   const subject = record(payload?.subject);
   const detail = subject && approvalDetail(subject);
@@ -151,7 +153,8 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNative
   const decisions = [...new Set(payload.availableDecisions.filter(nativeDecision))].filter(
     (decision) => decision === 'deny' || (detail.subject !== 'permission_grant' && detail.detail !== null),
   );
-  return { kind: 'approval', id: row.id, ...detail, decisions, reason: text(payload.reason) };
+  return { kind: 'approval', id: row.id, ...detail, decisions, reason: text(payload.reason),
+    messageId, itemId: text(subject?.itemId, 256) };
 }
 
 function resolveAnswers(questions: ReadonlyArray<BbNativeQuestion>, supplied: ReadonlyArray<BbNativeAnswer>): NativeResolution {

@@ -158,7 +158,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const captureRef = useRef<Capture | null>(null);
   const { drafts, attachmentDrafts } = services.composer.getState();
   const draftState = attachmentDrafts.getState;
-  const key = chatId ?? NEW_CHAT_DRAFT;
+  const draftGroup = useChats((state) => chatId === null ? state.draftGroup : null);
+  const key = chatId ?? (draftGroup ? `${NEW_CHAT_DRAFT}:folder:${draftGroup.id}` : NEW_CHAT_DRAFT);
   const { attachments, sendPhase, error, policyRefused } = useAttachmentDraft(attachmentDrafts, key);
   const posting = sendPhase === 'posting';
   const sending = sendPhase !== 'idle';
@@ -170,9 +171,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     activation.current = paneActive ? {} : null;
     return () => { activation.current = null; };
   }, [key, paneActive]);
+  const stillSelected = (state: ChatsData) => state.currentId === chatId && !state.allTabsClosed
+    && (chatId !== null || state.draftGroup?.id === draftGroup?.id);
   const canChangeDraft = () => paneActive && draftKey.current === key
-    && (chats.getState().currentId ?? NEW_CHAT_DRAFT) === key
-    && draftState().getDraft(key).sendPhase !== 'posting';
+    && stillSelected(chats.getState()) && draftState().getDraft(key).sendPhase !== 'posting';
   const setError = (message: string | null) => draftState().setError(key, message);
   const setAttachments = (change: (items: ReadonlyArray<DraftAttachment>) => ReadonlyArray<DraftAttachment>) =>
     draftState().update(key, change);
@@ -183,10 +185,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const open = entry?.chat ?? null;
   const background = backgroundActivity(entry);
   const streaming = background ? null : latestStreamingAnswer(open);
-  const answering = background ? background.state === 'answering' : !!streaming;
+  const nativeThread = entry?.bbSource === 'bb';
+  const answering = nativeThread ? open?.state === 'answering' : background ? background.state === 'answering' : !!streaming;
   // An agent question waits (Q-A2): the field stays free — a message of your own answers it instead.
   const questionWaits = !!streaming && partsOf(streaming).some((p) => p.type === 'question' && p.status === 'pending');
-  const blocked = answering && !questionWaits;
+  const queueWhileWorking = nativeThread && answering && !questionWaits;
+  const blocked = !nativeThread && answering && !questionWaits;
   const choice = useAgentChoice(chatId);
   const agents = useAgents((s) => s.agents);
   const folders = useLibrary((s) => s.folders);
@@ -494,7 +498,6 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   /** `quick`: a quick ask of the selection bar (P2) — its words, then what was typed, if anything. */
   const currentChoice = (state: ChatsData) =>
     chosenAgent(chatChoice(state, chatId), state.draftAgent, services.agents.getState().agents);
-  const stillSelected = (state: ChatsData) => state.currentId === chatId && !state.allTabsClosed;
 
   const submit = async (quick?: QuickAsk, opts?: { textOnly?: boolean }) => {
     const textOnly = Boolean(opts?.textOnly);
@@ -816,7 +819,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const canEdit = paneActive && !posting;
   const editingUrl = editingLink?.dataset.url;
   const placeholderShown = empty && dictation.phase === 'idle';
-  const hint = selection ? 'Ask about the selection…' : placeholder;
+  const folderName = draftGroup && (folders.find(({ id }) => id === draftGroup.id)?.name ?? draftGroup.name);
+  const hint = selection ? 'Ask about the selection…' : folderName ? `Ask about ${folderName}…` : placeholder;
   const filesAvailable = !!(bridge.nativeIntake || bridge.chooseMaterialFiles)
     && (mention?.query.toLowerCase().trim().split(/\s+/).every((word) => 'add files upload'.includes(word)) ?? false);
   // A query of several words stays a mention only while something matches; otherwise it is just text.
@@ -840,8 +844,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   };
   const canSend = !empty || attachments.some((a) => a.state === 'ready' || a.text !== undefined);
   const showMic = dictation.phase !== 'idle' || (!answering && !canSend && !sending);
-  const stopMessage = answering && streaming && !isLocal(streaming.id) && !(questionWaits && canSend)
-    ? streaming.id : null;
+  const stopMessage = nativeThread
+    ? (answering && !canSend ? chatId : null)
+    : (answering && streaming && !isLocal(streaming.id) && !(questionWaits && canSend) ? streaming.id : null);
+  const sendLabel = queueWhileWorking ? 'Queue message' : 'Send';
   const focusEditor = useCallback(() => editorRef.current?.focus({ preventScroll: true }), []);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const toggleWiki = (itemKey: string) => {
@@ -978,8 +984,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               </button>
             </Tooltip>
           ) : (
-            <Tooltip text={blocked ? 'The agent is still answering' : providerBlock ? 'The selected provider is disabled' : 'Send (Enter)'} placement="top">
-              <button type="button" className="kb-send" aria-label="Send" aria-disabled={!paneActive || !canSend || sending || blocked || !!blocker || !!providerBlock || undefined}
+            <Tooltip text={blocked ? 'The agent is still answering' : providerBlock ? 'The selected provider is disabled' : `${sendLabel} (Enter)`} placement="top">
+              <button type="button" className="kb-send" aria-label={sendLabel} aria-disabled={!paneActive || !canSend || sending || blocked || !!blocker || !!providerBlock || undefined}
                 onClick={() => void submit()} data-busy={sending || undefined}>
                 <Icon name="send" size={14} play={sendPlay} />
               </button>

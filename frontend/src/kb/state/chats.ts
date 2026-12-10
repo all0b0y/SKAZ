@@ -15,6 +15,7 @@ import type { AnyMessagePart, KbChatSummaryP, KbPermissionDecision, KbPermission
 
 export interface OpenChat {
   bbSource?: 'bb' | 'adoptable' | 'legacy' | 'archive';
+  bbRetryMessageId?: string;
   bbAdoptionChoice?: AgentChoice;
   bbExpanded?: boolean;
   bbOlder?: import('../../api/bbChat').BbChatCursor | null;
@@ -32,6 +33,8 @@ export interface AgentChoice {
   model: string | null;
   effort: string | null;
 }
+
+type DraftGroup = { id: string; name: string };
 
 type SendResult = { ok: true; value: string } | {
   ok: false; error: string; visualRefusal?: KbVisualPreflightResponse; policyRefused?: true;
@@ -58,6 +61,7 @@ export interface ChatsData {
   chats: Record<string, OpenChat>;
   /** Agent/model/effort picked for the new chat before its first message. */
   draftAgent: AgentChoice | null;
+  draftGroup: DraftGroup | null;
   /** Search and source choices for New chat, kept in memory until its first send. */
   draftSearchRules: KbChatSearchRules | null;
   /** How the user answered a permission request in this window (to say «Allowed in this chat»). */
@@ -70,7 +74,7 @@ export interface ChatsActions {
   loadList: () => Promise<void>;
   /** Keep the list live (answering / new answer indicators). Returns stop. */
   startListPoll: () => () => void;
-  open: (id: string | null) => void;
+  open: (id: string | null, draftGroup?: DraftGroup) => void;
   selectTab: (chatId: string) => boolean;
   closeTab: (chatId: string) => CloseResult;
   reopenLastTab: () => string | null;
@@ -449,6 +453,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
       readingAnchors: {},
       chats: {},
       draftAgent: null,
+      draftGroup: null,
       draftSearchRules: null,
       decisions: {},
       permissionDecisionsInFlight: {},
@@ -513,11 +518,11 @@ export function createChatsStore(client: KbClient): ChatsStore {
         return { cursor: res.cursor, changed: res.chats.length > 0 };
       }, get().listCursor),
 
-      open: (id) => {
+      open: (id, draftGroup) => {
         const prevId = get().currentId;
         if (prevId && prevId !== id) { beforeSwitch?.(prevId); }
         if (!id) {
-          set({ currentId: null, allTabsClosed: false });
+          set({ currentId: null, allTabsClosed: false, draftGroup: draftGroup ?? null });
           return;
         }
         set((s) => {

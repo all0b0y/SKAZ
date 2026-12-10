@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { KbMessage, KbMessagePart, KbWebSearchPart } from '../../api/kb/types.gen';
+import type { KbMessage, KbMessagePart, KbToolPart, KbWebSearchPart } from '../../api/kb/types.gen';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/Icon';
 import { useMotionLevel } from '../ui/motionLevel';
@@ -55,19 +55,23 @@ function activityCounts(parts: ReadonlyArray<KbMessagePart>) {
 }
 
 /** Each outcome is explicit; a stale running checkpoint in a finished answer is unknown. */
+export function toolCall(part: KbToolPart, state: KbMessage['state'], index: number): ToolCall {
+  const callState: CallState = part.status === 'running' ? (state === 'streaming' ? 'run' : 'unknown') : part.status ?? 'unknown';
+  const startedAt = Date.parse(part.started_at ?? '');
+  const call: ToolCall = { index, name: part.name, label: part.label, state: callState };
+  if (Number.isFinite(startedAt)) { call.startedAt = startedAt; }
+  const durationMs = part.duration_ms;
+  if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) { call.durationMs = durationMs; }
+  return call;
+}
+
 export function callStates(parts: ReadonlyArray<KbMessagePart>, state: KbMessage['state']): Array<ToolCall> {
   const out: Array<ToolCall> = [];
   const nativeIds = new Set(nativeWebCards(parts).flatMap((p) => p.call_id ? [p.call_id] : []));
   parts.forEach((part, index) => {
     if (part.type !== 'tool' || part.name.endsWith(WEB_TOOL)
       || (part.call_id && nativeIds.has(part.call_id))) { return; }
-    const callState: CallState = part.status === 'running' ? (state === 'streaming' ? 'run' : 'unknown') : part.status ?? 'unknown';
-    const startedAt = Date.parse(part.started_at ?? '');
-    const call: ToolCall = { index, name: part.name, label: part.label, state: callState };
-    if (Number.isFinite(startedAt)) { call.startedAt = startedAt; }
-    const durationMs = part.duration_ms;
-    if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) { call.durationMs = durationMs; }
-    out.push(call);
+    out.push(toolCall(part, state, index));
   });
   return out;
 }
@@ -304,9 +308,11 @@ function EarlierCallsGroup({
  * The agent's work above an answer. `head` is the thinking line's words (shown while the answer has
  * nothing to read yet), or null; the row itself (nodes + live timer) stays while the answer streams.
  */
-export function ThoughtLine({ message, head }: { message: KbMessage; head: string | null }) {
-  const calls = callStates(message.parts, message.state);
-  const { n, failed } = activityCounts(message.parts);
+export function ThoughtLine({ message, head, inlineTools = false }: {
+  message: KbMessage; head: string | null; inlineTools?: boolean;
+}) {
+  const calls = inlineTools ? [] : callStates(message.parts, message.state);
+  const { n, failed } = inlineTools ? { n: 0, failed: 0 } : activityCounts(message.parts);
   const { clock, start } = useLiveClock(message, calls);
   const [open, setOpen] = useState(false);
   const [earlyOpen, setEarlyOpen] = useState(false);

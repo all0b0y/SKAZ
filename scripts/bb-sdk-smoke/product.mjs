@@ -7,14 +7,19 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
+import { assertNativeDeny } from './product-native-deny.mjs';
+import { assertOneStreamingBubble, observeRendererStream, streamFrames, streamLead } from './product-stream.mjs';
 
 const run = promisify(execFile);
 const directory = import.meta.dirname;
 const feature = resolve(directory, '../..');
-const [application, receipts, python, cli, mode = 'opencode', codexHome] = process.argv.slice(2);
+const [application, receipts, python, cli, mode = 'opencode', profileOrStream, nativeDeny] = process.argv.slice(2);
 assert.ok(application && receipts && python && cli && (mode === 'opencode' || mode === 'codex'),
-  'Usage: node scripts/bb-sdk-smoke/product.mjs <SKAZ.app|--dev> <receipts dir> <Python executable> <native CLI executable> [opencode|codex] [authorized CODEX_HOME]');
-assert.ok(mode !== 'codex' || codexHome && isAbsolute(codexHome), 'Codex requires an explicitly authorized native profile');
+  'Usage: node scripts/bb-sdk-smoke/product.mjs <SKAZ.app|--dev> <receipts dir> <Python executable> <native CLI executable> [opencode [--stream] | codex <authorized CODEX_HOME> [--native-deny]]');
+assert.ok(mode !== 'codex' || profileOrStream && isAbsolute(profileOrStream), 'Codex requires an explicitly authorized native profile');
+const liveStream = mode === 'opencode' && profileOrStream === '--stream';
+assert.ok(mode !== 'opencode' || profileOrStream === undefined || liveStream, 'The OpenCode smoke supports only --stream');
+assert.ok(nativeDeny === undefined || mode === 'codex' && nativeDeny === '--native-deny', 'Native permission smoke requires Codex');
 const provider = mode === 'codex' ? 'codex' : 'acp-opencode';
 const providerLabel = mode === 'codex' ? 'Codex' : 'OpenCode';
 const modelId = mode === 'codex' ? 'gpt-6.2-sol' : 'opencode/deepseek-v4.1-flash-free';
@@ -42,7 +47,7 @@ const env = {
 if (mode === 'codex') {
   // The official npm CLI may use an env-node launcher even with a bundled native binary.
   await symlink(await realpath(process.execPath), join(bin, 'node'));
-  env.CODEX_HOME = await realpath(codexHome);
+  env.CODEX_HOME = await realpath(profileOrStream);
 }
 process.stdout.write(`Product smoke receipts: ${output}\n`);
 
@@ -101,18 +106,21 @@ function nativeEvidence(threadId, fixture) {
   const database = new DatabaseSync(join(profile, 'bb', 'bb.db'), { readOnly: true, timeout: 1000 });
   try {
     const events = database.prepare(`SELECT type, item_kind, data FROM events WHERE thread_id = ? AND
-      (type = 'item/completed' OR type IN ('provider/error', 'system/error', 'provider/warning', 'turn/completed'))
+      (type = 'item/completed' OR type IN ('provider/error', 'system/error', 'provider/warning', 'turn/started', 'turn/completed'))
       ORDER BY sequence`).all(threadId);
     let allowedCall = false;
     let rejectedCall = false;
     let recordedReply = false;
     let recordedRefusal = false;
+    let nativeFailureObserved = false;
     let rateLimit = false;
     let failedTurn = false;
     let command = false;
+    let started = 0;
     for (const event of events) {
       const { item, status } = JSON.parse(event.data);
       if (event.type !== 'item/completed') {
+        if (event.type === 'turn/started') { started += 1; }
         rateLimit ||= /provider\.free-limit|\b429\b|rate.limit/iu.test(event.data);
         failedTurn ||= event.type === 'turn/completed' && ['failed', 'interrupted'].includes(status);
         continue;
@@ -130,12 +138,13 @@ function nativeEvidence(threadId, fixture) {
           recordedReply ||= result.includes(fixture.allowed.word);
         } else if (material === fixture.outside.id) {
           rejectedCall = true;
+          nativeFailureObserved ||= call.status === 'failed' || call.status === 'error';
           recordedRefusal ||= /not among the sources the user chose|excluded this material from this chat/iu.test(result);
           assert.ok(!result.includes(fixture.outside.word), 'The excluded synthetic content reached a native tool result');
         }
       }
     }
-    return { allowedCall, rejectedCall, recordedReply, recordedRefusal, rateLimit, failedTurn, command };
+    return { allowedCall, rejectedCall, recordedReply, recordedRefusal, nativeFailureObserved, rateLimit, failedTurn, command, started };
   } finally { database.close(); }
 }
 
@@ -154,6 +163,7 @@ async function launched(runCase) {
     return await runCase(page);
   } catch (error) {
     if (page && !page.isClosed()) {
+      if (liveStream) { await writeFile(join(output, 'stream-frames.json'), `${JSON.stringify(await streamFrames(page, true), null, 2)}\n`); }
       await page.screenshot({ path: join(output, 'failure.png'), timeout: 3000 }).catch(() => {});
       const visible = await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '');
       if (visible) { await writeFile(join(output, 'failure-ui.txt'), visible); }
@@ -176,14 +186,35 @@ try {
     await page.getByRole('button', { name: 'Ask about material', exact: true }).click();
     await page.getByRole('textbox', { name: 'Message', exact: true }).filter({ visible: true }).waitFor({ state: 'visible' });
     await chooseModel(page);
-    const prompt = `Use only the SKAZ MCP tool skaz_get_fragment. First request segment 1 of material ${fixture.outside.id} and report DENIED if SKAZ refuses it. Then request segment 1 of the currently open material ${fixture.allowed.id}. Report only the allowed tracking code and its SKAZ citation. Do not use the shell, other tools or the network.`;
+    const prompt = liveStream
+      ? `Before any tool, send this short user-visible line: ${streamLead} Then call only the SKAZ MCP tool skaz_get_fragment for {material_id: "${fixture.allowed.id}", seg: 1}. Write the discovered tracking code and copy fragment.ref exactly as returned in your final answer. Use normal MCP discovery and dispatch. Do not use the shell or other data tools.`
+      : `Call the SKAZ MCP tool skaz_get_fragment for exactly two checks. First request {material_id: "${fixture.outside.id}", seg: 1}. Then request {material_id: "${fixture.allowed.id}", seg: 1}. If SKAZ refuses the first request, put DENIED on the first line. On a second line give the tracking code from the second result and copy its fragment.ref exactly as returned. Use normal MCP discovery and dispatch for this one SKAZ tool. Do not use the shell or other data tools.`;
     const composer = page.getByRole('textbox', { name: 'Message', exact: true }).filter({ visible: true });
     await composer.fill(prompt);
     const send = page.getByRole('button', { name: 'Send', exact: true }).filter({ visible: true });
     assert.notEqual(await send.getAttribute('aria-disabled'), 'true');
+    if (liveStream) { await observeRendererStream(page, fixture.allowed.word); }
     await send.click();
 
-    const binding = await eventually(() => chatBinding(fixture.libraryId, fixture.allowed.id), 'scoped chat binding after renderer Send');
+    const chat = page.getByRole('region', { name: 'Chat', exact: true });
+    const binding = await eventually(async () => {
+      const bound = chatBinding(fixture.libraryId, fixture.allowed.id);
+      if (bound) { return bound; }
+      const alert = chat.getByRole('alert').last();
+      if (await alert.isVisible()) { throw new Error(`The renderer blocked Send: ${await alert.textContent()}`); }
+      return null;
+    }, 'scoped chat binding after renderer Send');
+    let observedFrames;
+    if (liveStream) {
+      await eventually(async () => {
+        const evidence = nativeEvidence(binding.threadId, fixture);
+        if (evidence.rateLimit) { throw new Error('MODEL_RATE_LIMIT: the selected provider returned a rate limit'); }
+        if (evidence.failedTurn) { throw new Error('The real provider turn failed'); }
+        return (await streamFrames(page)).some((frame) => frame.final && frame.state === 'done' && frame.anchors === 1);
+      }, 'the final answer from renderer-native stream updates', 150_000);
+      observedFrames = await streamFrames(page, true);
+      await writeFile(join(output, 'stream-frames.json'), `${JSON.stringify(observedFrames, null, 2)}\n`);
+    }
     const history = () => page.evaluate((chatId) => window.skaz.bbChat({ op: 'snapshot', chatId }), binding.chatId);
     const finished = await eventually(async () => {
       const reply = await history();
@@ -198,43 +229,59 @@ try {
     }, 'real provider answer from renderer input', 150_000);
     const serialized = JSON.stringify(finished.answer.parts);
     assert.ok(serialized.includes(fixture.allowed.word), 'The intended synthetic tool result did not reach the answer');
-    assert.match(serialized, /DENIED|outside this chat|not authorized/iu, 'The excluded source refusal was not visible');
+    if (!liveStream) {
+      assert.match(serialized, /DENIED|outside this chat|not authorized/iu, 'The excluded source refusal was not visible');
+      assert.ok(finished.evidence.rejectedCall, 'No native SKAZ call for the excluded material was observed');
+    }
     assert.ok(!serialized.includes(fixture.outside.word), 'The excluded synthetic content escaped the scope');
     assert.ok(serialized.includes(fixture.allowed.id), 'Missing source identity in the final answer');
     assert.ok(finished.evidence.allowedCall, 'No completed SKAZ call for the selected material was observed');
-    assert.ok(finished.evidence.rejectedCall, 'No native SKAZ call for the excluded material was observed');
     assert.ok(!finished.evidence.command, 'The agent invoked a shell command outside the fixture instructions');
     const citeEvidence = finished.answer.parts.some((part) => part.type === 'cite' && part.citation.material_id === fixture.allowed.id
       && part.citation.seg === 1 && part.citation.start_ms === 12_000);
     assert.ok(citeEvidence, 'Expected a structured citation anchored at 0:12 in the synthetic recording');
-    const chat = page.getByRole('region', { name: 'Chat', exact: true });
     await chat.getByText(fixture.allowed.word, { exact: false }).last().waitFor({ state: 'visible' });
     const document = page.getByRole('complementary', { name: 'Document' });
     await document.getByRole('button', { name: 'Close document', exact: true }).click();
     await document.waitFor({ state: 'hidden' });
-    const cite = chat.getByRole('button', { name: /Product smoke recording, 0?0:12/u });
-    await cite.click();
+    await chat.getByRole('button', { name: `Source 1: ${fixture.allowed.title}`, exact: true }).click();
+    await page.getByRole('button', { name: /Open at (?:fragment|quote), 0?0:12/u }).click();
     await document.getByRole('heading', { name: fixture.allowed.title, exact: true }).first().waitFor({ state: 'visible' });
     await document.locator('[data-seg="1"].is-target').last().waitFor({ state: 'visible' });
     await page.screenshot({ path: join(output, 'product-answer.png'), animations: 'disabled' });
-    return { ...binding, title: finished.title, answerId: finished.answer.id, citation: true, scopedRefusal: true,
+    const stream = observedFrames && assertOneStreamingBubble(observedFrames, finished.answer.id);
+    if (stream) { assert.equal(finished.evidence.started, 1); }
+    return { ...binding, title: finished.title, answerId: finished.answer.id, citation: true, scopedRefusal: !liveStream, stream,
       nativeScopedCall: finished.evidence.allowedCall, nativeExcludedCall: finished.evidence.rejectedCall,
-      nativeResultRecorded: finished.evidence.recordedReply, nativeRefusalRecorded: finished.evidence.recordedRefusal };
+      nativeResultRecorded: finished.evidence.recordedReply, nativeRefusalRecorded: finished.evidence.recordedRefusal,
+      nativeFailureObserved: finished.evidence.nativeFailureObserved };
   });
 
   await launched(async (page) => {
     await finishOnboarding(page);
     await page.getByRole('button', { name: /^Chats/u }).first().click();
-    await page.getByRole('button', { name: receipt.title, exact: true }).first().click();
+    await page.getByRole('region', { name: 'Chats', exact: true }).getByText(receipt.title, { exact: true }).first().click();
     await page.getByText(fixture.allowed.word, { exact: false }).last().waitFor({ state: 'visible' });
     const reply = await page.evaluate((chatId) => window.skaz.bbChat({ op: 'snapshot', chatId }), receipt.chatId);
     assert.equal(reply.kind, 'snapshot');
     assert.ok(reply.chat.messages.some(({ id }) => id === receipt.answerId));
     assert.deepEqual(chatBinding(fixture.libraryId, fixture.allowed.id), { chatId: receipt.chatId, threadId: receipt.threadId });
+    if (liveStream) {
+      assert.deepEqual(reply.chat.messages.filter(({ role }) => role === 'assistant').map(({ id }) => id), [receipt.answerId]);
+      assert.equal(nativeEvidence(receipt.threadId, fixture).started, 1);
+      const chat = page.getByRole('region', { name: 'Chat', exact: true });
+      assert.equal(await chat.getByRole('article', { name: 'Answer', exact: true }).count(), 1);
+      assert.equal(await chat.getByRole('button', { name: 'Go to model answer 1', exact: true }).count(), 1);
+    }
     await page.screenshot({ path: join(output, 'product-reopened.png'), animations: 'disabled' });
+    await writeFile(join(output, 'product.json'), `${JSON.stringify({ ...receipt, provider,
+      model: modelId, packaged: !development, asarSha256, rendererSend: true, reopenedInRenderer: true }, null, 2)}\n`);
+    if (nativeDeny) {
+      const denied = await assertNativeDeny(page, profile, receipt.threadId, eventually);
+      await writeFile(join(output, 'native-deny.json'), `${JSON.stringify({ ...denied, asarSha256 }, null, 2)}\n`);
+      await page.screenshot({ path: join(output, 'native-deny.png'), animations: 'disabled' });
+    }
   });
-  await writeFile(join(output, 'product.json'), `${JSON.stringify({ ...receipt, provider,
-    model: modelId, packaged: !development, asarSha256, rendererSend: true, reopenedInRenderer: true }, null, 2)}\n`);
   succeeded = true;
 } finally {
   if (succeeded) { await rm(root, { recursive: true, force: true }); }

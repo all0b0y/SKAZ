@@ -46,6 +46,7 @@ class AnswerFrame:
     label: str
     timestamp_ms: int
     pinned: bool
+    retained: bool = False
 
 
 @dataclass

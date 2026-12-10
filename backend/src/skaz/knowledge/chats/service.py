@@ -107,7 +107,7 @@ from ..service import KnowledgeService
 from ..skills import SKILL_READER, SkazSkill
 from ..skills.settings import enabled_skills
 from ..sources.service import SourceService
-from ..sources.visual import VisualSourceUnsupported
+from ..sources.visual import PreparedVisual, VisualSourceUnsupported
 from ..study.scheduling import Mode
 from ..study.store import StudyBlock
 from . import shaping
@@ -562,14 +562,22 @@ class ChatService:
 
     async def list_chats(self, *, query: str | None = None, filter: ListFilter = "all",
                    folder_id: str | None = None, limit: int | None = None, paged: bool = False,
-                   after_key: str | None = None, after_id: str | None = None) -> list[ChatView]:
+                   after_key: str | None = None, after_id: str | None = None,
+                   legacy_only: bool = False) -> list[ChatView]:
         def load() -> list[Chat]:
             return self.repo.list_all(pinned_only=filter == "pinned", recording_only=filter == "recording",
                                       folder_id=folder_id, query=query, limit=limit, paged=paged,
-                                      after_key=after_key, after_id=after_id)
+                                      after_key=after_key, after_id=after_id, legacy_only=legacy_only)
 
         chats, waiting = await disk_call(lambda: (load(), self._waiting_chats()))
         return [self._view(chat, waiting) for chat in chats]
+
+    async def get_legacy(self, chat_id: str) -> ChatView:
+        stored = await disk_call(self.repo.legacy_snapshot, chat_id)
+        if stored is None:
+            raise NotFound("Archived chat not found.")
+        chat, messages = stored
+        return self._view(chat, set(), tuple(messages))
 
     async def get(self, chat_id: str) -> ChatView:
         chat = await self._chat(chat_id)
@@ -817,12 +825,12 @@ class ChatService:
     async def answer_frames(self, chat_id: str) -> list[AnswerFrame]:
         await self._chat(chat_id)
         choices = self._frame_pins.for_chat(chat_id, self.kb.library_root)
-        if not choices:
-            return []
         return await disk_call(self._available_frames, chat_id, choices)
 
     def _available_frames(self, chat_id: str, choices: Sequence[FrameChoice]) -> list[AnswerFrame]:
-        with self.kb.writing():
+        from .historic_frames import list_historic_frames
+
+        with self.kb.writing(), self.kb.db.read():
             result: list[AnswerFrame] = []
             scope = scope_of(SearchRulesStore(self.kb.db, self.kb.settings).chat(chat_id))
             for choice in choices:
@@ -831,7 +839,23 @@ class ChatService:
                 except (KnowledgeError, OSError):
                     continue
                 result.append(choice.view())
-            return result
+            saved = list_historic_frames(self._sources(), self.repo.messages(chat_id), scope)
+            live = {(frame.message_id, frame.material_id, frame.timestamp_ms) for frame in result}
+            return result + [frame for frame in saved
+                             if (frame.message_id, frame.material_id, frame.timestamp_ms) not in live]
+
+    async def read_answer_frame(self, chat_id: str, message_id: str, frame_id: str) -> PreparedVisual:
+        return await disk_call(self._read_answer_frame, chat_id, message_id, frame_id)
+
+    def _read_answer_frame(self, chat_id: str, message_id: str, frame_id: str) -> PreparedVisual:
+        from .historic_frames import read_historic_frame
+
+        with self.kb.writing(), self.kb.db.read():
+            message = self.repo.message(chat_id, message_id)
+            if message is None:
+                raise NotFound("Saved frame not found.")
+            scope = scope_of(SearchRulesStore(self.kb.db, self.kb.settings).chat(chat_id))
+            return read_historic_frame(self._sources(), message, scope, frame_id)
 
     def _checked_pin_frame(self, chat_id: str, choice: FrameChoice, scope: SourceScope | None) -> None:
         message = self.repo.message(chat_id, choice.message_id)

@@ -1,10 +1,13 @@
 import { chmodSync } from 'node:fs';
+import type { BbChatCursor, BbChatMessage } from '../../frontend/src/api/bbChat';
+import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import type { KbCitation } from '../../frontend/src/api/kb/types.gen';
 import { BbBackendError } from './backend';
 import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding, BbChatBindings, BbChatTuple } from './chatBindings';
 import { openBbChatOutbox } from './chatOutbox';
+import { earlierCursor, readBbChatPage, readTurnOutcomes } from './chatPages';
 import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
@@ -151,21 +154,33 @@ export function createProductBbChatService(options: ProductChatOptions) {
         const { threads } = session.client;
         const threadId = binding.thread_id;
         const thread = await threads.get({ threadId });
-        let cursor: { beforeAnchorSeq: number; beforeAnchorId: string } | undefined;
-        for (let page = 0; page < 4 && !answer; page += 1) {
-          const timeline = await threads.timeline({ threadId, includeNestedRows: true, segmentLimit: 40, ...cursor });
+        if (thread.id !== threadId || thread.projectId !== binding.project_id || thread.providerId !== binding.provider_id) {
+          throw new BbChatError('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.');
+        }
+        let cursor: BbChatCursor | undefined;
+        let collected: BbChatMessage | undefined;
+        const visited = new Set<string>();
+        for (let page = 0; page < 25; page += 1) {
+          if (cursor) { visited.add(JSON.stringify(cursor)); }
+          const timeline = await readBbChatPage(threads, threadId, cursor);
+          const outcome = await readTurnOutcomes(threads, threadId, timeline);
+          const completed = new Set([...outcome].flatMap(([id, state]) => state === 'done' ? [id] : []));
           const messages = await projectChatRows(timeline.rows, {
-            engine: null, model: null, live: page === 0 && ['active', 'starting', 'stopping'].includes(thread.status),
-            resolveSources: async () => [],
+            engine: null, model: null, live: false, threadId, beforePartialTurnId: timeline.beforePartialTurnId,
+            completedAnswerTurns: completed, turnOutcomes: outcome, resolveSources: async () => [],
           });
-          const message = messages.find(({ id, role, state }) => id === answerId && role === 'assistant' && state === 'done');
-          if (message) {
-            const text = message.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
-            if (text) { answer = { message_id: message.id, text }; }
-          }
+          const match = messages.find((item) => item.role === 'assistant' && item.state === 'done'
+            && (item.id === (collected?.id ?? answerId) || item.bbAssistant?.fragments.some(({ id }) => id === answerId)));
+          if (match) { collected = collected ? mergeBbChatMessages([match], [collected])[0] : match; }
           const older = timeline.timelinePage.olderCursor;
-          if (!older) { break; }
-          cursor = { beforeAnchorSeq: older.anchorSeq, beforeAnchorId: older.anchorId };
+          const reachedStart = collected && (!collected.bbAssistant?.beforePartial || (!match && timeline.rows.length > 0) || !older);
+          if (collected && reachedStart) {
+            const text = collected.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+            if (text) { answer = { message_id: answerId, text }; }
+            break;
+          }
+          if (!older || (cursor && !earlierCursor(cursor, older, visited))) { break; }
+          cursor = older;
         }
         if (!answer) { throw new BbChatError('BB_SELECTION_UNAVAILABLE', 'The selected answer is unavailable. Your draft is still here.'); }
       }

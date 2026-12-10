@@ -15,9 +15,15 @@ const unsupported = async (): Promise<never> => { throw new Error('Unexpected SD
 
 interface AdoptionFixture { row: { chatId: string; scope: BbChatScope; title: string } | null }
 
-function setup() {
+function barrier() {
+  let resolveBarrier: (() => void) | undefined;
+  const wait = new Promise<void>((resolve) => { resolveBarrier = resolve; });
+  return { wait, release: () => resolveBarrier?.() };
+}
+
+function setup(onRelease?: () => Promise<void>) {
   const trace: Array<string> = [];
-  const scenarios = { grantUnavailable: false, loseRelease: false, loseBeforeRelease: false };
+  const scenarios = { grantUnavailable: false, bindUnavailable: false, loseRelease: false, loseBeforeRelease: false };
   const thread: ChatSdkThread = {
     id: 'hidden-native-thread', projectId: 'project', providerId: 'acp-hermes-agent', title: null,
     status: 'pending', createdAt: 1, updatedAt: 1, pinnedAt: null,
@@ -27,7 +33,7 @@ function setup() {
   let binding: BbChatBinding | null = null;
   const adoption: AdoptionFixture = { row: null };
   const threads: BbChatSdk['threads'] = {
-    defaultExecutionOptions: unsupported, search: unsupported, send: unsupported,
+    defaultExecutionOptions: unsupported, send: unsupported,
     fork: unsupported, markRead: unsupported, pin: unsupported, retry: unsupported,
     stop: unsupported, timeline: unsupported, unpin: unsupported,
     async spawn(options) {
@@ -39,7 +45,12 @@ function setup() {
       thread.title = options.title;
       return thread;
     },
-    async list() { return [thread]; },
+    async search() {
+      return { active: { results: [{ thread: { ...thread, id: 'other-library-thread', projectId: 'other-project' } }] }, archived: { results: [] } };
+    },
+    async list({ projectId, threadIds }) {
+      return projectId === thread.projectId && (!threadIds || threadIds.includes(thread.id)) ? [thread] : [];
+    },
     async get() { return thread; },
     async update() { trace.push('visible'); return thread; },
     events: { async list() { return eventData ? [{ type: 'client/turn/requested', data: eventData }] : []; } },
@@ -48,6 +59,7 @@ function setup() {
       async list() { return queue ? [queue] : []; },
       async update(options) {
         trace.push('release');
+        await onRelease?.();
         expect(options.expectedUpdatedAt).toBe(queue?.updatedAt);
         if (scenarios.loseBeforeRelease) { throw new Error('Connection failed before write'); }
         if (scenarios.loseRelease) {
@@ -63,7 +75,11 @@ function setup() {
   const outbox = openBbChatOutbox(':memory:');
   closeLedger = outbox.close;
   const bindings: BbChatBindings = {
-    async bind(input) { trace.push('bind'); return binding = { ...input, scope_revision: '1', archived_at_ms: null, library_id: 'lib', model: null }; },
+    async bind(input) {
+      trace.push('bind');
+      if (scenarios.bindUnavailable) { throw new Error('Binding unavailable'); }
+      return binding = { ...input, scope_revision: '1', archived_at_ms: null, library_id: activeSession.libraryId, model: null };
+    },
     async find(id) { return binding?.chat_id === id ? binding : null; },
     async list() { return binding ? [binding] : []; },
     async adoption(chatId) {
@@ -76,21 +92,108 @@ function setup() {
     },
     async archive() {}, async restore() {}, async resolveSources() { return []; },
   };
-  const service = createBbChatService({ bindings, outbox, getSession: () => ({
-    client: { threads }, hostId: 'host', projectId: 'project', workspace: '/skaz-private',
-  }) });
+  let activeSession = { client: { threads }, hostId: 'host', projectId: 'project', libraryId: 'lib', workspace: '/skaz-private' };
+  const service = createBbChatService({ bindings, outbox, getSession: () => activeSession });
+  const switchLibrary = () => {
+    activeSession = { ...activeSession, libraryId: 'other-lib', projectId: 'other-project' };
+  };
   const request: BbChatSend = { op: 'send', requestId: randomUUID(), providerId: 'acp-hermes-agent', scope: { kind: 'all' }, context: {},
     input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
-  return { ...service, request, trace, scenarios, adoption, threads, binding: () => binding };
+  return { ...service, request, trace, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
 }
 
 describe('C5 trusted send', () => {
+  it('rejects a historical retry before dispatching the exact currently failed native request', async () => {
+    const { dispatch, request, threads, thread, trace } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    thread.failedTurn = { turnRequestId: 'failed-request', inputAccepted: false, retryQueued: false };
+    const row = { kind: 'conversation', role: 'user', initiator: 'user', threadId: thread.id, createdAt: 1000, text: 'Question' };
+    threads.timeline = async () => ({ rows: [
+      { ...row, id: 'historical', sourceSeqStart: 1, sourceSeqEnd: 1 },
+      { ...row, id: 'current', sourceSeqStart: 8, sourceSeqEnd: 8 },
+    ], maxSeq: 10, timelinePage: { olderCursor: null } });
+    threads.events.list = async () => [{ type: 'client/turn/requested', threadId: thread.id, seq: 8,
+      data: { requestId: 'failed-request' } }];
+    threads.retry = async (args) => {
+      expect(args).toEqual({ threadId: thread.id, turnRequestId: 'failed-request' });
+      trace.push('retry');
+      return { ok: true, delivery: 'queued', turnRequestId: 'retry-request', attempt: 1 };
+    };
+    expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'historical' }))
+      .toMatchObject({ kind: 'error', code: 'BB_RETRY_UNAVAILABLE' });
+    expect(trace.filter((step) => step === 'retry')).toEqual([]);
+    expect(await dispatch({ op: 'retry', chatId: started.chatId, messageId: 'current' })).toEqual({ kind: 'done' });
+    expect(trace.filter((step) => step === 'retry')).toEqual(['retry']);
+  });
+
+  it('forks at the selected native end sequence and carries parent binding authority', async () => {
+    const { dispatch, request, threads, thread, binding } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Selected answer' };
+    threads.timeline = async () => ({ rows: [
+      { ...row, id: 'nested-other-thread', threadId: 'other', sourceSeqStart: 3, sourceSeqEnd: 5 },
+      { ...row, id: 'selected', sourceSeqStart: 8, sourceSeqEnd: 12 },
+      { ...row, id: 'later', sourceSeqStart: 21, sourceSeqEnd: 24 },
+    ], maxSeq: 25, timelinePage: { olderCursor: null } });
+    const child: ChatSdkThread = { ...thread, id: 'native-child' };
+    threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
+    threads.fork = async (args) => {
+      expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 12 });
+      return child;
+    };
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'nested-other-thread', requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
+    const branch = await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'selected', requestId: randomUUID() });
+    expect(branch.kind).toBe('forked');
+    expect(binding()).toMatchObject({ thread_id: child.id, parent_chat_id: started.chatId,
+      expected_parent_scope_revision: '1' });
+  });
+
+  it.each(['bb-turn:selected-turn', 'native:first'])('branches %s at the native turn end after paging', async (messageId) => {
+    const { dispatch, request, threads, thread } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Answer text' };
+    threads.timeline = async ({ beforeAnchorSeq }) => beforeAnchorSeq === 20
+      ? { rows: [
+        { ...row, turnId: 'selected-turn', id: 'native:first', sourceSeqStart: 3, sourceSeqEnd: 7 },
+        { ...row, turnId: 'selected-turn', id: 'native:last', sourceSeqStart: 9, sourceSeqEnd: 11 },
+      ], maxSeq: 26, timelinePage: { olderCursor: null } }
+      : { rows: [{ ...row, turnId: 'newer-turn', id: 'recent', sourceSeqStart: 20, sourceSeqEnd: 23 }],
+        maxSeq: 26, timelinePage: { olderCursor: { anchorId: 'recent', anchorSeq: 20 } } };
+    let terminalConfirmed = false;
+    threads.events.list = async (args) => {
+      expect(args).toMatchObject({ threadId: thread.id, beforeSeq: 27, types: ['turn/completed'] });
+      return [
+        { type: 'turn/completed', threadId: thread.id, seq: 25,
+          scope: { kind: 'turn', turnId: 'newer-turn' }, data: { status: 'completed' } },
+        { type: 'turn/completed', threadId: 'foreign-thread', seq: 24,
+          scope: { kind: 'turn', turnId: 'selected-turn' }, data: { status: 'completed' } },
+        ...(terminalConfirmed ? [{ type: 'turn/completed', threadId: thread.id, seq: 14,
+          scope: { kind: 'turn', turnId: 'selected-turn' }, data: { status: 'completed' } }] : []),
+      ];
+    };
+    const child: ChatSdkThread = { ...thread, id: 'native-child' };
+    threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
+    threads.fork = async (args) => {
+      expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 14 });
+      return child;
+    };
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId, requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
+    terminalConfirmed = true;
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, messageId, requestId: randomUUID() }))
+      .toMatchObject({ kind: 'forked' });
+  });
+
   it('exports only assistant rows with exact completed evidence and preserves interrupted questions', async () => {
-    const { dispatch, snapshotForContent, request, threads } = setup();
+    const { dispatch, snapshotForContent, request, threads, thread } = setup();
     const started = await dispatch(request);
     expect(started.kind).toBe('sent');
     if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
-    const row = { kind: 'conversation', createdAt: 1000 };
+    const row = { kind: 'conversation', threadId: thread.id, createdAt: 1000 };
     threads.timeline = async () => ({ rows: [
       { ...row, turnId: 'interrupted', id: 'u-interrupted', role: 'user', initiator: 'user', sourceSeqStart: 2,
         text: 'This question still belongs in the conversation.' },
@@ -112,7 +215,7 @@ describe('C5 trusted send', () => {
     };
     const result = await snapshotForContent({ op: 'snapshot', chatId: started.chatId });
     expect(result).toMatchObject({ kind: 'snapshot', chat: { messages: [
-      { id: 'u-interrupted', role: 'user' }, { id: 'answer', role: 'assistant', state: 'done' },
+      { id: 'u-interrupted', role: 'user' }, { id: 'bb-turn:completed', role: 'assistant', state: 'done' },
     ] } });
   });
 
@@ -137,6 +240,55 @@ describe('C5 trusted send', () => {
     expect(await dispatch({ ...request, providerId: undefined }))
       .toMatchObject({ kind: 'error', code: 'BB_PROVIDER_REQUIRED' });
     expect(trace).toEqual([]);
+  });
+
+  it('never binds an interrupted native reservation to the newly active library', async () => {
+    const { dispatch, request, trace, scenarios, switchLibrary, binding } = setup();
+    scenarios.bindUnavailable = true;
+    expect(await dispatch(request)).toMatchObject({ kind: 'error', retainRequestId: true });
+    expect(trace).toEqual(['reserve', 'bind']);
+    switchLibrary();
+    scenarios.bindUnavailable = false;
+    expect(await dispatch(request)).toMatchObject({ kind: 'error', code: 'BB_LIBRARY_CHANGED' });
+    expect(binding()).toBeNull();
+    expect(trace).toEqual(['reserve', 'bind']);
+  });
+
+  it('rejects competing changes to one chat while its native release is deferred', async () => {
+    const started = barrier();
+    const finish = barrier();
+    const { dispatch, request, binding, threads } = setup(async () => {
+      started.release();
+      await finish.wait;
+    });
+    const sending = dispatch(request);
+    try {
+      await started.wait;
+      const chatId = binding()?.chat_id;
+      if (!chatId) { throw new Error('Expected the C3 binding'); }
+      threads.timeline = async () => ({ rows: [], maxSeq: 0, timelinePage: { olderCursor: null } });
+      expect(await dispatch({ op: 'snapshot', chatId })).toMatchObject({ kind: 'snapshot' });
+      expect(await dispatch({ op: 'archive', chatId })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+      expect(await dispatch({ op: 'restore', chatId })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+      expect(await dispatch({ op: 'fork', chatId, requestId: randomUUID() })).toMatchObject({ kind: 'error', code: 'BB_CHAT_BUSY' });
+    } finally {
+      finish.release();
+      await sending;
+    }
+    expect(await sending).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    const chatId = binding()?.chat_id;
+    if (!chatId) { throw new Error('Expected the C3 binding'); }
+    expect(await dispatch({ op: 'restore', chatId })).toEqual({ kind: 'done' });
+  });
+
+  it('keeps project-owned titles discoverable when native search has no scoped matches', async () => {
+    const { dispatch, request } = setup();
+    const sent = await dispatch(request);
+    expect(sent.kind).toBe('sent');
+    if (sent.kind !== 'sent') { throw new Error('Expected a scoped chat'); }
+    expect(await dispatch({ op: 'list', search: 'material' })).toMatchObject({
+      kind: 'list', chats: [{ id: sent.chatId, title: request.input.text }], boundChatIds: [sent.chatId],
+    });
   });
 
   it('shares the in-flight reservation and writes the exact prompt only after the grant', async () => {

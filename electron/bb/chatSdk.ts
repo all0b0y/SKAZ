@@ -19,6 +19,7 @@ export interface ChatSdkThread {
   lastReadAt?: number | null;
   latestAttentionAt?: number;
   hasPendingInteraction?: boolean;
+  failedTurn?: { turnRequestId: string; inputAccepted: boolean; retryQueued: boolean } | null;
 }
 export interface ChatSdkQueueItem {
   id: string;
@@ -50,7 +51,7 @@ export interface BbChatSdk {
       delivery: 'sent' | 'queued'; queuedMessage?: ChatSdkQueueItem;
     }>;
     list(input: { projectId: string; includeHidden?: boolean; threadIds?: Array<string>; limit: number; offset?: number }): Promise<Array<ChatSdkThread>>;
-    search(input: { query: string; limitPerGroup: number; projectId?: string }): Promise<{
+    search(input: { query: string; limitPerGroup: number }): Promise<{
       active: { results: Array<{ thread: ChatSdkThread }> }; archived: { results: Array<{ thread: ChatSdkThread }> };
     }>;
     get(input: ByThread): Promise<ChatSdkThread>;
@@ -59,12 +60,12 @@ export interface BbChatSdk {
     timeline(input: ByThread & { beforeAnchorSeq?: number; beforeAnchorId?: string; includeNestedRows: boolean; segmentLimit: number }): Promise<ChatSdkTimeline>;
     fork(input: { sourceThreadId: string; sourceSeqEnd?: number; title: string; permissionMode: 'accept-edits'; visibility: 'hidden' }): Promise<ChatSdkThread>;
     stop(input: ByThread): Promise<{ ok: true; status: string }>;
-    retry(input: ByThread): Promise<{ ok: true; delivery: 'sent' | 'queued'; turnRequestId: string; attempt: number }>;
+    retry(input: ByThread & { turnRequestId: string }): Promise<{ ok: true; delivery: 'sent' | 'queued'; turnRequestId: string; attempt: number }>;
     pin(input: ByThread): Promise<ChatSdkThread>;
     unpin(input: ByThread): Promise<ChatSdkThread>;
     markRead(input: ByThread): Promise<ChatSdkThread>;
     events: { list(input: ByThread & { order: 'desc'; limit: number; afterSeq?: number; beforeSeq?: number;
-      types: readonly ['client/turn/requested'] | readonly ['turn/completed'] }): Promise<Array<ChatSdkEvent>> };
+      types: ReadonlyArray<'client/turn/requested' | 'turn/completed' | 'turn/input/accepted'> }): Promise<Array<ChatSdkEvent>> };
     interactions?: { list(input: ByThread): Promise<Array<{ status: string }>> };
     queuedMessages: {
       list(input: ByThread): Promise<Array<ChatSdkQueueItem>>;

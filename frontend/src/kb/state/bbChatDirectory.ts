@@ -21,15 +21,16 @@ function follows(chat: KbChatSummary, cursor?: PageCursor) {
 
 export async function chatDirectory(client: KbClient, dispatch: BridgeApi['bbChat'], search: Search): Promise<Array<KbChatSummary>> {
   const { query, filter = 'all', folder, cursor, limit } = search;
-  const legacy = (after?: PageCursor) => client.call('GET /kb/chats', { query: { q: query || undefined,
-    filter: filter === 'archived' ? 'all' : filter, folder_id: folder || undefined, paged: true, limit, ...after } });
+  const legacy = (after?: PageCursor, storedOnly?: boolean) => client.call('GET /kb/chats', { query: { q: query || undefined,
+    filter: filter === 'archived' ? 'all' : filter, folder_id: folder || undefined, paged: true, limit,
+    legacy_only: storedOnly, ...after } });
   if (!dispatch) { return filter === 'archived' ? [] : legacy(cursor); }
-  const [data, first] = await Promise.all([
-    dispatch({ op: 'list', search: query || undefined, includeArchived: filter === 'archived' }),
-    filter === 'archived' ? [] : legacy(cursor),
-  ]);
-  if (data.kind === 'error') { throw new Error(data.message); }
-  if (data.kind !== 'list') { throw new Error('Couldn’t read the conversation directory.'); }
+  const data = await dispatch({ op: 'list', search: query || undefined, includeArchived: filter === 'archived' }).catch(() => null);
+  if (data?.kind !== 'list') {
+    if (filter !== 'archived') { return legacy(cursor, true); }
+    throw new Error(data?.kind === 'error' ? data.message : 'The agent service could not open its archive.');
+  }
+  const first = filter === 'archived' ? [] : await legacy(cursor);
   const bound = new Set(data.boundChatIds);
   let native = data.chats;
   if (filter === 'archived') {

@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import type { KbMessage } from '../../api/kb/types.gen';
 import type {
-  BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeApprovalKind, BbNativeInteraction,
+  BbCapabilityRequest, BbNativeAnswer, BbNativeApprovalKind, BbNativeInteraction,
   BbProductInteraction, BbSkill, BbTokenCounts, BbUsage,
 } from '../../api/bbCapabilities';
 import { Button } from '../ui';
+import { useServices } from '../state/context';
 
-type Call = (request: BbCapabilityRequest) => Promise<BbCapabilityResponse>;
 const approvalTitle: Record<BbNativeApprovalKind, string> = {
   command: 'Run command', file_change: 'Change file', tool_use: 'Use tool',
   plan: 'Approve plan', permission_grant: 'Grant permission',
@@ -16,16 +17,6 @@ const productState = {
 };
 const number = (value: number | null | undefined) =>
   value === null || value === undefined ? 'Not reported' : value.toLocaleString();
-
-async function requestCapability(request: BbCapabilityRequest): Promise<BbCapabilityResponse> {
-  const result = window.skaz?.bbCapability?.(request);
-  if (!result) { throw new Error('Agent controls are unavailable.'); }
-  return await result;
-}
-
-function nativeCall(): Call | undefined {
-  return typeof window.skaz?.bbCapability === 'function' ? requestCapability : undefined;
-}
 
 type Question = Extract<BbNativeInteraction, { kind: 'question' }>;
 
@@ -84,17 +75,27 @@ function UsageCounts({ label, counts }: { label: string; counts: BbTokenCounts |
   );
 }
 
+type TurnControls = (messageId: string | null, itemId: string | null) => ReactNode;
+const noControls: TurnControls = () => null;
+const BbTurnContext = createContext<TurnControls>(noControls);
+
+export function BbTurnControl({ messageId, itemId = null }: { messageId: string; itemId?: string | null }) {
+  return useContext(BbTurnContext)(messageId, itemId);
+}
+
 interface Props {
-  chatId: string;
+  chatId: string | null;
   cursor: number | string | null;
+  messages: ReadonlyArray<KbMessage>;
+  children: (panel: ReactNode) => ReactNode;
   onUseSkill?: (command: string) => void;
   hasWorkspaceArtifacts?: boolean;
 }
 
 type Snapshot = { chatId: string; native: ReadonlyArray<BbNativeInteraction>; product: ReadonlyArray<BbProductInteraction> };
 
-export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArtifacts }: Props) {
-  const call = nativeCall();
+export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWorkspaceArtifacts, children }: Props) {
+  const { bridge: { bbCapability: call } } = useServices();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -106,7 +107,7 @@ export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArt
   const [details, setDetails] = useState<{ chatId: string; id: string; content: string } | null>(null);
 
   useEffect(() => {
-    if (!call) {return;}
+    if (!call || !chatId) {return;}
     let current = true;
     let running = false;
     const update = async () => {
@@ -132,7 +133,7 @@ export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArt
   }, [call, chatId, cursor, refresh]);
 
   useEffect(() => {
-    if (!call || !usageOpen) {return;}
+    if (!call || !chatId || !usageOpen) {return;}
     let current = true;
     const timer = window.setTimeout(() => {
       void call({ op: 'usage.get', chatId }).then((result) => {
@@ -143,7 +144,7 @@ export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArt
   }, [call, chatId, cursor, usageOpen]);
 
   useEffect(() => {
-    if (!call || !skillsOpen) {return;}
+    if (!call || !chatId || !skillsOpen) {return;}
     let current = true;
     void call({ op: 'skills.list', chatId }).then((result) => {
       if (current && result.kind === 'skills') {setSkills({ chatId, rows: result.skills });}
@@ -153,7 +154,9 @@ export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArt
     return () => { current = false; };
   }, [call, chatId, refresh, skillsOpen]);
 
-  if (!call) {return null;}
+  if (!call || !chatId) {
+    return <BbTurnContext.Provider value={noControls}>{children(null)}</BbTurnContext.Provider>;
+  }
   const state = snapshot?.chatId === chatId ? snapshot : null;
   const rows = skills?.chatId === chatId ? skills.rows : [];
   const currentUsage = usage?.chatId === chatId ? usage.result : null;
@@ -171,25 +174,39 @@ export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArt
     } finally { setBusy(null); }
   };
 
-  return (
+  const renderNative = (part: BbNativeInteraction) => part.kind === 'question'
+    ? <QuestionCard key={part.id} part={part} busy={busy !== null}
+        send={(answers) => void act(part.id, { op: 'interactions.answer', chatId, interactionId: part.id, answers })} />
+    : (
+      <article className="kb-perm" key={part.id} aria-label={approvalTitle[part.subject]}>
+        <b>{approvalTitle[part.subject]}</b>
+        {part.detail && <pre className="kb-perm__text">{part.detail}</pre>}
+        {part.reason && part.reason !== part.detail && <p className="kb-perm__note">{part.reason}</p>}
+        <div className="kb-perm__foot" role="group" aria-label="Decision">
+          {part.decisions.map((decision) => <Button key={decision} size="sm" disabled={busy !== null}
+            variant={decision === 'allow_once' ? 'fill' : undefined}
+            onClick={() => void act(part.id, { op: 'interactions.resolve', chatId, interactionId: part.id, decision })}>
+            {decision === 'allow_once' ? 'Allow once' : 'Deny'}
+          </Button>)}
+        </div>
+      </article>
+    );
+
+  // Pending requests can arrive before their matching work or assistant row. Keep one
+  // actionable copy and move it to its verified position as the timeline catches up.
+  const assistant = new Map(messages.filter(({ role }) => role === 'assistant').map((message) => [message.id, message]));
+  const anchors = state?.native.map((part) => {
+    const message = part.messageId ? assistant.get(part.messageId) : undefined;
+    const itemId = message && part.itemId && message.parts.some((tool) => tool.type === 'tool' && tool.call_id === part.itemId)
+      ? part.itemId : null;
+    return { part, messageId: message?.id ?? null, itemId };
+  }) ?? [];
+  const renderAt: TurnControls = (messageId, itemId) => anchors.flatMap((anchor) =>
+    anchor.messageId === messageId && anchor.itemId === itemId ? [renderNative(anchor.part)] : []);
+
+  const panel = (
     <section className="kb-chat-capabilities" aria-label="Agent controls">
-      {state?.native.map((part) => part.kind === 'question'
-        ? <QuestionCard key={part.id} part={part} busy={busy !== null}
-            send={(answers) => void act(part.id, { op: 'interactions.answer', chatId, interactionId: part.id, answers })} />
-        : (
-          <article className="kb-perm" key={part.id} aria-label={approvalTitle[part.subject]}>
-            <b>{approvalTitle[part.subject]}</b>
-            {part.detail && <pre className="kb-perm__text">{part.detail}</pre>}
-            {part.reason && part.reason !== part.detail && <p className="kb-perm__note">{part.reason}</p>}
-            <div className="kb-perm__foot" role="group" aria-label="Decision">
-              {part.decisions.map((decision) => <Button key={decision} size="sm" disabled={busy !== null}
-                variant={decision === 'allow_once' ? 'fill' : undefined}
-                onClick={() => void act(part.id, { op: 'interactions.resolve', chatId, interactionId: part.id, decision })}>
-                {decision === 'allow_once' ? 'Allow once' : 'Deny'}
-              </Button>)}
-            </div>
-          </article>
-        ))}
+      {renderAt(null, null)}
       {state?.product.map((part) => part.wikiFix ? (
         <section className="kb-wikifix" key={part.id} aria-label={part.title}>
           <div className="kb-wikifix__head">{part.title}</div>
@@ -260,4 +277,5 @@ export function BbChatCapabilities({ chatId, cursor, onUseSkill, hasWorkspaceArt
       {error?.chatId === chatId && <p className="kb-inline-error" role="alert">{error.message}</p>}
     </section>
   );
+  return <BbTurnContext.Provider value={renderAt}>{children(panel)}</BbTurnContext.Provider>;
 }

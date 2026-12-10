@@ -6,10 +6,10 @@ import { BB_PROVIDER_IDS, isBbProviderRequest } from '../../frontend/src/api/bbP
 import type { BbProviderHealth, BbProviderId, BbProviderInstallState, BbProviderResult,
   BbProviderSignInOutput, BbProviderStatus } from '../../frontend/src/api/bbProviders';
 import { installPrivateHermes } from './hermesInstaller';
-import { installPrivateOpenCode, OPEN_CODE_VERSION, supportsPrivateProviderInstall } from './opencodeInstaller';
+import { CODEX_VERSION, installPrivateCodex, installPrivateOpenCode, OPEN_CODE_VERSION, supportsPrivateProviderInstall } from './providerNpmInstallers';
 
-type PrivateProvider = Exclude<BbProviderId, 'codex'>;
-const privateInstallers: Record<PrivateProvider, (directory: string, signal: AbortSignal) => Promise<void>> = {
+const privateInstallers: Record<BbProviderId, (directory: string, signal: AbortSignal) => Promise<void>> = {
+  codex: installPrivateCodex,
   'acp-opencode': installPrivateOpenCode,
   'acp-hermes-agent': installPrivateHermes,
 };
@@ -22,7 +22,6 @@ interface ProviderState {
   status: Health;
   installedVersion: string | null;
   canInstall: boolean;
-  canUpdate: boolean;
   localLoginCommand?: string | null;
   loginCommand: string | null;
 }
@@ -30,7 +29,6 @@ interface ProviderState {
 interface ProviderCatalogEntry { id: string; enabled: boolean; available: boolean; pluginEnabled: boolean }
 interface ProviderModel { model: string; displayName: string; routeProviderId?: string;
   supportedReasoningEfforts: ReadonlyArray<{ reasoningEffort: string }>; defaultReasoningEffort: string; isDefault: boolean }
-interface InstallJob { id: string; provider: string; state: 'running' | 'completed' | 'failed' }
 interface TerminalOutput { nextSeq: number; chunks: ReadonlyArray<{ dataBase64: string }>;
   status: TerminalState; exitCode: number | null }
 
@@ -42,10 +40,6 @@ export interface BbProviderSdk {
     models(args: { hostId: string; projectId?: string; providerId: string; selectedModel?: string }): Promise<{
       models: Array<ProviderModel>; selectedOnlyModels: Array<ProviderModel>; modelLoadError: object | null;
     }>;
-  };
-  hosts: {
-    experimental_startProviderCliInstall(args: { hostId: string; provider: string; actionKind: 'install' | 'update' }): Promise<InstallJob>;
-    experimental_providerCliInstallJobs: { list(args: { hostId: string }): Promise<Array<InstallJob>> };
   };
   terminals: {
     create(args: { scope: { kind: 'host_path'; hostId: string; cwd: string };
@@ -86,24 +80,30 @@ function describe(id: BbProviderId, entry: ProviderCatalogEntry | undefined, sta
   return {
     id, enabled, health: health === 'ready' && id !== 'codex' ? 'detected' : health,
     version: state?.installedVersion ?? null,
-    canInstall: enabled && (
-      (health === 'not_installed' && state?.canInstall === true)
-      || (id !== 'codex' && supportsPrivateProviderInstall() && (health === 'not_detected' || health === 'not_installed'))
-    ),
-    canUpdate: enabled && state?.canUpdate === true,
+    canInstall: enabled && supportsPrivateProviderInstall() && (health === 'not_detected'
+      || (health === 'not_installed' && (id !== 'codex' || state?.canInstall === true))),
+    canUpdate: false,
     canSignIn: enabled && entry?.available === true && loginArgv(id, state) !== undefined,
   };
 }
 
 async function resolveStatus(context: BbProviderContext, providerId?: BbProviderId) {
-  const [entries, { providers }] = await Promise.all([
-    context.client.providers.catalog(), context.client.system.providerStates({ hostId: context.hostId, providerId }),
-  ]);
   const ids = providerId ? [providerId] : BB_PROVIDER_IDS;
-  return ids.map((id) => {
-    const state = providers.find((row) => row.providerId === id);
+  const [entries, replies] = await Promise.all([
+    context.client.providers.catalog(),
+    Promise.all(ids.map((id) => context.client.system.providerStates({ hostId: context.hostId, providerId: id }))),
+  ]);
+  return ids.map((id, index) => {
+    const state = replies[index]?.providers.find((row) => row.providerId === id);
     return { status: describe(id, entries.find((entry) => entry.id === id), state), state };
   });
+}
+
+function detectedInstallation(status: BbProviderStatus) {
+  if (status.id === 'codex') {
+    return status.version === CODEX_VERSION && (status.health === 'ready' || status.health === 'unauthenticated' || status.health === 'expired');
+  }
+  return status.health === 'detected' && (status.id !== 'acp-opencode' || status.version === OPEN_CODE_VERSION);
 }
 
 interface SignIn { client: BbProviderSdk; hostId: string; terminalId: string }
@@ -114,12 +114,11 @@ export function createBbProviders(options: {
   profileDirectory: string;
 }) {
   const terminals = new Map<BbProviderId, Promise<SignIn>>();
-  const starts = new Map<BbProviderId, Promise<InstallJob>>();
   const shutdown = new AbortController();
-  const privateInstalls = new Map<PrivateProvider, Promise<void>>();
-  const privateStates = new Map<PrivateProvider, BbProviderInstallState['status']>();
+  const privateInstalls = new Map<BbProviderId, Promise<void>>();
+  const privateStates = new Map<BbProviderId, BbProviderInstallState['status']>();
 
-  async function startPrivateInstall(context: BbProviderContext, id: PrivateProvider): Promise<BbProviderInstallState> {
+  async function startPrivateInstall(context: BbProviderContext, id: BbProviderId): Promise<BbProviderInstallState> {
     const previous = privateStates.get(id);
     if (privateInstalls.has(id) || previous === 'restart_required') { return { status: previous ?? 'running' }; }
     const [row] = await resolveStatus(context, id);
@@ -128,11 +127,13 @@ export function createBbProviders(options: {
     privateStates.set(id, 'running');
     const { signal } = shutdown;
     const job = (async () => {
+      let published = false;
       try {
         await privateInstallers[id](options.profileDirectory, signal);
+        published = true;
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const [current] = await resolveStatus(context, id);
-          if (current?.status.health === 'detected' && (id !== 'acp-opencode' || current.status.version === OPEN_CODE_VERSION)) {
+          if (current && detectedInstallation(current.status)) {
             privateStates.set(id, 'completed');
             return;
           }
@@ -142,7 +143,7 @@ export function createBbProviders(options: {
         // minutes. A fresh runtime will check the actual binary immediately.
         privateStates.set(id, 'restart_required');
       } catch {
-        privateStates.set(id, 'failed');
+        privateStates.set(id, published ? 'restart_required' : 'failed');
       } finally {
         privateInstalls.delete(id);
       }
@@ -182,23 +183,6 @@ export function createBbProviders(options: {
     }
   }
 
-  async function startInstall(context: BbProviderContext, id: BbProviderId, kind: 'install' | 'update'): Promise<BbProviderInstallState> {
-    let started = starts.get(id);
-    if (!started) {
-      started = (async () => {
-        const [row] = await resolveStatus(context, id);
-        if (!(kind === 'install' ? row?.status.canInstall : row?.status.canUpdate)) {
-          throw new Error('No managed installation is available');
-        }
-        return context.client.hosts.experimental_startProviderCliInstall({ hostId: context.hostId, provider: id, actionKind: kind });
-      })();
-      starts.set(id, started);
-    }
-    try { return { status: (await started).state }; } finally {
-      if (starts.get(id) === started) { starts.delete(id); }
-    }
-  }
-
   async function readSignIn(context: BbProviderContext, id: BbProviderId, sinceSeq: number): Promise<BbProviderSignInOutput> {
     const active = await terminals.get(id);
     if (!active || active.client !== context.client || active.hostId !== context.hostId) {
@@ -223,8 +207,8 @@ export function createBbProviders(options: {
   async function providerStatuses(context: BbProviderContext, id?: BbProviderId) {
     const rows = await resolveStatus(context, id);
     return rows.map(({ status }) => {
-      if (status.id !== 'codex' && privateStates.get(status.id) === 'restart_required') {
-        if (status.health === 'detected') { privateStates.set(status.id, 'completed'); }
+      if (privateStates.get(status.id) === 'restart_required') {
+        if (detectedInstallation(status)) { privateStates.set(status.id, 'completed'); }
         else if (status.health === 'not_detected' || status.health === 'not_installed') {
           return { ...status, health: 'needs_restart' as const, canInstall: false };
         }
@@ -265,17 +249,10 @@ export function createBbProviders(options: {
           })) };
         }
         case 'install': {
-          const install = providerId !== 'codex' && payload.kind === 'install'
-            ? await startPrivateInstall(context, providerId)
-            : await startInstall(context, providerId, payload.kind);
-          return { ok: true, action, install };
+          if (payload.kind !== 'install') { return { ok: false, error: 'Use the provider’s official instructions to update.' }; }
+          return { ok: true, action, install: await startPrivateInstall(context, providerId) };
         }
-        case 'installStatus': {
-          if (providerId !== 'codex') { return { ok: true, action, install: { status: privateStates.get(providerId) ?? 'idle' } }; }
-          const jobs = await client.hosts.experimental_providerCliInstallJobs.list({ hostId });
-          const current = jobs.find((job) => job.provider === providerId);
-          return { ok: true, action, install: { status: current?.state ?? 'idle' } };
-        }
+        case 'installStatus': return { ok: true, action, install: { status: privateStates.get(providerId) ?? 'idle' } };
         case 'startSignIn': return await startSignIn(context, providerId, payload.consent);
         case 'signInOutput': return { ok: true, action, signIn: await readSignIn(context, providerId, payload.sinceSeq) };
         case 'signInInput': {

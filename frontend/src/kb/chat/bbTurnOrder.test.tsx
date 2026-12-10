@@ -1,0 +1,72 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import type { BbChatRequest, BbChatResponse } from '../../api/bbChat';
+import type { BbCapabilityRequest, BbCapabilityResponse, BbNativeInteraction } from '../../api/bbCapabilities';
+import type { KbChat, KbMessage } from '../../api/kb/types.gen';
+import { chatWorld } from '../test/fixtures';
+import { renderKb } from '../test/renderKb';
+
+it('keeps ordered text and tool chips in one answer and moves the sole native approval to its exact chip', async () => {
+  const world = chatWorld();
+  const known = world.chats.find(({ id }) => id === 'c1');
+  const question = known?.messages.find(({ role }) => role === 'user');
+  const baseline = known?.messages.find(({ role }) => role === 'assistant');
+  if (!known || !question || !baseline) { throw new Error('Missing reply fixture'); }
+  const answer: KbMessage = {
+    ...baseline, id: 'bb-turn:turn-parent', engine: 'codex', state: 'streaming',
+    parts: [
+      { type: 'text', text: 'First explanation' },
+      { type: 'tool', name: 'tool-call', label: 'Read source fragment', call_id: 'fragment', status: 'done' },
+      { type: 'text', text: 'Second explanation' },
+      { type: 'tool', name: 'file-change', label: 'Prepare note', call_id: 'note', status: 'running' },
+      { type: 'tool', name: 'file-change', label: 'Same edit, second file', call_id: 'note', status: 'running' },
+    ],
+  };
+  let chat: KbChat = { ...known, engine: 'codex', id: 'native-order', title: 'Native order',
+    cursor: 1, state: 'answering', messages: [question] };
+  const approval: BbNativeInteraction = { kind: 'approval', id: 'native-approval', subject: 'file_change',
+    detail: 'a disposable note', reason: null, decisions: ['deny'], messageId: answer.id, itemId: 'note' };
+  let pending = true;
+  const bbCapability = vi.fn(async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: pending ? [approval] : [] }; }
+    if (request.op === 'product.list') { return { kind: 'product', interactions: [] }; }
+    if (request.op !== 'interactions.resolve') { throw new Error('Unexpected capability'); }
+    pending = false;
+    return { kind: 'ok' };
+  });
+  const bbChat = async (request: BbChatRequest): Promise<BbChatResponse> => {
+    if (request.op === 'list') { return { kind: 'list', chats: [chat], boundChatIds: [chat.id] }; }
+    if (request.op !== 'snapshot') { throw new Error('Unexpected chat request'); }
+    return { kind: 'snapshot', source: 'bb', archived: false, older: null, chat };
+  };
+  const { services } = renderKb({ world, bridge: { bbChat, bbCapability } });
+  await act(async () => { services.chats.getState().open(chat.id); });
+  const footer = await screen.findByRole('region', { name: 'Agent controls' });
+  const approvalName = { name: 'Change file' };
+  expect(await within(footer).findByRole('article', approvalName)).toBeVisible();
+
+  chat = { ...chat, cursor: 2, messages: [question, { ...answer, parts: answer.parts.slice(0, 3) }] };
+  await act(async () => { await services.chats.getState().load(chat.id); });
+  const conversation = screen.getByRole('log', { name: 'Conversation' });
+  const article = within(conversation).getByRole('article', { name: 'Answer' });
+  expect(within(article).getByRole('article', approvalName)).toBeVisible();
+  expect(within(footer).queryByRole('article', approvalName)).toBeNull();
+
+  chat = { ...chat, cursor: 3, messages: [question, answer] };
+  await act(async () => { await services.chats.getState().load(chat.id); });
+  expect(article).toHaveAttribute('data-message-id', answer.id);
+  expect(article.querySelectorAll('[data-bb-tool-call]')).toHaveLength(2);
+  const labels = ['First explanation', 'Read source fragment', 'Second explanation', 'Prepare note'];
+  const rows = labels.map((label) => within(article).getByText(label));
+  for (const [i, node] of rows.entries()) {
+    const next = rows[i + 1];
+    if (next) { expect(node.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); }
+  }
+  const request = within(article).getByRole('article', approvalName);
+  expect(article.querySelector('[data-bb-tool-call="note"]')?.nextElementSibling).toBe(request);
+  expect(within(footer).queryByRole('article', approvalName)).toBeNull();
+  fireEvent.click(within(request).getByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(screen.queryByRole('article', approvalName)).toBeNull());
+  expect(bbCapability).toHaveBeenCalledWith({ op: 'interactions.resolve', chatId: chat.id,
+    interactionId: approval.id, decision: 'deny' });
+});

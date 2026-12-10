@@ -7,7 +7,7 @@ import type { KbClient } from '../api/client';
 import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
 import { providerEnabled } from './modelAvailability';
-import { createBbAgentCatalog } from './bbAgentCatalog';
+import { createBbAgentCatalog, NATIVE_ENGINE_ORDER } from './bbAgentCatalog';
 import { isBbProviderEngine } from '../../api/bbProviders';
 
 export interface InstallView {
@@ -95,7 +95,7 @@ export interface AgentsActions {
 
 export type AgentsStore = StoreApi<AgentsData & AgentsActions>;
 
-export const ENGINE_ORDER: ReadonlyArray<EngineId> = ['codex', 'hermes', 'opencode'];
+export const ENGINE_ORDER: ReadonlyArray<EngineId> = ['codex', 'claude_code', 'hermes', 'opencode'];
 export const ENGINE_NAME: Record<EngineId, string> = {
   codex: 'Codex', claude_code: 'Claude Code', hermes: 'Hermes Agent', opencode: 'OpenCode',
 };
@@ -164,6 +164,7 @@ function optimistic(agents: KbAgents, changes: Array<KbModelChange>): KbAgents {
 
 export function createAgentsStore(client: KbClient, clock: { now: () => number; hidden: () => boolean } = DEFAULT_CLOCK): AgentsStore {
   const bb = createBbAgentCatalog(client);
+  const engineOrder = bb ? NATIVE_ENGINE_ORDER : ENGINE_ORDER;
   return createStore<AgentsData & AgentsActions>()((set, get) => {
     const inflight = new Map<EngineId, Promise<ActionResult<KbAgent>>>();
     const following = new Map<EngineId, () => void>();
@@ -300,7 +301,7 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
       closeInstallDialog: () => set({ installDialog: null }),
       startMonitoring: () => {
         monitoring = true;
-        for (const engine of ENGINE_ORDER) {
+        for (const engine of engineOrder) {
           const view = get().installs[engine];
           if (view?.task.state === 'running') { get().followInstall(engine, view.task.id); }
         }
@@ -444,7 +445,7 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
         return done;
       },
 
-      autoCheck: (_reason, engines = ENGINE_ORDER) => {
+      autoCheck: (_reason, engines = engineOrder) => {
         if (clock.hidden()) { return; }
         const st = get();
         if (!st.agents) { void st.refresh(); return; }

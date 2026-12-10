@@ -49,6 +49,9 @@ export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
       }
       if (response.kind === 'forked') { forkId.current = null; chats.getState().open(response.chatId); }
       else if (response.kind === 'done') {
+        if (request.op === 'queueSend' && response.delivery === 'queued') {
+          setNotice('The agent is still working. Your message is in the queue.');
+        }
         if (request.op === 'deleteArchived') {
           chats.getState().closeTab(chatId);
           chats.setState((state) => {

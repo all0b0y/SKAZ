@@ -182,8 +182,9 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
   );
   const details = (
     <>
-      {missing && !status.canInstall && (
-        <p className="kb-agentcard__msg">Install {name} using its official installer, then choose Check.{' '}
+      {((missing && !status.canInstall) || status?.health === 'unsupported_version') && (
+        <p className="kb-agentcard__msg">
+          {status?.health === 'unsupported_version' ? 'Update' : 'Install'} {name} using its official instructions, then choose Check.{' '}
           <a className="kb-md__link" href={docs} target="_blank" rel="noreferrer noopener">Installation instructions</a>
         </p>
       )}

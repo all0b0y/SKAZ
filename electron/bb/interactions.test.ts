@@ -7,7 +7,7 @@ const chatId = 'chat-review';
 const threadId = 'thr-review';
 const interactionId = 'pint-review';
 const providerId = 'acp-hermes-agent';
-const nativeFields = { id: interactionId, threadId, providerId, status: 'pending' };
+const nativeFields = { id: interactionId, threadId, providerId, status: 'pending', turnId: 'turn-exact' };
 const humanizer = {
   id: 'plugin-skill', name: 'humanizer', description: 'Curated SKAZ skill',
   scope: 'plugin', pluginId: 'skaz', providers: [], filePath: '/approved/humanizer/SKILL.md',
@@ -50,13 +50,14 @@ function setup(payload: CapabilityValue) {
 describe('BB chat controls', () => {
   it('uses the current native binding and sends only an explicitly advertised decision', async () => {
     const payload = { ...nativeFields, payload: { kind: 'approval',
-      subject: { kind: 'file_change', writeScope: '/disposable/marker' },
+      subject: { kind: 'file_change', itemId: 'item:exact', writeScope: '/disposable/marker' },
       availableDecisions: ['allow_once', 'allow_for_session', 'deny'],
     } };
     const { call, interactions } = setup(payload);
     const listed = await call({ op: 'interactions.list', chatId });
     expect(listed).toMatchObject({ kind: 'interactions',
-      interactions: [{ id: interactionId, subject: 'file_change', decisions: ['allow_once', 'deny'] }],
+      interactions: [{ id: interactionId, subject: 'file_change', decisions: ['allow_once', 'deny'],
+        messageId: 'bb-turn:turn-exact', itemId: 'item:exact' }],
     });
     expect(await call({ op: 'interactions.resolve', chatId, interactionId, decision: 'deny' })).toEqual({ kind: 'ok' });
     expect(interactions.get).toHaveBeenCalledWith({ threadId, interactionId });

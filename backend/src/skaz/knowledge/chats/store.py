@@ -43,6 +43,11 @@ WIKI_STUDY_CHAT_ID = "chat-wiki-study"
 _CHAT_SELECT = ("chat_threads.*, (SELECT research_tasks.id FROM research_tasks"
                  " WHERE research_tasks.chat_id = chat_threads.id) AS research_task_id")
 
+_LEGACY_CHAT = (
+    "NOT EXISTS (SELECT 1 FROM bb_chat_bindings b WHERE b.chat_id = chat_threads.id) "
+    "AND NOT EXISTS (SELECT 1 FROM bb_chat_adoptions a WHERE a.chat_id = chat_threads.id)"
+)
+
 
 def _chat(row: sqlite3.Row) -> Chat:
     return Chat(
@@ -115,12 +120,26 @@ class ChatRepository:
                                      (chat_id,)).fetchone()
         return _chat(row) if row else None
 
+    def legacy_snapshot(self, chat_id: str) -> tuple[Chat, list[Message]] | None:
+        with self.db.read() as connection:
+            row = connection.execute(
+                f"SELECT {_CHAT_SELECT} FROM chat_threads WHERE id = ? AND id != ? AND {_LEGACY_CHAT}",
+                (chat_id, WIKI_STUDY_CHAT_ID),
+            ).fetchone()
+            if row is None:
+                return None
+            messages = self.messages(chat_id)
+        return _chat(row), messages
+
     def list_all(self, *, pinned_only: bool = False, recording_only: bool = False,
                  folder_id: str | None = None, ids: Iterable[str] | None = None,
                  limit: int | None = None, query: str | None = None, paged: bool = False,
-                 after_key: str | None = None, after_id: str | None = None) -> list[Chat]:
+                 after_key: str | None = None, after_id: str | None = None,
+                 legacy_only: bool = False) -> list[Chat]:
         clauses: list[str] = ["id != ?"]
         args: list[Any] = [WIKI_STUDY_CHAT_ID]
+        if legacy_only:
+            clauses.append(_LEGACY_CHAT)
         if pinned_only:
             clauses.append("pinned = 1")
         if query and query.strip():
@@ -152,10 +171,12 @@ class ChatRepository:
         with self.db.read() as connection:
             return [_chat(row) for row in connection.execute(sql, args).fetchall()]
 
-    def count(self) -> int:
+    def count(self, *, legacy_only: bool = False) -> int:
+        sql = "SELECT COUNT(*) FROM chat_threads WHERE id != ?"
+        if legacy_only:
+            sql += f" AND {_LEGACY_CHAT}"
         with self.db.read() as connection:
-            return int(connection.execute("SELECT COUNT(*) FROM chat_threads WHERE id != ?",
-                                          (WIKI_STUDY_CHAT_ID,)).fetchone()[0])
+            return int(connection.execute(sql, (WIKI_STUDY_CHAT_ID,)).fetchone()[0])
 
     def search(self, query: str) -> set[str]:
         """Chats whose title or messages contain every word of ``query`` (prefix match)."""

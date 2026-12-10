@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFi
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { bbProviderToolsPath } from '../bbRuntime';
-import { privateDirectory } from './opencodeInstaller';
+import { privateDirectory } from './providerNpmInstallers';
 
 const COMMIT = 'a6d60eda2aa6d0bf59189a79647ca8e35600a141';
 const INSTALLER = `https://api.github.com/repos/NousResearch/hermes-agent/contents/scripts/install.sh?ref=${COMMIT}`;

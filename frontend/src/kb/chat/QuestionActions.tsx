@@ -17,6 +17,8 @@ export interface QuestionActions {
   waitReason: string | null;
   /** Resolves null when the edited question went, else why not (the field stays open). */
   onEdit: (input: KbMessageInput) => Promise<string | null>;
+  onBranch?: () => void;
+  onRetry?: () => void;
   onResend: () => void;
   /** Why the last Resend didn't start, shown under the message. */
   error?: string | null;
@@ -55,7 +57,10 @@ export function QuestionActionsRow({ text, actions, onEdit }: { text: string; ac
             if (ok) { replayCopy(); }
           });
         }} />
-      <WaitingButton icon="pencil" label="Edit" reason={actions.waitReason} onClick={onEdit} />
+      {actions.onBranch
+        ? <WaitingButton icon="plus" label="Branch from this message" reason={actions.waitReason} onClick={actions.onBranch} />
+        : <WaitingButton icon="pencil" label="Edit" reason={actions.waitReason} onClick={onEdit} />}
+      {actions.onRetry && <WaitingButton icon="retry" label="Retry this message" reason={actions.waitReason} onClick={actions.onRetry} />}
       <WaitingButton icon="retry" iconPlay={resendPlay} label="Resend" reason={actions.waitReason}
         onClick={() => { replayResend(); actions.onResend(); }} />
     </div>

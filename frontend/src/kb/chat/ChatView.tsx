@@ -35,6 +35,7 @@ import { ScrollEdges } from './ScrollEdges';
 import { ReplyAnchorRail, ReturnToLatest, useReplyAnchors } from './replyAnchors041';
 import { FindInChatPanel } from './findInChat041/FindInChatPanel';
 import { useFindInChat } from './findInChat041/useFindInChat';
+import { useBbFindHistory } from './findInChat041/useBbFindHistory';
 import { useAnswerFrames } from './videoFrames041/AnswerFrames';
 import { ChatTabStrip, maxScrollTop, useScopedReadingAnchor } from '../shell/chatTabs041';
 import type { ChatTabItem } from '../shell/chatTabs041';
@@ -185,6 +186,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const find = useFindInChat({
     chatId: hidden ? null : currentId, scopeRef, scrollRef, reducedMotion: reduced, beforeOpen: stopReturnForFind,
   });
+  const historySearch = useBbFindHistory(chats, find.isOpen && find.query.trim() ? currentId : null, Boolean(open?.bbOlder));
   const findingChat = useRef<string | null>(null);
   // Decision 32: the main field is still only at «off» or the system's reduced motion; at «calm» it
   // keeps answering clicks and only its background drift stops.
@@ -267,11 +269,13 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     if (outgoingId) { captureNowRef.current(outgoingId); }
   }), [chats]);
 
+  const followsBb = Boolean(bridge.bbChat);
+  const legacyLoad = followsBb ? undefined : open?.load;
   useEffect(() => {
     if (!currentId) { return undefined; }
-    if (!chats.getState().chats[currentId]) { void chats.getState().load(currentId); }
+    if (!followsBb && !chats.getState().chats[currentId]) { void chats.getState().load(currentId); }
     return chats.getState().follow(currentId);
-  }, [chats, currentId, open?.load]);
+  }, [chats, currentId, followsBb, legacyLoad]);
 
   const pageVisible = usePageVisible();
   useEffect(() => {
@@ -366,6 +370,34 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     }
   };
 
+  const branchIds = useRef(new Map<string, string>());
+  async function branchFrom(message: KbMessage) {
+    if (!currentId || !bridge.bbChat || busy[message.id]) { return; }
+    const key = `${currentId}:${message.id}`;
+    const requestId = branchIds.current.get(key) ?? crypto.randomUUID();
+    branchIds.current.set(key, requestId);
+    setBusy((running) => ({ ...running, [message.id]: 'fork' }));
+    try {
+      const reply = await bridge.bbChat({ op: 'fork', chatId: currentId, messageId: message.id, requestId });
+      if (reply.kind === 'forked') {
+        branchIds.current.delete(key);
+        if (chats.getState().currentId === currentId) { chats.getState().open(reply.chatId); }
+      } else if (reply.kind === 'error') {
+        if (!reply.retainRequestId) { branchIds.current.delete(key); }
+        setNotice(reply.message);
+      }
+    } catch { setNotice('Couldn’t confirm this branch. Try the same message again.'); }
+    finally {
+      setBusy((running) => {
+        const next = { ...running };
+        delete next[message.id];
+        return next;
+      });
+    }
+  }
+  const native = open?.bbSource === 'bb';
+  const readOnly = open?.bbSource === 'legacy' || open?.bbSource === 'archive';
+
   const recording = !!(chat?.recording_material_id ?? summary?.recording_material_id);
   const discussFinding = chat?.discuss_finding ?? summary?.discuss_finding ?? null;
   const engine = chat?.engine ?? summary?.engine;
@@ -390,6 +422,10 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     if (openTabIds.length <= 2) { requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true })); }
   };
   return (
+    <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
+      hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
+        part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}
+      onUseSkill={(text) => composer.getState().push([{ kind: 'text', text }])}>{(capabilities) => (
     <section ref={scopeRef} className="kb-center" data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
       hidden={hidden} {...attachments.paneHandlers}>
       <SelectionProvider chatId={currentId}>
@@ -454,18 +490,25 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         }}>Load earlier messages</Button>}
         {chat && chat.messages.length > 0 && (
           <div className={`kb-chat__messages${enter}`}>
-            {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={questionActions(m)} />
+            {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={readOnly ? undefined : {
+              ...questionActions(m), onBranch: native ? () => void branchFrom(m) : undefined,
+              onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
+            }} />
               : m.role === 'system' ? <SystemMessage key={m.id} chatId={chat.id} message={m} />
                 : (
                   <AssistantMessage key={m.id} chatId={chat.id} message={m}
-                    frames={answerFrames.filter((frame) => frame.message_id === m.id)} actions={{
+                    frames={answerFrames.filter((frame) => frame.message_id === m.id)}
+                    frameReadOnly={readOnly} inlineTools={native || open?.bbSource === 'archive'} actions={{
                     busy: busy[m.id] ?? null,
                     error: actionError?.id === m.id ? actionError.text : null,
                     fix,
-                    onRegenerate: () => void act(m, 'regenerate'),
-                    onResume: () => void act(m, 'resume'),
+                    onRegenerate: native || readOnly ? undefined : () => void act(m, 'regenerate'),
+                    onResume: native || readOnly ? undefined : () => void act(m, 'resume'),
+                    onBranch: native && !activeWorking && m.parts.some((part) => part.type !== 'tool')
+                      ? () => void branchFrom(m) : undefined,
+                    onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
                     onSave: () => void act(m, 'save'),
-                    onCancelSave: () => {
+                    onCancelSave: native ? undefined : () => {
                       void (async () => {
                         const res = await chats.getState().stop(chat.id, m.id, 'shaping');
                         if (!res.ok && chats.getState().currentId === chat.id) { setNotice(res.error); }
@@ -486,7 +529,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       {/* B1 (decision 04 §4): back to the newest message — only once the user left the bottom;
           its landing's scroll event re-sticks streaming (the explicit return, not a forced pull). */}
       <ReturnToLatest visible={!find.isOpen && anchors.state.showReturn} onReturn={anchors.returnToLatest} />
-      <FindInChatPanel find={find} />
+      <FindInChatPanel find={find} history={historySearch} />
       </DitherStage>
       {discussFinding && !discussFinding.material_id && (
         <DiscussPaperBar
@@ -499,10 +542,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       </div>
       {chat && (open?.bbSource === 'bb' || open?.bbSource === 'archive') && !hidden &&
         <BbThreadActions key={chat.id} chatId={chat.id} cursor={chat.cursor} working={chat.state === 'answering'} archived={open.bbSource === 'archive'} />}
-      {chat && open?.bbSource === 'bb' && !hidden && <BbChatCapabilities chatId={chat.id} cursor={chat.cursor}
-        hasWorkspaceArtifacts={chat.messages.some(({ parts }) => parts.some((part) =>
-          part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}
-        onUseSkill={(text) => composer.getState().push([{ kind: 'text', text }])} />}
+      {capabilities}
       {open?.bbSource === 'legacy' || open?.bbSource === 'archive' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
       ) : <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
@@ -510,5 +550,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>
     </section>
+    )}</BbChatCapabilities>
   );
 }

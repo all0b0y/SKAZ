@@ -5,7 +5,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 from pydantic import TypeAdapter
@@ -173,7 +173,11 @@ class BbChatBindings:
         library_id = self._library()
         if request.search_rules is not None and request.search_rules.as_global:
             raise BbBindingConflict("BB_GLOBAL_SEARCH_RULES")
+        if (request.parent_chat_id is None) != (request.expected_parent_scope_revision is None):
+            raise BbBindingConflict("BB_BINDING_MISMATCH")
         with self.kb.db.write() as connection:
+            if request.expected_library_id not in (None, library_id) or library_id != self._library():
+                raise BbBindingConflict("BB_LIBRARY_MISMATCH")
             present = connection.execute(_SELECT + " WHERE b.chat_id = ?", (request.chat_id,)).fetchone()
             if present is not None:
                 actual = self.resolve(connection, request).binding
@@ -181,6 +185,21 @@ class BbChatBindings:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
                 return actual, False
             adoption = pending_adoption(connection, request.chat_id, library_id)
+            inherited = None
+            if request.parent_chat_id is not None:
+                if adoption is not None or request.search_rules is not None:
+                    raise BbBindingConflict("BB_BINDING_MISMATCH")
+                parent_row = self.row(connection, request.parent_chat_id)
+                parent = self._resolve(parent_row, require_access=True).binding
+                if (
+                    parent.project_id != request.project_id or parent.host_id != request.host_id
+                    or parent.provider_id != request.provider_id or parent.scope != request.scope
+                    or parent.library_id != library_id
+                ):
+                    raise BbBindingConflict("BB_BINDING_MISMATCH")
+                if parent.scope_revision != request.expected_parent_scope_revision:
+                    raise BbBindingConflict("BB_SCOPE_CHANGED")
+                inherited = replace(self.rules.chat(parent.chat_id), everywhere_once=False)
             if adoption is not None:
                 if request.scope != adoption.scope:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
@@ -209,7 +228,7 @@ class BbChatBindings:
                          recording_material_id=recording_id,
                          folder_ids=folders, unread=False, last_preview="", created_at=now, updated_at=now),
                     search_rules=(request.search_rules.initial(self.rules.global_rules())
-                                  if request.search_rules is not None else None),
+                                  if request.search_rules is not None else inherited),
                 )
             else:
                 connection.execute(

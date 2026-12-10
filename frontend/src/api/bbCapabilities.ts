@@ -17,10 +17,10 @@ export interface BbNativeAnswer {
   freeText?: string;
 }
 
-export type BbNativeInteraction =
+export type BbNativeInteraction = { messageId: string | null; itemId: string | null } & (
   | { kind: 'approval'; id: string; subject: BbNativeApprovalKind; detail: string | null;
     reason: string | null; decisions: ReadonlyArray<BbNativeDecision> }
-  | { kind: 'question'; id: string; questions: ReadonlyArray<BbNativeQuestion> };
+  | { kind: 'question'; id: string; questions: ReadonlyArray<BbNativeQuestion> });
 
 export interface BbTokenCounts {
   input: number | null;

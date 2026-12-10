@@ -58,7 +58,7 @@ from ..permissions.web_search import WebSearchRecord, WebSearchStore
 from ..service import KnowledgeService
 from ..store.database import MAX_DB_INT
 from ..study.service import StudyService
-from .chat_frames import list_answer_frames, pin_answer_frame
+from .chat_frames import list_answer_frames, pin_answer_frame, read_answer_frame
 from .deps import kb_call
 from .schemas import KbCitation, KbPageRef
 from .schemas_blocks import answer_block_part
@@ -147,6 +147,7 @@ class ChatRoute(APIRoute):
 
 router = APIRouter(prefix="/kb/chats", tags=["kb"], route_class=ChatRoute)
 router.add_api_route("/{chat_id}/answer-frames", list_answer_frames, methods=["GET"])
+router.add_api_route("/{chat_id}/messages/{message_id}/frames/{frame_id}", read_answer_frame, methods=["GET"])
 router.add_api_route(
     "/{chat_id}/messages/{message_id}/frames/{frame_id}/pin", pin_answer_frame, methods=["POST"],
 )
@@ -420,19 +421,20 @@ async def list_chats(chats: ChatsDep, q: Annotated[str | None, Query(max_length=
                      filter: KbChatFilter = "all", folder_id: str | None = None,
                      limit: Annotated[int, Query(ge=1, le=MAX_LIST)] = MAX_LIST,
                      paged: bool = False, after_key: str | None = None,
-                     after_id: str | None = None) -> list[KbChatSummary]:
+                     after_id: str | None = None, legacy_only: bool = False) -> list[KbChatSummary]:
     """Newest activity first; ``q`` searches chat titles and messages."""
     if (after_key is None) != (after_id is None):
         raise HTTPException(422, 'The cursor needs both its activity time and chat ID.')
     views = await chats.list_chats(query=q, filter=filter, folder_id=folder_id, limit=limit,
-                                  paged=paged or after_id is not None, after_key=after_key, after_id=after_id)
+                                  paged=paged or after_id is not None, after_key=after_key,
+                                  after_id=after_id, legacy_only=legacy_only)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return [summary(view, badges.get(view.chat.id)) for view in views]
 
 
 @router.get('/count')
-async def chat_count(chats: ChatsDep) -> int:
-    return await kb_call(chats.repo.count)
+async def chat_count(chats: ChatsDep, legacy_only: bool = False) -> int:
+    return await kb_call(chats.repo.count, legacy_only=legacy_only)
 
 
 @router.post("", status_code=201)
@@ -533,8 +535,9 @@ async def chat_list_events(chats: ChatsDep, after: After = 0, wait: Wait = 0,
 
 
 @router.get("/{chat_id}")
-async def read_chat(chat_id: str, chats: ChatsDep) -> KbChat:
-    return await kb_call(full_chat, chats.kb, await chats.get(chat_id), chats.study)
+async def read_chat(chat_id: str, chats: ChatsDep, legacy_only: bool = False) -> KbChat:
+    view = await (chats.get_legacy(chat_id) if legacy_only else chats.get(chat_id))
+    return await kb_call(full_chat, chats.kb, view, chats.study)
 
 
 @router.patch("/{chat_id}")

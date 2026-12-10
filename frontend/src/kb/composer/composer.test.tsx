@@ -22,6 +22,29 @@ const sentBody = (calls: Array<{ method: string; path: string; body?: unknown }>
 const notes = () => screen.queryAllByRole('note').map((n) => n.textContent ?? '');
 
 describe('Message field', () => {
+  it('lets the user queue three SDK messages in order while the first turn is active', async () => {
+    const user = userEvent.setup();
+    const { services } = renderKb({ world: chatWorld() });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const store = services.chats;
+    await waitFor(() => expect(store.getState().chats.c1?.chat?.messages.length).toBeGreaterThan(0));
+    const open = store.getState().chats.c1!;
+    const send = vi.fn<ReturnType<typeof store.getState>['send']>().mockResolvedValue({ ok: true, value: 'c1' });
+    act(() => store.setState({ send, chats: { ...store.getState().chats, c1: {
+      ...open, bbSource: 'bb', chat: { ...open.chat!, state: 'answering' },
+    } } }));
+    expect(screen.getByRole('button', { name: 'Stop the answer' })).toBeEnabled();
+    const editor = screen.getByTestId('message-input');
+    const questions = ['Read the next passage', 'Compare the two examples', 'List the sources'];
+    for (const question of questions) {
+      editor.textContent = question;
+      fireEvent.input(editor);
+      await user.click(screen.getByRole('button', { name: 'Queue message' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Stop the answer' })).toBeEnabled());
+    }
+    expect(send.mock.calls.map(([message]) => message.text)).toEqual(questions);
+  });
+
   beforeEach(() => { capture.stop.mockClear(); capture.cancel.mockClear(); });
 
   it('↑/↓ in the @ list keep the highlighted reference on screen (bug 8, 2026-10-26)', async () => {

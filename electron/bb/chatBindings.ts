@@ -23,7 +23,8 @@ export interface BbChatBindings {
   find(chatId: string): Promise<BbChatBinding | null>;
   adoption?(chatId: string): Promise<{ title: string; scope: BbChatScope } | null>;
   list(): Promise<Array<BbChatBinding>>;
-  bind(tuple: BbChatTuple & { title: string; scope: BbChatScope; model?: string; search_rules?: KbChatSearchRulesUpdate }): Promise<BbChatBinding>;
+  bind(tuple: BbChatTuple & { title: string; scope: BbChatScope; model?: string; search_rules?: KbChatSearchRulesUpdate;
+    parent_chat_id?: string; expected_parent_scope_revision?: string; expected_library_id?: string }): Promise<BbChatBinding>;
   authorize(binding: BbChatBinding, requestId: string): Promise<void>;
   archive(binding: BbChatBinding): Promise<void>;
   restore(binding: BbChatBinding): Promise<void>;

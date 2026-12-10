@@ -19,6 +19,31 @@ function page(messages: Array<KbMessage>, earlier: boolean): BbChatResponse {
 }
 
 describe('saving an answer reads and verifies its own SDK history', () => {
+  it('merges native answer fragments across pages and preserves a previously saved fragment ID', async () => {
+    const user = message('u', 1, 'user', 'My question.');
+    const answer = (id: string, seq: number, text: string, beforePartial: boolean) => ({
+      ...message('bb-turn:answer', seq, 'assistant', text), bbAssistant: {
+        turnId: 'answer', beforePartial, fragments: [{ id, sourceSeqStart: seq, sourceSeqEnd: seq,
+          partStart: 0, partEnd: 1 }],
+      },
+    });
+    const older = answer('native:first', 2, 'The first source ⟦m:mat-example:1⟧. ', false);
+    const latest = answer('native:last', 3, 'The second source ⟦m:mat-example:2⟧.', true);
+    const dispatch = vi.fn(async (r: BbChatRequest) => r.op === 'snapshot' && r.before
+      ? page([user, older], false) : page([latest], true));
+    const request = vi.fn().mockResolvedValueOnce(binding).mockResolvedValueOnce({ id: 'page' });
+    const result = await bbChatContent({ op: 'saveAnswer', chatId: 'chat', messageId: 'native:first' },
+      dispatch, { request }, { getSession: () => session });
+    expect(result).toMatchObject({ kind: 'saved', page: { id: 'page' } });
+    expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/save-answer', expect.objectContaining({
+      message_id: 'bb-turn:answer', aliases: ['native:first', 'native:last'], messages: [
+        expect.objectContaining({ message_id: 'u' }),
+        expect.objectContaining({ message_id: 'bb-turn:answer', reply_to: 'u',
+          text: 'The first source ⟦m:mat-example:1⟧. The second source ⟦m:mat-example:2⟧.' }),
+      ],
+    }));
+  });
+
   it('passes the selected answer with its genuine preceding question across overlapping pages', async () => {
     const answer = message('a', 2, 'assistant', 'A checked answer.');
     const user = message('u', 1, 'user', 'My question.');

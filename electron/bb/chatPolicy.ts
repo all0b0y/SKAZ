@@ -16,7 +16,7 @@ interface InputRecord {
   unknown; prefer?: unknown; providerId?: unknown; queuedId?: unknown; quotes?: unknown; reasoning?: unknown;
   requestId?: unknown; scope?: unknown; search?: unknown; searchRules?: unknown; seg?: unknown; selection?:
   unknown; source?: unknown; sources?: unknown; sources_only?: unknown; text?: unknown; text_only?: unknown;
-  throughSeq?: unknown; title?: unknown; type?: unknown; web?: unknown;
+  title?: unknown; type?: unknown; web?: unknown;
 }
 const record = (value: unknown): value is InputRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const fields = (value: InputRecord, keys: Array<string>) => Object.keys(value).every((key) => keys.includes(key));
@@ -99,8 +99,9 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
     case 'snapshot': return fields(value, ['op', 'chatId', 'before']) && (value.before === undefined
       || (record(value.before) && fields(value.before, ['anchorSeq', 'anchorId'])
          && count(value.before.anchorSeq) && id(value.before.anchorId)));
-    case 'queue': case 'retry': case 'stop': case 'archive': case 'restore': case 'markRead': case 'saveChat':
+    case 'queue': case 'stop': case 'archive': case 'restore': case 'markRead': case 'saveChat':
       return fields(value, ['op', 'chatId']);
+    case 'retry': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
     case 'deleteArchived': return fields(value, ['op', 'chatId', 'confirmed']) && value.confirmed === true;
     case 'saveAnswer': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
     case 'export': return fields(value, ['op', 'chatId', 'format']) && value.format === 'markdown';
@@ -109,9 +110,9 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
       && optionalText(value.model, 192) && optionalText(value.reasoning, 48);
     case 'rename': return fields(value, ['op', 'chatId', 'title']) && text(value.title, 200) && value.title.trim().length > 0;
     case 'pin': return fields(value, ['op', 'chatId', 'pinned']) && typeof value.pinned === 'boolean';
-    case 'fork': return fields(value, ['op', 'chatId', 'requestId', 'throughSeq'])
+    case 'fork': return fields(value, ['op', 'chatId', 'requestId', 'messageId'])
       && typeof value.requestId === 'string' && requestId.test(value.requestId)
-      && (value.throughSeq === undefined || count(value.throughSeq));
+      && (value.messageId === undefined || id(value.messageId));
     case 'queueDelete': case 'queueSend': return fields(value, ['op', 'chatId', 'queuedId']) && id(value.queuedId);
     default: return false;
   }

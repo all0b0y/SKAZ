@@ -1,4 +1,5 @@
-import type { BbChatRequest, BbChatResponse } from '../../api/bbChat';
+import type { BbChatAssistant, BbChatMessage, BbChatMessageFragment, BbChatRequest, BbChatResponse } from '../../api/bbChat';
+import type { KbMessage, KbMessagePart } from '../../api/kb/types.gen';
 
 export type BbChatInvoke = (request: BbChatRequest) => Promise<BbChatResponse>;
 
@@ -15,4 +16,95 @@ export function createBbChatClient(invoke: BbChatInvoke) {
     if (reply.kind === 'error') { throw new BbChatActionError(reply.code, reply.message, reply.retainRequestId); }
     return reply;
   } };
+}
+
+interface FragmentParts {
+  source: BbChatMessageFragment;
+  parts: Array<KbMessagePart>;
+}
+
+function fragment(value: unknown): value is BbChatMessageFragment {
+  return value !== null && typeof value === 'object' && 'id' in value && typeof value.id === 'string'
+    && (!('callId' in value) || value.callId === undefined || typeof value.callId === 'string')
+    && 'sourceSeqStart' in value && Number.isSafeInteger(value.sourceSeqStart)
+    && 'sourceSeqEnd' in value && Number.isSafeInteger(value.sourceSeqEnd)
+    && 'partStart' in value && Number.isSafeInteger(value.partStart)
+    && 'partEnd' in value && Number.isSafeInteger(value.partEnd);
+}
+
+export function assistantTurn(message: KbMessage): BbChatAssistant | undefined {
+  if (!('bbAssistant' in message)) { return; }
+  const turn = message.bbAssistant;
+  if (turn === null || typeof turn !== 'object' || !('turnId' in turn) || typeof turn.turnId !== 'string'
+    || !('fragments' in turn) || !Array.isArray(turn.fragments) || !turn.fragments.every(fragment)) { return; }
+  return { turnId: turn.turnId, fragments: turn.fragments, beforePartial: 'beforePartial' in turn && turn.beforePartial === true };
+}
+
+function partsOf(message: KbMessage, turn: BbChatAssistant): Array<FragmentParts> {
+  return turn.fragments.flatMap((source) => {
+    const { partStart, partEnd } = source;
+    return partStart < 0 || partEnd < partStart || partEnd > message.parts.length ? [] : [{ source, parts: message.parts.slice(partStart, partEnd) }];
+  });
+}
+
+function withParts(message: KbMessage, turn: BbChatAssistant, rows: Array<FragmentParts>): BbChatMessage {
+  const parts: Array<KbMessagePart> = [];
+  const fragments = rows.map(({ source, parts: body }) => {
+    const partStart = parts.length;
+    for (const part of body) { parts.push(part); }
+    return { ...source, partStart, partEnd: parts.length };
+  });
+  return { ...message, seq: fragments[0]?.sourceSeqStart ?? message.seq, parts, bbAssistant: { ...turn, fragments } };
+}
+
+function joinTurn(older: KbMessage, current: KbMessage): BbChatMessage {
+  const oldTurn = assistantTurn(older);
+  const nextTurn = assistantTurn(current);
+  if (!oldTurn || !nextTurn || oldTurn.turnId !== nextTurn.turnId) { return current; }
+  const rows = new Map<string, FragmentParts>();
+  function add(row: FragmentParts) {
+    const key = row.source.callId ? `call:${row.source.callId}` : `row:${row.source.id}`;
+    const prior = rows.get(key);
+    if (row.source.callId && prior) {
+      const earliest = prior.source.sourceSeqStart <= row.source.sourceSeqStart ? prior.source : row.source;
+      rows.set(key, { parts: row.parts, source: { ...earliest, sourceSeqEnd: Math.max(prior.source.sourceSeqEnd, row.source.sourceSeqEnd) } });
+    } else { rows.set(key, row); }
+  }
+  for (const row of partsOf(older, oldTurn)) { add(row); }
+  for (const row of partsOf(current, nextTurn)) { add(row); }
+  const ordered = [...rows.values()].sort((a, b) => a.source.sourceSeqStart - b.source.sourceSeqStart);
+  return withParts({ ...current, created_at: older.created_at < current.created_at ? older.created_at : current.created_at,
+    saved_page_id: current.saved_page_id ?? older.saved_page_id }, {
+    ...nextTurn, beforePartial: oldTurn.beforePartial === true && nextTurn.beforePartial === true,
+  }, ordered);
+}
+
+/** Join adjacent native pages, retaining the latest version of each overlapping row. */
+export function mergeBbChatMessages(older: ReadonlyArray<KbMessage>, current: ReadonlyArray<KbMessage>): Array<BbChatMessage> {
+  const messages = new Map(older.map((message) => [message.id, message]));
+  for (const message of current) {
+    const earlier = messages.get(message.id);
+    messages.set(message.id, earlier ? joinTurn(earlier, message) : message);
+  }
+  return [...messages.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/** Keep previously loaded history while replacing the latest native snapshot window. */
+export function refreshBbChatMessages(previous: ReadonlyArray<KbMessage>, latest: ReadonlyArray<KbMessage>): Array<BbChatMessage> {
+  if (!latest.length) { return [...previous]; }
+  const currentById = new Map(latest.map((message) => [message.id, message]));
+  const floor = latest.reduce((min, message) => Math.min(min, message.seq), Number.POSITIVE_INFINITY);
+  const prefix = previous.flatMap((message) => {
+    const current = currentById.get(message.id);
+    if (!current) { return message.seq < floor ? [message] : []; }
+    const oldTurn = assistantTurn(message);
+    const nextTurn = assistantTurn(current);
+    if (!oldTurn || !nextTurn?.beforePartial || oldTurn.turnId !== nextTurn.turnId) { return []; }
+    const currentStart = nextTurn.fragments[0]?.sourceSeqStart ?? current.seq;
+    const currentCalls = new Set(nextTurn.fragments.map(({ callId }) => callId));
+    const earlier = partsOf(message, oldTurn).filter(({ source }) => source.sourceSeqEnd < currentStart
+      || (source.callId !== undefined && currentCalls.has(source.callId) && source.sourceSeqStart < currentStart));
+    return earlier.length ? [withParts(message, oldTurn, earlier)] : [];
+  });
+  return mergeBbChatMessages(prefix, latest);
 }

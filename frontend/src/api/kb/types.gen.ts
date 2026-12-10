@@ -233,6 +233,7 @@ export interface KbAnswerFrame {
   label: string;
   timestamp_ms: number;
   pinned: boolean;
+  retained?: boolean;
 }
 
 export interface KbArea {
@@ -2243,6 +2244,13 @@ export interface KbRestoredFragment {
   restored_at: string;
 }
 
+export interface KbRetainedAnswerFrame {
+  frame_id: string;
+  media_type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  data: string;
+  size: number;
+}
+
 /** The web rules applied to a search (also on its card). */
 export interface KbRulesInForce {
   never: Array<string>;
@@ -3387,7 +3395,7 @@ export interface KbEndpoints {
   };
   "GET /kb/chats": {
     path: Record<string, never>;
-    query: { q?: string | null; filter?: "all" | "pinned" | "recording"; folder_id?: string | null; limit?: number; paged?: boolean; after_key?: string | null; after_id?: string | null };
+    query: { q?: string | null; filter?: "all" | "pinned" | "recording"; folder_id?: string | null; limit?: number; paged?: boolean; after_key?: string | null; after_id?: string | null; legacy_only?: boolean };
     body: never;
     response: Array<KbChatSummary>;
     status: 200;
@@ -3401,7 +3409,7 @@ export interface KbEndpoints {
   };
   "GET /kb/chats/count": {
     path: Record<string, never>;
-    query: Record<string, never>;
+    query: { legacy_only?: boolean };
     body: never;
     response: number;
     status: 200;
@@ -3429,7 +3437,7 @@ export interface KbEndpoints {
   };
   "GET /kb/chats/{chat_id}": {
     path: { chat_id: string };
-    query: Record<string, never>;
+    query: { legacy_only?: boolean };
     body: never;
     response: KbChat;
     status: 200;
@@ -3488,6 +3496,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbLocalResultFile;
+    status: 200;
+  };
+  "GET /kb/chats/{chat_id}/messages/{message_id}/frames/{frame_id}": {
+    path: { chat_id: string; message_id: string; frame_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbRetainedAnswerFrame;
     status: 200;
   };
   "POST /kb/chats/{chat_id}/messages/{message_id}/frames/{frame_id}/pin": {

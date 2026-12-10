@@ -214,7 +214,7 @@ function Overview() {
 }
 
 function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: string; materialsHere: boolean }) {
-  const { library: store } = useServices();
+  const { bridge, chats, composer, library: store, ui } = useServices();
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -237,6 +237,14 @@ function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: s
   const remove = async () => {
     const result = await store.getState().deleteFolder(folder.id);
     if (!result.ok) { setError(result.error); }
+  };
+
+  const ask = () => {
+    chats.getState().open(null, { id: folder.id, name: folder.name });
+    const view = ui.getState();
+    view.showCenter('chat');
+    if (view.docExpanded) { view.toggleDocExpanded(); }
+    composer.getState().push([], { focus: true });
   };
 
   return (
@@ -268,6 +276,7 @@ function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: s
               anchorRef={moreRef}
               label={`Folder ${folder.name}`}
               items={[
+                ...(bridge.bbChat ? [{ id: 'ask', label: 'Ask in this folder', icon: 'chats' as const, onSelect: ask }] : []),
                 { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => setRenaming(true) },
                 {
                   id: 'delete', label: 'Delete', icon: 'trash', danger: true,

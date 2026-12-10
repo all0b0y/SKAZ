@@ -50,6 +50,33 @@ const globalInput = () => screen.findByRole('combobox', { name: 'Search the wiki
 const globalDialog = () => screen.queryByRole('dialog', { name: 'Search' });
 
 describe('find in the open ChatView', () => {
+  it('searches an earlier SDK page without a manual Load earlier click', async () => {
+    const user = userEvent.setup();
+    const { services } = renderKb({ world: chatWorld(), prefs: { motion: 'off' } });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const scroll = await screen.findByRole('log', { name: 'Conversation' });
+    const store = services.chats;
+    await waitFor(() => expect(store.getState().chats.c1?.chat?.messages.length).toBeGreaterThan(0));
+    const existing = store.getState().chats.c1!;
+    const chat = existing.chat!;
+    const marker = 'specific-older-phrase';
+    const older = chatMessage('older', 0, 'user', chat.created_at, [{ type: 'text', text: marker }]);
+    const loadOlder = vi.fn(async (id: string) => {
+      const entries = store.getState().chats;
+      store.setState({ chats: { ...entries, [id]: {
+        ...entries[id]!, bbOlder: null, chat: { ...chat, messages: [older, ...chat.messages] },
+      } } });
+      return { ok: true as const, value: undefined };
+    });
+    act(() => store.setState({ loadOlder, chats: { ...store.getState().chats, c1: {
+      ...existing, bbOlder: { anchorSeq: 12, anchorId: 'cursor' }, bbSource: 'bb',
+    } } }));
+    const input = findFrom(scroll);
+    fireEvent.change(input, { target: { value: marker } });
+    await waitFor(() => expect(loadOlder).toHaveBeenCalledExactlyOnceWith('c1'));
+    await waitFor(() => expect(status()).toHaveTextContent('Match 1 of 1'));
+  });
+
   it('reveals each range within one long reply and restores the starting position and selection on Escape', async () => {
     const user = userEvent.setup();
     const world = chatWorld();

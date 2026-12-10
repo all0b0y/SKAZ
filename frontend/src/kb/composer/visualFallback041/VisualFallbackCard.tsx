@@ -29,6 +29,7 @@ export function VisualFallbackCard({
 }: VisualFallbackCardProps) {
   const unsupported = seam.unsupported;
   if (!unsupported) { return null; }
+  const transcript = unsupported.sourceKind === 'video_link' || unsupported.sourceKind === 'local_video';
 
   return (
     <section
@@ -63,7 +64,7 @@ export function VisualFallbackCard({
             disabled={busy}
             onClick={onContinueTextOnly}
           >
-            Continue with text only
+            {transcript ? 'Continue with transcript only' : 'Continue with text only'}
           </Button>
         )}
       </div>

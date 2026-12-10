@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.markdown.source import FragmentInput
+from skaz.knowledge.markdown.source import FragmentInput, Origin
 
 from .test_bb_chat_mcp import CONTROL, MAIN, _binding, _control, _mcp, _tuple, client  # noqa: F401
 
@@ -246,7 +246,7 @@ async def test_packaged_bb_visual_preflight_does_not_probe_legacy(
     folder = kb.create_folder("Strictly scoped source")
     video = kb.create_material(folder.id, "Video transcript", "video_link", [
         FragmentInput(text="Visible transcript.", start_ms=0, end_ms=1000),
-    ]).manifest.id
+    ], origin=Origin(type="url", url="https://www.youtube.com/watch?v=abcdefghijk")).manifest.id
     binding = (await client.get(f"{CONTROL}/bindings/{fields['chat_id']}", headers=MAIN)).json()
     restricted = await _control(client, "scope", {
         **fields, "expected_scope_revision": binding["scope_revision"],
@@ -272,3 +272,12 @@ async def test_packaged_bb_visual_preflight_does_not_probe_legacy(
     assert visual.status_code == 200, result
     assert result["requires_visual"] is True and result["supported"] is False
     assert result["text_only_available"] and result["draft_preserved"]
+    removed_source = kb.create_material(folder.id, "Previously transcribed video", "video_link", [
+        FragmentInput(text="The user's transcript is still readable.", start_ms=0, end_ms=1000),
+    ]).manifest.id
+    former_video = await client.post(url, headers=MAIN, json={
+        **plain, "text": "Look at the video frame at 0:01", "context": {"open_material_id": removed_source},
+    })
+    assert former_video.status_code == 200, former_video.text
+    missing = former_video.json()
+    assert missing["requires_visual"] and not missing["supported"] and missing["text_only_available"]

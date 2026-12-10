@@ -1326,6 +1326,8 @@ class VisualSourcePreparer:
         self,
         material_id: str,
         frame_id_or_timestamp_ms: str | int,
+        *,
+        max_bytes: int = MAX_IMAGE_BYTES,
     ) -> PreparedVisual:
         """Read a persisted cited/pinned frame back with authorized path verification."""
         files = self._material_files(material_id)
@@ -1344,22 +1346,32 @@ class VisualSourcePreparer:
         )
         if record is None:
             raise NotFound("Retained video frame not found.")
-        frames_dir = (files.directory / SERVICE_DIR / FRAMES_DIR).resolve(strict=True)
+        frames_dir = files.directory.resolve(strict=True) / SERVICE_DIR / FRAMES_DIR
+        if frames_dir.resolve(strict=True) != frames_dir or Path(record.file_name).name != record.file_name:
+            raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
         candidate = files.directory / SERVICE_DIR / FRAMES_DIR / record.file_name
         if candidate.is_symlink():
             raise VisualSourceUnsupported("unauthorized_path", "Retained frame cannot be a symbolic link.")
         resolved = candidate.resolve(strict=True)
         if resolved.parent != frames_dir:
             raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
-        data = resolved.read_bytes()
-        header = inspect_image_bytes(data)
+        with os.fdopen(os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+                raise NotFound("Retained video frame not found.")
+            data = stream.read(max_bytes + 1)
+        header = inspect_image_bytes(data, max_bytes=max_bytes)
+        digest = content_hash(data)
+        if (digest != record.sha256 or header.media_type != record.media_type
+                or header.width != record.width or header.height != record.height):
+            raise NotFound("Retained video frame not found.")
         return PreparedVisual(
             locator=record.locator,
             data=data,
             media_type=header.media_type,
             width=header.width,
             height=header.height,
-            sha256=content_hash(data),
+            sha256=digest,
             retention_permitted=True,
         )
 

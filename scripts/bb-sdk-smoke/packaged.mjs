@@ -10,9 +10,10 @@ import { assertPackagedBootstrap } from './packaged-bootstrap.mjs';
 
 const [appPath, receiptRoot, setupArgument] = process.argv.slice(2);
 assert.ok(appPath && receiptRoot,
-  'Usage: node scripts/bb-sdk-smoke/packaged.mjs <SKAZ.app> <receipt directory> [--install-opencode | OpenCode executable]');
+  'Usage: node scripts/bb-sdk-smoke/packaged.mjs <SKAZ.app> <receipt directory> [--install-codex | --install-opencode | OpenCode executable]');
 const installOpenCode = setupArgument === '--install-opencode';
-const openCodeExecutable = installOpenCode ? undefined : setupArgument;
+const installCodex = setupArgument === '--install-codex';
+const openCodeExecutable = installOpenCode || installCodex ? undefined : setupArgument;
 assert.equal(process.platform, 'darwin');
 const support = await realpath(appPath);
 assert.ok(!support.startsWith('/Applications/'), 'Pass the new build outside /Applications');
@@ -42,7 +43,7 @@ const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: profileRoot, SHELL: '
   PATH: `${bins}:/usr/bin:/bin:/usr/sbin:/sbin`, XDG_DATA_HOME: join(home, 'xdg-data'),
   XDG_CONFIG_HOME: join(home, 'xdg-config'), XDG_CACHE_HOME: join(home, 'xdg-cache'),
   HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy,
-  NO_PROXY: installOpenCode ? '127.0.0.1,localhost,registry.npmjs.org' : '127.0.0.1,localhost',
+  NO_PROXY: installOpenCode || installCodex ? '127.0.0.1,localhost,registry.npmjs.org' : '127.0.0.1,localhost',
   NODE_USE_ENV_PROXY: '1' };
 const executable = join(support, 'Contents/MacOS/SKAZ');
 const resources = join(support, 'Contents/Resources');
@@ -225,6 +226,18 @@ async function launch(label) {
         assert.equal(binary.mode & 0o777, 0o700);
         providerSetup = 'OpenCode installed in the disposable SKAZ profile';
       }
+      if (installCodex) {
+        const privateCodex = join(profile, 'bb-provider-tools/bin/codex');
+        await assert.rejects(lstat(privateCodex), { code: 'ENOENT' });
+        const codex = page.locator('.kb-agentcards > [data-engine="codex"]');
+        await codex.getByRole('button', { name: 'Install', exact: true }).click();
+        const setupNow = codex.getByRole('button', { name: 'Sign in', exact: true });
+        const restartNeeded = codex.getByText('Restart to check', { exact: true });
+        await setupNow.or(restartNeeded).first().waitFor({ timeout: 195_000 });
+        assert.ok((await realpath(privateCodex)).startsWith(join(profile, 'bb-provider-tools') + '/'));
+        await run('/usr/bin/codesign', ['--verify', '--strict', privateCodex]);
+        providerSetup = 'Codex installed in the disposable SKAZ profile';
+      }
       if (openCodeExecutable) {
         await verifyOpenCodeSetup(page);
         providerSetup = 'OpenCode native setup opened and cancelled';
@@ -239,6 +252,26 @@ async function launch(label) {
       await page.getByRole('heading', { name: 'Choose an agent' }).waitFor();
       await verifyOpenCodeSetup(page);
       providerSetup = 'OpenCode private 2.4.5 detected after restart, native setup opened and cancelled';
+    }
+    if (label === 'restart' && installCodex) {
+      const detected = await waitFor(async () => {
+        const reply = await page.evaluate(() => window.skaz.bbProvider({ action: 'statuses', providerId: 'codex' }));
+        return reply.providers?.[0]?.health === 'unauthenticated' && reply.providers[0].version === '0.175.0'
+          && reply.providers[0].canSignIn;
+      }, 'private unsigned-in Codex retained on restart');
+      assert.equal(detected, true);
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('heading', { name: 'Choose an agent' }).waitFor();
+      const codex = page.locator('.kb-agentcards > [data-engine="codex"]');
+      const signIn = codex.getByRole('button', { name: 'Sign in', exact: true });
+      await signIn.waitFor();
+      assert.equal(await signIn.isEnabled(), false);
+      await codex.getByRole('checkbox').check();
+      assert.equal(await signIn.isEnabled(), true);
+      const refused = await page.evaluate(() => window.skaz.bbProvider({ action: 'startSignIn', providerId: 'codex', consent: false }));
+      assert.equal(refused.ok, false);
+      assert.match(refused.error, /confirm how codex uses/iu);
+      providerSetup = 'Codex private 0.175.0 detected after restart, native sign-in requires consent';
     }
     const bootstrap = await assertPackagedBootstrap(page, profile, label);
     const sdk = await waitFor(async () => {
