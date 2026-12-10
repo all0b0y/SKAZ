@@ -1662,6 +1662,12 @@ export interface KbMaterialRepeats {
   checked_at: string | null;
 }
 
+export interface KbMaterialSavedFrame {
+  frame_id: string;
+  timestamp_ms: number;
+  pinned: boolean;
+}
+
 export interface KbMaterialSummary {
   id: string;
   title: string;
@@ -4373,6 +4379,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbMaterialRepeats;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/saved-frames": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: Array<KbMaterialSavedFrame>;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/saved-frames/{frame_id}": {
+    path: { material_id: string; frame_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbRetainedAnswerFrame;
     status: 200;
   };
   "GET /kb/materials/{material_id}/share-file": {

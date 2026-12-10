@@ -86,6 +86,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/notifications\/[^/]+\/(?:resolve|dismiss)$/ },
   { method: 'POST', pattern: /^\/kb\/notifications\/read$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/corrections$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/saved-frames$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/saved-frames\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/excluded$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/excluded\/\d+\/restore$/ },
   { method: 'GET', pattern: /^\/kb\/search$/ },

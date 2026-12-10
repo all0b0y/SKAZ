@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KbAnswerFrame } from '../../../api/kb/types.gen';
-import { formatTimecode } from '../../../lib/time';
 import { errorText, KbApiError } from '../../api/client';
 import { useServices } from '../../state/context';
 import { Button } from '../../ui';
+import { frameTime, SavedFramePreview } from './SavedFramePreview';
 
 const EMPTY_FRAMES: ReadonlyArray<KbAnswerFrame> = [];
 
@@ -21,9 +21,6 @@ export function useAnswerFrames(chatId: string | null, completedAnswerId: string
   }, [client, chatId, completedAnswerId]);
   return snapshot && snapshot.chatId === chatId ? snapshot.frames : EMPTY_FRAMES;
 }
-
-const frameTime = (frame: KbAnswerFrame): string =>
-  `${formatTimecode(frame.timestamp_ms)}.${String(frame.timestamp_ms % 1000).padStart(3, '0')}`;
 
 export function AnswerFrames({ chatId, frames, readOnly = false }: {
   chatId: string;
@@ -43,71 +40,12 @@ export function AnswerFrames({ chatId, frames, readOnly = false }: {
   );
 }
 
-const PREVIEW_BYTES = 8 * 1024 * 1024;
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-
 function SavedFrame({ chatId, frame }: { chatId: string; frame: KbAnswerFrame }) {
   const { client } = useServices();
-  const current = useRef(true);
-  const objectUrl = useRef<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const time = frameTime(frame);
-  useEffect(() => {
-    current.current = true;
-    return () => {
-      current.current = false;
-      if (objectUrl.current) { URL.revokeObjectURL(objectUrl.current); objectUrl.current = null; }
-    };
-  }, []);
-
-  async function preview() {
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-      objectUrl.current = null;
-      setPreviewUrl(null);
-      return;
-    }
-    if (busy) { return; }
-    setBusy(true);
-    setError(null);
-    try {
-      const image = await client.call('GET /kb/chats/{chat_id}/messages/{message_id}/frames/{frame_id}', {
-        path: { chat_id: chatId, message_id: frame.message_id, frame_id: frame.frame_id },
-      });
-      if (!current.current) { return; }
-      if (image.frame_id !== frame.frame_id || !IMAGE_TYPES.has(image.media_type)
-        || !Number.isSafeInteger(image.size) || image.size <= 0 || image.size > PREVIEW_BYTES
-        || image.data.length !== 4 * Math.ceil(image.size / 3)) {
-        throw new Error('The saved frame is unavailable.');
-      }
-      const bytes = Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0));
-      if (bytes.length !== image.size) { throw new Error('The saved frame is unavailable.'); }
-      const url = URL.createObjectURL(new Blob([bytes], { type: image.media_type }));
-      objectUrl.current = url;
-      setPreviewUrl(url);
-    } catch (error_) {
-      if (current.current) { setError(errorText(error_)); }
-    } finally {
-      if (current.current) { setBusy(false); }
-    }
-  }
-
-  return (
-    <div>
-      <div className="kb-msg__actions">
-        <span className="kb-msg__note">{frame.label} · {time}</span>
-        <Button size="sm" variant="quiet" busy={busy} disabled={busy} aria-expanded={previewUrl !== null}
-          aria-label={`${previewUrl ? 'Hide' : 'Show'} saved frame at ${time}`} onClick={() => void preview()}>
-          {previewUrl ? 'Hide frame' : 'Show saved frame'}
-        </Button>
-      </div>
-      {previewUrl && <img src={previewUrl} alt={`${frame.label} at ${time}`}
-        style={{ maxWidth: '100%', maxHeight: '20rem' }} />}
-      {error && <p className="kb-inline-error kb-inline-error--flat kb-msg__error" role="alert">{error}</p>}
-    </div>
-  );
+  return <SavedFramePreview frameId={frame.frame_id} timestampMs={frame.timestamp_ms} title={frame.label}
+    load={() => client.call('GET /kb/chats/{chat_id}/messages/{message_id}/frames/{frame_id}', {
+      path: { chat_id: chatId, message_id: frame.message_id, frame_id: frame.frame_id },
+    })} />;
 }
 
 function PinFrame({ chatId, frame }: { chatId: string; frame: KbAnswerFrame }) {
@@ -117,7 +55,7 @@ function PinFrame({ chatId, frame }: { chatId: string; frame: KbAnswerFrame }) {
   const [pinned, setPinned] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const time = frameTime(frame);
+  const time = frameTime(frame.timestamp_ms);
   const done = pinned || frame.pinned;
 
   async function pin() {

@@ -7,11 +7,12 @@ from typing import Annotated, cast
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from ..errors import KnowledgeError
+from ..errors import KnowledgeError, NotFound
 from ..library.library import INBOX_ID
 from ..sources.intake import SourceRejected
 from ..sources.links import LinkInfo, classify_offline
 from ..sources.native_intake041 import MAX_IMAGE_BYTES
+from ..sources.saved_frames import read_saved_frame, saved_frames_for_material
 from ..sources.service import GuardReport, IntakeResult, SourceService, location_label
 from ..sources.web_page import WebPageUnavailable
 from ..speech.service import SpeechInvalid, SpeechService, SpeechView
@@ -33,7 +34,9 @@ from .schemas_sources import (
     KbMaterialAdded,
     KbMaterialDisplay,
     KbMaterialGuard,
+    KbMaterialSavedFrame,
     KbRestoredFragment,
+    KbRetainedAnswerFrame,
     KbWebPageUnavailable,
 )
 from .schemas_wiki2 import KbPageFile
@@ -54,6 +57,39 @@ async def material_display(material_id: str, request: Request,
         return KbMaterialDisplay(format='document', content=html, page_count=count)
     kind, content = await kb_call(get_sources(request).display_content, material_id)
     return KbMaterialDisplay.model_validate({"format": kind, "content": content})
+
+
+_MAX_FRAME_PREVIEW_BYTES = 8 * 1024 * 1024
+
+
+def _saved_frame_list(sources: SourceService, material_id: str) -> list[KbMaterialSavedFrame]:
+    with sources.kb.writing(), sources.kb.db.read():
+        frames, _ = saved_frames_for_material(sources, material_id)
+        return [KbMaterialSavedFrame(frame_id=frame.frame_id, timestamp_ms=frame.locator.timestamp_ms,
+                                     pinned="pinned" in frame.retained_because)
+                for frame in frames if frame.locator.timestamp_ms is not None]
+
+
+@router.get("/kb/materials/{material_id}/saved-frames")
+async def material_saved_frames(material_id: str, request: Request) -> list[KbMaterialSavedFrame]:
+    """Metadata for previously retained frames of this linked video."""
+    return await kb_call(_saved_frame_list, get_sources(request), material_id)
+
+
+def _saved_frame_preview(sources: SourceService, material_id: str, frame_id: str) -> KbRetainedAnswerFrame:
+    with sources.kb.writing(), sources.kb.db.read():
+        frames, _ = saved_frames_for_material(sources, material_id)
+        frame = next((candidate for candidate in frames if candidate.frame_id == frame_id), None)
+        if frame is None:
+            raise NotFound("Saved frame not found.")
+        image = read_saved_frame(sources, material_id, frame, max_bytes=_MAX_FRAME_PREVIEW_BYTES)
+        return KbRetainedAnswerFrame.from_visual(frame_id, image)
+
+
+@router.get("/kb/materials/{material_id}/saved-frames/{frame_id}")
+async def material_saved_frame(material_id: str, frame_id: str, request: Request) -> KbRetainedAnswerFrame:
+    """Read one exact, validated picture from this material's local retained-frame store."""
+    return await kb_call(_saved_frame_preview, get_sources(request), material_id, frame_id)
 
 
 @router.get("/kb/materials/{material_id}/share-file")

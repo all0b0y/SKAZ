@@ -38,7 +38,7 @@ from ...media_source import InvalidMediaSource, VideoPlatform, VideoSource, vide
 from ..errors import KnowledgeError, NotFound
 from ..ids import utc_now
 from ..library.fsio import dump_json, read_json, write_atomic
-from ..library.layout import SERVICE_DIR
+from ..library.layout import MATERIAL_MANIFEST, SERVICE_DIR
 from ..library.library import MaterialFiles
 from ..markdown.source import Fragment
 from ..service import KnowledgeService
@@ -58,6 +58,7 @@ DEFAULT_SEARCH_PDF_PAGES = 3
 MAX_REQUESTED_VIDEO_FRAMES = 4
 FRAMES_DIR = "frames"
 FRAMES_INDEX_FILE = "frames.json"
+MAX_FRAMES_INDEX_BYTES = 16 * 1024 * 1024
 
 LOCAL_VIDEO_AUDIO_ONLY_NOTICE = "SKAZ transcribes the audio only. It doesn’t save the video or its frames."
 TEXT_ONLY_DISCLOSURE = "Text only · Image not analysed"
@@ -1136,9 +1137,23 @@ class VisualSourcePreparer:
 
     @staticmethod
     def _read_retained_index(directory: Path) -> RetainedFramesFile:
-        path = directory / SERVICE_DIR / FRAMES_INDEX_FILE
+        service = directory / SERVICE_DIR
         try:
-            return RetainedFramesFile.model_validate(read_json(path))
+            parent = os.open(service, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                descriptor = os.open(
+                    FRAMES_INDEX_FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent,
+                )
+                with os.fdopen(descriptor, "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_FRAMES_INDEX_BYTES:
+                        raise ValueError("Invalid retained frames index")
+                    raw = stream.read(MAX_FRAMES_INDEX_BYTES + 1)
+                    if len(raw) > MAX_FRAMES_INDEX_BYTES:
+                        raise ValueError("Retained frames index exceeds the reading limit")
+            finally:
+                os.close(parent)
+            return RetainedFramesFile.model_validate_json(raw)
         except FileNotFoundError:
             return RetainedFramesFile()
         except (ValueError, UnicodeDecodeError, ValidationError) as error:
@@ -1372,16 +1387,59 @@ class VisualSourcePreparer:
         files = self._material_files(material_id)
         return tuple(self._read_retained_index(files.directory).frames)
 
+    def _saved_video_directory(self, material_id: str, source_url: str) -> Path:
+        # Only the manifest is needed. Reading a long transcript again would make opening its card slower.
+        record = self.kb.material_repo.get(material_id)
+        if record is None:
+            raise NotFound("Material not found.")
+        library = self.kb.require()
+        directory = library.locate_material(material_id, hint=record.rel_dir)
+        root = library.root.resolve(strict=True)
+        if (directory.resolve(strict=True) != root / directory.relative_to(library.root)
+                or (directory / SERVICE_DIR).is_symlink() or (directory / MATERIAL_MANIFEST).is_symlink()):
+            raise NotFound("Saved frame not found.")
+        manifest = library.read_material_marker(directory)
+        origin = manifest.origin
+        if (manifest.id != material_id or manifest.kind != "video_link" or origin is None or not origin.url
+                or video_source(origin.url).url != source_url):
+            raise NotFound("Saved frame not found.")
+        return directory
+
+    def saved_video_frames(self, material_id: str, source_url: str) -> tuple[RetainedFrameRecord, ...]:
+        """Read the persisted index only when the on-disk source still matches its indexed identity."""
+        directory = self._saved_video_directory(material_id, source_url)
+        records = self._read_retained_index(directory).frames
+        frames = []
+        for record in records:
+            try:
+                self._retained_frame_path(directory, record)
+            except (KnowledgeError, OSError, RuntimeError):
+                continue
+            frames.append(record)
+        return tuple(frames)
+
+    @staticmethod
+    def _retained_frame_path(directory: Path, record: RetainedFrameRecord) -> Path:
+        frames_dir = directory.resolve(strict=True) / SERVICE_DIR / FRAMES_DIR
+        if frames_dir.resolve(strict=True) != frames_dir or Path(record.file_name).name != record.file_name:
+            raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
+        candidate = frames_dir / record.file_name
+        if not stat.S_ISREG(candidate.lstat().st_mode):
+            raise NotFound("Retained video frame not found.")
+        return candidate
+
     def read_retained_frame(
         self,
         material_id: str,
         frame_id_or_timestamp_ms: str | int,
         *,
         max_bytes: int = MAX_IMAGE_BYTES,
+        expected_source_url: str | None = None,
     ) -> PreparedVisual:
         """Read a persisted cited/pinned frame back with authorized path verification."""
-        files = self._material_files(material_id)
-        index = self._read_retained_index(files.directory)
+        directory = (self._saved_video_directory(material_id, expected_source_url)
+                     if expected_source_url is not None else self._material_files(material_id).directory)
+        index = self._read_retained_index(directory)
         record = next(
             (
                 item
@@ -1396,16 +1454,8 @@ class VisualSourcePreparer:
         )
         if record is None:
             raise NotFound("Retained video frame not found.")
-        frames_dir = files.directory.resolve(strict=True) / SERVICE_DIR / FRAMES_DIR
-        if frames_dir.resolve(strict=True) != frames_dir or Path(record.file_name).name != record.file_name:
-            raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
-        candidate = files.directory / SERVICE_DIR / FRAMES_DIR / record.file_name
-        if candidate.is_symlink():
-            raise VisualSourceUnsupported("unauthorized_path", "Retained frame cannot be a symbolic link.")
-        resolved = candidate.resolve(strict=True)
-        if resolved.parent != frames_dir:
-            raise VisualSourceUnsupported("unauthorized_path", "Retained frame path is outside its folder.")
-        with os.fdopen(os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        candidate = self._retained_frame_path(directory, record)
+        with os.fdopen(os.open(candidate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
                 raise NotFound("Retained video frame not found.")

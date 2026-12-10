@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..sources.visual import PreparedVisual, VisualMediaType
 from .schemas import KbMaterialSummary
 
 KbLinkKind = Literal["video", "audio_file", "video_file", "pdf", "site"]
@@ -31,6 +33,24 @@ class KbMaterialDisplay(BaseModel):
     format: Literal["image", "document", "text"]
     content: str
     page_count: int | None = None
+
+
+class KbMaterialSavedFrame(BaseModel):
+    frame_id: str
+    timestamp_ms: int
+    pinned: bool
+
+
+class KbRetainedAnswerFrame(BaseModel):
+    frame_id: str
+    media_type: VisualMediaType
+    data: str
+    size: int
+
+    @classmethod
+    def from_visual(cls, frame_id: str, frame: PreparedVisual) -> KbRetainedAnswerFrame:
+        return cls(frame_id=frame_id, media_type=frame.media_type,
+                   data=b64encode(frame.data).decode("ascii"), size=len(frame.data))
 
 
 class KbAddText(_Request):

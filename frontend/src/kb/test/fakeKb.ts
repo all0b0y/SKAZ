@@ -16,6 +16,7 @@ import type {
   KbPageSummary, KbPrivacy, KbRef, KbRoute, KbSearchResults, KbSettingsHealth, KbSkillEngine, KbSkills, KbSpeechMaterial, KbSpeechSettings,
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
   KbWebSearchPart, KbSearchSettings, KbJsonValue,
+  KbMaterialSavedFrame, KbRetainedAnswerFrame,
 } from '../../api/kb/types.gen';
 import type { ActivityEntry } from '../settings/ActivityLog';
 import { agentUpdateRoutes } from './fakeAgentUpdates';
@@ -49,6 +50,7 @@ export interface FakeWorld {
   library: KbLibrary;
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
+  savedFrames?: Record<string, Array<{ meta: KbMaterialSavedFrame; image: KbRetainedAnswerFrame }>>;
   publicationYears?: Record<string, number>;
   corrections: Array<KbCorrection>;
   /** Fragments left out as instructions to an AI, by material. */
@@ -1253,6 +1255,16 @@ const ROUTES: FakeRoutes = {
     return matches.map((m) => summaryOf(w, m));
   }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
+  'GET /kb/materials/{material_id}/saved-frames': [200, (w, { path }) => {
+    const material = findMaterial(w, path.material_id);
+    return material.kind === 'video_link' ? (w.savedFrames?.[material.id] ?? []).map(({ meta }) => meta) : [];
+  }],
+  'GET /kb/materials/{material_id}/saved-frames/{frame_id}': [200, (w, { path }) => {
+    const material = findMaterial(w, path.material_id);
+    const record = material.kind === 'video_link'
+      ? w.savedFrames?.[material.id]?.find(({ meta }) => meta.frame_id === path.frame_id) : undefined;
+    return record?.image ?? fail(404, 'Saved frame not found.');
+  }],
   'GET /kb/materials/{material_id}/passage': [200, (w, { path, query }) => {
     const seg = Number(query.seg);
     if (!Number.isInteger(seg) || seg < 1 || seg >= 2 ** 63) { fail(422, 'Choose a valid fragment number.'); }

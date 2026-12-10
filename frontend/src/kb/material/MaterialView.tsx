@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import { MaterialContent } from './MaterialContent';
+import { MaterialSavedFrames } from './MaterialSavedFrames';
 import type { KbCorrection, KbCorrectionChange, KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { errorText, KbApiError } from '../api/client';
 import { Banner, Button, Icon, IconButton, Menu, Segmented, Spinner } from '../ui';
@@ -358,6 +359,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
             {hasTranslation && (
               <Segmented label="Show" size="sm" value={view} options={viewOptions} onChange={setView} />
             )}
+            {material.kind === 'video_link' && <MaterialSavedFrames materialId={material.id} title={material.title} />}
             {isWithoutSpeech(material) ? (
               <NoSpeech material={material} onDelete={() => setDialog('delete')} />
             ) : material.kind === 'image' && material.fragments.length === 0 ? (

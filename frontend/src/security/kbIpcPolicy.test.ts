@@ -202,6 +202,15 @@ it('allows the renderer to list answer frames and pin one frame through their ty
   }
 });
 
+it('opens only the read routes for frames already saved in a material', () => {
+  const list = '/kb/materials/m1/saved-frames';
+  const detail = `${list}/frm-4120-aa1122bb`;
+  expect(validateBridgeRequest({ method: 'GET', path: list })).toBeNull();
+  expect(validateBridgeRequest({ method: 'GET', path: detail })).toBeNull();
+  expect(validateBridgeRequest({ method: 'GET', path: `${detail}/extra` })).not.toBeNull();
+  expect(validateBridgeRequest({ method: 'POST', path: detail })).not.toBeNull();
+});
+
 describe('Electron IPC policy — /kb rules match the real backend routes (I1)', () => {
   it('retains the legacy client routes for headless use and excludes them from Electron', () => {
     const headless = new Set(routesIn(readFileSync(legacyChatStore, 'utf8')));

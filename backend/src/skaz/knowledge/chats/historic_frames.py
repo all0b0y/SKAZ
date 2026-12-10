@@ -3,29 +3,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 
-from ...media_source import InvalidMediaSource, video_source
 from ...visual_transport041.authorization import DEFAULT_MAX_VISUAL_BYTES
 from ...visual_transport041.video_frames import AnswerFrame, frame_citation
-from ..errors import KnowledgeError, NotFound
+from ..errors import NotFound
 from ..permissions.source_scope import SourceScope
+from ..sources.saved_frames import read_saved_frame, saved_frames_for_material
 from ..sources.service import SourceService
 from ..sources.visual import PreparedVisual, RetainedFrameRecord
 from .model import Message, TextPart
-
-
-def _material_frames(sources: SourceService, material_id: str) -> tuple[tuple[RetainedFrameRecord, ...], str]:
-    material = sources.kb.material_repo.get(material_id)
-    origin = (material.origin or {}).get("url") if material is not None else None
-    if material is None or material.kind != "video_link" or not isinstance(origin, str):
-        return (), ""
-    try:
-        current_url = video_source(origin).url
-        frames = sources.list_retained_frames(material_id)
-    except (InvalidMediaSource, KnowledgeError, OSError):
-        return (), ""
-    eligible = tuple(frame for frame in frames if frame.locator.kind == "video_frame"
-                     and frame.locator.material_id == material_id and frame.locator.source_url == current_url)
-    return eligible, material.title
 
 
 def _retained(sources: SourceService, messages: Sequence[Message], scope: SourceScope | None
@@ -45,7 +30,10 @@ def _retained(sources: SourceService, messages: Sequence[Message], scope: Source
                 if scope is not None and not scope.allows(material_id):
                     continue
                 if material_id not in by_material:
-                    by_material[material_id] = _material_frames(sources, material_id)
+                    try:
+                        by_material[material_id] = saved_frames_for_material(sources, material_id)
+                    except NotFound:
+                        by_material[material_id] = (), ""
                 frames, title = by_material[material_id]
                 for record in frames:
                     key = message.id, record.frame_id
@@ -70,11 +58,5 @@ def read_historic_frame(sources: SourceService, message: Message, scope: SourceS
     for entry, record in _retained(sources, [message], scope):
         if entry.frame_id != frame_id:
             continue
-        try:
-            image = sources.visual.read_retained_frame(entry.material_id, frame_id,
-                                                       max_bytes=DEFAULT_MAX_VISUAL_BYTES)
-        except (KnowledgeError, OSError) as error:
-            raise NotFound("Saved frame not found.") from error
-        if image.sha256 == record.sha256 and image.locator == record.locator:
-            return image
+        return read_saved_frame(sources, entry.material_id, record, max_bytes=DEFAULT_MAX_VISUAL_BYTES)
     raise NotFound("Saved frame not found.")
