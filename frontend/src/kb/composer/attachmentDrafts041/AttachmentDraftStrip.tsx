@@ -21,18 +21,18 @@ export interface AttachmentDraftStripProps {
 
 function AttachmentThumbnail({ item }: { item: DraftAttachment }) {
   const blob = item.state === 'ready' && item.thumbnail?.type.startsWith('image/') ? item.thumbnail : undefined;
-  const [url, setUrl] = useState<{ blob: Blob; src: string } | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  useEffect(() => {
-    if (!blob || typeof URL.createObjectURL !== 'function') { return; }
+  const image = useRef<HTMLImageElement>(null);
+  const [failed, setFailed] = useState<Blob | undefined>();
+  useLayoutEffect(() => {
+    const element = image.current;
+    if (!blob || !element || typeof URL.createObjectURL !== 'function') { return; }
     const src = URL.createObjectURL(blob);
-    setUrl({ blob, src });
-    return () => URL.revokeObjectURL(src);
+    element.src = src;
+    return () => { element.removeAttribute('src'); URL.revokeObjectURL(src); };
   }, [blob]);
 
-  const src = url && url.blob === blob && failed !== url.src ? url.src : null;
-  if (src) { return (
-    <img className="kb-attachment041-thumb" src={src} alt="" onError={() => setFailed(src)} />
+  if (blob && failed !== blob && typeof URL.createObjectURL === 'function') { return (
+    <img className="kb-attachment041-thumb" ref={image} alt="" onError={() => setFailed(blob)} />
   ); }
   return <Icon name={item.source === 'link' ? 'link' : item.source === 'text' ? 'text' : 'materials'} size={16} />;
 }
@@ -88,9 +88,12 @@ export function AttachmentDraftStrip({ items, onRemove, onToggleWiki, renderName
     else { focusEditor?.(); }
   }, [modalOpen, focusEditor]);
 
-  useEffect(() => { if (!items.length) { setOverflowOpen(false); } }, [items.length]);
-  // A video picked from the details dialog needs its next action in the composer.
-  useEffect(() => { if (videoReplacement) { setOverflowOpen(false); } }, [videoReplacement]);
+  const [lastReplacement, setLastReplacement] = useState(videoReplacement);
+  if (lastReplacement !== videoReplacement) {
+    setLastReplacement(videoReplacement);
+    if (videoReplacement && overflowOpen) { setOverflowOpen(false); }
+  }
+  if (!items.length && overflowOpen) { setOverflowOpen(false); }
   if (!items.length) { return null; }
 
   const ordered = [...items.filter((item) => item.state === 'failed'), ...items.filter((item) => item.state !== 'failed')];

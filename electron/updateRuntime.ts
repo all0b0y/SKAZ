@@ -13,7 +13,6 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { CHANNELS } from './channels';
 import { CHECK_EVERY_MS, Updater, installerLaunch, signatureCommands, updateChecksEnabled } from './updates';
-import type { UpdaterStore } from './updates';
 
 const run = promisify(execFile);
 const FIRST_CHECK_DELAY_MS = 10_000;
@@ -52,9 +51,9 @@ async function verifySignature(dmg: string): Promise<string | null> {
   const [attach, verify] = signatureCommands(dmg, mount);
   let attached = false;
   try {
-    await run(attach!.command, attach!.args, { timeout: 120_000 });
+    await run(attach.command, attach.args, { timeout: 120_000 });
     attached = true;
-    await run(verify!.command, verify!.args, { timeout: 120_000 });
+    await run(verify.command, verify.args, { timeout: 120_000 });
     return null;
   } catch {
     return attached
@@ -82,7 +81,17 @@ export function registerUpdates(window: () => BrowserWindow | null, trusted: (ev
     fetch: (input, init) => fetch(input, init),
     now: () => new Date(),
     load: () => {
-      try { return JSON.parse(readFileSync(storeFile, 'utf8')) as UpdaterStore; } catch { return { etag: null, release: null, notified: null }; }
+      try {
+        const value: unknown = JSON.parse(readFileSync(storeFile, 'utf8'));
+        if (value && typeof value === 'object') {
+          return {
+            etag: 'etag' in value && typeof value.etag === 'string' ? value.etag : null,
+            release: 'release' in value ? value.release : null,
+            notified: 'notified' in value && typeof value.notified === 'string' ? value.notified : null,
+          };
+        }
+      } catch { /* a missing or invalid cache can be refreshed */ }
+      return { etag: null, release: null, notified: null };
     },
     save: (store) => writeFileSync(storeFile, JSON.stringify(store), { encoding: 'utf8', mode: 0o600 }),
     downloadDir: (version) => path.join(cache, version),

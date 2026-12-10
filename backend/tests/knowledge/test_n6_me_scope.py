@@ -24,9 +24,10 @@ MARKERS = ("Aglaya Sekretova", "example first, then theory", "Google Scholar onl
 SRC = Path(__file__).resolve().parents[2] / "src" / "skaz"
 #: The only modules that may read «Я»: the package itself, its router, and the chat path.
 #: ``runtime.py`` only wires the chat tools (``me.tools.attach`` on the chat service, N6 batch B5) — it
-#: reads no «Я» text; the tools themselves refuse outside a chat answer.
+#: reads no «Я» text; the tools themselves refuse outside a chat answer. BB's exact MCP grant
+#: adapter names the consent tool; its chat-only approval handler performs the declared edit.
 READERS = {"knowledge/me", "knowledge/api/me.py", "knowledge/api/__init__.py", "knowledge/chats/service.py",
-           "knowledge/chats/live.py", "runtime.py"}
+           "knowledge/chats/live.py", "knowledge/mcp/bb_me.py", "knowledge/mcp/bb_runtime.py", "runtime.py"}
 ME = "skaz.knowledge.me"
 
 
@@ -91,4 +92,5 @@ def test_only_the_chat_path_imports_me() -> None:
     outside = {path for path in readers
                if not any(path == allowed or path.startswith(allowed + "/") for allowed in READERS)}
     assert outside == set()
-    assert {"knowledge/chats/service.py", "knowledge/chats/live.py"} <= readers
+    assert {"knowledge/chats/service.py", "knowledge/chats/live.py", "knowledge/mcp/bb_me.py",
+            "knowledge/mcp/bb_runtime.py"} <= readers

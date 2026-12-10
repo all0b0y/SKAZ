@@ -99,10 +99,10 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
   return store;
 }
 
-const stores = new WeakMap<object, StoreApi<ExploreState>>();
+const stores = new WeakMap<WeakKey, StoreApi<ExploreState>>();
 
 /** The store of one library: `key` is its client (the app's KbClient, or a test's clients object). */
-export function exploreState(key: object, readSearches: ReadSearches): StoreApi<ExploreState> {
+export function exploreState(key: WeakKey, readSearches: ReadSearches): StoreApi<ExploreState> {
   let store = stores.get(key);
   if (!store) { store = createExploreState(readSearches); stores.set(key, store); }
   return store;

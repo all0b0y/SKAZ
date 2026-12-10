@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from shutil import copytree
 from typing import Any
 
 import httpx
@@ -17,6 +18,15 @@ from skaz.knowledge.sources.intake import BOOK_PAGES, Original, Prepared, flag_i
 from skaz.knowledge.sources.pdf import extract_pdf
 from skaz.secrets import MemorySecretStore
 from tests.conftest import TOKEN
+
+
+@pytest.fixture(scope="session")
+def native_intake_fixtures(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Copy the real files from test data into a directory a user could select."""
+    source = Path(__file__).resolve().parents[3] / "electron" / "nativeIntake041" / "fixtures"
+    # Worktrees can live under hidden directories (for example ~/.codex). Intake rejects those
+    # user paths by design, even for otherwise valid files.
+    return copytree(source, tmp_path_factory.mktemp("native-intake") / "fixtures")
 
 
 @pytest.fixture

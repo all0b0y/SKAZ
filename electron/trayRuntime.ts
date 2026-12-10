@@ -32,7 +32,7 @@ export function startTray(status: TrayStatus, actions: { open: () => void; quit:
     tray.on('click', () => actions.open());
     return tray;
   } catch (error) {
-    console.error('[main] tray unavailable; closing the window will quit:', error instanceof Error ? error.message : error);
+    process.stderr.write(`[main] tray unavailable; closing the window will quit: ${error instanceof Error ? error.message : String(error)}\n`);
     return null;
   }
 }

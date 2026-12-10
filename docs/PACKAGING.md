@@ -7,7 +7,7 @@ installs with `install.sh` (the one-line Terminal installer) or the `.dmg`.
 ## One command
 
 ```bash
-SKAZ_SIGN_IDENTITY=<SHA-1 of the «SKAZ» certificate> npm run dist:mac
+SKAZ_SIGN_IDENTITY=9aaf0dac082309848f22aebfdbc43efcba45b13e npm run dist:mac
 ```
 
 Without `SKAZ_SIGN_IDENTITY` the app is signed ad hoc (see [Signing](#signing)).
@@ -20,21 +20,28 @@ Result:
   installs `SKAZ.app` into `/Applications`. It is unsigned (no Developer ID
   Installer certificate here), so Gatekeeper warns on other Macs.
 
-`dist:mac` chains five steps, each runnable on its own:
+`dist:mac` runs the following six steps.
 
 | Step | Command | Produces |
 |---|---|---|
 | 1. Icon | `npm run icon` | `build/icon.icon`, `build/icon.icns`, `icon/icon.png` |
 | 2. Media tools | `npm run build:media` | `backend/.runtime/media-tools/` |
 | 3. Backend | `npm run build:backend` | `backend/dist/skaz-backend/` |
-| 4. Renderer/main/preload | `npm run build` | `dist/` |
-| 5. Bundle + DMG + PKG | `electron-builder --mac --config electron-builder.yml` | `release/*.dmg`, `release/*.pkg` |
+| 4. Agent runtime | `npm run build:bb` | `.runtime/bb/` (locked bb packages and local authorization database template) |
+| 5. Renderer/main/preload | `npm run build` | `dist/` |
+| 6. Bundle + DMG + PKG | `electron-builder --mac --config electron-builder.yml` | `release/*.dmg`, `release/*.pkg` |
 
 Prerequisites: `npm install`, a populated `backend/.venv` with the Local Whisper
 runtime (`uv sync --project backend --extra local-asr`) and `pyinstaller` installed
 into it (`uv pip install --python backend/.venv/bin/python pyinstaller`), and
 Xcode 26 or newer for the icon step (Icon Composer's `ictool`, and `actool`, which
 electron-builder runs to compile the icon).
+
+On a fresh macOS checkout, run `npm run build:bb` before starting
+`npm run dev` or running the desktop smoke tests. Repeat this step when the
+runtime lockfile or the policy seed changes. Packaged SKAZ includes these
+files in `Contents/Resources/bb-runtime/` and creates its private runtime
+database on first use.
 
 ## Why the backend is frozen
 

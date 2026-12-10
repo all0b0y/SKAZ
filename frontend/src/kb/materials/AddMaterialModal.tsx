@@ -9,13 +9,14 @@ import { useAgents, useLibrary, useServices, useSettings, useUi } from '../state
 import { agentOf } from '../state/agents';
 import type { EngineId } from '../api/names';
 import { addedNote, fileItem, isLocalVideo, isSpeech, itemMeta, itemTitle, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, pasteItem, speechBlock, submitItem, wikiDefault } from './addItems';
-import type { AddItem, LinkItem } from './addItems';
+import type { AddItem, AddOptions, LinkItem } from './addItems';
 import type { KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
 
 const SPOKEN = ['en', 'ru', 'de', 'fr', 'es', 'it', 'pt', 'uk', 'zh', 'ja'];
 const NO_LANGUAGES: ReadonlyArray<string> = [];
 
 interface WikiAuto { files: boolean; text: boolean }
+const broken = (i: AddItem) => i.type === 'link' && i.error !== null;
 
 /** "+ Material" (v11): drop files, paste a link or any text, choose the folder, add. */
 export function AddMaterialModal() {
@@ -52,34 +53,49 @@ export function AddMaterialModal() {
   const [dragging, setDragging] = useState(false);
   const pasteRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const [previousOpen, setPreviousOpen] = useState(open);
+  if (previousOpen !== open) {
+    setPreviousOpen(open);
+    if (open) {
+      setItems([]); setPaste(''); setErrors({}); setAlready({}); setNoneAdded(false); setToWiki(null); setDropError(null);
+      setLanguage(''); setTranslate(false); setCreating(false); setNewName(''); setFolderError(null);
+      setSpeechSettings(null); setKeys(null);
+    }
+  }
+
   // Defaults each time it opens: last used folder (decision 16), wiki auto-add (decision 15).
   useEffect(() => {
-    if (!open) { return; }
-    setItems([]); setPaste(''); setErrors({}); setAlready({}); setNoneAdded(false); setToWiki(null); setDropError(null); setLanguage(''); setTranslate(false);
-    setCreating(false); setNewName(''); setFolderError(null);
-    // Files dropped on a folder row (0.3.1 F3) come with that folder; otherwise the last used one.
-    const preset = ui.getState().addMaterialPreset;
-    if (preset) {
-      setFolderId(preset.folderId);
-      if (preset.files.length) {
-        setItems(preset.files.map((f) => fileItem(f.path, f.name, f.size, { selectionId: f.selectionId, sha256: f.sha256 })));
+    if (!open) { return undefined; }
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) { return; }
+      // Files dropped on a folder row (0.3.1 F3) come with that folder; otherwise the last used one.
+      const preset = ui.getState().addMaterialPreset;
+      if (preset) {
+        setFolderId(preset.folderId);
+        if (preset.files.length) {
+          setItems(preset.files.map((f) => fileItem(f.path, f.name, f.size, { selectionId: f.selectionId, sha256: f.sha256 })));
+        }
+        if (preset.rejected?.length) { setDropError(preset.rejected.join(' ')); }
+        else if (preset.unreadable) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
+      } else {
+        void client.call('GET /kb/recordings/defaults').then(
+          (d) => { if (active) { setFolderId(d.folder_id); } },
+          () => { if (active) { setFolderId(library.getState().folders.find((f) => f.system)?.id ?? ''); } },
+        );
       }
-      if (preset.rejected?.length) { setDropError(preset.rejected.join(' ')); }
-      else if (preset.unreadable) { setDropError('Some files couldn’t be read from the drop. Choose them on the computer instead.'); }
-    } else {
-      client.call('GET /kb/recordings/defaults').then((d) => setFolderId(d.folder_id), () => setFolderId(folders.find((f) => f.system)?.id ?? ''));
-    }
-    client.call('GET /kb/settings/wiki').then((w) => {
-      setAuto({ files: w.auto_add_files_links, text: w.auto_add_text });
-      setWikiEngine(w.wiki_engine);
-    }, () => undefined);
-    // QA B6: what audio and video need is checked now, not after Add (one failure at a time).
-    setSpeechSettings(null); setKeys(null);
-    client.call('GET /kb/settings/speech').then(setSpeechSettings, () => undefined);
-    client.call('GET /kb/settings/keys').then(setKeys, () => undefined);
-    bridge.request<{ translation_target_language?: string }>({ method: 'GET', path: '/settings' })
-      .then((r) => setTarget(r.ok ? r.data.translation_target_language ?? null : null), () => setTarget(null));
-  }, [open]); // only on opening: the folder list and services are read at that moment
+      void client.call('GET /kb/settings/wiki').then((w) => {
+        if (active) { setAuto({ files: w.auto_add_files_links, text: w.auto_add_text }); setWikiEngine(w.wiki_engine); }
+      }, () => undefined);
+      // QA B6: what audio and video need is checked now, not after Add (one failure at a time).
+      void client.call('GET /kb/settings/speech').then((value) => { if (active) { setSpeechSettings(value); } }, () => undefined);
+      void client.call('GET /kb/settings/keys').then((value) => { if (active) { setKeys(value); } }, () => undefined);
+      void bridge.request<{ translation_target_language?: string }>({ method: 'GET', path: '/settings' })
+        .then((r) => { if (active) { setTarget(r.ok ? r.data.translation_target_language ?? null : null); } },
+          () => { if (active) { setTarget(null); } });
+    });
+    return () => { active = false; };
+  }, [open, client, bridge, library, ui]);
 
   // Decision 15: Settings → Wiki give the default; the switch is the user's either way and travels
   // with each add request (the backend adds the material once it is ready, or keeps it out).
@@ -196,7 +212,6 @@ export function AddMaterialModal() {
   };
 
   // A link that failed its check stays on the list with its reason; Add neither counts nor sends it (QA B23).
-  const broken = (i: AddItem) => i.type === 'link' && i.error !== null;
   const sendable = items.filter((i) => !broken(i) && !already[i.id]);
   const localVideo = sendable.some(isLocalVideo);
   const typed = creating ? newName.trim() : '';
@@ -231,8 +246,9 @@ export function AddMaterialModal() {
     let added = 0;
     const background = sendable.filter((item) => item.type === 'file' && /\.pdf$/i.test(item.name)
       || item.type === 'link' && item.info?.kind === 'pdf');
-    const options = { folderId: target, language: language || null, translate, toWiki: wikiOn,
-      importSelection: bridge.nativeIntake?.importSelection };
+    const intake = bridge.nativeIntake;
+    const options: AddOptions = { folderId: target, language: language || null, translate, toWiki: wikiOn,
+      importSelection: intake ? (selection) => intake.importSelection(selection) : undefined };
     if (background.length) {
       ui.getState().showToast({ text: 'Importing PDF in the background…' });
       void (async () => {

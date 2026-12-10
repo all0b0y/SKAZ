@@ -109,19 +109,26 @@ export function CommandK() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
 
-  useEffect(() => {
+  const searchText = q.trim();
+  const [previous, setPrevious] = useState(() => ({ open, searchText }));
+  if (previous.open !== open || previous.searchText !== searchText) {
+    setPrevious({ open, searchText });
+    setLoading(open && Boolean(searchText));
+    if (!open || !searchText) { setRes(null); setChatHits(null); setAnswered(null); }
     if (!open) {
-      askGeneration.current++;
-      setQ(''); setTab('all'); setRes(null); setChatHits(null); setError(null); setActive(0);
+      setQ(''); setTab('all'); setError(null); setActive(0);
       setAskError(null); setAskChoice(null); setAsking(false);
     }
+  }
+
+  useEffect(() => {
+    if (!open) { askGeneration.current += 1; }
   }, [open]);
 
   useEffect(() => {
-    const query = q.trim();
-    if (!open || !query) { setRes(null); setChatHits(null); setLoading(false); return undefined; }
+    if (!open || !searchText) { return undefined; }
+    const query = searchText;
     let live = true;
-    setLoading(true);
     const t = window.setTimeout(() => {
       void Promise.allSettled([
         client.call('GET /kb/search', { query: { q: query, limit: 20 } }),
@@ -140,7 +147,7 @@ export function CommandK() {
       });
     }, 150);
     return () => { live = false; window.clearTimeout(t); };
-  }, [bridge.bbChat, client, q, open]);
+  }, [bridge.bbChat, client, searchText, open]);
 
   const hits = useMemo(() => toHits(res, chatHits), [res, chatHits]);
   const counts: Record<Tab, number> = {

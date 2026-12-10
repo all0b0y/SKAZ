@@ -95,10 +95,15 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
     return () => window.clearTimeout(timer);
   }, [settings, view]);
 
+  const [entrySource, setEntrySource] = useState(() => ({ client, revision: view.revision, status: view.status, refresh }));
+  if (entrySource.client !== client || entrySource.revision !== view.revision || entrySource.status !== view.status
+    || entrySource.refresh !== refresh) {
+    setEntrySource({ client, revision: view.revision, status: view.status, refresh });
+    if (view.status === 'ready') { setReadError(null); }
+  }
   useEffect(() => {
     if (view.status !== 'ready') { return; }
     let current = true;
-    setReadError(null);
     void client.call('GET /kb/me/entries').then(
       (value) => { if (current) { setPage(value); } },
       (error_: unknown) => { if (current) { setReadError(errorText(error_)); } },
@@ -106,10 +111,14 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
     return () => { current = false; };
   }, [client, view.revision, view.status, refresh]);
 
+  const [historySource, setHistorySource] = useState(() => ({ client, inline, revision: view.revision }));
+  if (historySource.client !== client || historySource.inline !== inline || historySource.revision !== view.revision) {
+    setHistorySource({ client, inline, revision: view.revision });
+    if (inline?.mode === 'history') { setHistory(null); }
+  }
   useEffect(() => {
     if (inline?.mode !== 'history') { return; }
     let current = true;
-    setHistory(null);
     void client.call('GET /kb/me/entries/{entry_id}/history', { path: { entry_id: inline.id } }).then(
       ({ versions }) => { if (current) { setHistory(versions); } },
       (error_: unknown) => { if (current) { setError(errorText(error_)); } },

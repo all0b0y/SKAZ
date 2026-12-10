@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +13,13 @@ import { hashBoundedDiskFile } from './nativeIntake041/diskFingerprint';
 
 const FIXTURES_DIR = resolve(__dirname, 'nativeIntake041', 'fixtures');
 const tempDirs: Array<string> = [];
+
+function copyFixture(directory: string, name: string): string {
+  const target = join(directory, name);
+  copyFileSync(join(FIXTURES_DIR, name), target);
+  return target;
+}
+
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'skaz-v1-wiring-'));
@@ -91,12 +98,13 @@ function diskDeps(over: Partial<KbBridgeDeps> = {}): KbBridgeDeps {
 
 describe('V1 production bridge wiring — kbBridgeHandlers', () => {
   it('picks real DOCX and image fixtures (incl. HEIC), preserves selection identity, and handles cancellation', async () => {
+    const dir = makeTempDir();
     const picked = [
-      join(FIXTURES_DIR, 'sample-note.docx'),
-      join(FIXTURES_DIR, 'sample-chart.jpg'),
-      join(FIXTURES_DIR, 'sample-chart.png'),
-      join(FIXTURES_DIR, 'sample-chart.webp'),
-      join(FIXTURES_DIR, 'sample-chart.heic'),
+      copyFixture(dir, 'sample-note.docx'),
+      copyFixture(dir, 'sample-chart.jpg'),
+      copyFixture(dir, 'sample-chart.png'),
+      copyFixture(dir, 'sample-chart.webp'),
+      copyFixture(dir, 'sample-chart.heic'),
     ];
     let seq = 0;
     const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
@@ -131,7 +139,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     ]);
 
     // Import admitted DOCX into folder 'fld-1' with explicit toWiki=false
-    const docxPath = join(FIXTURES_DIR, 'sample-note.docx');
+    const docxPath = join(dir, 'sample-note.docx');
     const docxSha = createHash('sha256').update(readFileSync(docxPath)).digest('hex');
     const docxImport = await bridge.importSelection({ selectionId: 'sel-1', folderId: 'fld-1', toWiki: false });
     expect(docxImport).toMatchObject({ ok: true, status: 201 });
@@ -153,7 +161,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     );
 
     // Import admitted HEIC forces to_wiki: false even if caller passes true
-    const heicPath = join(FIXTURES_DIR, 'sample-chart.heic');
+    const heicPath = join(dir, 'sample-chart.heic');
     const heicSha = createHash('sha256').update(readFileSync(heicPath)).digest('hex');
     const heicImport = await bridge.importSelection({ selectionId: 'sel-5', folderId: 'fld-1', toWiki: true });
     expect(heicImport).toMatchObject({ ok: true, status: 201 });
@@ -305,7 +313,7 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     );
 
     const dropBatch = await bridge.droppedMaterialFiles([
-      join(FIXTURES_DIR, 'sample-chart.heic'),
+      copyFixture(dir, 'sample-chart.heic'),
       insideData,
       badHeic,
     ]);
@@ -332,7 +340,13 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
   it('exposes window.skaz.nativeIntake in preload and registers trusted-sender IPC handlers', async () => {
     vi.resetModules();
-    const invoke = vi.fn(async () => ({ accepted: [], rejected: [] }));
+    const invoke = vi.fn(async (channel: string) => {
+      if (channel === CHANNELS.validateClipboardImage) { return { ok: false, reason: 'Invalid image' }; }
+      if (channel === CHANNELS.importMaterialSelection || channel === CHANNELS.materialImagePreview) {
+        return { ok: false, status: 403, detail: 'Unknown selection' };
+      }
+      return { accepted: [], rejected: [] };
+    });
     const exposeInMainWorld = vi.fn<(name: string, api: BridgeApi) => void>();
     vi.doMock('electron', () => ({
       contextBridge: { exposeInMainWorld },
@@ -374,12 +388,13 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
 
     // Verify ipc.ts registers all new channels and rejects untrusted senders
     vi.resetModules();
-    const registered = new Map<string, (event: unknown, ...args: Array<unknown>) => unknown>();
+    type RegisteredHandler = (event: unknown, ...args: Array<unknown>) => object | boolean | number | string | null | undefined;
+    const registered = new Map<string, RegisteredHandler>();
     vi.doMock('electron', () => ({
       app: { getPath: () => '/tmp' },
       BrowserWindow: { fromWebContents: () => null, getFocusedWindow: () => null },
       dialog: { showOpenDialog: vi.fn(), showSaveDialog: vi.fn() },
-      ipcMain: { handle: (ch: string, fn: (event: unknown, ...args: Array<unknown>) => unknown) => registered.set(ch, fn) },
+      ipcMain: { handle: (ch: string, fn: RegisteredHandler) => registered.set(ch, fn) },
       shell: { openPath: vi.fn(), showItemInFolder: vi.fn(), openExternal: vi.fn() },
       systemPreferences: { getMediaAccessStatus: () => 'granted' },
     }));
@@ -389,11 +404,11 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     const manager = new BackendManager({ repoRoot: profile, dataDir: profile, onStatus: () => {} });
     registerIpc(manager, () => 1);
     const untrusted = { sender: { id: 999 }, senderFrame: { parent: null } };
-    expect(await registered.get(CHANNELS.chooseMaterialBatch)!(untrusted)).toEqual({ accepted: [], rejected: [] });
-    expect(await registered.get(CHANNELS.droppedMaterialFiles)!(untrusted, ['/etc/passwd'])).toEqual({ accepted: [], rejected: [] });
-    expect(await registered.get(CHANNELS.validateClipboardImage)!(untrusted, {})).toEqual({ ok: false, reason: 'untrusted sender' });
-    expect(await registered.get(CHANNELS.importMaterialSelection)!(untrusted, { selectionId: 'sel-1', folderId: 'inbox' })).toEqual({ ok: false, status: 0, detail: 'untrusted sender' });
-    expect(await registered.get(CHANNELS.materialImagePreview)!(untrusted, 'sel-1')).toEqual({ ok: false, status: 0, detail: 'untrusted sender' });
+    expect(registered.get(CHANNELS.chooseMaterialBatch)!(untrusted)).toEqual({ accepted: [], rejected: [] });
+    expect(registered.get(CHANNELS.droppedMaterialFiles)!(untrusted, ['/etc/passwd'])).toEqual({ accepted: [], rejected: [] });
+    expect(registered.get(CHANNELS.validateClipboardImage)!(untrusted, {})).toEqual({ ok: false, reason: 'untrusted sender' });
+    expect(registered.get(CHANNELS.importMaterialSelection)!(untrusted, { selectionId: 'sel-1', folderId: 'inbox' })).toEqual({ ok: false, status: 0, detail: 'untrusted sender' });
+    expect(registered.get(CHANNELS.materialImagePreview)!(untrusted, 'sel-1')).toEqual({ ok: false, status: 0, detail: 'untrusted sender' });
 
     vi.doUnmock('electron');
   });

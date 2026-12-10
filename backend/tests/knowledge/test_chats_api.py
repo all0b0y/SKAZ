@@ -18,7 +18,15 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz.knowledge.agents.engine import AgentTurn, EngineId, Failed, ModelOption, ToolCall, ToolResult
+from skaz.knowledge.agents.engine import (
+    HERMES_FALLBACK_POLICY_UNAVAILABLE,
+    AgentTurn,
+    EngineId,
+    Failed,
+    ModelOption,
+    ToolCall,
+    ToolResult,
+)
 from skaz.knowledge.agents.fake import FakeEngine, Gate, ScriptItem
 from skaz.knowledge.agents.tools import TOOL_NAMES
 from skaz.knowledge.answer_blocks.registry import BLOCKS
@@ -481,7 +489,7 @@ async def test_a_model_check_that_fails_refuses_instead_of_skipping(env: Env) ->
 
 
 async def test_hermes_policy_refusal_is_terminal_and_keeps_the_message(env: Env) -> None:
-    code = "HERMES_FALLBACK_POLICY_UNAVAILABLE"
+    code = HERMES_FALLBACK_POLICY_UNAVAILABLE
     message = "This version of Hermes can’t exclude disabled providers. Your request wasn’t sent."
     attempts: list[AgentTurn] = []
 

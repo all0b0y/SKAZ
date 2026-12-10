@@ -25,11 +25,13 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const [source, setSource] = useState(areas);
+  if (source !== areas) { setSource(areas); setLoading(true); setError(null); }
   const pending = useRef(false);
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
-    let active = true; setLoading(true); setError(null);
+    let active = true;
     void loadTopicOptions(areas).then((items) => { if (active) { setOptions(items); } })
       .catch((error_: unknown) => { if (active) { setError(exploreIssue(error_).message); } })
       .finally(() => { if (active) { setLoading(false); } });
@@ -79,7 +81,7 @@ export function MoveTopicDialog({ materialId, onClose, onDone }: {
       </>}
       {loading && <p role="status" className="kb-modal__hint">Loading topics…</p>}
       {!loading && !error && options.length === 0 && <p className="kb-modal__hint">Choose New topic… to create a topic with this material.</p>}
-      {error && <p role="alert" className="kb-inline-error">{error}{options.length === 0 && <Button variant="quiet" size="sm" onClick={() => setRetry((n) => n + 1)}>Try again</Button>}</p>}
+      {error && <p role="alert" className="kb-inline-error">{error}{options.length === 0 && <Button variant="quiet" size="sm" onClick={() => { setLoading(true); setError(null); setRetry((n) => n + 1); }}>Try again</Button>}</p>}
       <div className="kb-modal__foot">
         <Button variant="quiet" disabled={busy} onClick={close}>Cancel</Button>
         <Button variant="fill" type="submit" busy={busy} disabled={(creating ? !name.trim() : !choice) || loading}>{creating ? 'Create topic' : 'Move'}</Button>

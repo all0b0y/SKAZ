@@ -2,16 +2,16 @@
 // file through the native dialog, choosing material files. Electron-free (dependencies are
 // injected), so the policy is unit-tested; ipc.ts wires the real dialog/fs/fetch.
 
-import type { DictationResult, JsonResponse, MaterialFileChoice, TextFileSave } from '../frontend/src/api/bridge';
-import type { KbImagePreviewRequest, KbMaterialAdded } from '../frontend/src/api/kb/types.gen';
+import { types } from 'node:util';
+import type { DictationResult, JsonResponse, MaterialFileChoice } from '../frontend/src/api/bridge';
+import type { KbAddFile, KbImagePreviewRequest } from '../frontend/src/api/kb/types.gen';
 import type {
   ClipboardImageValidation,
   MaterialIntakeBatch,
   NativeIntakeImagePreview,
-  NativeIntakeImportRequest,
 } from './nativeIntake041/contracts';
 import { nativeIntakeHandlers } from './nativeIntake041/trustedIntake';
-import type { BoundedFileFingerprint, ClipboardSelectionEntry, MaybePromise } from './nativeIntake041/trustedIntake';
+import type { BoundedFileFingerprint, ClipboardSelectionEntry, MaybePromise, SelectionVersionCheck } from './nativeIntake041/trustedIntake';
 
 /** One dictation clip: PCM16 mono WAV, at most 8 MB and 120 seconds (the backend limit). */
 export const MAX_DICTATION_BYTES = 8 * 1024 * 1024;
@@ -25,7 +25,10 @@ const MAX_FILE_NAME = 120;
  * and duration limits; `language` is a plain language code. Returns the reason to refuse, or null.
  */
 export function validateDictation(wav: unknown, language: unknown): string | null {
-  if (!(wav instanceof ArrayBuffer)) { return 'Dictation audio is missing.'; }
+  return types.isArrayBuffer(wav) ? validateWav(wav, language) : 'Dictation audio is missing.';
+}
+
+function validateWav(wav: ArrayBuffer, language: unknown): string | null {
   if (wav.byteLength <= 44) { return 'Dictation audio is empty.'; }
   if (wav.byteLength > MAX_DICTATION_BYTES) { return 'Dictation is too long: up to 2 minutes at a time.'; }
   const view = new DataView(wav);
@@ -58,12 +61,21 @@ export function saveFileName(suggested: unknown): string | null {
   return base ? `${base}${ext}` : null;
 }
 
+type SaveTextInput = { name: string; text: string };
+
+function parseSaveText(file: unknown): SaveTextInput | string {
+  if (!file || typeof file !== 'object' || !('text' in file) || typeof file.text !== 'string') {
+    return 'Nothing to save.';
+  }
+  if (file.text.length > MAX_SAVE_TEXT_CHARS) { return 'The text is too large to save.'; }
+  const name = 'suggested_name' in file ? saveFileName(file.suggested_name) : null;
+  if (!name) { return 'Invalid file name.'; }
+  return { name, text: file.text };
+}
+
 export function validateSaveText(file: unknown): string | null {
-  const f = file as Partial<TextFileSave> | null;
-  if (!f || typeof f !== 'object' || typeof f.text !== 'string') { return 'Nothing to save.'; }
-  if (f.text.length > MAX_SAVE_TEXT_CHARS) { return 'The text is too large to save.'; }
-  if (!saveFileName(f.suggested_name)) { return 'Invalid file name.'; }
-  return null;
+  const input = parseSaveText(file);
+  return typeof input === 'string' ? input : null;
 }
 
 export interface KbBridgeDeps {
@@ -86,15 +98,34 @@ export interface KbBridgeDeps {
 }
 
 async function readFailure(res: Response): Promise<{ detail: string; code?: string }> {
+  const fallback = `HTTP ${res.status}`;
   try {
-    const body = (await res.json()) as { detail?: unknown; error_code?: unknown; code?: unknown };
-    const detail = typeof body?.detail === 'string' ? body.detail : `HTTP ${res.status}`;
-    const code = typeof body?.error_code === 'string' ? body.error_code
-      : typeof body?.code === 'string' ? body.code : undefined;
+    const body: unknown = await res.json();
+    if (!body || typeof body !== 'object') { return { detail: fallback }; }
+    const detail = 'detail' in body && typeof body.detail === 'string' ? body.detail : fallback;
+    const code = 'error_code' in body && typeof body.error_code === 'string' ? body.error_code
+      : 'code' in body && typeof body.code === 'string' ? body.code : undefined;
     return code === undefined ? { detail } : { detail, code };
   } catch {
-    return { detail: `HTTP ${res.status}` };
+    return { detail: fallback };
   }
+}
+
+function isDictationResult(data: unknown): data is DictationResult {
+  return Boolean(data && typeof data === 'object'
+    && 'text' in data && typeof data.text === 'string'
+    && 'language' in data && (data.language === null || typeof data.language === 'string')
+    && 'provider' in data && (data.provider === 'soniox' || data.provider === 'local_whisper'));
+}
+
+function selectionFailure(result: Extract<SelectionVersionCheck, { ok: false }>): JsonResponse<never> {
+  const reply: JsonResponse<never> = { ok: false, status: result.status, detail: result.detail };
+  if (result.code) { reply.code = result.code; }
+  return reply;
+}
+
+function isPreviewMime(mimeType: string): mimeType is NativeIntakeImagePreview['mimeType'] {
+  return mimeType === 'image/png' || mimeType === 'image/jpeg' || mimeType === 'image/webp';
 }
 
 /** Main-process bridge handlers, each already behind the trusted-sender check in ipc.ts. */
@@ -132,7 +163,8 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
       });
       if (!res.ok) { return { ok: false, status: res.status, ...(await readFailure(res)) }; }
       const text = await res.text();
-      return { ok: true, status: res.status, data: text.length > 0 ? (JSON.parse(text) as unknown) : null };
+      const data: unknown = text.length > 0 ? JSON.parse(text) : null;
+      return { ok: true, status: res.status, data };
     } catch (error) {
       return { ok: false, status: 0, detail: error instanceof Error ? error.message : String(error) };
     }
@@ -159,7 +191,8 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
 
   return {
     async dictate(wav: unknown, language: unknown): Promise<JsonResponse<DictationResult>> {
-      const error = validateDictation(wav, language);
+      if (!types.isArrayBuffer(wav)) { return { ok: false, status: 0, detail: 'Dictation audio is missing.' }; }
+      const error = validateWav(wav, language);
       if (error) { return { ok: false, status: 0, detail: error }; }
       const handle = deps.handle();
       if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
@@ -169,11 +202,12 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
         const res = await deps.fetch(url.toString(), {
           method: 'POST',
           headers: { Authorization: `Bearer ${handle.token}`, 'Content-Type': 'audio/wav' },
-          body: Buffer.from(wav as ArrayBuffer),
+          body: Buffer.from(wav),
           signal: AbortSignal.timeout(120_000),
         });
         if (!res.ok) { return { ok: false, status: res.status, ...(await readFailure(res)) }; }
-        const data = (await res.json()) as DictationResult;
+        const data: unknown = await res.json();
+        if (!isDictationResult(data)) { return { ok: false, status: res.status, detail: 'Invalid dictation response.' }; }
         return { ok: true, status: res.status, data };
       } catch (error_) {
         return { ok: false, status: 0, detail: error_ instanceof Error ? error_.message : String(error_) };
@@ -181,9 +215,10 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
     },
 
     async saveTextFile(file: unknown): Promise<{ saved: boolean; path?: string }> {
-      if (validateSaveText(file) || saving) { return { saved: false }; }
-      const { suggested_name, text } = file as TextFileSave;
-      const name = saveFileName(suggested_name)!;
+      if (saving) { return { saved: false }; }
+      const input = parseSaveText(file);
+      if (typeof input === 'string') { return { saved: false }; }
+      const { name, text } = input;
       saving = true;
       try {
         const result = await deps.showSaveDialog({
@@ -221,47 +256,43 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
       if (!rawRequest || typeof rawRequest !== 'object') {
         return { ok: false, status: 400, detail: 'Missing import selection request.' };
       }
-      const req = rawRequest as Partial<NativeIntakeImportRequest>;
-      if (typeof req.selectionId !== 'string' || !req.selectionId) {
+      const req = rawRequest;
+      if (!('selectionId' in req) || typeof req.selectionId !== 'string' || !req.selectionId) {
         return { ok: false, status: 400, detail: 'Invalid selectionId.' };
       }
-      if (typeof req.folderId !== 'string' || !req.folderId || req.folderId.length > 64) {
+      if (!('folderId' in req) || typeof req.folderId !== 'string' || !req.folderId || req.folderId.length > 64) {
         return { ok: false, status: 400, detail: 'Invalid folderId.' };
       }
       const handle = deps.handle();
       if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
 
+      const title = 'title' in req && typeof req.title === 'string' ? req.title : null;
+      const toWiki = 'toWiki' in req && typeof req.toWiki === 'boolean' ? req.toWiki : null;
       const disk = intake.store.get(req.selectionId);
       if (disk) {
         if (disk.route === 'speech') {
           return postJson(handle, '/kb/imports', {
             path: disk.path,
             folder_id: req.folderId,
-            title: typeof req.title === 'string' ? req.title : null,
-            language: typeof req.language === 'string' ? req.language : null,
-            translate: req.translate === true,
-            to_wiki: typeof req.toWiki === 'boolean' ? req.toWiki : null,
+            title,
+            language: 'language' in req && typeof req.language === 'string' ? req.language : null,
+            translate: 'translate' in req && req.translate === true,
+            to_wiki: toWiki,
           });
         }
         const verified = await intake.verifySelectionVersion(req.selectionId);
-        if (!verified.ok) {
-          return {
-            ok: false,
-            status: verified.status,
-            detail: verified.detail,
-            ...(verified.code ? { code: verified.code } : {}),
-          };
-        }
+        if (!verified.ok) { return selectionFailure(verified); }
         const checked = verified.selection;
-        return postJson(handle, '/kb/materials/file', {
+        const body: KbAddFile = {
           path: checked.path,
           folder_id: req.folderId,
-          title: typeof req.title === 'string' ? req.title : null,
-          to_wiki: checked.route === 'image' ? false : (typeof req.toWiki === 'boolean' ? req.toWiki : null),
+          title,
+          to_wiki: checked.route === 'image' ? false : toWiki,
           selection_source: checked.source,
           expected_size: checked.size,
-          ...(checked.sha256 ? { expected_sha256: checked.sha256 } : {}),
-        });
+        };
+        if (checked.sha256) { body.expected_sha256 = checked.sha256; }
+        return postJson(handle, '/kb/materials/file', body);
       }
 
       const clip = intake.getClipboardSelection(req.selectionId);
@@ -270,9 +301,7 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
           const url = new URL(`http://127.0.0.1:${handle.port}/kb/materials/clipboard-image`);
           url.searchParams.set('folder_id', req.folderId);
           url.searchParams.set('file_name', clip.selection.name);
-          if (typeof req.title === 'string' && req.title.trim()) {
-            url.searchParams.set('title', req.title);
-          }
+          if (title?.trim()) { url.searchParams.set('title', title); }
           const res = await deps.fetch(url.toString(), {
             method: 'POST',
             headers: {
@@ -284,10 +313,12 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
           });
           if (!res.ok) { return { ok: false, status: res.status, ...(await readFailure(res)) }; }
           const text = await res.text();
-          const data = text.length > 0 ? JSON.parse(text) as KbMaterialAdded : null;
-          const id = data?.material?.id;
-          if (!clip.selection.nativePreviewable && typeof id === 'string' && id) {
-            clipboardMaterialIds.set(clip, id);
+          const data: unknown = text.length > 0 ? JSON.parse(text) : null;
+          if (!clip.selection.nativePreviewable && data && typeof data === 'object' && 'material' in data) {
+            const material = data.material;
+            if (material && typeof material === 'object' && 'id' in material && typeof material.id === 'string' && material.id) {
+              clipboardMaterialIds.set(clip, material.id);
+            }
           }
           return { ok: true, status: res.status, data };
         } catch (error) {
@@ -307,29 +338,20 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
         const handle = deps.handle();
         if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
         const verified = await intake.verifySelectionVersion(selectionId);
-        if (!verified.ok) {
-          return {
-            ok: false,
-            status: verified.status,
-            detail: verified.detail,
-            ...(verified.code ? { code: verified.code } : {}),
-          };
-        }
+        if (!verified.ok) { return selectionFailure(verified); }
         const checked = verified.selection;
-        return imagePreviewPng(handle, {
-          path: checked.path,
-          expected_size: checked.size,
-          ...(checked.sha256 ? { expected_sha256: checked.sha256 } : {}),
-        });
+        const body: KbImagePreviewRequest = { path: checked.path, expected_size: checked.size };
+        if (checked.sha256) { body.expected_sha256 = checked.sha256; }
+        return imagePreviewPng(handle, body);
       }
 
       const clip = intake.getClipboardSelection(selectionId);
-      if (clip && clip.selection.nativePreviewable) {
+      if (clip?.selection.nativePreviewable && isPreviewMime(clip.selection.mimeType)) {
         return {
           ok: true,
           status: 200,
           data: {
-            mimeType: clip.selection.mimeType as NativeIntakeImagePreview['mimeType'],
+            mimeType: clip.selection.mimeType,
             bytes: new Uint8Array(clip.bytes),
           },
         };

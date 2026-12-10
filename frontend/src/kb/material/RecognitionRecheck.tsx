@@ -38,22 +38,17 @@ export function useRecognitionRecheck(material: KbMaterial | null, jobs: Array<K
     return () => { live = false; };
   }, [client, settings, speech, material?.id]);
 
-  useEffect(() => { setJobId(null); setResult(null); }, [material?.id]);
-
-  // The job's end: say how it went (the material itself reloads while it runs).
+  // Keep the terminal result after the jobs poll drops a finished entry.
+  const [previousMaterial, setPreviousMaterial] = useState(material?.id);
   const job = jobId ? jobs.find((j) => j.id === jobId) : undefined;
-  useEffect(() => {
-    if (!job || job.state === 'running') {
-      return;
-    }
+  if (previousMaterial !== material?.id) {
+    setPreviousMaterial(material?.id); setJobId(null); setResult(null);
+  } else if (job && job.state !== 'running') {
     setJobId(null);
-    if (job.state === 'done') {
-      setResult({ kind: 'done', text: 'Recognition checked again.' });
-    }
-    else {
-      setResult({ kind: 'error', text: job.error?.trim() || 'The recognition check didn’t finish.', agent: job.error_code === AGENT_UNAVAILABLE });
-    }
-  }, [job]);
+    setResult(job.state === 'done' ? { kind: 'done', text: 'Recognition checked again.' }
+      : { kind: 'error', text: job.error?.trim() || 'The recognition check didn’t finish.',
+        agent: job.error_code === AGENT_UNAVAILABLE });
+  }
 
   if (!speech || !material) {
     return { item: null, message: null };

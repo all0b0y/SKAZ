@@ -81,12 +81,17 @@ type MeterState = { kind: 'off' } | { kind: 'opening' } | { kind: 'live'; level:
 
 /** The level of the chosen input, measured only while `active`; closed on unmount (Settings closed). */
 function useMicLevel(deviceId: string, active: boolean): MeterState {
-  const [state, setState] = useState<MeterState>({ kind: 'off' });
+  const enabled = active && typeof navigator.mediaDevices?.getUserMedia === 'function';
+  const [state, setState] = useState<MeterState>(() => enabled ? { kind: 'opening' } : { kind: 'off' });
+  const [target, setTarget] = useState({ deviceId, enabled });
+  if (target.deviceId !== deviceId || target.enabled !== enabled) {
+    setTarget({ deviceId, enabled });
+    setState(enabled ? { kind: 'opening' } : { kind: 'off' });
+  }
   useEffect(() => {
-    if (!active || !navigator.mediaDevices?.getUserMedia) { setState({ kind: 'off' }); return undefined; }
+    if (!enabled) { return undefined; }
     let live = true;
     let stop: (() => void) | null = null;
-    setState({ kind: 'opening' });
     browserMicLevel.open(deviceId, (level) => { if (live) { setState({ kind: 'live', level }); } }).then(
       (close) => { if (live) { stop = close; setState((s) => (s.kind === 'opening' ? { kind: 'live', level: 0 } : s)); } else { close(); } },
       (error: unknown) => {
@@ -97,7 +102,7 @@ function useMicLevel(deviceId: string, active: boolean): MeterState {
       },
     );
     return () => { live = false; stop?.(); };
-  }, [deviceId, active]);
+  }, [deviceId, enabled]);
   return state;
 }
 
@@ -113,7 +118,9 @@ function LevelMeter({ level, label = 'Microphone level' }: { level: number; labe
 export function MicRow() {
   const { options, set, error } = useRecOptions();
   const access = useMediaAccess();
-  const [devices, setDevices] = useState<Array<MediaDeviceInfo> | null>(null);
+  const [found, setDevices] = useState<Array<MediaDeviceInfo> | null>(null);
+  const canList = typeof navigator.mediaDevices?.enumerateDevices === 'function';
+  const devices = canList ? found : [];
   const ref = useRef<HTMLSpanElement | null>(null);
   const onScreen = useOnScreen(ref);
   const id = useId();
@@ -122,10 +129,10 @@ export function MicRow() {
 
   useEffect(() => {
     let live = true;
-    if (!navigator.mediaDevices?.enumerateDevices) { setDevices([]); return undefined; }
+    if (!canList) { return undefined; }
     listInputDevices(browserDiscovery).then((list) => { if (live) { setDevices(list); } }, () => { if (live) { setDevices([]); } });
     return () => { live = false; };
-  }, []);
+  }, [canList]);
 
   const chosenMissing = options.deviceId !== '' && devices !== null && !devices.some((d) => d.deviceId === options.deviceId);
   const denied = accessOff || meter.kind === 'denied';

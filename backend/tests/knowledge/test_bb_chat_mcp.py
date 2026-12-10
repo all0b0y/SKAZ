@@ -198,7 +198,7 @@ async def test_bb_activation_retry_concurrency_restart_and_expiry(client: httpx.
     assert (await _control(client, "activate", {**fields, "request_id": request_id})).status_code == 409
     fresh = await _control(client, "activate", {**fields, "request_id": "new-after-expiry"})
     assert fresh.status_code == 200
-    request = BbActivate(**fields, request_id="new-after-expiry")
+    request = BbActivate.model_validate({**fields, "request_id": "new-after-expiry"})
     assert restarted.activate(request).grant == fresh.json()["grant"]
 
 

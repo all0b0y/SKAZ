@@ -3,7 +3,9 @@ import type { IconName } from '../ui';
 
 export type Tone = 'r' | 'y' | 'a';
 
-const KINDS: Record<string, { icon: IconName; tone: Tone; open: string }> = {
+interface Kind { icon: IconName; tone: Tone; open: string }
+
+const KINDS = {
   discrepancy: { icon: 'warning', tone: 'r', open: 'Compare' },
   doubtful_corrections: { icon: 'fixes', tone: 'y', open: 'Review' },
   // One-time offer of the local decision model (backend corrections/offer.py): Download / Not now.
@@ -21,11 +23,15 @@ const KINDS: Record<string, { icon: IconName; tone: Tone; open: string }> = {
   // B20: the export finished ("Show in Finder") or stopped with its reason.
   export_done: { icon: 'check', tone: 'a', open: 'Open' },
   export_failed: { icon: 'error', tone: 'r', open: 'Details' },
-};
+} satisfies Record<string, Kind>;
+
+function isKnownKind(kind: string): kind is keyof typeof KINDS {
+  return Object.hasOwn(KINDS, kind);
+}
 
 /** Icon, tone and "open" word of a kind. An unknown kind is shown as ordinary "New" (API-B2 §1.1). */
-export function kindOf(n: Pick<KbNotification, 'kind'>): { icon: IconName; tone: Tone; open: string } {
-  return KINDS[n.kind] ?? { icon: 'bell', tone: 'a', open: 'Open' };
+export function kindOf(n: Pick<KbNotification, 'kind'>): Kind {
+  return isKnownKind(n.kind) ? KINDS[n.kind] : { icon: 'bell', tone: 'a', open: 'Open' };
 }
 
 /** Kinds whose decision window has its own screen; the rest get the generic one. */

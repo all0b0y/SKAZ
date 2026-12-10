@@ -1,3 +1,4 @@
+import { isDom } from '../../lib/isDom';
 import { useState } from 'react';
 import type { DragEvent } from 'react';
 import { Icon } from '../ui';
@@ -22,7 +23,7 @@ export function useMentionDrop() {
       if (!over) { setOver(true); }
     },
     onDragLeave: (e: DragEvent<HTMLElement>) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setOver(false); }
+      if ((!isDom(e.relatedTarget, Node) || !e.currentTarget.contains(e.relatedTarget))) { setOver(false); }
     },
     onDrop: (e: DragEvent<HTMLElement>) => {
       if (!hasDragItems(e.dataTransfer)) { return; }

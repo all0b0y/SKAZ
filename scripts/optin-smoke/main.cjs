@@ -8,14 +8,16 @@
 // relocation did not take effect. Nothing here reads or writes the real
 // profile directory.
 
-const path = require('node:path');
-const fs = require('node:fs');
-const { app } = require('electron');
+const path = process.getBuiltinModule('node:path');
+const fs = process.getBuiltinModule('node:fs');
+const { createRequire } = process.getBuiltinModule('node:module');
+const loadModule = createRequire(__filename);
+const { app } = loadModule('electron');
 
 const requested = process.env.SKAZ_OPTIN_SMOKE_USER_DATA;
 
 function refuse(reason) {
-  console.error(`[optin-smoke] refusing to launch: ${reason}`);
+  process.stderr.write(`[optin-smoke] refusing to launch: ${reason}\n`);
   app.exit(97);
 }
 
@@ -43,7 +45,7 @@ if (!requested) {
       refuse('Electron profile paths did not match the requested isolated paths');
     } else {
       isolated = true;
-      console.log(`[optin-smoke] isolated userData=${actualUserData}`);
+      process.stdout.write(`[optin-smoke] isolated userData=${actualUserData}\n`);
     }
   } catch {
     refuse('userData/sessionData isolation could not be established');
@@ -51,14 +53,14 @@ if (!requested) {
   if (isolated) {
     // Test-only injection, after profile isolation is proven. Keep the production allow-list strict:
     // the backend sees only this checkout and the one explicitly requested offline Soniox fixture.
-    const childProcess = require('node:child_process');
-    const { smokeBackendOptions } = require('./backend-env.cjs');
+    const childProcess = process.getBuiltinModule('node:child_process');
+    const { smokeBackendOptions } = loadModule('./backend-env.cjs');
     const spawn = childProcess.spawn;
     const root = path.resolve(__dirname, '..', '..');
     childProcess.spawn = (command, args, options) => spawn(command, args,
       smokeBackendOptions(root, command, options, process.env.PYTHONPATH));
     // Loaded only after both paths are proven: importing this constructs the
     // backend manager with path.join(app.getPath('userData'), 'data').
-    require(path.join(__dirname, '..', '..', 'dist', 'main', 'main.js'));
+    loadModule(path.join(__dirname, '..', '..', 'dist', 'main', 'main.js'));
   }
 }

@@ -26,7 +26,7 @@ export function parseShellPath(stdout: string): string | null {
 
 export function readLoginShellPath(
   env: NodeJS.ProcessEnv = process.env,
-  exec: Exec = execFile as unknown as Exec,
+  exec: Exec = execFile,
   platform: NodeJS.Platform = process.platform,
 ): Promise<string | null> {
   if (platform === 'win32') { return Promise.resolve(null); }

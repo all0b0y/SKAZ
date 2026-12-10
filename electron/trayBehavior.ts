@@ -72,7 +72,7 @@ export class TrayBehavior {
     try {
       shown = this.deps.showHint();
     } catch (error) {
-      console.error('[tray] first-close hint failed:', error instanceof Error ? error.message : error);
+      process.stderr.write(`[tray] first-close hint failed: ${error instanceof Error ? error.message : String(error)}\n`);
     }
     if (!shown) { return; }
     this.prefs = { ...this.prefs, hintShown: true };

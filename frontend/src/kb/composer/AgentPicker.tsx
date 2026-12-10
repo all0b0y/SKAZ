@@ -1,3 +1,4 @@
+import { isDom } from '../../lib/isDom';
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { KbAgent, KbAgentModel } from '../../api/kb/types.gen';
@@ -20,12 +21,12 @@ const STATE_LABEL: Partial<Record<KbAgent['state'], string>> = {
   preparing: 'preparing',
 };
 
-const EFFORT_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high' };
-export const effortLabel = (e: string) => EFFORT_LABEL[e] ?? e.charAt(0).toUpperCase() + e.slice(1);
+const EFFORT_LABEL = new Map([['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high']]);
+export const effortLabel = (e: string) => EFFORT_LABEL.get(e) ?? e.charAt(0).toUpperCase() + e.slice(1);
 
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
   // In the search field only ↓ leaves it for the list; the other keys edit the text.
-  if (event.target instanceof HTMLInputElement && event.key !== 'ArrowDown') { return; }
+  if (isDom(event.target, HTMLInputElement) && event.key !== 'ArrowDown') { return; }
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'));
   if (!items.length) { return; }
   const candidates: ReadonlyArray<Element | null> = items;
@@ -118,18 +119,21 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 }) {
   const anchor = useRef<HTMLButtonElement | null>(null);
   const search = useRef<HTMLInputElement | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openRequest > 0);
+  const [requestSeen, setRequestSeen] = useState(openRequest);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [, setFoldTick] = useState(0);
   const agents = useAgents((s) => s.agents);
   const { agents: agentsStore } = useServices();
-  useEffect(() => {
+  if (requestSeen !== openRequest) {
+    setRequestSeen(openRequest);
     if (openRequest > 0) { setOpen(true); }
-  }, [openRequest]);
+  }
   // Opening the menu checks the agents by themselves (throttled in the store).
   useEffect(() => { if (open) { agentsStore.getState().autoCheck('open'); } }, [open, agentsStore]);
-  useEffect(() => { if (!open) { setQuery(''); setExpanded(new Set()); } }, [open]);
+  const closePicker = () => { setOpen(false); setQuery(''); setExpanded(new Set()); };
+  const togglePicker = () => { if (open) { closePicker(); } else { setOpen(true); } };
   const openSettings = useUi((s) => s.openSettings);
   const openEditModels = useUi((s) => s.openEditModels);
   const current = choice ? agents?.agents.find((a) => a.id === choice.engine) : undefined;
@@ -154,7 +158,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
     const effort = engine === choice?.engine && m?.efforts.includes(choice.effort ?? '') ? choice.effort
       : remembered && remembered.model === model && m?.efforts.includes(remembered.effort ?? '') ? remembered.effort
         : m?.default_effort ?? null;
-    setOpen(false);
+    closePicker();
     anchor.current?.focus({ preventScroll: true });
     onChoose({ engine, model, effort });
   };
@@ -260,7 +264,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
     <>
       {settings ? (
         <button ref={anchor} type="button" className="kb-picker kb-picker--field" aria-haspopup="menu" aria-expanded={open}
-          aria-label={[settings.buttonLabel, disabledLabel].filter(Boolean).join(', ')} onClick={() => setOpen((v) => !v)} data-testid={settings.testId}>
+          aria-label={[settings.buttonLabel, disabledLabel].filter(Boolean).join(', ')} onClick={togglePicker} data-testid={settings.testId}>
           {settings.buttonEngine && <EngineBadge engine={settings.buttonEngine} size={16} />}
           <span className="kb-picker__label">{settings.buttonText}{disabledLabel && ` · ${disabledLabel}`}</span>
           <Icon name="chevronDown" size={12} />
@@ -268,13 +272,13 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       ) : (
         <button ref={anchor} type="button" className="kb-picker" aria-haspopup="menu" aria-expanded={open}
           aria-label={`Agent and model: ${[choice ? ENGINE_NAME[choice.engine] : 'none', modelLabel, disabledLabel].filter((v, i, all) => v && all.indexOf(v) === i).join(', ')}`}
-          onClick={() => setOpen((v) => !v)} data-testid="agent-picker">
+          onClick={togglePicker} data-testid="agent-picker">
           {choice && <EngineBadge engine={choice.engine} size={16} />}
           <span className="kb-picker__label">{disabledLabel ? `${modelLabel} · ${disabledLabel}` : choice?.model && current ? current.name.replace(/ Agent$/, '') : modelLabel}</span>
           <Icon name="chevronDown" size={12} />
         </button>
       )}
-      <Popover open={open} onClose={() => setOpen(false)} anchorRef={anchor} placement={settings ? 'bottom-end' : 'top-end'}
+      <Popover open={open} onClose={closePicker} anchorRef={anchor} placement={settings ? 'bottom-end' : 'top-end'}
         label={settings?.menuLabel ?? 'Agent and model'} role="menu" className="kb-menu kb-agentmenu" onKeyDown={moveFocus} width={340}>
         <div className="kb-agentmenu__search">
           <Icon name="search" size={13} />
@@ -289,7 +293,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
           <div className="kb-agentmenu__group kb-agentmenu__top" role="group" aria-label="Options">
             {settings.topItems.map((t) => (
               <button key={t.id} type="button" role="menuitemradio" tabIndex={-1} className="kb-menu__item kb-agentmenu__item" aria-checked={t.checked}
-                onClick={() => { setOpen(false); anchor.current?.focus({ preventScroll: true }); t.onPick(); }}>
+                onClick={() => { closePicker(); anchor.current?.focus({ preventScroll: true }); t.onPick(); }}>
                 <span className="kb-menu__label">{t.label}</span>
                 {t.checked && <Icon name="check" size={14} />}
               </button>
@@ -320,12 +324,12 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
         <div className="kb-agentmenu__foot">
           {existingChat && <p className="kb-agentmenu__note">A new agent gets this whole chat as context.</p>}
           <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item"
-            onClick={() => { setOpen(false); openEditModels(choice ? { engine: choice.engine } : undefined); }}>
+            onClick={() => { closePicker(); openEditModels(choice ? { engine: choice.engine } : undefined); }}>
             <Icon name="editModels" size={14} /><span className="kb-menu__label">Edit models…</span>
           </button>
           {!settings && (
             <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item"
-              onClick={() => { setOpen(false); openSettings('models'); }}>
+              onClick={() => { closePicker(); openSettings('models'); }}>
               <Icon name="settings" size={14} /><span className="kb-menu__label">Manage models…</span>
             </button>
           )}

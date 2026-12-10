@@ -22,9 +22,14 @@ export function TopicDialog({ edit, clients, onClose, onSaved }: {
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const areaId = edit.area?.id;
+  const [source, setSource] = useState(() => ({ areas: clients.areas, areaId, mode: edit.mode }));
+  if (source.areas !== clients.areas || source.areaId !== areaId || source.mode !== edit.mode) {
+    setSource({ areas: clients.areas, areaId, mode: edit.mode });
+    setLoading(edit.mode === 'merge'); setError(null);
+  }
   useEffect(() => {
     if (edit.mode !== 'merge' || areaId === undefined) { return; }
-    let active = true; setLoading(true); setError(null);
+    let active = true;
     void loadTopicOptions(clients.areas).then((items) => {
       if (active) { setOptions(items.filter((item) => item.area.id !== areaId && !item.ancestors.includes(areaId))); }
     }).catch((error_: unknown) => { if (active) { setError(exploreIssue(error_).message); } })
@@ -63,7 +68,7 @@ export function TopicDialog({ edit, clients, onClose, onSaved }: {
         {loading && <p role="status" className="kb-modal__hint">Loading topics…</p>}
         {!loading && !error && options.length === 0 && <p className="kb-modal__hint">Create another topic before merging.</p>}
       </> : <TextField label="Topic name" value={name} maxLength={200} autoFocus disabled={busy} onChange={(e) => setName(e.target.value)} />}
-      {error && <p className="kb-inline-error" role="alert">{error}{edit.mode === 'merge' && !options.length && <button type="button" className="kb-link" onClick={() => setRetry((n) => n + 1)}>Try again</button>}</p>}
+      {error && <p className="kb-inline-error" role="alert">{error}{edit.mode === 'merge' && !options.length && <button type="button" className="kb-link" onClick={() => { setLoading(true); setError(null); setRetry((n) => n + 1); }}>Try again</button>}</p>}
       <div className="kb-modal__foot">
         <Button variant="quiet" disabled={busy} onClick={close}>Cancel</Button>
         <Button variant="fill" type="submit" busy={busy} disabled={edit.mode === 'merge' ? !destination || loading : !name.trim()}>{edit.mode === 'create' ? 'Create' : edit.mode === 'rename' ? 'Rename' : 'Merge'}</Button>

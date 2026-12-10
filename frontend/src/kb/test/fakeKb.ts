@@ -7,7 +7,7 @@
 // A fake on the external seam: it proves the UI's handling of contract-shaped answers, not the
 // backend's behaviour (that is scripts/kb-shell.smoke.spec.ts on the real backend).
 
-import type { BridgeRequest, JsonResponse } from '../../api/bridge';
+import type { BridgeApi, BridgeRequest, JsonResponse } from '../../api/bridge';
 import type { NativeAudioMeta, NativeOpened, NativeSaved, NativeStopped } from '../../api/nativeLive';
 import type {
   KbAbout, KbAgents, KbAgentUpdates, KbBlock, KbChat, KbCitation, KbChatEvent, KbChatSummary, KbCorrection, KbDecisions, KbDeletePreview,
@@ -15,8 +15,9 @@ import type {
   KbMaterial, KbMaterialAdded, KbMaterialGuard, KbMaterialSummary, KbMessage, KbNotification, KbPage, KbPageRef,
   KbPageSummary, KbPrivacy, KbRef, KbRoute, KbSearchResults, KbSettingsHealth, KbSkillEngine, KbSkills, KbSpeechMaterial, KbSpeechSettings,
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
-  KbWebSearchPart, KbSearchSettings,
+  KbWebSearchPart, KbSearchSettings, KbJsonValue,
 } from '../../api/kb/types.gen';
+import type { ActivityEntry } from '../settings/ActivityLog';
 import { agentUpdateRoutes } from './fakeAgentUpdates';
 import { isWaitingPart, partsOf } from '../api/permissions';
 import type { AnyMessagePart, KbChatEventP, KbChatSummaryP, KbPermissionEndpoints, KbPermissionPart, KbQuestionPart } from '../api/permissions';
@@ -87,7 +88,7 @@ export interface FakeWorld {
   /** What `bridge.dictate` answers (main → POST /kb/dictation). */
   dictation: { text: string } | { status: number; detail: string };
   // Old routes the recording reuses (frontend/src/audio pipeline)
-  settings: Record<string, unknown>;
+  settings: Record<string, KbJsonValue>;
   /** Unstable words of the live recording (GET /kb/recordings/{id}/live → partial). */
   liveTail: string;
   /**
@@ -96,7 +97,7 @@ export interface FakeWorld {
    */
   liveOpen?: string;
   /** `GET /logs`: the technical activity log (absent = nothing ran yet). */
-  activity?: { entries: Array<Record<string, unknown>>; capacity: number; dropped: number };
+  activity?: { entries: Array<ActivityEntry>; capacity: number; dropped: number };
   /** The recording's stream state in the same answer (`stream`); absent = streaming. */
   liveTranscription?: 'connecting' | 'reconnecting' | 'streaming' | 'unavailable' | 'inactive';
   /** One-off failures: "METHOD /path" → status + detail. */
@@ -247,8 +248,12 @@ function newJob(world: FakeWorld, kind: KbJob['kind'], materialId: string | null
 }
 
 function speechView(m: KbMaterial, sessionId: string, recording: KbSpeechMaterial['recording_state']): KbSpeechMaterial {
+  const { kind } = m;
+  if (kind !== 'audio' && kind !== 'recording' && kind !== 'video' && kind !== 'video_link') {
+    return fail(422, 'This material does not contain recorded speech.');
+  }
   return {
-    material_id: m.id, session_id: sessionId, kind: m.kind as KbSpeechMaterial['kind'], title: m.title, folder_id: m.folder_id,
+    material_id: m.id, session_id: sessionId, kind, title: m.title, folder_id: m.folder_id,
     status: m.status, fragment_count: m.fragments.length, created_at: m.created_at, recording_state: recording,
     import_state: null, import_stage: null, error: null,
   };
@@ -595,7 +600,7 @@ type PEntry<R extends keyof KbPermissionEndpoints> = readonly [PSpec<R>['status'
  * Phase-P routes, kept apart from ROUTES only for readability;
  * FAKE_ROUTES (the IPC-policy check) includes them.
  */
-const PERMISSION_ROUTES: { [R in keyof KbPermissionEndpoints]: PEntry<R> } = {
+const PERMISSION_ROUTES = {
   'POST /kb/permissions/{permission_id}/decide': [200, (w, { path, body }) => {
     const found = findPart(w, 'permission', path.permission_id);
     const { part, chat } = found;
@@ -662,7 +667,7 @@ const PERMISSION_ROUTES: { [R in keyof KbPermissionEndpoints]: PEntry<R> } = {
     }
     return structuredClone(part);
   }],
-};
+} satisfies { [R in keyof KbPermissionEndpoints]: PEntry<R> };
 
 // ---- Flashcards and tests (0.3.1 phase S) -------------------------------------------------------
 
@@ -1126,9 +1131,13 @@ const STUDY_ROUTES: FakeRoutes = {
   }],
 };
 
+const MATERIAL_GROUPS = new Map<string, ReadonlyArray<KbMaterial['kind']>>([
+  ['documents', ['pdf', 'book', 'docx']], ['recordings', ['audio', 'video', 'video_link', 'recording']],
+  ['images', ['image']], ['links', ['web']], ['text', ['text']],
+]);
+
 function scopedMaterials(w: FakeWorld, query: { folder_id?: string | null; group?: string | null; kind?: string | null }) {
-  const groups: Record<string, Array<KbMaterial['kind']>> = { documents: ['pdf', 'book', 'docx'], recordings: ['audio', 'video', 'video_link', 'recording'], images: ['image'], links: ['web'], text: ['text'] };
-  const group = groups[String(query.group)];
+  const group = query.group ? MATERIAL_GROUPS.get(query.group) : undefined;
   return w.materials.filter((m) => (!query.folder_id || m.folder_id === query.folder_id) && (!query.kind || m.kind === query.kind) && (!group || group.includes(m.kind)));
 }
 
@@ -1146,6 +1155,8 @@ type Entry<R extends KbRoute> = readonly [Spec<R>['status'], Handler<R>];
 export type FakeRoutes = { [R in KbRoute]?: Entry<R> };
 
 const folderNameKey = (name: string) => name.normalize('NFC').toLocaleLowerCase();
+const folderRank = (f: KbFolder) => f.id === 'fld-inbox' ? 0 : f.id === 'fld-explore' ? 1 : f.system ? 2 : 3;
+const compareText = (a: string, b: string) => a < b ? -1 : Number(a > b);
 
 const ROUTES: FakeRoutes = {
   // -- 0.4.0 reads a material and a wiki page make on open (F5): the document world has nothing to show --
@@ -1174,12 +1185,10 @@ const ROUTES: FakeRoutes = {
   'POST /kb/library/retry': [200, (w) => w.library],
   'GET /kb/folders/totals': [200, (w) => ({ folders: w.folders.length, materials: w.materials.length })],
   'GET /kb/folders': [200, (w, { query }) => {
-    const rank = (f: KbFolder) => f.id === 'fld-inbox' ? 0 : f.id === 'fld-explore' ? 1 : f.system ? 2 : 3;
-    const cmp = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1;
     return w.folders.filter((f) => (!query.id || f.id === query.id) && (!query.user_only || !f.system)
       && (!query.q || f.name.toLowerCase().includes(String(query.q).toLowerCase()))
-      && (!query.after_id || (rank(f) - Number(query.after_rank) || cmp(f.name.toLowerCase(), String(query.after_key).toLowerCase()) || cmp(f.id, String(query.after_id))) > 0))
-      .sort((a, b) => rank(a) - rank(b) || cmp(a.name.toLowerCase(), b.name.toLowerCase()) || cmp(a.id, b.id))
+      && (!query.after_id || (folderRank(f) - Number(query.after_rank) || compareText(f.name.toLowerCase(), String(query.after_key).toLowerCase()) || compareText(f.id, String(query.after_id))) > 0))
+      .sort((a, b) => folderRank(a) - folderRank(b) || compareText(a.name.toLowerCase(), b.name.toLowerCase()) || compareText(a.id, b.id))
       .slice(0, Number(query.limit ?? w.folders.length)).map((f) => ({ ...f, material_count: w.materials.filter((m) => m.folder_id === f.id).length }));
   }],
   'POST /kb/folders': [201, (w, { body }) => {
@@ -1235,9 +1244,8 @@ const ROUTES: FakeRoutes = {
     });
     if (query.limit !== undefined) {
       const key = (m: KbMaterial) => query.order === 'name' ? m.title.toLowerCase() : m.created_at;
-      const compare = (a: string, b: string) => a < b ? -1 : Number(a > b);
       const direction = query.order === 'name' || query.order === 'oldest' ? 1 : -1;
-      const cmp = (m: KbMaterial, value: string, id: string) => direction * (compare(key(m), value) || compare(m.id, id));
+      const cmp = (m: KbMaterial, value: string, id: string) => direction * (compareText(key(m), value) || compareText(m.id, id));
       const after = String(query.after_key);
       matches = matches.filter((m) => !query.after_id || cmp(m, query.order === 'name' ? after.toLowerCase() : after, String(query.after_id)) > 0)
         .sort((a, b) => cmp(a, key(b), b.id)).slice(0, Number(query.limit));
@@ -1245,6 +1253,16 @@ const ROUTES: FakeRoutes = {
     return matches.map((m) => summaryOf(w, m));
   }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
+  'GET /kb/materials/{material_id}/passage': [200, (w, { path, query }) => {
+    const seg = Number(query.seg);
+    if (!Number.isInteger(seg) || seg < 1 || seg >= 2 ** 63) { fail(422, 'Choose a valid fragment number.'); }
+    const m = findMaterial(w, path.material_id);
+    const window = m.fragments.filter((fragment) => fragment.seg >= Math.max(1, seg - 2) && fragment.seg <= seg + 2)
+      .sort((a, b) => a.seg - b.seg).slice(0, 5);
+    if (!window.some((fragment) => fragment.seg === seg)) { fail(404, 'Fragment not found in this material.'); }
+    const fragments = structuredClone(window);
+    return { material_id: m.id, title: m.title, kind: m.kind, illustrated: m.origin?.display_format === 'document', fragments };
+  }],
   'PATCH /kb/materials/{material_id}': [200, (w, { path, body }) => {
     const m = findMaterial(w, path.material_id);
     if (typeof body.title === 'string') {
@@ -1806,9 +1824,7 @@ const ROUTES: FakeRoutes = {
   }],
   'GET /kb/settings/speech': [200, (w) => structuredClone(w.speech)],
   'PUT /kb/settings/speech': [200, (w, { body }) => {
-    for (const [k, v] of Object.entries(body)) {
-      if (v !== undefined && v !== null) { (w.speech as unknown as Record<string, unknown>)[k] = v;
-    } }
+    Object.assign(w.speech, Object.fromEntries(Object.entries(body).filter(([, value]) => value !== undefined && value !== null)));
     syncSpeechConsent(w);
     return structuredClone(w.speech);
   }],
@@ -1919,9 +1935,7 @@ const ROUTES: FakeRoutes = {
     if ('wiki_model' in body && body.wiki_model !== w.wiki.wiki_model && !('wiki_effort' in body)) {
       w.wiki.wiki_effort = null;
     }
-    for (const [k, v] of Object.entries(body)) {
-      if (v !== undefined && k !== 'wiki_engine') { (w.wiki as unknown as Record<string, unknown>)[k] = v;
-    } }
+    Object.assign(w.wiki, Object.fromEntries(Object.entries(body).filter(([key, value]) => key !== 'wiki_engine' && value !== undefined)));
     if ('wiki_engine' in body) {
       w.wiki.wiki_engine = body.wiki_engine ?? null;
     }
@@ -2064,7 +2078,7 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/agents/hermes/providers/{provider}/keys': [200, (w, { path, body }) => {
     const label = body.label.trim();
-    if (!label || label.length > 40 || /[\u0000-\u001f]/.test(label)) {
+    if (!label || label.length > 40 || Array.from(label).some((char) => char.charCodeAt(0) < 32)) {
       fail(422, 'Give the key a name of up to 40 characters, on one line.');
     }
     const pool = w.hermesProviders.providers.find((p) => p.id === path.provider);
@@ -2230,25 +2244,36 @@ function growLive(m: KbMaterial) {
   m.fragment_count = m.fragments.length;
 }
 
-function serveLegacy(w: FakeWorld, req: BridgeRequest): unknown {
+function serveLegacy(w: FakeWorld, req: BridgeRequest): JsonResponse<unknown> | null {
   const { method, path } = req;
   if (method === 'GET' && path === '/settings') {
-    return w.settings;
+    return ok(w.settings);
   }
-  if (method === 'PUT' && path === '/settings') { Object.assign(w.settings, req.body); return w.settings; }
+  if (method === 'PUT' && path === '/settings') { Object.assign(w.settings, req.body); return ok(w.settings); }
   if (method === 'GET' && path === '/logs') {
-    return w.activity ?? { entries: [], capacity: 256, dropped: 0 };
+    return ok(w.activity ?? { entries: [], capacity: 256, dropped: 0 });
   }
   const m = /^\/sessions\/([^/]+)\/live$/.exec(path);
-  if (m && method === 'GET') {
-    return { session_id: m[1], sample_rate: 48_000, saved_samples: 0, next_sequence: 0, transcription: 'inactive', connections: [], gaps: [] };
+  if (m?.[1] && method === 'GET') {
+    return ok({ session_id: m[1], sample_rate: 48_000, saved_samples: 0, next_sequence: 0, transcription: 'inactive', connections: [], gaps: [] });
   }
-  return undefined;
+  return null;
 }
 
 // ---- The router -----------------------------------------------------------------------------
 
-interface Compiled { method: string; pattern: RegExp; names: Array<string>; entry: Entry<KbRoute> }
+interface WireCall {
+  path: object;
+  query: object;
+  body: unknown;
+}
+
+// A method accepts the narrower handler from each checked OpenAPI registration. Dispatch
+// only pairs arguments with that method after matching its exact route and decoding the path.
+interface WireRoute {
+  handle(world: FakeWorld, call: WireCall): Spec<KbRoute>['response'] | PSpec<keyof KbPermissionEndpoints>['response'];
+}
+type RegisteredEntry = readonly [number, WireRoute['handle']];
 
 const AGENT_UPDATE_ROUTES = agentUpdateRoutes(fail);
 const SEARCH_RULES_ROUTES = searchRulesRoutes(fail);
@@ -2277,24 +2302,37 @@ const ME_ROUTES: FakeRoutes = meRoutes((w, editId) => {
 const P3_STUDY_ROUTES: FakeRoutes = p3StudyRoutes({ findStudy, studyChanged, fail });
 const STUDY_SHELF_ROUTES: FakeRoutes = studyShelfRoutes(fail);
 
-const COMPILED: Array<Compiled> = ([...Object.entries(ROUTES), ...Object.entries(PERMISSION_ROUTES), ...Object.entries(P3_STUDY_ROUTES), ...Object.entries(STUDY_ROUTES), ...Object.entries(STUDY_SHELF_ROUTES), ...Object.entries(WEB_ROUTES), ...Object.entries(ME_ROUTES), ...Object.entries(AGENT_UPDATE_ROUTES), ...Object.entries(SEARCH_RULES_ROUTES)] as Array<[KbRoute, Entry<KbRoute>]>).map(([route, entry]) => {
+const ROUTE_TABLES = [ROUTES, PERMISSION_ROUTES, P3_STUDY_ROUTES, STUDY_ROUTES, STUDY_SHELF_ROUTES, WEB_ROUTES,
+  ME_ROUTES, AGENT_UPDATE_ROUTES, SEARCH_RULES_ROUTES];
+const COMPILED = ROUTE_TABLES.flatMap((table) => Object.entries<RegisteredEntry | undefined>(table)).flatMap(([route, entry]) => {
+  if (!entry) { return []; }
   const space = route.indexOf(' ');
   const names: Array<string> = [];
   const source = route.slice(space + 1).replaceAll(/[.*+?^$()|[\]\\]/g, String.raw`\$&`).replaceAll(/\{([^}]+)\}/g, (_, name: string) => {
     names.push(name);
     return '([^/]+)';
   });
-  return { method: route.slice(0, space), pattern: new RegExp(`^${source}$`), names, entry };
+  return [{ route, method: route.slice(0, space), pattern: new RegExp(`^${source}$`), names, entry }];
 });
 
 /** Routes the fake answers (for the IPC-policy test: each one is a real backend route). */
-export const FAKE_ROUTES = [...Object.keys(ROUTES), ...Object.keys(PERMISSION_ROUTES), ...Object.keys(STUDY_ROUTES), ...Object.keys(STUDY_SHELF_ROUTES), ...Object.keys(WEB_ROUTES), ...Object.keys(ME_ROUTES), ...Object.keys(AGENT_UPDATE_ROUTES), ...Object.keys(SEARCH_RULES_ROUTES)] as Array<KbRoute>;
+export const FAKE_ROUTES = COMPILED.map(({ route }) => route);
 
 /** Routes that need a connected library, like the backend's 503. */
 const NEEDS_LIBRARY = /^\/kb\/(folders|materials|notifications|chats|search|mentions|imports|wiki|graph|jobs|recordings|links|corrections|study|study-library)(\/|$)/;
 
 const ok = <T,>(data: T, status = 200): JsonResponse<T> => ({ ok: true, status, data });
 const failed = (status: number, detail: string): JsonResponse<never> => ({ ok: false, status, detail });
+
+export function fakeRequest(answer: (request: BridgeRequest) => Promise<JsonResponse<unknown>>): BridgeApi['request'] {
+  // The bridge caller chooses T from the route contract. The fake's exact handlers are
+  // checked where they are registered, and this wrapper preserves the original response.
+  function request<T = unknown>(req: BridgeRequest): Promise<JsonResponse<T>>;
+  function request(req: BridgeRequest): Promise<JsonResponse<unknown>> {
+    return answer(req);
+  }
+  return request;
+}
 
 /**
  * Serve one bridge request from the world. Unknown routes answer `null`: the caller decides
@@ -2312,8 +2350,7 @@ export function serveFake(world: FakeWorld, req: BridgeRequest): JsonResponse<un
     return failed(404, 'Not Found');
   }
   if (!path.startsWith('/kb/')) {
-    const legacy = serveLegacy(world, req);
-    return legacy === undefined ? null : ok(legacy);
+    return serveLegacy(world, req);
   }
   if (NEEDS_LIBRARY.test(path) && world.library.state !== 'ready') {
     return failed(503, 'The library is not connected. Choose where to keep it.');
@@ -2327,13 +2364,15 @@ export function serveFake(world: FakeWorld, req: BridgeRequest): JsonResponse<un
       continue;
     }
     const params: Record<string, string | number> = {};
-    route.names.forEach((name, i) => {
-      const value = decodeURIComponent(match[i + 1]!);
+    for (const [i, name] of route.names.entries()) {
+      const capture = match[i + 1];
+      if (capture === undefined) { throw new Error(`Missing path capture for ${name} in ${route.route}`); }
+      const value = decodeURIComponent(capture);
       params[name] = name === 'seg' ? Number(value) : value;
-    });
+    }
     const [status, handle] = route.entry;
     try {
-      const data = handle(world, { path: params as never, query: (req.query ?? {}), body: (req.body ?? {}) });
+      const data = handle(world, { path: params, query: req.query ?? {}, body: req.body ?? {} });
       return ok(data === undefined ? null : data, status);
     } catch (error) {
       if (error instanceof FakeHttpError) {

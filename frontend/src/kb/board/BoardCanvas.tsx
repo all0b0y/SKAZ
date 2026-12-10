@@ -46,11 +46,15 @@ export function BoardCanvas({ initialLayer = 1 }: { initialLayer?: BoardLayer })
   const [heights, setHeights] = useState<Record<string, number>>({});
 
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
+    const onMessage = (event: MessageEvent<unknown>) => {
       if (event.origin !== window.location.origin) { return; }
-      const d = event.data as { kbBoard?: string; key?: string; theme?: string; size?: string; height?: number };
+      const d = event.data;
+      if (!d || typeof d !== 'object' || !('kbBoard' in d) || d.kbBoard !== 'height' || !('height' in d) || typeof d.height !== 'number') { return; }
+      const height = d.height;
       // Layers 1–2 say theme + size; patterns say their own key.
-      if (d?.kbBoard === 'height' && typeof d.height === 'number') { setHeights((h) => ({ ...h, [d.key ?? `${d.theme}-${d.size}`]: d.height! })); }
+      const key = 'key' in d && typeof d.key === 'string' ? d.key
+        : 'theme' in d && typeof d.theme === 'string' && 'size' in d && typeof d.size === 'string' ? `${d.theme}-${d.size}` : null;
+      if (key !== null) { setHeights((h) => ({ ...h, [key]: height })); }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

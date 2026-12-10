@@ -25,7 +25,11 @@ export function RenameDialog({ material, open, onClose, onDone }: {
   const [title, setTitle] = useState(material.title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (open) { setTitle(material.title); setError(null); } }, [open, material.title]);
+  const [previous, setPrevious] = useState(() => ({ open, title: material.title }));
+  if (previous.open !== open || previous.title !== material.title) {
+    setPrevious({ open, title: material.title });
+    if (open) { setTitle(material.title); setError(null); }
+  }
   const save = async () => {
     const clean = title.trim();
     if (!clean) { setError('Enter a name.'); return; }
@@ -67,7 +71,11 @@ export function MoveDialog({ material, open, onClose, onDone }: {
   const [choice, setChoice] = useState(material.folder_id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (open) { setChoice(material.folder_id); setError(null); } }, [open, material.folder_id]);
+  const [previous, setPrevious] = useState(() => ({ open, folder: material.folder_id }));
+  if (previous.open !== open || previous.folder !== material.folder_id) {
+    setPrevious({ open, folder: material.folder_id });
+    if (open) { setChoice(material.folder_id); setError(null); }
+  }
   const move = async () => {
     if (choice === material.folder_id) { onClose(); return; }
     setBusy(true);
@@ -142,12 +150,14 @@ export function DeleteDialog({ material, open, onClose }: { material: KbMaterial
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previous, setPrevious] = useState(() => ({ open, client, id: material.id }));
+  if (previous.open !== open || previous.client !== client || previous.id !== material.id) {
+    setPrevious({ open, client, id: material.id });
+    if (open) { setPreview(null); setLoadError(null); setError(null); }
+  }
   useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
+    if (!open) { return undefined; }
     let live = true;
-    setPreview(null); setLoadError(null); setError(null);
     client.call('GET /kb/materials/{material_id}/delete-preview', { path: { material_id: material.id } }).then(
       (p) => { if (live) { setPreview(p); } },
       (error_: unknown) => { if (live) { setLoadError(errorText(error_)); } },

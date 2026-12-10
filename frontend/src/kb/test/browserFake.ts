@@ -3,8 +3,8 @@
 // external seam: it shows the UI's handling of contract-shaped answers; the real backend is
 // exercised by the Electron smoke (kb-shell).
 
-import type { BridgeApi, BridgeRequest, JsonResponse } from '../../api/bridge';
-import { fakeDictate, serveFake } from './fakeKb';
+import type { BridgeApi } from '../../api/bridge';
+import { fakeDictate, fakeRequest, serveFake } from './fakeKb';
 import type { FakeWorld } from './fakeKb';
 import { chatWorld } from './fixtures';
 
@@ -14,12 +14,12 @@ export interface BrowserFake {
 }
 
 export function createBrowserFake(world: FakeWorld = chatWorld()): BrowserFake {
-  const request = async <T = unknown>(req: BridgeRequest): Promise<JsonResponse<T>> => {
+  const request = fakeRequest(async (req) => {
     const answer = serveFake(world, req) ?? { ok: false as const, status: 404, detail: `Not found: ${req.method} ${req.path}` };
     // A real round trip is never instant.
     await new Promise((r) => { setTimeout(r, 30); });
-    return answer as JsonResponse<T>;
-  };
+    return answer;
+  });
   return {
     world,
     bridge: {

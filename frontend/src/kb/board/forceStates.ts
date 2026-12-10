@@ -63,19 +63,25 @@ export function forcedSelector(selectorText: string, state: ForcedState): string
   return parts.length ? parts.join(', ') : null;
 }
 
+function styleRule(rule: CSSRule): rule is CSSStyleRule {
+  return rule.type === CSSRule.STYLE_RULE && 'selectorText' in rule && 'style' in rule;
+}
+
+function conditionalRule(rule: CSSRule): rule is CSSMediaRule | CSSSupportsRule {
+  return (rule.type === CSSRule.MEDIA_RULE || rule.type === CSSRule.SUPPORTS_RULE)
+    && 'conditionText' in rule && 'cssRules' in rule;
+}
+
 function collect(rules: CSSRuleList, wrap: (body: string) => string, out: Array<string>): void {
   for (const rule of Array.from(rules)) {
-    if (rule instanceof CSSStyleRule) {
+    if (styleRule(rule)) {
       for (const state of STATES) {
         const sel = forcedSelector(rule.selectorText, state);
         if (sel) { out.push(wrap(`${sel} { ${rule.style.cssText} }`)); }
       }
-    } else if (rule instanceof CSSMediaRule) {
-      const cond = rule.conditionText;
-      collect(rule.cssRules, (body) => wrap(`@media ${cond} { ${body} }`), out);
-    } else if (rule instanceof CSSSupportsRule) {
-      const cond = rule.conditionText;
-      collect(rule.cssRules, (body) => wrap(`@supports ${cond} { ${body} }`), out);
+    } else if (conditionalRule(rule)) {
+      const atRule = rule.type === CSSRule.MEDIA_RULE ? 'media' : 'supports';
+      collect(rule.cssRules, (body) => wrap(`@${atRule} ${rule.conditionText} { ${body} }`), out);
     }
   }
 }

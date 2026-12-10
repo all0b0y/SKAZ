@@ -25,7 +25,7 @@ export function useFolderById(id?: string | null) {
   const root = useLibrary((s) => s.library?.root);
   const revision = useLibrary((s) => s.revision);
   const key = id && !first ? JSON.stringify([root, id, revision]) : null;
-  const { state } = useLoad(key, async () => (await client.folders({ id: id!, limit: 1 }))[0]);
+  const { state } = useLoad(key, async () => id ? (await client.folders({ id, limit: 1 }))[0] : undefined);
   return first ?? (key && state.value?.id === id ? state.value : undefined);
 }
 

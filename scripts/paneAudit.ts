@@ -21,11 +21,12 @@ export interface PaneViolation {
 export function auditPanes(): Array<PaneViolation> {
   const ALLOWED_SCROLLERS = '.scroll-row, .md__table, .md__code, pre, .cm-scroller, .cm-md-table-wrap, table';
   const TOL = 1;
+  const nameAttribute = 'aria-label';
   const describe = (el: Element) => {
     const cls = typeof el.className === 'string' && el.className.trim()
       ? `.${el.className.trim().split(/\s+/).slice(0, 2).join('.')}` : '';
-    const label = el.getAttribute('aria-label');
-    return `${el.tagName.toLowerCase()}${cls}${label ? `[aria-label="${label.slice(0, 30)}"]` : ''}`;
+    const label = el.getAttribute(nameAttribute);
+    return `${el.tagName.toLowerCase()}${cls}${label ? `[${nameAttribute}="${label.slice(0, 30)}"]` : ''}`;
   };
   const out: Array<PaneViolation> = [];
   for (const pane of Array.from(document.querySelectorAll<HTMLElement>('[data-pane]'))) {

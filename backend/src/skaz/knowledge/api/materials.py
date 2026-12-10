@@ -234,13 +234,19 @@ async def publication_counts(kb: KbDep, year_from: Year, year_to: Year, folder_i
 
 
 @router.get("")
-async def list_materials(kb: KbDep, folder_id: str | None = None,
-                         kind: MaterialKind | None = None, limit: Annotated[int | None, Query(ge=1, le=101)] = None,
-                         order: Literal['newest', 'oldest', 'name'] = 'newest',
-                         group: MaterialGroup = 'all', date_section: Literal['known', 'unknown'] | None = None,
-                         year_from: Annotated[int | None, Query(ge=1, le=9999)] = None,
-                         year_to: Annotated[int | None, Query(ge=1, le=9999)] = None,
-                         after_key: str | None = None, after_id: str | None = None) -> list[KbMaterialSummary]:
+async def list_materials(
+    kb: KbDep,
+    folder_id: str | None = None,
+    kind: MaterialKind | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=101)] = None,
+    order: Literal["newest", "oldest", "name"] = "newest",
+    group: MaterialGroup = "all",
+    date_section: Literal["known", "unknown"] | None = None,
+    year_from: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    year_to: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    after_key: str | None = None,
+    after_id: str | None = None,
+) -> list[KbMaterialSummary]:
     if (after_key is None) != (after_id is None):
         raise HTTPException(422, 'The list cursor needs both its sort key and material ID.')
     if (date_section is not None or year_from is not None or year_to is not None) and (
@@ -249,7 +255,13 @@ async def list_materials(kb: KbDep, folder_id: str | None = None,
         raise HTTPException(422, 'Choose a publication section and an ordered year range.')
     if kind and group != 'all' and kind not in _GROUPS[group]:
         return []
-    if limit is not None or after_key is not None or group != 'all' or order != 'newest' or date_section is not None:
+    if (
+        limit is not None
+        or after_key is not None
+        or group != "all"
+        or order != "newest"
+        or date_section is not None
+    ):
         records = await kb_call(kb.material_repo.catalog, limit or 50, folder_id=folder_id,
                                 kinds=(kind,) if kind else _GROUPS[group], order=order,
                                 after_key=after_key, after_id=after_id, date_section=date_section,
@@ -276,19 +288,40 @@ def _passage(kb: KnowledgeService, material_id: str, seg: int) -> KbPassage:
             raise NotFound('Fragment not found in this material.')
         fragments = []
         for f in rows:
-            fixes = [CorrectionEntry.model_validate(dict(row)) for row in conn.execute(
-                'SELECT id,seg,start,before,after,reason,confidence,state,auto,created_at,decided_at FROM corrections '
-                'WHERE material_id=? AND seg=? ORDER BY start', (material_id, f.seg))]
+            fixes = [
+                CorrectionEntry.model_validate(dict(row))
+                for row in conn.execute(
+                    "SELECT id,seg,start,before,after,reason,confidence,state,auto,"
+                    "created_at,decided_at FROM corrections "
+                    "WHERE material_id=? AND seg=? ORDER BY start",
+                    (material_id, f.seg),
+                )
+            ]
             text = apply_to_text(f.text, fixes)
-            fragments.append(KbFragment(id=f.id, seg=f.seg, text=text, original_text=f.text if text != f.text else None,
-                page=f.page, index=f.index, start_ms=f.start_ms, end_ms=f.end_ms, speaker=f.speaker,
-                role=f.role, level=f.level, corrections=[e.id for e in fixes]))
+            fragments.append(
+                KbFragment(
+                    id=f.id,
+                    seg=f.seg,
+                    text=text,
+                    original_text=f.text if text != f.text else None,
+                    page=f.page,
+                    index=f.index,
+                    start_ms=f.start_ms,
+                    end_ms=f.end_ms,
+                    speaker=f.speaker,
+                    role=f.role,
+                    level=f.level,
+                    corrections=[e.id for e in fixes],
+                )
+            )
         return KbPassage.model_validate({'material_id': record.id, 'title': record.title, 'kind': record.kind,
             'illustrated': (record.origin or {}).get('display_format') == 'document', 'fragments': fragments})
 
 
 @router.get('/{material_id}/passage')
-async def read_passage(material_id: str, kb: KbDep, seg: Annotated[int, Query(ge=1, le=2**63 - 1)]) -> KbPassage:
+async def read_passage(
+    material_id: str, kb: KbDep, seg: Annotated[int, Query(ge=1, le=2**63 - 1)]
+) -> KbPassage:
     return await kb_call(_passage, kb, material_id, seg)
 
 

@@ -84,24 +84,26 @@ type ReleaseRequestHeaders = {
 };
 
 function asset(raw: unknown): ReleaseAsset | null {
-  const a = raw as { name?: unknown; browser_download_url?: unknown; size?: unknown; digest?: unknown } | null;
-  if (!a || typeof a.name !== 'string' || typeof a.browser_download_url !== 'string' || typeof a.size !== 'number') { return null; }
+  if (!raw || typeof raw !== 'object' || !('name' in raw) || !('browser_download_url' in raw) || !('size' in raw)) { return null; }
+  const a = raw;
+  if (typeof a.name !== 'string' || typeof a.browser_download_url !== 'string' || typeof a.size !== 'number') { return null; }
   if (!isAllowedUpdateUrl(a.browser_download_url, 'download')) { return null; }
-  const digest = typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7).toLowerCase() : null;
+  const digest = 'digest' in a && typeof a.digest === 'string' && a.digest.startsWith('sha256:') ? a.digest.slice(7).toLowerCase() : null;
   return { name: a.name, url: a.browser_download_url, size: a.size, sha256: digest && HEX64.test(digest) ? digest : null };
 }
 
 /** The release SKAZ can install, from the GitHub API answer; null for anything else. */
 export function parseRelease(json: unknown): Release | null {
-  const r = json as { tag_name?: unknown; html_url?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown } | null;
-  if (!r || typeof r.tag_name !== 'string' || r.draft === true || r.prerelease === true || !Array.isArray(r.assets)) { return null; }
+  if (!json || typeof json !== 'object' || !('tag_name' in json) || !('assets' in json)) { return null; }
+  const r = json;
+  if (typeof r.tag_name !== 'string' || ('draft' in r && r.draft === true) || ('prerelease' in r && r.prerelease === true) || !Array.isArray(r.assets)) { return null; }
   const version = r.tag_name.replace(/^v/, '');
   if (!parseVersion(version)) { return null; }
   const assets = r.assets.map(asset).filter((a): a is ReleaseAsset => a !== null);
   // install.sh expects exactly these names.
   const dmg = assets.find((a) => a.name === `SKAZ-${version}-arm64.dmg`);
   if (!dmg || dmg.size <= 0 || dmg.size > MAX_DMG_BYTES) { return null; }
-  const page = typeof r.html_url === 'string' && r.html_url.startsWith('https://github.com/all0b0y/SKAZ/releases/')
+  const page = 'html_url' in r && typeof r.html_url === 'string' && r.html_url.startsWith('https://github.com/all0b0y/SKAZ/releases/')
     ? r.html_url : `https://github.com/all0b0y/SKAZ/releases/tag/${encodeURIComponent(r.tag_name)}`;
   return { version, tag: r.tag_name, page, dmg, sums: assets.find((a) => a.name === SUMS_NAME) ?? null };
 }
@@ -110,7 +112,7 @@ export function parseRelease(json: unknown): Release | null {
 export function sha256FromSums(text: string, name: string): string | null {
   for (const line of text.split(/\r?\n/)) {
     const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line.trim());
-    if (match && match[2] === name) { return match[1]!.toLowerCase(); }
+    if (match?.[1] && match[2] === name) { return match[1].toLowerCase(); }
   }
   return null;
 }
@@ -138,7 +140,7 @@ export function updateChecksEnabled(env: Record<string, string | undefined>): bo
 // ---- commands ------------------------------------------------------------------------------------
 
 /** hdiutil/codesign argv (no shell) that check SKAZ.app inside the DMG against SKAZ's certificate. */
-export function signatureCommands(dmgPath: string, mountPoint: string): Array<{ command: string; args: Array<string> }> {
+export function signatureCommands(dmgPath: string, mountPoint: string): [{ command: string; args: Array<string> }, { command: string; args: Array<string> }] {
   return [
     { command: '/usr/bin/hdiutil', args: ['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mountPoint, dmgPath] },
     {
@@ -285,7 +287,7 @@ export class Updater {
         continue;
       }
       if (!res.ok || !res.body) { throw new Error(`The download failed (HTTP ${res.status}).`); }
-      return this.deps.writeFile(path, res.body as unknown as AsyncIterable<Uint8Array>, onBytes);
+      return this.deps.writeFile(path, res.body, onBytes);
     }
     throw new Error('The download was redirected too many times.');
   }

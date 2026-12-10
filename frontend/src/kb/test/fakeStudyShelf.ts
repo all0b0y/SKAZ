@@ -8,6 +8,7 @@ import type { FakeRoutes, FakeWorld } from './fakeKb';
 export type FakeShelfRow = Pick<KbStudyShelfEntry, 'opened_at' | 'archived_at' | 'archived_by' | 'suggest_archive'>;
 
 const isStudy = (page: KbPage): page is KbPage & { kind: 'deck' | 'test' } => page.kind === 'deck' || page.kind === 'test';
+const compare = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1;
 
 function entry(world: FakeWorld, page: KbPage & { kind: 'deck' | 'test' }): KbStudyShelfEntry {
   const row = world.studyShelf?.[page.id] ?? { opened_at: '2026-11-01T10:00:00Z', archived_at: null, archived_by: null, suggest_archive: false };
@@ -40,10 +41,12 @@ export function studyShelfRoutes(fail: (status: number, detail: string) => never
   const back = { archived_at: null, archived_by: null, opened_at: '2026-11-09T10:00:00Z' };
   return {
     'GET /kb/study-library': [200, (w) => library(w)],
-    'GET /kb/study-library/counts': [200, (w) => Object.fromEntries(Object.entries(library(w)).map(([kind, rows]) => [kind, rows.length]))],
+    'GET /kb/study-library/counts': [200, (w) => {
+      const { decks, tests, archived } = library(w);
+      return { decks: decks.length, tests: tests.length, archived: archived.length };
+    }],
     'GET /kb/study-library/section': [200, (w, { query }) => {
       const rows = library(w)[query.section === 'archived' ? 'archived' : query.section === 'tests' ? 'tests' : 'decks'];
-      const compare = (a: string, b: string) => a === b ? 0 : a < b ? -1 : 1;
       return rows.sort((a, b) => compare(a.title.toLowerCase(), b.title.toLowerCase()) || compare(a.page_id, b.page_id))
         .filter((r) => !query.after_id || (compare(r.title.toLowerCase(), String(query.after_key).toLowerCase()) || compare(r.page_id, String(query.after_id))) > 0)
         .slice(0, Number(query.limit ?? 50));

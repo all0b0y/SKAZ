@@ -51,6 +51,8 @@ async def test_only_these_sources_reach_the_agent_through_the_library_tools(env:
     assert outside.is_error and outside.text == NOT_IN_SOURCES
     page = await call("skaz_read_page", {"title": "Старый разбор"}, context)
     assert page.is_error and page.text == PAGE_NOT_IN_SOURCES
+    unknown = await call("skaz_read_page", {"title": "Несуществующая страница"}, context)
+    assert unknown == page
     inside = await call("skaz_read_material", {"material_id": lib.lecture}, context)
     assert not inside.is_error and "Энтропия — мера беспорядка" in inside.text
 

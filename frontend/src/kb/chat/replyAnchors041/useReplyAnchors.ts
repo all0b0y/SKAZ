@@ -33,9 +33,9 @@ export interface ReplyAnchorsHandle {
   goToReply(id: ReplyId): void;
   goPrevious(): void;
   goNext(): void;
-  returnToLatest(): void;
+  returnToLatest(this: void): void;
   /** External navigation (the in-chat find, A4) pointed into `id`. */
-  consumeSearch(id: ReplyId): void;
+  consumeSearch(this: void, id: ReplyId): void;
 }
 
 function viewOf(el: HTMLElement): ScrollViewState {

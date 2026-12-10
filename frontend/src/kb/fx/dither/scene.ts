@@ -92,7 +92,7 @@ export class DitherScene {
   reset(): void { this.edges = []; this.bursts = []; this.outT0 = null; }
 
   /** `driftT` = the clock of the slow background drift; a fixed value holds it still (motion «calm»). */
-  draw(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, colors: FxColors, family: string, leaving: boolean, driftT = t): void {
+  draw(ctx: Pick<CanvasRenderingContext2D, 'drawImage' | 'imageSmoothingEnabled'>, w: number, h: number, t: number, colors: FxColors, family: string, leaving: boolean, driftT = t): void {
     this.t = t;
     const layout = this.ensureLayout(w, h, family);
     if (!layout || !this.offCtx || !this.off) { return; }

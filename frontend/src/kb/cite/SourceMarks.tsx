@@ -1,3 +1,4 @@
+import { isNode } from '../../lib/isDom';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbCitation } from '../../api/kb/types.gen';
@@ -111,7 +112,7 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
     setTimeout(() => { quiet.current = false; }, 0);
     setState('closed');
   };
-  const inside = (node: EventTarget | null) => node instanceof Node && !!popRef.current?.parentElement?.contains(node);
+  const inside = (node: EventTarget | null) => isNode(node) && !!popRef.current?.parentElement?.contains(node);
   const label = `Source ${entry.n}: ${entry.title}${entry.available ? '' : ' (no longer available)'}`;
   return (
     <>

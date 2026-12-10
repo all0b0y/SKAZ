@@ -47,8 +47,11 @@ export function Shell() {
   const docExpanded = useUi((s) => s.docExpanded);
   const windowWidth = useWindowWidth();
   const compact = windowWidth <= 680;
-  const [navigationOpen, setNavigationOpen] = useState(false);
-  useEffect(() => { setNavigationOpen(false); }, [compact, right, center]);
+  const [navigation, setNavigation] = useState({ compact, right, center, open: false });
+  const currentNavigation = navigation.compact === compact && navigation.right === right && navigation.center === center;
+  if (!currentNavigation) { setNavigation({ compact, right, center, open: false }); }
+  const navigationOpen = currentNavigation && navigation.open;
+  const setNavigationOpen = (open: boolean) => setNavigation({ compact, right, center, open });
   const mobileSide = compact && navigationOpen;
   const appRef = useRef<HTMLDivElement>(null);
   useReaderCloseFocus(appRef, right);

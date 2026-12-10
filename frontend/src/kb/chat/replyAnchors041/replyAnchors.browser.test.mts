@@ -6,23 +6,22 @@ import type { OutputFile } from 'esbuild';
 import { expect } from '@playwright/test';
 import { chromium } from 'playwright';
 import type { Browser, Locator } from 'playwright';
-import type { KbServices } from '../../state/context';
-import type { FakeWorld } from '../../test/fakeKb';
+import type { HarnessHandle } from '../../test/harness';
 
-type Host = Window & {
-  __kbFake: { world: FakeWorld; services: KbServices };
-  settleSend: (accepted: boolean) => void;
-};
-type StreamingHost = Host & {
-  deliverGrowth?: () => void;
-  returnLanding?: { initialHeight: number; heightAtEnd: number; topAtEnd: number };
-};
 type FindDuringReturn = {
   started: boolean;
   opening: { top: number; bottom: number; trusted: boolean } | null;
   positions: Array<number>;
 };
-type FindHost = Window & { findDuringReturn: FindDuringReturn };
+declare global {
+  interface Window {
+    __kbReplyAnchorHarness: HarnessHandle;
+    settleSend: (accepted: boolean) => void;
+    deliverGrowth?: () => void;
+    returnLanding?: { initialHeight: number; heightAtEnd: number; topAtEnd: number };
+    findDuringReturn: FindDuringReturn;
+  }
+}
 let browser: Browser;
 let bundle: Array<OutputFile>;
 before(async () => {
@@ -59,7 +58,7 @@ async function openThread(t: TestContext, motion: 'full' | 'off' = 'off', stream
   const open = page.getByRole('button', { name: /Why is there a logarithm/ });
   await open.waitFor();
   await page.evaluate((stream) => {
-    const chat = (window as unknown as Host).__kbFake.world.chats.find((c) => c.id === 'c1')!;
+    const chat = window.__kbReplyAnchorHarness.world.chats.find((c) => c.id === 'c1')!;
     const template = chat.messages.find((m) => m.role === 'assistant')!;
     const paragraph = 'A synthetic answer for reading and navigation. '.repeat(22);
     chat.messages = Array.from({ length: 5 }, (_, i) => ({
@@ -104,8 +103,8 @@ void test('a smooth Return follows the latest message when a delta extends the t
   }));
   await expect(latest).toBeVisible();
   await page.evaluate(() => {
-    const host = window as unknown as StreamingHost;
-    const { services, world } = host.__kbFake;
+    const host = window;
+    const { services, world } = host.__kbReplyAnchorHarness;
     const chat = world.chats.find(({ id }) => id === 'c1')!;
     const request = services.bridge.request.bind(services.bridge);
     services.bridge.request = async (req) => {
@@ -123,9 +122,9 @@ void test('a smooth Return follows the latest message when a delta extends the t
       return request(req);
     };
   });
-  await expect.poll(() => page.evaluate(() => !!(window as unknown as StreamingHost).deliverGrowth)).toBe(true);
+  await expect.poll(() => page.evaluate(() => !!window.deliverGrowth)).toBe(true);
   await log.evaluate((el) => {
-    const host = window as unknown as StreamingHost;
+    const host = window;
     const initialHeight = el.scrollHeight;
     el.addEventListener('scroll', () => host.deliverGrowth!(), { once: true });
     el.addEventListener('scrollend', () => {
@@ -133,13 +132,13 @@ void test('a smooth Return follows the latest message when a delta extends the t
     }, { capture: true, once: true });
   });
   await latest.press('Enter');
-  await expect.poll(() => page.evaluate(() => !!(window as unknown as StreamingHost).returnLanding)).toBe(true);
-  const landing = (await page.evaluate(() => (window as unknown as StreamingHost).returnLanding))!;
+  await expect.poll(() => page.evaluate(() => !!window.returnLanding)).toBe(true);
+  const landing = (await page.evaluate(() => window.returnLanding))!;
   t.diagnostic(JSON.stringify({ ...landing, gap: await gap(log) }));
   assert.ok(landing.heightAtEnd > landing.initialHeight + 100, 'the delta grew the thread before native scrollend');
   await expect.poll(() => gap(log)).toBeLessThanOrEqual(1);
   await expect.poll(() => page.evaluate(() =>
-    (window as unknown as Host).__kbFake.services.chats.getState().getReadingAnchor('c1')?.stickToBottom)).toBe(true);
+    window.__kbReplyAnchorHarness.services.chats.getState().getReadingAnchor('c1')?.stickToBottom)).toBe(true);
 });
 
 void test('an inactive expanded row accepts an edge click outside its painted dot', async (t) => {
@@ -163,8 +162,8 @@ for (const accepted of [true, false]) {
   void test('only canonical replies receive focusable markers through a delayed ' + (accepted ? 'acknowledgement' : 'refusal'), async (t) => {
     const { page, log, markers } = await openThread(t);
     await page.evaluate(() => {
-      const host = window as unknown as Host;
-      const { bridge } = host.__kbFake.services;
+      const host = window;
+      const { bridge } = host.__kbReplyAnchorHarness.services;
       const request = bridge.request.bind(bridge);
       bridge.request = async (req) => {
         if (req.method === 'POST' && req.path === '/kb/chats/c1/messages') {
@@ -184,7 +183,7 @@ for (const accepted of [true, false]) {
     const focused = await markers.last().elementHandle();
     assert.ok(focused);
     const pendingCount = await markers.count();
-    await page.evaluate((approved) => (window as unknown as Host).settleSend(approved), accepted);
+    await page.evaluate((approved) => window.settleSend(approved), accepted);
     await expect(pending).toHaveCount(0);
     assert.ok(await focused.evaluate((el) => el === document.activeElement), 'focus survives settlement on the original button');
     assert.equal(pendingCount, 5, 'only canonical targets accept focus');
@@ -215,7 +214,10 @@ void test('two exact hits in the same reply retain the viewport until Escape res
     await expect.poll(() => log.evaluate((el) => {
       const active = CSS.highlights.get('kb-chat-find-active');
       const range = active?.values().next().value;
-      if (!(range instanceof Range)) { return false; }
+      const view = el.ownerDocument.defaultView ?? window;
+      const liveRange = (value: unknown): value is Range => value !== null && typeof value === 'object'
+        && Object.prototype.isPrototypeOf.call(view.Range.prototype, value);
+      if (!liveRange(range)) { return false; }
       const hit = range.getBoundingClientRect(), viewport = el.getBoundingClientRect();
       return hit.top >= viewport.top && hit.bottom <= viewport.bottom;
     })).toBe(true);
@@ -241,7 +243,7 @@ for (const query of ['', 'absent']) {
     await expect(latest).toBeVisible();
     await log.evaluate((el) => {
       const trace: FindDuringReturn = { started: false, opening: null, positions: [] };
-      (window as unknown as FindHost).findDuringReturn = trace;
+      window.findDuringReturn = trace;
       el.addEventListener('scroll', () => {
         trace.started = true;
         if (trace.opening) { trace.positions.push(el.scrollTop); }
@@ -252,7 +254,7 @@ for (const query of ['', 'absent']) {
       }, true);
     });
     await latest.press('Enter');
-    await page.waitForFunction(() => (window as unknown as FindHost).findDuringReturn.started);
+    await page.waitForFunction(() => window.findDuringReturn.started);
     await page.keyboard.press('Control+f');
 
     const panel = page.getByRole('search', { name: 'Find in this chat' });
@@ -265,7 +267,7 @@ for (const query of ['', 'absent']) {
     // Observe every scroll event and the final position through the native animation window.
     const { opening, positions } = await log.evaluate(async (el) => {
       await new Promise((resolve) => { setTimeout(resolve, 1000); });
-      const trace = (window as unknown as FindHost).findDuringReturn;
+      const trace = window.findDuringReturn;
       return { opening: trace.opening, positions: [...trace.positions, el.scrollTop] };
     });
     assert.ok(opening?.trusted, 'the browser delivered a trusted Ctrl+F');

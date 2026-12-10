@@ -60,7 +60,8 @@ describe('BackendManager checkout provenance', () => {
 describe('BackendManager.restart', () => {
   it('retries a failed start, and a replaced process exiting late cannot flip it back to an error', async () => {
     const { BackendManager } = await import('./backend');
-    const health = vi.fn(async (): Promise<unknown> => { throw new Error('connection refused'); });
+    interface HealthResponse { ok: boolean; json: () => Promise<{ status: string }> }
+    const health = vi.fn(async (): Promise<HealthResponse> => { throw new Error('connection refused'); });
     vi.stubGlobal('fetch', health);
     const manager = new BackendManager({ repoRoot: '/repo', dataDir: '/tmp/skaz-restart-test' });
     expect(await manager.restart()).toBe(false);

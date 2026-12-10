@@ -3,14 +3,14 @@ import type { FxColors } from '../colors';
 import { stripBandX, stripDotStyle, stripGain } from './stipple';
 import type { Pt, StippleDot } from './stipple';
 
-function dot(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+function dot(ctx: Pick<CanvasRenderingContext2D, 'arc' | 'beginPath' | 'fill' | 'fillStyle'>, x: number, y: number, r: number): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
 }
 
 /** Displaced dots only (chip, toast): ink at rest turning to the accent with the displacement. */
-export function drawLensDots(ctx: CanvasRenderingContext2D | null, dots: ReadonlyArray<StippleDot>, colors: FxColors): void {
+export function drawLensDots(ctx: Pick<CanvasRenderingContext2D, 'arc' | 'beginPath' | 'fill' | 'fillStyle'> | null, dots: ReadonlyArray<StippleDot>, colors: FxColors): void {
   if (!ctx) { return; }
   for (const d of dots) {
     ctx.fillStyle = rgba(mixRgb(colors.ink, colors.accent, d.k), 0.18 + 0.6 * d.k);
@@ -19,7 +19,7 @@ export function drawLensDots(ctx: CanvasRenderingContext2D | null, dots: Readonl
 }
 
 /** The progress strip: every dot is always there (quiet ink); the band lights and enlarges the ones it passes. */
-export function drawStrip(ctx: CanvasRenderingContext2D | null, points: ReadonlyArray<Pt>, w: number, t: number, colors: FxColors, progress?: number | null): void {
+export function drawStrip(ctx: Pick<CanvasRenderingContext2D, 'arc' | 'beginPath' | 'fill' | 'fillStyle'> | null, points: ReadonlyArray<Pt>, w: number, t: number, colors: FxColors, progress?: number | null): void {
   if (!ctx) { return; }
   const bx = stripBandX(t, w);
   for (const [x, y] of points) {

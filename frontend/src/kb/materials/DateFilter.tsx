@@ -9,12 +9,14 @@ import '../material/marks.css';
  * "Looking at 2024–2026" over the library list (N7-5): the same chip and choices as the chat's time
  * window. Without a window it reads "Any time". Dates are publication dates, never the import date.
  */
-export function DateFilter({ window, onChange, now = new Date().getFullYear() }: {
+export function DateFilter({ window, onChange, now: fixedYear }: {
   window: YearWindow | null;
   onChange: (window: YearWindow | null) => void;
   now?: number;
 }) {
   const [open, setOpen] = useState(false);
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const now = fixedYear ?? year;
   const anchor = useRef<HTMLButtonElement | null>(null);
   const choice = (years: number, label: string): MenuItem => {
     const w = lastYears(years, now);
@@ -29,7 +31,7 @@ export function DateFilter({ window, onChange, now = new Date().getFullYear() }:
   return (
     <div className="kb-datefilter">
       <button ref={anchor} type="button" className="kb-window__chip" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`${text}. Change the publication window`} onClick={() => setOpen((v) => !v)}>
+        aria-label={`${text}. Change the publication window`} onClick={() => { if (!open) { setYear(new Date().getFullYear()); } setOpen(!open); }}>
         <Icon name="clock" size={13} />{text}<Icon name="chevronDown" size={12} />
       </button>
       <Menu open={open} onClose={() => setOpen(false)} anchorRef={anchor} label="Publication window" items={items} placement="bottom-start" />

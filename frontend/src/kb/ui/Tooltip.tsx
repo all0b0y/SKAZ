@@ -70,7 +70,7 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
   const id = useId();
   const level = useMotionLevel();
   const levelRef = useRef(level);
-  levelRef.current = level;
+  useLayoutEffect(() => { levelRef.current = level; }, [level]);
   const [entrance, setEntrance] = useState<Entrance | null>(null); // null = closed
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const anchorRef = useRef<HTMLElement | null>(null);
@@ -133,25 +133,9 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
     setPos(placePopup(a, { width: t.width, height: t.height }, placement, boundaryFor(anchorRef.current, { placement, scope: 'window' })));
   }, [open, placement, text]);
 
-  const child = children;
-  const props: TriggerProps = {
-    onMouseEnter: (event) => { child.props.onMouseEnter?.(event); show(event.currentTarget, false); },
-    onMouseLeave: (event) => { child.props.onMouseLeave?.(event); hide(); },
-    onFocus: (event) => {
-      child.props.onFocus?.(event);
-      if (event.currentTarget.matches(':focus-visible')) {
-        show(event.currentTarget, true);
-      }
-    },
-    onBlur: (event) => { child.props.onBlur?.(event); hide(); },
-  };
-  if (describes && open) {
-    props['aria-describedby'] = id;
-  }
-
   return (
     <>
-      {cloneElement(child, props)}
+      <TooltipTrigger child={children} describedBy={describes && open ? id : undefined} show={show} hide={hide} />
       {open && createPortal(
         <div
           ref={tipRef}
@@ -168,4 +152,24 @@ export function Tooltip({ text, children, placement = 'bottom', describes = fals
       )}
     </>
   );
+}
+
+function TooltipTrigger({ child, describedBy, show, hide }: {
+  child: ReactElement<TriggerProps>;
+  describedBy: string | undefined;
+  show: (target: HTMLElement, immediate: boolean) => void;
+  hide: () => void;
+}) {
+  return cloneElement(child, {
+    onMouseEnter: (event) => { child.props.onMouseEnter?.(event); show(event.currentTarget, false); },
+    onMouseLeave: (event) => { child.props.onMouseLeave?.(event); hide(); },
+    onFocus: (event) => {
+      child.props.onFocus?.(event);
+      if (event.currentTarget.matches(':focus-visible')) {
+        show(event.currentTarget, true);
+      }
+    },
+    onBlur: (event) => { child.props.onBlur?.(event); hide(); },
+    'aria-describedby': describedBy ?? child.props['aria-describedby'],
+  });
 }

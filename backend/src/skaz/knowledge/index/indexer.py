@@ -15,8 +15,23 @@ from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanS
 #: Tables rebuilt from files, children first (the FTS tables before their rows, so the delete
 #: triggers find nothing left to drop). Corrections and edges belong to their areas, which rebuild
 #: them from their own files after a scan.
-_REBUILT = ("publication_pending", "card_ranges", "card_heads", "material_access", "folder_access", "blocks_fts", "citations", "blocks", "aliases", "page_folders", "page_sources",
-            "pages", "fragments", "materials", "folders")
+_REBUILT = (
+    "publication_pending",
+    "card_ranges",
+    "card_heads",
+    "material_access",
+    "folder_access",
+    "blocks_fts",
+    "citations",
+    "blocks",
+    "aliases",
+    "page_folders",
+    "page_sources",
+    "pages",
+    "fragments",
+    "materials",
+    "folders",
+)
 
 
 def known_paths(db: KnowledgeDatabase) -> KnownPaths:
@@ -87,12 +102,17 @@ def _merge_scan(conn: sqlite3.Connection, result: ScanResult, stop: StopCheck | 
         _put_material(conn, material)
     for page in result.pages:
         check()
-        existing = conn.execute('SELECT rel_path,file_sha256 FROM pages WHERE id=?', (page.meta.skaz_id,)).fetchone()
+        existing = conn.execute(
+            "SELECT rel_path,file_sha256 FROM pages WHERE id=?", (page.meta.skaz_id,)
+        ).fetchone()
         if existing is None or tuple(existing) != (page.rel_path, page.file_sha256):
             _put_page(conn, page)
     seen = result.reused | {m.files.manifest.id for m in result.materials}
-    for table, path, keep in [('materials', 'rel_dir', seen), ('pages', 'rel_path', {p.meta.skaz_id for p in result.pages}),
-                              ('folders', 'rel_path', set(result.folder_paths))]:
+    for table, path, keep in [
+        ("materials", "rel_dir", seen),
+        ("pages", "rel_path", {p.meta.skaz_id for p in result.pages}),
+        ("folders", "rel_path", set(result.folder_paths)),
+    ]:
         removed = [row[0] for row in conn.execute(f'SELECT id,{path} FROM {table}')
                    if row[0] not in keep and not _under(row[1], result.unreadable)]
         for key in removed:

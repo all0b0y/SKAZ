@@ -1,3 +1,4 @@
+import { isDom } from '../../lib/isDom';
 // The message field's editing model: a contenteditable box with atomic tokens for @-mentions and
 // quotes (decision 23: quotes are tokens inside the text, like mentions; full text on hover; the
 // field grows like text and scrolls after five lines). Pure DOM helpers, tested in jsdom.
@@ -56,9 +57,31 @@ export function tokenElement(token: Token, doc: Document = document): HTMLSpanEl
   return span;
 }
 
+function isKbReference(value: unknown): value is KbRef['type'] {
+  return value === 'page' || value === 'material' || value === 'chat';
+}
+
 function readToken(el: HTMLElement): Token | null {
   try {
-    return JSON.parse(el.dataset.token ?? '') as Token;
+    const token: unknown = JSON.parse(el.dataset.token ?? '');
+    if (!token || typeof token !== 'object' || !('kind' in token)) { return null; }
+    if (token.kind === 'mention' && 'ref' in token) {
+      const ref = token.ref;
+      if (!ref || typeof ref !== 'object' || !('id' in ref) || typeof ref.id !== 'string'
+        || !('title' in ref) || typeof ref.title !== 'string' || !('type' in ref) || !isKbReference(ref.type)) { return null; }
+      return { kind: 'mention', ref: { id: ref.id, title: ref.title, type: ref.type } };
+    }
+    if (token.kind === 'quote' && 'quote' in token) {
+      const quote = token.quote;
+      if (!quote || typeof quote !== 'object' || !('id' in quote) || typeof quote.id !== 'string'
+        || !('text' in quote) || typeof quote.text !== 'string' || !('source' in quote) || !isKbReference(quote.source)) { return null; }
+      const result: KbQuote = { id: quote.id, text: quote.text, source: quote.source };
+      if ('block_id' in quote && (quote.block_id === null || typeof quote.block_id === 'string')) { result.block_id = quote.block_id; }
+      if ('seg' in quote && (quote.seg === null || typeof quote.seg === 'number')) { result.seg = quote.seg; }
+      if ('message_id' in quote && (quote.message_id === null || typeof quote.message_id === 'string')) { result.message_id = quote.message_id; }
+      return { kind: 'quote', quote: result };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -75,7 +98,7 @@ export function serialize(root: HTMLElement): EditorValue {
     for (const child of Array.from(node.childNodes)) {
       if (child.nodeType === Node.TEXT_NODE) {
         text += (child.nodeValue ?? '').replaceAll('\u00a0', ' ').replaceAll('\u200b', '');
-      } else if (child instanceof HTMLElement) {
+      } else if (isDom(child, HTMLElement)) {
         if (child.dataset.url && webAddress(child.dataset.url)) {
           text += linkMarkdown({ label: child.textContent ?? '', url: child.dataset.url });
         } else if (child.dataset.token) {

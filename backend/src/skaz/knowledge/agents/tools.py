@@ -367,6 +367,12 @@ def _page(kb: KnowledgeService, args: ReadPageArgs) -> PageRecord:
     matches = [page for page in kb.page_repo.list_all() if _allowed(page.id) and page.kind not in STUDY_KINDS
                and (name_key(page.title) == key or any(name_key(alias) == key for alias in page.aliases))]
     if not matches:
+        scope = SOURCE_FILTER.get()
+        if scope is not None and scope.only is not None:
+            from ..permissions.source_scope import PAGE_NOT_IN_SOURCES
+
+            # Use the same refusal for unknown titles and titles beyond the selected scope.
+            raise ToolInputError(PAGE_NOT_IN_SOURCES)
         raise ToolInputError("No page has this title or alias. Use skaz_wiki_index or skaz_search.")
     if len(matches) > 1:
         options = ", ".join(f"{page.id} ({page.kind})" for page in matches[:5])

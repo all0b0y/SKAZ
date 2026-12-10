@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import time
 from pathlib import Path
+from shutil import copytree
 from typing import Any
 
 import pytest
@@ -29,9 +30,12 @@ class Placeholders:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.paths: set[Path] = set()
+        self.material_reads: list[Path] = []
         real = fsio.read_json
 
         def read_json(path: Path) -> Any:
+            if path.name == "material.json":
+                self.material_reads.append(path)
             if any(path == ghost or ghost in path.parents for ghost in self.paths):
                 raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(path))
             return real(path)
@@ -144,6 +148,82 @@ def test_unreadable_material_manifest_keeps_the_material(
     assert ready.view().state == "ready"
     assert {m.id for m in ready.materials()} == {stuck, fine}
     assert ready.unreadable == ("Materials/Lectures/Stuck",)
+
+
+def test_background_retry_verifies_only_unreadable_paths_and_indexes_edits(
+        ready: KnowledgeService, placeholders: Placeholders) -> None:
+    folder = ready.create_folder("Lectures")
+    stuck = text(ready, folder.id, "Stuck")
+    healthy = text(ready, INBOX_ID, "Healthy")
+    edited = ready.create_material(INBOX_ID, "Edited", "text", [FragmentInput(text="Previous text.")])
+    stuck_dir = ready.library_root / "Materials" / "Lectures" / "Stuck"
+    stuck_marker = stuck_dir / ".skaz" / "material.json"
+    edited_marker = edited.source_path.parent / ".skaz" / "material.json"
+    placeholders.paths.add(stuck_dir)
+    ready.rescan()
+    assert ready.unreadable == ("Materials/Lectures/Stuck",)
+    edited.source_path.write_text(
+        edited.source_path.read_text(encoding="utf-8").replace("Previous text.", "Reindexed text."),
+        encoding="utf-8",
+    )
+    placeholders.material_reads.clear()
+    ready.clock = lambda: time.monotonic() + service_module.UNREADABLE_RETRY_S + 1
+
+    assert ready.retry_unreadable()
+    assert set(placeholders.material_reads) == {stuck_marker, edited_marker}
+    assert ready.unreadable == ("Materials/Lectures/Stuck",)
+    assert {m.id for m in ready.materials()} == {stuck, healthy, edited.manifest.id}
+    assert [hit.material_id for hit in ready.search("Reindexed").fragments] == [edited.manifest.id]
+    assert ready.search("Previous").fragments == ()
+
+    placeholders.paths.clear()
+    placeholders.material_reads.clear()
+    now = ready.clock() + service_module.UNREADABLE_RETRY_S + 1
+    ready.clock = lambda: now
+    assert ready.retry_unreadable()
+    assert placeholders.material_reads == [stuck_marker]
+    assert ready.unreadable == ()
+    assert not ready.retry_unreadable()
+
+
+def test_background_retry_verifies_child_markers_when_an_unreadable_folder_returns(
+        ready: KnowledgeService, placeholders: Placeholders) -> None:
+    folder = ready.create_folder("Lectures")
+    stuck = text(ready, folder.id, "Stuck")
+    healthy = text(ready, INBOX_ID, "Healthy")
+    folder_dir = ready.library_root / "Materials" / "Lectures"
+    stuck_dir = folder_dir / "Stuck"
+    placeholders.paths.add(folder_dir)
+    ready.rescan()
+    assert ready.unreadable == ("Materials/Lectures",)
+
+    placeholders.paths.clear()
+    placeholders.paths.add(stuck_dir)
+    placeholders.material_reads.clear()
+    ready.clock = lambda: time.monotonic() + service_module.UNREADABLE_RETRY_S + 1
+    assert ready.retry_unreadable()
+    assert placeholders.material_reads == [stuck_dir / ".skaz" / "material.json"]
+    assert ready.unreadable == ("Materials/Lectures/Stuck",)
+    assert {m.id for m in ready.materials()} == {stuck, healthy}
+
+
+def test_a_visible_duplicate_does_not_replace_an_indexed_unreadable_marker(
+        ready: KnowledgeService, placeholders: Placeholders) -> None:
+    files = ready.create_material(INBOX_ID, "Original", "text", [FragmentInput(text="Original source.")])
+    original = files.source_path.parent
+    copied = copytree(original, original.with_name("Duplicate"))
+    (copied / files.source_path.name).write_text(
+        files.source_path.read_text(encoding="utf-8").replace("Original source.", "Duplicate source."),
+        encoding="utf-8",
+    )
+    placeholders.paths.add(original / ".skaz")
+    ready.rescan()
+
+    record = ready.material_repo.get(files.manifest.id)
+    assert record is not None and record.rel_dir == "Materials/Inbox/Original"
+    assert ready.unreadable == ("Materials/Inbox/Original",)
+    assert ready.search("Original").fragments[0].material_id == files.manifest.id
+    assert ready.search("Duplicate").fragments == ()
 
 
 def test_materials_root_unreadable_is_still_unavailable(ready: KnowledgeService) -> None:

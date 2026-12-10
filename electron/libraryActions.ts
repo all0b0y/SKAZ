@@ -12,9 +12,9 @@
 import path from 'node:path';
 export type { RevealTarget } from '../frontend/src/api/bridge';
 
-export interface LibraryActionDeps {
+export interface LibraryActionDeps<Reply = unknown> {
   /** GET a backend JSON route with this run's token; null when it failed or the backend isn't ready. */
-  getJson: (route: string) => Promise<unknown>;
+  getJson: (route: string) => Promise<Reply>;
   /** Real path (symlinks resolved) or null when nothing is there. */
   realPath: (p: string) => string | null;
   isDirectory: (p: string) => boolean;
@@ -57,8 +57,9 @@ export function isInside(root: string, child: string): boolean {
 }
 
 async function libraryRoot(deps: LibraryActionDeps): Promise<string | null> {
-  const library = await deps.getJson('/kb/library') as { state?: unknown; root?: unknown } | null;
-  if (!library || library.state !== 'ready' || typeof library.root !== 'string' || !path.isAbsolute(library.root)) { return null; }
+  const library = await deps.getJson('/kb/library');
+  if (!library || typeof library !== 'object' || !('state' in library) || library.state !== 'ready'
+    || !('root' in library) || typeof library.root !== 'string' || !path.isAbsolute(library.root)) { return null; }
   const real = deps.realPath(library.root);
   return real && deps.isDirectory(real) ? real : null;
 }
@@ -67,26 +68,26 @@ async function libraryRoot(deps: LibraryActionDeps): Promise<string | null> {
 export async function resolveTarget(target: unknown, deps: LibraryActionDeps, exports: ExportFolders): Promise<
   { path: string; directory: boolean } | null
 > {
-  if (!target || typeof target !== 'object') { return null; }
-  const t = target as Partial<{ kind: string; id: unknown; path: unknown }>;
+  if (!target || typeof target !== 'object' || !('kind' in target)) { return null; }
+  const t = target;
   if (t.kind === 'library') {
     const root = await libraryRoot(deps);
     return root ? { path: root, directory: true } : null;
   }
   if (t.kind === 'page' || t.kind === 'material') {
-    if (typeof t.id !== 'string' || !PAGE_ID.test(t.id)) { return null; }
+    if (!('id' in t) || typeof t.id !== 'string' || !PAGE_ID.test(t.id)) { return null; }
     const root = await libraryRoot(deps);
     if (!root) { return null; }
     const route = t.kind === 'page' ? `/kb/wiki/pages/${t.id}/file` : `/kb/materials/${t.id}/share-file`;
-    const file = await deps.getJson(route) as { path?: unknown } | null;
-    if (!file || typeof file.path !== 'string' || !path.isAbsolute(file.path)) { return null; }
+    const file = await deps.getJson(route);
+    if (!file || typeof file !== 'object' || !('path' in file) || typeof file.path !== 'string' || !path.isAbsolute(file.path)) { return null; }
     const real = deps.realPath(file.path);
     if (!real || !isInside(root, real) || !deps.isFile(real)) { return null; }
     if (t.kind === 'page' && !real.toLowerCase().endsWith('.md')) { return null; }
     return { path: real, directory: false };
   }
   if (t.kind === 'export') {
-    if (typeof t.path !== 'string' || !exports.has(t.path)) { return null; }
+    if (!('path' in t) || typeof t.path !== 'string' || !exports.has(t.path)) { return null; }
     const real = deps.realPath(t.path);
     return real && deps.isDirectory(real) ? { path: real, directory: true } : null;
   }
@@ -136,28 +137,30 @@ export function obsidianInstalled(home: string, exists: (p: string) => boolean, 
   }
 }
 
-type VaultConfig = { vaults?: Record<string, { path?: unknown }> } & Record<string, unknown>;
+interface VaultConfig { fields: object; vaults?: object }
 
 /** Obsidian's config, or null when the file is there but isn't the JSON object it should be. */
 function readVaults(deps: ObsidianDeps): VaultConfig | null {
   let text: string | null;
   try { text = deps.vaultList.read(); } catch { return null; }
-  if (text === null || text.trim() === '') { return {}; }
+  if (text === null || text.trim() === '') { return { fields: {} }; }
   try {
     const parsed = JSON.parse(text) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { return null; }
-    const vaults = (parsed as VaultConfig).vaults;
-    if (vaults !== undefined && (!vaults || typeof vaults !== 'object' || Array.isArray(vaults))) { return null; }
-    return parsed as VaultConfig;
+    const vaults = 'vaults' in parsed ? parsed.vaults : undefined;
+    if (vaults === undefined) { return { fields: parsed }; }
+    if (!vaults || typeof vaults !== 'object' || Array.isArray(vaults)) { return null; }
+    return { fields: parsed, vaults };
   } catch {
     return null;
   }
 }
 
 /** Some known vault holds `folder` (is it, or a folder around it) — Obsidian's own rule for open?path=. */
-export function vaultHolds(config: VaultConfig, folder: string): boolean {
+export function vaultHolds(config: Pick<VaultConfig, 'vaults'>, folder: string): boolean {
   return Object.values(config.vaults ?? {}).some(
-    (vault) => typeof vault?.path === 'string' && path.isAbsolute(vault.path) && isInside(path.resolve(vault.path), folder),
+    (vault: unknown) => !!vault && typeof vault === 'object' && 'path' in vault
+      && typeof vault.path === 'string' && path.isAbsolute(vault.path) && isInside(path.resolve(vault.path), folder),
   );
 }
 
@@ -166,12 +169,11 @@ function addVault(deps: ObsidianDeps, root: string): boolean {
   const config = readVaults(deps);
   if (!config) { return false; }
   if (vaultHolds(config, root)) { return true; }
-  const vaults = { ...(config.vaults ?? {}) };
   let id = deps.newVaultId();
-  while (Object.hasOwn(vaults, id)) { id = deps.newVaultId(); }
-  vaults[id] = { path: root, ts: deps.now() } as { path: string };
+  while (config.vaults && Object.hasOwn(config.vaults, id)) { id = deps.newVaultId(); }
+  const vaults = { ...config.vaults, [id]: { path: root, ts: deps.now() } };
   try {
-    deps.vaultList.write(JSON.stringify({ ...config, vaults }));
+    deps.vaultList.write(JSON.stringify({ ...config.fields, vaults }));
     return true;
   } catch {
     return false;
@@ -185,7 +187,7 @@ function addVault(deps: ObsidianDeps, root: string): boolean {
 export async function openInObsidian(
   target: unknown, deps: LibraryActionDeps & ObsidianDeps, exports: ExportFolders, options: { restart?: unknown } = {},
 ): Promise<ObsidianResult> {
-  const kind = (target as { kind?: unknown } | null)?.kind;
+  const kind = target && typeof target === 'object' && 'kind' in target ? target.kind : undefined;
   if (kind !== 'library' && kind !== 'page') { return { ok: false, reason: 'unavailable' }; }
   if (!deps.installed()) { return { ok: false, reason: 'not_installed' }; }
   const resolved = await resolveTarget(target, deps, exports);

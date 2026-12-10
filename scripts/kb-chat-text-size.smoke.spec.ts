@@ -62,8 +62,7 @@ async function chatSizes(page: Page) {
     region.getByRole('log', { name: 'Conversation' }).getByText(prompt, { exact: true }),
     region.getByRole('article', { name: 'Answer', exact: true }).locator('.kb-msg__body'),
     region.getByRole('textbox', { name: 'Message', exact: true }),
-  ].map((loc) => loc.evaluate((el) => {
-    const node = el as HTMLElement;
+  ].map((loc) => loc.evaluate((node) => {
     const bounds = node.getBoundingClientRect();
     const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
@@ -103,14 +102,15 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await server?.close(); });
 
 for (const narrow of [false, true]) {
-  test(`chat-only scale and restart on a ${narrow ? '340px' : '772px'} chat pane`, async ({}, info) => {
+  test(`chat-only scale and restart on a ${narrow ? '340px' : '772px'} chat pane`, async () => {
+    const info = test.info();
     const options = { viewport: { width: narrow ? 960 : 1088, height: 864 },
       colorScheme: narrow ? 'dark' as const : 'light' as const, reducedMotion: 'reduce' as const,
       args: ['--disable-background-networking'] };
     const launch = () => chromium.launchPersistentContext(info.outputPath('profile'), options);
     let context = await launch();
     try {
-      context.setDefaultTimeout(8_000);
+      context.setDefaultTimeout(8000);
       let page = context.pages()[0] ?? await context.newPage();
       await seed(page);
       if (narrow) { await openDocument(page, 'material', 'm5'); }
@@ -166,7 +166,7 @@ for (const narrow of [false, true]) {
 
       await context.close();
       context = await launch();
-      context.setDefaultTimeout(8_000);
+      context.setDefaultTimeout(8000);
       page = context.pages()[0] ?? await context.newPage();
       await seed(page);
       await assertSizes(page, [22, 23, 21]);

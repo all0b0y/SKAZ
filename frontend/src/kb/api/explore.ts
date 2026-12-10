@@ -52,7 +52,7 @@ export function exploreSearchFindings(client: Pick<KbClient, "call">, query: Sea
   // would never reach the backend. The Type filter is single-choice: its one type goes as `types=<it>`, which the
   // backend reads back as a list of one.
   const { types, ...rest } = query;
-  const only = types?.length === 1 ? { types: types[0] as unknown as typeof types } : {};
+  const only = types?.length === 1 ? { types: types[0] } : {};
   return client.call('GET /kb/explore/findings', { query: { ...rest, ...only } });
 }
 

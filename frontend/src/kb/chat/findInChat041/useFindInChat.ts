@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { isDom } from '../../../lib/isDom';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { findChatMatches, moveChatMatch, retainChatMatch } from './findMatches';
 import type { ChatFindResult } from './findMatches';
@@ -30,10 +31,10 @@ type PanelState = { chatId: string; query: string; result: ChatFindResult };
 
 function keepFocusAndSelection(scope: HTMLElement, scroll: HTMLElement) {
   const doc = scope.ownerDocument;
-  const view = doc.defaultView!;
+  const view = doc.defaultView ?? window;
   const focused = doc.activeElement;
-  const target = focused instanceof view.HTMLElement && scope.contains(focused) ? focused : scroll;
-  const textField = target instanceof view.HTMLInputElement || target instanceof view.HTMLTextAreaElement ? target : null;
+  const target = isDom(focused, view.HTMLElement) && scope.contains(focused) ? focused : scroll;
+  const textField = isDom(target, view.HTMLInputElement) || isDom(target, view.HTMLTextAreaElement) ? target : null;
   const start = textField?.selectionStart;
   const end = textField?.selectionEnd;
   const direction = textField?.selectionDirection;
@@ -42,7 +43,7 @@ function keepFocusAndSelection(scope: HTMLElement, scroll: HTMLElement) {
   const focus = selection?.focusNode;
   const offsets = selection && anchor && focus && scope.contains(anchor) && scope.contains(focus)
     ? [selection.anchorOffset, selection.focusOffset] as const : null;
-  const length = (node: Node) => node instanceof view.Text ? node.length : node.childNodes.length;
+  const length = (node: Node) => isDom(node, view.Text) ? node.length : node.childNodes.length;
   return () => {
     if (scope.contains(target)) { target.focus({ preventScroll: true }); }
     if (doc.activeElement !== target) { scroll.focus({ preventScroll: true }); }
@@ -63,7 +64,7 @@ function startFindSession(
   beforeOpen?: FindInChatOptions['beforeOpen'],
 ) {
   const doc = scroll.ownerDocument;
-  const view = doc.defaultView!;
+  const view = doc.defaultView ?? window;
   const highlights = createChatHighlights(doc);
   const renderedChat = createRenderedChatReader(scroll);
   const restoreFocus = keepFocusAndSelection(scope, scroll);
@@ -177,7 +178,10 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
   const reduce = useRef(reducedMotion);
   const session = useRef<ReturnType<typeof startFindSession> | null>(null);
   const restoreOnClose = useRef<(() => void) | undefined>(undefined);
-  const isOpen = panel !== null && panel.chatId === chatId;
+  const binding = useMemo(() => ({ chatId, beforeOpen }), [chatId, beforeOpen]);
+  const [shownBinding, setShownBinding] = useState(binding);
+  const isOpen = binding === shownBinding && panel !== null && panel.chatId === chatId;
+  if (binding !== shownBinding) { setShownBinding(binding); setPanel(null); }
 
   useLayoutEffect(() => { reduce.current = reducedMotion; }, [reducedMotion]);
 
@@ -190,7 +194,6 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
   }, []);
 
   useLayoutEffect(() => {
-    setPanel(null);
     const scope = scopeRef.current;
     const scroll = scrollRef.current;
     if (chatId === null || !scope || !scroll) { return; }
@@ -205,7 +208,7 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
         return;
       }
       const target = event.target;
-      const inScope = target instanceof Node && scope.contains(target);
+      const inScope = isDom(target, Node) && scope.contains(target);
       const chatSelection = target === doc.body && scope.contains(doc.getSelection()?.anchorNode ?? null);
       if (!inScope && !chatSelection) { return; }
       const find = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey

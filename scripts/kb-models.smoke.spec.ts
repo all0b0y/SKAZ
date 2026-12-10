@@ -55,11 +55,16 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
   await expect(row.locator('.kb-picker--field')).toBeVisible();
   await page.waitForTimeout(100);
   const { r, text, label, button } = await row.evaluate((el) => {
-    const box = (n: Element) => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height }; };
-    return { r: box(el), text: box(el.querySelector('.kb-srow__text')!), label: box(el.querySelector('.kb-srow__label')!),
-      button: box(el.querySelector('.kb-picker--field')!) };
+    const [r, text, label, button] = [
+      el, el.querySelector('.kb-srow__text'), el.querySelector('.kb-srow__label'), el.querySelector('.kb-picker--field'),
+    ].map((node) => {
+      if (!node) { throw new Error('Missing model picker row element'); }
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+    return { r, text, label, button };
   });
-  if (process.env.SKAZ_DEBUG) { console.log(name, JSON.stringify({ r, text, label, button })); }
+  if (process.env.SKAZ_DEBUG) { process.stdout.write(`${name} ${JSON.stringify({ r, text, label, button })}\n`); }
   expect(right(button), `${name}: button at the right edge`).toBeGreaterThan(right(r) - 3);
   expect(overlaps(button, text), `${name}: button over the label`).toBe(false);
   expect(button.width, `${name}: button keeps its width`).toBeGreaterThanOrEqual(Math.min(249, r.width));

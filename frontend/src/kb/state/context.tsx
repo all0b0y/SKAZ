@@ -68,7 +68,7 @@ function safeStorage(): Storage | null {
 function defaultCapture(bridge: KbServices['bridge']): CaptureFactory | null {
   const { openNative, sendNativeAudio, endNative, onNativeFailure } = bridge;
   if (!openNative || !sendNativeAudio || !endNative || !onNativeFailure) { return null; }
-  return () => nativeCapture(bridge as Parameters<typeof nativeCapture>[0]);
+  return () => nativeCapture({ request: (input) => bridge.request(input), openNative, sendNativeAudio, endNative, onNativeFailure });
 }
 
 const agentStates = (a: KbAgents | null) => a?.agents.map((x) => `${x.id}:${x.state}`).join(',') ?? '';

@@ -47,7 +47,7 @@ const BACKEND_ENV = ['HF_HOME', 'HF_HUB_CACHE', 'SKAZ_MODEL_CACHE', 'SKAZ_ALLOW_
 const DEV_PREFIXES = ['UV_', 'XDG_', 'SKAZ_'];
 const DEV_ENV = ['VIRTUAL_ENV'];
 /** The opt-in environment key fallback of development/CI (backend/src/skaz/secrets.py). */
-const ENV_KEY_NAMES = ['OPENROUTER_API_KEY', 'OPEN_ROUTER_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'SONIOX_API_KEY'];
+const ENV_KEY_NAMES = new Set(['OPENROUTER_API_KEY', 'OPEN_ROUTER_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'SONIOX_API_KEY']);
 
 /**
  * The backend's environment (L3): an allow-list, not all of `process.env`. A launch from Terminal
@@ -56,7 +56,7 @@ const ENV_KEY_NAMES = ['OPENROUTER_API_KEY', 'OPEN_ROUTER_KEY', 'OPENAI_API_KEY'
  * backend's own settings; a development run also passes uv/SKAZ_* switches and, when
  * SKAZ_ALLOW_ENV_KEYS is on, the provider keys of the documented fallback.
  */
-export function backendEnvironment(source: NodeJS.ProcessEnv, packaged: boolean): Record<string, string> {
+export function backendEnvironment(source: NodeJS.ProcessEnv, packaged: boolean): NodeJS.ProcessEnv {
   const out: Record<string, string> = {};
   const allowed = new Set([...SYSTEM_ENV, ...NETWORK_ENV, ...BACKEND_ENV, ...(packaged ? [] : DEV_ENV)]);
   const envKeys = !packaged && /^(1|true|yes|on)$/i.test(source.SKAZ_ALLOW_ENV_KEYS?.trim() ?? '');
@@ -64,7 +64,7 @@ export function backendEnvironment(source: NodeJS.ProcessEnv, packaged: boolean)
     if (value === undefined) { continue; }
     if (allowed.has(name) || name.startsWith('LC_')
       || (!packaged && DEV_PREFIXES.some((prefix) => name.startsWith(prefix)))
-      || (envKeys && ENV_KEY_NAMES.includes(name))) {
+      || (envKeys && ENV_KEY_NAMES.has(name))) {
       out[name] = value;
     }
   }
@@ -178,8 +178,8 @@ export class BackendManager {
           signal: AbortSignal.timeout(HEALTH_INTERVAL_MS * 2),
         });
         if (res.ok) {
-          const body = (await res.json()) as { status?: string };
-          if (body.status === 'ok') { return; }
+          const body: unknown = await res.json();
+          if (body && typeof body === 'object' && 'status' in body && body.status === 'ok') { return; }
           lastError = `unexpected /health body: ${JSON.stringify(body)}`;
         } else {
           lastError = `HTTP ${res.status}`;
@@ -209,33 +209,30 @@ export class BackendManager {
     // before the child ever runs. The frozen backend resolves everything from
     // env vars, so the user's home is a safe, always-present working directory.
     const cwd = app.isPackaged ? app.getPath('home') : this.repoRoot;
-    const child = spawn(command, args, {
-      cwd,
-      env: {
-        ...backendEnvironment(process.env, app.isPackaged),
-        // A shared editable venv can point at another checkout. Trust this dev source, not the shell.
-        ...(!app.isPackaged ? { PYTHONPATH: path.join(this.repoRoot, 'backend', 'src') } : {}),
-        SKAZ_TOKEN: token,
-        SKAZ_DATA_DIR: this.dataDir,
-        SKAZ_AGENT_RUNTIME: 'bb',
-        SKAZ_ME_GRAPH_ISOLATED: !app.isPackaged && process.env.SKAZ_OPTIN_SMOKE_USER_DATA
-          ? process.env.SKAZ_ME_GRAPH_ISOLATED ?? '' : '',
-        // Settings → About shows the app's version, not the backend package's (QA A21).
-        SKAZ_APP_VERSION: app.getVersion(),
-        SKAZ_DOCUMENTS_DIR: app.getPath('documents'),
-        // Development cannot connect the installed app's document library.
-        SKAZ_DOCUMENTS_SANDBOX: app.isPackaged ? '' : (
-          process.env.SKAZ_OPTIN_SMOKE_USER_DATA ? app.getPath('userData') : app.getPath('documents')
-        ),
-        // The backend exits on its own if this process dies without stopping it
-        // (crash / force quit), so it never keeps the database and queue locks.
-        SKAZ_PARENT_PID: String(process.pid),
-        // Where the user's own tools (Codex, Node) live; see electron/shellPath.ts.
-        ...(userPath ? { SKAZ_USER_PATH: userPath } : {}),
-        PYTHONUNBUFFERED: '1',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const env: NodeJS.ProcessEnv = {
+      ...backendEnvironment(process.env, app.isPackaged),
+      SKAZ_TOKEN: token,
+      SKAZ_DATA_DIR: this.dataDir,
+      SKAZ_AGENT_RUNTIME: 'bb',
+      SKAZ_ME_GRAPH_ISOLATED: !app.isPackaged && process.env.SKAZ_OPTIN_SMOKE_USER_DATA
+        ? process.env.SKAZ_ME_GRAPH_ISOLATED ?? '' : '',
+      // Settings → About shows the app's version, not the backend package's (QA A21).
+      SKAZ_APP_VERSION: app.getVersion(),
+      SKAZ_DOCUMENTS_DIR: app.getPath('documents'),
+      // Development cannot connect the installed app's document library.
+      SKAZ_DOCUMENTS_SANDBOX: app.isPackaged ? '' : (
+        process.env.SKAZ_OPTIN_SMOKE_USER_DATA ? app.getPath('userData') : app.getPath('documents')
+      ),
+      // The backend exits on its own if this process dies without stopping it
+      // (crash / force quit), so it never keeps the database and queue locks.
+      SKAZ_PARENT_PID: String(process.pid),
+      PYTHONUNBUFFERED: '1',
+    };
+    // Resolve the editable development backend from this checkout.
+    if (!app.isPackaged) { env.PYTHONPATH = path.join(this.repoRoot, 'backend', 'src'); }
+    // Where the user's own tools (Codex, Node) live; see electron/shellPath.ts.
+    if (userPath) { env.SKAZ_USER_PATH = userPath; }
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
 
     child.stdout?.on('data', (d: Buffer) => {
@@ -256,11 +253,12 @@ export class BackendManager {
       if (this.child !== child) { return; }
       this.child = null;
       if (this.status.phase !== 'stopped' && this.status.phase !== 'quitting') {
-        this.setStatus({
+        const status: BackendStatus = {
           phase: 'error',
           detail: `backend exited (code ${code ?? 'null'}, signal ${signalName ?? 'none'})`,
-          ...(this.status.phase === 'ready' ? { stopped: true } : {}),
-        });
+        };
+        if (this.status.phase === 'ready') { status.stopped = true; }
+        this.setStatus(status);
       }
     });
     child.on('error', (err) => {

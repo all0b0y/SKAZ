@@ -235,16 +235,24 @@ export function addedNote(made: ReadonlyArray<Added>): { openId: string; text: s
   return null;
 }
 
-function fromSpeech(view: KbSpeechMaterial): Added {
+function fromSpeech(view: Pick<KbSpeechMaterial, 'material_id' | 'status' | 'title' | 'already_in_library'>): Added {
   const added: Added = { materialId: view.material_id, ready: view.status === 'ready' };
   if (view.already_in_library) { added.existing = { title: view.title, failed: view.status === 'failed' }; }
   return added;
 }
 
-function fromSummary(m: KbMaterialSummary, existing = false): Added {
+function fromSummary(m: Pick<KbMaterialSummary, 'id' | 'status' | 'title'>, existing = false): Added {
   const added: Added = { materialId: m.id, ready: m.status === 'ready' };
   if (existing) { added.existing = { title: m.title, failed: m.status === 'failed' }; }
   return added;
+}
+
+function speechStatus(value: unknown): value is KbSpeechMaterial['status'] {
+  return value === 'recording' || value === 'processing' || value === 'ready' || value === 'failed';
+}
+
+function materialStatus(value: unknown): value is KbMaterialSummary['status'] {
+  return value === 'recording' || value === 'processing' || value === 'ready' || value === 'failed';
 }
 
 /** Send one item; returns the materials it created (a link in mode "both" makes two). */
@@ -260,11 +268,23 @@ export async function submitItem(client: KbClient, item: AddItem, o: AddOptions)
         translate: o.translate,
       });
       if (!res.ok) { throw new KbApiError(res.status, res.detail || `Request failed (${res.status}).`, res.code); }
-      if (item.kind === 'speech') {
-        return [fromSpeech(res.data as KbSpeechMaterial)];
+      const data: unknown = res.data;
+      if (data !== null && typeof data === 'object') {
+        if (item.kind === 'speech' && 'material_id' in data && typeof data.material_id === 'string'
+          && 'title' in data && typeof data.title === 'string' && 'status' in data && speechStatus(data.status)) {
+          return [fromSpeech({ material_id: data.material_id, title: data.title, status: data.status,
+            already_in_library: 'already_in_library' in data && data.already_in_library === true })];
+        }
+        if (item.kind !== 'speech' && 'material' in data && data.material !== null && typeof data.material === 'object') {
+          const material = data.material;
+          if ('id' in material && typeof material.id === 'string' && 'title' in material && typeof material.title === 'string'
+            && 'status' in material && materialStatus(material.status)) {
+            return [fromSummary({ id: material.id, title: material.title, status: material.status },
+              'already_in_library' in data && data.already_in_library === true)];
+          }
+        }
       }
-      const added = res.data as KbEndpoints['POST /kb/materials/file']['response'];
-      return [fromSummary(added.material, added.already_in_library === true)];
+      throw new Error('The desktop returned an invalid material.');
     }
     if (item.kind === 'speech') {
       const view = await client.call('POST /kb/imports', { body: { path: item.path, folder_id: o.folderId, translate: o.translate, language: o.language, to_wiki: o.toWiki } });

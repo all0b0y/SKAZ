@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, m, useIsPresent } from 'motion/react';
@@ -42,33 +42,33 @@ export interface ModalProps {
  */
 export function Modal(props: ModalProps) {
   const { open } = props;
-  const openerRef = useRef<HTMLElement | null>(null);
-  const wasOpen = useRef(false);
-  // Read the opener while rendering the opening frame, before the background turns inert.
-  if (open && !wasOpen.current) {
-    const active = document.activeElement;
-    openerRef.current = isHtmlElement(active) ? active : null;
-  }
-  wasOpen.current = open;
-
-  // Give focus back on close, right after the commit (React restores the old focus during the
-  // commit itself, so this is a passive effect) — never after the exit animation.
+  const opener = useRef<HTMLElement | null>(null);
+  const rememberOpener = useCallback((target: HTMLElement | null) => { opener.current = target; }, []);
   useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
+    if (!open) { return undefined; }
+    const target = opener.current;
     return () => {
-      const opener = openerRef.current;
-      if (opener && opener.isConnected) {
-        opener.focus({ preventScroll: true });
-      }
+      if (target?.isConnected) { target.focus({ preventScroll: true }); }
     };
   }, [open]);
-
   return createPortal(
-    <AnimatePresence>{open && <ModalLayer key="layer" {...props} />}</AnimatePresence>,
+    <>
+      <RememberModalOpener open={open} remember={rememberOpener} />
+      <AnimatePresence>{open && <ModalLayer key="layer" {...props} />}</AnimatePresence>
+    </>,
     document.body,
   );
+}
+
+function RememberModalOpener({ open, remember }: { open: boolean; remember: (target: HTMLElement | null) => void }) {
+  // This sibling commits before the layer. A descendant's autoFocus can run before the layer's
+  // layout effect, and the layer itself makes the rest of the document inert.
+  useLayoutEffect(() => {
+    if (!open) { return; }
+    const current = document.activeElement;
+    remember(isHtmlElement(current) ? current : null);
+  }, [open, remember]);
+  return null;
 }
 
 function ModalLayer({

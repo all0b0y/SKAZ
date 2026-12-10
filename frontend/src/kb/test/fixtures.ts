@@ -318,8 +318,8 @@ export function chatWorld(): FakeWorld {
         page_id: PAGES.entropy.id, page_title: 'Entropy', explanation_block_id: 'b-expl',
         explanation: 'These are two sides of one concept — physical and informational. Most likely not a contradiction.',
         sides: [
-          { block_id: 'b1', text: 'Entropy is a measure of the disorder of a system', citation: cite('m1', 'Lecture 8 — entropy', 2, { start_ms: 492_000 }), material_title: 'Lecture 8 — entropy', folder_name: CHAT_FOLDERS.phys },
-          { block_id: 'b2', text: 'Entropy is the average uncertainty of a random variable', citation: cite('m2', 'Textbook: Information theory, ch. 2', 9, { page: 31 }), material_title: 'Textbook: Information theory, ch. 2', folder_name: CHAT_FOLDERS.info },
+          { block_id: 'b1', text: 'Entropy is a measure of the disorder of a system', citation: { ...cite('m1', 'Lecture 8 — entropy', 2, { start_ms: 492_000 }) }, material_title: 'Lecture 8 — entropy', folder_name: CHAT_FOLDERS.phys },
+          { block_id: 'b2', text: 'Entropy is the average uncertainty of a random variable', citation: { ...cite('m2', 'Textbook: Information theory, ch. 2', 9, { page: 31 }) }, material_title: 'Textbook: Information theory, ch. 2', folder_name: CHAT_FOLDERS.info },
         ],
       },
       requires_action: true,

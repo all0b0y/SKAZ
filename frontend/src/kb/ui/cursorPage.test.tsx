@@ -1,11 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { PAGE_SIZE, useCursorPage, type PageCursor } from './cursorPage';
+import { PAGE_SIZE, useCursorPage } from './cursorPage';
+import type { PageCursor } from './cursorPage';
 
 it('does not resurrect the old position after filtering away and back, or accept a late response', async () => {
-  let resolveOld!: (rows: string[]) => void;
+  let resolveOld!: (rows: Array<string>) => void;
   const page = (scope: string, cursor?: PageCursor) => {
-    if (scope === 'slow') { return new Promise<string[]>((resolve) => { resolveOld = resolve; }); }
+    if (scope === 'slow') { return new Promise<Array<string>>((resolve) => { resolveOld = resolve; }); }
     const start = cursor ? Number(cursor.after_id) + 1 : 0;
     return Promise.resolve(Array.from({ length: PAGE_SIZE + 1 }, (_, i) => String(start + i)));
   };

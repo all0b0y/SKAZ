@@ -110,6 +110,7 @@ class _Active:
     task: asyncio.Task[None] | None = None
     run: IngestRun | None = None
     cancel_requested: bool = False
+    started: bool = False
 
 
 class IngestService:
@@ -153,6 +154,7 @@ class IngestService:
         #: Materials whose job finished "done" while its finished listeners are being told.
         self._telling: set[str] = set()
         self._closing = False
+        self._close_task: asyncio.Task[None] | None = None
         self._pump_task: asyncio.Task[None] | None = None
         self._pump_again = False
         self.recovered = self.jobs.interrupt_running()
@@ -325,12 +327,14 @@ class IngestService:
                 and await disk_call(self.kb.material_repo.get, scope.material_id) is not None)
 
     async def _continue_wiki(self, record: JobRecord) -> bool:
+        if self._closing:
+            return False
         if self.jobs.resume_wiki is not None and await self.jobs.resume_wiki(record.id):
             return True
         # After restart the Python closure is gone. Rebuild a material's follow-up work through
         # its existing continuer, inside the same root: quota resume grants no new budget portion.
         scope = await disk_call(stored_scope, self.kb.db, record.id)
-        if (record.kind not in ("connections", "folder_overview") or scope is None
+        if (self._closing or record.kind not in ("connections", "folder_overview") or scope is None
                 or scope.material_id is None or self.continue_follow_ups is None):
             return False
         with execution_scope(scope):
@@ -342,7 +346,11 @@ class IngestService:
 
     async def _resume_ready(self) -> None:
         await disk_call(self.jobs.release_due)
+        if self._closing:
+            return
         for record in await disk_call(self.jobs.ready_pauses):
+            if self._closing:
+                return
             try:
                 if record.id in self._active:
                     continue  # a running job is still saving its pause
@@ -405,9 +413,13 @@ class IngestService:
         while True:
             self._pump_again = False
             for operation in (self._resume_ready, self._start_queued, self._schedule_resume):
+                if self._closing:
+                    return
                 try:
                     await operation()
                 except Exception as failure:  # other work and the alarm still get their turn
+                    if self._closing:
+                        raise
                     logger.error("ingest queue could not advance: %s", error_note(failure))
             if not self._pump_again:
                 return
@@ -415,7 +427,7 @@ class IngestService:
     async def _start_queued(self) -> None:
         while not self._closing:
             slots = await disk_call(self.slots)
-            if slots <= 0:
+            if self._closing or slots <= 0:
                 return
             settings = read_settings(self.kb.settings)
             engine = self.engines(settings.engine) if self.engines is not None else None
@@ -438,13 +450,20 @@ class IngestService:
         active = self._active.get(job_id)
         if record.state == "paused" and await disk_call(self.jobs.cancel_waiting, job_id, STOPPED):
             return await disk_call(self.job, job_id)
-        if record.state == "queued" and active is None:
+        may_be_claiming = record.state == "queued" or (
+            record.state == "running" and record.kind in QUEUED_KINDS
+        )
+        if active is None and may_be_claiming:
             # Compare-and-set: the queue may claim the job between the read above and this write.
             if await disk_call(self.jobs.cancel_queued, job_id, CANCELLED_QUEUED):
                 return await disk_call(self.job, job_id)
             if self._pump_task is not None and not self._pump_task.done():
-                await asyncio.shield(self._pump_task)  # the claimed job gets its task; stop that
+                await asyncio.shield(self._pump_task)
             active = self._active.get(job_id)
+            # Shutdown returns a just-claimed job to the queue instead of starting its task.
+            if (active is None and self._closing
+                    and await disk_call(self.jobs.cancel_queued, job_id, CANCELLED_QUEUED)):
+                return await disk_call(self.job, job_id)
         if active is None or active.task is None:
             raise JobNotCancellable("This job has already finished.")
         run = active.run
@@ -463,26 +482,34 @@ class IngestService:
 
     async def close(self) -> None:
         """App shutdown: running model calls are stopped and their jobs go back to the queue."""
-        self._closing = True
-        if self._alarm is not None:
-            self._alarm.cancel()
-            self._alarm = None
-        if self._pump_task is not None and not self._pump_task.done():
-            self._pump_task.cancel()
+        if self._close_task is None:
+            self._closing = True
+            if self._alarm is not None:
+                self._alarm.cancel()
+                self._alarm = None
+            self._close_task = asyncio.create_task(self._finish_close(), name="ingest-close")
+        # All callers share the same drain. The app's deadline may cancel a caller while a
+        # library write is still finishing.
+        await asyncio.shield(self._close_task)
+
+    async def _finish_close(self) -> None:
         tasks = []
         for active in list(self._active.values()):
             if active.task is None:
                 continue
             tasks.append(active.task)
+            if not active.started:
+                continue  # The task must enter _execute to return its job to the queue.
             if active.run is not None and active.run.writing:
                 continue  # saving pages takes moments; let it finish rather than leave half a wiki update
             if active.run is not None and active.run.current_run is not None:
                 await active.run.engine.interrupt(active.run.current_run)
             active.task.cancel()
         if tasks:
-            # Shielded: when the app's shutdown deadline cancels this close, a job saving its pages
-            # keeps going (the database closes after the library write lock is free), never torn.
-            await asyncio.gather(*(asyncio.shield(task) for task in tasks), return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
+        if self._pump_task is not None:
+            # Let the pump receive any in-flight claim and requeue that exact job before returning.
+            await self._pump_task
 
     def active_jobs(self) -> set[str]:
         return {job_id for job_id, active in self._active.items() if active.task is not None}
@@ -506,6 +533,7 @@ class IngestService:
     # -- one job ------------------------------------------------------------
 
     async def _run(self, job_id: str, active: _Active) -> None:
+        active.started = True
         with contextlib.ExitStack() as scoped:
             await self._execute(job_id, active, scoped)
 
@@ -523,6 +551,8 @@ class IngestService:
         error = UNEXPECTED
         code: str | None = None
         try:
+            if self._closing:
+                raise IngestCancelled()
             # Inside the ``try``: a Stop or quit while the snapshot is read still finishes the job.
             scoped.enter_context(execution_scope(await disk_call(stored_scope, self.kb.db, job_id)))
             if active.cancel_requested:
@@ -597,8 +627,8 @@ class IngestService:
 
     def _tell_finished(self, record: JobRecord | None, material_id: str) -> None:
         """On the event loop: listeners start their own follow-up tasks (W2 overview, connections)."""
-        if record is not None and record.scope == "notes":
-            return  # Notes-only never starts concept checks, connections or folder overviews.
+        if self._closing or (record is not None and record.scope == "notes"):
+            return  # Notes-only and shutdown never start concept checks, connections or folder overviews.
         for listener in list(self.finished_listeners):
             if record is None:
                 break

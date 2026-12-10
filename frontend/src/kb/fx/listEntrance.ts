@@ -4,7 +4,7 @@ import { useServices } from '../state/context';
 import type { KbServices } from '../state/context';
 import { useMotionLevel } from '../ui/motionLevel';
 import { springEasing } from '../ui/ActiveTab';
-import { sessionSlot } from './session';
+import { createSessionSlots } from './session';
 
 /**
  * AnimatedList (stage 6, B12; DESIGN-SYSTEM.md decision 30 and its guard rail): the rows of a side
@@ -44,9 +44,10 @@ const START_LIST = 'list-entrance:start';
 export const ENTRANCE_LISTS: ReadonlySet<string> = new Set(['chats', 'materials', 'wiki']);
 
 interface StartClaim { id: string | null; shown: string | null }
+const claimSlot = createSessionSlots<StartClaim>();
 
 function startClaim(owner: KbServices, shown: string | null): StartClaim {
-  return sessionSlot<StartClaim>(owner, START_LIST, () => ({ id: shown !== null && ENTRANCE_LISTS.has(shown) ? shown : null, shown })).value;
+  return claimSlot(owner, START_LIST, () => ({ id: shown !== null && ENTRANCE_LISTS.has(shown) ? shown : null, shown })).value;
 }
 
 /**

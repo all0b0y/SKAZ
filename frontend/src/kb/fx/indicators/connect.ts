@@ -45,7 +45,7 @@ export function connectState(t: number): ConnectState {
 }
 
 /** Paint one frame of a graph in css px (the canvas transform carries the dpr). */
-export function drawConnectGraph(ctx: CanvasRenderingContext2D, t: number, colors: FxColors, nodes: Nodes, edges: Edges): void {
+export function drawConnectGraph(ctx: Pick<CanvasRenderingContext2D, 'fillRect' | 'fillStyle'>, t: number, colors: FxColors, nodes: Nodes, edges: Edges): void {
   const s = connectStateOf(t, nodes, edges);
   const dot = (x: number, y: number, style: string) => {
     ctx.fillStyle = style;
@@ -69,7 +69,7 @@ export function drawConnectGraph(ctx: CanvasRenderingContext2D, t: number, color
 }
 
 /** Paint one frame of the thinking indicator in css px (the canvas transform carries the dpr). */
-export function drawConnect(ctx: CanvasRenderingContext2D, t: number, colors: FxColors): void {
+export function drawConnect(ctx: Pick<CanvasRenderingContext2D, 'fillRect' | 'fillStyle'>, t: number, colors: FxColors): void {
   drawConnectGraph(ctx, t, colors, CONNECT_NODES, CONNECT_EDGES);
 }
 
@@ -110,7 +110,7 @@ export function markResolve(td: number): MarkResolve {
 }
 
 /** Paint the «answer ready» frame. */
-export function drawMarkResolve(ctx: CanvasRenderingContext2D, td: number, colors: FxColors): void {
+export function drawMarkResolve(ctx: Pick<CanvasRenderingContext2D, 'fillRect' | 'fillStyle'>, td: number, colors: FxColors): void {
   const r = markResolve(td);
   if (r.alpha <= 0) { return; }
   const [ir, ig, ib] = colors.ink;

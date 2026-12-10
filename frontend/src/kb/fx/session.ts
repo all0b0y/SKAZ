@@ -3,14 +3,18 @@
  * one per render). Kept outside React state so a list that unmounts on a section switch and mounts
  * again remembers that its entrance already played (stage 5 rule: switching never replays it).
  */
-const SLOTS = new WeakMap<object, Map<string, unknown>>();
-
 /** The value kept under `id` for this session; `fresh` = it was created by this call. */
-export function sessionSlot<T>(owner: object, id: string, init: () => T): { value: T; fresh: boolean } {
-  let slots = SLOTS.get(owner);
-  if (!slots) { slots = new Map(); SLOTS.set(owner, slots); }
-  if (slots.has(id)) { return { value: slots.get(id) as T, fresh: false }; }
-  const value = init();
-  slots.set(id, value);
-  return { value, fresh: true };
+export function createSessionSlots<T extends WeakKey | number>() {
+  const sessions = new WeakMap<WeakKey, Map<string, T>>();
+  return (owner: WeakKey, id: string, init: () => T): { value: T; fresh: true } | { value: T; fresh: false } => {
+    let slots = sessions.get(owner);
+    if (!slots) { slots = new Map(); sessions.set(owner, slots); }
+    const existing = slots.get(id);
+    if (existing !== undefined) { return { value: existing, fresh: false }; }
+    const value = init();
+    slots.set(id, value);
+    return { value, fresh: true };
+  };
 }
+
+export const sessionSlot = createSessionSlots<number>();

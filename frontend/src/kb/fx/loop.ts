@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 
 /** Frames closer than this are skipped: ~30 fps is enough for 1-bit effects and halves the cost. */
 export const FX_FRAME_MS = 31;
@@ -27,23 +27,22 @@ export interface FxLoopOptions {
  * reduced motion it draws one still frame `draw(0, fixedT)` per activation and runs no loop.
  */
 export function useFxLoop(draw: (dt: number, t: number) => void, opts: FxLoopOptions): void {
-  const drawRef = useRef(draw);
-  drawRef.current = draw;
-  const frameMsRef = useRef(opts.frameMs);
-  frameMsRef.current = opts.frameMs;
+  const { frameMs } = opts;
+  const committed = useRef({ draw, frameMs });
+  useLayoutEffect(() => { committed.current = { draw, frameMs }; }, [draw, frameMs]);
   const clock = useRef(0);
   const { active, reduced, fixedT = 4 } = opts;
 
   useEffect(() => {
     if (!active) { return undefined; }
     if (reduced) {
-      drawRef.current(0, fixedT);
+      committed.current.draw(0, fixedT);
       return undefined;
     }
     let raf = 0;
     let last = -1;
     const minGap = () => {
-      const f = frameMsRef.current;
+      const f = committed.current.frameMs;
       return typeof f === 'function' ? f() : f ?? FX_FRAME_MS;
     };
     const tick = (now: number) => {
@@ -52,7 +51,7 @@ export function useFxLoop(draw: (dt: number, t: number) => void, opts: FxLoopOpt
       if (document.hidden) { last = -1; return; }
       raf = requestAnimationFrame(tick);
       // The first frame of a run repaints the moment the clock stopped at: nothing jumps.
-      if (last < 0) { last = now; drawRef.current(0, clock.current); return; }
+      if (last < 0) { last = now; committed.current.draw(0, clock.current); return; }
       const gap = now - last;
       const min = minGap();
       if (gap < min) { return; }
@@ -60,7 +59,7 @@ export function useFxLoop(draw: (dt: number, t: number) => void, opts: FxLoopOpt
       // A slow (rest) rate still advances by the real gap; only a stall is capped.
       const dt = Math.min(Math.max(MAX_DT, (min * 1.5) / 1000), gap / 1000);
       clock.current += dt;
-      drawRef.current(dt, clock.current);
+      committed.current.draw(dt, clock.current);
     };
     const onVisible = () => { if (!document.hidden && !raf) { raf = requestAnimationFrame(tick); } };
     raf = requestAnimationFrame(tick);

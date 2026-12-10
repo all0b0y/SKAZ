@@ -45,9 +45,14 @@ function WikiSearch() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
   const q = query.trim();
+  const [previous, setPrevious] = useState(q);
+  if (previous !== q) {
+    setPrevious(q);
+    if (!q) { setHits(null); setError(null); }
+  }
 
   useEffect(() => {
-    if (!q) { setHits(null); setError(null); return undefined; }
+    if (!q) { return undefined; }
     let live = true;
     const timer = window.setTimeout(() => {
       client.call('GET /kb/search', { query: { q, limit: 20 } }).then((r) => {

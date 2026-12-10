@@ -3,7 +3,6 @@ import type { Tray } from 'electron';
 import path from 'node:path';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
-import { fileURLToPath } from 'node:url';
 import { BackendManager } from './backend';
 import { BbRuntime } from './bbRuntime';
 import { BbBootstrap } from './bb/bootstrap';
@@ -34,7 +33,7 @@ const RENDERER_DEV_URL = process.env.ELECTRON_RENDERER_URL;
 const isDev = Boolean(RENDERER_DEV_URL);
 
 const thisDir =
-  typeof __dirname !== 'undefined' ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+  typeof __dirname !== 'undefined' ? __dirname : import.meta.dirname;
 // dist/main -> repo root
 const REPO_ROOT = isDev ? process.cwd() : path.resolve(thisDir, '..', '..');
 const PRELOAD = path.join(thisDir, '..', 'preload', 'preload.js');
@@ -198,7 +197,7 @@ const quitController = new QuitController({
   relaunch: () => app.relaunch(),
   closeToTray: () => trayBehavior.onWindowClose(),
   onShutdownError: (err) => {
-    console.error('[main] service shutdown failed; quitting anyway:', err instanceof Error ? err.message : err);
+    process.stderr.write(`[main] service shutdown failed; quitting anyway: ${err instanceof Error ? err.message : String(err)}\n`);
   },
 });
 
@@ -376,7 +375,7 @@ if (!ownsInstance) {
   });
 }
 
-app.whenReady().then(() => {
+function startDesktop(): void {
   if (!ownsInstance || offerMoveToApplications()) { return; }
   hardenSession();
   if (process.platform === 'darwin' && !app.isPackaged) { app.dock?.setIcon(APP_ICON); }
@@ -386,7 +385,7 @@ app.whenReady().then(() => {
   // can only show "Microphone 1". Asking while already granted is a no-op.
   if (process.platform === 'darwin') {
     systemPreferences.askForMediaAccess('microphone').catch((error: unknown) => {
-      console.error('[main] microphone access request failed:', error instanceof Error ? error.message : error);
+      process.stderr.write(`[main] microphone access request failed: ${error instanceof Error ? error.message : String(error)}\n`);
     });
   }
   const exportTarget = createBbExportTarget();
@@ -459,7 +458,7 @@ app.whenReady().then(() => {
     blocker: { start: () => powerSaveBlocker.start('prevent-app-suspension'), stop: (id) => powerSaveBlocker.stop(id) },
     tray: trayStatus,
     setInterval: (fn, ms) => setInterval(fn, ms),
-    clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+    clearInterval: (handle) => clearInterval(handle),
   });
   backgroundJobs.start();
   createWindow();
@@ -467,7 +466,7 @@ app.whenReady().then(() => {
   // Start the backend after the window exists so status events reach the UI.
   manager.start().catch((error: unknown) => {
     // Status is already set to 'error' inside the manager; log for the operator.
-    console.error('[main] backend failed to start:', error instanceof Error ? error.message : error);
+    process.stderr.write(`[main] backend failed to start: ${error instanceof Error ? error.message : String(error)}\n`);
   });
 
   bbBootstrap.start();
@@ -478,8 +477,7 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) { createWindow(); }
     else if (hiddenToTray) { showMainWindow(); } // a Dock click brings the window back from the tray
   });
-});
-
+}
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') { app.quit(); }
 });
@@ -494,3 +492,6 @@ app.on('will-quit', () => {
   tray?.destroy();
   tray = null;
 });
+
+if (app.isReady()) { startDesktop(); }
+else { app.once('ready', startDesktop); }

@@ -48,7 +48,8 @@ export interface HarnessHandle {
 }
 
 // Handles for the smoke: finish a held answer, read what was sent.
-Object.assign(window, { __kbFake: { world, finish: (id) => finishAnswer(world, id), services } satisfies HarnessHandle });
+const harness: HarnessHandle = { world, finish: (id) => finishAnswer(world, id), services };
+Object.assign(window, { __kbFake: harness, __kbReplyAnchorHarness: harness });
 
 document.documentElement.dataset.kbUi = '';
 const root = document.getElementById('root');

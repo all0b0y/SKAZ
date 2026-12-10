@@ -25,7 +25,9 @@ import { MATERIAL_EXTENSIONS, SPEECH_EXTENSIONS } from '../frontend/src/api/brid
 // also verifies the message came from the main frame of the expected main
 // window before doing anything.
 
-const ALLOWED_METHODS: ReadonlyArray<HttpMethod> = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+type BackendRequestHeaders = { Authorization: string; 'Content-Type'?: string };
+
+const ALLOWED_METHODS = new Set<HttpMethod>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** A window-id getter so the guard tracks the current main window lazily. */
 type ExpectedWebContentsId = () => number | null;
@@ -65,7 +67,7 @@ export function registerIpc(
       return { ok: false, status: 0, detail: 'Native stream operation failed; check saved coverage before retry.' };
     }
   }
-  ipcMain.handle(CHANNELS.nativeOpen, (event, id: string, rate: number) =>
+  ipcMain.handle(CHANNELS.nativeOpen, (event, id: unknown, rate: number) =>
     nativeReply(event, () => native.open(id, rate)));
   ipcMain.handle(CHANNELS.nativeAudio, (event, id: string, meta: NativeAudioMeta, pcm: ArrayBuffer) =>
     nativeReply(event, () => native.audio(id, meta, pcm)));
@@ -133,9 +135,9 @@ export function registerIpc(
     },
     showOpenDialog: async (options) => {
       const owner = BrowserWindow.getFocusedWindow();
-      const props = options.properties as Array<'openFile' | 'multiSelections'>;
-      return owner ? dialog.showOpenDialog(owner, { ...options, properties: props })
-        : dialog.showOpenDialog({ ...options, properties: props });
+      const properties = options.properties.filter((property) => property === 'openFile' || property === 'multiSelections');
+      const dialogOptions = { ...options, properties };
+      return owner ? dialog.showOpenDialog(owner, dialogOptions) : dialog.showOpenDialog(dialogOptions);
     },
     writeTextFile: (path, text) => writeFileSync(path, text, { encoding: 'utf8' }),
     fileSize: async (path) => {
@@ -267,7 +269,7 @@ export function registerIpc(
 
   ipcMain.handle(CHANNELS.openInObsidian, async (event, target: unknown, options: unknown) => {
     if (!senderTrusted(event)) { return { ok: false, reason: 'unavailable' }; }
-    const restart = (options as { restart?: unknown } | null)?.restart === true;
+    const restart = options !== null && typeof options === 'object' && 'restart' in options && options.restart === true;
     return openInObsidian(target, { ...actionDeps, ...obsidianDeps() }, exportFolders, { restart });
   });
 
@@ -304,7 +306,7 @@ export function registerIpc(
     if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
     const handle = manager.getHandle();
     if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
-    if (!ALLOWED_METHODS.includes(req.method)) {
+    if (!ALLOWED_METHODS.has(req.method)) {
       return { ok: false, status: 0, detail: `method not allowed: ${req.method}` };
     }
     const policyError = validateBridgeRequest(req);
@@ -312,12 +314,11 @@ export function registerIpc(
     try {
       const url = buildUrl(handle.port, req.path, req.query);
       const hasBody = req.body !== undefined && req.method !== 'GET';
+      const headers: BackendRequestHeaders = { Authorization: `Bearer ${handle.token}` };
+      if (hasBody) { headers['Content-Type'] = 'application/json'; }
       const res = await fetch(url, {
         method: req.method,
-        headers: {
-          Authorization: `Bearer ${handle.token}`,
-          ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
-        },
+        headers,
         body: hasBody ? JSON.stringify(req.body) : undefined,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });

@@ -46,6 +46,11 @@ interface Drag {
 /** Native pointer capture, keyboard resizing and per-block layout; source/selection data is untouched. */
 export function useColumnWidths(key: string, count: number, table: RefObject<HTMLTableElement | null>) {
   const [widths, setWidths] = useState<Array<number> | null>(() => read(key, count));
+  const [identity, setIdentity] = useState({ key, count });
+  if (identity.key !== key || identity.count !== count) {
+    setIdentity({ key, count });
+    setWidths(read(key, count));
+  }
   const [measured, setMeasured] = useState<Array<number>>([]);
   const [active, setActive] = useState<number | null>(null);
   const current = useRef(widths);
@@ -72,8 +77,8 @@ export function useColumnWidths(key: string, count: number, table: RefObject<HTM
     release(state);
   };
 
+  useLayoutEffect(() => { current.current = widths; }, [widths, key, count]);
   useLayoutEffect(() => {
-    apply(read(key, count));
     refresh();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refresh);
     if (table.current?.parentElement) { observer?.observe(table.current.parentElement); }

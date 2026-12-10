@@ -78,7 +78,7 @@ export class MiniScene {
   get linkCount(): number { return this.edges.length; }
 
   /** Draws a frame; true while a burst is still alive (the caller keeps the loop running). */
-  draw(ctx: CanvasRenderingContext2D, w: number, h: number, t: number, colors: FxColors): boolean {
+  draw(ctx: Pick<CanvasRenderingContext2D, 'drawImage' | 'fillRect' | 'fillStyle' | 'globalAlpha' | 'imageSmoothingEnabled'>, w: number, h: number, t: number, colors: FxColors): boolean {
     // The loop restarts at t = 0 for every burst: links stamped on the old clock are done anyway.
     if (t < this.t) { this.edges = []; this.bursts = []; }
     this.t = t;

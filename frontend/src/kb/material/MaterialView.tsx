@@ -12,6 +12,7 @@ import { ReaderPanelHeader } from '../document/readerSurface041/ReaderPanelHeade
 import { useReaderFocus } from '../document/readerSurface041/useReaderFocus';
 import { useInterval, useLoad } from '../document/useLoad';
 import { useScrollTarget } from '../document/useScrollTarget';
+import { PassageView } from './PassageView';
 import { useRecording, useServices, useUi } from '../state/context';
 import type { DocTarget } from '../state/document';
 import { ExcludedFragments, useMaterialGuard } from './ExcludedFragments';
@@ -45,11 +46,11 @@ interface MaterialData {
   jobs: Array<KbJob>;
 }
 
-const LANG: Record<string, string> = {
+const LANG = new Map(Object.entries({
   en: 'English', ru: 'Russian', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', pt: 'Portuguese',
   uk: 'Ukrainian', zh: 'Chinese', ja: 'Japanese', ko: 'Korean', ar: 'Arabic', tr: 'Turkish', pl: 'Polish',
-};
-export const languageName = (code: string) => LANG[code] ?? code.toUpperCase();
+}));
+export const languageName = (code: string) => LANG.get(code) ?? code.toUpperCase();
 
 function durationOf(material: KbMaterial): number | null {
   const ends = material.fragments.map((f) => f.end_ms ?? f.start_ms).filter((v): v is number => v !== null);
@@ -176,7 +177,20 @@ function useContinuable(material: KbMaterial | null): boolean {
 
 /** Material in the right panel (v10, decision 24). */
 export function MaterialView({ target, nonce }: { target: DocTarget; nonce: number }) {
-  const { client, recording, library } = useServices();
+  const { client, library } = useServices();
+  const [expandedPassage, setExpandedPassage] = useState<number | null>(null);
+  useEffect(() => {
+    void client.call('POST /kb/materials/{material_id}/opened', { path: { material_id: target.id } })
+      .then(() => library.getState().loadContent()).catch(() => undefined);
+  }, [client, library, target.id]);
+
+  return target.seg && expandedPassage !== nonce
+    ? <PassageView key={`${target.id}:${target.seg}`} target={target} seg={target.seg} nonce={nonce} onOpenFull={() => setExpandedPassage(nonce)} />
+    : <FullMaterialView key={target.id} target={target} nonce={nonce} />;
+}
+
+function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number }) {
+  const { client, recording } = useServices();
   const askAbout = useAskAbout();
   const make = useMakeStudy();
   const expanded = useUi((s) => s.docExpanded);
@@ -187,7 +201,7 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
   const material = data?.material ?? null;
   const continuable = useContinuable(material);
   const guard = useMaterialGuard(target.id, material?.excluded_count ?? 0);
-  const [view, setView] = useState<TranscriptView>('original');
+  const [chosenView, setView] = useState<TranscriptView | null>(null);
   const [dialog, setDialog] = useState<MaterialDialog>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -203,20 +217,10 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
   // N1 freshness: the blocks below the head and the manual entry point in the actions row (11/A).
   const freshness = useFreshness(material ? material.id : null, reload);
 
-  useEffect(() => {
-    void client.call('POST /kb/materials/{material_id}/opened', { path: { material_id: target.id } })
-      .then(() => library.getState().loadContent()).catch(() => undefined);
-  }, [client, library, target.id]);
-
-  // Decision 24: translation by default when the recording was made with one.
-  useEffect(() => { setView('original'); setNote(null); }, [target.id]);
-  useEffect(() => { if (hasTranslation && !target.seg) { setView('translation'); } }, [hasTranslation, target.id, target.seg]);
-  // A citation is checked against the original words: show them when we jump to a quote.
-  useEffect(() => { if (target.seg) { setView('original'); } }, [target.seg, nonce]);
+  const view = chosenView ?? (hasTranslation && !target.seg ? 'translation' : 'original');
   const targetKey = target.seg ? `seg-${target.seg}` : null;
-  const originalReady = !targetKey || !hasTranslation || view === 'original';
-  useScrollTarget(bodyRef.current, targetKey, nonce, data !== null && originalReady);
-  useReaderFocus(bodyRef, nonce, data !== null ? originalReady : state.load === 'error', targetKey);
+  useScrollTarget(bodyRef, targetKey, nonce, data !== null);
+  useReaderFocus(bodyRef, nonce, data !== null || state.load === 'error', targetKey);
 
   const onCorrection = (change: KbCorrectionChange) => {
     setNote(changeNote(change));

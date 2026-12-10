@@ -8,36 +8,46 @@ export interface SectionDef {
   icon: IconName;
 }
 
+export const SECTION_LABEL: Record<SettingsSection, string> = {
+  conn: 'Accounts & keys',
+  models: 'Models',
+  rec: 'Recording & speech',
+  wiki: 'Wiki',
+  skills: 'Tools',
+  me: 'Me',
+  storage: 'Storage',
+  privacy: 'Privacy',
+  look: 'Appearance',
+  about: 'About',
+  search: 'Search',
+};
+
 /** Menu groups (decisions 30/31/34, v17 + v21). */
 export const NAV: ReadonlyArray<{ group: string; items: ReadonlyArray<SectionDef> }> = [
-  { group: 'Connections', items: [{ id: 'conn', label: 'Accounts & keys', icon: 'link' }] },
+  { group: 'Connections', items: [{ id: 'conn', label: SECTION_LABEL.conn, icon: 'link' }] },
   {
     group: 'Work',
     items: [
-      { id: 'models', label: 'Models', icon: 'models' },
-      { id: 'rec', label: 'Recording & speech', icon: 'mic' },
-      { id: 'wiki', label: 'Wiki', icon: 'wiki' },
-      { id: 'skills', label: 'Tools', icon: 'skills' },
+      { id: 'models', label: SECTION_LABEL.models, icon: 'models' },
+      { id: 'rec', label: SECTION_LABEL.rec, icon: 'mic' },
+      { id: 'wiki', label: SECTION_LABEL.wiki, icon: 'wiki' },
+      { id: 'skills', label: SECTION_LABEL.skills, icon: 'skills' },
       // N6 decision 1: «Я» — one place for what agents know about you and how to work with you.
-      { id: 'me', label: 'Me', icon: 'me' },
+      { id: 'me', label: SECTION_LABEL.me, icon: 'me' },
     ],
   },
   {
     group: 'App',
     items: [
-      { id: 'storage', label: 'Storage', icon: 'storage' },
-      { id: 'privacy', label: 'Privacy', icon: 'privacy' },
-      { id: 'look', label: 'Appearance', icon: 'appearance' },
-      { id: 'about', label: 'About', icon: 'about' },
+      { id: 'storage', label: SECTION_LABEL.storage, icon: 'storage' },
+      { id: 'privacy', label: SECTION_LABEL.privacy, icon: 'privacy' },
+      { id: 'look', label: SECTION_LABEL.look, icon: 'appearance' },
+      { id: 'about', label: SECTION_LABEL.about, icon: 'about' },
       // N7: the last section of the menu — the global rules every chat's web search starts from.
-      { id: 'search', label: 'Search', icon: 'web' },
+      { id: 'search', label: SECTION_LABEL.search, icon: 'web' },
     ],
   },
 ];
-
-export const SECTION_LABEL: Record<SettingsSection, string> = Object.fromEntries(
-  NAV.flatMap((g) => g.items.map((i) => [i.id, i.label])),
-) as Record<SettingsSection, string>;
 
 export interface RowDef {
   id: string;

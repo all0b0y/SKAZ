@@ -87,8 +87,8 @@ export function SelectionBar({ count, selection, entry = true, sets = [], hintKe
       restoreEntry.current = false;
       selectBtn.current?.focus({ preventScroll: true });
     }
-    if (!active && menu) { setMenu(false); }
-  }, [active, menu]);
+  }, [active]);
+  if (!active && menu) { setMenu(false); }
   const wasActive = useRef(false);
   const localHintUses = useRef(0);
   const [hintUse, setHintUse] = useState(0);

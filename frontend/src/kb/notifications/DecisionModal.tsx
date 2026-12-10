@@ -8,13 +8,47 @@ import { useNotifications, useServices, useUi } from '../state/context';
 import { subjectRef } from '../state/document';
 import { pendingDecisions } from '../state/notifications';
 import { DECISION_SCREENS, kindOf, LOCAL_ACTIONS } from './kinds';
-import type { KbDiscrepancyPayload, KbDoubtfulPayload, KbLinkFailedPayload } from './kinds';
+import type { KbDiscrepancySide } from './kinds';
 import { NAVIGATION_ACTIONS, runNavigation } from './navigation';
 
 /** Actions after which the notification's material no longer exists (speech/link_failures.py). */
 const GONE_AFTER = new Set(['delete_material', 'fix_url']);
 
 interface ExcludedItem { seg: number; found: string; location_label?: string; reason?: string }
+
+type Payload = KbNotification['payload'];
+
+function payloadText(payload: Payload, key: string, fallback = ''): string {
+  const value = payload[key];
+  return typeof value === 'string' ? value : fallback;
+}
+
+function isNullableNumber(value: unknown): value is number | null {
+  return value === null || typeof value === 'number';
+}
+
+function isCitation(value: unknown): value is KbCitation {
+  return value !== null && typeof value === 'object'
+    && 'material_id' in value && typeof value.material_id === 'string'
+    && 'seg' in value && typeof value.seg === 'number'
+    && 'available' in value && typeof value.available === 'boolean'
+    && 'material_title' in value && (value.material_title === null || typeof value.material_title === 'string')
+    && 'start_ms' in value && isNullableNumber(value.start_ms)
+    && 'end_ms' in value && isNullableNumber(value.end_ms)
+    && 'page' in value && isNullableNumber(value.page)
+    && (!('quote' in value) || value.quote === undefined || value.quote === null || typeof value.quote === 'string')
+    && (!('index' in value) || value.index === undefined || isNullableNumber(value.index));
+}
+
+function readSide(value: unknown): KbDiscrepancySide | null {
+  if (value === null || typeof value !== 'object'
+    || !('block_id' in value) || typeof value.block_id !== 'string'
+    || !('text' in value) || typeof value.text !== 'string'
+    || !('material_title' in value) || typeof value.material_title !== 'string'
+    || !('folder_name' in value) || typeof value.folder_name !== 'string') { return null; }
+  const citation = 'citation' in value && isCitation(value.citation) ? value.citation : null;
+  return { block_id: value.block_id, text: value.text, citation, material_title: value.material_title, folder_name: value.folder_name };
+}
 
 /**
  * Decision window (decision 18): modal, opened only by a click; ‹ › walks the decisions waiting,
@@ -39,7 +73,13 @@ export function DecisionModal() {
   }, [items, current]);
   const index = current ? queue.findIndex((n) => n.id === current.id) : -1;
 
-  useEffect(() => { setError(null); setTextFor(null); setText(''); }, [decisionId]);
+  const [formDecision, setFormDecision] = useState(decisionId);
+  if (formDecision !== decisionId) {
+    setFormDecision(decisionId);
+    setError(null);
+    setTextFor(null);
+    setText('');
+  }
 
   const close = () => ui.getState().openDecision(null);
   const go = (delta: number) => {
@@ -67,7 +107,7 @@ export function DecisionModal() {
     }
     if (action.needs_text && textFor?.id !== action.id) {
       setTextFor(action);
-      setText(action.id === 'fix_url' ? String((current.payload as Partial<KbLinkFailedPayload>).url ?? '') : '');
+      setText(action.id === 'fix_url' ? payloadText(current.payload, 'url') : '');
       return;
     }
     if (action.needs_text && !text.trim()) { setError('Enter the text first.'); return; }
@@ -88,8 +128,7 @@ export function DecisionModal() {
   const askAgent = () => {
     if (!current) { return; }
     const s = current.subject;
-    const title = s?.type === 'page' ? String((current.payload as Partial<KbDiscrepancyPayload>).page_title ?? current.title)
-      : String((current.payload as { material_title?: string }).material_title ?? current.title);
+    const title = payloadText(current.payload, s?.type === 'page' ? 'page_title' : 'material_title', current.title);
     chats.getState().open(null);
     ui.getState().showCenter('chat');
     composer.getState().push([
@@ -118,9 +157,9 @@ export function DecisionModal() {
             {current.resolved_at && (
               <p className="kb-decision__done" role="status"><Icon name="check" size={14} />Decided: {current.actions.find((a) => a.id === current.resolution)?.label ?? current.resolution}</p>
             )}
-            {current.kind === 'discrepancy' && <Discrepancy payload={current.payload as unknown as KbDiscrepancyPayload} />}
-            {current.kind === 'doubtful_corrections' && <Doubtful payload={current.payload as unknown as KbDoubtfulPayload} />}
-            {current.kind === 'link_failed' && <LinkFailed payload={current.payload as unknown as KbLinkFailedPayload} />}
+            {current.kind === 'discrepancy' && <Discrepancy notification={current} />}
+            {current.kind === 'doubtful_corrections' && <Doubtful payload={current.payload} />}
+            {current.kind === 'link_failed' && <LinkFailed notification={current} />}
             {current.kind === 'excluded_instruction' && <Excluded notification={current} />}
             {!DECISION_SCREENS.has(current.kind) && <p className="kb-muted">{current.body}</p>}
             {textFor && (
@@ -166,35 +205,42 @@ function Quote({ side, citation, folder, title }: { side: string; citation: KbCi
   );
 }
 
-function Discrepancy({ payload }: { payload: KbDiscrepancyPayload }) {
-  const sides = payload.sides ?? [];
+function Discrepancy({ notification }: { notification: KbNotification }) {
+  const { payload } = notification;
+  const sides = Array.isArray(payload.sides) ? payload.sides.map(readSide).filter((side) => side !== null) : [];
+  const explanation = payloadText(payload, 'explanation');
+  const pageTitle = payloadText(payload, 'page_title', notification.title);
   return (
     <>
       <p className="kb-muted">
-        The sources define “{payload.page_title}” differently. The agent doesn’t choose on its own: if one is right, the
+        The sources define “{pageTitle}” differently. The agent doesn’t choose on its own: if one is right, the
         other statement stays on the page with its source, struck through, as your choice.
       </p>
-      {sides.map((s, i) => <Quote key={s.block_id ?? i} side={s.text} citation={s.citation} folder={s.folder_name} title={s.material_title} />)}
-      {payload.explanation && (
-        <p className="kb-decision__expl"><Icon name="models" size={14} /><span><b>Agent explanation:</b> {payload.explanation}</span></p>
+      {sides.map((s) => <Quote key={s.block_id} side={s.text} citation={s.citation} folder={s.folder_name} title={s.material_title} />)}
+      {explanation && (
+        <p className="kb-decision__expl"><Icon name="models" size={14} /><span><b>Agent explanation:</b> {explanation}</span></p>
       )}
     </>
   );
 }
 
-function Doubtful({ payload }: { payload: KbDoubtfulPayload }) {
+function Doubtful({ payload }: { payload: Payload }) {
   const { client, ui } = useServices();
+  const materialId = payloadText(payload, 'material_id');
+  const { correction_ids: ids } = payload;
+  const correctionIds = useMemo(() => Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [], [ids]);
   const [list, setList] = useState<Array<KbCorrection> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
+    if (!materialId) { return undefined; }
     let live = true;
-    client.call('GET /kb/materials/{material_id}/corrections', { path: { material_id: payload.material_id } }).then(
-      (all) => { if (live) { setList(all.filter((c) => payload.correction_ids.includes(c.id))); } },
+    client.call('GET /kb/materials/{material_id}/corrections', { path: { material_id: materialId } }).then(
+      (all) => { if (live) { setList(all.filter((c) => correctionIds.includes(c.id))); } },
       (error_: unknown) => { if (live) { setError(errorText(error_)); } },
     );
     return () => { live = false; };
-  }, [client, payload.material_id, payload.correction_ids]);
+  }, [client, materialId, correctionIds]);
   const decide = async (c: KbCorrection, how: 'accept' | 'keep') => {
     setBusy(c.id);
     try {
@@ -209,8 +255,8 @@ function Doubtful({ payload }: { payload: KbDoubtfulPayload }) {
   };
   return (
     <>
-      <p className="kb-muted">“{payload.material_title}”: the model isn’t sure about {payload.correction_ids.length === 1 ? 'one correction' : `${payload.correction_ids.length} corrections`}.</p>
-      {list === null && !error && <Spinner label="Loading corrections" size="sm" />}
+      <p className="kb-muted">“{payloadText(payload, 'material_title')}”: the model isn’t sure about {correctionIds.length === 1 ? 'one correction' : `${correctionIds.length} corrections`}.</p>
+      {materialId && list === null && !error && <Spinner label="Loading corrections" size="sm" />}
       {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
       {list?.map((c) => (
         <div key={c.id} className="kb-fix">
@@ -236,11 +282,12 @@ function Doubtful({ payload }: { payload: KbDoubtfulPayload }) {
   );
 }
 
-function LinkFailed({ payload }: { payload: KbLinkFailedPayload }) {
+function LinkFailed({ notification }: { notification: KbNotification }) {
+  const { payload } = notification;
   return (
     <>
-      <p className="kb-muted">{payload.reason}</p>
-      <p className="kb-urlbox"><Icon name="link" size={14} /><span className="kb-urlbox__text">{payload.url}</span></p>
+      <p className="kb-muted">{payloadText(payload, 'reason', notification.body)}</p>
+      <p className="kb-urlbox"><Icon name="link" size={14} /><span className="kb-urlbox__text">{payloadText(payload, 'url')}</span></p>
       <p className="kb-muted">The material is saved without text. You can retry, fix the address or delete it.</p>
     </>
   );

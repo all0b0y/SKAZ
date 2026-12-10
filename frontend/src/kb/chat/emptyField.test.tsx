@@ -18,6 +18,8 @@ const field = () => centre().querySelector('canvas.kb-fx-field');
 const stage = () => centre().querySelector('.kb-chat__stage')!;
 const plate = () => centre().querySelector('.kb-chat__plate');
 
+const callable = (fn: TimerHandler): fn is (...args: Array<unknown>) => void => typeof fn === 'function';
+
 /**
  * Holds the leave timer (the setTimeout of `ms`) so the test, not the wall clock, ends the transition:
  * no time bounds that a loaded run could break (quality Q8).
@@ -25,20 +27,20 @@ const plate = () => centre().querySelector('.kb-chat__plate');
 function holdLeaveTimer(ms: number) {
   const real = window.setTimeout.bind(window);
   const held: Array<() => void> = [];
-  vi.spyOn(window, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: Array<unknown>) => {
-    if (delay === ms && typeof fn === 'function') {
-      held.push(() => (fn as (...a: Array<unknown>) => void)(...args));
+  vi.stubGlobal('setTimeout', (fn: TimerHandler, delay?: number, ...args: Array<unknown>) => {
+    if (delay === ms && callable(fn)) {
+      held.push(() => fn(...args));
       return 0;
     }
     return real(fn, delay, ...args);
-  }) as typeof window.setTimeout);
+  });
   return {
     get count() { return held.length; },
     end: () => act(() => { held.splice(0).forEach((f) => f()); }),
   };
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('Empty chat: the dither field', () => {
   it('no chat selected: the field is there, decorative; the composer carries the reference hint', async () => {

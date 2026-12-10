@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { KbDiscussFinding } from '../../api/kb/types.gen';
 import { createExploreClient } from '../api/explore';
 import type { ExploreClient } from '../api/explore';
@@ -21,24 +21,21 @@ export function DiscussPaperBar({
   onNotice,
 }: DiscussPaperBarProps) {
   const services = useOptionalServices();
-  const [materialId, setMaterialId] = useState<string | null>(finding.material_id ?? null);
-  const [busy, setBusy] = useState<boolean>(Boolean(finding.importing));
-
-  useEffect(() => {
-    setMaterialId(finding.material_id ?? null);
-    setBusy(Boolean(finding.importing));
-  }, [finding.finding_id, finding.material_id, finding.importing]);
+  const key = JSON.stringify([finding.finding_id, finding.material_id, finding.importing]);
+  const [local, setLocal] = useState<{ key: string; busy: boolean; materialId: string | null } | null>(null);
+  const materialId = local?.key === key ? local.materialId : finding.material_id ?? null;
+  const busy = local?.key === key ? local.busy : Boolean(finding.importing);
 
   if (materialId) { return null; }
 
   const add = async () => {
     const client = givenExplore ?? (services ? createExploreClient(services.client) : null);
     if (!client || busy) { return; }
-    setBusy(true);
+    setLocal({ key, busy: true, materialId: null });
     try {
       const res = await client.add_to_materials(finding.finding_id);
       const nextId = res.material_id ?? null;
-      setMaterialId(nextId);
+      setLocal((state) => state?.key === key ? { ...state, materialId: nextId } : state);
       if (nextId && services) {
         services.composer.getState().push(
           [{ kind: 'mention', ref: { type: 'material', id: nextId, title: finding.title } }],
@@ -49,7 +46,7 @@ export function DiscussPaperBar({
     } catch (error) {
       onNotice?.(errorText(error));
     } finally {
-      setBusy(false);
+      setLocal((state) => state?.key === key ? { ...state, busy: false } : state);
     }
   };
 

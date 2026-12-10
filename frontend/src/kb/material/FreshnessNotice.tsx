@@ -181,12 +181,12 @@ export function useFreshness(materialId: string | null, onReplaced: () => void):
       setAsked(true);
     }, () => { if (generation === marksGeneration.current) { setAsked(true); } });
   }, [maintenance, materialId]);
+  const [source, setSource] = useState(() => ({ freshnessClient, maintenance, materialId }));
+  if (source.freshnessClient !== freshnessClient || source.maintenance !== maintenance || source.materialId !== materialId) {
+    setSource({ freshnessClient, maintenance, materialId });
+    setData(null); setAsked(false); setRun({ phase: 'idle' }); setNote(null); setObservation(null);
+  }
   useEffect(() => {
-    setData(null);
-    setAsked(false);
-    setRun({ phase: 'idle' });
-    setNote(null);
-    setObservation(null);
     load();
     return () => {
       marksGeneration.current += 1;

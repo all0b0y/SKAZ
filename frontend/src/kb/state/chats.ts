@@ -11,6 +11,7 @@ import { longPoll } from './poll';
 import { adjacentSelection } from '../shell/chatTabs041';
 import type { CloseResult, ReadingAnchor } from '../shell/chatTabs041';
 import { answerQuestion, decidePermission, isWaitingPart, partsOf, undoPermission } from '../api/permissions';
+import type { BbChatCursor } from '../../api/bbChat';
 import type { AnyMessagePart, KbChatSummaryP, KbPermissionDecision, KbPermissionPart, KbQuestionAnswer, KbQuestionPart } from '../api/permissions';
 
 export interface OpenChat {
@@ -18,7 +19,7 @@ export interface OpenChat {
   bbRetryMessageId?: string;
   bbAdoptionChoice?: AgentChoice;
   bbExpanded?: boolean;
-  bbOlder?: import('../../api/bbChat').BbChatCursor | null;
+  bbOlder?: BbChatCursor | null;
   chat: KbChat | null;
   load: Load;
   error: string | null;
@@ -340,7 +341,10 @@ export function applyEvents(chat: KbChat, events: Array<KbChatEvent>): KbChat {
     } else if (e.type === 'part' && e.part) {
       next = { ...m, parts: [...m.parts, e.part] };
     } else if (e.type === 'state' && e.text) {
-      next = { ...m, state: e.text as KbMessage['state'] };
+      const state = e.text;
+      if (state === 'cancelled' || state === 'done' || state === 'failed' || state === 'interrupted' || state === 'streaming') {
+        next = { ...m, state };
+      }
     }
     messages = messages.slice();
     messages[i] = next;
@@ -761,7 +765,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           if (res.assistant.engine === 'hermes' && res.assistant.id !== answeringId) {
             if (!get().chats[chatId]?.chat) { void get().load(chatId); }
             options.onAwaitingOutcome?.();
-            return awaitHermesOutcome(chatId, res.assistant.id);
+            return await awaitHermesOutcome(chatId, res.assistant.id);
           }
           return { ok: true, value: chatId };
         } catch (error) {

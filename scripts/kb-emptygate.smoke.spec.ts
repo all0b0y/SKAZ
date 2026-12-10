@@ -19,10 +19,11 @@ interface ComposerAudit { violations: Array<string>; composer: Box | null }
 function auditComposer(): ComposerAudit {
   const TOL = 0.5;
   const out: Array<string> = [];
+  const styles = window.getComputedStyle.bind(window);
   const visible = (el: Element) => {
     for (let a: Element | null = el; a; a = a.parentElement) {
       if (('hidden' in a && a.hidden)) { return false; }
-      const cs = getComputedStyle(a);
+      const cs = styles(a);
       if (cs.display === 'none' || cs.visibility === 'hidden') { return false; }
     }
     const r = el.getBoundingClientRect();

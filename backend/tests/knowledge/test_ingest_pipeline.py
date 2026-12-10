@@ -589,21 +589,23 @@ async def test_continuation_parts_and_guard_without_shortening(ready: KnowledgeS
     assert not (wiki_dir(ready) / "Notes" / "Лекция 9.md").exists()
 
 
-async def test_invalid_json_is_repaired_once_then_fails(ready: KnowledgeService) -> None:
+@pytest.mark.parametrize("recovers", [True, False], ids=["valid-repair", "invalid-repair"])
+async def test_invalid_json_is_repaired_once_then_fails(ready: KnowledgeService, recovers: bool) -> None:
     material_id = add_material(ready, "Физика", "Лекция 8")
     good = notes(("Раздел", [block("from_source", "Мера.", cite(1, "мера беспорядка"))]))
-    wiki = ScriptedWiki(notes=["not json", good])
+    wiki = ScriptedWiki(notes=["not json", good] if recovers else ["{}", "still not it"])
     ingest = service_for(ready, wiki)
-    await run_ingest(ingest, material_id)
-    repair = wiki.turns(prompts.NOTES_SCHEMA_TITLE)[1]
-    assert "not valid JSON" in repair.messages[-1].content
-
-    other = add_material(ready, "Физика", "Лекция 9")
-    broken = ScriptedWiki(notes=["{}", "still not it"])
-    failing = service_for(ready, broken)
-    job = await failing.request_ingest(other)
-    record = await wait_finished(failing, job.id)
-    assert record.state == "failed" and "expected format" in (record.error or "")
+    try:
+        job = await ingest.request_ingest(material_id)
+        record = await wait_finished(ingest, job.id)
+        if recovers:
+            assert record.state == "done", record.error
+        else:
+            assert record.state == "failed" and "expected format" in (record.error or "")
+        first, repair = wiki.turns(prompts.NOTES_SCHEMA_TITLE)
+        assert first.messages and "not valid JSON" in repair.messages[-1].content
+    finally:
+        await ingest.close()
 
 
 async def test_missing_detector_or_engine_fails_honestly(ready: KnowledgeService) -> None:

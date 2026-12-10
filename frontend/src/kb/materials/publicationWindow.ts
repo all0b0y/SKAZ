@@ -20,11 +20,15 @@ export function usePublicationIndex(key: string | null) {
   const { freshness } = useMarksClients();
   const [attempt, retry] = useState(0);
   const [state, setState] = useState<DateIndexState>();
+  const [previous, setPrevious] = useState(() => ({ freshness, key, attempt }));
+  if (previous.freshness !== freshness || previous.key !== key || previous.attempt !== attempt) {
+    setPrevious({ freshness, key, attempt });
+    setState(undefined);
+  }
   useEffect(() => {
-    if (key === null) { setState(undefined); return undefined; }
+    if (key === null) { return undefined; }
     let live = true;
     let checked = 0;
-    setState({ key, load: 'loading', checked });
     (async () => {
       let cursor: string | null = null;
       do {
@@ -38,5 +42,6 @@ export function usePublicationIndex(key: string | null) {
     })().catch((error: unknown) => { if (live) { setState({ key, load: 'error', checked, error: errorText(error) }); } });
     return () => { live = false; };
   }, [freshness, key, attempt]);
-  return { state: key && state?.key === key ? state : undefined, retry: () => retry((n) => n + 1) };
+  const current: DateIndexState | undefined = key ? state ?? { key, load: 'loading', checked: 0 } : undefined;
+  return { state: current, retry: () => retry((n) => n + 1) };
 }

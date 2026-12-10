@@ -1,3 +1,4 @@
+import { isDom } from '../../lib/isDom';
 import { usePageVisible } from './usePageVisible';
 import { ShareButton } from '../ui/ShareButton';
 import { useMotionLevel, useReducedMotion, useStillIndicators } from '../ui/motionLevel';
@@ -48,19 +49,21 @@ function waitingHint(chat: KbChat | null): string | null {
   return null;
 }
 
-function useNotice(): [string | null, (text: string | null, ms?: number) => void] {
-  const [notice, setNotice] = useState<string | null>(null);
+function useNotice(chatId: string | null): [string | null, (text: string | null, ms?: number) => void] {
+  const [notice, setNotice] = useState<{ chatId: string | null; text: string } | null>(null);
+  const [owner, setOwner] = useState(chatId);
+  if (owner !== chatId) { setOwner(chatId); setNotice(null); }
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  return [notice, (text: string | null, ms = 5000) => {
-    setNotice(text);
+  return [notice?.chatId === chatId ? notice.text : null, (text: string | null, ms = 5000) => {
+    setNotice(text === null ? null : { chatId, text });
     window.clearTimeout(timer.current);
     if (text !== null) { timer.current = window.setTimeout(() => setNotice(null), ms); }
   }];
 }
 
 const acceptsAttachmentDrop = (target: EventTarget | null) =>
-  target instanceof Element && !!target.closest('.kb-chat__workspace, .kb-composer');
+  isDom(target, Element) && !!target.closest('.kb-chat__workspace, .kb-composer');
 
 const nearBottom = (el: HTMLElement, top = el.scrollTop) => el.scrollHeight - top - el.clientHeight < 40;
 
@@ -94,7 +97,7 @@ interface LeaveState {
 function useFirstMessageLeave(chats: ChatsStore, reduced: boolean): LeaveState {
   const [store] = useState(() => createStore<LeaveState>(() => ({ leaving: null })));
   const reducedRef = useRef(reduced);
-  reducedRef.current = reduced;
+  useLayoutEffect(() => { reducedRef.current = reduced; }, [reduced]);
   useEffect(() => {
     let shown = emptyViewOf(chats.getState());
     let timer: number | undefined;
@@ -130,7 +133,8 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const openDoc = useOpenDocument();
   const [renaming, setRenaming] = useState(false);
   const [busy, setBusy] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useNotice();
+  const [notice, setNotice] = useNotice(currentId);
+  const [viewChatId, setViewChatId] = useState(currentId);
   /** Regenerate/Resume failed: the reason stays under that answer, by the button (QA D6). */
   const [actionError, setActionError] = useState<{ id: string; text: string } | null>(null);
   const agents = useAgents((s) => s.agents);
@@ -264,7 +268,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     setAnchor: (id, anchor) => chats.getState().setReadingAnchor(id, anchor),
   });
   const captureNowRef = useRef(readingAnchor.captureNow);
-  captureNowRef.current = readingAnchor.captureNow;
+  useLayoutEffect(() => { captureNowRef.current = readingAnchor.captureNow; }, [readingAnchor.captureNow]);
   useEffect(() => chats.getState().registerBeforeSwitch((outgoingId) => {
     if (outgoingId) { captureNowRef.current(outgoingId); }
   }), [chats]);
@@ -283,13 +287,15 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   }, [chats, currentId, summary?.unread, hidden, pageVisible]);
 
   // A notice or an error belongs to the chat it was about (QA D10).
-  useEffect(() => {
+  if (viewChatId !== currentId) {
+    setViewChatId(currentId);
     setRenaming(false);
+    setActionError(null);
+  }
+  useLayoutEffect(() => {
     stick.current = currentId ? (chats.getState().getReadingAnchor(currentId)?.stickToBottom ?? true) : true;
     anchorFlight.current = false;
-    setNotice(null);
-    setActionError(null);
-  }, [currentId]);
+  }, [chats, currentId]);
 
   // A reply jump takes the thread off the streaming bottom. Return to Latest follows again
   // when it lands, including when the bottom grows while native smooth scrolling is in progress.

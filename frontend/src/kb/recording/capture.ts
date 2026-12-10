@@ -55,20 +55,32 @@ type NativeBridge = Pick<BridgeApi, 'request' | 'openNative' | 'sendNativeAudio'
 /** Which macOS privacy setting would fix this capture error ("Open System Settings"), if any. */
 export type PrivacyPane = 'microphone' | 'system-audio';
 
+function isSystemAudioUnavailable(value: unknown): value is SystemAudioUnavailable {
+  return value !== null && typeof value === 'object' && Object.prototype.isPrototypeOf.call(SystemAudioUnavailable.prototype, value);
+}
+
+function errorMessage(value: unknown): string {
+  if (value && typeof value === 'object' && 'message' in value && typeof value.message === 'string'
+    && Object.prototype.isPrototypeOf.call(Error.prototype, value)) {
+    return value.message;
+  }
+  return String(value);
+}
+
 export function capturePermission(error: unknown): PrivacyPane | null {
-  if (error instanceof SystemAudioUnavailable) { return error.reason === 'denied' ? 'system-audio' : null; }
-  const message = error instanceof Error ? error.message : String(error);
+  if (isSystemAudioUnavailable(error)) { return error.reason === 'denied' ? 'system-audio' : null; }
+  const message = errorMessage(error);
   const name = error && typeof error === 'object' && 'name' in error ? error.name : undefined;
   return name === 'NotAllowedError' || /denied|not allowed|permission/i.test(message) ? 'microphone' : null;
 }
 
 export function captureErrorText(error: unknown): string {
-  if (error instanceof SystemAudioUnavailable) {
+  if (isSystemAudioUnavailable(error)) {
     return error.reason === 'denied'
       ? 'Computer sound wasn’t allowed. Allow screen & system audio recording for SKAZ in System Settings, or record the microphone only.'
       : 'Computer sound isn’t available on this Mac. Record the microphone only.';
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   if (/denied|not allowed|permission/i.test(message)) {
     return 'Microphone access was denied. Allow it for SKAZ in System Settings and try again.';
   }
@@ -77,7 +89,7 @@ export function captureErrorText(error: unknown): string {
 
 /** The native pipeline, composed exactly as the old recorder store does it. */
 export function nativeCapture(bridge: NativeBridge): CaptureEngine {
-  const api = new ApiClient(bridge as BridgeApi);
+  const api = new ApiClient(bridge);
   let recorder: AudioRecorder | null = null;
   let writer: NativeAudioWriter | null = null;
   let queue: PersistenceQueue | null = null;

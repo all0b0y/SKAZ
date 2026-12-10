@@ -1,5 +1,5 @@
 import { useReducedMotion } from '../ui/motionLevel';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { m } from 'motion/react';
 import { Button, EmptyState, Icon, IconButton } from '../ui';
 import { SPRING_LARGE, SPRING_SMALL } from '../ui/motion';
@@ -10,7 +10,6 @@ import { useOpenDocument } from '../state/document';
 import { useChats, useFold, useServices, useUi } from '../state/context';
 import { agentName } from '../chat/permission';
 import { RenameForm } from '../chat/ChatMenu';
-import type { KbPermissionPart } from '../api/permissions';
 import { MODE_LABEL, PLACE_LABEL, isAgentBasis, kindLabel, placeOf, studyApi, studyWhere } from './api';
 import type { KbStudyPart, StudyPlace } from './api';
 import { CardStack, pileOf } from './CardStack';
@@ -23,7 +22,7 @@ const SIZE: Record<StudyPlace, { icon: 'grow' | 'shrink'; label: string; to: Stu
   panel: { icon: 'shrink', label: 'Smaller — back into the chat', to: 'chat' },
 };
 
-const engineOf = (p: KbStudyPart) => (p.engine ?? 'codex') as KbPermissionPart['engine'];
+const engineOf = ({ engine }: KbStudyPart) => engine === 'hermes' || engine === 'opencode' || engine === 'claude_code' ? engine : 'codex';
 
 /**
  * Where keyboard focus lands after a move the user asked for: the block in its new place (chat or
@@ -55,6 +54,10 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
   const ref = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLButtonElement | null>(null);
   const keys = useRef<((event: React.KeyboardEvent) => void) | null>(null);
+  const registerKeys = useCallback((handler: (event: React.KeyboardEvent) => void) => {
+    keys.current = handler;
+    return () => { if (keys.current === handler) { keys.current = null; } };
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   /** Rename ended from the keyboard (Enter, Esc): the title takes the focus back; a click elsewhere keeps it there. */
@@ -156,8 +159,8 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
           </div>
           <SourcesProvider index={sources}>
             {deck
-              ? <CardStack part={part} actions={actions} onError={setError} keys={keys} />
-              : <TestRunner part={part} actions={actions} onError={setError} keys={keys} />}
+            ? <CardStack part={part} actions={actions} onError={setError} registerKeys={registerKeys} />
+            : <TestRunner part={part} actions={actions} onError={setError} registerKeys={registerKeys} />}
           </SourcesProvider>
           {error && <p className="kb-inline-error kb-st-error" role="alert">{error}</p>}
           {part.origin === 'agent' && <SaveRow chatId={chatId} part={part} />}

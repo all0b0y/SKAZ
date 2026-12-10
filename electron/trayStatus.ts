@@ -33,7 +33,7 @@ export class TrayStatus {
       try {
         listener(now);
       } catch (error) {
-        console.error('[tray] status listener failed:', error instanceof Error ? error.message : error);
+        process.stderr.write(`[tray] status listener failed: ${error instanceof Error ? error.message : String(error)}\n`);
       }
     }
   }

@@ -1,3 +1,4 @@
+import { isBbChatRequest } from '../../../electron/bb/chatPolicy';
 import { describe, expect, it } from 'vitest';
 import { REQUEST_TIMEOUT_MS, validateBridgeRequest } from '../../../electron/ipcPolicy';
 
@@ -11,7 +12,11 @@ describe('long Knowledge Wiki IPC', () => {
 
   it('allows the full chat text budget including JSON escaping and metadata', () => {
     const body = { text: '\u0001'.repeat(100_000), model: 'chosen-model' };
-    expect(validateBridgeRequest({ method: 'POST', path: '/kb/chats/c/messages', body })).toBeNull();
+    const input = { text: body.text, attachments: [], mentions: [], quotes: [] };
+    const send = { op: 'send', requestId: '504e183f-dc3c-4350-97ec-8398c97ed2c1', chatId: 'c', input, context: {}, model: body.model };
+    expect(isBbChatRequest(send)).toBe(true);
+    expect(isBbChatRequest({ ...send, input: { ...input, text: input.text + 'a' } })).toBe(false);
+    expect(validateBridgeRequest({ method: 'POST', path: '/kb/chats/c/messages', body })).toMatch(/not allowed/);
     expect(validateBridgeRequest({ method: 'PATCH', path: '/kb/chats/c', body })).toMatch(/too large/);
   });
 

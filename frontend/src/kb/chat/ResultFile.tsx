@@ -5,9 +5,15 @@ import { useServices } from '../state/context';
 import { Button, Icon } from '../ui';
 import { FileToolDialog } from '../ui/FileToolDialog';
 
-export function ResultFile({ chatId, messageId, file }: { chatId: string; messageId: string; file: KbFilePart }) {
+interface FileResultProps { chatId: string; messageId: string; file: KbFilePart }
+
+export function ResultFile(props: FileResultProps) {
+  return <ResultForFile key={JSON.stringify([props.chatId, props.messageId, props.file.id])} {...props} />;
+}
+
+function ResultForFile({ chatId, messageId, file }: FileResultProps) {
   const { client } = useServices();
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
@@ -38,7 +44,7 @@ export function ResultFile({ chatId, messageId, file }: { chatId: string; messag
       if (download) {
         const link = document.createElement('a');
         link.href = url.current; link.download = file.name; link.click();
-      } else { setPreview(true); }
+      } else { setPreview(url.current); }
     } catch (error_) { if (current.current) { setError(errorText(error_)); } }
     finally { if (current.current) { setBusy(false); } }
   }
@@ -49,8 +55,8 @@ export function ResultFile({ chatId, messageId, file }: { chatId: string; messag
       <Button size="sm" disabled={busy} onClick={() => void open(true)}>Download</Button>
     </div>
     {error && <p role="alert">{error}</p>}
-    {preview && <FileToolDialog preview title={file.name} close={() => setPreview(false)}>
-      {plain ? <pre>{text}</pre> : <img src={url.current} alt={file.name} />}
+    {preview && <FileToolDialog preview title={file.name} close={() => setPreview(null)}>
+      {plain ? <pre>{text}</pre> : <img src={preview} alt={file.name} />}
       <footer><Button size="sm" onClick={() => void open(true)}>Download</Button></footer>
     </FileToolDialog>}
   </div>;

@@ -212,7 +212,7 @@ async def test_bb_wiki_fix_uses_selected_page(client: httpx.AsyncClient, kb_app:
     assert prepared.status_code == 200, prepared.text
     ref = re.search(r'review_ref="([A-Za-z0-9_-]{32})"', prepared.json()["text"])
     assert ref is not None
-    proposed = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", {
+    fix_task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", {
         "name": "skaz_wiki_propose_fix", "arguments": {"review_ref": ref[1],
             "page_id": page_id, "block_id": block_id, "wrong": "Original test paragraph.",
             "text": "Corrected test paragraph.", "reason": "The wording was inaccurate.",
@@ -226,11 +226,11 @@ async def test_bb_wiki_fix_uses_selected_page(client: httpx.AsyncClient, kb_app:
         assert (await client.post(f"{product}/{review['id']}/decide", headers=MAIN, json={
             "decision": "allow",
         })).status_code == 204
-        fixed = await asyncio.wait_for(proposed, 4)
+        fixed = await asyncio.wait_for(fix_task, 4)
     finally:
-        if not proposed.done():
-            proposed.cancel()
-            await asyncio.gather(proposed, return_exceptions=True)
+        if not fix_task.done():
+            fix_task.cancel()
+            await asyncio.gather(fix_task, return_exceptions=True)
     assert json.loads(fixed.json()["result"]["content"][0]["text"])["status"] == "applied"
     record = kb.page_repo.get(page_id)
     assert record is not None

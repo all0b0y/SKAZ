@@ -26,7 +26,6 @@ from skaz.knowledge.sources.service import SourceService
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BACKEND_SRC = REPO_ROOT / "backend" / "src"
-FIXTURES_DIR = REPO_ROOT / "electron" / "nativeIntake041" / "fixtures"
 
 _SUBPROCESS_SCRIPT = """
 import importlib.abc
@@ -156,7 +155,7 @@ print(json.dumps(result))
 """
 
 
-def test_subprocess_startup_and_routes_without_av(tmp_path: Path) -> None:
+def test_subprocess_startup_and_routes_without_av(tmp_path: Path, native_intake_fixtures: Path) -> None:
     env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": str(tmp_path),
@@ -172,7 +171,7 @@ def test_subprocess_startup_and_routes_without_av(tmp_path: Path) -> None:
             _SUBPROCESS_SCRIPT,
             mode,
             str(tmp_path),
-            str(FIXTURES_DIR),
+            str(native_intake_fixtures),
             str(BACKEND_SRC),
         ],
         env=env,
@@ -193,6 +192,7 @@ async def test_image_and_document_intake_with_broken_pyav_loader(
     kb_client: httpx.AsyncClient,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    native_intake_fixtures: Path,
 ) -> None:
     await kb_client.post("/kb/library", json={})
 
@@ -200,7 +200,7 @@ async def test_image_and_document_intake_with_broken_pyav_loader(
     docx_resp = await kb_client.post(
         "/kb/materials/file",
         json={
-            "path": str(FIXTURES_DIR / "sample-note.docx"),
+            "path": str(native_intake_fixtures / "sample-note.docx"),
             "folder_id": INBOX_ID,
             "to_wiki": False,
         },
@@ -228,7 +228,7 @@ async def test_image_and_document_intake_with_broken_pyav_loader(
     assert "HEIC" in spoof_resp.json()["detail"]
 
     # Seed an existing healthy image material on disk to ensure lean preview/re-add never breaks it.
-    png_bytes = (FIXTURES_DIR / "sample-chart.png").read_bytes()
+    png_bytes = (native_intake_fixtures / "sample-chart.png").read_bytes()
     png_sha = hashlib.sha256(png_bytes).hexdigest()
     kb = kb_app.state.runtime.kb
     existing_img = kb.create_material(
@@ -295,7 +295,7 @@ async def test_image_and_document_intake_with_broken_pyav_loader(
     # Disk and legacy material previews use the same bundled image decoder.
     disk_prev = await kb_client.post(
         "/kb/materials/image-preview",
-        json={"path": str(FIXTURES_DIR / "sample-chart.heic")},
+        json={"path": str(native_intake_fixtures / "sample-chart.heic")},
     )
     assert disk_prev.status_code == 200, disk_prev.text
     assert disk_prev.content.startswith(b"\x89PNG\r\n\x1a\n")
@@ -319,15 +319,16 @@ async def test_image_and_document_intake_with_broken_pyav_loader(
 
     # Re-adding the exact already-stored image returns existing=True safely.
     sources: SourceService = kb_app.state.runtime.kb_sources
-    dup = sources.add_file(FIXTURES_DIR / "sample-chart.png", INBOX_ID)
+    dup = sources.add_file(native_intake_fixtures / "sample-chart.png", INBOX_ID)
     assert dup.existing is True
     assert dup.material_id == existing_img.manifest.id
 
 
 def test_decode_image_loader_failure_is_capability_error_not_damaged(
     monkeypatch: pytest.MonkeyPatch,
+    native_intake_fixtures: Path,
 ) -> None:
-    png_bytes = (FIXTURES_DIR / "sample-chart.png").read_bytes()
+    png_bytes = (native_intake_fixtures / "sample-chart.png").read_bytes()
     real_import = importlib.import_module
 
     def _broken_loader(name: str, package: str | None = None) -> Any:

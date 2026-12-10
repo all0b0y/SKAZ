@@ -4,12 +4,14 @@
 //
 // Run: npm run build && npx electron scripts/device-probe.cjs
 
-const { app, BrowserWindow, session, systemPreferences } = require('electron');
-const path = require('node:path');
+const { createRequire } = process.getBuiltinModule('node:module');
+const loadModule = createRequire(__filename);
+const { app, BrowserWindow, session, systemPreferences } = loadModule('electron');
+const path = process.getBuiltinModule('node:path');
+const { format } = process.getBuiltinModule('node:util');
 
-const RENDERER_HTML = path.join(__dirname, '..', 'dist', 'renderer', 'index.html');
-const EXPECTED_URL = `file://${RENDERER_HTML}`;
 const EXPECTED_ORIGIN = 'file://';
+const log = (...args) => process.stdout.write(format(...args) + '\n');
 
 // Mirror of electron/permissionPolicy.ts (compiled TS is not require-able here).
 function originMatches(actual, expected) {
@@ -35,8 +37,10 @@ function urlMatches(actual, expected) {
   }
 }
 
-app.whenReady().then(async () => {
-  console.log('[probe] TCC microphone status:', systemPreferences.getMediaAccessStatus('microphone'));
+async function probeDevices() {
+  const rendererHtml = path.join(__dirname, '..', 'dist', 'renderer', 'index.html');
+  const expectedUrl = `file://${rendererHtml}`;
+  log('[probe] TCC microphone status:', systemPreferences.getMediaAccessStatus('microphone'));
 
   let checksDenied = 0;
   let win = null;
@@ -52,7 +56,7 @@ app.whenReady().then(async () => {
       && (d.mediaType === undefined || d.mediaType === 'audio');
     if (permission === 'media' && d.mediaType === 'audio' && !allowed) {
       checksDenied += 1;
-      console.log('[probe] DENIED audio check: origin=%j details=%j', requestingOrigin, d);
+      log('[probe] DENIED audio check: origin=%j details=%j', requestingOrigin, d);
     }
     return allowed;
   });
@@ -63,13 +67,13 @@ app.whenReady().then(async () => {
       permission === 'media'
       && fromMainWindow(wc)
       && d.isMainFrame !== false
-      && urlMatches(d.requestingUrl, EXPECTED_URL)
+      && urlMatches(d.requestingUrl, expectedUrl)
       && Array.isArray(types) && types.includes('audio') && !types.includes('video'),
     );
   });
 
   win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
-  await win.loadFile(RENDERER_HTML);
+  await win.loadFile(rendererHtml);
 
   const report = await win.webContents.executeJavaScript(`
     (async () => {
@@ -86,10 +90,19 @@ app.whenReady().then(async () => {
     })()
   `);
 
-  console.log('[probe] audio checks denied:', checksDenied);
-  console.log('[probe] RESULT:');
-  console.log(JSON.stringify(report, null, 2));
+  log('[probe] audio checks denied:', checksDenied);
+  log('[probe] RESULT:');
+  log(JSON.stringify(report, null, 2));
   const labelled = report.after.filter((d) => d.label !== '').length;
-  console.log(`[probe] VERDICT: ${labelled}/${report.after.length} inputs carry a real label`);
+  log(`[probe] VERDICT: ${labelled}/${report.after.length} inputs carry a real label`);
   app.quit();
+}
+
+app.once('ready', async () => {
+  try {
+    await probeDevices();
+  } catch (error) {
+    process.stderr.write(`[device-probe] ${error instanceof Error ? error.message : String(error)}\n`);
+    app.exit(1);
+  }
 });

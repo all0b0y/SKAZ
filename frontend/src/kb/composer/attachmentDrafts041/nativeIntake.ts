@@ -1,7 +1,6 @@
 import { MAX_IMAGE_BYTES } from '../../../../../electron/nativeIntake041/formats';
 import { VIDEO_EXTENSIONS } from '../../../api/bridge';
 import type { ClipboardImageSelection, NativeIntakeApi, TrustedMaterialSelection } from '../../../api/bridge';
-import type { KbMaterialAdded, KbSpeechMaterial } from '../../../api/kb/types.gen';
 import { KbApiError } from '../../api/client';
 import type { AttachmentIntake, AttachmentIntakeResult, PreparedAttachment } from './draft';
 
@@ -38,19 +37,27 @@ async function importDraftSelection(
   const { name } = selection;
   onSaved();
 
+  const item = response.data;
+  if (!item || typeof item !== 'object') { throw new Error('SKAZ did not confirm the import.'); }
+  const existing = 'already_in_library' in item && item.already_in_library === true;
   if ('route' in selection && selection.route === 'speech') {
-    const item = response.data as KbSpeechMaterial;
+    if (!('status' in item) || !('material_id' in item) || typeof item.material_id !== 'string') {
+      throw new Error('SKAZ did not confirm the media import.');
+    }
     if (item.status === 'failed') { throw new Error('This media import failed. Check the file in Materials.'); }
-    return { id: item.material_id, ready: item.status === 'ready', existing: item.already_in_library, name };
+    return { id: item.material_id, ready: item.status === 'ready', existing, name };
   }
 
-  const item = response.data as KbMaterialAdded;
-  if (item.material.status === 'failed') {
-    const pageCount = item.saved_pdf_page_count;
+  const material = 'material' in item ? item.material : null;
+  if (!material || typeof material !== 'object' || !('id' in material) || typeof material.id !== 'string' || !('status' in material)) {
+    throw new Error('SKAZ did not confirm the file import.');
+  }
+  if (material.status === 'failed') {
+    const pageCount = 'saved_pdf_page_count' in item ? item.saved_pdf_page_count : undefined;
     if ('category' in selection && selection.category === 'pdf'
-      && (item.material.kind === 'pdf' || item.material.kind === 'book')
+      && ('kind' in material && (material.kind === 'pdf' || material.kind === 'book'))
       && typeof pageCount === 'number' && Number.isSafeInteger(pageCount) && pageCount > 0) {
-      return { id: item.material.id, ready: false, existing: item.already_in_library, wikiIneligible: true, name };
+      return { id: material.id, ready: false, existing, wikiIneligible: true, name };
     }
     throw new Error('SKAZ could not read this file. Check the file in Materials.');
   }
@@ -63,9 +70,9 @@ async function importDraftSelection(
     }
   }
   return {
-    id: item.material.id, ready: item.material.status === 'ready', existing: item.already_in_library,
+    id: material.id, ready: material.status === 'ready', existing,
     // Match ingest admission using the saved material's fragments, independent of its file format.
-    wikiIneligible: item.material.status === 'ready' && item.material.fragment_count === 0,
+    wikiIneligible: material.status === 'ready' && 'fragment_count' in material && material.fragment_count === 0,
     thumbnail, previewUnavailable: image && !thumbnail, name,
   };
 }

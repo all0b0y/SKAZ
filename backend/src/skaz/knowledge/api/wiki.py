@@ -134,7 +134,12 @@ async def catalog(kb: KbDep, kind: Literal['concept', 'note', 'analysis', 'folde
                   limit: Annotated[int, Query(ge=1, le=101)] = 50,
                   after_key: str | None = None, after_id: str | None = None) -> list[KbPageRef]:
     recent = list(dict.fromkeys(ids.split(','))) if ids else []
-    if (kind is None) == (ids is None) or len(recent) > 16 or (after_key is None) != (after_id is None) or (ids and after_id):
+    if (
+        (kind is None) == (ids is None)
+        or len(recent) > 16
+        or (after_key is None) != (after_id is None)
+        or (ids and after_id)
+    ):
         raise HTTPException(422, 'Choose one section with a complete cursor, or up to 16 recent page IDs.')
     rows = await kb_call(kb.page_repo.catalog, kind, recent, after_key, after_id, limit)
     return [KbPageRef.model_validate(row) for row in rows]

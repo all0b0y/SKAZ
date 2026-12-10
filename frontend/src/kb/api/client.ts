@@ -22,26 +22,42 @@ export class KbApiError extends Error {
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
+function objectValue(value: unknown): object | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function requestMethod(value: string): HttpMethod {
+  if (value === 'GET' || value === 'POST' || value === 'PUT' || value === 'PATCH' || value === 'DELETE') {
+    return value;
+  }
+  throw new Error('Unknown SKAZ request method.');
+}
 const isEngine = (value: unknown): value is KbVisualPreflightResponse['engine'] =>
   value === 'codex' || value === 'claude_code' || value === 'hermes' || value === 'opencode';
 const isNullableNumber = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && Number.isSafeInteger(value));
 
 function isCompatibleModel(value: unknown): value is KbCompatibleModel {
-  return isRecord(value) && isEngine(value.engine) && typeof value.model_id === 'string'
-    && typeof value.label === 'string' && typeof value.provider === 'string';
+  const model = objectValue(value);
+  return model !== null && 'engine' in model && isEngine(model.engine)
+    && 'model_id' in model && typeof model.model_id === 'string'
+    && 'label' in model && typeof model.label === 'string'
+    && 'provider' in model && typeof model.provider === 'string';
 }
 
 function visualRefusal(
   status: number, code: string | undefined, detail: string, data: unknown,
 ): KbVisualPreflightResponse | undefined {
+  const body = objectValue(data);
   if (status !== 422 || (code !== 'VISUAL_UNSUPPORTED' && code !== 'VISUAL_TEXT_ONLY_UNAVAILABLE')
-    || !isRecord(data)) { return; }
-  const { engine, model_id, reason_code, title, locator, text_only_available, compatible_models } = data;
+    || !body || !('engine' in body) || !('model_id' in body) || !('reason_code' in body) || !('title' in body)
+    || !('locator' in body) || !('text_only_available' in body) || !('compatible_models' in body)) { return; }
+  const { engine, model_id, reason_code, title, text_only_available, compatible_models } = body;
+  const locator = objectValue(body.locator);
   if (!isEngine(engine) || !(typeof model_id === 'string' || model_id === null)
-    || typeof reason_code !== 'string' || typeof title !== 'string' || !isRecord(locator)
+    || typeof reason_code !== 'string' || typeof title !== 'string' || !locator
+    || !('material_id' in locator) || !('source_kind' in locator) || !('label' in locator)
+    || !('page' in locator) || !('timestamp_ms' in locator)
     || typeof locator.material_id !== 'string' || typeof locator.label !== 'string'
     || typeof locator.source_kind !== 'string' || !isNullableNumber(locator.page)
     || !isNullableNumber(locator.timestamp_ms) || typeof text_only_available !== 'boolean'
@@ -61,10 +77,12 @@ export type AnyRoute = keyof KbEndpoints;
 
 type Spec<R extends AnyRoute> = KbEndpoints[R];
 type QueryValue = string | number | boolean | undefined;
+// OpenAPI represents repeated query values as arrays. The one-scalar bridge can send a singleton.
+type QueryOptions<Q> = { [K in keyof Q]?: Q[K] | Extract<NonNullable<Q[K]>, ReadonlyArray<QueryValue>>[number] };
 
 interface CallOptions<R extends AnyRoute> {
   path?: Spec<R>['path'];
-  query?: Partial<Spec<R>['query']>;
+  query?: QueryOptions<Spec<R>['query']>;
   body?: Spec<R>['body'];
 }
 
@@ -77,10 +95,11 @@ export function buildPath(template: string, params: Record<string, string | numb
   });
 }
 
-function cleanQuery(query: Record<string, unknown> | undefined): Record<string, QueryValue> | undefined {
-  if (!query) { return undefined; }
+function cleanQuery(query: unknown): Record<string, QueryValue> | undefined {
+  if (!query || typeof query !== 'object' || Array.isArray(query)) { return undefined; }
   const out: Record<string, QueryValue> = {};
-  for (const [key, value] of Object.entries(query)) {
+  for (const key of Object.keys(query)) {
+    const value: unknown = Object.getOwnPropertyDescriptor(query, key)?.value;
     if (value === undefined || value === null) { continue; }
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') { out[key] = value; }
   }
@@ -92,7 +111,7 @@ export class KbClient {
 
   async call<R extends AnyRoute>(route: R, options: CallOptions<R> = {}): Promise<Spec<R>['response']> {
     const space = route.indexOf(' ');
-    const method = route.slice(0, space) as HttpMethod;
+    const method = requestMethod(route.slice(0, space));
     const template = route.slice(space + 1);
     const path = buildPath(template, options.path);
     const res = await this.bridge.request<Spec<R>['response']>({

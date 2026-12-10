@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-import sqlite3
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -14,6 +14,8 @@ from skaz.knowledge.ingest import prompts
 from skaz.knowledge.ingest.service import IngestBusy, IngestService
 from skaz.knowledge.ingest.settings import WIKI_BUDGET
 from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.store.database import KnowledgeDatabase
+from skaz.knowledge.store.schema import core, service
 from skaz.knowledge.store.schema import ingest as ingest_schema
 
 from .ingest_support import PatternDetector, ScriptedWiki, add_material
@@ -44,16 +46,48 @@ async def seed(kb: KnowledgeService) -> tuple[IngestService, ScriptedWiki, str]:
     return ingest, wiki, material
 
 
-def test_upgrade_keeps_old_jobs_full() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.executescript("CREATE TABLE ingest_jobs(job_id TEXT PRIMARY KEY, counters TEXT, "
-                             "journal TEXT, error_code TEXT); INSERT INTO ingest_jobs(job_id) VALUES('old');")
-    step = ingest_schema.UPGRADES[3]
-    assert callable(step)
-    step(connection)
-    step(connection)  # idempotent: a start cut before the version row runs it again (review R2-02)
-    assert connection.execute("SELECT scope FROM ingest_jobs").fetchone() == ("full",)
-    assert ingest_schema.VERSION == 3
+def test_upgrade_keeps_old_jobs_full(tmp_path: Path) -> None:
+    path = tmp_path / "knowledge.sqlite3"
+    old_values = ("old", '{"fragments":3}', '["saved event"]', "AGENT_UNAVAILABLE")
+    older = KnowledgeDatabase(path, modules=(core, service))
+    try:
+        with older.write() as connection:
+            connection.executescript("""
+                CREATE TABLE ingest_jobs (
+                    job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                    counters TEXT NOT NULL DEFAULT '{}',
+                    journal TEXT NOT NULL DEFAULT '[]',
+                    error_code TEXT
+                );
+                INSERT INTO schema_versions(name, version) VALUES ('ingest', 2);
+                INSERT INTO jobs(id, kind, target_id, state, created_at, updated_at)
+                    VALUES ('old', 'ingest', 'material-old', 'failed', 'created', 'updated');
+            """)
+            connection.execute(
+                "INSERT INTO ingest_jobs(job_id, counters, journal, error_code) VALUES (?, ?, ?, ?)",
+                old_values,
+            )
+            step = ingest_schema.UPGRADES[3]
+            assert callable(step)
+            step(connection)
+            step(connection)  # Startup reruns the step if its version row was never written.
+            assert connection.execute("SELECT scope FROM ingest_jobs").fetchone()[0] == "full"
+    finally:
+        older.close()
+
+    current = KnowledgeDatabase(path)
+    try:
+        assert current.schema_versions()["ingest"] == ingest_schema.VERSION
+        with current.read() as connection:
+            row = connection.execute(
+                "SELECT job_id, counters, journal, error_code, scope FROM ingest_jobs",
+            ).fetchone()
+            assert row is not None and tuple(row) == (*old_values, "full")
+            job = connection.execute("SELECT target_id, state, created_at, updated_at FROM jobs").fetchone()
+            assert job is not None and tuple(job) == ("material-old", "failed", "created", "updated")
+            assert list(connection.execute("PRAGMA foreign_key_check")) == []
+    finally:
+        current.close()
 
 
 async def test_default_off_calls_only_concepts_and_material_is_in_wiki(kb: KnowledgeService) -> None:

@@ -22,7 +22,7 @@ function unwrap<T>(res: JsonResponse<T>): T {
  * session status fallback when a pause never acquired a transport. Throws ApiError on non-2xx.
  */
 export class ApiClient {
-  constructor(private readonly bridge: BridgeApi) {}
+  constructor(private readonly bridge: Pick<BridgeApi, 'request' | 'openNative' | 'sendNativeAudio' | 'endNative'>) {}
 
   openNative(sessionId: string, sampleRate: number): Promise<NativeOpened> {
     return this.bridge.openNative(sessionId, sampleRate).then(unwrap);

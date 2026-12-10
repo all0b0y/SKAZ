@@ -111,7 +111,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
     ...filters, ...years, ...cursor, limit, date_section: 'unknown',
   }), cursorOf);
   const counts = useLoad(enabled && years ? JSON.stringify([scope, revision]) : null,
-    () => client.call('GET /kb/materials/publication-counts', { query: { ...filters, year_from: pubWindow!.from, year_to: pubWindow!.to } }));
+    async () => years ? client.call('GET /kb/materials/publication-counts', { query: { ...filters, ...years } }) : null);
   const gone = useLibrary((s) => s.gone);
   const rows = useMemo(() => enabled ? page.rows.filter((m) => !gone.includes(m.id)) : [], [page.rows, enabled, gone]);
   const pausedIds = rows.filter((m) => m.wiki_state === 'queued' || m.wiki_state === 'paused').map((m) => m.id);

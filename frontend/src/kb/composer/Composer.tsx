@@ -62,7 +62,19 @@ function hasUnsavedText(draft: DraftAttachment): draft is DraftAttachment & { te
   return draft.text !== undefined && !draft.materialId;
 }
 
+const visualReasons = new Set<UnsupportedVisualReason>([
+  'source_not_permitted', 'source_mismatch', 'local_video_no_frames', 'adapter_no_image_transport',
+  'model_no_image_input', 'model_capability_unverified', 'model_not_selected', 'payload_too_large',
+  'invalid_media_type', 'empty_payload', 'missing_payload',
+]);
+const reasonCodes: ReadonlySet<string> = visualReasons;
+const isVisualReason = (value: string | null): value is UnsupportedVisualReason => value !== null && reasonCodes.has(value);
+const isVisualSource = (value: string | undefined): value is VisualSourceKind =>
+  value === 'image' || value === 'pdf' || value === 'video_link' || value === 'local_video';
+
 function seamFromPreflight(res: KbVisualPreflightResponse) {
+  const reasonCode = isVisualReason(res.reason_code) ? res.reason_code : undefined;
+  const source = res.locator?.source_kind;
   const decision: VisualCapabilityDecision = {
     engine: res.engine,
     modelId: res.model_id,
@@ -70,12 +82,12 @@ function seamFromPreflight(res: KbVisualPreflightResponse) {
     supported: res.supported,
     transportSupportsImage: res.reason_code !== 'adapter_no_image_transport',
     modelSupportsImage: res.supported ? true : res.reason_code === 'model_no_image_input' ? false : null,
-    reasonCode: (res.reason_code as UnsupportedVisualReason | null) ?? undefined,
+    reasonCode,
     reason: res.detail,
   };
   const locator: VisualSourceLocator = {
     materialId: res.locator?.material_id ?? 'attachment',
-    sourceKind: (res.locator?.source_kind as VisualSourceKind | undefined) ?? 'image',
+    sourceKind: isVisualSource(source) ? source : 'image',
     page: res.locator?.page ?? null,
     timestampMs: res.locator?.timestamp_ms ?? null,
     label: res.locator?.label ?? 'Attachment',
@@ -90,7 +102,7 @@ function seamFromPreflight(res: KbVisualPreflightResponse) {
       label: m.label,
       provider: m.provider,
     })),
-    reasonCode: (res.reason_code as UnsupportedVisualReason | null) ?? undefined,
+    reasonCode,
     customTitle: res.title,
     customDetail: res.detail,
   });
@@ -363,13 +375,14 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const displayedKey = admissionKey(draftSnapshot.text, draftSnapshot, readyAttachmentIds, readyAttachmentKeys);
   const cachedFallback = getDraftFallback(fallbacksByDraft, key);
   const activeFallback = cachedFallback?.requestKey === displayedKey ? cachedFallback : null;
+  const noVisualPreflight = !hasVisualCandidate || !choice || !!providerBlock;
+  if (!sending && paneActive && noVisualPreflight && cachedFallback) {
+    setFallbacksByDraft((previous) => clearDraftFallback(previous, key));
+  }
 
   useEffect(() => {
     if (sending || !paneActive) { return; }
-    if (!hasVisualCandidate || !choice || providerBlock) {
-      setFallbacksByDraft((prev) => clearDraftFallback(prev, key));
-      return;
-    }
+    if (!hasVisualCandidate || !choice || providerBlock) { return; }
     let cancelled = false;
     // Display can wait for a typing pause. Submit checks its own snapshot immediately.
     const timer = window.setTimeout(() => {

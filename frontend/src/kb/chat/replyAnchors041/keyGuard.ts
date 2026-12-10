@@ -1,3 +1,4 @@
+import { isDom } from '../../../lib/isDom';
 /*
  * B1 — SKAZ 0.4.1, decision 04 §5: when the focus is not in an input field, ↑/↓ move to the
  * previous/next answer. Only bare arrows count: Shift+Arrow stays the native selection and an
@@ -32,9 +33,9 @@ export function navigationDirection(event: NavigationKeyInput): 'previous' | 'ne
 
 /** Is this event target a field the user is typing into? Anchor navigation must not touch it. */
 export function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) { return false; }
+  if (!(isDom(target, Element))) { return false; }
   if (target.closest('input, textarea, select, [contenteditable="true"]') !== null) { return true; }
-  return target instanceof HTMLElement && target.isContentEditable === true;
+  return isDom(target, HTMLElement) && target.isContentEditable === true;
 }
 
 /**

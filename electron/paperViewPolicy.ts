@@ -55,6 +55,8 @@ export function validatePaperUrl(raw: unknown): string | null {
   return parsed.toString();
 }
 
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
 /**
  * The slot the page reserved for the reader, in its CSS pixels, turned into window pixels and kept inside
  * the window. Null for anything that is not four finite numbers.
@@ -64,9 +66,8 @@ export function validatePaperBounds(
   window: { width: number; height: number },
   zoom = 1,
 ): PaperRect | null {
-  if (typeof raw !== 'object' || raw === null) { return null; }
-  const r = raw as Record<string, unknown>;
-  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (!raw || typeof raw !== 'object' || !('x' in raw) || !('y' in raw) || !('width' in raw) || !('height' in raw)) { return null; }
+  const r = raw;
   if (!finite(r.x) || !finite(r.y) || !finite(r.width) || !finite(r.height)) { return null; }
   const factor = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
   const x = Math.round(r.x * factor);

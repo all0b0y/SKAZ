@@ -30,7 +30,11 @@ export function UpdatesRow() {
   }, [bridge]);
 
   // A verified download asks once whether SKAZ may close now.
-  useEffect(() => { if (state?.phase === 'ready') { setAsking(true); } }, [state?.phase]);
+  const [previousPhase, setPreviousPhase] = useState(state?.phase);
+  if (state?.phase !== previousPhase) {
+    setPreviousPhase(state?.phase);
+    if (state?.phase === 'ready') { setAsking(true); }
+  }
 
   if (!bridge.updateState) { return <span className="kb-muted">Updates work in the SKAZ desktop app.</span>; }
   if (!state) { return <span className="kb-muted" role="status">Reading…</span>; }

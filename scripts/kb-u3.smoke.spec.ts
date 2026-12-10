@@ -185,6 +185,7 @@ test('wiki page: sections, statement labels, chips; expanded; citation opens the
       await expect(doc().getByRole('heading', { level: 2, name: 'Lecture 8 — entropy' })).toBeVisible();
       await expect(doc().locator('mark.kb-quote')).toHaveText('S equals k times the log of W');
       await check(`material-quote-${tag}`);
+      await doc().getByRole('button', { name: 'Open full material' }).click();
       await doc().getByRole('button', { name: /Shannon — fixed/ }).click();
       await expect(page.getByRole('dialog', { name: 'Recognition fix' })).toBeVisible();
       await check(`material-fix-${tag}`);

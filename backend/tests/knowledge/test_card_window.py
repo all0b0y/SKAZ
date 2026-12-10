@@ -1,20 +1,25 @@
 """Legacy portable HTML remains exportable; opening one prepared page must not read the others."""
+
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
 from skaz.knowledge.library.library import INBOX_ID, Library
+from skaz.knowledge.service import KnowledgeService
 from skaz.knowledge.sources.service import SourceService
 from tests.knowledge.pdf_fixtures import line, make_pdf
 
 
-def test_stored_page_seek_without_full_document(ready, tmp_path, monkeypatch):
+def test_stored_page_seek_without_full_document(
+    ready: KnowledgeService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pdf = tmp_path / 'several.pdf'
     pdf.write_bytes(make_pdf([line(f'Target section {i}', 613) for i in range(1, 8)]))
     sources = SourceService(ready)
     mid = sources.add_file(pdf, INBOX_ID).material_id
     reference, = sources.prepare_pdf_pages(mid, pages=[6])
-    def full(*args, **kwargs):
+    def full(*_args: object, **_kwargs: object) -> NoReturn:
         pytest.fail('one indexed page reread the entire source')
     monkeypatch.setattr(Library, 'read_material', full)
     original = Path.read_bytes

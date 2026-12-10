@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from .errors import LibraryConflict, LibraryUnavailable, NotFound
 from .index import indexer
-from .index.scanner import ScannedMaterial, ScanStopped, read_page, scan_library
+from .index.scanner import ManifestVerification, ScannedMaterial, ScanStopped, read_page, scan_library
 from .index.search import SearchResults, search
 from .library.fsio import os_error_reason
 from .library.layout import read_marker, resolve_library_root
@@ -220,7 +220,7 @@ class KnowledgeService:
     def start(self) -> None:
         """Startup scan: reopen the connected library, if any. Never creates one."""
         if self.open_connected():
-            self.rescan()
+            self.rescan(verify_manifests=False)
 
     def open_connected(self) -> bool:
         """The quick half of the startup: reopen the connected library and serve the index it had.
@@ -246,10 +246,10 @@ class KnowledgeService:
             self._library, self._reason, self._indexing = library, None, True
         return True
 
-    def rescan(self) -> None:
+    def rescan(self, *, verify_manifests: ManifestVerification = True) -> None:
         stored = self._stored
         if stored is not None:
-            self._open_and_scan(Path(stored[0]), stored[1])
+            self._open_and_scan(Path(stored[0]), stored[1], verify_manifests=verify_manifests)
 
     def retry(self) -> LibraryView:
         self.rescan()
@@ -293,17 +293,18 @@ class KnowledgeService:
         candidate = root.resolve()
         return candidate == boundary or boundary in candidate.parents
 
-    def _open_and_scan(self, root: Path, library_id: str) -> None:
+    def _open_and_scan(self, root: Path, library_id: str, *,
+                       verify_manifests: ManifestVerification = False) -> None:
         with self._state_lock:
             if self._closed:
                 return
             self._set_indexing(True)
             try:
-                self._scan(root, library_id)
+                self._scan(root, library_id, verify_manifests=verify_manifests)
             finally:
                 self._set_indexing(False)
 
-    def _scan(self, root: Path, library_id: str) -> None:
+    def _scan(self, root: Path, library_id: str, *, verify_manifests: ManifestVerification) -> None:
         self._scanned_at = self.clock()
         try:
             if not self._inside_sandbox(root):
@@ -312,7 +313,8 @@ class KnowledgeService:
             library.ensure_inbox()
             self._move_study(library)  # before the scan: it reads the pages where they are now
             before = self.material_repo.list_all() if self._indexed_library_id == library_id else []
-            result = scan_library(library, indexer.known_paths(self.db), stop=self._closing)
+            result = scan_library(library, indexer.known_paths(self.db), stop=self._closing,
+                                  verify_manifests=verify_manifests)
             indexer.replace_index(self.db, result, stop=self._closing)
             found = result.reused | {material.files.manifest.id for material in result.materials}
             skipped = tuple(result.unreadable)  # QA E9: never "removed" while iCloud still syncs it
@@ -387,9 +389,10 @@ class KnowledgeService:
 
         Called by a periodic background tick; returns whether a scan ran.
         """
-        if not self._unreadable or self._closed or self.clock() - self._scanned_at < UNREADABLE_RETRY_S:
+        unreadable = self._unreadable
+        if not unreadable or self._closed or self.clock() - self._scanned_at < UNREADABLE_RETRY_S:
             return False
-        self.rescan()
+        self.rescan(verify_manifests=frozenset(unreadable))
         return True
 
     def writing(self) -> threading.RLock:

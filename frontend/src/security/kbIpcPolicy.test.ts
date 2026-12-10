@@ -93,7 +93,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
     expect(validateBridgeRequest({ method: 'PATCH', path: '/kb/folders/a/b' })).not.toBeNull();
     expect(validateBridgeRequest({ method: 'DELETE', path: '/kb/folders/..' })).not.toBeNull();
     expect(validateBridgeRequest({ method: 'DELETE', path: '/kb/folders/%2e%2e' })).not.toBeNull();
-    expect(validateBridgeRequest({ method: 'GET', path: '/kb/materials/x\\y' })).not.toBeNull();
+    expect(validateBridgeRequest({ method: 'GET', path: String.raw`/kb/materials/x\y` })).not.toBeNull();
   });
 
   it('bounds a folder-name body like every other JSON body', () => {
@@ -106,7 +106,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
 describe('Electron IPC policy — U3 screens (wiki page, material, all materials, add, recording, graph)', () => {
   it('allows the package-2 routes the U3 screens call', () => {
     const allowed: Array<[string, string]> = [
-      ['GET', '/kb/wiki/pages'], ['GET', '/kb/wiki/pages/p1'],
+      ['GET', '/kb/wiki/pages/p1'],
       ['POST', '/kb/wiki/pages/p1/blocks'], ['PUT', '/kb/wiki/pages/p1/blocks/c-1'],
       ['DELETE', '/kb/wiki/pages/p1/blocks/c-1'], ['POST', '/kb/wiki/pages/p1/blocks/c-1/recheck'],
       ['PATCH', '/kb/materials/mat_1'], ['DELETE', '/kb/materials/mat_1'],
@@ -143,7 +143,7 @@ describe('Electron IPC policy — U3 screens (wiki page, material, all materials
       ['DELETE', '/kb/recordings/mat_1'], ['POST', '/kb/recordings/mat_1/delete'],
       ['GET', '/kb/recordings/mat_1/state'], ['GET', '/kb/recordings/a/b'],
       ['PUT', '/kb/wiki/pages/p1'], ['POST', '/kb/wiki/pages/p1/blocks/c-1/edit'],
-      ['GET', '/kb/wiki/pages/a/b'], ['POST', '/kb/graph'], ['DELETE', '/kb/jobs/j1'],
+      ['GET', '/kb/wiki/pages'], ['GET', '/kb/wiki/pages/a/b'], ['POST', '/kb/graph'], ['DELETE', '/kb/jobs/j1'],
       ['POST', '/kb/imports/a/b/retry'], ['GET', '/kb/imports/mat_1/retry'], ['POST', '/kb/imports/a/b/cancel'],
       ['POST', '/kb/jobs/j1/retry-failed'],
     ];
@@ -184,10 +184,11 @@ const uiRoutes = new Set(sourceFiles(`${repoRoot}/frontend/src/kb`).flatMap((fil
 }));
 
 /** A concrete request path for a route template: a sample value per path parameter. */
-const SAMPLE: Record<string, string> = { seg: '3', engine: 'codex', provider: 'soniox', name: 'index', block_id: 'st-1', version: '2' };
-function instance(route: string): { method: string; path: string } {
+const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['provider', 'soniox'],
+  ['name', 'index'], ['block_id', 'st-1'], ['version', '2']]);
+function instance(route: string) {
   const space = route.indexOf(' ');
-  return { method: route.slice(0, space), path: route.slice(space + 1).replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE[name] ?? 'x1') };
+  return { method: route.slice(0, space), path: route.slice(space + 1).replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE.get(name) ?? 'x1') };
 }
 
 it('allows the renderer to list answer frames and pin one frame through their typed routes', () => {

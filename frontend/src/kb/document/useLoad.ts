@@ -12,13 +12,17 @@ export type Loaded<T> =
  */
 export function useLoad<T>(key: string | null, fetch: () => Promise<T>) {
   const [state, setState] = useState<Loaded<T>>({ load: 'loading', value: null });
+  const [previousKey, setPreviousKey] = useState(key);
+  if (previousKey !== key) {
+    setPreviousKey(key);
+    if (key !== null) { setState({ load: 'loading', value: null }); }
+  }
   const fetchRef = useRef(fetch);
   useLayoutEffect(() => { fetchRef.current = fetch; }, [fetch]);
   const generation = useRef(0);
 
   const run = useCallback((keepValue: boolean) => {
     const id = ++generation.current;
-    setState((s) => ({ load: 'loading', value: keepValue ? s.value : null }));
     fetchRef.current().then(
       (value) => { if (id === generation.current) { setState({ load: 'ready', value }); } },
       (error: unknown) => {
@@ -33,7 +37,10 @@ export function useLoad<T>(key: string | null, fetch: () => Promise<T>) {
     return () => { generation.current += 1; };
   }, [key, run]);
 
-  const reload = useCallback(() => run(true), [run]);
+  const reload = useCallback(() => {
+    setState((s) => ({ load: 'loading', value: s.value }));
+    run(true);
+  }, [run]);
   const set = useCallback((value: T) => {
     generation.current += 1;
     setState({ load: 'ready', value });

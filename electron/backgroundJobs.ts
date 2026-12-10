@@ -16,39 +16,39 @@ export interface JobSummary {
   updated_at: string;
 }
 
-export interface BackgroundJobsDeps {
+export interface BackgroundJobsDeps<Reply, Timer> {
   /** GET a backend route with this run's token; null when the backend isn't there or answered an error. */
-  getJson: (route: string) => Promise<unknown>;
+  getJson: (route: string) => Promise<Reply>;
   /** Electron's powerSaveBlocker, narrowed. */
   blocker: { start: () => number; stop: (id: number) => void };
   tray: { set: (source: string, text: string | null) => void };
-  setInterval: (fn: () => void, ms: number) => unknown;
-  clearInterval: (handle: unknown) => void;
+  setInterval: (fn: () => void, ms: number) => Timer;
+  clearInterval: (handle: Timer) => void;
 }
 
-const KIND: Record<string, string> = {
+const KIND = new Map(Object.entries({
   weekly: 'Weekly check',
   links: 'Checking links',
   repeats: 'Checking repeats',
   explore: 'Exploring',
   research: 'Research task',
-};
+}));
 
-const STAGE: Record<string, string> = {
+const STAGE = new Map(Object.entries({
   collect: 'collecting',
   rules: 'filtering',
   decision: 'sorting',
   novelty: 'checking novelty',
   ready: 'finishing',
-};
+}));
 
 /** The tray line for the running jobs (the most recently updated one), or null when none runs. */
 export function trayLine(jobs: ReadonlyArray<JobSummary>): string | null {
   const running = jobs.filter((job) => job.state === 'running');
   const [latest] = running.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   if (!latest) { return null; }
-  const kind = KIND[latest.owner] ?? 'Working in the background';
-  const stage = STAGE[latest.stage];
+  const kind = KIND.get(latest.owner) ?? 'Working in the background';
+  const stage = STAGE.get(latest.stage);
   const more = running.length > 1 ? ` · +${running.length - 1} more` : '';
   return `${kind}${stage ? ` · ${stage}` : ''}${more}`;
 }
@@ -65,12 +65,12 @@ function parseJobs(data: unknown): Array<JobSummary> | null {
     && 'updated_at' in job && typeof job.updated_at === 'string');
 }
 
-export class BackgroundJobs {
+export class BackgroundJobs<Reply = unknown, Timer = ReturnType<typeof setInterval>> {
   private blockId: number | null = null;
-  private timer: unknown = null;
+  private timer: Timer | null = null;
   private polling = false;
 
-  constructor(private readonly deps: BackgroundJobsDeps) {}
+  constructor(private readonly deps: BackgroundJobsDeps<Reply, Timer>) {}
 
   start(): void {
     if (this.timer !== null) { return; }

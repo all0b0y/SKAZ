@@ -28,7 +28,8 @@ interface Renderer<B extends BlockData> {
   items: (block: B) => Array<BlockItemData>;
 }
 
-type Renderers = { [K in BlockData['kind']]: Renderer<Extract<BlockData, { kind: K }>> };
+type BlocksByKind = { [K in BlockData['kind']]: Extract<BlockData, { kind: K }> };
+type Renderers = { [K in BlockData['kind']]: Renderer<BlocksByKind[K]> };
 
 export const RENDERERS: Renderers = {
   compare: { name: 'Comparison', View: CompareBlock, items: compareItems },
@@ -49,6 +50,7 @@ export const RENDERERS: Renderers = {
 };
 
 /** The renderer of `block`, typed to it. */
-export function rendererOf<B extends BlockData>(block: B): Renderer<B> {
-  return RENDERERS[block.kind] as unknown as Renderer<B>;
+export function rendererOf<K extends BlockData['kind']>(block: BlocksByKind[K] & { kind: K }): Renderer<BlocksByKind[K]> {
+  const kind: K = block.kind;
+  return RENDERERS[kind];
 }

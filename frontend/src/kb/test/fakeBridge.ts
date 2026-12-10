@@ -4,7 +4,7 @@
 import { vi } from 'vitest';
 import type { BridgeRequest, JsonResponse, TextFileSave } from '../../api/bridge';
 import type { KbVisualPreflightRequest } from '../../api/kb/types.gen';
-import { fakeDictate, serveFake } from './fakeKb';
+import { fakeDictate, fakeRequest, serveFake } from './fakeKb';
 import type { FakeWorld } from './fakeKb';
 import { baseWorld } from './fixtures';
 
@@ -55,7 +55,7 @@ export function createFakeBridge(initial: FakeWorld = baseWorld()) {
     /** The mock behind `bridge.request`, for one-off failures in a test. */
     requestMock: request,
     bridge: {
-      request: request as unknown as <T = unknown>(req: BridgeRequest) => Promise<JsonResponse<T>>,
+      request: fakeRequest(request),
       chooseStorageRoot: vi.fn(async () => '/Users/me/Notes'),
       chooseMaterialFiles: vi.fn(async () => [{ path: '/Users/me/Downloads/paper.pdf', name: 'paper.pdf', size: 120_000 }]),
       saveTextFile: vi.fn(async (file: TextFileSave) => ({ saved: true, path: `/Users/me/Downloads/${file.suggested_name}` })),

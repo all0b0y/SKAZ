@@ -1,4 +1,4 @@
-const path = require('node:path');
+const path = process.getBuiltinModule('node:path');
 
 /** Test entry only: production deliberately drops inherited Python configuration. */
 function smokeBackendOptions(root, command, options, fixture) {

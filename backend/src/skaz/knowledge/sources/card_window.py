@@ -13,7 +13,6 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import BinaryIO
 
 from ..library.layout import SERVICE_DIR
@@ -33,11 +32,17 @@ class CardChanged(PdfRejected):
 
 def _stamp(file: BinaryIO) -> str:
     info = os.fstat(file.fileno())
-    return ':'.join(str(n) for n in (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return ":".join(
+        str(n) for n in (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    )
 
 
 def is_stored_card(record: MaterialRecord | None) -> bool:
-    return bool(record and record.kind in ('pdf', 'book') and (record.origin or {}).get('display_format') == 'document')
+    return bool(
+        record
+        and record.kind in ("pdf", "book")
+        and (record.origin or {}).get("display_format") == "document"
+    )
 
 
 @dataclass
@@ -51,12 +56,15 @@ class CardWindow:
 
     def part(self, key: str) -> bytes | None:
         with self.kb.db.read() as conn:
-            row = conn.execute('SELECT r.offset,r.size,r.hash FROM card_ranges r JOIN card_heads h '
-                               'USING(material_id) WHERE r.material_id=? AND r.key=? AND h.digest=? AND h.stamp=?',
-                               (self.material_id, key, self.digest, self.stamp)).fetchone()
+            row = conn.execute(
+                "SELECT r.offset,r.size,r.hash FROM card_ranges r JOIN card_heads h "
+                "USING(material_id) WHERE r.material_id=? AND r.key=? AND h.digest=? AND h.stamp=?",
+                (self.material_id, key, self.digest, self.stamp),
+            ).fetchone()
         if row is None:
             return None
-        self.file.seek(row[0]); data = self.file.read(row[1])
+        self.file.seek(row[0])
+        data = self.file.read(row[1])
         if len(data) != row[1] or hashlib.sha256(data).digest() != row[2]:
             raise CardChanged('The stored material has changed since import.')
         return data
@@ -97,7 +105,8 @@ def open_card(kb: KnowledgeService, record: MaterialRecord) -> Iterator[CardWind
     except OSError as error:
         raise CardChanged('The stored document is missing or not a regular local file.') from error
     with os.fdopen(fd, 'rb', buffering=0) as file:
-        info = os.fstat(fd); stamp = _stamp(file)
+        info = os.fstat(fd)
+        stamp = _stamp(file)
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_CARD_BYTES:
             raise CardChanged('The stored document is not a readable material card.')
         with kb.db.read() as conn:
@@ -107,7 +116,9 @@ def open_card(kb: KnowledgeService, record: MaterialRecord) -> Iterator[CardWind
             data = file.read(info.st_size + 1)
             if hashlib.sha256(data).hexdigest() != expected or _stamp(file) != stamp:
                 raise CardChanged('The stored material has changed since import.')
-            ranges = []; pages = 0; view = memoryview(data)
+            ranges = []
+            pages = 0
+            view = memoryview(data)
             for pattern in (_SECTIONS, _ASSETS):
                 for match in pattern.finditer(data):
                     key = match[1].decode('ascii')
@@ -116,8 +127,10 @@ def open_card(kb: KnowledgeService, record: MaterialRecord) -> Iterator[CardWind
                         if key != str(pages):
                             raise PdfRejected('The stored document has an invalid page index.')
                         key = 'p' + key
-                    start, end = match.span(); ranges.append((record.id, key, start, end-start,
-                                                              hashlib.sha256(view[start:end]).digest()))
+                    start, end = match.span()
+                    ranges.append(
+                        (record.id, key, start, end - start, hashlib.sha256(view[start:end]).digest())
+                    )
             if not pages:
                 raise PdfRejected('The stored document has no pages.')
             with kb.db.write() as conn:

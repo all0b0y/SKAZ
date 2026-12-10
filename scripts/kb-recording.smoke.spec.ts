@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
-import type { BridgeRequest } from '../frontend/src/api/bridge';
+import type { BridgeRequest, JsonResponse } from '../frontend/src/api/bridge';
 
 interface CaptureFixture {
   barrier: number;
@@ -55,12 +55,17 @@ async function launch(prefix: string, env: Record<string, string>, profile?: str
   return { app, page, close, profile: dir };
 }
 
-async function bridge<T>(page: Page, method: BridgeRequest['method'], reqPath: string, body?: unknown): Promise<{ ok: boolean; status: number; data: T; detail?: string }> {
+async function bridge<T = unknown>(page: Page, method: BridgeRequest['method'], reqPath: string, body?: unknown): Promise<JsonResponse<T>> {
   return page.evaluate(({ m, p, b }) => {
     const request: BridgeRequest = { method: m, path: p };
     if (b !== undefined) { request.body = b; }
-    return window.skaz.request(request);
-  }, { m: method, p: reqPath, b: body }) as never;
+    return window.skaz.request<T>(request);
+  }, { m: method, p: reqPath, b: body });
+}
+
+function responseData<T>(response: JsonResponse<T>): T {
+  if (!response.ok) { throw new Error(response.detail); }
+  return response.data;
 }
 
 /** First launch done through the real routes: the library in the isolated Documents, a placeholder Soniox key, consent. */
@@ -69,15 +74,15 @@ async function prepare(run: Running, { key = true }: { key?: boolean } = {}) {
   // The window may only set recording options on the legacy route (electron/ipcPolicy.ts); consent,
   // provider and key go through the routes the Settings dialogs use.
   const settings = await bridge(page, 'PUT', '/settings', { native_recording_mode: 'transcription' });
-  expect(settings.ok, settings.detail).toBe(true);
+  expect(settings.ok, settings.ok ? undefined : settings.detail).toBe(true);
   const speech = await bridge(page, 'PUT', '/kb/settings/speech', { provider: 'soniox', languages: ['ru', 'en'], cloud_consent: true });
-  expect(speech.ok, speech.detail).toBe(true);
+  expect(speech.ok, speech.ok ? undefined : speech.detail).toBe(true);
   if (key) {
     const stored = await bridge(page, 'PUT', '/kb/settings/keys/soniox', { key: 'smoke-fixture-key' });
-    expect(stored.ok, stored.detail).toBe(true);
+    expect(stored.ok, stored.ok ? undefined : stored.detail).toBe(true);
   }
   const library = await bridge(page, 'POST', '/kb/library', { path: path.join(profile, 'Documents', 'SKAZ') });
-  expect(library.ok, library.detail).toBe(true);
+  expect(library.ok, library.ok ? undefined : library.detail).toBe(true);
   await page.evaluate(() => localStorage.setItem('skaz.kb.prefs', JSON.stringify({ onboardingDone: true, theme: 'system' })));
   await page.reload();
   await expect(recordButton(page)).not.toHaveAttribute('aria-disabled', /./, { timeout: 30_000 });
@@ -258,16 +263,16 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       await expect(recordButton(again)).not.toHaveAttribute('aria-disabled', /./, { timeout: 30_000 });
       const after = await material(again, materialId);
       expect(after.ok).toBe(true);
-      expect(after.data.status).toBe('ready');
-      expect(after.data.fragments.map((f) => f.text).join(' ')).toContain('fixture');
+      expect(responseData(after).status).toBe('ready');
+      expect(responseData(after).fragments.map((f) => f.text).join(' ')).toContain('fixture');
       const view = await bridge<{ session_id: string; recording_state: string }>(again, 'GET', `/kb/recordings/${materialId}`);
-      expect(view.data.recording_state).toBe('stopped');
-      const first = await live(again, view.data.session_id);
+      expect(responseData(view).recording_state).toBe('stopped');
+      const first = await live(again, responseData(view).session_id);
       // Every frame + the 16 samples that were still in the graph when quit asked for the flush: they
       // are saved in both outcomes. With an unconfirmed flush SKAZ cannot know whether more was still
       // inside the audio graph — which is exactly why it asked before quitting.
       const sent = PHRASES.length * FRAME;
-      expect(first.data).toMatchObject({ saved_samples: sent + 16, audio_retained: false });
+      expect(responseData(first)).toMatchObject({ saved_samples: sent + 16, audio_retained: false });
 
       // Continue the same recording through the material view (the old "Continue recording").
       await again.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Materials/ }).click();
@@ -280,19 +285,19 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
       await doc.getByRole('button', { name: 'Continue recording' }).click();
       await expect(capsule(again)).toBeVisible();
       await emit(again);
-      await expect.poll(async () => (await live(again, view.data.session_id)).data.saved_samples, { timeout: 15_000 })
-        .toBe(first.data.saved_samples + FRAME);
+      await expect.poll(async () => responseData(await live(again, responseData(view).session_id)).saved_samples, { timeout: 15_000 })
+        .toBe(responseData(first).saved_samples + FRAME);
       await stopRecording(again);
       const continued = await material(again, materialId);
-      expect(continued.data.status).toBe('ready');
+      expect(responseData(continued).status).toBe('ready');
       // Text from before the quit is kept; text of the continued part follows it, later in time.
-      const times = continued.data.fragments.map((f) => f.start_ms ?? 0);
-      expect(times.length).toBeGreaterThanOrEqual(after.data.fragments.length);
-      expect(continued.data.fragments.slice(0, after.data.fragments.length).map((f) => f.text)).toEqual(after.data.fragments.map((f) => f.text));
+      const times = responseData(continued).fragments.map((f) => f.start_ms ?? 0);
+      expect(times.length).toBeGreaterThanOrEqual(responseData(after).fragments.length);
+      expect(responseData(continued).fragments.slice(0, responseData(after).fragments.length).map((f) => f.text)).toEqual(responseData(after).fragments.map((f) => f.text));
       expect((await recordingIds(again))).toEqual([materialId]);
 
       // Transcript-only (the old transcript-only smoke): the PCM advanced the clock and was never archived.
-      expect((await live(again, view.data.session_id)).data).toMatchObject({ audio_retained: false, saved_samples: first.data.saved_samples + FRAME });
+      expect(responseData(await live(again, responseData(view).session_id))).toMatchObject({ audio_retained: false, saved_samples: responseData(first).saved_samples + FRAME });
       expect(await again.evaluate(() => 'fetchAudio' in window.skaz)).toBe(false);
       // Agent homes (data/agents/*) hold the agents' own files — e.g. Hermes provisions a tool workspace with
       // sample .wav files; they are not recordings.
@@ -327,7 +332,7 @@ test('continuous speech with no pause: the live panel shows the words before any
     const panel = livePanel(page);
     await expect(panel.locator('.kb-live-final')).toContainText('fixture', { timeout: 10_000 });
     const text = await material(page, materialId);
-    expect(text.data.fragments).toEqual([]);  // nothing closed: the words came through the live route
+    expect(responseData(text).fragments).toEqual([]);  // nothing closed: the words came through the live route
     await expect(panel.getByText(/Listening/)).toHaveCount(0);
     await shoot(page, 'live-continuous');
     // More continuous speech: the same open monologue grows in place, it doesn't restart.
@@ -338,7 +343,7 @@ test('continuous speech with no pause: the live panel shows the words before any
     await stopRecording(page);
     // Stop closes it into the material: the same words, shown once.
     const done = await material(page, materialId);
-    expect(done.data.fragments).toHaveLength(1);
+    expect(responseData(done).fragments).toHaveLength(1);
     await expect(panel.locator('.kb-live-final')).toHaveCount(0, { timeout: 10_000 });
     await expect(panel).toContainText('fixture');
   } finally {
@@ -394,8 +399,8 @@ test('provider error: Record says why without a key; recognition stops on its ow
     await expect(panel.getByRole('alert')).toHaveCount(0);
     await stopRecording(page);
     const done = await material(page, materialId);
-    expect(done.data.status).toBe('ready');
-    expect(done.data.fragments.map((f) => f.text).join(' ')).toContain('fixture');
+    expect(responseData(done).status).toBe('ready');
+    expect(responseData(done).fragments.map((f) => f.text).join(' ')).toContain('fixture');
     // Continue recorded into the same material: no new one appeared.
     expect((await recordingIds(page)).filter((id) => !before.has(id))).toEqual([materialId]);
   } finally {

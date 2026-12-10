@@ -137,7 +137,11 @@ function useHermesProviders() {
       reading.current = false;
     }
   }, [client]);
-  useEffect(() => { void read(); }, [read]);
+  useEffect(() => {
+    let subscribed = true;
+    void Promise.resolve().then(() => { if (subscribed) { return read(); } });
+    return () => { subscribed = false; };
+  }, [read]);
   const running = value?.terminal?.state === 'running';
   useEffect(() => {
     const onFocus = () => { void read(); };
@@ -308,7 +312,10 @@ function ProviderWindow({ pool, pools, value, launch, busy, run, read, error, on
   const [now, setNow] = useState(() => Date.now());
   const nameId = useId();
   const confirmId = useId();
-  useEffect(() => { setNow(Date.now()); }, [value.read_at]);
+  useEffect(() => {
+    const id = window.setTimeout(() => setNow(Date.now()), 0);
+    return () => window.clearTimeout(id);
+  }, [value.read_at]);
 
   const creds = pool.credentials;
   const keysMode = creds.length > 1;
@@ -326,7 +333,7 @@ function ProviderWindow({ pool, pools, value, launch, busy, run, read, error, on
   const signInAgain = (c: KbHermesCredential) => run(`signin-${c.id}`,
     () => client.call('POST /kb/agents/hermes/providers/{provider}/credentials/{credential_id}/sign-in', { path: { provider: pool.id, credential_id: c.id } }),
     { kind: 'signin', provider: pool.id, name: pool.name, oauth: !isKey(c) });
-  const useKey = (c: KbHermesCredential) => run(`use-${c.id}`,
+  const selectCredential = (c: KbHermesCredential) => run(`use-${c.id}`,
     () => client.call('POST /kb/agents/hermes/providers/{provider}/credentials/{credential_id}/priority', { path: { provider: pool.id, credential_id: c.id }, body: { priority: 0 } }));
   const openOrder = () => run('order', () => client.call('POST /kb/agents/hermes/providers/order'), { kind: 'order', provider: null, name: '' });
   const addKey = async () => {
@@ -372,7 +379,8 @@ function ProviderWindow({ pool, pools, value, launch, busy, run, read, error, on
   if (creds.length > 0 && creds.every((c) => credTone(c) !== 'ok')) {
     const meanwhile = instead ? `uses ${instead.replace(/ \(tried .*\)$/, '')}` : 'has no other provider to use';
     if (creds.every((c) => c.state === 'limited')) {
-      const until = creds.map((c) => c.until).filter(Boolean).sort()[0];
+      const until = creds.map((c) => c.until).filter((until) => typeof until === 'string')
+        .sort((a, b) => a.localeCompare(b))[0];
       warn = `${pool.name} is at its limit${until ? ` until ${hhmm(until)}` : ''}. Hermes ${meanwhile} meanwhile.`;
     } else if (allKeys) {
       warn = `The key stopped working. Hermes skips ${pool.name} and ${meanwhile} until you replace it.`;
@@ -411,7 +419,7 @@ function ProviderWindow({ pool, pools, value, launch, busy, run, read, error, on
           <div className="kb-pwin__box" role="radiogroup" aria-label={allKeys ? 'Key in use' : 'Sign-in in use'}>
             {creds.map((c) => (
               <KeyRow key={c.id} pool={pool} c={c} using={using?.id === c.id} busy={busy}
-                onUse={() => void useKey(c)} onReplace={() => void signInAgain(c)}
+                onUse={() => void selectCredential(c)} onReplace={() => void signInAgain(c)}
                 onRemove={() => setRemoving({ kind: 'credential', credential: c })} />
             ))}
           </div>
@@ -477,7 +485,7 @@ function ProviderWindow({ pool, pools, value, launch, busy, run, read, error, on
         )}
         <span className="kb-head__spacer" />
         <Button size="sm" variant="quiet" icon="retry" busy={checking}
-          onClick={async () => { setChecking(true); await read(); setChecking(false); }}>Check</Button>
+          onClick={() => { setChecking(true); void read().finally(() => setChecking(false)); }}>Check</Button>
         {!keysMode && first && (
           <Button size="sm" variant={credTone(first) === 'err' ? 'fill' : 'outline'} icon={isKey(first) ? 'key' : 'signIn'}
             busy={busy === `signin-${first.id}`} onClick={() => void signInAgain(first)}>
@@ -540,6 +548,9 @@ function KeyRow({ pool, c, using, busy, onUse, onReplace, onRemove }: {
 }
 
 const fold = (text: string) => text.normalize('NFKD').replaceAll(/\p{M}/gu, '').toLocaleLowerCase();
+const PROVIDER_TABS: ReadonlyArray<readonly [Group | 'all', string]> = [
+  ['all', 'All'], ...GROUPS.map((group) => [group.id, group.tab] as const),
+];
 
 /** "Add provider" (v3): Hermes' whole catalogue in a grid by how it connects, tabs and search; ✓ on added ones. */
 export function AddProviderModal({ open, catalog, checked, added, onClose, onPick, onOpenAdded, onOther }: {
@@ -556,12 +567,19 @@ export function AddProviderModal({ open, catalog, checked, added, onClose, onPic
   const [tab, setTab] = useState<Group | 'all'>('all');
   const search = useRef<HTMLInputElement | null>(null);
   const id = useId();
-  useEffect(() => { if (!open) { setQuery(''); setTab('all'); } }, [open]);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) { setQuery(''); setTab('all'); }
+  }
   const groups = useMemo(() => {
     const words = fold(query).split(/\s+/).filter(Boolean);
     const shown = catalog.filter((item) => (tab === 'all' || item.group === tab)
       && words.every((w) => fold(`${item.name} ${item.id} ${item.keywords}`).includes(w)));
-    return GROUPS.map((g) => ({ ...g, items: shown.filter((item) => item.group === g.id) })).filter((g) => g.items.length > 0);
+    return GROUPS.flatMap((group) => {
+      const items = shown.filter((item) => item.group === group.id);
+      return items.length ? [{ ...group, items }] : [];
+    });
   }, [catalog, query, tab]);
   return (
     <Modal open={open} onClose={onClose} title="Add a provider to Hermes" bare className="kb-addprovider" testId="add-provider" initialFocusRef={search}>
@@ -581,7 +599,7 @@ export function AddProviderModal({ open, catalog, checked, added, onClose, onPic
             onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); e.stopPropagation(); setQuery(''); } }} />
         </div>
         <div className="kb-addprovider__tabs" role="group" aria-label="Show">
-          {([['all', 'All'], ...GROUPS.map((g) => [g.id, g.tab])] as Array<[Group | 'all', string]>).map(([value, label]) => (
+          {PROVIDER_TABS.map(([value, label]) => (
             <button key={value} type="button" className="kb-addprovider__tab" aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>
           ))}
         </div>

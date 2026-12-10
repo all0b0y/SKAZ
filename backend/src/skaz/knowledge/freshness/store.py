@@ -90,10 +90,17 @@ class FreshnessStore:
 
     def pending_publications(self, after_id: str | None, limit: int) -> list[tuple[str, str]]:
         with self._db.read() as conn:
-            return [(r[0], r[1]) for r in conn.execute(
-                'SELECT id,token FROM publication_pending WHERE id>? ORDER BY id LIMIT ?', (after_id or '', limit))]
+            return [
+                (r[0], r[1])
+                for r in conn.execute(
+                    "SELECT id,token FROM publication_pending WHERE id>? ORDER BY id LIMIT ?",
+                    (after_id or "", limit),
+                )
+            ]
 
-    def save_publication(self, material_id: str, publication: KbPublicationDate, *, token: str | None = None) -> None:
+    def save_publication(
+        self, material_id: str, publication: KbPublicationDate, *, token: str | None = None
+    ) -> None:
         pub_date = publication.date.isoformat() if publication.date is not None else None
         now = utc_now()
         with self._db.write() as conn:

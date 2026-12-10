@@ -4,9 +4,31 @@ import { describe, expect, it } from 'vitest';
 
 const root = path.resolve(__dirname, '../../..');
 const require = createRequire(import.meta.url);
-const { smokeBackendOptions } = require('../../../scripts/optin-smoke/backend-env.cjs') as {
-  smokeBackendOptions: (root: string, command: string, options: { env: Record<string, string> }, fixture?: string) => { env: Record<string, string> };
-};
+const fixtureModule: unknown = require('../../../scripts/optin-smoke/backend-env.cjs');
+
+interface SmokeFixtureOptions { env: Record<string, string> }
+interface SmokeFixtureResult { env: { PYTHONPATH?: string; SKAZ_TOKEN?: string } }
+type SmokeFixture = (root: string, command: string, options: SmokeFixtureOptions, fixture?: string) => SmokeFixtureResult;
+
+function isSmokeFixture(value: unknown): value is SmokeFixture {
+  return typeof value === 'function';
+}
+
+function smokeBackendOptions(root: string, command: string, options: SmokeFixtureOptions, fixture?: string) {
+  if (!fixtureModule || typeof fixtureModule !== 'object' || !('smokeBackendOptions' in fixtureModule)
+    || !isSmokeFixture(fixtureModule.smokeBackendOptions)) { throw new Error('Expected smoke backend fixture'); }
+  const result = fixtureModule.smokeBackendOptions(root, command, options, fixture);
+  if (!isSmokeFixtureResult(result)) { throw new Error('Expected smoke backend environment'); }
+  return result;
+}
+
+function isSmokeFixtureResult(value: unknown): value is SmokeFixtureResult {
+  if (!value || typeof value !== 'object' || !('env' in value)) { return false; }
+  const { env } = value;
+  return env !== null && typeof env === 'object'
+    && (!('PYTHONPATH' in env) || typeof env.PYTHONPATH === 'string')
+    && (!('SKAZ_TOKEN' in env) || typeof env.SKAZ_TOKEN === 'string');
+}
 const python = path.join(root, 'backend/.venv/bin/python');
 const fixture = path.join(root, 'scripts/fake-soniox');
 

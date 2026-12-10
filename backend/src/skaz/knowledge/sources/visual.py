@@ -691,7 +691,9 @@ class VisualSourcePreparer:
 
     # -- 2. On-demand selected PDF pages ----------------------------------------
 
-    def _card_selection(self, record: MaterialRecord, numbers: Sequence[int], *, probe: bool = False) -> tuple[PreparedVisual, ...]:
+    def _card_selection(
+        self, record: MaterialRecord, numbers: Sequence[int], *, probe: bool = False
+    ) -> tuple[PreparedVisual, ...]:
         from .card_window import CardChanged, open_card
         from .document_card import CARD_NAME, card_pages, render_card_section
         from .guard.visibility import ExclusionsUnreadable, read_excluded
@@ -711,31 +713,74 @@ class VisualSourcePreparer:
                 count = card.pages
                 invalid = next((p for p in numbers if p < 1 or p > count), None)
                 if invalid is not None:
-                    raise VisualSourceUnsupported('page_out_of_range', f'Page {invalid} is out of range. This PDF has {count} pages (1–{count}).',
-                                                  page_count=count, has_source_text=has_text, text_fallback_detail=detail)
+                    raise VisualSourceUnsupported(
+                        "page_out_of_range",
+                        f"Page {invalid} is out of range. This PDF has {count} pages (1–{count}).",
+                        page_count=count,
+                        has_source_text=has_text,
+                        text_fallback_detail=detail,
+                    )
                 if len(numbers) > MAX_SELECTED_PDF_PAGES:
-                    raise VisualSourceUnsupported('page_range_required', f'Specify at most {MAX_SELECTED_PDF_PAGES} pages at a time (1–{count}).',
-                                                  ask_page_range=True, page_count=count, has_source_text=has_text, text_fallback_detail=detail)
+                    raise VisualSourceUnsupported(
+                        "page_range_required",
+                        f"Specify at most {MAX_SELECTED_PDF_PAGES} pages at a time (1–{count}).",
+                        ask_page_range=True,
+                        page_count=count,
+                        has_source_text=has_text,
+                        text_fallback_detail=detail,
+                    )
                 if hidden:
                     with self.kb.db.read() as conn:
-                        forbidden = conn.execute('SELECT 1 FROM fragments WHERE material_id=? AND seg IN '
-                                                 '(SELECT value FROM json_each(?)) AND page IN (SELECT value FROM json_each(?)) LIMIT 1',
-                                                 (record.id, json.dumps(sorted(hidden)), json.dumps(numbers))).fetchone()
+                        forbidden = conn.execute(
+                            "SELECT 1 FROM fragments WHERE material_id=? AND seg IN "
+                            "(SELECT value FROM json_each(?)) "
+                            "AND page IN (SELECT value FROM json_each(?)) LIMIT 1",
+                            (record.id, json.dumps(sorted(hidden)), json.dumps(numbers)),
+                        ).fetchone()
                     if forbidden:
-                        raise VisualSourceUnsupported('unauthorized_path', 'A requested page contains excluded source text.')
+                        raise VisualSourceUnsupported(
+                            "unauthorized_path", "A requested page contains excluded source text."
+                        )
                 if not probe:
                     for p in numbers:
-                        locator = VisualSourceLocator(version=1, kind='pdf_page', material_id=record.id,
-                            source_sha256=(record.origin or {}).get('sha256') or card.digest, page=p, file_name=CARD_NAME)
+                        locator = VisualSourceLocator(
+                            version=1,
+                            kind="pdf_page",
+                            material_id=record.id,
+                            source_sha256=(record.origin or {}).get("sha256") or card.digest,
+                            page=p,
+                            file_name=CARD_NAME,
+                        )
                         section, = card_pages(card.html(p, visual=True))
                         image = render_card_section(section, p)
                         header = inspect_image_bytes(image)
-                        out.append(PreparedVisual(locator=locator, data=image, media_type=header.media_type, width=header.width,
-                                                  height=header.height, sha256=content_hash(image), retention_permitted=False))
+                        out.append(
+                            PreparedVisual(
+                                locator=locator,
+                                data=image,
+                                media_type=header.media_type,
+                                width=header.width,
+                                height=header.height,
+                                sha256=content_hash(image),
+                                retention_permitted=False,
+                            )
+                        )
         except PdfRejected as error:
-            raise VisualSourceUnsupported('unauthorized_path' if isinstance(error, CardChanged) else 'pdf_render_unavailable',
-                                         error.message, locator=locator, page_count=count, has_source_text=has_text,
-                                         text_fallback_detail=detail) from error
+            reason: VisualUnsupportedReason = "pdf_render_unavailable"
+            if isinstance(error, CardChanged):
+                reason = (
+                    "source_not_found"
+                    if isinstance(error.__cause__, FileNotFoundError)
+                    else "unauthorized_path"
+                )
+            raise VisualSourceUnsupported(
+                reason,
+                error.message,
+                locator=locator,
+                page_count=count,
+                has_source_text=has_text,
+                text_fallback_detail=detail,
+            ) from error
         return tuple(out)
 
     def prepare_pdf_pages(
@@ -753,8 +798,13 @@ class VisualSourcePreparer:
 
         record = self.kb.material_repo.get(material_id)
         if record is not None and is_stored_card(record):
-            numbers = (list(dict.fromkeys(int(n) for n in pages)) if pages else
-                       _explicit_page_range(*page_range) if page_range is not None else parse_explicit_pages(query))
+            numbers = (
+                list(dict.fromkeys(int(n) for n in pages))
+                if pages
+                else _explicit_page_range(*page_range)
+                if page_range is not None
+                else parse_explicit_pages(query)
+            )
             if numbers:
                 return self._card_selection(record, numbers)
         files = self._material_files(material_id)

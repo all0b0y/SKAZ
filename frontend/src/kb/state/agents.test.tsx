@@ -3,8 +3,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { KbAgent, KbAgents, KbInstallTask } from '../../api/kb/types.gen';
-import type { KbClient } from '../api/client';
+import type { KbAgent, KbAgentLoginResult, KbAgents, KbInstallTask } from '../../api/kb/types.gen';
+import { KbClient } from '../api/client';
+import { createFakeBridge } from '../test/fakeBridge';
 import type { EngineId } from '../api/names';
 import { AUTO_CHECK_MIN_MS, createAgentsStore } from './agents';
 import { checkedText } from '../settings/AgentCard';
@@ -32,15 +33,19 @@ function fakeClient() {
   const pending: Array<() => void> = [];
   // A backend that lists three agents: the store checks only the agents it lists.
   const state: Partial<Record<EngineId, KbAgent>> = { codex: agent('codex'), claude_code: agent('claude_code'), hermes: agent('hermes') };
-  const call = vi.fn(async (route: string, options?: { path?: { engine?: EngineId; task_id?: string } }) => {
-    const engine = options?.path?.engine;
+  const call = vi.fn(async (route: string, options?: Parameters<KbClient['call']>[1]) => {
+    const path = options?.path;
+    const engine = path && 'engine' in path ? path.engine : undefined;
     calls.push(engine ? `${route}:${engine}` : route);
     await new Promise<void>((resolve) => { pending.push(resolve); });
     if (route === 'GET /kb/agents') { return { agents: Object.values(state), default: 'codex', favorites: [] } satisfies KbAgents; }
-    if (route === 'POST /kb/agents/{engine}/check') { return state[engine!]; }
-    if (route === 'POST /kb/agents/{engine}/login') { return { engine, method: 'browser', url: 'https://example.org', message: 'Finish in the browser.' }; }
+    if (route === 'POST /kb/agents/{engine}/check') { if (!engine) { throw new Error('Missing test engine'); } return state[engine]; }
+    if (route === 'POST /kb/agents/{engine}/login') {
+      if (!engine) { throw new Error('Missing fixture login engine'); }
+      return { engine, method: 'browser', url: 'https://example.org', message: 'Finish in the browser.' } satisfies KbAgentLoginResult;
+    }
     if (route === 'GET /kb/agents/install/{task_id}') {
-      const taskId = options?.path?.task_id;
+      const taskId = path && 'task_id' in path ? path.task_id : undefined;
       if (!taskId) { throw new Error('Missing fixture install task ID'); }
       return { ...installTask(taskId), state: 'succeeded', version: '1.0.0', finished_at: new Date().toISOString() } satisfies KbInstallTask;
     }
@@ -52,7 +57,9 @@ function fakeClient() {
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     }
   };
-  return { client: { call } as unknown as KbClient, calls, release, state };
+  const client = new KbClient(createFakeBridge().bridge);
+  vi.spyOn(client, 'call').mockImplementation(call);
+  return { client, calls, release, state };
 }
 
 function storeAt(start = 1_000_000) {

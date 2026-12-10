@@ -32,7 +32,7 @@ from skaz.knowledge.library.library import INBOX_ID, MaterialFiles
 from skaz.knowledge.markdown.source import FragmentInput, Origin
 from skaz.knowledge.permissions.search_rules import ChatRules, SearchRulesStore
 from skaz.knowledge.service import KnowledgeService
-from skaz.knowledge.sources.intake import SourceRejected
+from skaz.knowledge.sources.document_card import CARD_NAME
 from skaz.knowledge.sources.visual import LinkedFramePolicy, RetrievedFrame, VisualSourceUnsupported
 from skaz.media_source import VideoSource
 from skaz.runtime import Runtime
@@ -871,27 +871,29 @@ async def test_pdf_preflight_returns_typed_refusal_on_source_error(
     kb_client: httpx.AsyncClient,
     runtime: Runtime,
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await connect(kb_client, runtime)
     engines = _setup_routing_matrix(runtime)
     source = tmp_path / "report.pdf"
     source.write_bytes(make_pdf([line("Inflation chart and caption", 720)]))
     material = runtime.kb_sources.add_file(str(source), INBOX_ID)
-
-    def unavailable(_files: MaterialFiles, _name: str) -> Never:
-        raise SourceRejected("The saved report is unavailable.")
-
-    monkeypatch.setattr(runtime.kb_sources.visual, "_authorized_service_file", unavailable)
     chat = await kb_client.post("/kb/chats", json={"engine": "claude_code", "model": "sonnet"})
     chat_id = chat.json()["id"]
     body = {"text": "Inspect the chart on page 1", "attachments": [material.material_id]}
-    preflight = await kb_client.post("/kb/chats/visual-preflight", json={"chat_id": chat_id, **body})
+    request = {"chat_id": chat_id, **body}
+    available = await kb_client.post("/kb/chats/visual-preflight", json=request)
+    assert available.status_code == 200 and available.json()["supported"]
+
+    library = runtime.kb.require()
+    stored = library.locate_material(material.material_id) / ".skaz" / CARD_NAME
+    assert stored.is_file()
+    stored.unlink()
+    preflight = await kb_client.post("/kb/chats/visual-preflight", json=request)
     assert preflight.status_code == 200, preflight.text
     outcome = preflight.json()
     assert outcome["requires_visual"] and not outcome["supported"]
     assert outcome["reason_code"] == "missing_payload"
-    assert outcome["detail"] == "The saved report is unavailable."
+    assert outcome["detail"] == "The stored document is missing or not a regular local file."
     assert not outcome["text_only_available"]
     refused = await kb_client.post(f"/kb/chats/{chat_id}/messages", json={**body, "text_only": True})
     assert refused.status_code == 422 and refused.json()["code"] == "VISUAL_TEXT_ONLY_UNAVAILABLE"
@@ -1536,7 +1538,7 @@ async def test_answer_pin_action_binds_the_retained_frame_to_its_answer(
     assert first["timestamp_ms"] == 11_000
     assert choice == {
         "message_id": aid, "frame_id": choice["frame_id"], "material_id": mid,
-        "label": "Pin fixture", "timestamp_ms": 11_120, "pinned": False,
+        "label": "Pin fixture", "timestamp_ms": 11_120, "pinned": False, "retained": False,
     }
     frame_id = choice["frame_id"]
     question_id = answer.json()["user"]["id"]
@@ -1579,10 +1581,11 @@ def test_answer_frame_schema_and_v2_scan_capability_share_the_generated_contract
     frame = schemas["KbAnswerFrame"]
     fields = {
         "message_id": "string", "frame_id": "string", "material_id": "string",
-        "label": "string", "timestamp_ms": "integer", "pinned": "boolean",
+        "label": "string", "timestamp_ms": "integer", "pinned": "boolean", "retained": "boolean",
     }
     assert {name: prop["type"] for name, prop in frame["properties"].items()} == fields
-    assert set(frame["required"]) == set(fields)
+    assert set(frame["required"]) == set(fields) - {"retained"}
+    assert frame["properties"]["retained"]["default"] is False
     saved_count = schemas["KbMaterialAdded"]["properties"]["saved_pdf_page_count"]
     assert saved_count["anyOf"] == [{"exclusiveMinimum": 0.0, "type": "integer"}, {"type": "null"}]
     assert "saved_pdf_page_count" not in schemas["KbMaterialAdded"]["required"]
@@ -1602,7 +1605,8 @@ def test_answer_frame_schema_and_v2_scan_capability_share_the_generated_contract
     assert "  saved_pdf_page_count?: number | null;" in generated
     frame_type = generated.split("export interface KbAnswerFrame {\n", 1)[1].split("}", 1)[0]
     assert frame_type == "".join(
-        f"  {name}: {'number' if kind == 'integer' else kind};\n" for name, kind in fields.items()
+        f"  {name}{'?' if name == 'retained' else ''}: {'number' if kind == 'integer' else kind};\n"
+        for name, kind in fields.items()
     )
     for route, result in [(f"GET {listing}", "Array<KbAnswerFrame>"), (f"POST {pinning}", "KbAnswerFrame")]:
         operation_type = generated.split(f'  "{route}": {{\n', 1)[1].split("\n  };", 1)[0]

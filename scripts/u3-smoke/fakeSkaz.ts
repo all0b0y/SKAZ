@@ -3,7 +3,7 @@
 // init script, so it is the only bridge the page sees. Unknown routes are recorded, not invented.
 
 import type { BridgeRequest, JsonResponse } from '../../frontend/src/api/bridge';
-import type { KbVisualPreflightRequest, KbVisualPreflightResponse } from '../../frontend/src/api/kb/types.gen';
+import type { KbVisualPreflightResponse } from '../../frontend/src/api/kb/types.gen';
 import { fakeNative, serveFake } from '../../frontend/src/kb/test/fakeKb';
 import { docWorld } from '../../frontend/src/kb/test/fixtures';
 
@@ -16,15 +16,21 @@ const skaz = {
     const answer = serveFake(world, req);
     if (answer) { return answer; }
     if (req.method === 'POST' && req.path === '/kb/chats/visual-preflight') {
-      const body = req.body as KbVisualPreflightRequest | undefined;
+      const { body } = req;
       // U3 opens materials beside an empty composer. This context alone has no visual intent.
-      if (body?.engine && body.context?.open_material_id && !body.text?.trim()
-        && !body.attachments?.length && !body.mentions?.length && !body.quotes?.length) {
+      if (body && typeof body === 'object' && 'engine' in body && 'context' in body
+        && body.context && typeof body.context === 'object' && 'open_material_id' in body.context
+        && typeof body.context.open_material_id === 'string' && body.context.open_material_id
+        && (!('text' in body) || (typeof body.text === 'string' && !body.text.trim()))
+        && (!('attachments' in body) || (Array.isArray(body.attachments) && body.attachments.length === 0))
+        && (!('mentions' in body) || (Array.isArray(body.mentions) && body.mentions.length === 0))
+        && (!('quotes' in body) || (Array.isArray(body.quotes) && body.quotes.length === 0))
+        && (body.engine === 'codex' || body.engine === 'claude_code' || body.engine === 'hermes' || body.engine === 'opencode')) {
         const data: KbVisualPreflightResponse = {
           requires_visual: false,
           supported: false,
           engine: body.engine,
-          model_id: body.model ?? null,
+          model_id: 'model' in body && typeof body.model === 'string' ? body.model : null,
           state: 'unverified',
           reason_code: null,
           title: null,

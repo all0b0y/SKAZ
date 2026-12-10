@@ -60,7 +60,7 @@ async function checkLegend(name: string) {
       scrolls: el.scrollHeight > el.clientHeight + 1, width: Math.round(r.width), height: Math.round(r.height), tall, cut, overlap,
     };
   });
-  console.log(name, JSON.stringify(report));
+  process.stdout.write(`${name} ${JSON.stringify(report)}\n`);
   expect.soft(report.inside, `${name}: legend inside the window`).toBe(true);
   expect.soft(report.tall, `${name}: rows on more than one line`).toEqual([]);
   expect.soft(report.overlap, `${name}: samples running into the meaning`).toEqual([]);

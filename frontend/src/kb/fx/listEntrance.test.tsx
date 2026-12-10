@@ -21,7 +21,7 @@ beforeEach(() => {
     configurable: true,
     value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }), onfinish: null } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }), onfinish: null };
     },
   });
 });

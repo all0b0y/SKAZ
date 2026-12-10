@@ -1,6 +1,6 @@
 import { useFolderDirectory } from '../library/folderDirectory';
 import { PageControls } from '../ui/cursorPage';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DragEvent, ReactNode, RefObject } from 'react';
 import { useMakeStudy } from '../study/makeFrom';
 import type { KbDeletePreview, KbFolder, KbMaterialSummary } from '../../api/kb/types.gen';
@@ -324,8 +324,16 @@ export function useMaterialSelection({ rows, resetKey, variant, onOpen }: {
   const reference = sel.selecting && selectionBasis ? selectionBasis.material : focusedMaterial;
   const folders = useLibrary((s) => s.folders);
   const folderName = reference?.folder_name || folders.find((f) => f.id === reference?.folder_id)?.name || '';
-  const week = new Date();
-  const now = week.getTime();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!sel.selecting) { return undefined; }
+    let active = true;
+    const update = () => { if (active) { setNow(Date.now()); } };
+    queueMicrotask(update);
+    const timer = setInterval(update, 10_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [sel.selecting]);
+  const week = new Date(now);
   week.setHours(0, 0, 0, 0);
   week.setDate(week.getDate() - (week.getDay() + 6) % 7);
   const sets: Array<SelectionSet> = [

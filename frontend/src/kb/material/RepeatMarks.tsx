@@ -16,9 +16,12 @@ import './marks.css';
 export function useMaterialRepeats(materialId: string): KbMaterialRepeats | null {
   const { repeats } = useMarksClients();
   const [value, setValue] = useState<KbMaterialRepeats | null>(null);
+  const [source, setSource] = useState(() => ({ repeats, materialId }));
+  if (source.repeats !== repeats || source.materialId !== materialId) {
+    setSource({ repeats, materialId }); setValue(null);
+  }
   useEffect(() => {
     let live = true;
-    setValue(null);
     repeats.material(materialId).then((r) => { if (live) { setValue(r); } }, () => { if (live) { setValue(null); } });
     return () => { live = false; };
   }, [repeats, materialId]);
@@ -77,7 +80,8 @@ export function useRepeatView(repeats: KbMaterialRepeats | null, fragments: Read
   const bySeg = useMemo(() => repeatSpots(repeats, fragments), [repeats, fragments]);
   const [hide, setHide] = useState(false);
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => { setHide(false); setShown(new Set()); }, [materialId]);
+  const [previous, setPrevious] = useState(materialId);
+  if (previous !== materialId) { setPrevious(materialId); setHide(false); setShown(new Set()); }
   const foldable = useMemo(() => [...bySeg.values()].some((s) => s.paragraph.fully_repeated), [bySeg]);
   const view: RepeatView | null = bySeg.size === 0 ? null : {
     bySeg, hide, shown, show: (id) => setShown((s) => new Set(s).add(id)),

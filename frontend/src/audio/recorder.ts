@@ -2,6 +2,11 @@ import { WindowChunker } from './chunker';
 import { SampleTimeline } from './clock';
 import { encodeWavPcm16Mono } from './wav';
 
+function isPcm(data: unknown): data is Float32Array {
+  return ArrayBuffer.isView(data) && Object.prototype.toString.call(data) === '[object Float32Array]';
+}
+
+
 // Microphone (+ optional system audio, mixed to mono) capture via AudioWorklet. Produces standalone 5-second PCM16 mono
 // WAV windows with sequence numbers and recording-timeline timestamps (pauses
 // excluded). On pause/stop the tail is flushed so the last words are never
@@ -221,7 +226,7 @@ export class AudioRecorder {
       });
       this.worklet.port.onmessage = (event: MessageEvent<Float32Array | BarrierMessage>) => {
         const data = event.data;
-        if (data instanceof Float32Array) {
+        if (isPcm(data)) {
           this.onFrame(data);
         }
         else if (data?.type === 'barrier') {

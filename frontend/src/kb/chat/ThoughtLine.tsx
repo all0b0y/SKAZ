@@ -102,14 +102,14 @@ export function toolIcon(name: string): IconName {
 
 /** A ticking (or, with `to`, frozen) time since `from`, in 0.1 s steps. */
 export function Elapsed({ from, to, className, role }: { from: number; to?: number | null; className: string; role?: 'timer' }) {
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState(Date.now);
   const frozen = to !== undefined && to !== null;
   useEffect(() => {
     if (frozen) { return undefined; }
-    const id = setInterval(() => setTick((n) => n + 1), 100);
+    const id = setInterval(() => setNow(Date.now()), 100);
     return () => clearInterval(id);
   }, [frozen]);
-  return <span className={className} role={role}>{formatSeconds(((frozen ? to : Date.now()) - from) / 1000)}</span>;
+  return <span className={className} role={role}>{formatSeconds(((frozen ? to : now) - from) / 1000)}</span>;
 }
 
 /** A call's arrival may animate; its times are backend facts, not the component's mount clock. */
@@ -147,25 +147,11 @@ function startOf(message: KbMessage, firstSeen: number): number {
 
 /** Arrival/fold timing is local UI state only; no tool outcome or duration is inferred here. */
 function useLiveClock(message: KbMessage, calls: Array<ToolCall>) {
-  const ref = useRef<{
-    firstSeen: number; initial: Set<number>; seen: Map<number, number>;
-    wasWorking: boolean;
-  } | null>(null);
-  const now = Date.now();
   const working = message.state === 'streaming';
-  if (!ref.current) {
-    ref.current = {
-      firstSeen: now, initial: new Set(calls.map((c) => c.index)), seen: new Map(),
-      wasWorking: working,
-    };
-  }
-  const clock = ref.current;
-  for (const c of calls) {
-    if (!clock.initial.has(c.index) && !clock.seen.has(c.index)) {
-      clock.seen.set(c.index, now);
-    }
-  }
-  if (working) { clock.wasWorking = true; }
+  const [clock, setClock] = useState(() => ({
+    firstSeen: Date.now(), initial: new Set(calls.map((call) => call.index)), wasWorking: working,
+  }));
+  if (working && !clock.wasWorking) { setClock({ ...clock, wasWorking: true }); }
   return { clock, start: startOf(message, clock.firstSeen) };
 }
 
@@ -323,18 +309,16 @@ export function ThoughtLine({ message, head, inlineTools = false }: {
   const [fold, setFold] = useState({ kept: unfolded, remounted: false });
   const { kept, remounted } = fold;
   if (unfolded && !kept) { setFold({ ...fold, kept: true }); }
+  if (!unfolded && kept && level === 'off') { setFold({ kept: false, remounted: true }); }
+  if (earlyOpen && (!unfolded || calls.length <= RECENT_CALL_LIMIT)) { setEarlyOpen(false); }
   const foldAway = () => {
     setFold((current) => current.kept || !current.remounted ? { kept: false, remounted: true } : current);
   };
   useEffect(() => {
-    if (unfolded || !kept) { return undefined; }
-    if (level === 'off') { foldAway(); return undefined; }
+    if (unfolded || !kept || level === 'off') { return undefined; }
     const id = setTimeout(foldAway, FOLD_UNMOUNT_MS);
     return () => clearTimeout(id);
   }, [unfolded, kept, level]);
-  useEffect(() => {
-    if (!unfolded || calls.length <= RECENT_CALL_LIMIT) { setEarlyOpen(false); }
-  }, [unfolded, calls.length, message.id]);
   if (!working && n === 0) { return null; }
   const arrived = !working && clock.wasWorking;
   const workedMs = 'work_duration_ms' in message && typeof message.work_duration_ms === 'number'
@@ -344,7 +328,7 @@ export function ThoughtLine({ message, head, inlineTools = false }: {
   const earlier = hasEarlier ? calls.slice(0, calls.length - RECENT_CALL_LIMIT) : [];
   const latest = hasEarlier ? calls.slice(-RECENT_CALL_LIMIT) : calls;
   const renderChip = (c: ToolCall) => (
-    <CallChip key={c.index} call={c} seenAt={remounted ? undefined : clock.seen.get(c.index)} />
+    <CallChip key={c.index} call={c} seenAt={remounted || clock.initial.has(c.index) ? undefined : clock.firstSeen} />
   );
   return (
     <div className="kb-tools kb-thought" data-level={level} data-working={working ? 'true' : undefined}

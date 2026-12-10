@@ -16,17 +16,21 @@ import type { LiveText } from './liveText';
 const NEAR_BOTTOM = 80;
 const NO_FRAGMENTS: ReadonlyArray<KbFragment> = [];
 
+function retainFragments(detail: KbMaterial | null, added: ReadonlyArray<KbFragment>, retained: ReadonlyArray<KbFragment>) {
+  const covered = new Set(detail?.fragments.map(({ seg }) => seg));
+  const bySegment = new Map<number, KbFragment>();
+  for (const fragment of [...retained, ...added]) {
+    if (!covered.has(fragment.seg)) { bySegment.set(fragment.seg, fragment); }
+  }
+  return { detail, added, fragments: [...bySegment.values()] };
+}
+
 function useFinalFragments(detail: KbMaterial | null, added: ReadonlyArray<KbFragment>) {
-  const retained = useRef(NO_FRAGMENTS);
-  const pending = useMemo(() => {
-    const covered = new Set(detail?.fragments.map(({ seg }) => seg));
-    const bySegment = new Map<number, KbFragment>();
-    for (const fragment of [...retained.current, ...added]) {
-      if (!covered.has(fragment.seg)) { bySegment.set(fragment.seg, fragment); }
-    }
-    return [...bySegment.values()];
-  }, [detail, added]);
-  useLayoutEffect(() => { retained.current = pending; }, [pending]);
+  const [retained, setRetained] = useState(() => retainFragments(detail, added, NO_FRAGMENTS));
+  if (retained.detail !== detail || retained.added !== added) {
+    setRetained(retainFragments(detail, added, retained.fragments));
+  }
+  const pending = retained.fragments;
   const material = useMemo(() => {
     if (!detail || pending.length === 0) { return detail; }
     return { ...detail, fragments: [...detail.fragments, ...pending].sort((a, b) => a.seg - b.seg) };
@@ -81,11 +85,12 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
   // Speech after the fragments: the open monologue's final words as they arrive, then the words
   // still being recognised. When the material is a step behind the live answer, keep the text that
   // fits it until it is reloaded — the monologue that just closed never blinks out or shows twice.
-  const shown = useRef<{ seg: number; text: LiveText }>({ seg: 0, text: EMPTY_LIVE });
-  const fitted = liveAnswer && material ? liveAfter(liveAnswer, seg) : EMPTY_LIVE;
+  const [shown, setShown] = useState<{ seg: number; text: LiveText }>({ seg: 0, text: EMPTY_LIVE });
+  const fitted = useMemo(() => liveAnswer && material ? liveAfter(liveAnswer, seg) : EMPTY_LIVE,
+    [liveAnswer, material, seg]);
   const behind = fitted === 'material-behind';
-  const liveText = !behind ? fitted : shown.current.seg === seg ? shown.current.text : EMPTY_LIVE;
-  useLayoutEffect(() => { shown.current = { seg, text: liveText }; }, [seg, liveText]);
+  const liveText = !behind ? fitted : shown.seg === seg ? shown.text : EMPTY_LIVE;
+  if (shown.seg !== seg || shown.text !== liveText) { setShown({ seg, text: liveText }); }
 
   // Stop, catch-up and explicit Retry share one read. A failed initial read waits for Retry.
   const lastReload = useRef<typeof state | null>(null);
@@ -104,9 +109,9 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
     if ((stopped || catchUp) && !initialReadFailed) { read(); }
   }, [behind, initialReadFailed, live, liveAnswer, mine, read]);
   const needsFinalRead = !live && (uncovered || behind || liveText.monologues.length > 0);
-  const partial = live && liveText.partial
-    ? (view === 'translation' && liveText.partial.translation ? liveText.partial.translation : liveText.partial.text) : '';
-  const extra = { monologues: liveText.monologues, partial: partial ? { speaker: liveText.partial!.speaker, text: partial } : null };
+  const fragment = live ? liveText.partial : null;
+  const partial = fragment ? (view === 'translation' && fragment.translation ? fragment.translation : fragment.text) : '';
+  const extra = { monologues: liveText.monologues, partial: fragment && partial ? { speaker: fragment.speaker, text: partial } : null };
   const growth = liveText.monologues.reduce((n, m) => n + m.text.length, 0) + partial.length;
 
   // Follow the newest text unless the user scrolled back.

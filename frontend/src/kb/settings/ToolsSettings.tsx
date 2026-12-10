@@ -10,7 +10,8 @@ import type { ToolKind } from './ToolTabs';
 import './tools.css';
 
 export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNode }) {
-  const { client, settings } = useServices();
+  const { bridge, client, settings } = useServices();
+  const native = !!bridge.bbChat;
   const humanizer = useSettings(s => s.skills.value?.skills.find(x => x.id === 'humanizer'));
   const [data, setData] = useState<KbToolsSettings | null>(null);
   const [kind, setKind] = useState<ToolKind>('mcp');
@@ -74,17 +75,19 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
     }
   }
   return <div className="kb-tools">
-    <p className="kb-sintro">One setup for Codex, Claude Code, Hermes and OpenCode.</p>
+    {!native && <p className="kb-sintro">One setup for Codex, Claude Code, Hermes and OpenCode.</p>}
     <ToolTabs kind={kind} select={setKind} counts={[data?.mcp.length ?? 0, data?.skills.length ?? 0]} prefix={prefix} />
     <section role="tabpanel" id={prefix + 'panel'} aria-labelledby={prefix + kind}>
       <header className="kb-tools-heading"><div><h4>{mcp ? 'Connections' : 'Installed skills'}</h4>
-        <p>{mcp ? 'Apps your agent can work with.' : 'Instructions your agent can use for a task.'}</p></div>
-        <Button size="sm" onClick={() => setAdding(true)}>{mcp ? 'Add MCP' : 'Add skill'}</Button>
+        <p>{mcp
+          ? (native ? 'Manage saved connections. Set up new MCP servers in your agent’s configuration.' : 'Apps your agent can work with.')
+          : 'Instructions your agent can use for a task.'}</p></div>
+        {!native && <Button size="sm" onClick={() => setAdding(true)}>{mcp ? 'Add MCP' : 'Add skill'}</Button>}
       </header>
       {error && <p role="alert">{error}</p>}
       {!data && !error && <p role="status">Loading tools…</p>}
       {data && !data[group].length && <div className="kb-tools-empty"><b>{mcp ? 'No connections yet' : 'No skills installed'}</b>
-        <p>{mcp ? 'Add an MCP server to see its tools here.' : 'Add a skill to use its instructions.'}</p></div>}
+        {!native && <p>{mcp ? 'Add an MCP server to see its tools here.' : 'Add a skill to use its instructions.'}</p>}</div>}
       {data?.[group].map(record => {
         const item = record.built_in && humanizer ? { ...record, active: humanizer.enabled } : record;
         const open = expanded.includes(item.id), tools = item.tools ?? [];
@@ -114,8 +117,10 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
           </div>}
         </div>;
       })}
-      <p className="kb-shint">{mcp ? 'Active connections still follow each chat’s permissions.' : 'Skills do not grant permissions or run bundled scripts.'}</p>
+      <p className="kb-shint">{mcp
+        ? (native ? 'Chats use the MCP servers configured in the selected agent.' : 'Active connections still follow each chat’s permissions.')
+        : 'Skills do not grant permissions or run bundled scripts.'}</p>
     </section>
-    {adding && <ToolSourceDialog kind={kind} close={() => setAdding(false)} />}
+    {!native && adding && <ToolSourceDialog kind={kind} close={() => setAdding(false)} />}
   </div>;
 }

@@ -52,8 +52,8 @@ async def test_saved_scan_and_duplicate_can_send_one_selected_page(
     assert duplicate.json()["material"]["id"] == material_id
     assert duplicate.json()["saved_pdf_page_count"] == 2
 
-    render = Mock(wraps=document_card.card_page_png)
-    monkeypatch.setattr(document_card, "card_page_png", render)
+    render = Mock(wraps=document_card.render_card_section)
+    monkeypatch.setattr(document_card, "render_card_section", render)
     chat = await kb_client.post("/kb/chats", json={"engine": "claude_code", "model": "sonnet"})
     assert chat.status_code == 201, chat.text
     chat_id = chat.json()["id"]

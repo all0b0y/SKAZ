@@ -413,7 +413,11 @@ class FreshnessService:
 
     async def _publication_value(self, record: MaterialRecord) -> KbPublicationDate:
         cached = await disk_call(self._store.get_publication, record.id)
-        return cached if cached is not None and cached.precision != 'unknown' else await self._lookup_publication(record)
+        return (
+            cached
+            if cached is not None and cached.precision != "unknown"
+            else await self._lookup_publication(record)
+        )
 
     async def _lookup_publication(self, record: MaterialRecord) -> KbPublicationDate:
         root = await disk_call(self._root_or_none)

@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import type { KbAnswerBlockPart } from '../../../api/kb/types.gen';
 import { AnswerBlock } from './AnswerBlock';
+import type { AnyMessagePart } from '../../api/permissions';
 import { ArrowDown } from './glyphs';
 
 /**
@@ -13,15 +14,15 @@ export interface AnswerRun { kind: 'answers'; parts: Array<KbAnswerBlockPart> }
 
 const MAX_BESIDE = 3;
 
-type Composable = { kind: string; part?: unknown; pieces?: ReadonlyArray<string | number>; slots?: ReadonlyArray<unknown> };
+type Composable = { kind: string; part?: AnyMessagePart; parts?: never; pieces?: ReadonlyArray<string | number>; slots?: ReadonlyArray<unknown> };
 
-function blank(block: Composable): boolean {
-  return block.kind === 'inline' && (block.slots?.length ?? 0) === 0
+function blank(block: Composable | AnswerRun): boolean {
+  return block.kind === 'inline' && 'pieces' in block && (block.slots?.length ?? 0) === 0
     && (block.pieces ?? []).every((piece) => typeof piece === 'string' && !piece.trim());
 }
 
-function answerOf(block: Composable): KbAnswerBlockPart | null {
-  return block.kind === 'answer' ? (block.part as KbAnswerBlockPart) : null;
+function answerOf(block: Composable | AnswerRun): KbAnswerBlockPart | null {
+  return block.kind === 'answer' && 'part' in block && block.part?.type === 'answer_block' ? block.part : null;
 }
 
 /** `blocks` with each composed run of answer blocks folded into one {@link AnswerRun}. */
@@ -34,7 +35,7 @@ export function composeBlocks<B extends Composable>(blocks: ReadonlyArray<B>): A
       for (let candidate = out[at]; candidate && blank(candidate); candidate = out[--at]) { /* skip blank text */ }
       const before = out[at];
       const previousAnswer = before && answerOf(before);
-      const prev = before && before.kind === 'answers' ? (before as AnswerRun)
+      const prev = before?.kind === 'answers' && before.parts !== undefined ? before
         : previousAnswer ? { kind: 'answers' as const, parts: [previousAnswer] } : null;
       if (prev) {
         out.length = at; // the blank text between goes

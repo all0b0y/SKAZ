@@ -87,7 +87,10 @@ export function MapPage(props: MapPageProps) {
   const [map, setMap] = useState<KbAreaMap | null>(null);
   const [materials, setMaterials] = useState<Array<KbAreaMaterial> | null>(null);
   const [issue, setIssue] = useState<string | null>(null);
-  const [other, setOther] = useState(false);
+  const [otherLevel, setOtherLevel] = useState<{ level: string | null } | null>(null);
+  if (otherLevel && otherLevel.level !== level) { setOtherLevel(null); }
+  const other = otherLevel?.level === level;
+  const setOther = (show: boolean) => setOtherLevel(show ? { level } : null);
   const [sorting, setSorting] = useState(false);
   const onMap = props.onMap;
   const generation = useRef(0);
@@ -107,8 +110,12 @@ export function MapPage(props: MapPageProps) {
     }
   }, [clients, level, onMap]);
 
-  useEffect(() => { if (!hidden) { void load(); } }, [load, hidden, props.reloadKey]);
-  useEffect(() => { setOther(false); }, [level]);
+  useEffect(() => {
+    if (hidden) { return undefined; }
+    let active = true;
+    queueMicrotask(() => { if (active) { void load(); } });
+    return () => { active = false; generation.current += 1; };
+  }, [load, hidden, props.reloadKey]);
 
   // Labelling runs in the background: follow it until it settles.
   const labellingState = map?.labelling.state;

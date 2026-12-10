@@ -60,9 +60,9 @@ export default function skazPlugin(bb) {
   const directory = join(dataDir, 'skaz-mcp-grants');
   bb.experimental_hooks.on('message.dispatch', (context) => {
     const owned = context.input.blocks.some((part) => part.type === 'text' && part.visibility === 'agent-only' && RECEIPT.test(part.text));
-    if (!owned) return { action: 'proceed' };
+    if (!owned) { return { action: 'proceed' }; }
     const provider = { id: context.requestedExecution.providerId };
-    if (readGrant(directory, { ...context, provider })) return { action: 'proceed' };
+    if (readGrant(directory, { ...context, provider })) { return { action: 'proceed' }; }
     return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
   });
   bb.agents.configure((context) => {

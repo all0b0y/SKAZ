@@ -217,7 +217,7 @@ async def list_agents(hub: HubDep) -> KbAgents:
     return KbAgents(agents=[agent_view(hub, view, data) for view in views], default=default,
                     favorites=[KbFavoriteModel(engine=engine, model=model)
                                for engine, model in favorites if engine in MIN_VERSIONS
-                               and prefs.blocked_route(cast(EngineId, engine), model, data) is None])
+                               and prefs.blocked_route(engine, model, data) is None])
 
 
 @router.put("/default")

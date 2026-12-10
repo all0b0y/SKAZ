@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { closeSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
+import { closeSync, copyFileSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,13 @@ import type { BoundedFileFingerprint, NativeIntakeDeps } from './index';
 
 const FIXTURES_DIR = resolve(__dirname, 'fixtures');
 const tempDirs: Array<string> = [];
+
+function copyFixture(directory: string, name: string): string {
+  const target = join(directory, name);
+  copyFileSync(join(FIXTURES_DIR, name), target);
+  return target;
+}
+
 
 function makeTempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'skaz-native-intake041-'));
@@ -122,12 +129,13 @@ describe('nativeIntake041 — format classification & header sniffing', () => {
 
 describe('nativeIntake041 — trusted disk selection & path scoping', () => {
   it('accepts real disk-backed DOCX and image fixtures via the native picker and issues scoped selectionIds', async () => {
+    const dir = makeTempDir();
     const picked = [
-      join(FIXTURES_DIR, 'sample-note.docx'),
-      join(FIXTURES_DIR, 'sample-chart.jpg'),
-      join(FIXTURES_DIR, 'sample-chart.png'),
-      join(FIXTURES_DIR, 'sample-chart.webp'),
-      join(FIXTURES_DIR, 'sample-chart.heic'),
+      copyFixture(dir, 'sample-note.docx'),
+      copyFixture(dir, 'sample-chart.jpg'),
+      copyFixture(dir, 'sample-chart.png'),
+      copyFixture(dir, 'sample-chart.webp'),
+      copyFixture(dir, 'sample-chart.heic'),
     ];
     let seq = 0;
     const handlers = nativeIntakeHandlers(
@@ -148,7 +156,7 @@ describe('nativeIntake041 — trusted disk selection & path scoping', () => {
     ]);
 
     // Only explicitly admitted selectionIds resolve; arbitrary paths or unknown IDs never resolve
-    expect(handlers.resolveTrustedPath('sel-5')).toBe(realpathSync(join(FIXTURES_DIR, 'sample-chart.heic')));
+    expect(handlers.resolveTrustedPath('sel-5')).toBe(realpathSync(join(dir, 'sample-chart.heic')));
     expect(handlers.resolveTrustedPath('/etc/passwd')).toBeNull();
     expect(handlers.resolveTrustedPath('sel-unknown')).toBeNull();
 

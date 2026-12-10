@@ -9,10 +9,14 @@ from collections.abc import Callable, Collection
 # Question words and function words contribute no topical evidence. Prefixes cover case/number
 # endings in Russian without changing the stored text (all snippets remain verbatim).
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
-_FUNCTION = frozenset(("и или а в во к по из на от с со чем что чего как какой какая какое какие каких "
-                       "для это этот этой эти при за у не о об без же ли бы он она они мы где когда "
-                       "почему зачем между который которые можно нужно расскажи объясни обсуждали "
-                       "the a an of about what why when which how is are was in at on to for and or").split())
+_FUNCTION = frozenset({
+    "и", "или", "а", "в", "во", "к", "по", "из", "на", "от", "с", "со", "чем", "что", "чего",
+    "как", "какой", "какая", "какое", "какие", "каких", "для", "это", "этот", "этой", "эти",
+    "при", "за", "у", "не", "о", "об", "без", "же", "ли", "бы", "он", "она", "они", "мы",
+    "где", "когда", "почему", "зачем", "между", "который", "которые", "можно", "нужно",
+    "расскажи", "объясни", "обсуждали", "the", "a", "an", "of", "about", "what", "why", "when",
+    "which", "how", "is", "are", "was", "in", "at", "on", "to", "for", "and", "or",
+})
 _END = re.compile(r"(иями|ями|ами|ого|его|ому|ему|ыми|ими|ией|иям|иях|ов|ев|ей|ам|ям|ах|ях|ом|ем|"
                   r"ые|ие|ый|ий|ой|ая|яя|ое|ее|ую|юю|их|ых|ия|ию|ии|а|я|о|и|ы|е|у|ю|ь)$")
 
@@ -28,7 +32,8 @@ def evidence_expression(query: str) -> str | None:
 
 
 def id_clause(column: str, only: Collection[str] | None, excluded: Collection[str]) -> tuple[str, list[str]]:
-    sql, params = '', []
+    sql = ''
+    params: list[str] = []
     if only is not None:
         sql += f" AND {column} IN ({','.join('?' for _ in only) or 'NULL'})"
         params.extend(only)

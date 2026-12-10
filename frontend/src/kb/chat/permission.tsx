@@ -180,7 +180,7 @@ export function PermissionOutcome({ chatId, part, onOpen }: { chatId: string; pa
     state = 'Undone';
     detail = 'back as it was';
   }
-  const canOpen = part.status === 'allowed' && !part.auto && part.kind !== 'delete' && !!part.page_id && !!onOpen;
+  const pageId = part.status === 'allowed' && !part.auto && part.kind !== 'delete' ? part.page_id : null;
   const canUndo = part.kind !== 'mcp_call' && part.kind !== 'mcp_connect' && part.kind !== 'skill_install' && part.status === 'allowed' && part.auto && part.undoable !== false;
 
   const undo = async () => {
@@ -200,7 +200,7 @@ export function PermissionOutcome({ chatId, part, onOpen }: { chatId: string; pa
         <span className="kb-perm-done__line" title={line}>{line}</span>
         {detail && <span className="kb-perm-done__detail" title={detail}>{detail}</span>}
         <span className="kb-perm__spacer" />
-        {canOpen && <Button size="sm" onClick={() => onOpen?.(part.page_id!)}>Open</Button>}
+        {pageId && onOpen && <Button size="sm" onClick={() => onOpen(pageId)}>Open</Button>}
         {canUndo && <Button size="sm" icon="undo" busy={busy} onClick={() => void undo()}>Undo</Button>}
       </div>
       {error && <p className="kb-inline-error kb-perm__error" role="alert">{error}</p>}

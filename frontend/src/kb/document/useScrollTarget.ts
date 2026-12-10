@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { useEffect, useRef } from 'react';
 
 export function findScrollTarget(container: HTMLElement, key: string): HTMLElement | null {
@@ -9,10 +10,11 @@ export function findScrollTarget(container: HTMLElement, key: string): HTMLEleme
  * `nonce` (a new openDocument of the same target runs it again). Scroll is instant under reduced
  * motion; the mark is a static outline that fades by CSS, not a blink.
  */
-export function useScrollTarget(container: HTMLElement | null, key: string | null, nonce: number, ready: boolean,
+export function useScrollTarget(containerRef: RefObject<HTMLElement | null>, key: string | null, nonce: number, ready: boolean,
   returningToCitation = false) {
   const done = useRef<string | null>(null);
   useEffect(() => {
+    const container = containerRef.current;
     if (!container || !key || !ready) { return undefined; }
     const tag = `${nonce}:${key}`;
     if (done.current === tag) { return undefined; }
@@ -29,5 +31,5 @@ export function useScrollTarget(container: HTMLElement | null, key: string | nul
     el.setAttribute('data-targeted', 'true');
     const timer = window.setTimeout(() => el.removeAttribute('data-targeted'), 2400);
     return () => window.clearTimeout(timer);
-  }, [container, key, nonce, ready, returningToCitation]);
+  }, [containerRef, key, nonce, ready, returningToCitation]);
 }

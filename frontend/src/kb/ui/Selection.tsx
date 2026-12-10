@@ -1,3 +1,4 @@
+import { isDom, isNode } from '../../lib/isDom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { copyToClipboard } from '../../lib/clipboard';
@@ -5,6 +6,7 @@ import type { KbQuote } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
 import { Icon } from './Icon';
 import { useCopied } from './useCopied';
+
 
 /**
  * Shared text selection → "Ask / Add to question / Copy" (decision 21, item 3). Any element that
@@ -16,9 +18,17 @@ export type QuoteSource = Omit<KbQuote, 'text'>;
 
 const MAX_QUOTE = 4000;
 
+interface QuoteAttrs {
+  'data-quote-source': QuoteSource['source'];
+  'data-quote-id': string;
+  'data-quote-block'?: string;
+  'data-quote-seg'?: string;
+  'data-quote-message'?: string;
+}
+
 /** Data attributes that make an element quotable. */
-export function quoteAttrs(q: QuoteSource): Record<string, string> {
-  const out: Record<string, string> = { 'data-quote-source': q.source, 'data-quote-id': q.id };
+export function quoteAttrs(q: QuoteSource): QuoteAttrs {
+  const out: QuoteAttrs = { 'data-quote-source': q.source, 'data-quote-id': q.id };
   if (q.block_id) {
     out['data-quote-block'] = q.block_id;
   }
@@ -32,7 +42,7 @@ export function quoteAttrs(q: QuoteSource): Record<string, string> {
 }
 
 function regionOf(node: Node | null): HTMLElement | null {
-  const el = node instanceof HTMLElement ? node : node?.parentElement ?? null;
+  const el = isDom(node, HTMLElement) ? node : node?.parentElement ?? null;
   return el?.closest<HTMLElement>('[data-quote-source]') ?? null;
 }
 
@@ -82,11 +92,12 @@ export function SelectionToolbar() {
     const top = rect.top > 48 ? rect.top - 40 : rect.bottom + 8;
     setState({ quote, left, top });
     setCopied(false);
-  }, []);
+  }, [setCopied]);
 
   useEffect(() => {
     const onUp = (event: Event) => {
-      if (barRef.current?.contains(event.target as Node)) {
+      const { target } = event;
+      if (isNode(target) && barRef.current?.contains(target)) {
         return;
       }
       // After the browser has settled the selection.

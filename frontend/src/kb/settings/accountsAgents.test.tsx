@@ -18,6 +18,7 @@ const openAccounts = async () => {
   return dialog;
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
+const missingCatalogGate = () => { throw new Error('No catalog gate'); };
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -115,7 +116,7 @@ describe('Accounts & keys: the shared agent setup hint', () => {
   it('waits for the catalog, then shows one hint alongside all known rows and their actions', async () => {
     const world = signedOutWorld();
     const { bridge } = createBrowserFake(world);
-    let release: () => void = () => { throw new Error('No catalog gate'); };
+    let release: () => void = missingCatalogGate;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const request: typeof bridge.request = async (req) => {
       if (req.method === 'GET' && req.path === '/kb/agents') { await gate; }

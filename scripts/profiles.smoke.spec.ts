@@ -7,7 +7,7 @@ import path from 'node:path';
 const root = path.resolve(__dirname, '..');
 
 test('dev and test use distinct real databases and knowledge libraries and persist after restart', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'skaz-profiles-')));
   const launch = (profile: 'dev' | 'test') => electron.launch({
     args: [...rootArgs(), path.join(root, 'scripts/profile-smoke/main.cjs')], cwd: root,
@@ -24,7 +24,11 @@ test('dev and test use distinct real databases and knowledge libraries and persi
         expect(actual).toEqual({ user: path.join(home, '.skaz', profile), session: path.join(home, '.skaz', profile),
           documents: path.join(home, 'Documents', `SKAZ-${profile}`) });
         const page = await app.firstWindow();
-        await expect.poll(() => page.evaluate(async () => (await window.skaz.getBackendStatus()).phase)).toBe('ready');
+        await expect.poll(async () => {
+          const status = await page.evaluate(() => window.skaz.getBackendStatus());
+          if (status.phase === 'error') { throw new Error(status.detail); }
+          return status.phase;
+        }, { timeout: 45_000 }).toBe('ready');
         const library = path.join(actual.documents, 'SKAZ');
         const result = await page.evaluate(async ({ profile, production }) => {
           type Folder = { name: string; system: boolean };

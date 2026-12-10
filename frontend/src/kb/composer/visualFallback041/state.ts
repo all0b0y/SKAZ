@@ -31,7 +31,7 @@ export interface DraftVisualFallbackState {
   fromSend?: boolean;
 }
 
-export type DraftFallbackMap = Readonly<Record<string, DraftVisualFallbackState>>;
+export interface DraftFallbackMap { readonly [key: string]: DraftVisualFallbackState | undefined }
 
 export type ComposerSubmitGate =
   | { action: 'send_normal'; disclosure: null }
@@ -160,10 +160,12 @@ export function createFallbackSeam({
  * Updates the model capability decision for an affected draft while preserving the typed draft
  * and attachments. Never triggers auto-send.
  */
+interface ModelPreservingDraft { state: DraftVisualFallbackState; autoSend: false }
+
 export function selectModelPreservingDraft(
   state: DraftVisualFallbackState,
   nextDecision: VisualCapabilityDecision,
-): { state: DraftVisualFallbackState; autoSend: false } {
+): ModelPreservingDraft {
   const prevUnsupported = state.seam.unsupported;
   const sourcePermittedBlock = prevUnsupported?.reasonCode === 'source_not_permitted'
     || prevUnsupported?.reasonCode === 'source_mismatch'
@@ -301,14 +303,14 @@ export function setDraftFallback(
   store: DraftFallbackMap,
   draftKey: string,
   state: DraftVisualFallbackState,
-): DraftFallbackMap {
+) {
   return { ...store, [draftKey]: state };
 }
 
 export function clearDraftFallback(
   store: DraftFallbackMap,
   draftKey: string,
-): DraftFallbackMap {
+) {
   if (!(draftKey in store)) { return store; }
   const next = { ...store };
   delete next[draftKey];

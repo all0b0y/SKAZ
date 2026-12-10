@@ -24,6 +24,15 @@ export function resolveStorageProfile(facts: {
   };
 }
 
+function matchesErrorField(error: unknown, field: 'code' | 'status', value: string | number): boolean {
+  if (!error || typeof error !== 'object') { return false; }
+  return field === 'code' ? 'code' in error && error.code === value : 'status' in error && error.status === value;
+}
+
+function hasDatabase(directory: string): boolean {
+  return ['skaz.sqlite3', 'audiohelper.sqlite3'].some((name) => existsSync(path.join(directory, name)));
+}
+
 function assertStopped(source: string): void {
   const lock = path.join(source, 'SingletonLock');
   try {
@@ -31,12 +40,12 @@ function assertStopped(source: string): void {
     const pid = Number(target.slice(target.lastIndexOf('-') + 1));
     if (!Number.isSafeInteger(pid) || pid <= 0) { throw new Error('Unknown previous SKAZ lock.'); }
     try { process.kill(pid, 0); } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') { return; }
+      if (matchesErrorField(error, 'code', 'ESRCH')) { return; }
       throw error;
     }
     throw new Error('Quit the previous SKAZ installation before migrating its data.');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; }
+    if (!matchesErrorField(error, 'code', 'ENOENT')) { throw error; }
   }
 }
 
@@ -56,8 +65,6 @@ export function migrateLegacyProfile(home: string, target: string): void {
       { directory: path.join(home, '.skaz'), electron: false },
       { directory: path.join(home, '.audiohelper'), electron: false },
     ];
-    const hasDatabase = (directory: string): boolean =>
-      ['skaz.sqlite3', 'audiohelper.sqlite3'].some((name) => existsSync(path.join(directory, name)));
     const source = sources.find(({ directory, electron }) =>
       hasDatabase(electron ? path.join(directory, 'data') : directory) || hasDatabase(directory));
     if (!source) { return; }
@@ -74,7 +81,7 @@ export function migrateLegacyProfile(home: string, target: string): void {
           throw new Error('Quit the previous SKAZ backend before migrating its database.');
         }
       } catch (error) {
-        if ((error as { status?: number }).status !== 1) { throw error; }
+        if (!matchesErrorField(error, 'status', 1)) { throw error; }
       }
     }
     if (source.electron && hasDatabase(path.join(source.directory, 'data'))) {

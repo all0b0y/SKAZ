@@ -201,11 +201,7 @@ export function ChatTabStrip({
     return () => ro?.disconnect();
   }, [tabs.length, syncOverflow, reveal]);
 
-  useEffect(() => {
-    if (!overflow.overflowing && menuOpen) {
-      setMenuOpen(false);
-    }
-  }, [overflow.overflowing, menuOpen]);
+  if (!overflow.overflowing && menuOpen) { setMenuOpen(false); }
 
   const scrollByStep = (dir: -1 | 1) => {
     const track = trackRef.current;

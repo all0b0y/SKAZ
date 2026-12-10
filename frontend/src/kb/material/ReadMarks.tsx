@@ -17,10 +17,12 @@ export function ReadMarks({ materialId }: { materialId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [source, setSource] = useState(() => ({ areas, materialId }));
+  if (source.areas !== areas || source.materialId !== materialId) {
+    setSource({ areas, materialId }); setValue(null); setError(null);
+  }
   useEffect(() => {
     let live = true;
-    setValue(null);
-    setError(null);
     // The current mark is an extra: when it cannot be read the chips are simply unset.
     areas.read_mark(materialId).then((r: KbReadMark) => { if (live) { setValue(r.value); } }, () => undefined);
     return () => { live = false; };

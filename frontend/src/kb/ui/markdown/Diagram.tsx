@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, IconButton } from '../Button';
 import { Icon } from '../Icon';
-import { DiagramViewer } from './DiagramViewer';
+import { DiagramViewer, isSvgRoot } from './DiagramViewer';
 import { markdownParser } from './parser';
 import type { SyntaxNode } from './parser';
 
@@ -89,7 +89,7 @@ export function safeSvg(markup: string, doc: Document = document): SVGSVGElement
   const template = doc.createElement('template');
   template.innerHTML = markup;
   const root = template.content.firstElementChild;
-  if (!root || template.content.childElementCount !== 1 || root.localName !== 'svg') {
+  if (!isSvgRoot(root) || template.content.childElementCount !== 1) {
     return null;
   }
   Array.from(root.querySelectorAll('*')).filter((el) => REMOVED.has(el.localName.toLowerCase())).forEach((el) => el.remove());
@@ -106,7 +106,7 @@ export function safeSvg(markup: string, doc: Document = document): SVGSVGElement
       }
     }
   }
-  return doc.importNode(root, true) as unknown as SVGSVGElement;
+  return doc.importNode(root, true);
 }
 
 type Drawn = { svg: SVGSVGElement } | { error: string };
@@ -143,7 +143,9 @@ export function DiagramView({ source, preview = false }: { source: string; previ
   const prefix = `skaz-d${useId().replaceAll(/[^a-zA-Z0-9]/g, '')}-`;
   const [error, setError] = useState<string | null>(null);
   const [drawn, setDrawn] = useState(false);
-  const [asked, setAsked] = useState<FixState>({ status: 'idle' });
+  const [request, setRequest] = useState<{ source: string; state: FixState }>({ source, state: { status: 'idle' } });
+  if (request.source !== source) { setRequest({ source, state: { status: 'idle' } }); }
+  const asked = request.state;
   const [viewing, setViewing] = useState<SVGSVGElement | null>(null);
   const expand = useRef<HTMLButtonElement>(null);
   /** Full size over the window (2026-10-21): from ⤢ or a click on the drawing; Esc comes back to ⤢. */
@@ -178,15 +180,14 @@ export function DiagramView({ source, preview = false }: { source: string; previ
     return () => { live = false; unselect?.(); };
   }, [source, prefix, select]);
 
-  useEffect(() => { setAsked({ status: 'idle' }); }, [source]);
-
   const askFix = async () => {
     if (!fix || !error || asked.status === 'sending' || asked.status === 'sent') {
       return;
     }
-    setAsked({ status: 'sending' });
+    const pending = { source, state: { status: 'sending' } } satisfies typeof request;
+    setRequest(pending);
     const failed = await fix(source, error);
-    setAsked(failed ? { status: 'failed', error: failed } : { status: 'sent' });
+    setRequest((current) => current === pending ? { source, state: failed ? { status: 'failed', error: failed } : { status: 'sent' } } : current);
   };
 
   return (

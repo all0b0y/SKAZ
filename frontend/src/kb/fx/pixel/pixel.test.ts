@@ -32,7 +32,7 @@ describe('pixelField: the order cells cover and uncover in', () => {
     const ctx = {
       set fillStyle(v: string) { style = v; }, get fillStyle() { return style; },
       clearRect() {}, fillRect(x: number, y: number) { rects.push([style, x, y]); },
-    } as unknown as CanvasRenderingContext2D;
+    };
     const colors = { pane: [255, 255, 255] as const, accent: [255, 0, 0] as const };
     drawPixelCover(ctx, f, 40, 40, 1.1, true, colors);
     expect(rects.filter(([s]) => s.startsWith('rgba(255,255,255')).length).toBe(100); // fully covered

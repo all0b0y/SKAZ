@@ -120,9 +120,15 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
         block_sql += " AND 0"
     with db.read() as connection:
         try:
-            fragment_rows = source_rows(connection, (evidence_expression(query) if evidence else None) or expression,
-                                        limit, fragment_sql, fragment_params, hidden=hidden,
-                                        diversify=evidence and material is None and (only is None or len(only) != 1))
+            fragment_rows = source_rows(
+                connection,
+                (evidence_expression(query) if evidence else None) or expression,
+                limit,
+                fragment_sql,
+                fragment_params,
+                hidden=hidden,
+                diversify=evidence and material is None and (only is None or len(only) != 1),
+            )
             block_rows = connection.execute(
                 "SELECT blocks_fts.page_id AS page_id, blocks_fts.block_id AS block_id, "
                 f"snippet(blocks_fts, 0, '{_OPEN}', '{_CLOSE}', '…', 24) AS marked, "
@@ -160,7 +166,9 @@ def _pages(connection: sqlite3.Connection, query: str, limit: int, scope: str,
         return ()
     hits: dict[str, PageHit] = {}
     for row in connection.execute(
-        f"SELECT p.id, p.title, p.kind FROM pages p WHERE {WIKI_PAGES_ONLY}{scope} ORDER BY p.title COLLATE NOCASE", params
+        "SELECT p.id, p.title, p.kind FROM pages p "
+        f"WHERE {WIKI_PAGES_ONLY}{scope} ORDER BY p.title COLLATE NOCASE",
+        params,
     ):
         if key in name_key(row["title"]):
             hits[row["id"]] = PageHit(row["id"], row["title"], row["kind"], None)

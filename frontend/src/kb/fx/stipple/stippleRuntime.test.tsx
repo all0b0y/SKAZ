@@ -34,7 +34,8 @@ function frames() {
 
 function sized(w: number, h: number) {
   const ctx = fakeCtx();
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext');
+  vi.mocked(HTMLCanvasElement.prototype.getContext, { partial: true }).mockReturnValue(ctx);
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
     width: w, height: h, left: 0, top: 0, right: w, bottom: h, x: 0, y: 0, toJSON: () => ({}),
   });

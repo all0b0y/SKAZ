@@ -83,8 +83,11 @@ class FolderRepository:
                 f"{self._SELECT} ORDER BY f.system DESC, f.name COLLATE NOCASE").fetchall()
         return [_folder(row) for row in rows]
 
-    def catalog(self, limit: int, *, after: tuple[int, str, str] | None, query: str, user_only: bool) -> list[FolderRecord]:
-        where, params = [], []
+    def catalog(
+        self, limit: int, *, after: tuple[int, str, str] | None, query: str, user_only: bool
+    ) -> list[FolderRecord]:
+        where: list[str] = []
+        params: list[int | str] = []
         if user_only:
             where.append('NOT f.system')
         if query:
@@ -95,12 +98,19 @@ class FolderRepository:
             params.extend(after)
         clause = ' WHERE ' + ' AND '.join(where) if where else ''
         with self.db.read() as conn:
-            return [_folder(row) for row in conn.execute(
-                f'{self._SELECT}{clause} ORDER BY {self._RANK},f.name COLLATE NOCASE,f.id LIMIT ?', (*params, limit))]
+            return [
+                _folder(row)
+                for row in conn.execute(
+                    f"{self._SELECT}{clause} ORDER BY {self._RANK},f.name COLLATE NOCASE,f.id LIMIT ?",
+                    (*params, limit),
+                )
+            ]
 
     def totals(self) -> dict[str, int]:
         with self.db.read() as conn:
-            folders, materials = conn.execute('SELECT count(*),coalesce(sum(n),0) FROM folder_access').fetchone()
+            folders, materials = conn.execute(
+                "SELECT count(*),coalesce(sum(n),0) FROM folder_access"
+            ).fetchone()
         return {'folders': folders, 'materials': materials}
 
     def get(self, folder_id: str) -> FolderRecord | None:
@@ -114,7 +124,11 @@ class FolderRepository:
         with self.db.read() as conn:
             for start in range(0, len(keys), 400):
                 batch = keys[start:start + 400]
-                names.update(conn.execute(f"SELECT id,name FROM folders WHERE id IN ({','.join('?' * len(batch))})", batch))
+                names.update(
+                    conn.execute(
+                        f"SELECT id,name FROM folders WHERE id IN ({','.join('?' * len(batch))})", batch
+                    )
+                )
         return names
 
 
@@ -168,13 +182,18 @@ class MaterialRepository:
             values.extend(kinds)
         return clauses, values
 
-    def date_counts(self, start: int, end: int, folder_id: str | None, kinds: Sequence[str]) -> dict[str, int]:
+    def date_counts(
+        self, start: int, end: int, folder_id: str | None, kinds: Sequence[str]
+    ) -> dict[str, int]:
         clauses, values = self._scope(folder_id, kinds)
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with self.db.read() as conn:
-            known, unknown = conn.execute('SELECT count(*) FILTER(WHERE p.year BETWEEN ? AND ?), '
-                'count(*) FILTER(WHERE p.year IS NULL) FROM materials m '
-                'JOIN material_publications p ON p.material_id=m.id' + where, (start, end, *values)).fetchone()
+            known, unknown = conn.execute(
+                "SELECT count(*) FILTER(WHERE p.year BETWEEN ? AND ?), "
+                "count(*) FILTER(WHERE p.year IS NULL) FROM materials m "
+                "JOIN material_publications p ON p.material_id=m.id" + where,
+                (start, end, *values),
+            ).fetchone()
         return {'known': known, 'unknown': unknown}
 
     def catalog(self, limit: int, *, folder_id: str | None, kinds: Sequence[str], order: str,
@@ -231,15 +250,20 @@ class MaterialRepository:
                                     'ORDER BY seg LIMIT ?', (material_id, low, high, limit))
             else:
                 start, end = clock
-                span = conn.execute('SELECT span_ms FROM material_access WHERE id=?', (material_id,)).fetchone()
-                rows = conn.execute('SELECT * FROM fragments WHERE material_id=? AND start_ms BETWEEN ? AND ? '
-                                    'AND coalesce(end_ms,start_ms)>=? AND seg BETWEEN ? AND ? '
-                                    'ORDER BY start_ms,seg LIMIT ?',
-                                    (material_id, max(0, start - (span[0] if span else 0)), end,
-                                     start, low, high, limit))
+                span = conn.execute(
+                    "SELECT span_ms FROM material_access WHERE id=?", (material_id,)
+                ).fetchone()
+                rows = conn.execute(
+                    "SELECT * FROM fragments WHERE material_id=? AND start_ms BETWEEN ? AND ? "
+                    "AND coalesce(end_ms,start_ms)>=? AND seg BETWEEN ? AND ? "
+                    "ORDER BY start_ms,seg LIMIT ?",
+                    (material_id, max(0, start - (span[0] if span else 0)), end, start, low, high, limit),
+                )
             return [_fragment(row) for row in rows]
 
-    def adjacent(self, material_id: str, ordinal: int, excluded: frozenset[int], *, previous: bool) -> int | None:
+    def adjacent(
+        self, material_id: str, ordinal: int, excluded: frozenset[int], *, previous: bool
+    ) -> int | None:
         direction, op = ('DESC', '<') if previous else ('ASC', '>')
         with self.db.read() as conn:
             rows = conn.execute(f'SELECT seg FROM fragments WHERE material_id=? AND ordinal{op}? '
@@ -269,7 +293,11 @@ class PageRepository:
 
     def section_counts(self) -> dict[str, int]:
         with self.db.read() as connection:
-            return dict(connection.execute("SELECT kind,count(*) FROM pages WHERE kind NOT IN ('deck','test') GROUP BY kind"))
+            return dict(
+                connection.execute(
+                    "SELECT kind,count(*) FROM pages WHERE kind NOT IN ('deck','test') GROUP BY kind"
+                )
+            )
 
     def catalog(self, kind: str | None, ids: list[str], after_key: str | None, after_id: str | None,
                 limit: int) -> list[dict[str, str]]:

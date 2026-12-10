@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
@@ -102,7 +102,14 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
     { id: 'save', label: 'Save to wiki as analyses', icon: 'saveWiki', onSelect: () => void save(ids()) },
   ];
 
-  const cutoff = Date.now() - 30 * 86_400_000;
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    const refresh = () => setClock(Date.now());
+    window.addEventListener('focus', refresh);
+    const timer = window.setInterval(refresh, 60_000);
+    return () => { window.removeEventListener('focus', refresh); window.clearInterval(timer); };
+  }, []);
+  const cutoff = clock - 30 * 86_400_000;
   const sets: Array<SelectionSet> = [
     { id: 'all', label: 'All', ids: list.map((c) => c.id) },
     { id: 'unread', label: 'Unread', ids: list.filter((c) => c.unread).map((c) => c.id) },

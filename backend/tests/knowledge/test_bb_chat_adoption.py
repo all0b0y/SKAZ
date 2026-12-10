@@ -7,7 +7,8 @@ import pytest
 
 from skaz.knowledge.markdown.source import FragmentInput
 from tests.knowledge.ingest_support import add_material
-from tests.knowledge.test_fx3_explore_discuss import QUESTION, REAL_ABSTRACT, ask, seed_finding
+from tests.knowledge.test_b2_funnel import REAL_ABSTRACT
+from tests.knowledge.test_fx3_explore_discuss import QUESTION, ask, seed_finding
 from tests.knowledge.test_fx3_explore_discuss import env as env
 
 CONTROL = "/kb/internal/bb"

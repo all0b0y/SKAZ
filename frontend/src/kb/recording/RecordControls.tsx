@@ -1,6 +1,6 @@
 import { useFolderDirectory, useFolderById } from '../library/folderDirectory';
 import { PageControls } from '../ui/cursorPage';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { listInputDevices, browserDiscovery } from '../../audio/devices';
 import { Button, Icon, Popover, Segmented, Spinner, Switch, useIconPlayHold } from '../ui';
@@ -44,8 +44,9 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
 
   useEffect(() => {
     let live = true;
-    if (!navigator.mediaDevices?.enumerateDevices) { setDevices([]); return undefined; }
-    listInputDevices(browserDiscovery).then((list) => { if (live) { setDevices(list); } }, () => { if (live) { setDevices([]); } });
+    const devices = typeof navigator.mediaDevices?.enumerateDevices === 'function'
+      ? listInputDevices(browserDiscovery) : Promise.resolve([]);
+    devices.then((list) => { if (live) { setDevices(list); } }, () => { if (live) { setDevices([]); } });
     return () => { live = false; };
   }, []);
 
@@ -145,8 +146,9 @@ function StartErrorPopover({ anchorRef }: { anchorRef: RefObject<HTMLButtonEleme
   const startError = useRecording((s) => s.startError);
   const when = useRecording((s) => s.startErrorWhen);
   const permission = useRecording((s) => s.startPermission);
-  const [opened, setOpened] = useState<boolean | null>(null);
-  useEffect(() => { setOpened(null); }, [startError]);
+  const [settings, setSettings] = useState<{ error: string | null; opened: boolean | null }>({ error: startError, opened: null });
+  if (settings.error !== startError) { setSettings({ error: startError, opened: null }); }
+  const openSettings = bridge.openSystemAudioSettings;
   const close = () => recording.getState().clearStartError();
   const title = ERROR_TITLE[when ?? 'start'];
   return (
@@ -159,15 +161,17 @@ function StartErrorPopover({ anchorRef }: { anchorRef: RefObject<HTMLButtonEleme
           <p>{startError}</p>
         </div>
         <div className="kb-recerr__actions">
-          {permission && bridge.openSystemAudioSettings && (
+          {permission && openSettings && (
             <Button size="sm" variant="outline" icon="settings"
-              onClick={() => void bridge.openSystemAudioSettings!(permission).catch(() => false).then(setOpened)}>
+              onClick={() => void openSettings.call(bridge, permission).catch(() => false).then((opened) => {
+                setSettings((current) => current.error === startError ? { error: startError, opened } : current);
+              })}>
               Open System Settings
             </Button>
           )}
           <Button size="sm" variant="quiet" onClick={close}>OK</Button>
         </div>
-        {opened === false && <p className="kb-inline-error kb-inline-error--flat">System Settings couldn’t be opened. Open it from the Apple menu.</p>}
+        {settings.opened === false && <p className="kb-inline-error kb-inline-error--flat">System Settings couldn’t be opened. Open it from the Apple menu.</p>}
       </div>
     </Popover>
   );
@@ -201,7 +205,8 @@ function RecordBody() {
   const openLive = useUi((s) => s.openLive);
   const right = useUi((s) => s.right);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [rowOpen, setRowOpen] = useState(false);
+  const [row, setRowState] = useState({ open: false, autoFocus: false });
+  const rowOpen = row.open;
   // Feedback motion (animated-icons spec): the mic moves when a recording starts; the spinner waits for it.
   const mic = useIconPlayHold();
   // The control row's truth for event handlers: a hover and a click can arrive before React
@@ -212,7 +217,7 @@ function RecordBody() {
   const setRow = (open: boolean, byHover = false) => {
     rowOpenNow.current = open;
     rowByHover.current = open && byHover;
-    setRowOpen(open);
+    setRowState({ open, autoFocus: open && !byHover });
   };
   const recordRef = useRef<HTMLButtonElement | null>(null);
   const folderRef = useRef<HTMLButtonElement | null>(null);
@@ -230,8 +235,9 @@ function RecordBody() {
   const paused = phase === 'paused' || phase === 'pausing';
   const reconnecting = phase === 'recording' && stream === 'reconnecting';
   // A recording that ends (Stop, failure) leaves no row behind for the next one.
-  useEffect(() => {
-    if (!live) { window.clearTimeout(hoverTimer.current); rowOpenNow.current = false; rowByHover.current = false; setRowOpen(false); }
+  if (!live && rowOpen) { setRowState({ open: false, autoFocus: false }); }
+  useLayoutEffect(() => {
+    if (!live) { window.clearTimeout(hoverTimer.current); rowOpenNow.current = false; rowByHover.current = false; }
   }, [live]);
 
   if (phase === 'finishing') {
@@ -260,7 +266,7 @@ function RecordBody() {
           onClick={() => {
             window.clearTimeout(hoverTimer.current);
             // Opened by hovering: a click pins it open instead of closing it under the pointer.
-            if (rowOpenNow.current && rowByHover.current) { rowByHover.current = false; return; }
+            if (rowOpenNow.current && rowByHover.current) { setRow(true); return; }
             setRow(!rowOpenNow.current);
           }}
         >
@@ -276,7 +282,7 @@ function RecordBody() {
         )}
         <StartErrorPopover anchorRef={capsuleRef} />
         <Popover open={rowOpen} onClose={() => setRow(false)} anchorRef={capsuleRef} label="Recording controls"
-          placement="bottom-end" className="kb-capctl" autoFocus={!rowByHover.current}>
+          placement="bottom-end" className="kb-capctl" autoFocus={row.autoFocus}>
           <div className="kb-capctl__row" onMouseEnter={hoverOpen} onMouseLeave={hoverClose}>
             {paused ? (
               <button type="button" className="kb-cbtn" aria-label="Resume" disabled={phase !== 'paused'}

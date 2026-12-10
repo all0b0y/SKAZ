@@ -71,7 +71,9 @@ export function hasDragFiles(dt: DataTransfer | null): boolean {
   return Boolean(dt && Array.from(dt.types ?? []).includes('Files'));
 }
 
-const TYPES: ReadonlySet<string> = new Set(['material', 'page', 'chat']);
+function isDragItemType(value: unknown): value is DragItemType {
+  return value === 'material' || value === 'page' || value === 'chat';
+}
 
 /** The dropped items, or null when the payload isn't ours or isn't well-formed. */
 export function readDragItems(dt: DataTransfer | null): Array<DragItem> | null {
@@ -88,15 +90,13 @@ export function readDragItems(dt: DataTransfer | null): Array<DragItem> | null {
       return null;
     }
     const out: Array<DragItem> = [];
-    for (const x of parsed) {
-      if (!x || typeof x !== 'object') {
+    for (const item of parsed) {
+      const value: unknown = item;
+      if (!value || typeof value !== 'object' || !('type' in value) || !('id' in value)
+        || !isDragItemType(value.type) || typeof value.id !== 'string' || !value.id) {
         return null;
       }
-      const { type, id } = x as Record<string, unknown>;
-      if (typeof type !== 'string' || !TYPES.has(type) || typeof id !== 'string' || !id) {
-        return null;
-      }
-      out.push({ type: type as DragItemType, id });
+      out.push({ type: value.type, id: value.id });
     }
     return out;
   } catch {

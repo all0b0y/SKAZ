@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MouseEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react';
+import { isDom, isElement } from '../../../lib/isDom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { MouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 
 const IGNORE = '[data-sel-ignore], input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"]';
 export interface PointerFeedback { x: number; y: number; width: number; height: number }
@@ -13,7 +14,6 @@ function feedbackBounds(list: HTMLElement) {
 }
 
 interface Options {
-  listRef: RefObject<HTMLElement | null>;
   ids: ReadonlyArray<string>;
   selected: ReadonlySet<string>;
   can: (id: string) => boolean;
@@ -30,7 +30,7 @@ interface Band {
 
 /** A scrollbar press is not content selection (including non-overlay scrollbars). */
 export function onScrollbar(el: Element, event: PointerEvent): boolean {
-  if (!(el instanceof HTMLElement)) {
+  if (!isDom(el, HTMLElement)) {
     return false;
   }
   const scrolls = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
@@ -44,32 +44,43 @@ export function onScrollbar(el: Element, event: PointerEvent): boolean {
 /** Marquee selection starts on empty space. Rows keep ordinary click and native drag, also after a hold. */
 export function usePointerSelection(options: Options) {
   const latest = useRef(options);
-  latest.current = options;
+  useLayoutEffect(() => { latest.current = options; }, [options]);
+  const listRef = useRef<HTMLElement | null>(null);
+  const setListRef = useCallback((el: HTMLElement | null) => { listRef.current = el; }, []);
   const band = useRef<Band | null>(null);
   const suppressClick = useRef(false);
   const [feedback, setFeedback] = useState<PointerFeedback | null>(null);
-  const cancel = useCallback(() => {
+  const clearGesture = useCallback((suppressInterrupted: boolean) => {
     const from = band.current;
     band.current = null;
-    setFeedback(null);
-    const list = latest.current.listRef.current;
+    const list = listRef.current;
     if (from && list?.hasPointerCapture?.(from.pointerId)) {
       list.releasePointerCapture(from.pointerId);
     }
+    if (from && suppressInterrupted) { suppressClick.current = true; }
   }, []);
-
+  const cancel = useCallback(() => {
+    clearGesture(false);
+    setFeedback(null);
+  }, [clearGesture]);
   const reset = useCallback(() => {
-    const interrupted = band.current !== null;
-    cancel();
-    suppressClick.current = interrupted || suppressClick.current;
-  }, [cancel]);
+    clearGesture(true);
+    setFeedback(null);
+  }, [clearGesture]);
+  const { resetKey } = options;
+  const [feedbackScope, setFeedbackScope] = useState(() => resetKey);
+  if (!Object.is(feedbackScope, resetKey)) {
+    setFeedbackScope(() => resetKey);
+    setFeedback(null);
+  }
+  useLayoutEffect(() => { clearGesture(true); }, [clearGesture, resetKey]);
   useEffect(() => {
     const abort = reset;
     const move = (event: PointerEvent) => {
       const box = band.current;
       if (box && box.pointerId === event.pointerId) {
         const o = latest.current;
-        const list = o.listRef.current;
+        const list = listRef.current;
         if (!list) { abort(); return; }
         const { bounds, right: edge } = feedbackBounds(list);
         const x = Math.max(bounds.left, Math.min(edge, event.clientX)) - bounds.left + list.scrollLeft;
@@ -123,19 +134,18 @@ export function usePointerSelection(options: Options) {
     window.addEventListener('keydown', key, true);
     window.addEventListener('blur', abort);
     return () => {
-      abort();
+      clearGesture(true);
       document.removeEventListener('pointermove', move, true);
       document.removeEventListener('pointerup', end, true);
       document.removeEventListener('pointercancel', cancelled, true);
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('blur', abort);
     };
-  }, [cancel, reset]);
-  useEffect(reset, [options.resetKey, reset]);
+  }, [cancel, clearGesture, reset]);
   const emptyDown = (event: ReactPointerEvent<HTMLElement>) => {
     const o = latest.current;
-    const list = o.listRef.current;
-    const target = event.target instanceof Element ? event.target : null;
+    const list = listRef.current;
+    const target = isElement(event.target) ? event.target : null;
     if (!list || !target || !list.contains(target) || event.defaultPrevented || event.button !== 0 || event.isPrimary === false) { return; }
     // Suppression belongs to the completed marquee, not the next real press on a row.
     suppressClick.current = false;
@@ -159,5 +169,5 @@ export function usePointerSelection(options: Options) {
     suppressClick.current = false;
     return true;
   };
-  return { emptyDown, consumeClick, reset, feedback };
+  return { emptyDown, consumeClick, reset, feedback, listRef, setListRef };
 }

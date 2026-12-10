@@ -345,9 +345,13 @@ describe('Flashcards in the chat (variant C)', () => {
 
   it('no separate window anywhere, even on a host that still offers one', async () => {
     const openStudyWindow = vi.fn(async () => true);
+    const legacyHost = {
+      chooseStorageRoot: vi.fn(async () => '/Users/me/Notes'),
+      openStudyWindow, closeStudyWindow: vi.fn(async () => true), onStudyWindowClosed: () => () => undefined,
+    };
     const { user } = await openChat(/Lecture 8 — cards/, {
       // An old preload's members: nothing in the interface reads them any more.
-      bridge: { openStudyWindow, closeStudyWindow: vi.fn(async () => true), onStudyWindowClosed: () => () => undefined } as never,
+      bridge: { ...legacyHost },
     });
     const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
     expect(within(deck).queryByRole('button', { name: /window/i })).toBeNull();
@@ -535,7 +539,8 @@ describe('A test in the chat', () => {
     await user.click(within(after).getByRole('button', { name: 'Count it' }));
     expect(await within(test).findByText('counted by you')).toBeInTheDocument();
     expect(within(test).getAllByText('Got it').length).toBeGreaterThan(0);
-    expect(fake.calls.find((c) => c.path.endsWith('/count'))?.body).toEqual({ item_id: 'q-3', idea_id: 'k3', counted: true });
+    expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/kb/study/st-test/count')?.body)
+      .toEqual({ item_id: 'q-3', idea_id: 'k3', counted: true });
   });
 
   it('the chat stays free while the agent checks an open answer', async () => {

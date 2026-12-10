@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Button, Icon, Switch, TextField } from '../ui';
 import { shortTime } from '../ui/time';
 import { useServices, useSettings } from '../state/context';
@@ -29,14 +29,14 @@ const Reading = () => <span className="kb-muted" role="status">Reading…</span>
 /** Replace one skill of the list on screen with what the backend answered. */
 function usePutSkill() {
   const { settings } = useServices();
-  return (d: KbMeSkillDetail) => settings.setState((s) => {
+  return useCallback((d: KbMeSkillDetail) => settings.setState((s) => {
     if (!s.me.value || !('skills' in s.me.value)) { return {}; }
     const { text: _t, ...skill } = d;
     void _t;
     const known = s.me.value.skills.some((k) => k.id === d.id);
     const skills = known ? s.me.value.skills.map((k) => (k.id === d.id ? skill : k)) : [...s.me.value.skills, skill];
     return { me: { value: { ...s.me.value, skills }, error: null } };
-  });
+  }), [settings]);
 }
 
 /** Settings → Me → "Use Me in chats": the master switch (off = nothing of «Я» reaches any agent). */
@@ -137,25 +137,29 @@ function SkillEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const textId = useId();
 
-  const show = (d: KbMeSkillDetail) => {
+  const show = useCallback((d: KbMeSkillDetail) => {
     setSkill(d);
     setDraft({ title: d.title, description: d.description, text: d.text });
     putSkill(d);
-  };
-  const loadVersions = async () => {
+  }, [putSkill]);
+  const loadVersions = useCallback(async () => {
     try { setVersions((await meSkillVersions(client, id)).versions); } catch (error_) { setError(errorText(error_)); }
-  };
-  const load = async () => {
-    setReadError(null);
+  }, [client, id]);
+  const load = useCallback(async (isCurrent: () => boolean = () => true) => {
     try {
-      show(await readMeSkill(client, id));
+      const next = await readMeSkill(client, id);
+      if (!isCurrent()) { return; }
+      show(next);
       await loadVersions();
     } catch (error_) {
-      setReadError(errorText(error_));
+      if (isCurrent()) { setReadError(errorText(error_)); }
     }
-  };
-  // Read once per opened skill (`load` is recreated each render; the id is what matters).
-  useEffect(() => { void load(); }, [id]);
+  }, [client, id, show, loadVersions]);
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => { if (active) { void load(() => active); } });
+    return () => { active = false; };
+  }, [load]);
 
   const run = async (what: string, fn: () => Promise<void>) => {
     setBusy(what);
@@ -168,7 +172,7 @@ function SkillEditor({ id, onBack }: { id: string; onBack: () => void }) {
     return (
       <div className="kb-me__editor">
         {back}
-        {readError ? <Failed error={readError} retry={() => void load()} /> : <Reading />}
+        {readError ? <Failed error={readError} retry={() => { setReadError(null); void load(); }} /> : <Reading />}
       </div>
     );
   }

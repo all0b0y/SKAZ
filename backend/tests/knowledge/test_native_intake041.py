@@ -30,8 +30,6 @@ from skaz.knowledge.sources.native_intake041 import (
     validate_trusted_selection,
 )
 
-FIXTURES_DIR = Path(__file__).resolve().parents[3] / "electron" / "nativeIntake041" / "fixtures"
-
 
 def _minimal_pdf_bytes(text: str) -> bytes:
     writer = PdfWriter()
@@ -99,7 +97,10 @@ def test_classification_covers_new_041_and_existing_formats() -> None:
         classify_extension("folder.pdf/README")
 
 
-def test_real_disk_backed_image_fixtures_decode_including_heic(tmp_path: Path) -> None:
+def test_real_disk_backed_image_fixtures_decode_including_heic(
+    tmp_path: Path,
+    native_intake_fixtures: Path,
+) -> None:
     data_dir = tmp_path / "skaz-data"
     data_dir.mkdir()
 
@@ -109,7 +110,7 @@ def test_real_disk_backed_image_fixtures_decode_including_heic(tmp_path: Path) -
         ("sample-chart.webp", "webp", "image/webp"),
         ("sample-chart.heic", "heic", "image/heic"),
     ):
-        fixture_path = FIXTURES_DIR / name
+        fixture_path = native_intake_fixtures / name
         assert fixture_path.is_file(), f"Missing fixture {fixture_path}"
         head = fixture_path.read_bytes()[:64]
         assert sniff_image_format(head) == expected_fmt
@@ -148,10 +149,13 @@ def test_real_disk_backed_image_fixtures_decode_including_heic(tmp_path: Path) -
             assert (decoded_preview.width, decoded_preview.height) == (64, 48)
 
 
-def test_real_disk_backed_docx_fixture_extracts_structure_and_strips_vanished_runs(tmp_path: Path) -> None:
+def test_real_disk_backed_docx_fixture_extracts_structure_and_strips_vanished_runs(
+    tmp_path: Path,
+    native_intake_fixtures: Path,
+) -> None:
     data_dir = tmp_path / "skaz-data"
     data_dir.mkdir()
-    fixture_path = FIXTURES_DIR / "sample-note.docx"
+    fixture_path = native_intake_fixtures / "sample-note.docx"
     assert fixture_path.is_file()
 
     selection = TrustedFileSelection.from_raw(fixture_path, source="drop")
@@ -236,7 +240,10 @@ def test_existing_text_markdown_and_pdf_formats_are_preserved(tmp_path: Path) ->
         prepare_trusted_selection(TrustedFileSelection.from_raw(audio_path), data_dir=data_dir)
 
 
-def test_security_bounds_spoofing_malformed_and_path_access_rejections(tmp_path: Path) -> None:
+def test_security_bounds_spoofing_malformed_and_path_access_rejections(
+    tmp_path: Path,
+    native_intake_fixtures: Path,
+) -> None:
     data_dir = tmp_path / "skaz-data"
     data_dir.mkdir()
     hidden_dir = tmp_path / ".hidden"
@@ -244,7 +251,7 @@ def test_security_bounds_spoofing_malformed_and_path_access_rejections(tmp_path:
 
     # 1. Spoofed extension vs magic header
     spoofed_heic = tmp_path / "spoof.heic"
-    spoofed_heic.write_bytes((FIXTURES_DIR / "sample-chart.png").read_bytes())
+    spoofed_heic.write_bytes((native_intake_fixtures / "sample-chart.png").read_bytes())
     with pytest.raises(SourceRejected, match="HEIC"):
         prepare_trusted_selection(TrustedFileSelection.from_raw(spoofed_heic), data_dir=data_dir)
 
@@ -273,14 +280,14 @@ def test_security_bounds_spoofing_malformed_and_path_access_rejections(tmp_path:
 
     # 4. Symlink to hidden folder & file inside data_dir rejected
     secret_img = hidden_dir / "secret.png"
-    secret_img.write_bytes((FIXTURES_DIR / "sample-chart.png").read_bytes())
+    secret_img.write_bytes((native_intake_fixtures / "sample-chart.png").read_bytes())
     link_img = tmp_path / "alias.png"
     link_img.symlink_to(secret_img)
     with pytest.raises(SourceRejected, match="hidden"):
         validate_trusted_selection(TrustedFileSelection.from_raw(link_img), data_dir=data_dir)
 
     internal_img = data_dir / "internal.png"
-    internal_img.write_bytes((FIXTURES_DIR / "sample-chart.png").read_bytes())
+    internal_img.write_bytes((native_intake_fixtures / "sample-chart.png").read_bytes())
     with pytest.raises(SourceRejected, match="data folder"):
         validate_trusted_selection(TrustedFileSelection.from_raw(internal_img), data_dir=data_dir)
 
@@ -296,8 +303,8 @@ def test_security_bounds_spoofing_malformed_and_path_access_rejections(tmp_path:
         )
 
 
-def test_clipboard_image_intake_and_bounds() -> None:
-    png_bytes = (FIXTURES_DIR / "sample-chart.png").read_bytes()
+def test_clipboard_image_intake_and_bounds(native_intake_fixtures: Path) -> None:
+    png_bytes = (native_intake_fixtures / "sample-chart.png").read_bytes()
     prepared = prepare_clipboard_image(png_bytes, mime_type="image/png", file_name="Diagram")
     assert prepared.kind == "image"
     assert prepared.title == "Diagram"
@@ -315,14 +322,17 @@ def test_clipboard_image_intake_and_bounds() -> None:
         prepare_clipboard_image(png_bytes, mime_type="image/jpeg")
 
     # Verify PyAV really works on WebP bytes in-memory too
-    webp_bytes = (FIXTURES_DIR / "sample-chart.webp").read_bytes()
+    webp_bytes = (native_intake_fixtures / "sample-chart.webp").read_bytes()
     webp_prep = prepare_clipboard_image(webp_bytes, mime_type="image/webp")
     assert webp_prep.image_metadata is not None
     assert webp_prep.image_metadata.format_id == "webp"
     assert isinstance(av.__version__, str)
 
 
-def test_same_length_edit_detected_across_validation_parsing_and_preview(tmp_path: Path) -> None:
+def test_same_length_edit_detected_across_validation_parsing_and_preview(
+    tmp_path: Path,
+    native_intake_fixtures: Path,
+) -> None:
     data_dir = tmp_path / "skaz-data"
     data_dir.mkdir()
 
@@ -335,7 +345,7 @@ def test_same_length_edit_detected_across_validation_parsing_and_preview(tmp_pat
     docx_sha = hashlib.sha256(docx_orig).hexdigest()
 
     temp_png = tmp_path / "editable.png"
-    png_orig = (FIXTURES_DIR / "sample-chart.png").read_bytes()
+    png_orig = (native_intake_fixtures / "sample-chart.png").read_bytes()
     temp_png.write_bytes(png_orig)
     png_sha = hashlib.sha256(png_orig).hexdigest()
 

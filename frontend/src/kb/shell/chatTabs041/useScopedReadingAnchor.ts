@@ -34,7 +34,9 @@ export interface ScopedReadingAnchorHandle {
 
 interface BoundCaptureScope {
   chatId: string | null;
-  token: number | null;
+  ready: boolean;
+  hidden: boolean;
+  scrollRef: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -59,12 +61,10 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
   } = options;
 
   const scopeRef = useRef<ReturnType<typeof createAnchorScope> | null>(null);
-  if (!scopeRef.current) {
-    scopeRef.current = createAnchorScope();
-  }
+  const binding = useRef<{ owner: BoundCaptureScope; token: number } | null>(null);
 
   const boundScope = useMemo<BoundCaptureScope>(
-    () => ({ chatId, token: null }),
+    () => ({ chatId, ready, hidden, scrollRef }),
     [chatId, ready, hidden, scrollRef],
   );
 
@@ -83,29 +83,21 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
     captureOptions,
     restoreOptions,
   });
-  latestRef.current = {
-    chatId,
-    ready,
-    hidden,
-    pauseCapture,
-    boundScope,
-    getAnchor,
-    setAnchor,
-    stickRef,
-    defaultBottom,
-    captureOptions,
-    restoreOptions,
-  };
+  useLayoutEffect(() => {
+    scopeRef.current ??= createAnchorScope();
+    latestRef.current = { chatId, ready, hidden, pauseCapture, boundScope, getAnchor, setAnchor,
+      stickRef, defaultBottom, captureOptions, restoreOptions };
+  });
 
   const restoreNow = useCallback((): AnchorRestoreResult | null => {
     const cur = latestRef.current;
     const el = scrollRef.current;
-    const scope = scopeRef.current!;
-    if (!cur.chatId || !cur.ready || cur.hidden || !el) {
-      cur.boundScope.token = null;
+    const scope = scopeRef.current;
+    if (!scope || !cur.chatId || !cur.ready || cur.hidden || !el) {
+      binding.current = null;
       suppressSeqRef.current += 1;
       suppressScrollTopRef.current = null;
-      scope.clear();
+      scope?.clear();
       return null;
     }
     const token = scope.claim(cur.chatId);
@@ -117,7 +109,7 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
       { ...cur.restoreOptions, defaultBottom: cur.defaultBottom },
     );
     if (res) {
-      cur.boundScope.token = token;
+      binding.current = { owner: cur.boundScope, token };
       const suppressSeq = ++suppressSeqRef.current;
       suppressScrollTopRef.current = el.scrollTop;
       queueMicrotask(() => {
@@ -129,7 +121,7 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
         cur.stickRef.current = res.stickToBottom;
       }
     } else {
-      cur.boundScope.token = null;
+      binding.current = null;
     }
     return res;
   }, [scrollRef]);
@@ -138,17 +130,18 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
     (expectedChatId?: string | null): ReadingAnchor | null => {
       const cur = latestRef.current;
       const el = scrollRef.current;
-      const scope = scopeRef.current!;
-      if (!cur.chatId || !cur.ready || cur.hidden || cur.pauseCapture || !el) {
+      const scope = scopeRef.current;
+      const active = binding.current;
+      if (!scope || !cur.chatId || !cur.ready || cur.hidden || cur.pauseCapture || !el) {
         return null;
       }
-      if (boundScope.chatId !== cur.chatId || boundScope.token === null) {
+      if (cur.boundScope !== boundScope || active?.owner !== boundScope) {
         return null;
       }
       if (expectedChatId !== undefined && expectedChatId !== cur.chatId) {
         return null;
       }
-      const anchor = scope.captureIfCurrent(cur.chatId, boundScope.token, el, cur.captureOptions);
+      const anchor = scope.captureIfCurrent(cur.chatId, active.token, el, cur.captureOptions);
       if (!anchor) {
         return null;
       }
@@ -163,13 +156,13 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
 
   useLayoutEffect(() => {
     if (!chatId || !ready || hidden) {
-      boundScope.token = null;
+      binding.current = null;
       scopeRef.current?.clear();
       return undefined;
     }
     restoreNow();
     return () => {
-      boundScope.token = null;
+      binding.current = null;
       scopeRef.current?.clear();
     };
   }, [chatId, ready, hidden, boundScope, restoreNow]);
@@ -181,15 +174,17 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
     }
     const onScroll = () => {
       const cur = latestRef.current;
-      const scope = scopeRef.current!;
+      const scope = scopeRef.current;
+      const active = binding.current;
       if (
+        !scope ||
         cur.chatId !== chatId ||
         !cur.ready ||
         cur.hidden ||
         cur.pauseCapture ||
         scrollRef.current !== el ||
-        boundScope.token === null ||
-        !scope.isCurrent(chatId, boundScope.token)
+        active?.owner !== boundScope ||
+        !scope.isCurrent(chatId, active.token)
       ) {
         return;
       }
@@ -197,7 +192,7 @@ export function useScopedReadingAnchor(options: UseScopedReadingAnchorOptions): 
         return;
       }
       suppressScrollTopRef.current = null;
-      const anchor = scope.captureIfCurrent(chatId, boundScope.token, el, cur.captureOptions);
+      const anchor = scope.captureIfCurrent(chatId, active.token, el, cur.captureOptions);
       if (!anchor) {
         return;
       }

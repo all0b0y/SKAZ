@@ -176,11 +176,9 @@ function DeleteConnectionDialog({ open, onClose, onDelete }: { open: boolean; on
       </div>
       <footer className="kb-confirm__foot">
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="danger" busy={busy} onClick={async () => {
+        <Button variant="danger" busy={busy} onClick={() => {
           setBusy(true);
-          await onDelete();
-          setBusy(false);
-          onClose();
+          void onDelete().then(onClose, () => undefined).finally(() => setBusy(false));
         }}>Delete</Button>
       </footer>
     </Modal>
@@ -468,7 +466,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const { id: transcriptId, checking: checkingTranscript } = useNotesTranscript(shown);
   const targetKey = target.block_id ?? null;
   const focus = useReaderFocus(bodyRef, nonce, shown !== null || state.load === 'error', targetKey, checkingTranscript);
-  useScrollTarget(bodyRef.current, targetKey, nonce, state.load === 'ready', typeof focus === 'object');
+  useScrollTarget(bodyRef, targetKey, nonce, state.load === 'ready', typeof focus === 'object');
   return (
     <>
       <ReaderPanelHeader
@@ -505,10 +503,10 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                 { id: 'test', label: 'Make a test from this', icon: 'test' as const, onSelect: () => make('test', [{ type: 'page', id: page.id, title: page.title }]) },
               ] : []),
               { id: 'reload', label: 'Read the page again', icon: 'retry', onSelect: () => reload() },
-              ...(obsidian.open && page ? [{ id: 'obsidian', label: 'Open in Obsidian', icon: 'external' as const, onSelect: () => void obsidian.open!({ kind: 'page', id: page.id }) }] : []),
+              ...(obsidian.open && page ? [{ id: 'obsidian', label: 'Open in Obsidian', icon: 'external' as const, onSelect: () => void obsidian.open?.({ kind: 'page', id: page.id }) }] : []),
               ...(bridge.showInFinder && page ? [{ id: 'finder', label: 'Show in Finder', icon: 'folder' as const, onSelect: () => {
                 setFinderError(null);
-                void bridge.showInFinder!({ kind: 'page', id: page.id }).then(
+                void bridge.showInFinder?.({ kind: 'page', id: page.id }).then(
                   (ok) => { if (!ok) { setFinderError(FINDER_FAILED); } }, () => setFinderError(FINDER_FAILED));
               } }] : []),
               ...(page ? [

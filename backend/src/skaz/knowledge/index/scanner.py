@@ -160,12 +160,17 @@ def read_page(library: Library, path: Path) -> ScannedPage:
     )
 
 
+# True verifies every reused marker. A path set verifies previously unreadable materials and
+# materials inside a previously unreadable folder. False leaves the normal stamp fast path.
+ManifestVerification = bool | frozenset[str]
+
+
 def scan_library(library: Library, known: KnownPaths | None = None, *,
-                 stop: StopCheck | None = None) -> ScanResult:
+                 stop: StopCheck | None = None, verify_manifests: ManifestVerification = False) -> ScanResult:
     result = ScanResult(incremental=known is not None)
     known = known or KnownPaths()
     try:
-        _scan(library, known, result, stop)
+        _scan(library, known, result, stop, verify_manifests=verify_manifests)
     except OSError as error:
         where = error.filename or library.root
         raise LibraryUnavailable(
@@ -174,7 +179,8 @@ def scan_library(library: Library, known: KnownPaths | None = None, *,
     return result
 
 
-def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopCheck | None) -> None:
+def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopCheck | None, *,
+          verify_manifests: ManifestVerification) -> None:
     if not library.materials_dir.is_dir() or not library.wiki_dir.is_dir():
         raise LibraryUnavailable(f"The library layout is incomplete: {library.root}")
 
@@ -187,7 +193,9 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
     result.folder_paths = {entry.id: library.relative(entry.path) for entry in result.folders}
 
     materials_by_id: dict[str, list[ScannedMaterial]] = defaultdict(list)
+    verify_paths = verify_manifests if isinstance(verify_manifests, frozenset) else frozenset()
     for folder in result.folders:
+        verify_folder = verify_manifests is True or result.folder_paths[folder.id] in verify_paths
         try:
             names = sorted(os.listdir(folder.path))
         except OSError:
@@ -203,13 +211,23 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                     continue
                 if entry_kind(directory / ".skaz" / "material.json") != "file":
                     continue
-                previous = known.cached.get(library.relative(directory))
+                rel_dir = library.relative(directory)
+                previous = known.cached.get(rel_dir)
                 if previous is not None and previous[1] == folder.id:
                     mid, _, old_source, stamp = previous
                     path = library.root / old_source
                     preferred = directory / f'{directory.name}.md'
                     if ((preferred == path or not preferred.is_file()) and path.is_file()
                             and material_stamp(directory, path) == stamp):
+                        # A syncing marker can keep its file stamp and still fail a read.
+                        # Verify the marker without reading the source Markdown.
+                        if verify_folder or rel_dir in verify_paths:
+                            try:
+                                library.read_material_marker(directory)
+                            except OSError:
+                                # A syncing original still owns its cached ID; a duplicate
+                                # that happens to be readable must not replace it.
+                                result.unreadable.append(rel_dir)
                         result.reused.add(mid)
                         continue
                 files = library.load_material(directory, folder.id)
@@ -220,7 +238,7 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                 result.unreadable.append(library.relative(directory))
                 continue
             materials_by_id[files.manifest.id].append(ScannedMaterial(
-                files, library.relative(directory), library.relative(files.source_path),
+                files, rel_dir, library.relative(files.source_path),
             ))
     # A duplicate never displaces the still-readable indexed location.
     for mid in result.reused:

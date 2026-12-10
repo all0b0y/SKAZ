@@ -11,7 +11,8 @@ CREATE INDEX IF NOT EXISTS chat_pinned_order ON chat_threads(pinned,updated_at D
 """
 _FOLDER_ORDER = """
 CREATE INDEX IF NOT EXISTS folder_directory_order ON folders(
- CASE WHEN id='fld-inbox' THEN 0 WHEN id='fld-explore' THEN 1 WHEN system THEN 2 ELSE 3 END,name COLLATE NOCASE,id);
+ CASE WHEN id='fld-inbox' THEN 0 WHEN id='fld-explore' THEN 1 WHEN system THEN 2 ELSE 3 END,
+  name COLLATE NOCASE,id);
 """
 _DATE_QUEUE = """
 CREATE TABLE IF NOT EXISTS publication_pending(
@@ -32,7 +33,8 @@ UPGRADES = {2: _SECTION_INDEXES, 3: _FOLDER_ORDER, 4: _DATE_QUEUE}
 
 # One transaction: an interrupted upgrade leaves either the v5 FTS table or the complete new one.
 # Keep the indexed source row IDs intact. No original file, citation, chat or wiki is rewritten.
-SQL = """
+SQL = (
+    """
 BEGIN;
 CREATE INDEX IF NOT EXISTS material_chronology ON materials(created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS material_folder_chronology ON materials(folder_id, created_at DESC, id DESC);
@@ -68,7 +70,8 @@ CREATE TRIGGER IF NOT EXISTS material_access_move AFTER UPDATE OF folder_id ON m
  UPDATE folder_access SET n=n-1 WHERE id=old.folder_id;
  UPDATE folder_access SET n=n+1 WHERE id=new.folder_id; END;
 CREATE TRIGGER IF NOT EXISTS access_append AFTER INSERT ON fragments BEGIN
- UPDATE material_access SET n=n+1,span_ms=max(span_ms,coalesce(new.end_ms-new.start_ms,0)) WHERE id=new.material_id;
+ UPDATE material_access SET n=n+1,span_ms=max(span_ms,coalesce(new.end_ms-new.start_ms,0))
+  WHERE id=new.material_id;
 END;
 CREATE TRIGGER IF NOT EXISTS access_drop AFTER DELETE ON fragments BEGIN
  UPDATE material_access SET n=n-1 WHERE id=old.material_id;
@@ -84,4 +87,8 @@ CREATE TRIGGER fragments_fts_forget AFTER DELETE ON fragments BEGIN
 END;
 INSERT OR REPLACE INTO schema_versions(name,version) VALUES('library_access',1);
 COMMIT;
-""" + _SECTION_INDEXES + _FOLDER_ORDER + _DATE_QUEUE
+"""
+    + _SECTION_INDEXES
+    + _FOLDER_ORDER
+    + _DATE_QUEUE
+)

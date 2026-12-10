@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { errorText } from '../../api/client';
 import { Banner } from '../Banner';
@@ -77,15 +77,19 @@ export function BatchDeleteDialog({ open, title, count, preview, options, onClos
   const [body, setBody] = useState<ReactNode | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) { setBody(null); setLoadError(null); setBusy(false); }
+  }
+  const previewRef = useRef(preview);
+  useLayoutEffect(() => { previewRef.current = preview; }, [preview]);
   useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
+    if (!open) { return undefined; }
     let live = true;
-    setBody(null); setLoadError(null); setBusy(false);
-    preview().then((b) => { if (live) { setBody(b); } }, (error: unknown) => { if (live) { setLoadError(errorText(error)); } });
+    previewRef.current().then((b) => { if (live) { setBody(b); } }, (error: unknown) => { if (live) { setLoadError(errorText(error)); } });
     return () => { live = false; };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- read once per opening
+  }, [open]);
   const remove = async () => {
     setBusy(true);
     try { await onDelete(); }

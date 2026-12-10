@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { KbMaterialDisplay } from '../../api/kb/types.gen';
-import { errorText } from '../api/client';
+import { useState } from 'react';
+import { useLoad } from '../document/useLoad';
 import { useServices } from '../state/context';
 import { Button } from '../ui';
 
@@ -34,20 +33,11 @@ function DocumentContent({ content }: { content: string }) {
 
 export function MaterialContent({ id, title }: { id: string; title: string }) {
   const { client } = useServices();
-  const [data, setData] = useState<KbMaterialDisplay | null>(null);
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
   const [zoom, setZoom] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    setData(null);
-    setError('');
-    void client.call('GET /kb/materials/{material_id}/display', { path: { material_id: id } }).then(
-      (value) => { if (alive) { setData(value); } }, (error_: unknown) => { if (alive) { setError(errorText(error_)); } });
-    return () => { alive = false; };
-  }, [client, id, retry]);
-  if (error) {
-    return <p role="alert">{error} <Button size="sm" onClick={() => setRetry((n) => n + 1)}>Try again</Button></p>;
+  const { state, reload } = useLoad(id, () => client.call('GET /kb/materials/{material_id}/display', { path: { material_id: id } }));
+  const data = state.value;
+  if (state.load === 'error') {
+    return <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>;
   }
   if (!data) {
     return <p role="status" className="kb-muted">Opening material…</p>;

@@ -20,7 +20,11 @@ export function RenamePageDialog({ page, open, onClose, onDone }: {
   const [title, setTitle] = useState(page.title);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (open) { setTitle(page.title); setError(null); } }, [open, page.title]);
+  const [previous, setPrevious] = useState(() => ({ open, title: page.title }));
+  if (previous.open !== open || previous.title !== page.title) {
+    setPrevious({ open, title: page.title });
+    if (open) { setTitle(page.title); setError(null); }
+  }
   const save = async () => {
     const clean = title.trim();
     if (!clean) { setError('Enter a name.'); return; }
@@ -85,12 +89,14 @@ export function DeletePageDialog({ page, open, onClose }: { page: KbPage; open: 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previous, setPrevious] = useState(() => ({ open, client, id: page.id }));
+  if (previous.open !== open || previous.client !== client || previous.id !== page.id) {
+    setPrevious({ open, client, id: page.id });
+    if (open) { setPreview(null); setLoadError(null); setError(null); }
+  }
   useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
+    if (!open) { return undefined; }
     let live = true;
-    setPreview(null); setLoadError(null); setError(null);
     client.call('GET /kb/wiki/pages/{page_id}/delete-preview', { path: { page_id: page.id } }).then(
       (p) => { if (live) { setPreview(p); } },
       (error_: unknown) => { if (live) { setLoadError(errorText(error_)); } },

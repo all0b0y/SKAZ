@@ -83,7 +83,8 @@ void test('only opted-in overlays use glass and their text keeps 4.5:1 contrast 
     for (const base of ['milk', 'paper', 'slate', 'sand']) {
       await page.evaluate(({ theme, base }) => Object.assign(document.documentElement.dataset, { theme, base }), { theme, base });
       const styles = await page.evaluate(() => {
-        const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+        const root = document.documentElement;
+        const style = (selector: string) => getComputedStyle(root.querySelector(selector)!);
         const surface = (selector: string) => {
           const { backgroundColor, backdropFilter, boxShadow } = style(selector);
           return { backgroundColor, backdropFilter, boxShadow };
@@ -148,7 +149,10 @@ void test('narrow layouts keep every reader and overlay action visible', async (
     await page.setViewportSize({ width: width + 20, height: 640 });
     const bounds = await page.evaluate((width) => {
       document.querySelector<HTMLElement>('.kb-doc')!.style.width = `${width}px`;
+      const root = document.documentElement;
+      const assertInPage = (el: Element) => { if (!root.contains(el)) { throw new Error('Expected an attached reader element'); } };
       const box = (el: Element) => {
+        assertInPage(el);
         const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
         return { left, top, right, bottom, width, height };
       };

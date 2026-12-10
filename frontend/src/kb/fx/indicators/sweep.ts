@@ -25,7 +25,7 @@ export function callSweepDot(v: number) {
   return { radius: 0.8 + v * 0.4, alpha: 0.06 + 0.42 * v };
 }
 
-export function drawCallSweep(ctx: CanvasRenderingContext2D | null, points: ReadonlyArray<Pt>, w: number, t: number, colors: FxColors): void {
+export function drawCallSweep(ctx: Pick<CanvasRenderingContext2D, 'arc' | 'beginPath' | 'fill' | 'fillStyle'> | null, points: ReadonlyArray<Pt>, w: number, t: number, colors: FxColors): void {
   if (!ctx) { return; }
   const bx = stripBandX(t * CALL_SWEEP_SPEED, w);
   for (const [x, y] of points) {

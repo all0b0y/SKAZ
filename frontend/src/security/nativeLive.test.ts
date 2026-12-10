@@ -23,7 +23,7 @@ async function fixture(acknowledge = true, transcription = 'unavailable') {
     headers = request.headers.authorization;
     socket.on('message', (bytes, binary) => {
       if (binary) {
-        const frame = Buffer.from(bytes as Buffer);
+        const frame = Buffer.isBuffer(bytes) ? Buffer.from(bytes) : Array.isArray(bytes) ? Buffer.concat(bytes) : Buffer.from(bytes);
         frames.push(frame);
         if (acknowledge) { socket.send(JSON.stringify({ type: 'audio.saved', sequence: Number(frame.readBigUInt64BE()),
           saved_samples: Number(frame.readBigUInt64BE(8)) + frame.readUInt32BE(16), duplicate: false })); }

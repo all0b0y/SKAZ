@@ -70,9 +70,13 @@ def test_close_never_waits_long_for_a_stuck_write(ready: KnowledgeService) -> No
 
 def test_a_full_scan_stops_when_skaz_closes(ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch) -> None:
     for index in range(6):
-        files = ready.create_material(INBOX_ID, f"Lecture {index}", "text", [FragmentInput(text=f"Text {index}")])
+        files = ready.create_material(
+            INBOX_ID, f"Lecture {index}", "text", [FragmentInput(text=f"Text {index}")]
+        )
         # Unchanged materials no longer enter the slow source reader. Exercise an actual pending edit.
-        files.source_path.write_text(files.source_path.read_text().replace(f'Text {index}', f'Edited {index}'))
+        files.source_path.write_text(
+            files.source_path.read_text().replace(f"Text {index}", f"Edited {index}")
+        )
     real_load = library_module.Library.load_material
     loading = threading.Event()
 

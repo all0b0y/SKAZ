@@ -127,7 +127,7 @@ export class QuitController {
     if (hidden) { this.deps.hideWindow?.(); } else { this.deps.showWindow?.(); }
     this.pending = (async () => {
       let saved = false;
-      try { saved = await this.deps.saveBeforeQuit!(); } catch { /* explicit discard gate below */ }
+      try { saved = await this.deps.saveBeforeQuit?.() ?? false; } catch { /* explicit discard gate below */ }
       if (!saved) { this.deps.showWindow?.(); }
       if (!saved && !this.deps.confirmDiscard()) {
         this.phase = 'idle';

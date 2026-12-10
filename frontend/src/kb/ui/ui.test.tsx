@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { useRef, useState } from 'react';
+import { startTransition, Suspense, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,6 +9,42 @@ import {
 } from './index';
 import { boundaryFor, placePopup } from './geometry';
 import { MotionProvider } from './motion';
+import { Toast, TOAST_SHOW_MS } from './Toast';
+
+it('expires the visible toast through the committed callback during a suspended same-ID render', () => {
+  const committed = vi.fn();
+  const pending = vi.fn();
+  const attempted = vi.fn();
+  const toast = { id: 1, text: 'Visible toast' };
+  const suspended = new Promise<never>(() => { /* The update is never committed. */ });
+  function Barrier({ wait }: { wait: boolean }) {
+    if (wait) { attempted(); throw suspended; }
+    return null;
+  }
+  function View() {
+    const [wait, setWait] = useState(false);
+    return <>
+      <button type="button" onClick={() => startTransition(() => setWait(true))}>Start transition</button>
+      <Suspense fallback={null}>
+        <Toast toast={toast} onClose={wait ? pending : committed} />
+        <Barrier wait={wait} />
+      </Suspense>
+    </>;
+  }
+  vi.useFakeTimers();
+  const view = render(<View />);
+  try {
+    act(() => { screen.getByRole('button', { name: 'Start transition' }).click(); });
+    expect(attempted).toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Visible toast');
+    act(() => { vi.advanceTimersByTime(TOAST_SHOW_MS); });
+    expect(committed).toHaveBeenCalledTimes(1);
+    expect(pending).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
 
 // Where each concept's glyph comes from (animated-icons spec §3).
 const HUGE_CONCEPTS = ['chats', 'materials', 'bell', 'copy', 'retry', 'close', 'web', 'quote', 'mic', 'settings', 'search', 'more', 'pencil', 'chevronDown', 'stop', 'share', 'compass'];
@@ -19,6 +55,27 @@ function blurActiveElement() {
   if (!target || !('blur' in target) || typeof target.blur !== 'function') { throw new Error('Expected a focused element'); }
   HTMLElement.prototype.blur.call(target);
 }
+
+function FocusModalHarness() {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" onClick={() => setOpen(true)}>Open modal</button>
+    {open && <Modal open onClose={() => setOpen(false)} title="Choose a name" bare>
+      <input aria-label="Name" autoFocus />
+      <button type="button" onClick={() => setOpen(false)}>Done</button>
+    </Modal>}
+  </>;
+}
+
+it('restores the opener when a newly mounted modal auto-focuses a child', async () => {
+  const user = userEvent.setup();
+  render(<FocusModalHarness />);
+  const opener = screen.getByRole('button', { name: 'Open modal' });
+  await user.click(opener);
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+  await user.click(screen.getByRole('button', { name: 'Done' }));
+  expect(opener).toHaveFocus();
+});
 
 describe('Icon', () => {
   it('is decorative by default: hidden from assistive tech, not focusable, stroke 1.5 on a static glyph', () => {
@@ -338,12 +395,13 @@ describe('Switch and Segmented', () => {
     const user = userEvent.setup();
     const frames: Array<Array<Keyframe>> = [];
     const origAnimate = Element.prototype.animate;
-    Element.prototype.animate = vi.fn(function (this: Element, kf: Array<Keyframe> | PropertyIndexedKeyframes | null) {
+    const animate = vi.fn(function (this: Element, kf: Array<Keyframe> | PropertyIndexedKeyframes | null) {
       if (this.classList.contains('kb-seg__ind') && Array.isArray(kf)) {
         frames.push(kf);
       }
-      return { cancel: () => {}, finish: () => {}, play: () => {}, pause: () => {} } as unknown as Animation;
+      return { cancel: () => {}, finish: () => {}, play: () => {}, pause: () => {} };
     });
+    Object.defineProperty(Element.prototype, 'animate', { configurable: true, writable: true, value: animate });
     try {
       render(<LibrarySourceChoice />);
       const allBtn = screen.getByRole('radio', { name: 'All sources' });

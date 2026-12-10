@@ -35,15 +35,15 @@ export interface ClassifiedMaterialExtension {
   nativePreviewable: boolean;
 }
 
-const IMAGE_META: Record<string, { formatId: ImageFormat; mimeType: string; nativePreviewable: boolean }> = {
+const IMAGE_META = new Map(Object.entries({
   jpg: { formatId: 'jpeg', mimeType: 'image/jpeg', nativePreviewable: true },
   jpeg: { formatId: 'jpeg', mimeType: 'image/jpeg', nativePreviewable: true },
   png: { formatId: 'png', mimeType: 'image/png', nativePreviewable: true },
   webp: { formatId: 'webp', mimeType: 'image/webp', nativePreviewable: true },
   heic: { formatId: 'heic', mimeType: 'image/heic', nativePreviewable: false },
-};
+} satisfies Record<string, { formatId: ImageFormat; mimeType: string; nativePreviewable: boolean }>));
 
-const SPEECH_MIME: Record<string, string> = {
+const SPEECH_MIME = new Map(Object.entries({
   aac: 'audio/aac',
   aiff: 'audio/aiff',
   amr: 'audio/amr',
@@ -59,7 +59,7 @@ const SPEECH_MIME: Record<string, string> = {
   ogg: 'audio/ogg',
   wav: 'audio/wav',
   webm: 'video/webm',
-};
+}));
 
 const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1']);
 
@@ -121,7 +121,7 @@ export function classifyMaterialExtension(fileNameOrPath: string): ClassifiedMat
       mimeType: ext === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/vnd.apple.keynote',
       maxBytes: MAX_PDF_BYTES, isNew041: true, nativePreviewable: false };
   }
-  const img = IMAGE_META[ext];
+  const img = IMAGE_META.get(ext);
   if (img) {
     return {
       ext,
@@ -134,7 +134,7 @@ export function classifyMaterialExtension(fileNameOrPath: string): ClassifiedMat
       nativePreviewable: img.nativePreviewable,
     };
   }
-  const speechMime = SPEECH_MIME[ext];
+  const speechMime = SPEECH_MIME.get(ext);
   if (speechMime) {
     return {
       ext,
@@ -179,8 +179,7 @@ export function sniffImageHeader(head: Uint8Array): ImageFormat | null {
     return 'webp';
   }
   if (head.length >= 12 && asciiAt(head, 4, 4) === 'ftyp') {
-    const boxSize =
-      ((head[0]! << 24) | (head[1]! << 16) | (head[2]! << 8) | head[3]!) >>> 0;
+    const boxSize = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(0);
     if (boxSize === 0 || boxSize >= 12) {
       const limit = boxSize === 0 ? head.length : Math.min(head.length, boxSize);
       const major = asciiAt(head, 8, 4);

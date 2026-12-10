@@ -110,7 +110,7 @@ export function contrast(fg: Rgba, bg: Rgba): number {
 }
 
 /** OKLCH of an opaque colour. `h` is null for near-greys (chroma < 0.02), where hue means nothing. */
-export function oklch(c: Rgba): { l: number; c: number; h: number | null } {
+export function oklch(c: Rgba) {
   const r = lin(c.r);
   const g = lin(c.g);
   const b = lin(c.b);

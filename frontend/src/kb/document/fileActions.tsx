@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { Button, Icon } from '../ui';
 import { useServices } from '../state/context';
 import type { ObsidianFailure } from '../../api/bridge';
@@ -15,7 +14,7 @@ type ObsidianTarget = { kind: 'library' } | { kind: 'page'; id: string };
  * would overwrite the list otherwise). Without Obsidian it says so and links to the download page.
  * Null where the host can't do it (outside the desktop app).
  */
-export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promise<void>) | null; message: ReactNode } {
+export function useOpenInObsidian() {
   const { bridge } = useServices();
   const [state, setState] = useState<{ reason: ObsidianFailure; target: ObsidianTarget } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,7 +46,7 @@ export function useOpenInObsidian(): { open: ((target: ObsidianTarget) => Promis
     <span className="kb-inline-error kb-inline-error--flat" role="alert">Obsidian couldn’t be opened for this. Check that the library is connected.</span>
   ) : null;
   if (!bridge.openInObsidian) { return { open: null, message: null }; }
-  return { open: (target) => run(target, false), message };
+  return { open: (target: ObsidianTarget) => run(target, false), message };
 }
 
 /** Settings → Storage → Open in Obsidian: the library folder as an Obsidian vault. */

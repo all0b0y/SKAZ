@@ -47,7 +47,7 @@ beforeEach(() => {
     configurable: true,
     value(this: Element, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }) } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise<Animation>(() => { /* Intentionally remains pending. */ }) };
     },
   });
   const real = HTMLElement.prototype.getBoundingClientRect;

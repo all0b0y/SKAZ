@@ -67,7 +67,7 @@ export interface PixelColors {
  * One frame. `cover`: the cells the front has passed are painted (the old text disappears);
  * otherwise the cells the front has NOT passed yet stay painted (the new text appears).
  */
-export function drawPixelCover(ctx: CanvasRenderingContext2D | null, field: PixelField, w: number, h: number, threshold: number,
+export function drawPixelCover(ctx: Pick<CanvasRenderingContext2D, 'clearRect' | 'fillRect' | 'fillStyle'> | null, field: PixelField, w: number, h: number, threshold: number,
   cover: boolean, colors: PixelColors): void {
   if (!ctx) { return; }
   ctx.clearRect(0, 0, w, h);

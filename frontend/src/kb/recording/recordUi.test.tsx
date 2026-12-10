@@ -4,6 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
 import { docWorld } from '../test/fakeBridge';
 import type { CaptureCallbacks, CaptureEngine } from './capture';
+import { ApiClient } from '../../api/client';
+import type { BridgeApi, BridgeRequest } from '../../api/bridge';
+import { NativeAudioWriter } from '../../audio/nativeWriter';
 import { SystemAudioUnavailable } from '../../audio/recorder';
 import { SPEECH_BAR_W } from '../fx/indicators/speech';
 
@@ -32,6 +35,33 @@ async function start() {
 }
 
 const speech = (el: HTMLCanvasElement) => el.classList.contains('kb-fx-speech');
+
+it('sends the ordinary session update when stopping a paused native writer', async () => {
+  const requests: Array<BridgeRequest> = [];
+  const request: BridgeApi['request'] = async (input) => {
+    requests.push(input);
+    return { ok: false, status: 409, detail: 'Fixture refused stop' };
+  };
+  const openNative = vi.fn<BridgeApi['openNative']>(async () => ({ ok: true, status: 200, data: {
+    connection_id: 'fixture', sample_rate: 16_000, saved_samples: 0, next_sequence: 0, transcription: 'unavailable',
+  } }));
+  const sendNativeAudio = vi.fn<BridgeApi['sendNativeAudio']>();
+  const endNative = vi.fn<BridgeApi['endNative']>(async () => ({ ok: true, status: 200, data: {
+    saved_samples: 0, status: 'paused', transcription_complete: true,
+  } }));
+  const writer = new NativeAudioWriter(new ApiClient({ request, openNative, sendNativeAudio, endNative }), 'test session');
+
+  await writer.finish('pause');
+  expect(endNative).not.toHaveBeenCalled();
+  expect(requests).toEqual([]);
+  await writer.open(16_000);
+  await writer.finish('pause');
+  expect(endNative).toHaveBeenCalledExactlyOnceWith('test session', 'pause');
+  await expect(writer.finish('stop')).rejects.toThrow('Fixture refused stop');
+  expect(requests).toEqual([{
+    method: 'PATCH', path: '/sessions/test%20session', body: { status: 'stopped', flush_transcription: false },
+  }]);
+});
 
 describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–28)', () => {
   it('shows the last folder next to Record; the menu sets folder, microphone, mode and language', async () => {
@@ -78,10 +108,14 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     // A recording 2D context for the speech canvas only (36×14 css px); every other canvas keeps jsdom's null.
     const bars: Array<Array<number>> = [];
     const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn((...a: Array<number>) => { if (a[2] === SPEECH_BAR_W) { bars.at(-1)?.push(a[3]!); } }), fillStyle: '' };
-    const realGet = HTMLCanvasElement.prototype.getContext;
+    const realGet: (this: HTMLCanvasElement, context: string, options?: unknown) => RenderingContext | null = HTMLCanvasElement.prototype.getContext;
     const realRect = HTMLCanvasElement.prototype.getBoundingClientRect;
-    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, ...a: Array<unknown>) {
-      return speech(this) ? (ctx as never) : (realGet as (...x: Array<unknown>) => never).apply(this, a);
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      writable: true,
+      value(this: HTMLCanvasElement, context: string, options?: unknown) {
+        return speech(this) ? ctx : realGet.call(this, context, options);
+      },
     });
     const rect = vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLCanvasElement) {
       return speech(this) ? ({ width: 36, height: 14, left: 0, top: 0, right: 36, bottom: 14, x: 0, y: 0, toJSON: () => ({}) }) : realRect.apply(this);
@@ -101,7 +135,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
       eng.level(-70);
       expect(frame().every((h) => h === 2)).toBe(true);
     } finally {
-      getContext.mockRestore();
+      Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, writable: true, value: realGet });
       rect.mockRestore();
     }
   });

@@ -471,13 +471,18 @@ class Library:
                 return candidate
         raise NotFound("The material's source file is missing.")
 
+    @staticmethod
+    def read_material_marker(directory: Path) -> MaterialManifest:
+        """Validate a known marker, preserving filesystem errors for the scanner."""
+        try:
+            return MaterialManifest.model_validate(read_json(directory / MATERIAL_MANIFEST))
+        except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ValueError("Unreadable material manifest.") from error
+
     def load_material(self, directory: Path, folder_id: str) -> MaterialFiles:
         """Read one material directory; ``ValueError`` if its manifest is not valid."""
         marker = file_stamp(directory / MATERIAL_MANIFEST)
-        try:
-            manifest = MaterialManifest.model_validate(read_json(directory / MATERIAL_MANIFEST))
-        except (ValidationError, json.JSONDecodeError, UnicodeDecodeError) as error:
-            raise ValueError("Unreadable material manifest.") from error
+        manifest = self.read_material_marker(directory)
         source = self.source_file(directory, manifest)
         stamp = marker + '/' + file_stamp(source)
         fragments = read_source(source.read_text(encoding="utf-8"), manifest.fragments)

@@ -744,17 +744,17 @@ class SourceService:
 
     def _rollback_material(self, material_id: str, directory: Path) -> None:
         with contextlib.suppress(OSError, KnowledgeError), self.kb.writing():
-                library = self.kb.require()
-                area = library.root / STAGING_PATH
-                area.mkdir(parents=True, exist_ok=True)
-                doomed = area / f"rollback-{uuid4().hex}"
-                if directory.exists():
-                    os.rename(directory, doomed)
-                    shutil.rmtree(doomed, ignore_errors=True)
-                with self.kb.db.write() as connection:
-                    connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
-                    connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
-                    connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
+            library = self.kb.require()
+            area = library.root / STAGING_PATH
+            area.mkdir(parents=True, exist_ok=True)
+            doomed = area / f"rollback-{uuid4().hex}"
+            if directory.exists():
+                os.rename(directory, doomed)
+                shutil.rmtree(doomed, ignore_errors=True)
+            with self.kb.db.write() as connection:
+                connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
+                connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
+                connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
 
     # -- layer 3 bookkeeping ---------------------------------------------------
 

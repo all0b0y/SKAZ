@@ -106,8 +106,11 @@ class StudyShelf:
             connection.execute("INSERT INTO study_shelf(page_id,opened_at) SELECT p.id,? FROM pages p "
                                "WHERE p.kind IN ('deck','test') AND NOT EXISTS "
                                "(SELECT 1 FROM study_shelf s WHERE s.page_id=p.id)", (_stamp(now),))
-            connection.execute("UPDATE study_shelf SET archived_at=?,archived_by='auto' WHERE archived_at IS NULL "
-                               "AND opened_at <= ? AND page_id IN (SELECT id FROM pages WHERE kind='test')", (_stamp(now), limit))
+            connection.execute(
+                "UPDATE study_shelf SET archived_at=?,archived_by='auto' WHERE archived_at IS NULL "
+                "AND opened_at <= ? AND page_id IN (SELECT id FROM pages WHERE kind='test')",
+                (_stamp(now), limit),
+            )
 
     def _learned(self, page_id: str) -> bool:
         """Every card of the deck is learned; a deck that can't be read now is not said to be."""
@@ -145,37 +148,70 @@ class StudyShelf:
         counts = {'decks': 0, 'tests': 0, 'archived': 0}
         with self.db.read() as conn:
             for kind, archived, count in conn.execute(
-                "SELECT p.kind,s.archived_at IS NOT NULL,count(*) FROM pages p JOIN study_shelf s ON s.page_id=p.id "
-                "WHERE p.kind IN ('deck','test') GROUP BY p.kind,s.archived_at IS NOT NULL"):
+                "SELECT p.kind,s.archived_at IS NOT NULL,count(*) "
+                "FROM pages p JOIN study_shelf s ON s.page_id=p.id "
+                "WHERE p.kind IN ('deck','test') GROUP BY p.kind,s.archived_at IS NOT NULL"
+            ):
                 counts['archived' if archived else kind + 's'] += count
         return counts
 
-    def section(self, section: str, after_key: str | None, after_id: str | None, limit: int) -> list[ShelfEntry]:
+    def section(
+        self, section: str, after_key: str | None, after_id: str | None, limit: int
+    ) -> list[ShelfEntry]:
         self.sweep()
-        scope = "p.kind IN ('deck','test') AND s.archived_at IS NOT NULL" if section == 'archived' else 'p.kind=? AND s.archived_at IS NULL'
+        scope = (
+            "p.kind IN ('deck','test') AND s.archived_at IS NOT NULL"
+            if section == "archived"
+            else "p.kind=? AND s.archived_at IS NULL"
+        )
         args = [] if section == 'archived' else ['deck' if section == 'decks' else 'test']
         if after_id is not None and after_key is not None:
             scope += ' AND (p.title COLLATE NOCASE,p.id) > (?,?)'
             args.extend((after_key, after_id))
         with self.db.read() as conn:
-            rows = conn.execute('SELECT p.id,p.title,p.kind,s.* FROM pages p JOIN study_shelf s ON s.page_id=p.id '
-                                f'WHERE {scope} ORDER BY p.title COLLATE NOCASE,p.id LIMIT ?', (*args, limit)).fetchall()
+            rows = conn.execute(
+                "SELECT p.id,p.title,p.kind,s.* FROM pages p JOIN study_shelf s ON s.page_id=p.id "
+                f"WHERE {scope} ORDER BY p.title COLLATE NOCASE,p.id LIMIT ?",
+                (*args, limit),
+            ).fetchall()
             folders: dict[str, list[str]] = {row['id']: [] for row in rows}
             if folders:
                 marks = ','.join('?' * len(folders))
-                for page, folder in conn.execute(f'SELECT page_id,folder_id FROM page_folders WHERE page_id IN ({marks}) ORDER BY rowid', tuple(folders)):
+                for page, folder in conn.execute(
+                    f"SELECT page_id,folder_id FROM page_folders WHERE page_id IN ({marks}) ORDER BY rowid",
+                    tuple(folders),
+                ):
                     folders[page].append(folder)
         now = self._clock()
-        return [ShelfEntry(r['id'], r['kind'], r['title'], tuple(folders[r['id']]), r['opened_at'], r['archived_at'], r['archived_by'],
-                           self._suggests(r['id'], r['kind'], r, now)) for r in rows]
+        return [
+            ShelfEntry(
+                r["id"],
+                r["kind"],
+                r["title"],
+                tuple(folders[r["id"]]),
+                r["opened_at"],
+                r["archived_at"],
+                r["archived_by"],
+                self._suggests(r["id"], r["kind"], r, now),
+            )
+            for r in rows
+        ]
 
     def entry(self, page_id: str) -> ShelfEntry:
         page = self._page(page_id)
         self.sweep()
         with self.db.read() as conn:
             row = conn.execute('SELECT * FROM study_shelf WHERE page_id=?', (page_id,)).fetchone()
-        return ShelfEntry(page_id, page.kind, page.title, tuple(page.folders), row['opened_at'], row['archived_at'], row['archived_by'],
-                          self._suggests(page_id, page.kind, row, self._clock()))
+        return ShelfEntry(
+            page_id,
+            page.kind,
+            page.title,
+            tuple(page.folders),
+            row["opened_at"],
+            row["archived_at"],
+            row["archived_by"],
+            self._suggests(page_id, page.kind, row, self._clock()),
+        )
 
     def stored_archived_ids(self) -> set[str]:
         """Archived as last swept (reading it changes nothing)."""

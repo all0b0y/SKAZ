@@ -150,10 +150,10 @@ test('a denied microphone offers "Open System Settings", which opens the fixed m
   await expect.poll(() => app.evaluate(() => globalThis.openedUrls))
     .toEqual(['x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone']);
   // The renderer can only name a pane: a URL or an unknown pane opens nothing.
-  const refused = await page.evaluate(async () => {
-    const open = (window.skaz as unknown as { openSystemAudioSettings: (pane: string) => Promise<boolean> }).openSystemAudioSettings;
+  const refused = await page.evaluate(`(async () => {
+    const open = window.skaz.openSystemAudioSettings;
     return [await open('https://example.com'), await open('camera')];
-  });
+  })()`);
   expect(refused).toEqual([false, false]);
   expect(await app.evaluate(() => globalThis.openedUrls)).toHaveLength(1);
   await popover.getByRole('button', { name: 'OK' }).click();

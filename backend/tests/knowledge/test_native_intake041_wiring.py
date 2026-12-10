@@ -24,8 +24,6 @@ from skaz.knowledge.sources.native_intake041 import (
 )
 from skaz.knowledge.sources.service import SourceEvent, SourceService
 
-FIXTURES_DIR = Path(__file__).resolve().parents[3] / "electron" / "nativeIntake041" / "fixtures"
-
 
 @pytest.fixture
 def sources(ready: KnowledgeService) -> SourceService:
@@ -33,12 +31,12 @@ def sources(ready: KnowledgeService) -> SourceService:
 
 
 def test_source_service_imports_docx_and_images_into_real_library(
-    sources: SourceService, tmp_path: Path
+    sources: SourceService, tmp_path: Path, native_intake_fixtures: Path,
 ) -> None:
     events: list[SourceEvent] = []
     sources.subscribe(events.append)
 
-    docx_path = FIXTURES_DIR / "sample-note.docx"
+    docx_path = native_intake_fixtures / "sample-note.docx"
     docx_res = sources.add_file(docx_path, INBOX_ID, to_wiki=False, selection_source="picker")
     assert docx_res.status == "ready"
     assert docx_res.title == "Lecture Notes - KV Cache"
@@ -65,7 +63,7 @@ def test_source_service_imports_docx_and_images_into_real_library(
         ("sample-chart.webp", "webp", "image/webp"),
         ("sample-chart.heic", "heic", "image/heic"),
     ):
-        img_path = FIXTURES_DIR / name
+        img_path = native_intake_fixtures / name
         res = sources.add_file(img_path, INBOX_ID, selection_source="drop")
         assert res.status == "ready"
         detail = sources.kb.material(res.material_id)
@@ -102,7 +100,7 @@ def test_source_service_imports_docx_and_images_into_real_library(
 
 
 async def test_api_imports_docx_heic_clipboard_and_previews_without_auto_wiki(
-    kb_app: Any, kb_client: httpx.AsyncClient, tmp_path: Path
+    kb_app: Any, kb_client: httpx.AsyncClient, tmp_path: Path, native_intake_fixtures: Path,
 ) -> None:
     await kb_client.post("/kb/library", json={})
 
@@ -110,7 +108,7 @@ async def test_api_imports_docx_heic_clipboard_and_previews_without_auto_wiki(
     events: list[SourceEvent] = []
     kb_app.state.runtime.kb_sources.subscribe(events.append)
 
-    docx_path = FIXTURES_DIR / "sample-note.docx"
+    docx_path = native_intake_fixtures / "sample-note.docx"
     docx_resp = await kb_client.post(
         "/kb/materials/file",
         json={
@@ -127,7 +125,7 @@ async def test_api_imports_docx_heic_clipboard_and_previews_without_auto_wiki(
     assert docx_mat["status"] == "ready"
     assert events[-1] == SourceEvent("material_ready", docx_mat["id"], to_wiki=False)
 
-    heic_path = FIXTURES_DIR / "sample-chart.heic"
+    heic_path = native_intake_fixtures / "sample-chart.heic"
     heic_resp = await kb_client.post(
         "/kb/materials/file",
         json={
@@ -151,7 +149,7 @@ async def test_api_imports_docx_heic_clipboard_and_previews_without_auto_wiki(
     assert prev_resp.content.startswith(b"\x89PNG\r\n\x1a\n")
 
     # Clipboard image route accepts bounded PNG bytes
-    png_bytes = (FIXTURES_DIR / "sample-chart.png").read_bytes()
+    png_bytes = (native_intake_fixtures / "sample-chart.png").read_bytes()
     clip_resp = await kb_client.post(
         "/kb/materials/clipboard-image",
         params={"folder_id": INBOX_ID, "file_name": "Pasted chart"},
@@ -210,7 +208,7 @@ def _png_with_comment(base_png: bytes, comment: bytes) -> bytes:
 
 
 async def test_api_version_binding_rejects_same_length_edits_for_preview_import_and_storage(
-    kb_app: Any, kb_client: httpx.AsyncClient, tmp_path: Path
+    kb_app: Any, kb_client: httpx.AsyncClient, tmp_path: Path, native_intake_fixtures: Path,
 ) -> None:
     await kb_client.post("/kb/library", json={})
 
@@ -220,7 +218,7 @@ async def test_api_version_binding_rejects_same_length_edits_for_preview_import_
     docx_v1_sha = hashlib.sha256(docx_v1).hexdigest()
 
     temp_png = tmp_path / "diagram.png"
-    base_png = (FIXTURES_DIR / "sample-chart.png").read_bytes()
+    base_png = (native_intake_fixtures / "sample-chart.png").read_bytes()
     png_v1 = _png_with_comment(base_png, b"v1")
     temp_png.write_bytes(png_v1)
     png_v1_sha = hashlib.sha256(png_v1).hexdigest()

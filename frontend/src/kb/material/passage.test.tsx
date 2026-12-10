@@ -1,4 +1,5 @@
 import { act, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { baseWorld } from '../test/fakeBridge';
 import { renderKb } from '../test/renderKb';
@@ -15,5 +16,11 @@ it('opens a quoted segment directly without requesting the full recording', asyn
   await doc.findByText('turn 237', {selector:'mark'});
   expect(fake.calls.some((c) => c.path === `/kb/materials/${m.id}` && c.method === 'GET')).toBe(false);
   expect(doc.queryByText('Measured turn 1')).toBeNull();
-  expect(doc.getByRole('button', {name:'Open full material'})).toBeEnabled();
+  expect(fake.calls.filter((c) => c.method === 'GET' && c.path === `/kb/materials/${m.id}/passage`))
+    .toHaveLength(1);
+  expect(doc.getByText('Measured turn 235')).toBeVisible();
+  expect(doc.queryByText('Measured turn 234')).toBeNull();
+  await userEvent.click(doc.getByRole('button', { name: 'Open full material' }));
+  expect(await doc.findByText('Measured turn 1')).toBeVisible();
+  expect(fake.calls.filter((c) => c.method === 'GET' && c.path === `/kb/materials/${m.id}`)).toHaveLength(1);
 });

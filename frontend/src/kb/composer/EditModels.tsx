@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { KbAgent, KbAgentModel, KbModelChange } from '../../api/kb/types.gen';
 import type { EngineId } from '../api/names';
 import { Button, Icon, Modal, Switch } from '../ui';
@@ -33,14 +33,13 @@ export function EditModelsModal() {
   const list = useMemo(() => (agents ? ENGINE_ORDER.map((e) => agents.agents.find((a) => a.id === e)).filter((a): a is KbAgent => !!a) : []), [agents]);
 
   // Opened from the picker on the current agent (or a provider): start there; else the first with models.
-  useEffect(() => {
-    if (!open) { setPlace(null); setQuery(''); setError(null); return; }
-    if (place) { return; }
-    const start = list.find((a) => a.id === target?.engine && a.models.length > 0) ?? list.find((a) => a.models.length > 0);
-    if (!start) { return; }
-    const provider = target?.provider ?? sectionsOf(start)[0]?.provider.id;
-    if (provider) { setPlace({ engine: start.id, provider }); }
-  }, [open, target, list, place]);
+  if (!open && (place || query || error)) { setPlace(null); setQuery(''); setError(null); }
+  if (open && !place) {
+    const start = list.find((agent) => agent.id === target?.engine && agent.models.length > 0)
+      ?? list.find((agent) => agent.models.length > 0);
+    const provider = start && (target?.provider ?? sectionsOf(start)[0]?.provider.id);
+    if (start && provider) { setPlace({ engine: start.id, provider }); }
+  }
 
   const change = async (changes: Array<KbModelChange>) => {
     setError(null);

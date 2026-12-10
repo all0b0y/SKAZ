@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useReducedMotion } from 'motion/react';
 import { Icon } from '../ui';
@@ -50,10 +50,10 @@ function next(pile: Pile, action: PassAction, cardId: string | null, all: Array<
  * the last one skipped. «N left» counts the pile; the pass ends when it is empty. Practice modes still
  * write only Again (the backend). Reduced motion: nothing flies, the pile changes at once.
  */
-export function CardStack({ part, actions, onError, keys }: {
+export function CardStack({ part, actions, onError, registerKeys }: {
   part: KbStudyPart; actions: StudyActions; onError: (e: string | null) => void;
   /** The block's key handler slot: keys reach the focused block, not this inner element. */
-  keys: { current: ((event: React.KeyboardEvent) => void) | null };
+  registerKeys: (handler: (event: React.KeyboardEvent) => void) => () => void;
 }) {
   const { client } = useServices();
   const reduced = useReducedMotion() ?? false;
@@ -143,7 +143,7 @@ export function CardStack({ part, actions, onError, keys }: {
   });
 
   // Keys act on the focused block only (the composer and other fields keep theirs).
-  keys.current = (event: React.KeyboardEvent) => {
+  useLayoutEffect(() => registerKeys((event) => {
     const target = event.target;
     if (!isElement(target)) { return; }
     if (target.closest('input, textarea, [contenteditable="true"], [role="dialog"]')) { return; }
@@ -153,7 +153,7 @@ export function CardStack({ part, actions, onError, keys }: {
     else if (event.key === 'ArrowRight') { event.preventDefault(); skip(); }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); bringBack(); }
     else if (event.key === 'k' || event.key === 'K' || event.key === 'Enter') { event.preventDefault(); know(); }
-  };
+  }));
 
   // Dragging the top card: a press without moving flips it; far enough sideways, it goes under the pile.
   const drag = useRef<{ x: number; y: number; dx: number; dy: number; el: HTMLDivElement } | null>(null);
@@ -249,8 +249,7 @@ function CardFaces({ card, back, live, busy, onUnclear }: {
 }) {
   // The flip is CSS (rotateX 0.42 s; reduced motion: a 0.16 s cross-fade). Keep the faces in the DOM
   // so the turn is visible; the hidden face is out of the accessibility tree.
-  const [turned, setTurned] = useState(back);
-  useEffect(() => setTurned(back), [back]);
+  const turned = back;
   const agentBasis = isAgentBasis(card);
   return (
     <div className="kb-st-pc__in">

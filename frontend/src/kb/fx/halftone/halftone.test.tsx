@@ -41,7 +41,7 @@ describe('the halftone art', () => {
     const ctx = {
       fillStyle: '', beginPath: vi.fn(), fill: vi.fn(function (this: { fillStyle: string }) { fills.push(this.fillStyle); }),
       arc: vi.fn((_x: number, _y: number, r: number) => radii.push(r)),
-    } as unknown as CanvasRenderingContext2D;
+    };
     const colors = { ink: [10, 20, 30], accent: [200, 100, 50] } as const;
     expect(drawHalftone(ctx, dots, 0, colors)).toBe(0);
     expect(drawHalftone(ctx, dots, HALFTONE_DONE_S, colors)).toBe(dots.length);
@@ -64,7 +64,7 @@ beforeEach(() => {
     configurable: true,
     value(this: HTMLElement, frames: Array<Keyframe>, opts: KeyframeAnimationOptions) {
       played.push({ el: this, frames, opts });
-      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }) } as unknown as Animation;
+      return { cancel: vi.fn(), finished: new Promise(() => { /* Intentionally remains pending. */ }) };
     },
   });
 });
@@ -84,7 +84,8 @@ async function emptyApp(motion: MotionLevel) {
 describe('HalftoneReveal in the empty states', () => {
   it('full: the chat list’s empty state draws the art once (no icon, no dither field), then it is still', async () => {
     await emptyApp('full');
-    const empty = within(side('Chats')).getByText('No chats yet').closest('.kb-empty')!;
+    const empty = within(side('Chats')).getByText('No chats yet').closest<HTMLElement>('.kb-empty');
+    if (!empty) { throw new Error('Expected the material empty state'); }
     const art = empty.querySelector('.kb-empty__art')!;
     expect(art).toHaveAttribute('aria-hidden', 'true');
     expect(art.querySelector('canvas.kb-fx-halftone')).toBeInTheDocument();
@@ -128,9 +129,10 @@ describe('HalftoneReveal in the empty states', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => r.services.ui.getState().showCenter('materials'));
     const all = await screen.findByRole('region', { name: 'All materials' });
-    const empty = (await within(all).findByText('No materials yet')).closest('.kb-empty')!;
+    const empty = (await within(all).findByText('No materials yet')).closest<HTMLElement>('.kb-empty');
+    if (!empty) { throw new Error('Expected the material empty state'); }
     expect(empty.querySelector('.kb-empty__art:not(.kb-empty__art--compact) canvas')).toBeInTheDocument();
-    expect(within(empty as HTMLElement).getByRole('button', { name: 'Add material' })).toBeInTheDocument();
+    expect(within(empty).getByRole('button', { name: 'Add material' })).toBeInTheDocument();
   });
 
   // FIX2 S-L3: the materials panel's own «no materials» state has the art too.
@@ -140,7 +142,8 @@ describe('HalftoneReveal in the empty states', () => {
     renderKb({ world, prefs: { motion: 'full', section: 'materials' } });
     const mats = await screen.findByRole('region', { name: 'Materials' });
     await within(mats).findByRole('button', { name: /^All materials/ });
-    const empty = (await within(mats).findByText('No materials yet')).closest('.kb-empty')!;
+    const empty = (await within(mats).findByText('No materials yet')).closest<HTMLElement>('.kb-empty');
+    if (!empty) { throw new Error('Expected the material empty state'); }
     expect(empty).toBeTruthy();
     const art = empty.querySelector('.kb-empty__art--compact');
     expect(art?.querySelector('canvas')).toBeInTheDocument();
@@ -156,7 +159,8 @@ describe('HalftoneReveal in the empty states', () => {
     const empty = world.folders.find((f) => !world.materials.some((m) => m.folder_id === f.id));
     expect(empty).toBeTruthy();
     await act(() => r.services.library.getState().openFolder(empty!.id));
-    const state = (await within(mats).findByText('No materials in this folder')).closest('.kb-empty')!;
+    const state = (await within(mats).findByText('No materials in this folder')).closest<HTMLElement>('.kb-empty');
+    if (!state) { throw new Error('Expected the material empty state'); }
     expect(state.querySelector('.kb-empty__art--compact canvas')).toBeInTheDocument();
   });
 });

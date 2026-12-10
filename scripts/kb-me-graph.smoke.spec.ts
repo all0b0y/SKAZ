@@ -1,15 +1,37 @@
+import { execFile } from 'node:child_process';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { launchIsolatedSmoke } from './isolatedSmoke';
 import type {} from '../frontend/src/api/bridge';
 
 const instruction = 'When introducing a term, give one example.';
+const transcript = 'Synthetic legacy message remains readable.';
+const run = promisify(execFile);
+
+async function seedLegacyHistory(profile: string) {
+  const backend = resolve(__dirname, '../backend');
+  const { stdout } = await run(resolve(backend, '.venv/bin/python'), [
+    resolve(__dirname, 'kb-me-legacy-fixture.py'), profile,
+  ], {
+    cwd: backend,
+    env: { HOME: profile, TMPDIR: tmpdir(), PYTHONPATH: resolve(backend, 'src') },
+    timeout: 20_000,
+  });
+  const chatId = stdout.trim();
+  expect(chatId).toMatch(/^chat-[a-zA-Z0-9_-]+$/);
+  return chatId;
+}
 
 test('Settings Me uses the default graph over the Electron bridge', async () => {
   const testInfo = test.info();
   test.setTimeout(90_000);
-  const { app, close } = await launchIsolatedSmoke('skaz-me-graph-');
+  const first = await launchIsolatedSmoke('skaz-me-graph-', { keepProfile: true });
+  let close: (() => Promise<void>) | undefined = first.close;
   try {
-    const page = await app.firstWindow();
+    let page = await first.app.firstWindow();
     const welcome = page.getByRole('dialog', { name: 'Welcome to SKAZ' });
     await welcome.getByRole('button', { name: 'Next' }).click();
     await welcome.getByRole('button', { name: 'Skip' }).click();
@@ -18,25 +40,23 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     await welcome.getByRole('button', { name: 'Open SKAZ' }).click();
     await expect(welcome).toHaveCount(0);
 
-    const seeded = await page.evaluate(() => window.skaz.request<{ id: string }>({
-      method: 'POST', path: '/kb/chats', body: { title: 'Synthetic retention check' },
-    }));
-    if (!seeded.ok) { throw new Error('Could not create the isolated chat fixture'); }
-    await page.reload();
-    await page.getByRole('region', { name: 'Chats' }).getByRole('button', { name: /Synthetic retention check/ }).first().click();
+    await first.close();
+    close = undefined;
+    const chatId = await seedLegacyHistory(first.profile);
+    const reopened = await launchIsolatedSmoke('skaz-me-graph-', { profile: first.profile, keepProfile: true });
+    close = reopened.close;
+    page = await reopened.app.firstWindow();
+    await expect.poll(() => page.evaluate(() => window.skaz.getBackendStatus().then(({ phase }) => phase))).toBe('ready');
+
+    const history = await page.evaluate((id) => window.skaz.bbChat?.({ op: 'snapshot', chatId: id }), chatId);
+    expect(history).toEqual({ kind: 'legacy', chatId });
+    await page.getByRole('region', { name: 'Chats' })
+      .getByRole('button', { name: /Synthetic historical chat/ }).first().click();
     const openedChat = page.getByRole('region', { name: 'Chat', exact: true });
-    const more = openedChat.getByRole('button', { name: /^More for/ });
-    await more.click();
-    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
-    const deletion = page.getByRole('dialog', { name: 'Delete this chat?' });
-    const keep = deletion.getByRole('checkbox', { name: /learning counts in Me/ });
-    await expect(keep).toBeChecked();
-    await keep.uncheck();
-    await deletion.getByRole('button', { name: 'Delete', exact: true }).click();
-    await expect(deletion).toHaveCount(0);
-    await expect.poll(() => page.evaluate(async (id) => (
-      await window.skaz.request({ method: 'GET', path: `/kb/chats/${id}` })
-    ).status, seeded.data.id)).toBe(404);
+    await expect(openedChat.getByText(transcript, { exact: true })).toBeVisible();
+    await expect(openedChat.getByText('This conversation is read-only.')).toBeVisible();
+    const legacyWrite = await page.evaluate(() => window.skaz.request({ method: 'POST', path: '/kb/chats', body: {} }));
+    expect(legacyWrite.ok).toBe(false);
 
     await page.keyboard.press('Meta+,');
     const settings = page.getByRole('dialog', { name: 'Settings' });
@@ -104,6 +124,7 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     await expect(chat).not.toBeChecked();
     await expect(settings.getByText(instruction, { exact: true })).toHaveCount(0);
   } finally {
-    await close();
+    await close?.();
+    await rm(first.profile, { recursive: true, force: true, maxRetries: 60, retryDelay: 250 });
   }
 });

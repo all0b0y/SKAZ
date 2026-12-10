@@ -1,3 +1,4 @@
+import { isDom } from '../../../lib/isDom';
 import type { ChatFindResult, ChatMatch, ChatMatchRange, RenderedChatRun } from './findMatches';
 
 export interface RenderedChatTextRun extends RenderedChatRun {
@@ -24,12 +25,12 @@ function readMessageRuns(message: HTMLElement): Array<RenderedChatTextRun> {
   const runs: Array<RenderedChatTextRun> = [];
   let breakBefore = true;
   const walk = (node: Node, svgLabel: Element | null = null) => {
-    if (node instanceof view.Text) {
+    if (isDom(node, view.Text)) {
       if (!node.data || (breakBefore && !node.data.trim())) { return; }
       if (node.parentElement?.namespaceURI === SVG && !svgLabel) { return; }
       runs.push({ messageId, text: node.data, node, svgLabel, breakBefore });
       breakBefore = false;
-    } else if (node instanceof view.Element) {
+    } else if (isDom(node, view.Element)) {
       const tag = node.localName;
       const svg = node.namespaceURI === SVG;
       if (node.matches(SKIP) || (svg && SVG_METADATA.has(tag))) { return; }
@@ -40,7 +41,7 @@ function readMessageRuns(message: HTMLElement): Array<RenderedChatTextRun> {
         || (style.display !== '' && !style.display.startsWith('inline') && style.display !== 'contents');
       if (block) { breakBefore = true; }
       const label = svg && tag === 'text' ? node : svgLabel;
-      if (node instanceof view.HTMLDetailsElement && !node.open) {
+      if (isDom(node, view.HTMLDetailsElement) && !node.open) {
         const summary = node.querySelector(':scope > summary');
         if (summary) { walk(summary, label); }
       } else {
@@ -170,7 +171,7 @@ export function revealChatMatch(
     ?? origin?.getBoundingClientRect();
   for (let ancestor = origin; ancestor; ancestor = ancestor.parentElement) {
     const main = ancestor === scroll;
-    if (ancestor instanceof view.HTMLElement) {
+    if (isDom(ancestor, view.HTMLElement)) {
       const style = view.getComputedStyle(ancestor);
       const x = ancestor.scrollWidth > ancestor.clientWidth && (main || clipsOverflow(style.overflowX));
       const y = ancestor.scrollHeight > ancestor.clientHeight && (main || clipsOverflow(style.overflowY));

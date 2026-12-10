@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { Socket } from 'node:net';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertBbPeer } from './bbRuntime';

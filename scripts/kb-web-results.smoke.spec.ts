@@ -38,7 +38,8 @@ async function seed() {
   await page.evaluate(({ links }) => {
     const { world } = window.__kbFake;
     const c1 = world.chats.find((c) => c.id === 'c1')!;
-    const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    const now = Date.now();
+    const at = (min: number) => new Date(now - min * 60_000).toISOString();
     const q = 'А найди мне источник TOGAF в интернете и скинь ссылку';
     c1.title = 'TOGAF';
     c1.engine = 'codex';

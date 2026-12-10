@@ -68,7 +68,7 @@ export const GROVE_CROWNS: ReadonlyArray<{ readonly colour: FolderColour; readon
 
 /** Root pixels take the folder colours in turn (blue, purple, olive, blue, …), as in the mockup. */
 export function rootColour(index: number): FolderColour {
-  return FOLDER_COLOURS[index % FOLDER_COLOURS.length]!;
+  return FOLDER_COLOURS[index % FOLDER_COLOURS.length] ?? 'blue';
 }
 
 /** Deeper pixels are fainter (1 − 0.38·depth); the fade is quantised into this many bands. */

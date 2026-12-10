@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 // Pure main-process native intake policy, path scoping, and explicit selection registry.
 // Kept free of direct Electron imports so it is deterministically unit-tested.
 
@@ -56,23 +57,23 @@ export interface NativeIntakeDeps {
   newId?: () => string;
 }
 
-const CLIPBOARD_MIME_TO_FORMAT: Record<string, { formatId: ImageFormat; ext: string; nativePreviewable: boolean }> = {
+const CLIPBOARD_MIME_TO_FORMAT = new Map(Object.entries({
   'image/png': { formatId: 'png', ext: 'png', nativePreviewable: true },
   'image/jpeg': { formatId: 'jpeg', ext: 'jpg', nativePreviewable: true },
   'image/jpg': { formatId: 'jpeg', ext: 'jpg', nativePreviewable: true },
   'image/webp': { formatId: 'webp', ext: 'webp', nativePreviewable: true },
   'image/heic': { formatId: 'heic', ext: 'heic', nativePreviewable: false },
-};
+} satisfies Record<string, { formatId: ImageFormat; ext: string; nativePreviewable: boolean }>));
 
 function isAbsolutePath(rawPath: string): boolean {
   return rawPath.startsWith('/') || /^[A-Za-z]:[\\/]/.test(rawPath);
 }
 
 function hasHiddenSegment(rawPath: string): string | null {
-  const normalized = rawPath.replace(/\\/g, '/');
+  const normalized = rawPath.replaceAll('\\', '/');
   const parts = normalized.split('/').filter((p) => p.length > 0 && p !== '.');
-  if (parts.length === 0) { return 'Choose a file to add.'; }
-  const fileName = parts[parts.length - 1]!;
+  const fileName = parts.at(-1);
+  if (!fileName) { return 'Choose a file to add.'; }
   if (fileName.startsWith('.')) {
     return "Hidden files (their name starts with a dot) can't be added.";
   }
@@ -83,10 +84,13 @@ function hasHiddenSegment(rawPath: string): string | null {
   return null;
 }
 
+function normalizeDirectory(path: string): string {
+  return path.replaceAll('\\', '/').replace(/\/+$/, '');
+}
+
 function isInsideDir(candidate: string, parentDir: string): boolean {
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
-  const c = norm(candidate);
-  const d = norm(parentDir);
+  const c = normalizeDirectory(candidate);
+  const d = normalizeDirectory(parentDir);
   if (!d) { return false; }
   return c === d || c.startsWith(`${d}/`);
 }
@@ -348,22 +352,19 @@ async function validateDiskSelectionDraft(
     sha256 = fp.sha256;
   }
 
-  return {
-    ok: true,
-    draft: {
-      path: resolved,
-      name: displayName,
-      size: verifiedSize,
-      ...(sha256 ? { sha256 } : {}),
-      ext: classified.ext,
-      formatId: classified.formatId,
-      category: classified.category,
-      route: classified.route,
-      mimeType: classified.mimeType,
-      source,
-      nativePreviewable: classified.nativePreviewable,
-    },
+  const draft = {
+    path: resolved,
+    name: displayName,
+    size: verifiedSize,
+    ext: classified.ext,
+    formatId: classified.formatId,
+    category: classified.category,
+    route: classified.route,
+    mimeType: classified.mimeType,
+    source,
+    nativePreviewable: classified.nativePreviewable,
   };
+  return { ok: true, draft: sha256 ? { ...draft, sha256 } : draft };
 }
 
 export async function validateDiskSelection(
@@ -452,13 +453,12 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
       if (!payload || typeof payload !== 'object') {
         return { ok: false, reason: 'The pasted image is missing.' };
       }
-      const p = payload as { bytes?: unknown; mimeType?: unknown; suggestedName?: unknown };
-      const isCrossRealmAb = Object.prototype.toString.call(p.bytes) === '[object ArrayBuffer]';
+      const bytes = 'bytes' in payload ? payload.bytes : undefined;
       let view: Uint8Array;
-      if (p.bytes instanceof ArrayBuffer || isCrossRealmAb) {
-        view = new Uint8Array(p.bytes as ArrayBuffer);
-      } else if (ArrayBuffer.isView(p.bytes)) {
-        view = new Uint8Array(p.bytes.buffer, p.bytes.byteOffset, p.bytes.byteLength);
+      if (types.isArrayBuffer(bytes)) {
+        view = new Uint8Array(bytes);
+      } else if (ArrayBuffer.isView(bytes)) {
+        view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       } else {
         return { ok: false, reason: 'The pasted image is missing.' };
       }
@@ -468,8 +468,9 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
       if (view.byteLength > MAX_IMAGE_BYTES) {
         return { ok: false, reason: tooLargeMessage(MAX_IMAGE_BYTES) };
       }
-      const mime = typeof p.mimeType === 'string' ? p.mimeType.split(';', 1)[0]!.trim().toLowerCase() : '';
-      const meta = CLIPBOARD_MIME_TO_FORMAT[mime];
+      const mime = 'mimeType' in payload && typeof payload.mimeType === 'string'
+        ? (payload.mimeType.split(';', 1)[0] ?? '').trim().toLowerCase() : '';
+      const meta = CLIPBOARD_MIME_TO_FORMAT.get(mime);
       if (!meta) {
         return { ok: false, reason: `Unsupported clipboard image type (${mime || 'unknown'}).` };
       }
@@ -478,8 +479,9 @@ export function nativeIntakeHandlers(deps: NativeIntakeDeps) {
       if (detected !== meta.formatId) {
         return { ok: false, reason: `The pasted data doesn't match a valid ${meta.formatId.toUpperCase()} image.` };
       }
-      const rawName = typeof p.suggestedName === 'string' && p.suggestedName.trim()
-        ? baseName(p.suggestedName.trim()).replace(/\.\w+$/, '')
+      const suggestedName = 'suggestedName' in payload ? payload.suggestedName : undefined;
+      const rawName = typeof suggestedName === 'string' && suggestedName.trim()
+        ? baseName(suggestedName.trim()).replace(/\.\w+$/, '')
         : 'Screenshot';
       const selectionId = deps.newId ? deps.newId() : `sel-${randomUUID()}`;
       const selection: ClipboardImageSelection = {

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isElement } from '../../../lib/isDom';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, FocusEvent, RefObject, PointerEvent as ReactPointerEvent } from 'react';
 import { onScrollbar, usePointerSelection } from './pointerSelection';
 import type { PointerFeedback } from './pointerSelection';
@@ -109,7 +110,7 @@ function trackPointer() {
     return;
   }
   tracking = true;
-  document.addEventListener('pointerover', (event) => { hovered = event.target instanceof Element ? event.target : null; }, true);
+  document.addEventListener('pointerover', (event) => { hovered = isElement(event.target) ? event.target : null; }, true);
   document.addEventListener('pointerout', (event) => { if (!event.relatedTarget) { hovered = null; } }, true);
 }
 
@@ -117,15 +118,10 @@ function focusTarget(row: HTMLElement): HTMLElement {
   return row.querySelector<HTMLElement>('button:not([data-sel-ignore] button), a[href], [tabindex="0"]') ?? row;
 }
 
-function isSelectionElement(target: EventTarget | null): target is Element {
-  return target !== null && 'nodeType' in target && target.nodeType === Node.ELEMENT_NODE
-    && 'closest' in target && typeof target.closest === 'function';
-}
-
 // Space on a focused button would "click" it on key up: the toggle above already happened.
 const onKeyUp = (event: KeyboardEvent<HTMLElement>) => {
   const target = event.target;
-  if (!isSelectionElement(target)) { return; }
+  if (!isElement(target)) { return; }
   if (event.key === ' ' && target.closest('[data-sel-id]') && !target.closest(TEXT_ENTRY)) {
     event.preventDefault();
   }
@@ -134,48 +130,40 @@ const onKeyUp = (event: KeyboardEvent<HTMLElement>) => {
 export function useListSelection(options: ListSelectionOptions): ListSelection {
   const { ids, resetKey } = options;
   const opts = useRef(options);
-  opts.current = options;
+  useLayoutEffect(() => { opts.current = options; }, [options]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(EMPTY);
   const [choosing, setChoosing] = useState(false);
   const [reference, setReference] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const anchor = useRef<string | null>(null);
-  const listRef = useRef<HTMLElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
-  const setListRef = useCallback((el: HTMLElement | null) => { listRef.current = el; }, []);
 
   const reasonOf = useCallback((id: string) => opts.current.reasonNotSelectable?.(id) ?? null, []);
   const can = useCallback((id: string) => reasonOf(id) === null, [reasonOf]);
-  const available = ids.filter(can);
-  const availableKey = JSON.stringify(available);
-
-  // Rows that left the list (deleted, moved out, filtered) leave the selection too.
-  useEffect(() => {
-    const parsed: unknown = JSON.parse(availableKey);
-    if (!Array.isArray(parsed)) { throw new Error('Invalid selectable IDs'); }
-    const present = new Set(parsed.filter((id): id is string => typeof id === 'string'));
-    setSelected((s) => {
-      const keep = [...s].filter((id) => present.has(id) && can(id));
-      return keep.length === s.size ? s : new Set(keep);
-    });
-  }, [availableKey, can]);
-  // Another folder or filter: start over.
-  const firstReset = useRef(true);
-  useEffect(() => {
-    if (firstReset.current) { firstReset.current = false; return; }
+  const renderReason = (id: string) => options.reasonNotSelectable?.(id) ?? null;
+  const available = ids.filter((id) => renderReason(id) === null);
+  const [scope, setScope] = useState(() => resetKey);
+  if (!Object.is(scope, resetKey)) {
+    // Another folder or filter: start over.
+    setScope(() => resetKey);
     setSelected(EMPTY);
     setChoosing(false);
-    anchor.current = null;
-  }, [resetKey]);
+  } else if (selected.size > 0) {
+    // Rows that left the list (deleted, moved out, filtered) leave the selection too.
+    const present = new Set(available);
+    const keep = [...selected].filter((id) => present.has(id));
+    if (keep.length !== selected.size) { setSelected(new Set(keep)); }
+  }
+  useLayoutEffect(() => { anchor.current = null; }, [resetKey]);
 
   const ordered = useMemo(() => ids.filter((id) => selected.has(id)), [ids, selected]);
   const selectedRef = useRef(selected);
-  selectedRef.current = selected;
   const focusRef = useRef(focus);
-  focusRef.current = focus;
+  useLayoutEffect(() => { selectedRef.current = selected; }, [selected]);
+  useLayoutEffect(() => { focusRef.current = focus; }, [focus]);
   const pointer = usePointerSelection({
-    listRef, ids, selected, can, resetKey,
+    ids, selected, can, resetKey,
     onChange: (next, id, from) => {
       selectedRef.current = next;
       setSelected(next);
@@ -206,7 +194,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     }
     setSelected((s) => (ok.every((id) => s.has(id)) ? s : new Set([...s, ...ok])));
   }, [can]);
-  const { reset: resetPointer } = pointer;
+  const { reset: resetPointer, listRef, setListRef } = pointer;
   const clear = useCallback(() => {
     resetPointer();
     setSelected(EMPTY);
@@ -229,7 +217,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     if (row) {
       focusTarget(row).focus({ preventScroll: true });
     }
-  }, [can]);
+  }, [can, listRef]);
   const toggleSet = useCallback((chosen: ReadonlyArray<string>) => {
     setChoosing(true);
     const allowed = [...new Set(chosen)].filter((id) => opts.current.ids.includes(id) && can(id));
@@ -281,7 +269,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       if (!list || !hovered || !list.contains(hovered)) {
         return;
       }
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isElement(event.target) ? event.target : null;
       if (target?.closest(TEXT_ENTRY) || target?.closest('.kb-popover, .kb-modal-layer')) {
         return;
       }
@@ -296,25 +284,22 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [selectAllHere]);
+  }, [listRef, selectAllHere]);
 
   // While something is selected: a press outside the rows clears; Esc clears from anywhere.
   const selecting = choosing || selected.size > 0;
-  useEffect(() => {
-    if (!selecting) {
-      setReference(null);
-    }
-    else {
-      setReference((value) => value ?? focusRef.current ?? opts.current.ids.find(can) ?? null);
-    }
-  }, [selecting, can]);
+  const [wasSelecting, setWasSelecting] = useState(false);
+  if (wasSelecting !== selecting) {
+    setWasSelecting(selecting);
+    setReference(selecting ? focus ?? available[0] ?? null : null);
+  }
   useEffect(() => {
     if (!selecting) {
       return undefined;
     }
     const onDown = (event: PointerEvent) => {
       const list = listRef.current;
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isElement(event.target) ? event.target : null;
       if (!list || !target) {
         return;
       }
@@ -337,7 +322,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       if (event.key !== 'Escape' || event.defaultPrevented) {
         return;
       }
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isElement(event.target) ? event.target : null;
       if (target && (listRef.current?.contains(target) || target.closest(TEXT_ENTRY) || target.closest(KEEP))) {
         return;
       }
@@ -352,7 +337,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
       document.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('keydown', onKey);
     };
-  }, [selecting, clear]);
+  }, [selecting, clear, listRef]);
 
   const moveFocus = (id: string) => {
     setFocus(id);
@@ -374,7 +359,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
         return;
       }
       const target = event.target;
-      if (!isSelectionElement(target)) { return; }
+      if (!isElement(target)) { return; }
       if (target.closest('[data-sel-ignore]')) {
         return;
       }
@@ -402,7 +387,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     onContextMenu: (event) => {
       const handler = opts.current.onContextMenu;
       const target = event.target;
-      if (!isSelectionElement(target) || target.closest(`[data-sel-ignore], ${TEXT_ENTRY}`) || (!handler && !can(id))) {
+      if (!isElement(target) || target.closest(`[data-sel-ignore], ${TEXT_ENTRY}`) || (!handler && !can(id))) {
         return;
       }
       event.preventDefault();
@@ -423,7 +408,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const target = event.target;
-    if (!isSelectionElement(target) || !listRef.current?.contains(target)) { return; } // a portal (menu, tooltip) of something inside
+    if (!isElement(target) || !listRef.current?.contains(target)) { return; } // a portal (menu, tooltip) of something inside
     if (target.closest(TEXT_ENTRY)) {
       return;
     }
@@ -516,7 +501,7 @@ export function useListSelection(options: ListSelectionOptions): ListSelection {
     selectAll,
     deselectAll,
     targets,
-    reasonOf,
+    reasonOf: renderReason,
     rowProps,
     listProps,
     gridProps: { role: 'grid', 'aria-multiselectable': true },

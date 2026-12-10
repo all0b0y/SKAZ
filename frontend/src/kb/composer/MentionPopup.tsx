@@ -58,11 +58,12 @@ export function useMentions(query: string | null): { options: Array<MentionOptio
       return { icon: KIND_ICON[m.kind], folder: folders.find((f) => f.id === m.folder_id)?.name ?? 'material' };
     };
   }, [materials, folders]);
-  const [state, setState] = useState<{ options: Array<MentionOption>; loading: boolean; error: string | null }>({ options: [], loading: false, error: null });
+  const [lastQuery, setLastQuery] = useState(query);
+  const [state, setState] = useState<{ options: Array<MentionOption>; loading: boolean; error: string | null } | null>(null);
+  if (lastQuery !== query) { setLastQuery(query); setState(null); }
   useEffect(() => {
-    if (query === null) { setState({ options: [], loading: false, error: null }); return undefined; }
+    if (query === null) { return undefined; }
     let live = true;
-    setState({ options: [], loading: true, error: null });
     const timer = window.setTimeout(() => {
       client.call('GET /kb/mentions', { query: { q: query, limit: 8 } }).then(
         (res) => { if (live) { setState({ options: mentionOptions(res, lookup.current), loading: false, error: null }); } },
@@ -71,7 +72,7 @@ export function useMentions(query: string | null): { options: Array<MentionOptio
     }, 120);
     return () => { live = false; window.clearTimeout(timer); };
   }, [client, query]);
-  return state;
+  return lastQuery === query && state ? state : { options: [], loading: query !== null, error: null };
 }
 
 export function MentionPopup({ id, options, active, loading, error, onPick, onHover, onFiles }: {

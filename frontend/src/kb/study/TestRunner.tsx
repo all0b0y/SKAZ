@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { m } from 'motion/react';
 import { Button, Icon, Spinner } from '../ui';
 import { SPRING_SMALL } from '../ui/motion';
@@ -8,7 +8,7 @@ import { agentName } from '../chat/permission';
 import { NOT_FROM_MATERIALS, formatScore, isAgentBasis, isRightOption, studyApi } from './api';
 import type { KbStudyPart, KbStudyQuestion } from './api';
 import type { StudyActions } from './useStudy';
-import type { KbPermissionPart } from '../api/permissions';
+import { isElement } from '../../lib/isDom';
 import { OpenCompact, OpenReport, STATUS_WORD, statusOf } from './OpenReview';
 import { DiscussUnclear, UnclearMark } from './Unclear';
 import { useAskAgent } from './AskAgent';
@@ -33,19 +33,23 @@ function optionIndex(key: string): number | null {
  * not a fact. Wrong options are said to be made up by the agent once the answer is checked.
  * A/B/C… (or 1/2/3…) pick an option while the block has the focus and no text field does.
  */
-export function TestRunner({ part, actions, onError, keys }: {
+export function TestRunner({ part, actions, onError, registerKeys }: {
   part: KbStudyPart; actions: StudyActions; onError: (e: string | null) => void;
   /** The block's key handler slot: keys reach the focused block, not this inner element. */
-  keys: { current: ((event: React.KeyboardEvent) => void) | null };
+  registerKeys: (handler: (event: React.KeyboardEvent) => void) => () => void;
 }) {
   const { client } = useServices();
   const askAgent = useAskAgent(part);
   /** Picks option `i` of the question on screen (set by it; null when there is nothing to pick). */
   const pick = useRef<((index: number) => boolean) | null>(null);
+  const registerPick = useCallback((handler: (index: number) => boolean) => {
+    pick.current = handler;
+    return () => { if (pick.current === handler) { pick.current = null; } };
+  }, []);
   const [busy, setBusy] = useState<string | null>(null);
   /** A question looked at again from the result (the attempt is finished; nothing is sent). */
   const [review, setReview] = useState<number | null>(null);
-  useEffect(() => { if (!part.result) { setReview(null); } }, [part.result]);
+  if (!part.result && review !== null) { setReview(null); }
   const total = part.questions.length;
   const index = review ?? Math.min(part.position, Math.max(0, total - 1));
   const question = part.questions[index] ?? null;
@@ -66,16 +70,16 @@ export function TestRunner({ part, actions, onError, keys }: {
     void act('move', () => studyApi.move(client, part.id, { position: next }));
   };
 
-  keys.current = (event: React.KeyboardEvent) => {
-    const target = event.target as HTMLElement;
+  useLayoutEffect(() => registerKeys((event) => {
+    const target = event.target;
+    if (!isElement(target)) { return; }
     if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) { return; }
     if (event.metaKey || event.ctrlKey || event.altKey) { return; }
     const i = optionIndex(event.key);
     if (i !== null && pick.current?.(i)) { event.preventDefault(); }
-  };
+  }));
 
   if (part.result && review === null) {
-    pick.current = null;
     return <TestResult part={part} busy={busy}
       onRetake={(mistakes) => void act(mistakes ? 'mistakes' : 'retake', () => studyApi.retake(client, part.id, mistakes))}
       onReview={setReview} />;
@@ -88,7 +92,7 @@ export function TestRunner({ part, actions, onError, keys }: {
     <div className="kb-st-stage">
       <m.div key={question.id} className="kb-st-face kb-st-face--flat" initial={{ opacity: 0, x: 24 }}
         animate={{ opacity: 1, x: 0, transition: SPRING_SMALL }}>
-        <QuestionView key={question.id} part={part} question={question} busy={review !== null ? (busy ?? 'review') : busy} pick={pick}
+        <QuestionView key={question.id} part={part} question={question} busy={review !== null ? (busy ?? 'review') : busy} registerPick={registerPick}
           onAnswer={(body) => act('check', () => studyApi.answer(client, part.id, { item_id: question.id, ...body }))}
           onAskAgent={(text) => act('judge', () => studyApi.checkOpen(client, part.id, question.id, text))}
           onRecheck={(ideaId, words) => act('recheck', () => studyApi.recheck(client, part.id, question.id, ideaId, words))}
@@ -116,9 +120,9 @@ export function TestRunner({ part, actions, onError, keys }: {
 
 interface AnswerBody { choices?: Array<string>; text?: string }
 
-function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRecheck, onCount, onUnclear, onAsk }: {
+function QuestionView({ part, question, busy, registerPick, onAnswer, onAskAgent, onRecheck, onCount, onUnclear, onAsk }: {
   part: KbStudyPart; question: KbStudyQuestion; busy: string | null;
-  pick: { current: ((index: number) => boolean) | null };
+  registerPick: (handler: (index: number) => boolean) => () => void;
   onAnswer: (body: AnswerBody) => Promise<boolean>; onAskAgent: (text: string) => Promise<boolean>;
   onRecheck: (ideaId: string, words: string) => Promise<boolean>; onCount: (ideaId: string, counted: boolean) => void;
   onUnclear: () => void; onAsk: () => void;
@@ -128,22 +132,27 @@ function QuestionView({ part, question, busy, pick, onAnswer, onAskAgent, onRech
   const checked = !!response?.checked;
   const [picked, setPicked] = useState<Array<string>>(response?.choices ?? []);
   const [text, setText] = useState(response?.text ?? '');
-  useEffect(() => { if (response?.choices) { setPicked(response.choices); } }, [response?.choices]);
+  const [serverChoices, setServerChoices] = useState(response?.choices);
+  if (response?.choices !== serverChoices) {
+    setServerChoices(response?.choices);
+    if (response?.choices) { setPicked(response.choices); }
+  }
   const choose = (id: string) => {
     if (checked) { return; }
     setPicked((now) => (question.type === 'multi' ? (now.includes(id) ? now.filter((x) => x !== id) : [...now, id]) : [id]));
   };
-  const agent = agentName((part.engine ?? 'codex') as KbPermissionPart['engine']);
+  const { engine } = part;
+  const agent = agentName(engine === 'hermes' || engine === 'opencode' || engine === 'claude_code' ? engine : 'codex');
   const agentBasis = isAgentBasis(question);
   const multi = question.type === 'multi';
   const options = question.type === 'choice' || multi ? question.options : [];
   // The keyboard picks what a click would: nothing once checked or while a request runs.
-  pick.current = (index) => {
+  useLayoutEffect(() => registerPick((index) => {
     const option = options[index];
     if (!option || checked || busy) { return false; }
     choose(option.id);
     return true;
-  };
+  }));
 
   return (
     <>

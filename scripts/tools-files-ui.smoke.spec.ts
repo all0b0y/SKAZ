@@ -171,7 +171,7 @@ for (const theme of themes) { for (const width of sizes) {
 test('V4 the original remains downloadable when preview is unavailable', async ({ page }) => {
   await openRenderer(page, server.url, 820, 'dark');
   const bytes = Buffer.from([0, 125, 255, 17]);
-  page.on('pageerror', err => console.error('Result file renderer:', err.message));
+  page.on('pageerror', err => process.stderr.write(`Result file renderer: ${err.message}\n`));
   await page.evaluate(async encoded => {
     const h = window.__kbFake, chat = h.world.chats.find((c) => c.id === 'c1');
     if (!chat) { throw new Error('Missing fixture chat c1'); }

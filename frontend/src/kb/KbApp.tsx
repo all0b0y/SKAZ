@@ -58,10 +58,17 @@ function BackendGate({ children }: { children: ReactNode }) {
   const [gone, setGone] = useState(status?.phase === 'ready');
   const phase = status?.phase ?? 'starting';
   const failed = phase === 'error' || phase === 'stopped';
-  const previous = useRef(phase);
+  const [previousPhase, setPreviousPhase] = useState(phase);
   /** The service was up in this window once: a later failure is a stop, not a failed start (QA A16). */
-  const wasReady = useRef(phase === 'ready');
-  if (phase === 'ready') { wasReady.current = true; }
+  const [wasReady, setWasReady] = useState(phase === 'ready');
+  if (previousPhase !== phase) {
+    setPreviousPhase(phase);
+    if (phase === 'starting' && (previousPhase === 'error' || previousPhase === 'stopped')) {
+      setAttempt((n) => n + 1);
+    }
+    if (phase !== 'ready') { setGone(false); }
+    else { setWasReady(true); }
+  }
   useEffect(() => {
     if (!bridge.getBackendStatus) { return undefined; }
     let live = true;
@@ -72,18 +79,12 @@ function BackendGate({ children }: { children: ReactNode }) {
     return () => { live = false; off?.(); };
   }, [bridge]);
   useEffect(() => {
-    const before = previous.current;
-    previous.current = phase;
-    if (phase === 'starting' && (before === 'error' || before === 'stopped')) { setAttempt((n) => n + 1); }
-    if (phase !== 'ready') {
-      setGone(false);
-      return undefined;
-    }
+    if (phase !== 'ready') { return undefined; }
     const timer = window.setTimeout(() => setGone(true), GATE_FADE_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
   const retry = () => {
-    wasReady.current = false; // a failure after Try again is a failed start again
+    setWasReady(false); // a failure after Try again is a failed start again
     setStatus({ phase: 'starting' });
     void bridge.restartBackend?.().then((restarted) => {
       // Nothing to retry (the start had not failed after all): show where it really is.
@@ -104,14 +105,14 @@ function BackendGate({ children }: { children: ReactNode }) {
       {phase === 'ready' ? children : null}
       {phase === 'ready' && gone ? null : (
         <LoadingTree phase={failed ? 'error' : phase === 'ready' ? 'ready' : 'starting'} attempt={attempt}>
-          <Banner tone="error" title={wasReady.current || status?.stopped ? 'SKAZ’s local service stopped.' : 'SKAZ couldn’t start its local service.'}
+          <Banner tone="error" title={wasReady || status?.stopped ? 'SKAZ’s local service stopped.' : 'SKAZ couldn’t start its local service.'}
             actions={bridge.restartBackend || bridge.openLogsFolder ? (
               <>
                 {bridge.restartBackend && <Button variant="fill" icon="retry" onClick={retry}>Try again</Button>}
                 {bridge.openLogsFolder && <Button icon="folder" onClick={() => void bridge.openLogsFolder?.()}>Open logs folder</Button>}
               </>
             ) : undefined}>
-            {wasReady.current || status?.stopped ? 'Your materials, wiki and chats are safe on disk. Try again starts it again.' : status?.detail ?? ''}
+            {wasReady || status?.stopped ? 'Your materials, wiki and chats are safe on disk. Try again starts it again.' : status?.detail ?? ''}
           </Banner>
         </LoadingTree>
       )}

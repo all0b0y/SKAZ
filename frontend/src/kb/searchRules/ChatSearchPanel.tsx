@@ -1,3 +1,4 @@
+import { isElement, isNode } from '../../lib/isDom';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animate } from 'motion';
 import { useMotionLevel } from '../ui/motionLevel';
@@ -153,6 +154,8 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
   const rules = useMemo(() => chatId ? savedRules : settings ? newChatRules(settings, draftRules) : null,
     [chatId, savedRules, settings, draftRules]);
   const [open, setOpen] = useState(false);
+  const [previousChat, setPreviousChat] = useState(chatId);
+  if (previousChat !== chatId) { setPreviousChat(chatId); setOpen(false); }
   const [turns, setTurns] = useState(0);
   const button = useRef<HTMLButtonElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
@@ -183,17 +186,16 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
     window.addEventListener(OPEN_SEARCH_PANEL, ask);
     return () => window.removeEventListener(OPEN_SEARCH_PANEL, ask);
   }, [chatId]);
-  useEffect(() => { setOpen(false); }, [chatId]);
   useEffect(() => {
     if (!open) {
       return undefined;
     }
     const onMouseDown = (event: MouseEvent) => {
       const target = event.target;
-      if (!(target instanceof Node) || button.current?.contains(target) || panel.current?.contains(target)) {
+      if (!isNode(target) || button.current?.contains(target) || panel.current?.contains(target)) {
         return;
       }
-      if (target instanceof Element && target.closest('.kb-modal-layer')) {
+      if (isElement(target) && target.closest('.kb-modal-layer')) {
         return;
       }
       setOpen(false);

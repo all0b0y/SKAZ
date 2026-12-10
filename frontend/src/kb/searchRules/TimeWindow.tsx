@@ -44,9 +44,11 @@ export function splitWindow(parts: ReadonlyArray<KbMessagePart>): WindowSplit {
 }
 
 /** «Looking at 2024–2026» with a menu of other windows; a choice asks again (a new question). */
-export function TimeWindowChip({ window, disabled = false, now = new Date().getFullYear() }: { window: TimeWindow; disabled?: boolean; now?: number }) {
+export function TimeWindowChip({ window, disabled = false, now: fixedYear }: { window: TimeWindow; disabled?: boolean; now?: number }) {
   const { chats } = useServices();
   const [open, setOpen] = useState(false);
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const now = fixedYear ?? year;
   const [error, setError] = useState<string | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const ask = async (text: string) => {
@@ -71,7 +73,7 @@ export function TimeWindowChip({ window, disabled = false, now = new Date().getF
   return (
     <div className="kb-window">
       <button ref={anchor} type="button" className="kb-window__chip" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`Looking at ${window.from}–${window.to}. Change the time window`} onClick={() => setOpen((v) => !v)}>
+        aria-label={`Looking at ${window.from}–${window.to}. Change the time window`} onClick={() => { if (!open) { setYear(new Date().getFullYear()); } setOpen(!open); }}>
         <Icon name="clock" size={13} />Looking at {window.from}–{window.to}<Icon name="chevronDown" size={12} />
       </button>
       <Menu open={open} onClose={() => setOpen(false)} anchorRef={anchor} label="Time window" items={items} placement="bottom-start" />

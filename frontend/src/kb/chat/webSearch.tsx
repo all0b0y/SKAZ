@@ -314,7 +314,8 @@ function WebLinkRow({ link, undated = false }: { link: KbWebLink; undated?: bool
  */
 export function WebSearchChip({ chatId, messages }: { chatId: string; messages: ReadonlyArray<KbMessage> }) {
   const { client } = useServices();
-  const [grant, setGrant] = useState<KbChatWebSearch | null>(null);
+  const [current, setGrant] = useState<{ chatId: string; value: KbChatWebSearch | null } | null>(null);
+  const grant = current?.chatId === chatId ? current.value : null;
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -323,13 +324,14 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
   const decided = messages.flatMap((msg) => partsOf(msg)).filter((p) => p.type === 'web_search' && p.status !== 'pending').length;
 
   useEffect(() => {
-    if (!decided) { setGrant(null); return undefined; }
+    if (!decided) { return undefined; }
     let live = true;
-    chatWebSearch(client, chatId).then((g) => { if (live) { setGrant(g); } }, () => { if (live) { setGrant(null); } });
+    chatWebSearch(client, chatId).then((value) => { if (live) { setGrant({ chatId, value }); } },
+      () => { if (live) { setGrant({ chatId, value: null }); } });
     return () => { live = false; };
   }, [client, chatId, decided]);
 
-  if (!grant?.allowed) { return null; }
+  if (!decided || !grant?.allowed) { return null; }
   const since = grant.granted_at ? new Date(grant.granted_at) : null;
   const when = since && !Number.isNaN(since.getTime())
     ? since.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
@@ -338,7 +340,7 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
     setBusy(true);
     setError(null);
     try {
-      setGrant(await revokeChatWebSearch(client, chatId));
+      setGrant({ chatId, value: await revokeChatWebSearch(client, chatId) });
       setOpen(false);
     } catch (error_) {
       setError(errorText(error_));

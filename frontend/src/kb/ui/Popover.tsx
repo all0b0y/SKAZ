@@ -1,3 +1,4 @@
+import { isElement, isNode } from '../../lib/isDom';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,14 +21,9 @@ const GLIDE_SPRING = springEasing(0.26, 0); // SPRING_SMALL's feel, as in the de
 interface GlideBox { top: number; left: number; width: number; height: number }
 const glideTransform = (b: GlideBox) => `translate(${b.left}px, ${b.top}px)`;
 
-function isNodeTarget(target: EventTarget | null): target is Node {
-  return target !== null && 'nodeType' in target && typeof target.nodeType === 'number';
-}
-
 const usable = (row: HTMLElement) => row.getAttribute('aria-disabled') !== 'true' && !('disabled' in row && row.disabled);
 
-const typing = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
-  || (el instanceof HTMLElement && el.isContentEditable);
+const typing = (el: Element | null) => el?.matches('input, textarea') || (el && 'isContentEditable' in el && el.isContentEditable === true);
 
 /**
  * One highlight per menu (motion6 demo B1): it glides between rows as the pointer or the arrow keys
@@ -38,7 +34,7 @@ const typing = (el: Element | null) => el instanceof HTMLInputElement || el inst
 function useGlide(enabled: boolean, open: boolean) {
   const level = useMotionLevel();
   const levelRef = useRef<MotionLevel>(level);
-  levelRef.current = level;
+  useLayoutEffect(() => { levelRef.current = level; }, [level]);
   // AnimatePresence retains the old pointer handlers until the exit finishes.
   const openRef = useRef(open);
   useLayoutEffect(() => { openRef.current = open; }, [open]);
@@ -103,7 +99,7 @@ function useGlide(enabled: boolean, open: boolean) {
 
   const rowOf = (target: EventTarget | null): HTMLElement | null => {
     const pop = popOf();
-    if (!pop || !(target instanceof Element)) {
+    if (!pop || !isElement(target)) {
       return null;
     }
     const row = target.closest<HTMLElement>(GLIDE_ROW);
@@ -180,7 +176,7 @@ function useGlide(enabled: boolean, open: boolean) {
     el.style.height = `${b.height}px`;
   };
   const syncRef = useRef(sync);
-  syncRef.current = sync;
+  useLayoutEffect(() => { syncRef.current = sync; });
 
   // Rows come and go while the menu is open (search filters the model picker, a provider folds):
   // the highlight follows its row's new place at once, or leaves with it (FIX2 C-M1). Two paths,
@@ -235,8 +231,14 @@ function useGlide(enabled: boolean, open: boolean) {
     },
   } : {};
 
-  const reset = () => { cur.current = null; hovered.current = null; keyboard.current = false; pointerFocus.current = null; };
-  return { glideRef, handlers, reset };
+  useLayoutEffect(() => {
+    if (open) { return; }
+    cur.current = null;
+    hovered.current = null;
+    keyboard.current = false;
+    pointerFocus.current = null;
+  }, [open]);
+  return { glideRef, handlers };
 }
 
 export interface PopoverProps {
@@ -271,16 +273,16 @@ export function Popover({
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const level = useMotionLevel();
-  const { glideRef, handlers: glideHandlers, reset: resetGlide } = useGlide(glide, open);
-  if (!open) {
-    resetGlide();
-  }
+  const { glideRef, handlers: glideHandlers } = useGlide(glide, open);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  if (!open && pos !== null) {
+    setPos(null);
+  }
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useLayoutEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
   useLayoutEffect(() => {
-    if (!open) { setPos(null); return undefined; }
+    if (!open) { return undefined; }
     const anchor = anchorRef.current;
     const pop = ref.current;
     if (!anchor || !pop) {
@@ -324,7 +326,7 @@ export function Popover({
     }
     const onDown = (event: MouseEvent) => {
       const target = event.target;
-      if (isNodeTarget(target) && (ref.current?.contains(target) || anchorRef.current?.contains(target))) {
+      if (isNode(target) && (ref.current?.contains(target) || anchorRef.current?.contains(target))) {
         return;
       }
       onCloseRef.current();

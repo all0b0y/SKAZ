@@ -139,6 +139,32 @@ export function isLive(phase: RecPhase): boolean {
   return LIVE_STATES.has(phase);
 }
 
+/** What a stop that couldn't save everything says: what is lost for good, what is still kept. */
+function unsavedText(current: CaptureEngine | null, saved: boolean): string | null {
+  const lost = current?.lostMs?.() ?? 0;
+  if (lost > 0) {
+    return `The last ${spoken(lost)} of audio couldn’t be saved and are lost.`
+      + (saved ? '' : ' SKAZ keeps the rest of the unsaved audio and keeps trying to save it.');
+  }
+  return saved ? null : 'Some audio isn’t saved yet. SKAZ keeps it, keeps trying to save it, and will not quit silently.';
+}
+
+
+/** POST /kb/recordings/{id}/stop|pause until the backend has the stream ended (409 = still streaming). */
+async function settle(client: KbClient, sleep: (ms: number) => Promise<void>, materialId: string, action: 'stop' | 'pause') {
+  for (let i = 0; i < SETTLE_TRIES; i += 1) {
+    try {
+      const view = await client.call(action === 'stop' ? 'POST /kb/recordings/{material_id}/stop' : 'POST /kb/recordings/{material_id}/pause',
+        { path: { material_id: materialId } });
+      if (action === 'pause' || (view.recording_state !== 'processing' && view.status !== 'processing')) { return view; }
+    } catch (error) {
+      if (!(error instanceof KbApiError && error.status === 409)) { return; }
+    }
+    await sleep(1000);
+  }
+}
+
+
 export function createRecordingStore(deps: Deps): RecordingStore {
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   let engine: CaptureEngine | null = null;
@@ -176,17 +202,18 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       const previous = get().live;
       const since = previous && previous.material_id === materialId ? previous.after_seg : null;
       try {
-        const live = await deps.client.call('GET /kb/recordings/{material_id}/live', {
-          path: { material_id: materialId }, ...(since !== null ? { query: { since_seg: since } } : {}),
-        });
+        const path = { material_id: materialId };
+        const request = since === null ? { path } : { path, query: { since_seg: since } };
+        const live = await deps.client.call('GET /kb/recordings/{material_id}/live', request);
         if (get().phase !== 'recording' || get().materialId !== materialId) { return; }
         const known = get().liveFragments;
         const last = known.at(-1)?.seg ?? since ?? 0;
         const added = (live.fragments ?? []).filter((f) => f.seg > last);
-        set({
+        const update: Pick<RecordingData, 'stream' | 'live'> & Partial<Pick<RecordingData, 'liveFragments'>> = {
           stream: STREAM_STATES.find((s) => s === live.stream) ?? null, live,
-          ...(added.length ? { liveFragments: [...known, ...added] } : {}),
-        });
+        };
+        if (added.length) { update.liveFragments = [...known, ...added]; }
+        set(update);
       } catch {
         // A missed poll changes nothing on screen; the next one (1.5 s) catches up.
       }
@@ -236,20 +263,10 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         }
         // Saved, or out of retries: the material settles with what the backend has. Audio still
         // unsaved stays counted for the quit guard until SKAZ quits.
-        if (materialId) { await settle(materialId, 'stop'); }
+        if (materialId) { await settle(deps.client, sleep, materialId, 'stop'); }
         report();
         deps.onMaterialsChanged?.();
       })();
-    };
-
-    /** What a stop that couldn't save everything says: what is lost for good, what is still kept. */
-    const unsavedText = (current: CaptureEngine | null, saved: boolean): string | null => {
-      const lost = current?.lostMs?.() ?? 0;
-      if (lost > 0) {
-        return `The last ${spoken(lost)} of audio couldn’t be saved and are lost.`
-          + (saved ? '' : ' SKAZ keeps the rest of the unsaved audio and keeps trying to save it.');
-      }
-      return saved ? null : 'Some audio isn’t saved yet. SKAZ keeps it, keeps trying to save it, and will not quit silently.';
     };
 
     /** Recognition/capture stopped on its own: keep what is saved, settle, never continue alone. */
@@ -265,7 +282,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       // Unsaved audio must stay visible to the quit guard: report it before anything settles. The
       // stream stays open for the retries; keepSaving settles the material afterwards.
       if (!saved && current) { keepSaving(current, materialId); }
-      else if (materialId) { await settle(materialId, 'stop'); }
+      else if (materialId) { await settle(deps.client, sleep, materialId, 'stop'); }
       const loss = unsavedText(current, saved);
       set({
         phase: 'idle', elapsedMs: atMs,
@@ -274,23 +291,10 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       report();
     };
 
-    /** POST /kb/recordings/{id}/stop|pause until the backend has the stream ended (409 = still streaming). */
-    const settle = async (materialId: string, action: 'stop' | 'pause') => {
-      for (let i = 0; i < SETTLE_TRIES; i += 1) {
-        try {
-          const view = await deps.client.call(action === 'stop' ? 'POST /kb/recordings/{material_id}/stop' : 'POST /kb/recordings/{material_id}/pause',
-            { path: { material_id: materialId } });
-          if (action === 'pause' || (view.recording_state !== 'processing' && view.status !== 'processing')) { return view; }
-        } catch (error) {
-          if (!(error instanceof KbApiError && error.status === 409)) { return; }
-        }
-        await sleep(1000);
-      }
-    };
-
     const sources = () => {
       const o = get().options;
-      return { ...(o.deviceId ? { deviceId: o.deviceId } : {}), systemAudio: o.systemAudio };
+      const source = { systemAudio: o.systemAudio };
+      return o.deviceId ? { ...source, deviceId: o.deviceId } : source;
     };
 
     const begin = async (sessionId: string, sampleRate?: number, prepared?: CaptureEngine) => {
@@ -346,7 +350,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
       setOptions: async (patch) => {
         const before = get().options;
         set({ options: { ...before, ...patch } });
-        const update: Record<string, unknown> = {};
+        const update: Pick<LegacySettings, 'native_recording_mode' | 'translation_target_language' | 'input_device_id' | 'capture_system_audio'> = {};
         if (patch.mode !== undefined) { update.native_recording_mode = patch.mode; }
         if (patch.target !== undefined) { update.translation_target_language = patch.target; }
         if (patch.deviceId !== undefined) { update.input_device_id = patch.deviceId; }
@@ -395,7 +399,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
           engine = null;
           let cleanupError = '';
           if (materialId) {
-            const stopped = await settle(materialId, 'stop');
+            const stopped = await settle(deps.client, sleep, materialId, 'stop');
             if (stopped?.recording_state === 'stopped' && stopped.fragment_count === 0 && stopped.duration_ms === 0) {
               try {
                 await deps.client.call('DELETE /kb/materials/{material_id}', { path: { material_id: materialId } });
@@ -420,7 +424,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         tick(false);
         try {
           await engine.pause();
-          await settle(materialId, 'pause');
+          await settle(deps.client, sleep, materialId, 'pause');
           set({ phase: 'paused', elapsedMs: engine.elapsedMs() });
         } catch (error) {
           await fail(captureErrorText(error));
@@ -466,7 +470,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
           return false;
         }
         engine = null;
-        await settle(materialId, 'stop');
+        await settle(deps.client, sleep, materialId, 'stop');
         const lost = unsavedText(current, true);
         if (lost) {
           set({ phase: 'idle', bars: SILENT_BARS, startError: lost, startErrorWhen: 'stop-unsaved' });
@@ -477,13 +481,14 @@ export function createRecordingStore(deps: Deps): RecordingStore {
         // The capture graph never confirmed its last flush: what arrived is saved, the final
         // moment may be missing. The quit guard hears it, so SKAZ never quits over it silently.
         const complete = !(current?.incomplete?.() ?? false);
-        set({
+        const update: Pick<RecordingData, 'phase' | 'bars'> & Partial<Pick<RecordingData, 'startError' | 'startErrorWhen'>> = {
           phase: 'idle', bars: SILENT_BARS,
-          ...(complete ? {} : {
-            startError: 'The last moment of audio before stopping couldn’t be confirmed. Everything received is saved.',
-            startErrorWhen: 'stop-unconfirmed' as const,
-          }),
-        });
+        };
+        if (!complete) {
+          update.startError = 'The last moment of audio before stopping couldn’t be confirmed. Everything received is saved.';
+          update.startErrorWhen = 'stop-unconfirmed';
+        }
+        set(update);
         report();
         deps.onMaterialsChanged?.();
         return complete;
@@ -518,7 +523,7 @@ export function createRecordingStore(deps: Deps): RecordingStore {
           attempt += 1;
           await engine?.stop().catch(() => false);
           engine = null;
-          if (resumed) { await settle(materialId, 'stop'); }
+          if (resumed) { await settle(deps.client, sleep, materialId, 'stop'); }
           set({
             phase: 'idle', failure: kept, startError: resumed ? captureErrorText(error) : errorText(error), startErrorWhen: 'continue',
             startPermission: resumed ? capturePermission(error) : null, bars: SILENT_BARS,

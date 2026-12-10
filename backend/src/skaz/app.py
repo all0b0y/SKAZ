@@ -57,7 +57,9 @@ def create_app(
             # background: the app answers meanwhile and the library says "indexing" (Electron
             # gives the backend 30 s to answer /health; a large library takes longer to scan).
             if await disk_call(runtime.kb.open_connected):
-                scan = asyncio.create_task(disk_call(runtime.kb.rescan), name="kb-startup-scan")
+                scan = asyncio.create_task(
+                    disk_call(runtime.kb.rescan, verify_manifests=False), name="kb-startup-scan",
+                )
                 scan.add_done_callback(_log_scan_failure)
                 app.state.kb_startup_scan = scan
                 await asyncio.wait({scan}, timeout=STARTUP_SCAN_WAIT_S)

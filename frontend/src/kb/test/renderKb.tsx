@@ -2,7 +2,7 @@ import { render } from '@testing-library/react';
 import { KbApp } from '../KbApp';
 import { createServices } from '../state/context';
 import type { KbBridge } from '../state/context';
-import { PREFS_KEY } from '../state/prefs';
+import { PREFS_KEY, readPrefs } from '../state/prefs';
 import type { Prefs } from '../state/prefs';
 import type { CaptureFactory } from '../recording/capture';
 import { createFakeBridge } from './fakeBridge';
@@ -28,4 +28,17 @@ export function renderKb(options: {
   return { ...view, fake, services };
 }
 
-export const storedPrefs = (): Partial<Prefs> => JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<Prefs>;
+/** Keep the exact stored keys visible to tests, and verify that they decode to valid preferences. */
+function isStoredPrefs(raw: unknown, parsed: Prefs): raw is Partial<Prefs> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { return false; }
+  return Object.entries(parsed).every(([key, normalized]) => {
+    const stored = Object.getOwnPropertyDescriptor(raw, key);
+    return !stored || JSON.stringify(stored.value) === JSON.stringify(normalized);
+  });
+}
+
+export function storedPrefs(): Partial<Prefs> {
+  const raw: unknown = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}');
+  if (!isStoredPrefs(raw, readPrefs(localStorage))) { throw new Error('Invalid stored preferences in the fixture'); }
+  return raw;
+}

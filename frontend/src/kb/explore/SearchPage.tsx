@@ -146,19 +146,18 @@ export function SearchPage(props: SearchPageProps) {
 
   const setFilters = (next: FindingFilters) => { setFiltersState(next); writeFilters(next); };
 
-  const load = useCallback(async () => {
+  const load = useCallback(() => {
     const mine = ++generation.current;
-    try {
-      const res = await explore.search_findings(filtersQuery(search.id, filters));
+    return explore.search_findings(filtersQuery(search.id, filters)).then((res) => {
       if (mine !== generation.current) { return; }
       const list = res.groups.flatMap((g) => g.findings);
       setRows(list);
       // A paper the user is reading takes each fresh state the list reads (an import that landed, FX-2).
       setOpen((now) => (now ? list.find((f) => f.id === now.id) ?? now : now));
       setFailed(null);
-    } catch (error) {
+    }, (error: unknown) => {
       if (mine === generation.current) { setFailed(exploreIssue(error).message); }
-    }
+    });
   }, [explore, search.id, filters]);
 
   // New findings arrive while the search runs; a finished search is read once per change. Every count a
@@ -511,16 +510,13 @@ function ReaderHead({ f, busy, importing, folders, targetFolder, folderName, onC
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const createGeneration = useRef(0);
-  // Another paper takes the menus with it: nothing stays open across the switch.
-  useEffect(() => {
-    setFolderMenuOpen(false);
-    setMoveMenuOpen(false);
-    setCreatingFolder(false);
-    setCreating(false);
-    setNewFolderName('');
-    setCreateError(null);
-    return () => { createGeneration.current += 1; };
-  }, [f.id]);
+  const [previousPaper, setPreviousPaper] = useState(f.id);
+  if (previousPaper !== f.id) {
+    setPreviousPaper(f.id);
+    setFolderMenuOpen(false); setMoveMenuOpen(false); setCreatingFolder(false);
+    setCreating(false); setNewFolderName(''); setCreateError(null);
+  }
+  useEffect(() => () => { createGeneration.current += 1; }, [f.id]);
   // A menu is drawn in the page, so the paper's native view must not sit over it (as in Filters).
   useEffect(() => {
     onCovered(folderMenuOpen || moveMenuOpen);
@@ -660,7 +656,7 @@ function Filters({ filters, onChange, onCovered }: { filters: FindingFilters; on
   // A menu is drawn in the page, so the paper's native view must not sit over it.
   useEffect(() => { onCovered(menu !== null); }, [menu, onCovered]);
   const pick = (patch: Partial<FindingFilters>) => { onChange({ ...filters, ...patch }); setMenu(null); };
-  const year0 = new Date().getFullYear();
+  const [year0] = useState(() => new Date().getFullYear());
   const items = useMemo<Record<FilterKey, Array<MenuItem>>>(() => ({
     year: [
       { id: 'any', label: 'Any year', onSelect: () => pick({ year: 'any' }) },

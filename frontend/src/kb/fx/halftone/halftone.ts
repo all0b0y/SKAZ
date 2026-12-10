@@ -81,7 +81,7 @@ export function dotGrowth(t: number, d: number): number {
 export const dotRadius = (tone: number, s = 1): number => Math.max(R_MIN, R_MAX * tone) * s;
 
 /** Paint the art at time `t` (s): dots grown so far. Returns how many dots were drawn. */
-export function drawHalftone(ctx: CanvasRenderingContext2D, dots: ReadonlyArray<HalftoneDot>, t: number, colors: FxColors, s = 1): number {
+export function drawHalftone(ctx: Pick<CanvasRenderingContext2D, 'arc' | 'beginPath' | 'fill' | 'fillStyle'>, dots: ReadonlyArray<HalftoneDot>, t: number, colors: FxColors, s = 1): number {
   let n = 0;
   const ink = rgba(colors.ink, 0.72);
   const accent = rgba(colors.accent, 0.9);

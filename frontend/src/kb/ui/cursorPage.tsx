@@ -11,7 +11,7 @@ interface Controls { number: number; hasNext: boolean; loading: boolean; previou
 export function useCursorPage<T>(scope: string, revision: unknown, enabled: boolean,
   fetch: (cursor: PageCursor | undefined, limit: number) => Promise<Array<T>>, cursorOf: (last: T) => PageCursor) {
   const [nav, setNav] = useState<{ scope: string; trail: Array<PageCursor> }>({ scope, trail: [] });
-  useLayoutEffect(() => { setNav((previous) => previous.scope === scope ? previous : { scope, trail: [] }); }, [scope]);
+  if (nav.scope !== scope) { setNav({ scope, trail: [] }); }
   const trail = nav.scope === scope ? nav.trail : [];
   const cursor = trail.at(-1);
   const key = JSON.stringify([scope, cursor]);
@@ -38,9 +38,11 @@ export function useCursorPage<T>(scope: string, revision: unknown, enabled: bool
         return;
       }
       const rows = batch.slice(0, PAGE_SIZE);
-      const value = { rows, next: batch.length > PAGE_SIZE ? toCursor(rows[PAGE_SIZE - 1]!) : null };
+      const last = rows.at(-1);
+      const value = { rows, next: batch.length > PAGE_SIZE && last !== undefined ? toCursor(last) : null };
       pages.set(key, value);
-      if (pages.size > 2) { pages.delete(pages.keys().next().value!); }
+      const oldest = pages.keys().next();
+      if (pages.size > 2 && !oldest.done) { pages.delete(oldest.value); }
       publish({ key, value, loading: false });
     }, (error: unknown) => { if (active) { publish((prev) => ({ key, value: prev.key === key ? prev.value : undefined, error: errorText(error), loading: false })); } });
     return () => { active = false; };

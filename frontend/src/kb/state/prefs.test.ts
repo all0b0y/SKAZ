@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PREFS, PREFS_KEY, WIKI_OPEN_DEFAULT, createPrefsStore, readPrefs } from './prefs';
 
+const readSizes = (values: { textSize: string; chatTextSize?: string }) => readPrefs({ getItem: () => JSON.stringify(values) });
 const read = (wikiOpen: unknown) => readPrefs({ getItem: () => JSON.stringify({ wikiOpen }) }).wikiOpen;
 
 describe('Renderer prefs of the new interface', () => {
@@ -23,7 +24,6 @@ describe('Renderer prefs of the new interface', () => {
   });
 
   it('keeps the chat scale separate and uses its own default for older or invalid profiles', () => {
-    const readSizes = (values: object) => readPrefs({ getItem: () => JSON.stringify(values) });
     expect(readSizes({ textSize: 'l' })).toMatchObject({ textSize: 'l', chatTextSize: 'm' });
     expect(readSizes({ textSize: 's', chatTextSize: 'huge' })).toMatchObject({ textSize: 's', chatTextSize: 'm' });
     expect(readSizes({ textSize: 'l', chatTextSize: 's' })).toMatchObject({ textSize: 'l', chatTextSize: 's' });
