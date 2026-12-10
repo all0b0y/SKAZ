@@ -1,6 +1,8 @@
-// Synthetic ACP client for the real BB HTTP MCP bridge. It performs no model calls.
+// Synthetic ACP client for the real BB MCP bridge. It performs no model calls.
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
+
+import { readFromStdioProxy } from "./stdio-peer.mjs";
 
 const sessions = new Map();
 const write = (message) =>
@@ -42,6 +44,10 @@ async function callFixture(server, materialId) {
     return body.result;
   }
   await request("tools/list", {}, false);
+  return readFragment(request, materialId);
+}
+
+async function readFragment(request, materialId) {
   await request("initialize", {
     protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "skaz-spike", version: "1" },
   });
@@ -57,7 +63,7 @@ async function callFixture(server, materialId) {
   if (result.isError || typeof text !== "string" || !text.includes(ref) || !text.includes("00:00")) {
     throw new Error("Synthetic citation missing");
   }
-  return "SKAZ MCP HTTP PASS " + ref;
+  return ref;
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
@@ -66,7 +72,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     case "initialize":
       write({ id, result: {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: false, mcpCapabilities: { http: true } },
+        agentCapabilities: { loadSession: false, mcpCapabilities: { http: process.argv[2] !== "--stdio" } },
         agentInfo: { name: "skaz-s2-fixture", version: "1.0.0" },
       } });
       break;
@@ -90,14 +96,21 @@ for await (const line of createInterface({ input: process.stdin })) {
         if (!materialId) {
           throw new Error("Synthetic material not specified");
         }
-        const text = await callFixture(sessions.get(params.sessionId), materialId);
+        const server = sessions.get(params.sessionId);
+        const stdio = process.argv[2] === "--stdio";
+        const reference = stdio
+          ? await readFromStdioProxy(server, process.argv[3], process.argv[4], (rpc) => readFragment(rpc, materialId))
+          : await callFixture(server, materialId);
+        const text = `SKAZ MCP ${stdio ? "STDIO" : "HTTP"} PASS ${reference}`;
         write({ method: "session/update", params: {
           sessionId: params.sessionId,
           update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
         } });
         write({ id, result: { stopReason: "end_turn" } });
       } catch (error) {
-        const message = error instanceof Error && error.name === "Error" ? error.message : "Synthetic call failed";
+        const detail = error instanceof Error ? error.message.split("\n")[0] : "";
+        const message = /^(Unexpected |Missing |Synthetic |Proxy entry |MCP request |The packaged )/.test(detail)
+          ? detail : "Synthetic call failed";
         write({ id, error: { code: -32_603, message } });
       }
       break;

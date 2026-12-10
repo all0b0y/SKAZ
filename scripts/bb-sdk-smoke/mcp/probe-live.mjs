@@ -32,10 +32,12 @@ assert.equal(await realpath(runtime.entryPath), join(dirname(sdkFile), "bb-app.j
 assert.ok(Number.isSafeInteger(runtime.pid) && runtime.pid > 1, "Missing valid BB launcher PID");
 process.kill(runtime.pid, 0);
 const workspace = resolve(dataDir, "../Agent Workspace");
-const [option] = process.argv.slice(2);
-assert.ok(option === undefined || option === "--fresh", "Unknown probe argument");
+const options = process.argv.slice(2);
+assert.ok(options.every(value => value === "--fresh" || value === "--stdio"), "Unknown probe argument");
+const stdio = options.includes("--stdio");
 const pluginId = "skaz-mcp-spike";
-const provider = "acp-skaz-s2-fixture";
+const fixtureId = stdio ? "skaz-s2-stdio" : "skaz-s2-fixture";
+const provider = "acp-" + fixtureId;
 const manifest = JSON.parse(await readFile(join(pluginFolder, "package.json"), "utf8"));
 const pluginPath = "path:" + await realpath(pluginFolder);
 function verifyPlugin(plugin) {
@@ -55,10 +57,10 @@ try {
   if (prior) {
     verifyPlugin(prior);
   }
-  if (prior && option === "--fresh") {
+  if (prior && options.includes("--fresh")) {
     await sdk.plugins.remove({ pluginId });
   }
-  if (!prior || option === "--fresh") {
+  if (!prior || options.includes("--fresh")) {
     const plugin = await sdk.plugins.install({ source: pluginPath });
     verifyPlugin(plugin);
     assert.equal(plugin.status, "running");
@@ -71,8 +73,9 @@ try {
   const saved = Array.isArray(settings.values.customAgents) ? settings.values.customAgents
     : JSON.parse(settings.values.customAgents || "[]");
   const fixture = {
-    id: "skaz-s2-fixture", displayName: "SKAZ S2 synthetic ACP fixture",
-    command: process.execPath, args: [fixtureFolder + "/fixture-acp.mjs"],
+    id: fixtureId, displayName: "SKAZ S2 synthetic ACP fixture",
+    command: process.execPath, args: [fixtureFolder + "/fixture-acp.mjs",
+      ...(stdio ? ["--stdio", await realpath(process.env.SKAZ_BB_FIXTURE_EXECUTABLE), dirname(dirname(sdkFile))] : [])],
   };
   await sdk.plugins.updateSettings({
     pluginId: "provider-acp",
@@ -119,9 +122,9 @@ try {
   const terminal = await sdk.threads.events.wait({ threadId: thread.id, type: "turn/completed", waitMs: 15_000 });
   assert.equal(terminal?.data.status, "completed");
   const output = await sdk.threads.output({ threadId: thread.id });
-  assert.equal(output.output, "SKAZ MCP HTTP PASS " + materialId + ":seg-1");
-  process.stdout.write(JSON.stringify({ syntheticAcp: true, httpMcp: true, sourceLink: true,
-    missingGrantRejected: true, sdkDispatch: true, provider }) + "\n");
+  assert.equal(output.output, `SKAZ MCP ${stdio ? "STDIO" : "HTTP"} PASS ${materialId}:seg-1`);
+  process.stdout.write(JSON.stringify({ syntheticAcp: true, transport: stdio ? "stdio-proxy" : "http", sourceLink: true,
+    missingGrantRejected: stdio ? undefined : true, sdkDispatch: true, provider }) + "\n");
 } catch (error) {
   process.stderr.write(JSON.stringify({ stage, error: error.name, status: error.status,
     message: error.message?.slice(0, 180) }) + "\n");

@@ -262,11 +262,13 @@ def run_probe(electron, runtime, workdir, check_sdk_session, check_providers, ch
                     **cli_env,
                     "SKAZ_BB_SDK_FILE": str(package / "dist" / "index.js"),
                     "SKAZ_BB_FIXTURE_PYTHON": sys.executable,
+                    "SKAZ_BB_FIXTURE_EXECUTABLE": str(electron),
                     "PYTHONPATH": str(scripts.parents[1] / "backend" / "src"),
                     "PYTHONDONTWRITEBYTECODE": "1",
                 }
-                subprocess.run([*SANDBOX, fixture_node, scripts / "mcp" / "probe-live.mjs"],
-                               cwd=workdir, env=fixture_env, check=True, timeout=90)
+                for transport_args in ([], ["--stdio"]):
+                    subprocess.run([*SANDBOX, fixture_node, scripts / "mcp" / "probe-live.mjs", *transport_args],
+                                   cwd=workdir, env=fixture_env, check=True, timeout=90)
         finally:
             exited_gracefully = stop_session(process, launcher_only_first=True)
             if owns_ports and any(map(has_listener, (server_port, daemon_port))):

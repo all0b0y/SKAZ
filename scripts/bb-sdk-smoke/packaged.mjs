@@ -234,4 +234,3 @@ try {
   if (verified) { await rm(profileRoot, { recursive: true, force: true }); }
   else { process.stderr.write(`Failure diagnostics are in the disposable profile ${profileRoot}\n`); }
 }
-
