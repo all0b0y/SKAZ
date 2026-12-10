@@ -5,7 +5,7 @@
 // bridge can therefore only reach the loopback backend, nothing else.
 
 import type { BbStatus } from './bb';
-import type { BbChatRequest, BbChatResponse } from './bbChat';
+import type { BbChatRequest, BbChatResponse, BbLiveAssistantText } from './bbChat';
 import type { BbProviderRequest, BbProviderResult } from './bbProviders';
 import type { BbCapabilityRequest, BbCapabilityResponse } from './bbCapabilities';
 import type { NativeAudioMeta, NativeFailure, NativeOpened, NativeSaved, NativeStopped } from './nativeLive';
@@ -158,7 +158,7 @@ export type ObsidianFailure = 'not_installed' | 'unavailable' | 'obsidian_runnin
 
 export interface BridgeApi {
   bbWatch?(chatId: string | null): Promise<void>;
-  onBbChanged?(receive: (chatId: string) => void): () => void;
+  onBbChanged?(receive: (chatId: string, text?: BbLiveAssistantText) => void): () => void;
   bbExportItems?(request: KbExportItemsRequest): Promise<KbExportItemsResult>;
   bbStatus?(): Promise<BbStatus>;
   bbChat?(request: BbChatRequest): Promise<BbChatResponse>;

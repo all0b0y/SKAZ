@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { isBbProviderId } from '../../frontend/src/api/bbProviders';
 import { hasErrorCode } from '../bbRuntimePolicy';
@@ -26,8 +26,8 @@ function checkDirectory(directory: string): void {
   }
 }
 
-function grantPath(dataDir: string, threadId: string, create: boolean): string | null {
-  if (!isAbsolute(dataDir) || !ID.test(threadId)) { throw new Error('Invalid SKAZ grant location'); }
+function grantDirectory(dataDir: string, create: boolean): string | null {
+  if (!isAbsolute(dataDir)) { throw new Error('Invalid SKAZ grant location'); }
   checkDirectory(dataDir);
   const directory = join(dataDir, 'skaz-mcp-grants');
   try {
@@ -41,7 +41,17 @@ function grantPath(dataDir: string, threadId: string, create: boolean): string |
     if (!create && hasErrorCode(error, 'ENOENT')) { return null; }
     throw error;
   }
-  return join(directory, `${createHash('sha256').update(threadId).digest('hex')}.json`);
+  return directory;
+}
+
+function grantFilename(threadId: string): string {
+  return `${createHash('sha256').update(threadId).digest('hex')}.json`;
+}
+
+function grantPath(dataDir: string, threadId: string, create: boolean): string | null {
+  if (!ID.test(threadId)) { throw new Error('Invalid SKAZ grant location'); }
+  const directory = grantDirectory(dataDir, create);
+  return directory ? join(directory, grantFilename(threadId)) : null;
 }
 
 function readRecord(file: string) {
@@ -104,4 +114,18 @@ export function removeSkazMcpGrant(dataDir: string, threadId: string, grant?: st
   const file = grantPath(dataDir, threadId, false);
   if (!file) { return; }
   if (grant === undefined || readRecord(file)?.grant === grant) { rmSync(file, { force: true }); }
+}
+
+/** Remove only valid SKAZ artifacts from the private, non-symlink grant directory. */
+export function invalidateSkazMcpGrants(dataDir: string): void {
+  const directory = grantDirectory(dataDir, false);
+  if (!directory) { return; }
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/u.test(entry.name)) { continue; }
+    const file = join(directory, entry.name);
+    const record = readRecord(file);
+    if (typeof record?.threadId !== 'string' || !ID.test(record.threadId) || grantFilename(record.threadId) !== entry.name
+      || typeof record.grant !== 'string' || !TOKEN.test(record.grant)) { continue; }
+    rmSync(file, { force: true });
+  }
 }

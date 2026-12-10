@@ -3,6 +3,8 @@ import { expect, it, vi } from 'vitest';
 import type { BbChatRequest, BbChatResponse } from '../../api/bbChat';
 import type { BbCapabilityRequest, BbCapabilityResponse, BbNativeInteraction } from '../../api/bbCapabilities';
 import type { KbChat, KbMessage } from '../../api/kb/types.gen';
+import { createLiveAssistantText } from '../../../../electron/bb/chatLiveText';
+import type { KbBridge } from '../state/context';
 import { chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 
@@ -69,4 +71,51 @@ it('keeps ordered text and tool chips in one answer and moves the sole native ap
   await waitFor(() => expect(screen.queryByRole('article', approvalName)).toBeNull());
   expect(bbCapability).toHaveBeenCalledWith({ op: 'interactions.resolve', chatId: chat.id,
     interactionId: approval.id, decision: 'deny' });
+});
+
+it('renders two separate native prose updates in one active bubble before its settled snapshot', async () => {
+  const world = chatWorld();
+  const known = world.chats.find(({ id }) => id === 'c1');
+  const question = known?.messages.find(({ role }) => role === 'user');
+  if (!known || !question) { throw new Error('Missing turn fixture'); }
+  let chat: KbChat = { ...known, id: 'live-prose', engine: 'opencode', title: 'Live prose',
+    state: 'answering', cursor: 7, messages: [question] };
+  let changed: Parameters<NonNullable<KbBridge['onBbChanged']>>[0] | undefined;
+  const bbChat = async (request: BbChatRequest): Promise<BbChatResponse> => {
+    if (request.op === 'list') { return { kind: 'list', chats: [chat], boundChatIds: [chat.id] }; }
+    if (request.op !== 'snapshot') { throw new Error('Unexpected chat request'); }
+    return { kind: 'snapshot', source: 'bb', archived: false, older: null, chat };
+  };
+  const { services } = renderKb({ world, bridge: { bbChat, onBbChanged(receive) { changed = receive; return () => {}; } } });
+  await act(async () => { services.chats.getState().open(chat.id); });
+  const region = screen.getByRole('log', { name: 'Conversation' });
+  const raw = createLiveAssistantText('thread-test');
+  const handle = (type: string, seq: number, data: unknown = {}) => raw.accept({ threadId: 'thread-test',
+    scope: { kind: 'turn', turnId: 'foreground-turn' }, type, seq, data, createdAt: 18_000 + seq });
+  handle('turn/started', 6);
+  handle('item/started', 7, { item: { type: 'agentMessage', id: 'prose' } });
+  handle('item/agentMessage/delta', 8, { itemId: 'prose', delta: 'First native words' });
+  act(() => { changed?.(chat.id, raw.snapshot()); });
+  const answer = within(region).getByRole('article', { name: 'Answer' });
+  expect(answer).toHaveTextContent('First native words');
+  expect(answer).toHaveAttribute('data-state', 'streaming');
+  // A trailing line is absent from the SDK timeline until the item settles.
+  await act(async () => { await services.chats.getState().load(chat.id); });
+  expect(within(region).getByRole('article', { name: 'Answer' })).toBe(answer);
+  expect(answer).toHaveTextContent('First native words');
+  await new Promise<void>((resolve) => { setTimeout(resolve, 130); });
+  handle('item/agentMessage/delta', 9, { itemId: 'prose', delta: ' then their continuation' });
+  act(() => { changed?.(chat.id, raw.snapshot()); });
+  expect(answer).toHaveTextContent('First native words then their continuation');
+  expect(answer).toHaveAttribute('data-state', 'streaming');
+
+  chat = { ...chat, state: 'idle', cursor: 11, messages: [question, {
+    ...question, id: 'bb-turn:foreground-turn', seq: 8, role: 'assistant', state: 'done', input: null,
+    parts: [{ type: 'text', text: 'First native words then their continuation' }],
+  }] };
+  act(() => { changed?.(chat.id); });
+  await waitFor(() => expect(answer).toHaveAttribute('data-state', 'done'));
+  act(() => { changed?.(chat.id, raw.snapshot()); });
+  expect(within(region).getByRole('article', { name: 'Answer' })).toBe(answer);
+  expect(answer).toHaveTextContent('First native words then their continuation');
 });

@@ -6,6 +6,7 @@ import { skazSkillSelection } from './skills.mjs';
 const GRANT_BYTES = 4096;
 const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const GRANT = /^[A-Za-z0-9_-]{43}$/u;
+const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
 
 /** @typedef {import('@get-bb/plugin-sdk').PluginAgentConfigurationContext} AgentContext */
@@ -14,12 +15,12 @@ const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
  * The activation writer replaces each owner-only grant file atomically. Re-read
  * on every resolution so removed and expired grants never attach to new sessions.
  * @param {string} directory
- * @param {AgentContext} context
+ * @param {{thread:{id:string},project:{id:string},host?:{id:string}|null,provider:{id:string}}} context
  * @returns {{ port: number, grant: string, humanizerEnabled: boolean } | null}
  */
 function readGrant(directory, context) {
-  const { thread, project, host, environment, provider } = context;
-  if (!host || !environment || !THREAD_ID.test(thread.id) || !PROVIDERS.has(provider.id)) { return null; }
+  const { thread, project, host, provider } = context;
+  if (!host || !THREAD_ID.test(thread.id) || !PROVIDERS.has(provider.id)) { return null; }
   const uid = process.getuid?.();
   if (uid === undefined) { return null; }
   try {
@@ -57,6 +58,13 @@ export default function skazPlugin(bb) {
   const dataDir = bb.server.experimental_dataDir;
   if (!isAbsolute(dataDir)) { throw new Error('SKAZ requires a private BB data directory'); }
   const directory = join(dataDir, 'skaz-mcp-grants');
+  bb.experimental_hooks.on('message.dispatch', (context) => {
+    const owned = context.input.blocks.some((part) => part.type === 'text' && part.visibility === 'agent-only' && RECEIPT.test(part.text));
+    if (!owned) return { action: 'proceed' };
+    const provider = { id: context.requestedExecution.providerId };
+    if (readGrant(directory, { ...context, provider })) return { action: 'proceed' };
+    return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
+  });
   bb.agents.configure((context) => {
     const active = readGrant(directory, context);
     const instructions = active && context.provider.id === 'acp-hermes-agent'

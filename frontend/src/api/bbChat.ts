@@ -17,6 +17,19 @@ export interface BbChatMessageFragment {
   partEnd: number;
 }
 
+/** Cumulative, top-level prose observed for one foreground native turn. */
+export interface BbLiveAssistantText {
+  turnId: string;
+  items: ReadonlyArray<{
+    fragmentId: string;
+    text: string;
+    firstSeq: number;
+    lastSeq: number;
+    createdAt: number;
+    completedSeq?: number;
+  }>;
+}
+
 export interface BbChatAssistant {
   turnId: string;
   fragments: Array<BbChatMessageFragment>;

@@ -1,3 +1,4 @@
+import { invalidateSkazMcpGrants } from './bb/grants';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -39,6 +40,7 @@ interface BbRuntimeOptions {
   executable: string;
   runtimeRoot: string;
   env?: NodeJS.ProcessEnv;
+  prepareGrants?: (dataDir: string, signal: AbortSignal) => Promise<void>;
 }
 
 export function bbProviderToolsPath(profileDir: string): string {
@@ -51,6 +53,8 @@ interface Attempt {
   pending?: Promise<BbRuntimeHandle>;
   stopping?: Promise<void>;
   handle?: BbRuntimeHandle;
+  ownsGrantDirectory?: boolean;
+  preparingGrants?: Promise<void>;
 }
 
 function reservePort() {
@@ -237,9 +241,14 @@ export class BbRuntime {
     if (attempt.stopping) { return attempt.stopping; }
     attempt.handle = undefined;
     attempt.controller.abort();
-    attempt.stopping = stopProcess(attempt.child).then(() => {
+    attempt.stopping = (async () => {
+      await attempt.preparingGrants?.catch(() => undefined);
+      try { await stopProcess(attempt.child); }
+      finally {
+        if (attempt.ownsGrantDirectory) { invalidateSkazMcpGrants(this.options.dataDir); }
+      }
       if (this.attempt === attempt) { this.attempt = undefined; }
-    });
+    })();
     return attempt.stopping;
   }
 
@@ -251,8 +260,14 @@ export class BbRuntime {
     if (!contract || typeof contract !== 'object' || !('name' in contract) || contract.name !== 'bb-app'
         || !('version' in contract) || contract.version !== BB_VERSION) { throw new Error('The bundled bb version is unsupported'); }
     prepareBbPolicy(dataDir, path.join(runtimeRoot, 'bb-policy.db'));
-    const [server, daemon] = await selectPorts();
     const signal = attempt.controller.signal;
+    signal.throwIfAborted();
+    attempt.ownsGrantDirectory = true;
+    invalidateSkazMcpGrants(dataDir);
+    attempt.preparingGrants = this.options.prepareGrants?.(dataDir, signal);
+    await attempt.preparingGrants;
+    signal.throwIfAborted();
+    const [server, daemon] = await selectPorts();
     signal.throwIfAborted();
     const baseUrl = `http://${LOOPBACK}:${server}`;
     const env = Object.fromEntries(Object.entries(this.options.env ?? process.env).filter(([key]) => INHERITED_ENV.has(key)));

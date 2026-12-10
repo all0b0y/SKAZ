@@ -15,6 +15,14 @@ export interface ChatSendStore {
   get(requestId: string): ChatSendRecord | null;
   save(entry: ChatSendRecord): void;
 }
+export interface ReleasedChatSend {
+  requestId: string;
+  chatId: string;
+  threadId: string;
+  queuedId: string;
+  libraryId: string | null;
+}
+
 export interface ChatActivationStore {
   activationRequest(chatId: string): string;
   rotateActivationRequest(chatId: string, oldRequest: string): string;
@@ -24,7 +32,7 @@ const PHASES: ReadonlySet<unknown> = new Set(['reserve', 'reserving', 'reserved'
 const isPhase = (value: unknown): value is ChatSendPhase => PHASES.has(value);
 const nullableString = (value: unknown): value is string | null => typeof value === 'string' || value === null;
 
-export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationStore & { close(): void } {
+export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationStore & { releasedCandidates(): Array<ReleasedChatSend>; close(): void } {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA busy_timeout=1500; BEGIN IMMEDIATE;');
   try {
@@ -53,6 +61,9 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
       library_id=COALESCE(pending_sends.library_id, excluded.library_id)
     WHERE pending_sends.chat_id=excluded.chat_id AND pending_sends.fingerprint=excluded.fingerprint
       AND (pending_sends.library_id IS NULL OR excluded.library_id IS NULL OR pending_sends.library_id=excluded.library_id)`);
+  const released = db.prepare(`SELECT request_id AS requestId, chat_id AS chatId, thread_id AS threadId,
+    queued_id AS queuedId, library_id AS libraryId FROM pending_sends
+    WHERE phase IN ('sending', 'queued') AND thread_id IS NOT NULL AND queued_id IS NOT NULL`);
   const saveActivation = db.prepare('INSERT OR IGNORE INTO activation_requests VALUES (?, ?)');
   const selectActivation = db.prepare('SELECT request_id FROM activation_requests WHERE chat_id = ?');
   const rotate = db.prepare('UPDATE activation_requests SET request_id = ? WHERE chat_id = ? AND request_id = ?');
@@ -75,6 +86,11 @@ export function openBbChatOutbox(path: string): ChatSendStore & ChatActivationSt
     save(row) {
       const result = save.run(row.requestId, row.chatId, row.fingerprint, row.phase, row.threadId, row.queuedId, row.libraryId ?? null);
       if (!result.changes) { throw new Error('Chat send request ID already applies to another message.'); }
+    },
+    releasedCandidates() {
+      return released.all().flatMap(({ requestId, chatId, threadId, queuedId, libraryId }) =>
+        typeof requestId === 'string' && typeof chatId === 'string' && typeof threadId === 'string'
+          && typeof queuedId === 'string' && nullableString(libraryId) ? [{ requestId, chatId, threadId, queuedId, libraryId }] : []);
     },
     activationRequest(chatId) {
       saveActivation.run(chatId, randomUUID());

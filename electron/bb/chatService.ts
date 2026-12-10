@@ -34,7 +34,7 @@ const pendingTitle = (chatId: string) => `SKAZ pending ${chatId}`;
 const reservation = (requestId: string) => `[SKAZ reserved request: ${requestId}]`;
 const receipt = (requestId: string) => `SKAZ transport receipt ${requestId}`;
 
-function hasReceipt(input: unknown, requestId: string): boolean {
+export function hasReceipt(input: unknown, requestId: string): boolean {
   return Array.isArray(input) && input.some((entry: unknown) => entry !== null && typeof entry === 'object'
     && 'type' in entry && entry.type === 'text' && 'visibility' in entry && entry.visibility === 'agent-only'
     && 'text' in entry && entry.text === receipt(requestId));

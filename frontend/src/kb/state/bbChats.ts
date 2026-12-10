@@ -1,9 +1,10 @@
-import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../api/bbChat';
+import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend, BbLiveAssistantText } from '../../api/bbChat';
 import type { BridgeApi } from '../../api/bridge';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { createBbChatClient, mergeBbChatMessages, refreshBbChatMessages } from '../api/bbChatClient';
 import type { KbClient } from '../api/client';
+import { showBbLiveText } from '../api/bbLiveText';
 import type { AgentChoice, ChatsActions, ChatsStore, OpenChat } from './chats';
 import { createBbSendIdentity } from './bbSendIdentity';
 import { longPoll } from './poll';
@@ -31,6 +32,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
   const pendingLoads = new Map<string, Promise<void>>();
   const inflight = new Set<string>();
   let listRevision = 0;
+  let liveText: { id: string; update: BbLiveAssistantText } | undefined;
 
   const api = createBbChatClient(dispatch);
 
@@ -73,7 +75,8 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
           ? refreshBbChatMessages(previousChat.messages, latest) : latest;
         const retainedEarlier = !!latest[0] && !!messages[0] && messages[0].seq < latest[0].seq;
         const chat = { ...snapshot.chat, messages };
-        entry = { chat, bbSource: snapshot.archived ? 'archive' : 'bb', bbAdoptionChoice: undefined,
+        const projected = liveText?.id === id && !snapshot.archived ? showBbLiveText(chat, liveText.update) : chat;
+        entry = { chat: projected, bbSource: snapshot.archived ? 'archive' : 'bb', bbAdoptionChoice: undefined,
           bbRetryMessageId: snapshot.retryMessageId,
           bbOlder: retainedEarlier ? existing?.bbOlder : snapshot.older };
       } else { throw new Error('Couldn’t open this conversation.'); }
@@ -221,8 +224,18 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
           }
         } finally { reading = false; }
       };
-      const unsubscribe = events.onBbChanged?.((changed) => {
-        if (id === changed) { void refresh().catch(() => undefined); }
+      const unsubscribe = events.onBbChanged?.((changed, update) => {
+        if (id !== changed || controller.signal.aborted || store.getState().currentId !== id) { return; }
+        if (update) {
+          liveText = { id, update };
+          const open = store.getState().chats[id];
+          if (open?.bbSource === 'bb' && open.chat) {
+            const next = showBbLiveText(open.chat, update);
+            if (next !== open.chat) { patchOpen(id, { chat: next }); }
+          }
+          return;
+        }
+        void refresh().catch(() => undefined);
       });
       const poll = longPoll(async (cursor) => {
         if (firstPoll) {
@@ -241,6 +254,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
       }, 0);
       return () => {
         controller.abort();
+        if (liveText?.id === id) { liveText = undefined; }
         poll();
         unsubscribe?.();
         void events.bbWatch?.(null).catch(() => undefined);

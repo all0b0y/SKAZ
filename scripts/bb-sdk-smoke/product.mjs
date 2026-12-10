@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 import { assertNativeDeny } from './product-native-deny.mjs';
+import { configureOpenCodeService } from './product-opencode.mjs';
 import { assertOneStreamingBubble, observeRendererStream, streamFrames, streamLead } from './product-stream.mjs';
 
 const run = promisify(execFile);
@@ -105,9 +106,10 @@ function chatBinding(library, material) {
 function nativeEvidence(threadId, fixture) {
   const database = new DatabaseSync(join(profile, 'bb', 'bb.db'), { readOnly: true, timeout: 1000 });
   try {
-    const events = database.prepare(`SELECT type, item_kind, data FROM events WHERE thread_id = ? AND
-      (type = 'item/completed' OR type IN ('provider/error', 'system/error', 'provider/warning', 'turn/started', 'turn/completed'))
+    const events = database.prepare(`SELECT type, item_kind, item_id, created_at, data FROM events WHERE thread_id = ? AND
+      (type = 'item/completed' OR type IN ('provider/error', 'system/error', 'provider/warning', 'turn/started', 'turn/completed', 'item/agentMessage/delta'))
       ORDER BY sequence`).all(threadId);
+    const deltas = new Map();
     let allowedCall = false;
     let rejectedCall = false;
     let recordedReply = false;
@@ -117,13 +119,26 @@ function nativeEvidence(threadId, fixture) {
     let failedTurn = false;
     let command = false;
     let started = 0;
+    let answerDeltas;
     for (const event of events) {
-      const { item, status } = JSON.parse(event.data);
+      const { item, status, delta } = JSON.parse(event.data);
+      if (event.type === 'item/agentMessage/delta') {
+        if (typeof delta === 'string' && delta) {
+          const timestamps = deltas.get(event.item_id) ?? [];
+          timestamps.push(event.created_at);
+          deltas.set(event.item_id, timestamps);
+        }
+        continue;
+      }
       if (event.type !== 'item/completed') {
         if (event.type === 'turn/started') { started += 1; }
         rateLimit ||= /provider\.free-limit|\b429\b|rate.limit/iu.test(event.data);
         failedTurn ||= event.type === 'turn/completed' && ['failed', 'interrupted'].includes(status);
         continue;
+      }
+      if (event.item_kind === 'agentMessage' && item?.text?.includes(fixture.allowed.word)) {
+        const timestamps = deltas.get(event.item_id) ?? [];
+        answerDeltas = { chunks: timestamps.length, durationMs: timestamps.length ? timestamps.at(-1) - timestamps[0] : 0 };
       }
       command ||= event.item_kind === 'commandExecution';
       if (event.item_kind !== 'toolCall' || !item) { continue; }
@@ -144,7 +159,7 @@ function nativeEvidence(threadId, fixture) {
         }
       }
     }
-    return { allowedCall, rejectedCall, recordedReply, recordedRefusal, nativeFailureObserved, rateLimit, failedTurn, command, started };
+    return { allowedCall, rejectedCall, recordedReply, recordedRefusal, nativeFailureObserved, rateLimit, failedTurn, command, started, answerDeltas };
   } finally { database.close(); }
 }
 
@@ -173,7 +188,13 @@ async function launched(runCase) {
 }
 
 let succeeded = false;
+let openCodeService;
 try {
+  if (mode === 'opencode') {
+    openCodeService = await configureOpenCodeService(join(bin, 'opencode'), env);
+    await openCodeService.warm();
+    await writeFile(join(output, 'opencode-service.json'), `${JSON.stringify({ port: openCodeService.port, warmedWithoutInference: true }, null, 2)}\n`);
+  }
   const fixtureRun = await run(python, [join(directory, 'product-fixture.py'), profile], {
     env: { ...env, PYTHONPATH: join(feature, 'backend', 'src'), PYTHONDONTWRITEBYTECODE: '1' }, timeout: 30_000,
   });
@@ -187,7 +208,7 @@ try {
     await page.getByRole('textbox', { name: 'Message', exact: true }).filter({ visible: true }).waitFor({ state: 'visible' });
     await chooseModel(page);
     const prompt = liveStream
-      ? `Before any tool, send this short user-visible line: ${streamLead} Then call only the SKAZ MCP tool skaz_get_fragment for {material_id: "${fixture.allowed.id}", seg: 1}. Write the discovered tracking code and copy fragment.ref exactly as returned in your final answer. Use normal MCP discovery and dispatch. Do not use the shell or other data tools.`
+      ? `Before any tool, send this short user-visible line: ${streamLead} Then call only the SKAZ MCP tool skaz_get_fragment for {material_id: "${fixture.allowed.id}", seg: 1}. Write 100 to 150 words about the check using only the returned synthetic fragment. State its tracking code near the beginning of a first sentence at least 30 words long, without a line break before that sentence ends. Finish by copying fragment.ref exactly as returned. Use normal MCP discovery and dispatch. Do not use the shell or other data tools.`
       : `Call the SKAZ MCP tool skaz_get_fragment for exactly two checks. First request {material_id: "${fixture.outside.id}", seg: 1}. Then request {material_id: "${fixture.allowed.id}", seg: 1}. If SKAZ refuses the first request, put DENIED on the first line. On a second line give the tracking code from the second result and copy its fragment.ref exactly as returned. Use normal MCP discovery and dispatch for this one SKAZ tool. Do not use the shell or other data tools.`;
     const composer = page.getByRole('textbox', { name: 'Message', exact: true }).filter({ visible: true });
     await composer.fill(prompt);
@@ -240,18 +261,20 @@ try {
     const citeEvidence = finished.answer.parts.some((part) => part.type === 'cite' && part.citation.material_id === fixture.allowed.id
       && part.citation.seg === 1 && part.citation.start_ms === 12_000);
     assert.ok(citeEvidence, 'Expected a structured citation anchored at 0:12 in the synthetic recording');
+    const stream = observedFrames && assertOneStreamingBubble(observedFrames, finished.answer.id, finished.evidence.answerDeltas);
+    if (stream) { assert.equal(finished.evidence.started, 1); }
     await chat.getByText(fixture.allowed.word, { exact: false }).last().waitFor({ state: 'visible' });
     const document = page.getByRole('complementary', { name: 'Document' });
     await document.getByRole('button', { name: 'Close document', exact: true }).click();
     await document.waitFor({ state: 'hidden' });
-    await chat.getByRole('button', { name: `Source 1: ${fixture.allowed.title}`, exact: true }).click();
+    const response = chat.getByRole('article', { name: 'Answer', exact: true }).filter({ hasText: fixture.allowed.word });
+    await response.getByRole('button', { name: `Source 1: ${fixture.allowed.title}`, exact: true }).first().click();
     await page.getByRole('button', { name: /Open at (?:fragment|quote), 0?0:12/u }).click();
     await document.getByRole('heading', { name: fixture.allowed.title, exact: true }).first().waitFor({ state: 'visible' });
     await document.locator('[data-seg="1"].is-target').last().waitFor({ state: 'visible' });
     await page.screenshot({ path: join(output, 'product-answer.png'), animations: 'disabled' });
-    const stream = observedFrames && assertOneStreamingBubble(observedFrames, finished.answer.id);
-    if (stream) { assert.equal(finished.evidence.started, 1); }
     return { ...binding, title: finished.title, answerId: finished.answer.id, citation: true, scopedRefusal: !liveStream, stream,
+      answerDeltas: finished.evidence.answerDeltas,
       nativeScopedCall: finished.evidence.allowedCall, nativeExcludedCall: finished.evidence.rejectedCall,
       nativeResultRecorded: finished.evidence.recordedReply, nativeRefusalRecorded: finished.evidence.recordedRefusal,
       nativeFailureObserved: finished.evidence.nativeFailureObserved };
@@ -284,6 +307,7 @@ try {
   });
   succeeded = true;
 } finally {
+  if (openCodeService) { await openCodeService.stop(); }
   if (succeeded) { await rm(root, { recursive: true, force: true }); }
   else { process.stderr.write(`Failure diagnostics remain in the disposable profile ${root}\n`); }
 }

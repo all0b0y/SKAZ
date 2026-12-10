@@ -3,7 +3,7 @@ import { createProductBbBackground } from './background';
 import type { BbBackend } from './backend';
 import type { BbBootstrap } from './bootstrap';
 import { createBbArchivedDeletion } from './deleteArchived';
-import type { BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
+import type { BbChatRequest, BbChatResponse, BbLiveAssistantText } from '../../frontend/src/api/bbChat';
 import { createBbBatchExport } from './batchExport';
 import { createBbChatWatch } from './chatWatch';
 import { bbChatContent } from './content';
@@ -17,7 +17,7 @@ interface FeatureOptions {
   backend: BbBackend;
   profileDirectory: string;
   expectedId: () => number | null;
-  invalidate: (id: string) => void;
+  invalidate: (id: string, text?: BbLiveAssistantText) => void;
   consumeTarget: (path: string) => Promise<boolean>;
 }
 
@@ -60,10 +60,11 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
   });
   background.start();
   return {
+    prepareRuntimeGrants: chats.prepareRuntimeGrants,
     async close() {
       events.stop();
       const results = await Promise.allSettled([background.stop(), providers.close()]);
-      chats.close();
+      await chats.close();
       for (const result of results) {
         if (result.status === 'rejected') { throw result.reason; }
       }

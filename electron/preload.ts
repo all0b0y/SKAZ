@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { CHANNELS } from './channels';
+import type { BbLiveAssistantText } from '../frontend/src/api/bbChat';
 import { createPreloadIntakeBoundary } from './nativeIntake041/preloadBoundary';
 import { systemAudioSupported } from './systemAudio';
 import type {
@@ -26,7 +27,7 @@ const api: BridgeApi = {
   bbExportItems: (request) => ipcRenderer.invoke(CHANNELS.bbExportItems, request),
   bbWatch: (id) => ipcRenderer.invoke(CHANNELS.bbWatch, id),
   onBbChanged: (receive) => {
-    const listener = (_event: unknown, chatId: string) => receive(chatId);
+    const listener = (_event: unknown, chatId: string, text?: BbLiveAssistantText) => receive(chatId, text);
     ipcRenderer.on(CHANNELS.bbChanged, listener);
     return () => ipcRenderer.removeListener(CHANNELS.bbChanged, listener);
   },

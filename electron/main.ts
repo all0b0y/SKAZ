@@ -95,6 +95,8 @@ const bb = new BbRuntime({
   dataDir: path.join(app.getPath('userData'), 'bb'),
   executable: process.execPath,
   runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, 'bb-runtime') : path.join(REPO_ROOT, '.runtime', 'bb'),
+  prepareGrants: (dataDir, signal) => bbFeatures?.prepareRuntimeGrants(dataDir, signal,
+    () => manager.getStatus().phase === 'ready' ? (manager.getHandle() ?? undefined) : undefined) ?? Promise.resolve(),
 });
 
 // Latest capture snapshot reported by the renderer (validated). Consulted on
@@ -184,8 +186,8 @@ const quitController = new QuitController({
   },
   stopBackend: async () => {
     const cleanup = await Promise.allSettled([bbFeatures?.close()]);
-    const outcomes = await Promise.allSettled([manager.stop(), bbBootstrap.stop(), bb.stop()]);
-    outcomes.push(...cleanup);
+    const outcomes = await Promise.allSettled([bbBootstrap.stop(), bb.stop()]);
+    outcomes.push(...await Promise.allSettled([manager.stop()]), ...cleanup);
     for (const outcome of outcomes) {
       if (outcome.status === 'rejected') { throw outcome.reason; }
     }
@@ -396,8 +398,8 @@ app.whenReady().then(() => {
   bbFeatures = startBbFeatures({
     consumeTarget: (chosen) => exportTarget.consume(chosen),
     bootstrap: bbBootstrap, backend: bbBackend, profileDirectory: app.getPath('userData'),
-    invalidate: (chatId) => {
-      if (mainWindow && !mainWindow.webContents.isDestroyed()) { mainWindow.webContents.send(CHANNELS.bbChanged, chatId); }
+    invalidate: (chatId, text) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) { mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text); }
     },
     expectedId: () => mainWindow?.webContents.id ?? null,
   });

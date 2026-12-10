@@ -1,11 +1,14 @@
 import { chmodSync } from 'node:fs';
+import { join } from 'node:path';
 import type { BbChatCursor, BbChatMessage } from '../../frontend/src/api/bbChat';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import type { KbCitation } from '../../frontend/src/api/kb/types.gen';
 import { BbBackendError } from './backend';
 import type { BbBackend } from './backend';
-import type { BbSession } from './bootstrap';
+import type { BbLibraryReply, BbSession } from './bootstrap';
+import { privateBbText } from '../bbRuntimePolicy';
 import type { BbChatBinding, BbChatBindings, BbChatTuple } from './chatBindings';
+import { boundPendingSends, pendingNativeSends } from './chatGrantRecovery';
 import { openBbChatOutbox } from './chatOutbox';
 import { earlierCursor, readBbChatPage, readTurnOutcomes } from './chatPages';
 import { hasBbChatSdk } from './chatSdk';
@@ -13,6 +16,7 @@ import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
 import { removeSkazMcpGrant, writeSkazMcpGrant } from './grants';
+import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
   bootstrap: { getSession(): BbSession | undefined };
@@ -42,6 +46,21 @@ function checkTuple(expected: BbChatTuple, actual: BbChatTuple) {
   }
 }
 
+function verifiedGrant(binding: BbChatBinding, activation: ChatActivation, expectedPort?: number): SkazMcpGrant {
+  checkTuple(binding, activation.binding);
+  if (activation.binding.library_id !== binding.library_id || activation.binding.archived_at_ms !== null
+    || (expectedPort !== undefined && activation.port !== expectedPort)
+    || activation.url !== `http://127.0.0.1:${activation.port}/kb/mcp/bb/${binding.thread_id}`
+    || typeof activation.humanizer_enabled !== 'boolean') {
+    throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
+  }
+  return {
+    threadId: binding.thread_id, projectId: binding.project_id, hostId: binding.host_id, providerId: binding.provider_id,
+    port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant,
+    humanizerEnabled: activation.humanizer_enabled,
+  };
+}
+
 export function createProductBbChatService(options: ProductChatOptions) {
   const { bootstrap, backend, journalPath } = options;
   const ledger = openBbChatOutbox(journalPath);
@@ -52,35 +71,69 @@ export function createProductBbChatService(options: ProductChatOptions) {
     if (!session) { throw new BbChatError('BB_NOT_READY', 'The chat engine is still starting.'); }
     return session;
   };
-  const dispatchActivation = (binding: BbChatBinding, requestId: string) => backend.request<ChatActivation>(
-    'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision },
+  const stopping = new AbortController();
+  const preparing = new Set<Promise<void>>();
+  const dispatchActivation = (binding: BbChatBinding, requestId: string, signal?: AbortSignal) => backend.request<ChatActivation>(
+    'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision }, signal,
   );
+
+  async function activate(binding: BbChatBinding, signal: AbortSignal): Promise<ChatActivation> {
+    signal.throwIfAborted();
+    const requestId = ledger.activationRequest(binding.chat_id);
+    try { return await dispatchActivation(binding, requestId, signal); }
+    catch (error) {
+      if (!(error instanceof BbBackendError) || error.code !== 'BB_ACTIVATION_STALE') { throw error; }
+      signal.throwIfAborted();
+      return dispatchActivation(binding, ledger.rotateActivationRequest(binding.chat_id, requestId), signal);
+    }
+  }
+
+  async function stageRuntimeGrants(dataDir: string, signal: AbortSignal, currentBackend: () => { port: number } | undefined) {
+    signal.throwIfAborted();
+    const native = pendingNativeSends(dataDir, ledger.releasedCandidates());
+    if (!native.length) { return; }
+    const backendHandle = currentBackend();
+    if (!backendHandle) { throw new BbChatError('BB_NOT_READY', 'The library is still starting.'); }
+    const library = await backend.request<BbLibraryReply>('GET', '/kb/library', undefined, signal);
+    if (library.state !== 'ready' || !library.library_id) { return; }
+    const hostId = privateBbText(join(dataDir, 'host-id'))?.trim();
+    if (!hostId || !/^host_[A-Za-z0-9_-]{1,128}$/u.test(hostId)) {
+      throw new BbChatError('BB_NOT_READY', 'The previous chat workspace could not be confirmed.');
+    }
+    const { bindings } = await backend.request<{ bindings: Array<BbChatBinding> }>('GET', `${BASE}/bindings`, undefined, signal);
+    const current = boundPendingSends(native, bindings, library.library_id, hostId);
+    const grants: Array<SkazMcpGrant> = [];
+    for (const binding of current) {
+      signal.throwIfAborted();
+      if (currentBackend() !== backendHandle) { throw new BbChatError('BB_NOT_READY', 'The library service restarted.'); }
+      grants.push(verifiedGrant(binding, await activate(binding, signal), backendHandle.port));
+    }
+    if (!grants.length) { return; }
+    const confirmed = await backend.request<BbLibraryReply>('GET', '/kb/library', undefined, signal);
+    signal.throwIfAborted();
+    if (currentBackend() !== backendHandle || confirmed.state !== 'ready' || confirmed.library_id !== library.library_id) {
+      throw new BbChatError('BB_LIBRARY_CHANGED', 'The library changed while restoring its queue.');
+    }
+    for (const grant of grants) { writeSkazMcpGrant(dataDir, grant); }
+  }
+
+  function prepareRuntimeGrants(dataDir: string, signal: AbortSignal, currentBackend: () => { port: number } | undefined) {
+    const operation = stageRuntimeGrants(dataDir, AbortSignal.any([signal, stopping.signal]), currentBackend)
+      .finally(() => preparing.delete(operation));
+    preparing.add(operation);
+    return operation;
+  }
 
   async function installGrant(binding: BbChatBinding): Promise<void> {
     const session = requireSession();
     if (session.hostId !== binding.host_id || session.projectId !== binding.project_id || session.libraryId !== binding.library_id) {
       throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat belongs to a different library or workspace.');
     }
-    const requestId = ledger.activationRequest(binding.chat_id);
-    let activation: ChatActivation;
-    try {
-      activation = await dispatchActivation(binding, requestId);
-    } catch (error) {
-      if (!(error instanceof BbBackendError) || error.code !== 'BB_ACTIVATION_STALE') { throw error; }
-      activation = await dispatchActivation(binding, ledger.rotateActivationRequest(binding.chat_id, requestId));
-    }
-    checkTuple(binding, activation.binding);
-    if (session !== bootstrap.getSession() || activation.binding.library_id !== session.libraryId
-      || activation.binding.archived_at_ms !== null
-      || activation.url !== `http://127.0.0.1:${activation.port}/kb/mcp/bb/${binding.thread_id}`
-      || typeof activation.humanizer_enabled !== 'boolean') {
+    const activation = await activate(binding, stopping.signal);
+    if (session !== bootstrap.getSession()) {
       throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
     }
-    const changed = writeSkazMcpGrant(session.dataDir, {
-      threadId: binding.thread_id, projectId: binding.project_id, hostId: binding.host_id, providerId: binding.provider_id,
-      port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant,
-      humanizerEnabled: activation.humanizer_enabled,
-    });
+    const changed = writeSkazMcpGrant(session.dataDir, verifiedGrant(binding, activation));
     if (!changed) {return; }
     try {
       const thread = await session.client.threads.get({ threadId: binding.thread_id });
@@ -206,5 +259,9 @@ export function createProductBbChatService(options: ProductChatOptions) {
     if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
     return { ...session, client: session.client };
   } });
-  return { ...service, close: () => ledger.close() };
+  return { ...service, prepareRuntimeGrants, async close() {
+    stopping.abort();
+    await Promise.allSettled([...preparing, ...authorizing.values()]);
+    ledger.close();
+  } };
 }
