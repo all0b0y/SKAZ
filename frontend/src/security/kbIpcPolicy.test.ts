@@ -44,10 +44,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
     const allowed: Array<[string, string]> = [
       ['GET', '/kb/chats'], ['POST', '/kb/chats'], ['GET', '/kb/chats/events'], ['PUT', '/kb/chats/last-choice'],
       ['GET', '/kb/chats/c1'], ['PATCH', '/kb/chats/c1'], ['DELETE', '/kb/chats/c1'],
-      ['POST', '/kb/chats/c1/messages'], ['GET', '/kb/chats/c1/events'],
-      ['POST', '/kb/chats/c1/messages/m1/stop'], ['POST', '/kb/chats/c1/messages/m1/regenerate'],
-      ['POST', '/kb/chats/c1/messages/m1/edit'],
-      ['POST', '/kb/chats/c1/messages/m1/resume'], ['POST', '/kb/chats/c1/messages/m1/save'],
+      ['GET', '/kb/chats/c1/events'], ['POST', '/kb/chats/c1/messages/m1/save'],
       ['POST', '/kb/chats/c1/save'], ['POST', '/kb/chats/c1/read'], ['GET', '/kb/chats/c1/export'],
       ['GET', '/kb/mentions'],
       ['POST', '/kb/notifications/n1/resolve'], ['POST', '/kb/notifications/n1/dismiss'], ['POST', '/kb/notifications/read'],
@@ -67,6 +64,15 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
     ];
     for (const [method, path] of allowed) {
       expect(validateBridgeRequest({ method, path }), `${method} ${path}`).toBeNull();
+    }
+  });
+
+  it('keeps native chat sends and verified batch exports off the generic backend bridge', () => {
+    for (const path of [
+      '/kb/chats/c1/messages', '/kb/chats/c1/messages/m1/stop', '/kb/chats/c1/messages/m1/regenerate',
+      '/kb/chats/c1/messages/m1/resume', '/kb/chats/c1/messages/m1/edit', '/kb/internal/bb/export-items',
+    ]) {
+      expect(validateBridgeRequest({ method: 'POST', path })).not.toBeNull();
     }
   });
 
@@ -164,8 +170,18 @@ function sourceFiles(dir: string): Array<string> {
   });
 }
 
-/** Every route literal the new interface calls (`client.call('METHOD /kb/…')`), tests and fakes excluded. */
-const uiRoutes = new Set(sourceFiles(`${repoRoot}/frontend/src/kb`).flatMap((file) => routesIn(readFileSync(file, 'utf8'))));
+const legacyChatStore = join(repoRoot, 'frontend/src/kb/state/chats.ts');
+const headlessChatRoutes = new Set([
+  'POST /kb/chats/{chat_id}/messages', 'POST /kb/chats/{chat_id}/messages/{message_id}/stop',
+  'POST /kb/chats/{chat_id}/messages/{message_id}/edit', 'POST /kb/chats/{chat_id}/messages/{message_id}/regenerate',
+  'POST /kb/chats/{chat_id}/messages/{message_id}/resume',
+]);
+
+/** Every generic bridge route for the desktop interface. The old store also supports a headless UI. */
+const uiRoutes = new Set(sourceFiles(`${repoRoot}/frontend/src/kb`).flatMap((file) => {
+  const routes = routesIn(readFileSync(file, 'utf8'));
+  return file === legacyChatStore ? routes.filter((route) => !headlessChatRoutes.has(route)) : routes;
+}));
 
 /** A concrete request path for a route template: a sample value per path parameter. */
 const SAMPLE: Record<string, string> = { seg: '3', engine: 'codex', provider: 'soniox', name: 'index', block_id: 'st-1', version: '2' };
@@ -186,6 +202,15 @@ it('allows the renderer to list answer frames and pin one frame through their ty
 });
 
 describe('Electron IPC policy — /kb rules match the real backend routes (I1)', () => {
+  it('retains the legacy client routes for headless use and excludes them from Electron', () => {
+    const headless = new Set(routesIn(readFileSync(legacyChatStore, 'utf8')));
+    for (const route of headlessChatRoutes) {
+      expect(headless.has(route)).toBe(true);
+      expect(backendRoutes.has(route)).toBe(true);
+      expect(validateBridgeRequest(instance(route))).not.toBeNull();
+    }
+  });
+
   it('reads the backend route list and the routes the interface calls', () => {
     expect(backendRoutes.size).toBeGreaterThan(80);
     expect(uiRoutes.size).toBeGreaterThan(60);

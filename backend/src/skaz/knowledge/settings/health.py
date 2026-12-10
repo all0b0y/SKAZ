@@ -94,7 +94,7 @@ class SettingsHealth:
 
     # -- reading ------------------------------------------------------------
 
-    async def sections(self) -> list[Section]:
+    async def sections(self, *, include_agents: bool = True) -> list[Section]:
         # Settings, keys and the library state are disk/database reads: never on the event loop.
         # One reader that fails (e.g. a secret store that doesn't answer) is shown as its own problem; it
         # never turns the whole list into a 500.
@@ -107,6 +107,8 @@ class SettingsHealth:
         )
         problems: list[Problem] = []
         for name, section_id, collect in collectors:
+            if name == "agents" and not include_agents:
+                continue
             try:
                 problems += await collect()
             except Exception as error:
@@ -124,8 +126,8 @@ class SettingsHealth:
             result.append(Section(section, _state(mine), mine))
         return result
 
-    async def problem(self, problem_id: str) -> Problem:
-        for section in await self.sections():
+    async def problem(self, problem_id: str, *, include_agents: bool = True) -> Problem:
+        for section in await self.sections(include_agents=include_agents):
             for problem in section.problems:
                 if problem.id == problem_id:
                     return problem
@@ -296,8 +298,8 @@ class SettingsHealth:
 
     # -- actions ------------------------------------------------------------
 
-    async def act(self, problem_id: str, action_id: str) -> None:
-        problem = await self.problem(problem_id)
+    async def act(self, problem_id: str, action_id: str, *, include_agents: bool = True) -> None:
+        problem = await self.problem(problem_id, include_agents=include_agents)
         if action_id not in {action.id for action in problem.actions}:
             raise ActionRefused("This action isn't available for this problem.")
         handler = self._handlers().get(problem_id.split("-", 1)[0])

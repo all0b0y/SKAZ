@@ -1,0 +1,228 @@
+"""Issue short-lived, revocable BB MCP grants from durable chat activations."""
+from __future__ import annotations
+
+import secrets
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from ...native_io import disk_call
+from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, ToolRegistry
+from ..chats.wiki_fix import FIX_TOOL
+from ..errors import LibraryUnavailable, NotFound
+from ..me.prompt import EDIT_TOOL
+from ..permissions.source_scope import Narrowing, refuse_args
+from ..permissions.store import RunRef
+from ..permissions.web_read import WEB_READ_TOOL
+from ..permissions.web_tool import WEB_TOOL
+from ..permissions.wiki_tools import WIKI_TOOL_NAMES
+from ..service import KnowledgeService
+from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
+from .bb_models import BbActivate, BbBinding, BbRevoke, BbThread
+from .server import McpServer, _bearer
+from .tokens import McpRunScope, McpTokens
+
+GRANT_TTL_S = 20 * 60
+
+
+@dataclass(frozen=True)
+class BbGrant:
+    binding: BbBinding
+    activation_id: str
+    expires_at_ms: int
+    grant: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class _Session:
+    thread: BbThread
+    activation_id: str
+    expires_at_ms: int
+    grant: str = field(repr=False)
+
+
+def _wall_time_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+class BbChatMcp:
+    def __init__(self, kb: KnowledgeService, *, port: int, ttl_s: float = GRANT_TTL_S,
+                 clock_ms: Callable[[], int] = _wall_time_ms) -> None:
+        self.bindings = BbChatBindings(kb)
+        self.port = port
+        self._ttl_ms = int(ttl_s * 1000)
+        self._clock_ms = clock_ms
+        self._lock = threading.RLock()
+        self._sessions: dict[str, _Session] = {}
+        self._tokens = McpTokens(ttl_s=ttl_s, prefix="")
+        self._wiki_tools: frozenset[str] = frozenset()
+        self._wiki_fix_tools: frozenset[str] = frozenset()
+        self._web_tools: frozenset[str] = frozenset()
+        self._me_tools: frozenset[str] = frozenset()
+        registry = ToolRegistry(kb)
+        registry.scope = self._tool_scope
+        self.server = McpServer(registry, self._tokens)
+
+    def register_wiki_tools(self, tools: tuple[SkazTool, ...]) -> None:
+        names = frozenset(tool.name for tool in tools)
+        if names != frozenset(WIKI_TOOL_NAMES):
+            raise ValueError("The BB wiki tool set does not match the reviewed write tools.")
+        self.server.registry.add(tools)
+        self._wiki_tools = names
+
+    def register_wiki_fix(self, tool: SkazTool) -> None:
+        if tool.name != FIX_TOOL:
+            raise ValueError("The BB Wiki fix tool does not match the reviewed proposal.")
+        self.server.registry.add((tool,))
+        self._wiki_fix_tools = frozenset({tool.name})
+
+    def register_web_tools(self, search: SkazTool, read: SkazTool) -> None:
+        if (search.name, read.name) != (WEB_TOOL, WEB_READ_TOOL):
+            raise ValueError("The BB web tool set does not match the approved search tools.")
+        self.server.registry.add((search, read))
+        self._web_tools = frozenset({search.name, read.name})
+
+    def register_me_tool(self, tool: SkazTool) -> None:
+        if tool.name != EDIT_TOOL:
+            raise ValueError("The BB Me tool does not match its consent contract.")
+        self.server.registry.add((tool,))
+        self._me_tools = frozenset({tool.name})
+
+    def owns_activation(self, activation_id: str, chat_id: str) -> bool:
+        with self.bindings.kb.db.read() as connection:
+            return connection.execute(
+                "SELECT 1 FROM bb_chat_activations WHERE id = ? AND chat_id = ?", (activation_id, chat_id),
+            ).fetchone() is not None
+
+    def product_ref(self, activation_id: str, *, full_scope: bool = False) -> RunRef | None:
+        resolved = self._active(activation_id)
+        if resolved is None or (full_scope and resolved.sources is not None):
+            return None
+        binding = resolved.binding
+        return RunRef(activation_id, binding.chat_id, activation_id, _ENGINES[binding.provider_id])
+
+    def wiki_fix_ref(self, activation_id: str, page_id: str) -> RunRef | None:
+        resolved = self._active(activation_id)
+        if resolved is None or (resolved.sources is not None and not resolved.sources.allows(page_id)):
+            return None
+        binding = resolved.binding
+        return RunRef(activation_id, binding.chat_id, activation_id, _ENGINES[binding.provider_id])
+
+    def wiki_ref(self, activation_id: str) -> RunRef | None:
+        return self.product_ref(activation_id, full_scope=True)
+
+    def _obtain_activation(self, connection: sqlite3.Connection, request: BbActivate,
+                           bound: ResolvedBinding, now: int) -> tuple[str, int]:
+        if request.expected_scope_revision not in (None, bound.binding.scope_revision):
+            raise BbBindingConflict("BB_SCOPE_CHANGED")
+        prior = connection.execute(
+            "SELECT id, scope_revision, expires_at_ms, revoked FROM bb_chat_activations "
+            "WHERE chat_id = ? AND request_id = ?", (request.chat_id, request.request_id),
+        ).fetchone()
+        if prior is not None:
+            if (prior["revoked"] or prior["expires_at_ms"] <= now
+                    or prior["scope_revision"] != bound.grant_revision):
+                raise BbBindingConflict("BB_ACTIVATION_STALE")
+            return str(prior["id"]), int(prior["expires_at_ms"])
+        active = connection.execute(
+            "SELECT id, scope_revision, expires_at_ms FROM bb_chat_activations "
+            "WHERE chat_id = ? AND revoked = 0", (request.chat_id,),
+        ).fetchone()
+        if active is not None:
+            if active["scope_revision"] == bound.grant_revision and active["expires_at_ms"] > now:
+                raise BbBindingConflict("BB_ACTIVATION_ACTIVE")
+            connection.execute("UPDATE bb_chat_activations SET revoked = 1 WHERE id = ?", (active["id"],))
+        activation_id = secrets.token_urlsafe(24)
+        expires = now + self._ttl_ms
+        connection.execute(
+            "INSERT INTO bb_chat_activations (id, chat_id, request_id, scope_revision, expires_at_ms) "
+            "VALUES (?, ?, ?, ?, ?)", (activation_id, request.chat_id, request.request_id,
+                                      bound.grant_revision, expires),
+        )
+        return activation_id, expires
+
+    def activate(self, request: BbActivate) -> BbGrant:
+        now = self._clock_ms()
+        with self._lock:
+            for session in tuple(self._sessions.values()):
+                if session.expires_at_ms <= now:
+                    self._forget(session.activation_id)
+            with self.bindings.kb.db.write() as connection:
+                bound = self.bindings.resolve(connection, request)
+                activation_id, expires = self._obtain_activation(connection, request, bound, now)
+            live = self._sessions.get(activation_id)
+            if live is None or self._tokens.resolve(live.grant) is None:
+                self._tokens.revoke_run(activation_id)
+                tool_names = frozenset(TOOL_NAMES) | self._web_tools | self._me_tools | self._wiki_fix_tools
+                # The existing folder inventory is library-wide metadata. Restricted
+                # chats use the scoped material/wiki inventory instead.
+                if bound.sources is not None:
+                    tool_names -= {"skaz_list_folders"}
+                else:
+                    tool_names |= self._wiki_tools
+                token = self.server.issue_mcp_token(McpRunScope(activation_id, tool_names))
+                thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
+                live = _Session(thread, activation_id, expires, token)
+                self._sessions[activation_id] = live
+            return BbGrant(bound.binding, activation_id, expires, live.grant)
+
+    def _forget(self, activation_id: str) -> None:
+        self._sessions.pop(activation_id, None)
+        self.server.revoke_run(activation_id)
+
+    def revoke(self, request: BbRevoke) -> None:
+        with self._lock:
+            with self.bindings.kb.db.write() as connection:
+                self.bindings.matching_row(connection, request)
+                found = connection.execute(
+                    "SELECT 1 FROM bb_chat_activations WHERE id = ? AND chat_id = ?",
+                    (request.activation_id, request.chat_id),
+                ).fetchone()
+                if found is None:
+                    raise NotFound("BB chat activation was not found.")
+                connection.execute("UPDATE bb_chat_activations SET revoked = 1 WHERE id = ?",
+                                   (request.activation_id,))
+            self._forget(request.activation_id)
+
+    def _active(self, activation_id: str, *, thread_id: str | None = None) -> ResolvedBinding | None:
+        with self._lock:
+            session = self._sessions.get(activation_id)
+            if (session is None or (thread_id is not None and session.thread.thread_id != thread_id)
+                    or self._clock_ms() >= session.expires_at_ms):
+                return None
+            try:
+                with self.bindings.kb.db.read() as connection:
+                    active = connection.execute(
+                        "SELECT scope_revision FROM bb_chat_activations WHERE id = ? AND revoked = 0",
+                        (activation_id,),
+                    ).fetchone()
+                    if active is None:
+                        return None
+                    resolved = self.bindings.resolve(connection, session.thread)
+                    return resolved if active["scope_revision"] == resolved.grant_revision else None
+            except (BbBindingConflict, NotFound, LibraryUnavailable):
+                return None
+
+    def authorize(self, thread_id: str, headers: Mapping[str, str]) -> bool:
+        token = _bearer(headers.get("authorization"))
+        if token is None or len(token) != 43:
+            return False
+        scope = self._tokens.resolve(token)
+        return scope is not None and self._active(scope.run_id, thread_id=thread_id) is not None
+
+    async def _tool_scope(self, name: str, args: Any,
+                          context: ToolContext | None) -> tuple[str | None, ResultNarrowing | None]:
+        if context is None:
+            return "The BB MCP grant is unavailable.", None
+        resolved = await disk_call(self._active, context.run_id)
+        if resolved is None:
+            return "The BB MCP grant is unavailable.", None
+        if resolved.sources is None:
+            return None, None
+        if name in self._wiki_tools:
+            return "Wiki editing requires full library access for this chat.", None
+        refusal = refuse_args(name, args, resolved.sources)
+        return (refusal, None) if refusal is not None else (None, Narrowing(name, resolved.sources))

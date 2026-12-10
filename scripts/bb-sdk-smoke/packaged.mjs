@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
+import { assertPackagedBootstrap } from './packaged-bootstrap.mjs';
 
-const [appPath, receiptRoot] = process.argv.slice(2);
-assert.ok(appPath && receiptRoot, 'Usage: node scripts/bb-sdk-smoke/packaged.mjs <SKAZ.app> <receipt directory>');
+const [appPath, receiptRoot, setupArgument] = process.argv.slice(2);
+assert.ok(appPath && receiptRoot,
+  'Usage: node scripts/bb-sdk-smoke/packaged.mjs <SKAZ.app> <receipt directory> [--install-opencode | OpenCode executable]');
+const installOpenCode = setupArgument === '--install-opencode';
+const openCodeExecutable = installOpenCode ? undefined : setupArgument;
 assert.equal(process.platform, 'darwin');
 const support = await realpath(appPath);
 assert.ok(!support.startsWith('/Applications/'), 'Pass the new build outside /Applications');
@@ -21,6 +25,9 @@ const profileRoot = await realpath(await mkdtemp(join(output, 'profile-')));
 const home = join(profileRoot, 'home');
 const profile = join(profileRoot, 'user-data');
 await mkdir(home);
+const bins = join(profileRoot, 'bin');
+await mkdir(bins);
+if (openCodeExecutable) { await symlink(await realpath(openCodeExecutable), join(bins, 'opencode')); }
 // Reject proxy-aware outbound HTTP while keeping Chromium's own sandbox active.
 const rejectProxy = createServer((connection) => {
   connection.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -32,9 +39,10 @@ await new Promise((ready, reject) => {
 rejectProxy.unref();
 const proxy = `http://127.0.0.1:${rejectProxy.address().port}`;
 const env = { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: profileRoot, SHELL: '/bin/sh',
-  PATH: '/usr/bin:/bin:/usr/sbin:/sbin', XDG_DATA_HOME: join(home, 'xdg-data'),
+  PATH: `${bins}:/usr/bin:/bin:/usr/sbin:/sbin`, XDG_DATA_HOME: join(home, 'xdg-data'),
   XDG_CONFIG_HOME: join(home, 'xdg-config'), XDG_CACHE_HOME: join(home, 'xdg-cache'),
-  HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy, NO_PROXY: '127.0.0.1,localhost',
+  HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy,
+  NO_PROXY: installOpenCode ? '127.0.0.1,localhost,registry.npmjs.org' : '127.0.0.1,localhost',
   NODE_USE_ENV_PROXY: '1' };
 const executable = join(support, 'Contents/MacOS/SKAZ');
 const resources = join(support, 'Contents/Resources');
@@ -70,6 +78,15 @@ async function waitFor(check, explanation, timeout = 40_000) {
     await delay(200);
   }
   throw new Error(`Timed out waiting for ${explanation}`);
+}
+
+async function verifyOpenCodeSetup(page) {
+  const openCode = page.locator('.kb-agentcards > [data-engine="opencode"]');
+  await openCode.getByRole('button', { name: 'Set up account' }).click();
+  const setup = page.getByRole('dialog', { name: 'Set up OpenCode' });
+  await setup.locator('pre').waitFor();
+  await setup.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await setup.waitFor({ state: 'hidden' });
 }
 
 const markerPath = join(profile, 'bb/bb-app-runtime.json');
@@ -188,6 +205,42 @@ async function launch(label) {
     const denied = await fetch(new URL('/api/v1/hosts', base), { redirect: 'error', signal: AbortSignal.timeout(5000) });
     assert.equal(denied.status, 401);
     await denied.body?.cancel();
+    let providerSetup = null;
+    const privateOpenCode = join(profile, 'bb-provider-tools/bin/opencode');
+    if (label === 'cold') {
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('heading', { name: 'Choose an agent' }).waitFor();
+      assert.deepEqual(await page.locator('.kb-agentcards > [data-engine]').evaluateAll(
+        (nodes) => nodes.map((node) => node.getAttribute('data-engine'))), ['codex', 'hermes', 'opencode']);
+      const openCode = page.locator('.kb-agentcards > [data-engine="opencode"]');
+      providerSetup = 'three-card onboarding';
+      if (installOpenCode) {
+        await assert.rejects(lstat(privateOpenCode), { code: 'ENOENT' });
+        await openCode.getByRole('button', { name: 'Install', exact: true }).click();
+        const setupNow = openCode.getByRole('button', { name: 'Set up account' });
+        const restartNeeded = openCode.getByText('Restart to check', { exact: true });
+        await setupNow.or(restartNeeded).first().waitFor({ timeout: 195_000 });
+        const binary = await lstat(privateOpenCode);
+        assert.equal(binary.isFile(), true);
+        assert.equal(binary.mode & 0o777, 0o700);
+        providerSetup = 'OpenCode installed in the disposable SKAZ profile';
+      }
+      if (openCodeExecutable) {
+        await verifyOpenCodeSetup(page);
+        providerSetup = 'OpenCode native setup opened and cancelled';
+      }
+    } else if (installOpenCode) {
+      const detected = await waitFor(async () => {
+        const result = await page.evaluate(() => window.skaz.bbProvider({ action: 'statuses', providerId: 'acp-opencode' }));
+        return result.providers?.[0]?.health === 'detected' && result.providers[0].version === '2.4.5';
+      }, 'private OpenCode retained on restart');
+      assert.equal(detected, true);
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('heading', { name: 'Choose an agent' }).waitFor();
+      await verifyOpenCodeSetup(page);
+      providerSetup = 'OpenCode private 2.4.5 detected after restart, native setup opened and cancelled';
+    }
+    const bootstrap = await assertPackagedBootstrap(page, profile, label);
     const sdk = await waitFor(async () => {
       try {
         const { stdout } = await run(executable,
@@ -211,7 +264,7 @@ async function launch(label) {
       pythonHealth: 'ready', libraryState: library.data.state, bb: marker.version,
       firstAnonymousHttp: initial.http, anonymousHttp: denied.status,
       sdkVia: sdk.via, requireSignIn: sdk.requireSignIn, localHost: sdk.connected, managedBbChildren: sidecar.length,
-      pid: marker.pid, fixturePlugin: sdk.fixturePlugin, toolchain: sdk.toolchain, shutdown: 'verified' };
+      pid: marker.pid, bootstrap, providerSetup, fixturePlugin: sdk.fixturePlugin, toolchain: sdk.toolchain, shutdown: 'verified' };
   } finally {
     abort.abort();
     await app?.close();
@@ -224,6 +277,7 @@ try {
   const first = await launch('cold');
   const second = await launch('restart');
   assert.notEqual(first.pid, second.pid);
+  assert.deepEqual(first.bootstrap, second.bootstrap, 'The project, library and plugin must survive restart');
   assert.equal(first.fixturePlugin.id, second.fixturePlugin.id);
   const receipt = [first, second];
   await writeFile(join(output, 'app-lifecycle.json'), `${JSON.stringify(receipt, null, 2)}\n`);

@@ -1,0 +1,331 @@
+"""SKAZ-owned settings and approval records exposed only to the private BB main route."""
+from __future__ import annotations
+
+from base64 import b64encode
+from typing import TYPE_CHECKING, Literal, cast
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+
+from ...native_io import disk_call
+from ..api.chats import ChatRoute, Presenter
+from ..api.deps import kb_call
+from ..api.schemas_chats import KbMessagePart
+from ..chats.resolve import MaterialReader
+from ..permissions.store import GRANTABLE, PermissionRecord
+from ..permissions.web_search import WebSearchRecord
+from ..skills.settings import is_enabled, set_enabled
+from .bb_artifacts import BbArtifactRead, read_artifact
+from .bb_bindings import BbBindingConflict
+from .bb_chat_actions import saved_answer_page_id
+from .bb_me import PREVIEW_KIND, BbMeEdits
+from .bb_models import BbThread, Identifier, MessageId, MessageText
+from .bb_projection import project_answer
+from .bb_wiki_fix import FIX_PREVIEW_KIND
+
+if TYPE_CHECKING:
+    from ...runtime import Runtime
+
+router = APIRouter(include_in_schema=False, route_class=ChatRoute)
+Decision = Literal["allow", "allow_chat", "deny"]
+Effect = Literal["pending", "applied", "failed"] | None
+WIKI_KINDS = frozenset({"create", "edit", "rename", "delete"})
+
+
+class HumanizerSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+class ProductDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Decision
+
+
+def _runtime(request: Request) -> Runtime:
+    return cast("Runtime", request.app.state.runtime)
+
+
+@router.get("/settings/humanizer")
+async def humanizer(request: Request) -> HumanizerSetting:
+    enabled = await disk_call(is_enabled, _runtime(request).kb.settings, "humanizer")
+    return HumanizerSetting(enabled=enabled)
+
+
+@router.post("/settings/humanizer")
+async def set_humanizer(body: HumanizerSetting, request: Request) -> HumanizerSetting:
+    await disk_call(set_enabled, _runtime(request).kb.settings, "humanizer", body.enabled)
+    return body
+
+
+async def _bound(runtime: Runtime, chat_id: str) -> None:
+    binding = await kb_call(runtime.kb_bb_mcp.bindings.read, chat_id)
+    library = await disk_call(runtime.kb.view)
+    if library.state != "ready" or library.indexing or library.library_id != binding.library_id:
+        raise HTTPException(status_code=409, detail="The library has changed.")
+    if binding.archived_at_ms is not None:
+        raise HTTPException(status_code=409, detail="This chat is archived.")
+
+
+def _wiki_detail(record: PermissionRecord) -> str | None:
+    changes = record.preview.get("changes")
+    if not isinstance(changes, list):
+        return None
+    lines: list[str] = []
+    for change in changes[:20]:
+        if not isinstance(change, dict):
+            continue
+        label = change.get("label") or change.get("block_kind")
+        if isinstance(label, str):
+            lines.append(label)
+        for field in ("before", "after"):
+            value = change.get(field)
+            if isinstance(value, str) and value:
+                lines.append(f"{field.title()}\n{value[:2048]}")
+    return "\n".join(lines)[:16_384] or None
+
+
+def _wiki(record: PermissionRecord, live: bool) -> dict[str, object]:
+    decisions: list[Decision] = []
+    fix = record.preview.get(FIX_PREVIEW_KIND)
+    if live and record.status == "pending":
+        decisions = ["allow", "deny"] if isinstance(fix, dict) else (
+            ["allow", "allow_chat", "deny"] if record.kind in GRANTABLE else ["allow", "deny"]
+        )
+    effect: Effect = None
+    if record.status == "allowed":
+        if record.applied:
+            effect = "applied"
+        elif record.reason:
+            effect = "failed"
+        elif live:
+            effect = "pending"
+    return {
+        "id": record.id, "kind": "wiki_edit", "title": record.title,
+        "detail": _wiki_detail(record), "effect": effect,
+        "status": "cancelled" if not live and record.status == "pending" else record.status,
+        "decisions": decisions,
+        "wikiFix": _fix_fields(fix),
+        "undoable": bool(record.undo and record.applied and record.status == "allowed"),
+    }
+
+
+def _fix_fields(preview: object) -> dict[str, object] | None:
+    if not isinstance(preview, dict):
+        return None
+    keys = ("before", "after", "reason")
+    if all(isinstance(preview.get(key), str) for key in keys):
+        return {key: preview[key] for key in keys}
+    return None
+
+
+def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
+    effect: Effect = None
+    if record.status == "allowed":
+        if record.execution == "done":
+            effect = "applied"
+        elif record.execution in ("error", "stopped"):
+            effect = "failed"
+        elif record.execution == "running":
+            effect = "pending"
+    return {
+        "id": record.id, "kind": "web_search", "title": "Search the web",
+        "detail": record.query,
+        "status": "cancelled" if not live and record.status == "pending" else record.status,
+        "effect": effect,
+        "decisions": ["allow", "allow_chat", "deny"] if live and record.status == "pending" else [],
+        "undoable": False,
+    }
+
+
+def _me(me: BbMeEdits, record: PermissionRecord, live: bool) -> dict[str, object]:
+    proposal = me.preview(record) if live and record.status == "pending" else None
+    status = "cancelled" if record.status == "pending" and proposal is None else record.status
+    effect: Effect = None
+    applied = me.effect(record)
+    if applied is not None:
+        status = "undone" if applied[1].undone else "allowed"
+        effect = "applied"
+    elif record.status == "allowed":
+        effect = "failed" if record.reason else "pending" if live else None
+    return {
+        "id": record.id, "kind": "me_edit", "title": record.title,
+        "detail": proposal, "status": status, "effect": effect,
+        "decisions": ["allow", "deny"] if proposal is not None else [],
+        "undoable": applied is not None and not applied[1].undone,
+    }
+
+
+def _is_me(record: PermissionRecord) -> bool:
+    return record.kind == "mcp_call" and isinstance(record.preview.get(PREVIEW_KIND), str)
+
+
+def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
+    with runtime.kb.db.read() as connection:
+        rows = connection.execute(
+            """
+            WITH chat_records AS (
+            SELECT p.id AS entry_id, 'permission' AS source, p.status, p.created_at FROM permission_requests p
+            JOIN bb_chat_activations a ON a.id = p.run_id AND a.chat_id = p.chat_id
+            WHERE p.chat_id = ? AND (p.kind IN ('create', 'edit', 'rename', 'delete')
+                         OR (p.kind = 'mcp_call' AND json_extract(p.preview, '$.bb_me_source') IS NOT NULL))
+            UNION ALL
+            SELECT w.id, 'web' AS source, w.status, w.created_at FROM web_search_requests w
+            JOIN bb_chat_activations a ON a.id = w.run_id AND a.chat_id = w.chat_id
+            WHERE w.chat_id = ?
+            )
+            SELECT entry_id, source FROM chat_records
+            ORDER BY (status = 'pending') DESC, created_at DESC, entry_id DESC LIMIT 100
+            """,
+            (chat_id, chat_id),
+        ).fetchall()
+    result = []
+    for row in rows:
+        if row["source"] == "permission":
+            permission = runtime.kb_permissions.store.permission(row["entry_id"])
+            if permission is None or permission.chat_id != chat_id:
+                continue
+            if _is_me(permission):
+                me = runtime.kb_bb_me
+                if me is not None:
+                    live = runtime.kb_bb_mcp.product_ref(permission.run_id) is not None
+                    result.append(_me(me, permission, live))
+            elif permission.kind in WIKI_KINDS:
+                if FIX_PREVIEW_KIND in permission.preview and permission.page_id:
+                    live = runtime.kb_bb_mcp.wiki_fix_ref(permission.run_id, permission.page_id) is not None
+                else:
+                    live = runtime.kb_bb_mcp.wiki_ref(permission.run_id) is not None
+                result.append(_wiki(permission, live))
+        else:
+            search = runtime.kb_web.store.get(row["entry_id"])
+            if search is not None and search.chat_id == chat_id:
+                result.append(_web(search, runtime.kb_bb_mcp.product_ref(search.run_id) is not None))
+    return result
+
+
+@router.get("/product/{chat_id}")
+async def list_product(chat_id: Identifier, request: Request) -> dict[str, list[dict[str, object]]]:
+    runtime = _runtime(request)
+    await _bound(runtime, chat_id)
+    return {"interactions": await disk_call(_product_records, runtime, chat_id)}
+
+
+@router.post("/product/{chat_id}/{record_id}/decide", status_code=204)
+async def decide_product(chat_id: Identifier, record_id: Identifier, body: ProductDecision,
+                         request: Request) -> Response:
+    runtime = _runtime(request)
+    await _bound(runtime, chat_id)
+    permission = await disk_call(runtime.kb_permissions.store.permission, record_id)
+    if permission is not None and permission.chat_id == chat_id:
+        if _is_me(permission):
+            me = runtime.kb_bb_me
+            if me is None or me.preview(permission) is None or body.decision == "allow_chat":
+                raise HTTPException(status_code=409, detail="This Me decision is unavailable.")
+            ref = await disk_call(runtime.kb_bb_mcp.product_ref, permission.run_id)
+        elif permission.kind in WIKI_KINDS:
+            if FIX_PREVIEW_KIND in permission.preview and permission.page_id:
+                if body.decision == "allow_chat":
+                    raise HTTPException(status_code=409, detail="This Wiki fix needs its own decision.")
+                ref = await disk_call(runtime.kb_bb_mcp.wiki_fix_ref, permission.run_id, permission.page_id)
+            else:
+                ref = await disk_call(runtime.kb_bb_mcp.wiki_ref, permission.run_id)
+        else:
+            raise HTTPException(status_code=404, detail="This decision is unavailable.")
+        if ref is None or ref.chat_id != chat_id:
+            raise HTTPException(status_code=409, detail="This request has expired.")
+        await runtime.kb_permissions.decide(record_id, body.decision)
+        return Response(status_code=204)
+    search = await disk_call(runtime.kb_web.store.get, record_id)
+    if search is None or search.chat_id != chat_id:
+        raise HTTPException(status_code=404, detail="This decision is unavailable.")
+    ref = await disk_call(runtime.kb_bb_mcp.product_ref, search.run_id)
+    if ref is None or ref.chat_id != chat_id:
+        raise HTTPException(status_code=409, detail="This request has expired.")
+    await runtime.kb_web.decide(record_id, body.decision)
+    return Response(status_code=204)
+
+
+@router.post("/product/{chat_id}/{record_id}/undo", status_code=204)
+async def undo_product(chat_id: Identifier, record_id: Identifier, request: Request) -> Response:
+    runtime = _runtime(request)
+    await _bound(runtime, chat_id)
+    permission = await disk_call(runtime.kb_permissions.store.permission, record_id)
+    if (permission is None or permission.chat_id != chat_id
+            or not await disk_call(runtime.kb_bb_mcp.owns_activation, permission.run_id, chat_id)):
+        raise HTTPException(status_code=404, detail="This change is unavailable.")
+    if _is_me(permission) and runtime.kb_bb_me is not None:
+        await runtime.kb_bb_me.undo(permission)
+    elif permission.kind in WIKI_KINDS:
+        await runtime.kb_wiki_edits.undo(record_id)
+    else:
+        raise HTTPException(status_code=404, detail="This change is unavailable.")
+    return Response(status_code=204)
+
+
+class DisplayAnswerInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: MessageId
+    text: MessageText
+
+
+class AnswerPresentationRequest(BbThread):
+    answers: list[DisplayAnswerInput] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def bounded(self) -> AnswerPresentationRequest:
+        if sum(len(answer.text) for answer in self.answers) > 1_000_000:
+            raise ValueError("The completed answer batch is too large.")
+        if len({answer.id for answer in self.answers}) != len(self.answers):
+            raise ValueError("Duplicate completed answer ID.")
+        return self
+
+
+class DisplayAnswer(BaseModel):
+    id: str
+    parts: list[KbMessagePart]
+    savedPageId: str | None
+
+
+def _answer_parts(runtime: Runtime, request: AnswerPresentationRequest) -> list[DisplayAnswer]:
+    kb = runtime.kb
+    bindings = runtime.kb_bb_mcp.bindings
+    with kb.db.read() as connection:
+        binding = bindings.resolve(connection, request, allow_archived=True)
+    presenter = Presenter(kb, runtime.kb_study)
+    reader = MaterialReader(kb, runtime.kb_ingest.text_layer)
+    answers: list[DisplayAnswer] = []
+    for answer in request.answers:
+        parts = project_answer(reader, binding.sources, request.chat_id, answer.text)
+        saved_id = saved_answer_page_id(request, answer.id)
+        saved = kb.page_repo.get(saved_id)
+        answers.append(DisplayAnswer(
+            id=answer.id, parts=[presenter.part(part) for part in parts],
+            savedPageId=saved_id if saved is not None and saved.kind == "analysis" else None,
+        ))
+    with kb.db.read() as connection:
+        current = bindings.resolve(connection, request, allow_archived=True)
+        if current.grant_revision != binding.grant_revision:
+            raise BbBindingConflict("BB_SCOPE_CHANGED")
+    return answers
+
+
+@router.post("/project-answer-parts")
+async def project_completed_answers(body: AnswerPresentationRequest,
+                                    request: Request) -> dict[str, list[DisplayAnswer]]:
+    try:
+        return {"answers": await kb_call(_answer_parts, _runtime(request), body)}
+    except BbBindingConflict as error:
+        raise HTTPException(status_code=409, detail=error.code) from error
+
+
+@router.post("/artifacts/read")
+async def read_bound_artifact(body: BbArtifactRead, request: Request) -> dict[str, str | int]:
+    runtime = _runtime(request)
+    await _bound(runtime, body.chat_id)
+    try:
+        contents = await disk_call(read_artifact, runtime.kb_bb_mcp.bindings, body)
+    except BbBindingConflict as error:
+        raise HTTPException(status_code=409, detail=error.code) from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail="The selected workspace file is unavailable.") from error
+    return {"data": b64encode(contents).decode("ascii"), "size": len(contents)}

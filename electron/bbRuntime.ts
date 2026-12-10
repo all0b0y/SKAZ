@@ -12,6 +12,7 @@ import {
 } from './bbRuntimePolicy';
 
 const LOOPBACK = '127.0.0.1';
+const SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
 const STARTUP_MS = 20_000;
 const STOP_MS = 8000;
 const KILL_MS = 2000;
@@ -27,6 +28,10 @@ export interface BbRuntimeHandle {
   dataDir: string;
   packageRoot: string;
   token: string;
+  version: string;
+  groupPid: number;
+  hostId: string;
+  signal: AbortSignal;
 }
 
 interface BbRuntimeOptions {
@@ -34,6 +39,10 @@ interface BbRuntimeOptions {
   executable: string;
   runtimeRoot: string;
   env?: NodeJS.ProcessEnv;
+}
+
+export function bbProviderToolsPath(profileDir: string): string {
+  return path.join(profileDir, 'bb-provider-tools', 'bin');
 }
 
 interface Attempt {
@@ -73,9 +82,28 @@ async function selectPorts(): Promise<[number, number]> {
   } finally { await server.close(); }
 }
 
+async function groupMembers(pid: number, signal?: AbortSignal): Promise<Set<string>> {
+  try {
+    const members = await run('/usr/bin/pgrep', ['-g', String(pid), '.*'], { signal, timeout: 1000 });
+    return new Set(members.stdout.trim().split(/\s+/u).filter(Boolean));
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 1) { return new Set(); }
+    throw error;
+  }
+}
+
+async function processGroupStillRunning(pid: number): Promise<boolean> {
+  try { return bbProcessExists(-pid); } catch (error) {
+    // macOS can report EPERM for a group whose last process has just exited.
+    // Confirm absence independently before considering the group stopped.
+    if (!hasErrorCode(error, 'EPERM')) { throw error; }
+    return (await groupMembers(pid)).size > 0;
+  }
+}
+
 async function waitForProcessGroup(pid: number, maxMs: number): Promise<boolean> {
   const expires = performance.now() + maxMs;
-  while (bbProcessExists(-pid)) {
+  while (await processGroupStillRunning(pid)) {
     if (performance.now() >= expires) { return false; }
     await delay(50);
   }
@@ -83,32 +111,51 @@ async function waitForProcessGroup(pid: number, maxMs: number): Promise<boolean>
 }
 
 async function stopProcess(child: ChildProcess | undefined): Promise<void> {
-  if (child?.pid === undefined || !bbProcessExists(-child.pid)) { return; }
+  if (child?.pid === undefined || !await processGroupStillRunning(child.pid)) { return; }
   const { pid } = child;
   // Let the official launcher drain both services first. If it died before
   // forwarding the signal, the dedicated process group still owns the children.
   child.kill('SIGTERM');
   if (await waitForProcessGroup(pid, STOP_MS)) { return; }
   try { process.kill(-pid, 'SIGKILL'); } catch (error) {
-    if (!hasErrorCode(error, 'ESRCH')) { throw error; }
+    if (hasErrorCode(error, 'ESRCH')) { return; }
+    if (hasErrorCode(error, 'EPERM') && !await processGroupStillRunning(pid)) { return; }
+    throw error;
   }
   if (!await waitForProcessGroup(pid, KILL_MS)) { throw new Error('The bb process group did not stop'); }
 }
 
 export async function assertBbPeer(socket: Socket, port: number, group: number, signal: AbortSignal): Promise<void> {
-  const peer = `n${LOOPBACK}:${port}->${LOOPBACK}:${socket.localPort}`;
-  const files = await run('/usr/sbin/lsof', ['-nP', '-a', `-iTCP:${port}`, '-sTCP:ESTABLISHED', '-Fpn'], {
-    signal, timeout: 2000,
-  });
-  let pid: string | undefined;
-  for (const line of files.stdout.split('\n')) {
-    if (/^p\d+$/u.test(line)) { pid = line.slice(1); }
-    if (line === peer && pid) {
-      const members = await run('/usr/bin/pgrep', ['-g', String(group), '.*'], { signal, timeout: 1000 });
-      if (members.stdout.trim().split(/\s+/u).includes(pid)) { return; }
+  const localPort = socket.localPort;
+  if (socket.destroyed || localPort === undefined) { throw new Error('The private bb connection has closed'); }
+  const peer = `n${LOOPBACK}:${port}->${LOOPBACK}:${localPort}`;
+  const ownGroup = `g${group}`;
+  const args = ['-nP', '-a', '-g', String(group), `-iTCP:${port}`, '-sTCP:ESTABLISHED', '-Fpgn'];
+  // The TCP handshake can complete before bb accepts the socket. Wait briefly
+  // for the server's descriptor to appear on this exact connection.
+  for (const pause of [0, 30, 60, 120, 240]) {
+    if (pause) { await delay(pause, undefined, { signal }); }
+    signal.throwIfAborted();
+    if (socket.destroyed) { break; }
+    const files = await run('/usr/sbin/lsof', args, { signal, timeout: 1000 }).catch((error: unknown) => {
+      signal.throwIfAborted();
+      if (error instanceof Error && 'code' in error && error.code === 1) { return undefined; }
+      if (error instanceof Error && 'killed' in error && error.killed === true
+          && 'signal' in error && error.signal === 'SIGTERM') { return undefined; }
+      throw error;
+    });
+    let observedGroup: string | undefined;
+    for (const line of files?.stdout.split('\n') ?? []) {
+      if (/^p\d+$/u.test(line)) { observedGroup = undefined; }
+      if (/^g\d+$/u.test(line)) { observedGroup = line; }
+      if (line !== peer || observedGroup === undefined) { continue; }
+      if (observedGroup !== ownGroup) { throw new Error('The private bb peer belongs to a different process group'); }
+      signal.throwIfAborted();
+      if (!socket.destroyed) { return; }
+      break;
     }
   }
-  throw new Error('The private bb connection is not owned by the bundled launcher');
+  throw new Error('The private bb connection could not be verified');
 }
 
 interface Authorization { token: string; group: number }
@@ -144,7 +191,7 @@ async function request(port: number, route: string, signal: AbortSignal, auth?: 
   } finally { socket.destroy(); }
 }
 
-async function verifyListener(port: number, auth: Authorization, signal: AbortSignal): Promise<boolean> {
+async function verifyListener(port: number, auth: Authorization, hostId: string, signal: AbortSignal): Promise<boolean> {
   const anonymous = await request(port, '/api/v1/hosts', signal);
   if (anonymous.status !== 401) { throw new Error('The private bb listener accepted a request without sign-in'); }
 
@@ -159,7 +206,7 @@ async function verifyListener(port: number, auth: Authorization, signal: AbortSi
   if (hosts.status !== 200) { throw new Error('The private bb machine catalogue was unavailable'); }
   const data: unknown = JSON.parse(hosts.body);
   return Array.isArray(data) && data.some((host: unknown) => host !== null
-    && typeof host === 'object' && 'status' in host && host.status === 'connected');
+    && typeof host === 'object' && 'id' in host && host.id === hostId && 'status' in host && host.status === 'connected');
 }
 
 export class BbRuntime {
@@ -209,11 +256,13 @@ export class BbRuntime {
     signal.throwIfAborted();
     const baseUrl = `http://${LOOPBACK}:${server}`;
     const env = Object.fromEntries(Object.entries(this.options.env ?? process.env).filter(([key]) => INHERITED_ENV.has(key)));
+    const providerPath = bbProviderToolsPath(path.dirname(dataDir));
+    const searchPath = [providerPath, env.PATH || SYSTEM_PATH].join(path.delimiter);
     const child = spawn(executable, [launcher, '--data-dir', dataDir,
       '--server-bind-host', LOOPBACK, '--server-port', String(server), '--host-daemon-port', String(daemon),
       '--no-in-app-updates', '--bundled'], {
       detached: true, cwd: dataDir, stdio: 'ignore',
-      env: { ...env, ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
+      env: { ...env, PATH: searchPath, ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
     });
     attempt.child = child;
     const exited = () => {
@@ -235,11 +284,12 @@ export class BbRuntime {
         if (tokenSecret && !/^[A-Za-z0-9_-]{32,256}$/u.test(tokenSecret)) {
           throw new Error('The private bb local token has an invalid format');
         }
-        if (tokenSecret) {
+        const hostId = privateBbText(path.join(dataDir, 'host-id'))?.trim();
+        if (tokenSecret && hostId && /^host_[a-zA-Z0-9_-]{1,128}$/u.test(hostId)) {
           const health = await request(server, '/health', signal).catch(() => undefined);
           if (health?.status === 200) {
-            const handle = { baseUrl, dataDir, packageRoot, token: `bbl_${tokenSecret}` };
-            if (await verifyListener(server, { token: handle.token, group: marker.pid }, signal)) {
+            const handle = { baseUrl, dataDir, packageRoot, token: `bbl_${tokenSecret}`, version: BB_VERSION, groupPid: marker.pid, hostId, signal };
+            if (await verifyListener(server, { token: handle.token, group: marker.pid }, hostId, signal)) {
               signal.throwIfAborted();
               attempt.handle = handle;
               return handle;

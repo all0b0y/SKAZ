@@ -1,0 +1,195 @@
+import { chmodSync } from 'node:fs';
+import type { KbCitation } from '../../frontend/src/api/kb/types.gen';
+import { BbBackendError } from './backend';
+import type { BbBackend } from './backend';
+import type { BbSession } from './bootstrap';
+import type { BbChatBinding, BbChatBindings, BbChatTuple } from './chatBindings';
+import { openBbChatOutbox } from './chatOutbox';
+import { hasBbChatSdk } from './chatSdk';
+import { BbChatError, createBbChatService } from './chatService';
+import { projectChatRows } from './chatTimeline';
+import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
+import { removeSkazMcpGrant, writeSkazMcpGrant } from './grants';
+
+interface ProductChatOptions {
+  bootstrap: { getSession(): BbSession | undefined };
+  backend: BbBackend;
+  journalPath: string;
+}
+
+interface ChatActivation {
+  binding: BbChatBinding;
+  activation_id: string;
+  port: number;
+  url: string;
+  expires_at_ms: number;
+  grant: string;
+  humanizer_enabled: boolean;
+}
+
+const BASE = '/kb/internal/bb';
+function tuple({ chat_id, thread_id, project_id, host_id, provider_id }: BbChatTuple): BbChatTuple {
+  return { chat_id, thread_id, project_id, host_id, provider_id };
+}
+
+function checkTuple(expected: BbChatTuple, actual: BbChatTuple) {
+  if (expected.chat_id !== actual.chat_id || expected.thread_id !== actual.thread_id || expected.project_id !== actual.project_id
+    || expected.host_id !== actual.host_id || expected.provider_id !== actual.provider_id) {
+    throw new BbChatError('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.');
+  }
+}
+
+export function createProductBbChatService(options: ProductChatOptions) {
+  const { bootstrap, backend, journalPath } = options;
+  const ledger = openBbChatOutbox(journalPath);
+  if (journalPath !== ':memory:') { chmodSync(journalPath, 0o600); }
+  const authorizing = new Map<string, Promise<void>>();
+  const requireSession = () => {
+    const session = bootstrap.getSession();
+    if (!session) { throw new BbChatError('BB_NOT_READY', 'The chat engine is still starting.'); }
+    return session;
+  };
+  const dispatchActivation = (binding: BbChatBinding, requestId: string) => backend.request<ChatActivation>(
+    'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision },
+  );
+
+  async function installGrant(binding: BbChatBinding): Promise<void> {
+    const session = requireSession();
+    if (session.hostId !== binding.host_id || session.projectId !== binding.project_id || session.libraryId !== binding.library_id) {
+      throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat belongs to a different library or workspace.');
+    }
+    const requestId = ledger.activationRequest(binding.chat_id);
+    let activation: ChatActivation;
+    try {
+      activation = await dispatchActivation(binding, requestId);
+    } catch (error) {
+      if (!(error instanceof BbBackendError) || error.code !== 'BB_ACTIVATION_STALE') { throw error; }
+      activation = await dispatchActivation(binding, ledger.rotateActivationRequest(binding.chat_id, requestId));
+    }
+    checkTuple(binding, activation.binding);
+    if (session !== bootstrap.getSession() || activation.binding.library_id !== session.libraryId
+      || activation.binding.archived_at_ms !== null
+      || activation.url !== `http://127.0.0.1:${activation.port}/kb/mcp/bb/${binding.thread_id}`
+      || typeof activation.humanizer_enabled !== 'boolean') {
+      throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
+    }
+    const changed = writeSkazMcpGrant(session.dataDir, {
+      threadId: binding.thread_id, projectId: binding.project_id, hostId: binding.host_id, providerId: binding.provider_id,
+      port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant,
+      humanizerEnabled: activation.humanizer_enabled,
+    });
+    if (!changed) {return; }
+    try {
+      const thread = await session.client.threads.get({ threadId: binding.thread_id });
+      const providerRunning = thread.status === 'active' || thread.status === 'starting' || thread.status === 'stopping';
+      if (providerRunning) {
+        throw new BbChatError('BB_ACCESS_CHANGED', 'The chat’s library access changed. Stop the agent before retrying.');
+      }
+      if (thread.status === 'idle') { await session.client.threads.stop({ threadId: binding.thread_id }); }
+    } catch (error) {
+      removeSkazMcpGrant(session.dataDir, binding.thread_id, activation.grant);
+      throw error;
+    }
+  }
+
+  const bindings: BbChatBindings = {
+    async find(chatId) {
+      try { return await backend.request('GET', `${BASE}/bindings/${chatId}`); }
+      catch (error) {
+        if (error instanceof BbBackendError && error.status === 404 && error.code === 'BB_BINDING_NOT_FOUND') { return null; }
+        throw error;
+      }
+    },
+    async adoption(chatId) {
+      try { return await backend.request('GET', `${BASE}/adoption/${chatId}`); }
+      catch (error) {
+        if (error instanceof BbBackendError && error.status === 404 && error.code === 'BB_ADOPTION_NOT_FOUND') { return null; }
+        throw error;
+      }
+    },
+    async list() {
+      const { bindings: rows } = await backend.request<{ bindings: Array<BbChatBinding> }>('GET', `${BASE}/bindings?include_archived=true`);
+      return rows;
+    },
+    async bind(input) {
+      const binding = await backend.request<BbChatBinding>('POST', `${BASE}/bind`, input);
+      checkTuple(input, binding);
+      return binding;
+    },
+    authorize(binding) {
+      const pending = authorizing.get(binding.thread_id);
+      if (pending) { return pending; }
+      const task = installGrant(binding).finally(() => authorizing.delete(binding.thread_id));
+      authorizing.set(binding.thread_id, task);
+      return task;
+    },
+    async archive(binding) {
+      const session = requireSession();
+      await backend.request('POST', `${BASE}/archive`, tuple(binding));
+      removeSkazMcpGrant(session.dataDir, binding.thread_id);
+    },
+    async restore(binding) {
+      await backend.request('POST', `${BASE}/restore`, tuple(binding));
+    },
+    async resolveAnswerParts(binding, answers) {
+      const resolved = await backend.request<{ answers: Array<BbAnswerPresentation> }>('POST', `${BASE}/project-answer-parts`, {
+        ...tuple(binding), answers,
+      });
+      return resolved.answers;
+    },
+    resolveSources(binding, refs: Array<BbSourceRef>) {
+      return backend.request<Array<KbCitation>>('POST', `${BASE}/citations`, { ...tuple(binding), refs });
+    },
+    async compose(binding, request) {
+      let answer: { message_id: string; text: string } | undefined;
+      const selection = request.input.selection;
+      const quote = request.input.quotes.find((item) => item.source === 'chat' && item.id === binding.chat_id);
+      const answerId = selection?.kind === 'study' ? undefined : selection?.message_id ?? quote?.message_id;
+      if (answerId) {
+        const session = requireSession();
+        if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
+        const { threads } = session.client;
+        const threadId = binding.thread_id;
+        const thread = await threads.get({ threadId });
+        let cursor: { beforeAnchorSeq: number; beforeAnchorId: string } | undefined;
+        for (let page = 0; page < 4 && !answer; page += 1) {
+          const timeline = await threads.timeline({ threadId, includeNestedRows: true, segmentLimit: 40, ...cursor });
+          const messages = await projectChatRows(timeline.rows, {
+            engine: null, model: null, live: page === 0 && ['active', 'starting', 'stopping'].includes(thread.status),
+            resolveSources: async () => [],
+          });
+          const message = messages.find(({ id, role, state }) => id === answerId && role === 'assistant' && state === 'done');
+          if (message) {
+            const text = message.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+            if (text) { answer = { message_id: message.id, text }; }
+          }
+          const older = timeline.timelinePage.olderCursor;
+          if (!older) { break; }
+          cursor = { beforeAnchorSeq: older.anchorSeq, beforeAnchorId: older.anchorId };
+        }
+        if (!answer) { throw new BbChatError('BB_SELECTION_UNAVAILABLE', 'The selected answer is unavailable. Your draft is still here.'); }
+      }
+      try {
+        const { text } = await backend.request<{ text: string }>('POST', `${BASE}/compose`, {
+          ...tuple(binding), request_id: request.requestId, input: { ...request.input, context: request.context }, answer,
+        });
+        return text;
+      } catch (error) {
+        if (error instanceof BbBackendError && error.code === 'BB_VISUAL_UNAVAILABLE') {
+          throw new BbChatError(error.code, 'This agent cannot see the requested visual source. Choose text-only to send the transcript.');
+        }
+        if (error instanceof BbBackendError && error.code === 'BB_VISUAL_TEXT_UNAVAILABLE') {
+          throw new BbChatError(error.code, 'The selected source has no available transcript for this agent. Your draft is still here.');
+        }
+        throw error;
+      }
+    },
+  };
+  const service = createBbChatService({ bindings, outbox: ledger, getSession() {
+    const session = bootstrap.getSession();
+    if (!session) { return undefined; }
+    if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
+    return { ...session, client: session.client };
+  } });
+  return { ...service, close: () => ledger.close() };
+}

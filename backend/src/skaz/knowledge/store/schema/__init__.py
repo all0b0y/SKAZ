@@ -17,6 +17,10 @@ from . import (
     agent_sessions,
     agent_usage,
     areas,
+    bb_background_jobs,
+    bb_chat_adoptions,
+    bb_chat_bindings,
+    bb_chat_deletions,
     card_ranges,
     chat_summaries,
     chats,
@@ -74,6 +78,10 @@ MODULES: tuple[SchemaModule, ...] = (
     extensions,
     library_access,
     card_ranges,
+    bb_chat_bindings,
+    bb_background_jobs,
+    bb_chat_adoptions,
+    bb_chat_deletions,
 )
 
 _VERSIONS_SQL = """

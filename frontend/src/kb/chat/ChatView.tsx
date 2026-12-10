@@ -7,6 +7,8 @@ import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { KbMessage } from '../../api/kb/types.gen';
 import { Banner, Button, Spinner } from '../ui';
+import { BbThreadActions } from './BbThreadActions';
+import { BbChatCapabilities } from './bbCapabilities';
 import { Composer } from '../composer/Composer';
 import { ExternalAttachmentDropOverlay, useExternalAttachmentBoundary } from '../composer/attachmentDrafts041/boundary';
 import { NEW_CHAT_DRAFT } from '../composer/attachmentDrafts041/draft';
@@ -447,6 +449,9 @@ export function ChatView({ hidden }: { hidden: boolean }) {
             {open.error}
           </Banner>
         )}
+        {chat && open?.bbOlder && <Button size="sm" onClick={() => {
+          void chats.getState().loadOlder?.(chat.id).then((reply) => { if (!reply.ok) { setNotice(reply.error); } });
+        }}>Load earlier messages</Button>}
         {chat && chat.messages.length > 0 && (
           <div className={`kb-chat__messages${enter}`}>
             {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={questionActions(m)} />
@@ -492,8 +497,16 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         />
       )}
       </div>
-      <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
-        placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />
+      {chat && (open?.bbSource === 'bb' || open?.bbSource === 'archive') && !hidden &&
+        <BbThreadActions key={chat.id} chatId={chat.id} cursor={chat.cursor} working={chat.state === 'answering'} archived={open.bbSource === 'archive'} />}
+      {chat && open?.bbSource === 'bb' && !hidden && <BbChatCapabilities chatId={chat.id} cursor={chat.cursor}
+        hasWorkspaceArtifacts={chat.messages.some(({ parts }) => parts.some((part) =>
+          part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}
+        onUseSkill={(text) => composer.getState().push([{ kind: 'text', text }])} />}
+      {open?.bbSource === 'legacy' || open?.bbSource === 'archive' ? (
+        <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
+      ) : <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+        placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>
     </section>

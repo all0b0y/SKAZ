@@ -18,9 +18,9 @@ from dataclasses import dataclass
 from typing import Any, cast, get_args
 
 from ...native_io import disk_call
+from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
 from ..agents.prompting import untrusted_block
-from ..agents.registry import EngineRegistry
 from ..api.schemas_explore import KbFindingChannel, KbFindingLabel, KbThesis
 from ..api.schemas_explore_common import KbExplorePageRef
 from ..api.schemas_science import KbScienceWork
@@ -326,7 +326,7 @@ def reason_for(label: KbFindingLabel, refs: Sequence[KbExplorePageRef]) -> str:
 class AgentNoveltyChecker:
     """``NoveltyChecker`` over the default agent (the user's chat model): one run per batch, no tools."""
 
-    def __init__(self, claims: WikiClaims, registry: Callable[[], EngineRegistry]) -> None:
+    def __init__(self, claims: WikiClaims, registry: Callable[[], BackgroundLookup]) -> None:
         self.claims = claims
         self._registry = registry
 

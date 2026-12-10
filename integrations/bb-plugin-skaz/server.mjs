@@ -1,0 +1,76 @@
+import { createHash } from 'node:crypto';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { skazSkillSelection } from './skills.mjs';
+
+const GRANT_BYTES = 4096;
+const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+const GRANT = /^[A-Za-z0-9_-]{43}$/u;
+const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
+
+/** @typedef {import('@get-bb/plugin-sdk').PluginAgentConfigurationContext} AgentContext */
+
+/**
+ * The activation writer replaces each owner-only grant file atomically. Re-read
+ * on every resolution so removed and expired grants never attach to new sessions.
+ * @param {string} directory
+ * @param {AgentContext} context
+ * @returns {{ port: number, grant: string, humanizerEnabled: boolean } | null}
+ */
+function readGrant(directory, context) {
+  const { thread, project, host, environment, provider } = context;
+  if (!host || !environment || !THREAD_ID.test(thread.id) || !PROVIDERS.has(provider.id)) { return null; }
+  const uid = process.getuid?.();
+  if (uid === undefined) { return null; }
+  try {
+    const folder = lstatSync(directory);
+    if (!folder.isDirectory() || folder.uid !== uid || (folder.mode & 0o077) !== 0) { return null; }
+    const name = createHash('sha256').update(thread.id).digest('hex');
+    const fd = openSync(join(directory, `${name}.json`),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const file = fstatSync(fd);
+      if (!file.isFile() || file.nlink !== 1 || file.uid !== uid || (file.mode & 0o077) !== 0 || file.size > GRANT_BYTES) {
+        return null;
+      }
+      const bytes = Buffer.alloc(GRANT_BYTES + 1);
+      const length = readSync(fd, bytes, 0, bytes.length, 0);
+      if (length !== file.size) { return null; }
+      const record = JSON.parse(bytes.toString('utf8', 0, length));
+      if (record?.threadId !== thread.id || record.projectId !== project.id || record.hostId !== host.id
+        || record.providerId !== provider.id || !Number.isSafeInteger(record.expiresAtMs)
+        || record.expiresAtMs <= Date.now() || !Number.isSafeInteger(record.port) || record.port < 1024
+        || record.port > 65_535 || typeof record.grant !== 'string' || !GRANT.test(record.grant)) {
+        return null;
+      }
+      return { port: record.port, grant: record.grant, humanizerEnabled: record.humanizerEnabled === true };
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** @param {import('@get-bb/plugin-sdk').BbPluginApi} bb */
+export default function skazPlugin(bb) {
+  const dataDir = bb.server.experimental_dataDir;
+  if (!isAbsolute(dataDir)) { throw new Error('SKAZ requires a private BB data directory'); }
+  const directory = join(dataDir, 'skaz-mcp-grants');
+  bb.agents.configure((context) => {
+    const active = readGrant(directory, context);
+    const instructions = active && context.provider.id === 'acp-hermes-agent'
+      ? 'Use the SKAZ MCP server to read SKAZ sources. Call tools by the full name shown in your tool list. '
+        + 'For skaz_get_fragment this may be mcp_skaz_skaz_get_fragment or mcp__skaz__skaz_get_fragment.' : undefined;
+    return { tools: [], skills: skazSkillSelection(active?.humanizerEnabled ?? false), instructions };
+  });
+  bb.agents.experimental_contributeMcpServers((context) => {
+    const active = readGrant(directory, context);
+    if (!active) { return null; }
+    return [{
+      name: 'skaz',
+      url: `http://127.0.0.1:${active.port}/kb/mcp/bb/${encodeURIComponent(context.thread.id)}`,
+      headers: { Authorization: `Bearer ${active.grant}` },
+    }];
+  });
+}

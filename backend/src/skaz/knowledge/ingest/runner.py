@@ -358,7 +358,7 @@ class IngestRun:
                 from .jobs import EngineLimited
 
                 raise EngineLimited(self.engine.id, terminal.retry_at)
-            if terminal.kind in STOP_KINDS:
+            if terminal.retry_blocked or terminal.kind in STOP_KINDS:
                 raise IngestFailed(reason, agent_failure_code(terminal.kind))
             if never_sent(terminal):
                 if retry_unsent(terminal) and unsent < self.limits.transient_retries:

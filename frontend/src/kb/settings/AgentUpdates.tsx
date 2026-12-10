@@ -123,6 +123,7 @@ export function AgentUpdatesRow({ label }: { label: string }) {
 /** Whether an agent update hasn't been seen yet (the dot); keeps the reads going while mounted. */
 export function useAgentUpdatesDot(): boolean {
   const { agentUpdates } = useServices();
-  useEffect(() => agentUpdates.getState().start(), [agentUpdates]);
-  return useAgentUpdates((s) => !!s.view?.unseen);
+  const bb = typeof window.skaz?.bbProvider === 'function';
+  useEffect(() => bb ? undefined : agentUpdates.getState().start(), [agentUpdates, bb]);
+  return useAgentUpdates((s) => !bb && !!s.view?.unseen);
 }

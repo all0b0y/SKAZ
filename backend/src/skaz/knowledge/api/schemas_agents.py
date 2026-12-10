@@ -155,6 +155,23 @@ class KbModelChanges(_Request):
     changes: list[KbModelChange] = Field(min_length=1, max_length=500)
 
 
+class KbBbPickerPrefs(BaseModel):
+    default: KbEngineId
+    hidden_agents: list[str]
+    providers: dict[str, bool]
+    models: dict[str, bool]
+    provider_models: dict[str, list[str]]
+    favorites: list[KbFavoriteModel]
+    last_choices: dict[str, KbAgentLastChoice]
+
+
+class KbBbPickerChanges(KbModelChanges):
+    # Ordered model identifiers from BB's catalogue, used by ModelPrefs for group defaults.
+    catalog: dict[Literal["codex", "hermes", "opencode"], list[str]] = Field(
+        default_factory=dict, max_length=3,
+    )
+
+
 class KbAgentDefault(_Request):
     engine: KbEngineId
 

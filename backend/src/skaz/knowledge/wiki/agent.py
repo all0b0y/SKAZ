@@ -69,11 +69,12 @@ class AgentCaller:
             if terminal.kind == "limit":
                 raise EngineLimited(self.engine.id, terminal.retry_at)
             delays = self.retry_delays_s
-            if terminal.kind not in STOP_KINDS and retry_unsent(terminal) and unsent < UNSENT_RETRIES:
+            can_retry = not terminal.retry_blocked and terminal.kind not in STOP_KINDS
+            if can_retry and retry_unsent(terminal) and unsent < UNSENT_RETRIES:
                 await asyncio.sleep(delays[min(unsent, len(delays) - 1)])
                 unsent += 1
                 continue
-            if terminal.kind not in STOP_KINDS and not never_sent(terminal):
+            if can_retry and not never_sent(terminal):
                 if not sent_again:
                     sent_again = True
                     await asyncio.sleep(delays[0])

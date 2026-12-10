@@ -9,6 +9,7 @@ import type { ToastData } from '../ui/Toast';
 import { Button, Icon, Menu, TextField } from '../ui';
 import type { MenuItem } from '../ui';
 import { Resizer } from '../shell/Resizer';
+import { openDiscussion } from './discussChat';
 import { exploreIssue } from './errors';
 import { DEFAULT_FILTERS, SHOW_LABEL, SORT_LABEL, TYPE_LABEL, YEAR_LABEL, filtersActive, filtersQuery, readFilters, writeFilters } from './filters';
 import type { FindingFilters } from './filters';
@@ -276,11 +277,10 @@ export function SearchPage(props: SearchPageProps) {
   });
 
   const discuss = (f: KbFinding) => act(async () => {
-    const talk = await explore.discuss(f.id);
-    const matId = talk.material_id ?? f.material_id ?? null;
-    replace({ ...f, discuss_chat_id: talk.chat_id, ...(matId && { material_id: matId }) });
-    if (matId) { props.onDiscuss(talk.chat_id, { id: matId, title: f.work.title }); }
-    else { props.onDiscuss(talk.chat_id); }
+    const { chatId, material } = await openDiscussion(explore, f);
+    replace({ ...f, discuss_chat_id: chatId, material_id: material?.id ?? null });
+    if (material) { props.onDiscuss(chatId, material); }
+    else { props.onDiscuss(chatId); }
   });
 
   const openInBrowser = (f: KbFinding) => {

@@ -12,22 +12,27 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...native_io import disk_call
+from ..agents.engine import EngineId
 from ..agents.prompting import untrusted_block
+from ..agents.runtime_mode import bb_desktop_mode
 from ..api.schemas_chats import KbDiscussFinding
 from ..api.schemas_explore import KbDiscussion, KbFinding
 from ..chats.model import MessageInput
 from ..chats.store import ChatRepository
+from ..errors import NotFound
+from ..service import KnowledgeService
 from ..store.database import KnowledgeDatabase
 from .store import ExploreStore, FindingRow, _finding
 
 
 def finding_for_chat(db: KnowledgeDatabase, chat_id: str) -> FindingRow | None:
-    """Return the Explore finding whose ``discuss_chat_id`` is ``chat_id``, if any."""
+    """Return the Explore finding whose current or historical chat is ``chat_id``."""
     with db.read() as connection:
         row = connection.execute(
             "SELECT * FROM explore_findings WHERE json_extract(details_json, '$.discuss_chat_id') = ?"
+            " OR json_extract(details_json, '$.bb_discuss_chat_id') = ?"
             " ORDER BY created_at DESC, rowid DESC LIMIT 1",
-            (chat_id,),
+            (chat_id, chat_id),
         ).fetchone()
     return None if row is None else _finding(row)
 
@@ -66,16 +71,19 @@ def discuss_badges(db: KnowledgeDatabase, chat_ids: Sequence[str]) -> dict[str, 
         rows = connection.execute(
             "SELECT * FROM explore_findings"
             f" WHERE json_extract(details_json, '$.discuss_chat_id') IN ({marks})"
+            f" OR json_extract(details_json, '$.bb_discuss_chat_id') IN ({marks})"
             " ORDER BY created_at DESC, rowid DESC",
-            tuple(chat_ids),
+            (*chat_ids, *chat_ids),
         ).fetchall()
     findings = [_finding(row) for row in rows]
     materials = ExploreStore(db).materials_of_works([row.work_id for row in findings])
     badges: dict[str, KbDiscussFinding] = {}
+    requested = set(chat_ids)
     for row in findings:
-        chat_id = str(row.details.get("discuss_chat_id"))
-        if chat_id not in badges:  # newest first: the newest finding bound to a chat wins
-            badges[chat_id] = _badge(row, row.material_id or materials.get(row.work_id))
+        for key in ("discuss_chat_id", "bb_discuss_chat_id"):
+            chat_id = row.details.get(key)
+            if isinstance(chat_id, str) and chat_id in requested and chat_id not in badges:
+                badges[chat_id] = _badge(row, row.material_id or materials.get(row.work_id))
     return badges
 
 
@@ -149,6 +157,41 @@ def _bind_material_folder(kb: Any, chat_id: str, material_id: str) -> None:
     repo.update(chat_id, folder_ids=(*chat.folder_ids, record.folder_id))
 
 
+def _begin_bb_discussion(kb: KnowledgeService, finding_id: str, title: str, engine: EngineId) -> KbDiscussion:
+    from ..mcp.bb_adoptions import active_library_id, insert_shell, pending_adoption
+    from ..mcp.bb_models import FindingSources
+
+    library_id = active_library_id(kb)
+    scope = FindingSources(kind="finding", finding_id=finding_id)
+    store = ExploreStore(kb.db)
+    with kb.db.write() as connection:
+        row = store.finding(finding_id)
+        if row is None:
+            raise NotFound("Explore finding not found.")
+        material_id = row.material_id or store.materials_of_works([row.work_id]).get(row.work_id)
+        chat_id = row.details.get("bb_discuss_chat_id")
+        if isinstance(chat_id, str):
+            bound = connection.execute(
+                "SELECT 1 FROM bb_chat_bindings WHERE chat_id = ? AND library_id = ? AND "
+                "json_extract(scope, '$.kind') = 'finding' AND json_extract(scope, '$.finding_id') = ?",
+                (chat_id, library_id, finding_id),
+            ).fetchone()
+            pending = pending_adoption(connection, chat_id, library_id)
+            if bound is not None or (pending is not None and pending.scope == scope):
+                return KbDiscussion(finding_id=finding_id, chat_id=chat_id, material_id=material_id)
+        material = kb.material_repo.get(material_id) if material_id is not None else None
+        shell = insert_shell(
+            connection, library_id, scope, title=title, engine=engine,
+            folder_id=material.folder_id if material is not None else None,
+        )
+        connection.execute(
+            "UPDATE explore_findings SET details_json = json_set(details_json, '$.bb_discuss_chat_id', ?) "
+            "WHERE id = ?",
+            (shell.id, finding_id),
+        )
+        return KbDiscussion(finding_id=finding_id, chat_id=shell.id, material_id=material_id)
+
+
 async def discuss_finding(desk: Any, finding: KbFinding) -> KbDiscussion:
     """Open or return the Discuss chat for ``finding`` (FX-3 = A).
 
@@ -156,6 +199,11 @@ async def discuss_finding(desk: Any, finding: KbFinding) -> KbDiscussion:
     the material's full text once the paper is in the library) as service context. A chat whose
     stored id no longer exists (the user deleted it) is created again.
     """
+    if bb_desktop_mode():
+        engine = desk.chats.registry.default()
+        return await disk_call(
+            _begin_bb_discussion, desk.kb, finding.id, finding.work.title[:120], engine,
+        )
     store: ExploreStore = desk.store
     material_id = finding.material_id
     if material_id is None:

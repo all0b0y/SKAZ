@@ -18,10 +18,13 @@ from .db import Database
 from .gateways.asr import LocalModelPreparations
 from .gateways.codex_connection import CodexConnection
 from .import_service import ImportService
+from .knowledge.agents.background_registry import BackgroundAgentRegistry
 from .knowledge.agents.codex import CodexEngine
+from .knowledge.agents.engine import EngineId
 from .knowledge.agents.hub import build_agents_hub
+from .knowledge.agents.runtime_mode import bb_desktop_mode
 from .knowledge.agents.tools import ToolRegistry
-from .knowledge.agents.web_runner import CodexSearch, EngineSearch, WebSearchRunner
+from .knowledge.agents.web_runner import CodexSearch, EngineSearch, Searcher, WebSearchRunner
 from .knowledge.chats import ChatService
 from .knowledge.chats.store import ChatRepository
 from .knowledge.chats.wiki_fix import WikiFixes
@@ -30,6 +33,9 @@ from .knowledge.extensions.service import Extensions
 from .knowledge.extensions.tools import attach as attach_external_tools
 from .knowledge.ingest.service import IngestService
 from .knowledge.mcp import McpServer
+from .knowledge.mcp.bb_me import BbMeEdits
+from .knowledge.mcp.bb_runtime import BbChatMcp
+from .knowledge.mcp.bb_wiki_fix import BbWikiFixes
 from .knowledge.me.access import SECRETS_DIR, bind_graph, legacy_retired
 from .knowledge.me.adapters import study_observer
 from .knowledge.me.graph import GraphUnavailable, MeGraphStore
@@ -110,10 +116,16 @@ class Runtime:
         #: Read-only SKAZ agent tools: listed by the MCP server and given to Codex as dynamicTools.
         self.kb_tools = ToolRegistry(self.kb)
         self.kb_mcp = McpServer(self.kb_tools, url=f"http://{config.host}:{config.port}/kb/mcp")
+        self.kb_bb_mcp = BbChatMcp(self.kb, port=config.port)
         #: Runs waiting for the user (permission or question): their answer deadline stands still (0.3.1 P).
         self.kb_waits = RunWaits()
         #: Agents' wiki changes wait for Allow / Allow in this chat / Deny here (0.3.1 P).
         self.kb_permissions = PermissionBroker(ControlStore(self.kb.db), self.kb_waits)
+        self.kb_bb_me = BbMeEdits(self.kb_me_graph, self.kb_permissions, self.kb_bb_mcp.product_ref) if (
+            self.kb_me_graph is not None
+        ) else None
+        if self.kb_bb_me is not None:
+            self.kb_bb_mcp.register_me_tool(self.kb_bb_me.tool())
         self.kb_codex = CodexEngine(self.codex_connection, self.kb_tools, waits=self.kb_waits)
         #: Adding documents, links and pasted text to the knowledge library (area S1).
         self.kb_sources = SourceService(self.kb, video_probe=ytdlp_probe)
@@ -121,6 +133,9 @@ class Runtime:
         self.kb_agents = build_agents_hub(config.data_dir, settings=self.kb.settings,
                                           codex=self.codex_connection, codex_engine=self.kb_codex,
                                           mcp=McpGrants(self.kb_mcp))
+        self.kb_background_agents = BackgroundAgentRegistry(
+            lambda: self.kb_agents.registry, release=bb_desktop_mode(),
+        )
         # Keys live beside the app's own data, not in the OS keychain: see
         # secrets.py for why a keychain item cannot work in the shipped bundle.
         self.secrets: SecretStore = secret_store or FileSecretStore(config.data_dir / "secrets")
@@ -133,7 +148,7 @@ class Runtime:
         #: Seams between the knowledge areas (detector, decisions, engines, auto-ingest).
         self.kb_auto_ingest = wire_knowledge(
             self.kb, self.kb_ingest, self.kb_sources, self.kb_decisions.layer,
-            self.kb_agents.registry.engines, self.kb_agents.registry.default,
+            self.kb_background_agents.engines, self.kb_background_agents.default,
             decisions_ready=self.kb_decisions.ready,
         )
         #: The wiki after ingest (W2): corrections, discrepancies, edits, deletion, connections, graph.
@@ -144,6 +159,7 @@ class Runtime:
                                         language=lambda: self.kb_ingest.settings().language,
                                         text_layer=lambda: self.kb_ingest.text_layer)
         self.kb_tools.add(self.kb_wiki_edits.tools())
+        self.kb_bb_mcp.register_wiki_tools(self.kb_wiki_edits.tools(runs=self.kb_bb_mcp.wiki_ref))
         #: Agents' questions (Hermes ``clarify``, ``skaz_ask_user``) wait for the user here (0.3.1 P).
         self.kb_questions = QuestionBroker(self.kb_permissions.store, self.kb_waits)
         #: Flashcards and tests (0.3.1 S): blocks in chats, FSRS, "Save to wiki", deck pages.
@@ -162,6 +178,7 @@ class Runtime:
                                     permissions=self.kb_permissions, questions=self.kb_questions,
                                     study=self.kb_study, web=self.kb_web,
                                     sources=lambda: self.kb_sources)
+        self.kb_chats.background_engine = self.kb_background_agents.select
         if self.kb_me_graph is None and not legacy_retired(self.kb):
             attach_me_tools(self.kb_chats)
         elif self.kb_me_graph is not None:
@@ -183,14 +200,15 @@ class Runtime:
         self.kb_study_tools = StudyTools(self.kb_study, self.kb_chats.run_ref)
         self.kb_study_tools.scope = chat_sources  # narrows «Unclear» before wrapping it (Q1)
         self.kb_tools.add(self.kb_study_tools.tools())
-        self.kb_study.judge = make_judge(self.kb, lambda: self.kb_agents.registry)
+        self.kb_study.judge = make_judge(self.kb, lambda: self.kb_background_agents)
         #: SKAZ's own question tool for agents whose native one can't work with SKAZ (Q-A1).
         self.kb_tools.add((ask_tool(self.kb_questions, self.kb_chats.run_ref),))
         #: W-3b: web search for Codex, Hermes and OpenCode chats — the query waits for the same card,
-        #: then Codex's (else Claude Code's) own search runs it in a clean run holding only the query.
-        self.kb_web_search = WebSearchRunner(lambda: self.kb_agents.registry,
-                                             {"codex": CodexSearch(self.codex_connection),
-                                              "claude_code": EngineSearch()})
+        #: then a search-only session holds only the approved query.
+        legacy_searchers: dict[EngineId, Searcher] = {"codex": CodexSearch(self.codex_connection)}
+        if not bb_desktop_mode():
+            legacy_searchers["claude_code"] = EngineSearch()
+        self.kb_web_search = WebSearchRunner(lambda: self.kb_agents.registry, legacy_searchers)
         self.kb_tools.add((web_search_tool(self.kb_web, self.kb_chats.run_ref, self.kb_web_search),))
         #: Only pages already returned by an approved search of this chat; no native WebFetch.
         self.kb_web_reader = WebPageReader(
@@ -198,10 +216,24 @@ class Runtime:
             cache_dir=config.data_dir / "cache" / "web",
         )
         self.kb_tools.add((self.kb_web_reader.tool(),))
+        # The foreground chat always uses BB. The approved query runs in a clean, search-only background
+        # thread with no environments or SKAZ tools and never falls back to another provider.
+        bb_searcher = WebSearchRunner(lambda: self.kb_agents.registry,
+                                      {"codex": CodexSearch(self.codex_connection)})
+        bb_web_read = WebPageReader(self.kb_web.store, self.kb_search_rules, self.kb_bb_mcp.product_ref,
+                                   cache_dir=config.data_dir / "cache" / "web")
+        self.kb_bb_mcp.register_web_tools(
+            web_search_tool(self.kb_web, self.kb_bb_mcp.product_ref, bb_searcher, approval_timeout_s=150),
+            bb_web_read.tool(),
+        )
         #: P2: «Fix in wiki» — the agent's checked proposal after «That’s wrong», written only on the
         #: user's click, as the user's own edit.
         self.kb_wiki_fixes = WikiFixes(self.kb, self.kb_chats, lambda: self.kb_wiki)
         self.kb_tools.add(self.kb_wiki_fixes.tools())
+        self.kb_bb_wiki_fixes = BbWikiFixes(
+            self.kb_wiki_fixes, self.kb_permissions, self.kb_bb_mcp.wiki_fix_ref,
+        )
+        self.kb_bb_mcp.register_wiki_fix(self.kb_bb_wiki_fixes.tool())
         self.settings_store = SettingsStore(self.db)
         self.catalogs = ProviderCatalogs(self.http, self.secrets, config.data_dir)
         #: File imports. Resumption is started by the app lifespan, not here: a

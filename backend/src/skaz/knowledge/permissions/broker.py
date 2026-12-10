@@ -103,14 +103,14 @@ class PermissionBroker:
         return {record.chat_id for record in self.store.pending_permissions()}
 
     async def request(self, run: RunRef, kind: PermissionKind, *, page_id: str | None, title: str,
-                      preview: Mapping[str, Any]) -> Verdict:
+                      preview: Mapping[str, Any], honor_chat_grant: bool = True) -> Verdict:
         now = self._clock()
         base = PermissionRecord(
             id=new_id("perm"), chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
             engine=run.engine, kind=kind, page_id=page_id, title=title, preview=dict(preview),
             status="pending", reason=None, auto=False, applied=False, created_at=now, decided_at=None,
         )
-        if kind in GRANTABLE and await disk_call(self.store.granted, run.chat_id, kind):
+        if honor_chat_grant and kind in GRANTABLE and await disk_call(self.store.granted, run.chat_id, kind):
             record = replace(base, status="allowed", auto=True, decided_at=now)
             await disk_call(self.store.add_permission, record)
             log.info("Permission %s (%s, %s) allowed by the chat's grant", record.id, kind, run.engine)

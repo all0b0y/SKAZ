@@ -68,6 +68,8 @@ export const HEALTH_TO_SECTION: Record<HealthSectionId, SettingsSection> = {
 
 const loaded = (r: { value: unknown; error: string | null }) => r.value !== null || r.error !== null;
 
+const healthQuery = () => (typeof window.skaz?.bbProvider === 'function' ? { include_agents: false } : {});
+
 export function createSettingsStore(client: KbClient): SettingsStore {
   return createStore<SettingsData & SettingsActions>()((set, get) => {
     const read = async <K extends keyof SettingsData>(key: K, fn: () => Promise<NonNullable<SettingsData[K]['value']>>) => {
@@ -88,6 +90,7 @@ export function createSettingsStore(client: KbClient): SettingsStore {
       }
     };
     const loadKeys = () => read('keys', () => client.call('GET /kb/settings/keys'));
+    const loadHealth = () => read('health', () => client.call('GET /kb/settings/health', { query: healthQuery() }));
     // A key changes what other sections can do (decisions through OpenRouter, Soniox speech, the
     // problem plates, privacy): re-read the ones already on screen, so the status follows at once.
     const followKeys = async () => {
@@ -96,15 +99,16 @@ export function createSettingsStore(client: KbClient): SettingsStore {
         loaded(s.decisions) ? read('decisions', () => client.call('GET /kb/decisions')) : undefined,
         loaded(s.speech) ? read('speech', () => client.call('GET /kb/settings/speech')) : undefined,
         loaded(s.privacy) ? read('privacy', () => client.call('GET /kb/settings/privacy')) : undefined,
-        read('health', () => client.call('GET /kb/settings/health')),
+        loadHealth(),
       ]);
     };
     return {
       health: empty(), keys: empty(), speech: empty(), wiki: empty(), decisions: empty(), privacy: empty(), about: empty(), skills: empty(), me: empty(),
 
-      loadHealth: () => read('health', () => client.call('GET /kb/settings/health')),
+      loadHealth,
       healthAction: (problemId, actionId) => write('health', () =>
-        client.call('POST /kb/settings/health/{problem_id}/{action_id}', { path: { problem_id: problemId, action_id: actionId } })),
+        client.call('POST /kb/settings/health/{problem_id}/{action_id}',
+          { path: { problem_id: problemId, action_id: actionId }, query: healthQuery() })),
       loadKeys,
       saveKey: async (provider, key) => {
         const res = await write('keys', async () => { await client.call('PUT /kb/settings/keys/{provider}', { path: { provider }, body: { key } }); });

@@ -1,0 +1,125 @@
+import type { BbProductInteraction } from '../../frontend/src/api/bbCapabilities';
+import type { BbBootstrap, BbSession } from './bootstrap';
+import type { BbBackend } from './backend';
+import { saveWorkspaceArtifact } from './artifacts';
+import { record, text } from './capabilityValues';
+import { createBbCapabilities, parseBbCapabilityRequest } from './interactions';
+import type { BbCapabilityBinding } from './interactions';
+
+const ROOT = '/kb/internal/bb';
+const HUMANIZER = ROOT + '/settings/humanizer';
+
+function assertSession(bootstrap: Pick<BbBootstrap, 'getSession'>, session: BbSession): void {
+  if (bootstrap.getSession() !== session) {throw new Error('The active library changed.');}
+}
+
+async function resolveBinding(
+  backend: BbBackend, session: BbSession, chatId: string,
+): Promise<BbCapabilityBinding> {
+  const value = record(await backend.request<unknown>('GET', ROOT + '/bindings/' + chatId));
+  const threadId = text(value?.thread_id, 128);
+  const providerId = value?.provider_id;
+  if (!threadId || !/^[A-Za-z0-9_-]+$/u.test(threadId) || value?.chat_id !== chatId
+    || value.library_id !== session.libraryId || value.project_id !== session.projectId || value.host_id !== session.hostId
+    || value.archived_at_ms !== null || (providerId !== 'codex' && providerId !== 'acp-hermes-agent' && providerId !== 'acp-opencode')) {
+    throw new Error('The agent chat is unavailable.');
+  }
+  const thread = await session.client.threads.get({ threadId });
+  if (thread.id !== threadId || thread.projectId !== session.projectId || thread.providerId !== providerId
+    || thread.visibility !== 'visible' || thread.archivedAt !== null || thread.deletedAt !== null) {
+    throw new Error('The agent chat no longer matches its library.');
+  }
+  const environmentId = thread.environmentId ?? null;
+  if (environmentId) {
+    const environment = await session.client.environments.get({ environmentId });
+    if (environment.id !== environmentId || environment.projectId !== session.projectId || environment.hostId !== session.hostId
+      || environment.path !== session.workspace) {
+      throw new Error('The agent chat no longer matches its machine.');
+    }
+  }
+  return { threadId, projectId: session.projectId, providerId, environmentId };
+}
+
+function productRows(value: unknown): Array<BbProductInteraction> {
+  const rows = record(value)?.interactions;
+  if (!Array.isArray(rows)) {throw new Error('Invalid SKAZ decisions.');}
+  return rows.slice(0, 100).flatMap((candidate): Array<BbProductInteraction> => {
+    const item = record(candidate);
+    const id = text(item?.id, 128);
+    const title = text(item?.title);
+    const kind = item?.kind;
+    const status = item?.status;
+    const effect = item?.effect;
+    if (!item || !id || !/^[A-Za-z0-9_-]+$/u.test(id) || !title
+      || (kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit')
+      || (status !== 'pending' && status !== 'allowed' && status !== 'denied' && status !== 'cancelled' && status !== 'undone')
+      || !Array.isArray(item.decisions)) {return [];}
+    const decisions = item.decisions.filter((d): d is 'allow' | 'allow_chat' | 'deny' =>
+      d === 'allow' || d === 'allow_chat' || d === 'deny');
+    const fix = record(item.wikiFix);
+    const before = text(fix?.before, 16_384);
+    const after = text(fix?.after, 16_384);
+    const reason = text(fix?.reason, 300);
+    const wikiFix = before && after && reason ? { before, after, reason } : null;
+    const entry: BbProductInteraction = { id, kind, title, detail: text(item.detail, 16_384), status,
+      effect: effect === 'pending' || effect === 'applied' || effect === 'failed' ? effect : null,
+      decisions, undoable: item.undoable === true };
+    if (wikiFix) { entry.wikiFix = wikiFix; }
+    return [entry];
+  });
+}
+
+export function createProductBbCapabilities({ bootstrap, backend }: {
+  bootstrap: Pick<BbBootstrap, 'getSession'>;
+  backend: BbBackend;
+}) {
+  return async (raw: unknown) => {
+    const input = parseBbCapabilityRequest(raw);
+    const session = bootstrap.getSession();
+    if (!session) {throw new Error('SKAZ agents are unavailable.');}
+    const call = createBbCapabilities({
+      getClient: () => {
+        assertSession(bootstrap, session);
+        return session.client;
+      },
+      resolveBinding: async (chatId) => {
+        const binding = await resolveBinding(backend, session, chatId);
+        assertSession(bootstrap, session);
+        return binding;
+      },
+      saveArtifact(chatId, binding) {
+        return saveWorkspaceArtifact(backend, {
+          chat_id: chatId, thread_id: binding.threadId, project_id: binding.projectId,
+          host_id: session.hostId, provider_id: binding.providerId,
+        }, session.workspace, () => assertSession(bootstrap, session));
+      },
+      skills: {
+        isHumanizerEnabled: async () => {
+          assertSession(bootstrap, session);
+          const enabled = record(await backend.request<unknown>('GET', HUMANIZER))?.enabled;
+          if (typeof enabled !== 'boolean') {throw new Error('Could not read the Humanizer setting.');}
+          return enabled;
+        },
+        setHumanizerEnabled: async (enabled) => {
+          assertSession(bootstrap, session);
+          await backend.request('POST', HUMANIZER, { enabled });
+        },
+      },
+      product: {
+        list: async (chatId) => {
+          assertSession(bootstrap, session);
+          return productRows(await backend.request<unknown>('GET', ROOT + '/product/' + chatId));
+        },
+        decide: async (chatId, id, decision) => {
+          assertSession(bootstrap, session);
+          await backend.request('POST', ROOT + '/product/' + chatId + '/' + id + '/decide', { decision });
+        },
+        undo: async (chatId, id) => {
+          assertSession(bootstrap, session);
+          await backend.request('POST', ROOT + '/product/' + chatId + '/' + id + '/undo');
+        },
+      },
+    });
+    return await call(input);
+  };
+}

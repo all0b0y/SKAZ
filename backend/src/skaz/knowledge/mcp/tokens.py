@@ -35,7 +35,8 @@ class _Grant:
 
 class McpTokens:
     def __init__(self, *, ttl_s: float = DEFAULT_TOKEN_TTL_S, max_calls: int = DEFAULT_MAX_CALLS,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, prefix: str = "skaz-mcp-") -> None:
+        self._prefix = prefix
         self._ttl_s = ttl_s
         self._max_calls = max_calls
         self._clock = clock
@@ -49,7 +50,7 @@ class McpTokens:
     def issue(self, scope: McpRunScope) -> str:
         if not scope.run_id or not scope.tools:
             raise ValueError("An MCP token needs a run id and at least one tool; ingest runs get none.")
-        token = "skaz-mcp-" + secrets.token_urlsafe(32)
+        token = self._prefix + secrets.token_urlsafe(32)
         with self._lock:
             self._sweep()
             self._grants[self._digest(token)] = _Grant(scope, self._clock() + self._ttl_s)

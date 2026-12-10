@@ -62,7 +62,8 @@ export function namesList(titles: ReadonlyArray<string>, max = 3): ReactNode {
  * what stays, built by the caller from the existing delete previews. Nothing is removed before
  * Delete; the outcome (deleted N, skipped M with the reason) is reported by the caller.
  */
-export function BatchDeleteDialog({ open, title, count, preview, options, onClose, onDelete, testId }: {
+export function BatchDeleteDialog({ open, title, count, preview, options, onClose, onDelete, testId, verb = 'Delete' }: {
+  verb?: 'Delete' | 'Archive';
   open: boolean;
   title: string;
   count: number;
@@ -93,7 +94,7 @@ export function BatchDeleteDialog({ open, title, count, preview, options, onClos
   return (
     <Modal open={open} onClose={onClose} title={title} className="kb-modal--narrow kb-batchdel" testId={testId ?? 'batch-delete'} pane="batch-delete">
       <div className="kb-modal__body">
-        <p className="kb-modal__hint">Nothing is removed before you press Delete.</p>
+        <p className="kb-modal__hint">{verb === 'Archive' ? 'Archived items can be restored.' : 'Nothing is removed before you press Delete.'}</p>
         {!body && !loadError && <div className="kb-doc__wait"><Spinner label="Checking what changes" /></div>}
         {loadError && <Banner tone="error" title="Couldn’t check what changes.">{loadError}</Banner>}
         {body}
@@ -102,7 +103,7 @@ export function BatchDeleteDialog({ open, title, count, preview, options, onClos
           <Button variant="quiet" onClick={onClose}>Cancel</Button>
           <Button variant="danger" icon="trash" busy={busy} disabled={!body || busy}
             onClick={() => void remove()}>
-            Delete {count}
+            {verb} {count}
           </Button>
         </div>
       </div>

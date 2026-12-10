@@ -85,22 +85,29 @@ class ChatRepository:
 
     def create(self, chat: Chat, *, search_rules: ChatRules | None = None) -> None:
         with self.db.write() as connection:
+            self.insert(connection, chat, search_rules=search_rules)
+
+    @classmethod
+    def insert(cls, connection: sqlite3.Connection, chat: Chat,
+               *, search_rules: ChatRules | None = None) -> None:
+        """Insert a chat in an existing transaction, including its title index and optional rules."""
+        connection.execute(
+            "INSERT INTO chat_threads(id, title, title_auto, pinned, engine, model, effort, "
+            "recording_material_id, folder_ids, unread, last_preview, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (chat.id, chat.title, int(chat.title_auto), int(chat.pinned), chat.engine, chat.model,
+             chat.effort, chat.recording_material_id, _dump(list(chat.folder_ids)), int(chat.unread),
+             chat.last_preview, chat.created_at, chat.updated_at),
+        )
+        cls._index_title(connection, chat.id, chat.title)
+        if search_rules is not None and not search_rules.is_default:
+            data = search_rules.to_json()
+            if search_rules.sources_only or search_rules.sources or search_rules.excluded:
+                data["sources_since"] = utc_now_ms()
             connection.execute(
-                "INSERT INTO chat_threads(id, title, title_auto, pinned, engine, model, effort, "
-                "recording_material_id, folder_ids, unread, last_preview, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (chat.id, chat.title, int(chat.title_auto), int(chat.pinned), chat.engine, chat.model,
-                 chat.effort, chat.recording_material_id, _dump(list(chat.folder_ids)), int(chat.unread),
-                 chat.last_preview, chat.created_at, chat.updated_at),
-            )
-            self._index_title(connection, chat.id, chat.title)
-            if search_rules is not None and not search_rules.is_default:
-                data = search_rules.to_json()
-                if search_rules.sources_only or search_rules.sources or search_rules.excluded:
-                    data["sources_since"] = utc_now_ms()
-                connection.execute(
-                    "INSERT INTO chat_search_rules(chat_id, rules, updated_at) VALUES (?, ?, ?)",
-                    (chat.id, _dump(data), chat.created_at))
+                "INSERT INTO chat_search_rules(chat_id, rules, updated_at) VALUES (?, ?, ?)",
+                (chat.id, _dump(data), chat.created_at))
+
 
     def get(self, chat_id: str) -> Chat | None:
         with self.db.read() as connection:

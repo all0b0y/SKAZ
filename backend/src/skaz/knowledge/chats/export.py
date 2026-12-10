@@ -119,8 +119,10 @@ def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
         if message.role == "system":
             lines += [f"*{_render_parts(message.parts, labels)}*", ""]
             continue
+        when = message.created_at[:16].replace("T", " ")
+        stamp = f" · {when}" if when else ""
         if message.role == "user":
-            lines += [f"## You · {message.created_at[:16].replace('T', ' ')}", ""]
+            lines += [f"## You{stamp}", ""]
             given = message.input
             lines.append(given.text if given is not None else _render_parts(message.parts, labels))
             for quote in given.quotes if given is not None else ():
@@ -129,7 +131,7 @@ def export_chat(kb: KnowledgeService, chat: Chat, messages: Sequence[Message],
             lines.append("")
             continue
         name = ENGINE_NAMES.get(message.engine, "Assistant") if message.engine else "Assistant"
-        lines += [f"## {name} · {message.created_at[:16].replace('T', ' ')}", ""]
+        lines += [f"## {name}{stamp}", ""]
         body = _render_parts(message.parts, labels)
         if body:
             lines.append(body)

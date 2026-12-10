@@ -54,6 +54,7 @@ class SourceScope:
     #: ``None``: all sources; else only these material / page ids.
     only: frozenset[str] | None
     excluded: frozenset[str]
+    folders: frozenset[str] | None = None
 
     def allows(self, item_id: str) -> bool:
         if item_id in self.excluded:

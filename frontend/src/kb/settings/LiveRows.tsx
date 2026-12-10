@@ -11,6 +11,8 @@ import { HEALTH_TO_SECTION } from '../state/settings';
 import { useAgents, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
 import { AgentCard } from './AgentCard';
+import { BbAgentSetup } from './BbAgentSetup';
+import { isBbProviderEngine } from '../../api/bbProviders';
 import { LANGUAGES, languageName } from './Languages';
 import { StippleStrip } from '../fx/stipple/StippleStrip';
 import { modelName } from '../composer/modelCatalog';
@@ -105,6 +107,11 @@ export function AgentSetupHint() {
 }
 
 export function AgentRow({ engine }: { engine: EngineId }) {
+  if (window.skaz?.bbProvider && isBbProviderEngine(engine)) { return <BbAgentSetup key={engine} engine={engine} />; }
+  return <LegacyAgentRow engine={engine} />;
+}
+
+function LegacyAgentRow({ engine }: { engine: EngineId }) {
   const agent = useAgents((s) => agentOf(s.agents, engine));
   const load = useAgents((s) => s.load);
   const error = useAgents((s) => s.error);

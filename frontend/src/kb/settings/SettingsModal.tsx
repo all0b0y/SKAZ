@@ -170,6 +170,8 @@ function Row({ row }: { row: RowDef }) {
   const labelId = useId();
   const engine = ENGINE_OF_ROW.get(row.id);
   const searchRow = SEARCH_ROWS.find((id) => id === row.id);
+  const native = typeof window.skaz?.bbProvider === 'function';
+  if (native && (row.id === 'agent-claude' || row.id === 'agent-updates' || row.id === 'skill-claude')) { return null; }
   return (
     <div className="kb-srow" data-row={row.id} role="group" aria-labelledby={labelId}>
       <div className="kb-srow__text">
@@ -178,7 +180,7 @@ function Row({ row }: { row: RowDef }) {
         {row.id === 'wiki-model' && <WikiModelNote />}
       </div>
       <div className="kb-srow__control"><RowControl row={row} /></div>
-      {row.id === 'agent-hermes' && <HermesProviders />}
+      {!native && row.id === 'agent-hermes' && <HermesProviders />}
       {searchRow && <SearchRowList id={searchRow} />}
     </div>
   );

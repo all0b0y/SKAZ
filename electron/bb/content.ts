@@ -1,0 +1,95 @@
+import type { BbChatCursor, BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
+import type { KbChatExport, KbMessage, KbSavedAnalysis } from '../../frontend/src/api/kb/types.gen';
+import type { BbBackend } from './backend';
+import type { BbSession } from './bootstrap';
+import type { BbChatBinding, BbChatTuple } from './chatBindings';
+
+type ContentRequest = Extract<BbChatRequest, { op: 'saveAnswer' | 'saveChat' | 'export' }>;
+type Dispatch = (request: BbChatRequest) => Promise<BbChatResponse>;
+interface Projection { message_id: string; role: 'user' | 'assistant'; text: string; created_at: string; reply_to?: string }
+interface VerifiedExport extends KbChatExport { scope_revision: string }
+export type BbExportProjection = BbChatTuple & VerifiedExport;
+export interface BbContentRuntime {
+  getSession(): Pick<BbSession, 'libraryId' | 'projectId' | 'hostId'> | undefined;
+}
+
+const failure = (message: string): BbChatResponse => ({ kind: 'error', code: 'BB_CONTENT_UNAVAILABLE', message });
+
+function project(message: KbMessage): Projection | undefined {
+  if ((message.role !== 'user' && message.role !== 'assistant') || (message.role === 'assistant' && message.state !== 'done')) { return; }
+  const text = message.parts.map((part) => {
+    if (part.type === 'text') { return part.text; }
+    if (part.type === 'cite') { return `⟦m:${part.citation.material_id}:${part.citation.seg}⟧`; }
+    return '';
+  }).join('');
+  if (!text.trim()) { return; }
+  return { message_id: message.id, role: message.role, text, created_at: message.created_at };
+}
+
+/** Obtain the selected text from the bound SDK timeline. The renderer chooses IDs only. */
+export async function bbChatContent(
+  request: ContentRequest, dispatch: Dispatch, backend: BbBackend, bootstrap: BbContentRuntime,
+  receiveExport?: (projection: BbExportProjection) => void,
+): Promise<BbChatResponse> {
+  const session = bootstrap.getSession();
+  if (!session) { return failure('The chat engine is still starting.'); }
+  try {
+    const row = await backend.request<BbChatBinding>('GET', `/kb/internal/bb/bindings/${request.chatId}`);
+    if (row.library_id !== session.libraryId || row.project_id !== session.projectId || row.host_id !== session.hostId
+      || row.chat_id !== request.chatId) { return failure('This conversation belongs to another library.'); }
+    const rows = new Map<string, KbMessage>();
+    const cursors = new Set<string>();
+    let bytes = 0;
+    let before: BbChatCursor | undefined;
+    do {
+      if (bootstrap.getSession() !== session) { return failure('The active library changed.'); }
+      const page = await dispatch({ op: 'snapshot', chatId: request.chatId, before });
+      if (page.kind === 'error') { return page; }
+      if (page.kind !== 'snapshot' || page.chat.id !== request.chatId) { return failure('Couldn’t confirm this conversation.'); }
+      for (const message of page.chat.messages) {
+        if (rows.has(message.id)) { continue; }
+        rows.set(message.id, message);
+        bytes += message.parts.reduce((sum, part) => sum + (part.type === 'text' ? Buffer.byteLength(part.text) : 0), 0);
+      }
+      if (rows.size > 10_000 || bytes > 8 * 1024 * 1024) { return failure('This conversation exceeds the export size limit.'); }
+      before = page.older ?? undefined;
+      if (before) {
+        const key = JSON.stringify(before);
+        if (cursors.has(key)) { return failure('The conversation history changed. Try again.'); }
+        cursors.add(key);
+      }
+    } while (before);
+    let question: Projection | undefined;
+    const messages: Array<Projection> = [];
+    for (const message of [...rows.values()].sort((a, b) => a.seq - b.seq)) {
+      const line = project(message);
+      if (!line) { continue; }
+      if (line.role === 'user') { question = line; }
+      else if (question) { line.reply_to = question.message_id; }
+      messages.push(line);
+    }
+    if (!messages.length || bootstrap.getSession() !== session) { return failure('No completed conversation is available.'); }
+    const answer = request.op === 'saveAnswer'
+      ? messages.find((line) => line.message_id === request.messageId && line.role === 'assistant') : undefined;
+    if (request.op === 'saveAnswer' && !answer) { return failure('This answer is unavailable or still being written.'); }
+    const projected = answer ? messages.filter((line) => line === answer || line.message_id === answer.reply_to) : messages;
+    if (projected.length > 1000 || projected.some((line) => line.text.length > 200_000)
+      || projected.reduce((total, line) => total + line.text.length, 0) > 2_000_000) {
+      return failure('This conversation exceeds the export size limit.');
+    }
+    const identity = { chat_id: row.chat_id, thread_id: row.thread_id, project_id: row.project_id,
+      host_id: row.host_id, provider_id: row.provider_id };
+    if (request.op === 'export') {
+      const file = await backend.request<VerifiedExport>('POST', '/kb/internal/bb/export', { ...identity, messages: projected });
+      if (bootstrap.getSession() !== session) { return failure('The active library changed.'); }
+      if (receiveExport && /^[a-f0-9]{64}$/u.test(file.scope_revision)) {
+        receiveExport({ ...identity, file_name: file.file_name, markdown: file.markdown, scope_revision: file.scope_revision });
+      }
+      return { kind: 'export', file_name: file.file_name, markdown: file.markdown };
+    }
+    const body: BbChatTuple & { messages: Array<Projection>; message_id?: string } = { ...identity, messages: projected };
+    if (answer) { body.message_id = answer.message_id; }
+    const page = await backend.request<KbSavedAnalysis>('POST', request.op === 'saveAnswer' ? '/kb/internal/bb/save-answer' : '/kb/internal/bb/save-chat', body);
+    return { kind: 'saved', page };
+  } catch { return failure('Couldn’t read or save this conversation.'); }
+}

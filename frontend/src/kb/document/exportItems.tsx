@@ -21,7 +21,10 @@ export function useExportItems() {
 
   const write = async (path: string, items: Array<ExportRef>, overwrite: boolean) => {
     try {
-      const res = await client.call('POST /kb/export/items', { body: { path, items, overwrite } });
+      const body = { path, items, overwrite };
+      const res = bridge.bbExportItems && items.some((item) => item.type === 'chat')
+        ? await bridge.bbExportItems(body)
+        : await client.call('POST /kb/export/items', { body });
       const result = { done: res.written.map((w) => w.id), skipped: res.skipped.map((s) => ({ id: s.id, reason: s.reason })) };
       const where = folderName(path);
       toast({

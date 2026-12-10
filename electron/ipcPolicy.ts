@@ -8,6 +8,8 @@
 //    traversal or absolute URLs smuggled through the `path` field;
 //  - JSON request bodies are bounded before they are proxied to the backend.
 
+import { BB_PICKER_ROUTES } from './bbProviderRoutes';
+
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface BridgeRequestShape {
@@ -29,6 +31,7 @@ interface Route {
 
 // What the renderer (frontend/src/kb) calls. `[^/]+` is a single id/sequence segment.
 const ROUTES: ReadonlyArray<Route> = [
+  ...BB_PICKER_ROUTES,
   // Legacy routes the Knowledge Wiki recorder still uses: recording options, the sample clock of
   // the recording's technical session, and its status fallback (audio/nativeWriter.ts). The live
   // text itself comes from GET /kb/recordings/{id}/live.
@@ -70,11 +73,10 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'PATCH', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/chats\/[^/]+$/ },
-  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/events$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/answer-frames$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+\/pin$/ },
-  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/(?:stop|regenerate|resume|save|edit)$/ },
+  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/save$/ },
   // P2: «Fix in wiki» under an answer — the agent's checked proposal, written as the user's edit.
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/wiki-fixes\/[^/]+\/apply$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/(?:save|read)$/ },
@@ -370,9 +372,7 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
     }
     // Pasted materials have no product length cap. Chat accepts 100,000 characters;
     // JSON may escape each of them to six characters. Keep other routes bounded.
-    const chatInput = req.method === 'POST' && (
-      req.path === '/kb/chats/visual-preflight' || /^\/kb\/chats\/[^/]+\/messages$/.test(req.path)
-    );
+    const chatInput = req.method === 'POST' && req.path === '/kb/chats/visual-preflight';
     const maxChars = req.method === 'POST' && req.path === '/kb/materials/text'
       ? Infinity
       : chatInput

@@ -1,0 +1,118 @@
+import type { BbChatRequest } from '../../frontend/src/api/bbChat';
+
+const supportedProviders = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
+const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const variableId = /^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,191}$/u;
+const id = (value: unknown): value is string => typeof value === 'string' && variableId.test(value);
+const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+interface InputRecord {
+  anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
+  block_id?: unknown; chatId?: unknown; confirmed?: unknown; context?: unknown; every?: unknown; excluded?:
+  unknown; finding_id?: unknown; folder_id?: unknown; format?: unknown; id?: unknown; includeArchived?:
+  unknown; input?: unknown; intent?: unknown; items?: unknown; kind?: unknown; label?: unknown; length?:
+  unknown; material_id?: unknown; mentions?: unknown; messageId?: unknown; message_id?: unknown; mode?:
+  unknown; model?: unknown; never?: unknown; only?: unknown; only_on?: unknown; op?: unknown; pinned?:
+  unknown; prefer?: unknown; providerId?: unknown; queuedId?: unknown; quotes?: unknown; reasoning?: unknown;
+  requestId?: unknown; scope?: unknown; search?: unknown; searchRules?: unknown; seg?: unknown; selection?:
+  unknown; source?: unknown; sources?: unknown; sources_only?: unknown; text?: unknown; text_only?: unknown;
+  throughSeq?: unknown; title?: unknown; type?: unknown; web?: unknown;
+}
+const record = (value: unknown): value is InputRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
+const fields = (value: InputRecord, keys: Array<string>) => Object.keys(value).every((key) => keys.includes(key));
+const absent = (value: unknown) => value === null || value === undefined;
+const optionalId = (value: unknown) => absent(value) || id(value);
+const optionalText = (value: unknown, max: number) => absent(value) || text(value, max);
+const array = (value: unknown, predicate: (item: unknown) => boolean, max = 32) =>
+  Array.isArray(value) && value.length <= max && value.every(predicate);
+
+function scope(value: unknown): boolean {
+  if (!record(value)) { return false; }
+  switch (value.kind) {
+    case 'all': return fields(value, ['kind']);
+    case 'session': case 'material': return fields(value, ['kind', 'material_id']) && id(value.material_id);
+    case 'group': return fields(value, ['kind', 'folder_id']) && id(value.folder_id);
+    case 'finding': return fields(value, ['kind', 'finding_id']) && id(value.finding_id);
+    default: return false;
+  }
+}
+
+function sourceKind(value: unknown): boolean {
+  return value === 'material' || value === 'page' || value === 'chat';
+}
+
+function input(value: unknown): boolean {
+  return record(value) && fields(value, ['text', 'attachments', 'mentions', 'quotes', 'selection', 'text_only'])
+    && text(value.text, 100_000) && array(value.attachments, id)
+    && array(value.mentions, (mention) => record(mention) && fields(mention, ['type', 'id', 'title'])
+        && sourceKind(mention.type) && id(mention.id) && text(mention.title, 1000))
+    && array(value.quotes, (quote) => record(quote) && fields(quote, ['source', 'id', 'text', 'block_id', 'seg', 'message_id'])
+        && sourceKind(quote.source) && id(quote.id) && text(quote.text, 8000)
+        && optionalId(quote.block_id) && optionalId(quote.message_id) && (absent(quote.seg) || count(quote.seg)))
+    && (absent(value.selection) || selection(value.selection))
+    && (value.text_only === undefined || typeof value.text_only === 'boolean');
+}
+
+function selection(value: unknown): boolean {
+  return record(value) && fields(value, ['message_id', 'block_id', 'kind', 'title', 'items', 'intent'])
+    && id(value.message_id) && id(value.block_id) && optionalText(value.title, 1000)
+    && (value.kind === 'block' || value.kind === 'diagram' || value.kind === 'study')
+    && (value.intent === undefined || value.intent === 'ask' || value.intent === 'explain' || value.intent === 'wrong')
+    && array(value.items, (item) => record(item) && fields(item, ['id', 'label']) && id(item.id) && optionalText(item.label, 1000));
+}
+
+function context(value: unknown): boolean {
+  return record(value) && fields(value, ['open_page_id', 'open_material_id', 'open_study_id'])
+    && Object.values(value).every(optionalId);
+}
+
+const optionalStrings = (value: unknown, max: number) => value === undefined || array(value, (entry) => text(entry, 300), max);
+const optionalBoolean = (value: unknown) => value === undefined || typeof value === 'boolean';
+
+function searchRules(value: unknown): boolean {
+  return record(value) && fields(value, ['web', 'sources_only', 'sources', 'excluded', 'as_global'])
+    && optionalBoolean(value.sources_only) && optionalBoolean(value.as_global)
+    && optionalStrings(value.sources, 30) && optionalStrings(value.excluded, 30)
+    && (absent(value.web) || (record(value.web) && fields(value.web, ['never', 'only_on', 'only', 'prefer'])
+      && optionalBoolean(value.web.only_on) && optionalStrings(value.web.never, 30)
+      && optionalStrings(value.web.only, 30) && optionalStrings(value.web.prefer, 30)));
+}
+
+export function isBbChatRequest(value: unknown): value is BbChatRequest {
+  if (!record(value)) { return false; }
+  if (value.op === 'send') {
+    return fields(value, ['op', 'chatId', 'requestId', 'input', 'context', 'providerId', 'model', 'reasoning', 'scope', 'mode', 'searchRules'])
+      && (value.chatId === undefined || id(value.chatId)) && typeof value.requestId === 'string' && requestId.test(value.requestId)
+      && input(value.input) && context(value.context)
+      && (value.providerId === undefined || (typeof value.providerId === 'string' && supportedProviders.has(value.providerId)))
+      && optionalText(value.model, 192) && optionalText(value.reasoning, 48)
+      && (value.scope === undefined || scope(value.scope))
+      && (value.searchRules === undefined || searchRules(value.searchRules))
+      && (value.mode === undefined || value.mode === 'auto' || value.mode === 'steer');
+  }
+  if (value.op === 'list') {
+    return fields(value, ['op', 'search', 'includeArchived']) && (value.search === undefined || text(value.search, 500))
+      && (value.includeArchived === undefined || typeof value.includeArchived === 'boolean');
+  }
+  if (!id(value.chatId)) { return false; }
+  switch (value.op) {
+    case 'snapshot': return fields(value, ['op', 'chatId', 'before']) && (value.before === undefined
+      || (record(value.before) && fields(value.before, ['anchorSeq', 'anchorId'])
+         && count(value.before.anchorSeq) && id(value.before.anchorId)));
+    case 'queue': case 'retry': case 'stop': case 'archive': case 'restore': case 'markRead': case 'saveChat':
+      return fields(value, ['op', 'chatId']);
+    case 'deleteArchived': return fields(value, ['op', 'chatId', 'confirmed']) && value.confirmed === true;
+    case 'saveAnswer': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
+    case 'export': return fields(value, ['op', 'chatId', 'format']) && value.format === 'markdown';
+    case 'configure': return fields(value, ['op', 'chatId', 'model', 'reasoning'])
+      && (value.model !== undefined || value.reasoning !== undefined)
+      && optionalText(value.model, 192) && optionalText(value.reasoning, 48);
+    case 'rename': return fields(value, ['op', 'chatId', 'title']) && text(value.title, 200) && value.title.trim().length > 0;
+    case 'pin': return fields(value, ['op', 'chatId', 'pinned']) && typeof value.pinned === 'boolean';
+    case 'fork': return fields(value, ['op', 'chatId', 'requestId', 'throughSeq'])
+      && typeof value.requestId === 'string' && requestId.test(value.requestId)
+      && (value.throughSeq === undefined || count(value.throughSeq));
+    case 'queueDelete': case 'queueSend': return fields(value, ['op', 'chatId', 'queuedId']) && id(value.queuedId);
+    default: return false;
+  }
+}

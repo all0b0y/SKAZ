@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -338,12 +337,13 @@ def _highlight(parts: tuple[SnippetPart, ...]) -> str:
 def _folder(kb: KnowledgeService, reference: str | None) -> FolderRecord | None:
     if reference is None:
         return None
+    allowed = getattr(SOURCE_FILTER.get(), "folders", None)
     exact = kb.folder_repo.get(reference)
-    if exact is not None:
+    if exact is not None and (allowed is None or exact.id in allowed):
         return exact
     key = name_key(reference)
     for folder in kb.folders():
-        if name_key(folder.name) == key:
+        if (allowed is None or folder.id in allowed) and name_key(folder.name) == key:
             return folder
     raise ToolInputError("Folder not found. Use skaz_list_folders to see folder ids and names.")
 
@@ -364,7 +364,7 @@ def _page(kb: KnowledgeService, args: ReadPageArgs) -> PageRecord:
             raise ToolInputError(STUDY_PAGE)
         return record
     key = name_key(args.title or "")
-    matches = [page for page in kb.page_repo.list_all() if page.kind not in STUDY_KINDS
+    matches = [page for page in kb.page_repo.list_all() if _allowed(page.id) and page.kind not in STUDY_KINDS
                and (name_key(page.title) == key or any(name_key(alias) == key for alias in page.aliases))]
     if not matches:
         raise ToolInputError("No page has this title or alias. Use skaz_wiki_index or skaz_search.")
@@ -643,7 +643,8 @@ def _get_fragment(kb: KnowledgeService, args: GetFragmentArgs) -> dict[str, Any]
         "previous_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=True),
         "next_seg": kb.material_repo.adjacent(record.id, fragment.ordinal, excluded, previous=False),
     }
-    chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_fragment(fragment)], DEFAULT_MAX_OUTPUT_BYTES)
+    chosen, _ = _fit("skaz_get_fragment", payload, "fragment", [_fragment(fragment)],
+                     DEFAULT_MAX_OUTPUT_BYTES)
     payload["fragment"] = chosen[0]
     return payload
 
@@ -696,7 +697,8 @@ TOOLS: tuple[SkazTool, ...] = (
     SkazTool(
         "skaz_search",
         "Full-text search over source fragments, wiki blocks and page titles/aliases, with highlighted "
-        "snippets. Returns distinct sources first. Filters: kinds, folder, material_id for passages in one source." + _UNTRUSTED_NOTE,
+        "snippets. Returns distinct sources first. Filters: kinds, folder, "
+        "material_id for passages in one source." + _UNTRUSTED_NOTE,
         SearchArgs, _search,
     ),
     SkazTool(

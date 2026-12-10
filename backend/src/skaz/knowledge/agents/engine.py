@@ -223,6 +223,8 @@ class Failed:
     #: revert); nothing was sent to the model. The caller may start a new seeded session instead.
     session_lost: bool = field(default=False, compare=False)
     code: FailureCode | None = None
+    #: The outcome may include a dispatched job whose result could not be recovered.
+    retry_blocked: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,84 @@
+// Renderer-safe contracts for Electron main. BB thread IDs stay in main.
+export type BbNativeDecision = 'allow_once' | 'deny';
+export type BbNativeApprovalKind = 'command' | 'file_change' | 'tool_use' | 'plan' | 'permission_grant';
+
+export interface BbNativeQuestion {
+  id: string;
+  prompt: string;
+  multiSelect: boolean;
+  allowFreeText: boolean;
+  required: boolean;
+  options: ReadonlyArray<{ value: string; label: string; description?: string }>;
+}
+
+export interface BbNativeAnswer {
+  questionId: string;
+  selected: ReadonlyArray<string>;
+  freeText?: string;
+}
+
+export type BbNativeInteraction =
+  | { kind: 'approval'; id: string; subject: BbNativeApprovalKind; detail: string | null;
+    reason: string | null; decisions: ReadonlyArray<BbNativeDecision> }
+  | { kind: 'question'; id: string; questions: ReadonlyArray<BbNativeQuestion> };
+
+export interface BbTokenCounts {
+  input: number | null;
+  output: number | null;
+  cachedInput: number | null;
+  cacheReadInput: number | null;
+  cacheWriteInput: number | null;
+  reasoningOutput: number | null;
+}
+
+export interface BbUsage {
+  total: BbTokenCounts | null;
+  last: BbTokenCounts | null;
+  context: { usedTokens: number; windowTokens: number } | null;
+}
+
+export interface BbSkill {
+  id: string;
+  name: string;
+  description: string | null;
+  scope: 'bb-builtin' | 'bb-project' | 'bb-user' | 'plugin' | 'provider-project' | 'provider-user'
+    | 'shared-project' | 'shared-user';
+  providers: ReadonlyArray<string>;
+  enabled: boolean | null;
+  command: string | null;
+}
+
+export type BbProductDecision = 'allow' | 'allow_chat' | 'deny';
+
+export interface BbProductInteraction {
+  id: string;
+  kind: 'web_search' | 'wiki_edit' | 'me_edit';
+  title: string;
+  detail: string | null;
+  status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone';
+  effect: 'pending' | 'applied' | 'failed' | null;
+  decisions: ReadonlyArray<BbProductDecision>;
+  undoable: boolean;
+  wikiFix?: { before: string; after: string; reason: string };
+}
+
+export type BbCapabilityRequest =
+  | { op: 'interactions.list'; chatId: string }
+  | { op: 'interactions.resolve'; chatId: string; interactionId: string; decision: BbNativeDecision }
+  | { op: 'interactions.answer'; chatId: string; interactionId: string; answers: ReadonlyArray<BbNativeAnswer> }
+  | { op: 'usage.get'; chatId: string }
+  | { op: 'artifacts.save'; chatId: string }
+  | { op: 'skills.list'; chatId: string }
+  | { op: 'skills.get'; chatId: string; skillId: string }
+  | { op: 'skills.setEnabled'; chatId: string; skillId: string; enabled: boolean }
+  | { op: 'product.list'; chatId: string }
+  | { op: 'product.decide'; chatId: string; interactionId: string; decision: BbProductDecision }
+  | { op: 'product.undo'; chatId: string; interactionId: string };
+
+export type BbCapabilityResponse =
+  | { kind: 'interactions'; interactions: ReadonlyArray<BbNativeInteraction> }
+  | { kind: 'usage'; usage: BbUsage }
+  | { kind: 'skills'; skills: ReadonlyArray<BbSkill> }
+  | { kind: 'skill'; content: string }
+  | { kind: 'product'; interactions: ReadonlyArray<BbProductInteraction> }
+  | { kind: 'ok' };

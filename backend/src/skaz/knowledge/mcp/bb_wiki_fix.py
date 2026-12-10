@@ -1,0 +1,137 @@
+"""A BB correction can propose a Wiki fix only for a page the marked answer item cited."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import secrets
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import Field
+
+from ...native_io import disk_call
+from ..agents.tools import SkazTool, ToolContext, ToolInputError
+from ..answer_blocks.part import PageSource
+from ..chats.fix_part import fix_from_json, fix_to_json
+from ..chats.model import Message, Selection
+from ..chats.selection import selected_sources
+from ..chats.wiki_fix import FIX_TOOL, NOT_MARKED, FixArgs, WikiFixes
+from ..errors import KnowledgeError
+from ..permissions.broker import PermissionBroker
+from ..permissions.store import RunRef
+from .bb_models import BbCompose
+
+FIX_PREVIEW_KIND = "bb_wiki_fix"
+MAX_SOURCE_SELECTIONS = 128
+REVIEW_TTL_S = 20 * 60
+
+
+class BbFixArgs(FixArgs):
+    review_ref: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
+@dataclass(frozen=True)
+class _ReviewedSources:
+    chat_id: str
+    request_id: str
+    pages: tuple[PageSource, ...]
+    expires: float
+
+
+class BbWikiFixes:
+    def __init__(self, existing: WikiFixes, broker: PermissionBroker,
+                 runs: Callable[[str, str], RunRef | None]) -> None:
+        self.existing = existing
+        self.broker = broker
+        self.runs = runs
+        self._references: dict[str, _ReviewedSources] = {}
+        self._lock = threading.Lock()
+        self._pending: set[str] = set()
+
+    def note(self, request: BbCompose, answers: tuple[Message, ...], selection: Selection) -> str | None:
+        if selection.intent != "wrong" or not request.request_id:
+            return None
+        cited = tuple(
+            source for source in selected_sources(answers, selection) if isinstance(source, PageSource)
+        )
+        if not cited:
+            return None
+        now = time.monotonic()
+        with self._lock:
+            self._references = {key: value for key, value in self._references.items() if value.expires > now}
+            if len(self._references) >= MAX_SOURCE_SELECTIONS:
+                return None
+            nonce = secrets.token_urlsafe(24)
+            self._references[nonce] = _ReviewedSources(
+                request.chat_id, request.request_id, cited, now + REVIEW_TTL_S,
+            )
+        return (
+            "The user marked the selected answer content as wrong. If a cited Wiki paragraph itself needs "
+            f'correction, use skaz_wiki_propose_fix with review_ref="{nonce}". '
+            "Only the checked selected sources are eligible, and SKAZ asks the user before changing a page."
+        )
+
+    def _plan(self, ref: RunRef, args: BbFixArgs) -> tuple[dict[str, Any], str]:
+        with self._lock:
+            source = self._references.get(args.review_ref)
+            if source is None or source.chat_id != ref.chat_id or source.expires <= time.monotonic():
+                raise ToolInputError(NOT_MARKED)
+            key = hashlib.sha256(
+                "\0".join((source.request_id, args.page_id, args.block_id)).encode(),
+            ).hexdigest()
+            with self.broker.store.db.read() as connection:
+                prior = connection.execute(
+                    "SELECT 1 FROM permission_requests WHERE chat_id = ? "
+                    "AND json_extract(preview, '$.bb_wiki_review_id') = ?", (ref.chat_id, key),
+                ).fetchone()
+            if prior is not None or key in self._pending:
+                raise ToolInputError("You already proposed a fix for this block in this answer.")
+            part = self.existing.checked_proposal(source.pages, args)
+            del self._references[args.review_ref]
+            self._pending.add(key)
+            return fix_to_json(part), key
+
+    async def _propose(self, context: ToolContext | None, args: BbFixArgs) -> dict[str, Any]:
+        ref = await disk_call(self.runs, context.run_id, args.page_id) if context is not None else None
+        if ref is None:
+            raise ToolInputError(NOT_MARKED)
+        try:
+            preview, key = await disk_call(self._plan, ref, args)
+        except KnowledgeError as error:
+            raise ToolInputError(error.message) from error
+        try:
+            try:
+                async with asyncio.timeout(240):
+                    verdict = await self.broker.request(
+                        ref, "edit", page_id=args.page_id, title=str(preview["page_title"]),
+                        preview={FIX_PREVIEW_KIND: preview, "bb_wiki_review_id": key}, honor_chat_grant=False,
+                    )
+            except TimeoutError:
+                return {"status": "cancelled"}
+            if verdict.status != "allowed":
+                return {"status": verdict.status}
+            done = await disk_call(self._write, ref, preview)
+            if not done:
+                await self.broker.settle(verdict.permission.id, reason="The reviewed Wiki paragraph changed.")
+                return {"status": "stale"}
+            await self.broker.settle(verdict.permission.id, applied=True)
+            return {"status": "applied"}
+        finally:
+            with self._lock:
+                self._pending.discard(key)
+
+    def _write(self, ref: RunRef, preview: dict[str, Any]) -> bool:
+        with self.existing.kb.writing():
+            if self.runs(ref.run_id, str(preview["page_id"])) != ref:
+                return False
+            return self.existing.write(fix_from_json(preview))
+
+    def tool(self) -> SkazTool:
+        return SkazTool(
+            FIX_TOOL, "Propose a correction to a cited Wiki paragraph selected by the user as wrong. "
+            "Use the current question’s review_ref. No page changes until the user chooses Fix in Wiki.",
+            BbFixArgs, run=self._propose, timeout_s=None,
+        )

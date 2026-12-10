@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ from .activity import current_activity
 from .config import AppConfig
 from .knowledge.api import ROUTERS as KB_ROUTERS
 from .knowledge.logsafe import error_note
+from .knowledge.mcp.bb_router import router as bb_control_router
 from .knowledge.mcp.router import router as kb_mcp_router
 from .knowledge.shutdown import close_knowledge
 from .native_io import disk_call
@@ -70,7 +72,8 @@ def create_app(
             # Speech materials interrupted by the last shutdown settle in the background.
             await runtime.kb_speech.start()
             # Agents' housekeeping in the background (Hermes' leftover sessions, once prepared).
-            runtime.kb_agents.start()
+            if os.environ.get("SKAZ_AGENT_RUNTIME") != "bb":
+                runtime.kb_agents.start()
             # N6: agent sessions of deleted chats that an earlier run could not delete yet.
             runtime.kb_chats.start()
             # 0.4.0 B2: Explore runs paused by the last Quit (``app_exit``) go on.
@@ -130,6 +133,7 @@ def create_app(
     for kb_router in KB_ROUTERS:
         app.include_router(kb_router, dependencies=protected)
     # MCP for agent runs: its own per-run bearer token, never the app token (Host/Origin checked above).
+    app.include_router(bb_control_router, dependencies=protected)
     app.include_router(kb_mcp_router)
     return app
 

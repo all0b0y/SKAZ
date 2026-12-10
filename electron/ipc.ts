@@ -47,6 +47,7 @@ export function registerIpc(
   manager: BackendManager,
   expectedId: ExpectedWebContentsId,
   onNativeFailure?: (failure: NativeFailure) => void,
+  onExportSelection?: (path: string | null) => Promise<void>,
 ): NativeLiveClient {
   const native = new NativeLiveClient(() => manager.getHandle(), onNativeFailure);
   const senderTrusted = (event: IpcMainInvokeEvent): boolean =>
@@ -246,6 +247,7 @@ export function registerIpc(
         properties: ['openDirectory', 'createDirectory'],
       });
       const chosen = result.canceled ? null : result.filePaths[0] ?? null;
+      await onExportSelection?.(chosen);
       if (chosen) { exportFolders.remember(chosen); }
       return chosen;
     } catch {

@@ -18,7 +18,7 @@ becomes ``user_edited``, its links and citations kept). A block that changed sin
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -114,8 +114,17 @@ class WikiFixes:
         if selection is None or selection.intent != "wrong":
             raise ToolInputError(NOT_MARKED)
         cited = [source for source in selected_sources(repo.messages(ref.chat_id), selection)
-                 if isinstance(source, PageSource) and source.page_id == args.page_id]
-        if not cited or not any(source.block_id in (None, args.block_id) for source in cited):
+                 if isinstance(source, PageSource)]
+        key = (ref.message_id, args.page_id, args.block_id)
+        if key in self._proposed:
+            raise ToolInputError("You already proposed a fix for this block in this answer.")
+        part = self.checked_proposal(cited, args)
+        self._proposed.add(key)
+        return part
+
+    def checked_proposal(self, cited: Sequence[PageSource], args: FixArgs) -> WikiFixPart:
+        if not any(source.page_id == args.page_id and source.block_id in (None, args.block_id)
+                   for source in cited):
             raise ToolInputError(NOT_CITED)
         record = self.kb.page_repo.get(args.page_id)
         _library, path = page_path(self.kb, args.page_id)
@@ -131,10 +140,6 @@ class WikiFixes:
         after = clean_user_text(args.text)
         if _same(after, before):
             raise ToolInputError("The corrected text is the same as the block's text.")
-        key = (ref.message_id, args.page_id, args.block_id)
-        if key in self._proposed:
-            raise ToolInputError("You already proposed a fix for this block in this answer.")
-        self._proposed.add(key)
         return WikiFixPart(new_id("fix"), args.page_id, args.block_id, record.title, before, after,
                            " ".join(args.reason.split()))
 
@@ -153,14 +158,14 @@ class WikiFixes:
                 raise NotFound("This fix is no longer in the answer.")
             if part.status != "proposed":
                 return part
-            done = await disk_call(self._write, part)
+            done = await disk_call(self.write, part)
             updated = replace(part, status="applied" if done else "stale")
             # Under the answer's own lock, like an Undo of a «Я» edit in the same answer (N6): neither
             # save overwrites the other.
             await self.chats.update_part(chat_id, message_id, updated)
             return updated
 
-    def _write(self, part: WikiFixPart) -> bool:
+    def write(self, part: WikiFixPart) -> bool:
         """The check and the write are one library write (``update_block(expected=…)`` compares the
         block in the file being rewritten): an edit that lands in between is never overwritten."""
         try:

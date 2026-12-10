@@ -311,6 +311,21 @@ export interface KbAreaUpdate {
   pinned?: boolean | null;
 }
 
+export interface KbBbPickerChanges {
+  changes: Array<KbModelChange>;
+  catalog?: Record<string, Array<string>>;
+}
+
+export interface KbBbPickerPrefs {
+  default: "codex" | "claude_code" | "hermes" | "opencode";
+  hidden_agents: Array<string>;
+  providers: Record<string, boolean>;
+  models: Record<string, boolean>;
+  provider_models: Record<string, Array<string>>;
+  favorites: Array<KbFavoriteModel>;
+  last_choices: Record<string, KbAgentLastChoice>;
+}
+
 export interface KbBlock {
   id: string;
   kind: "from_source" | "connection" | "explanation" | "user_note";
@@ -3258,6 +3273,27 @@ export interface KbEndpoints {
     response: KbAgents;
     status: 200;
   };
+  "GET /kb/agents/prefs": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbBbPickerPrefs;
+    status: 200;
+  };
+  "PUT /kb/agents/prefs/default": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbAgentDefault;
+    response: KbBbPickerPrefs;
+    status: 200;
+  };
+  "PATCH /kb/agents/prefs/models": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbBbPickerChanges;
+    response: KbBbPickerPrefs;
+    status: 200;
+  };
   "GET /kb/agents/updates": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -4625,14 +4661,14 @@ export interface KbEndpoints {
   };
   "GET /kb/settings/health": {
     path: Record<string, never>;
-    query: Record<string, never>;
+    query: { include_agents?: boolean };
     body: never;
     response: KbSettingsHealth;
     status: 200;
   };
   "POST /kb/settings/health/{problem_id}/{action_id}": {
     path: { problem_id: string; action_id: string };
-    query: Record<string, never>;
+    query: { include_agents?: boolean };
     body: never;
     response: KbSettingsHealth;
     status: 200;

@@ -67,6 +67,7 @@ from ..agents.engine import (
 )
 from ..agents.last_choice import LastChoice
 from ..agents.registry import ENGINE_NAMES, EngineRegistry, EngineUnavailable
+from ..agents.runtime_mode import BB_ENGINES, bb_desktop_mode
 from ..agents.tools import ToolRegistry
 from ..agents.usage_log import RunUsage, UsageLog
 from ..agents.web import NATIVE_WEB, web_instructions, web_support
@@ -295,6 +296,7 @@ class ChatService:
         self._me_reader = ProjectionReader()
         self.usage_log = UsageLog(kb.db)
         self.summaries = ChatSummaries(kb.db, self.usage_log)
+        self.background_engine: Callable[[AgentEngine], AgentEngine] = lambda engine: engine
         #: N6: each chat's live agent session and the agent sessions waiting to be deleted.
         self.sessions = SessionStore(kb.db)
         self._deleting: asyncio.Task[None] | None = None
@@ -595,7 +597,8 @@ class ChatService:
         snapshot += [ChatEvent(cursor, "message", message.id, message=message) for message in messages]
         return snapshot, cursor
 
-    async def list_events(self, after: int, wait: float, *, limit: int | None = None) -> tuple[list[ChatView], int]:
+    async def list_events(self, after: int, wait: float, *,
+                          limit: int | None = None) -> tuple[list[ChatView], int]:
         await self._list.wait(after, wait)
         changed = self._list.after(after)
         cursor = self._list.cursor
@@ -679,9 +682,13 @@ class ChatService:
             raise ChatInvalid(f"{option.label} of {name} has no “{effort}” effort level.")
 
     async def remember_choice(self, engine: EngineId, model: str | None, effort: str | None) -> None:
-        """A choice made in the New chat field, before the chat exists: checked like a chat's."""
-        await self.registry.require(engine)
-        await self._check_model(engine, model, effort)
+        """Remember a picker preference for the runtime that displayed the models."""
+        if bb_desktop_mode():
+            if engine not in BB_ENGINES:
+                raise ChatInvalid("Choose a supported chat agent.")
+        else:
+            await self.registry.require(engine)
+            await self._check_model(engine, model, effort)
         await disk_call(LastChoice(self.registry.settings).remember, engine, model, effort)
 
     async def patch(self, chat_id: str, changes: Mapping[str, Any]) -> ChatView:
@@ -885,6 +892,22 @@ class ChatService:
             lambda: scope_of(SearchRulesStore(self.kb.db, self.kb.settings).chat(chat_id)),
         )
 
+    async def _bb_preflight_scope(self, chat: Chat) -> SourceScope | None:
+        from ..mcp.bb_bindings import BbBindingConflict, BbChatBindings
+
+        try:
+            return (await disk_call(BbChatBindings(self.kb).resolve_chat, chat.id)).sources
+        except NotFound:
+            inherited = await self._visual_scope(chat.id)
+            if chat.recording_material_id is None:
+                return inherited
+            material = chat.recording_material_id
+            permitted = inherited is None or inherited.allows(material)
+            allowed = frozenset({material}) if permitted else frozenset()
+            return SourceScope(only=allowed, excluded=frozenset())
+        except BbBindingConflict as error:
+            raise ChatConflict("This chat’s library access changed.", error.code) from error
+
     async def visual_preflight(
         self,
         *,
@@ -896,19 +919,26 @@ class ChatService:
         scope = None
         target_engine: EngineId
         target_model: str | None = model
+        registry = None if bb_desktop_mode() else self.registry
         if chat_id is not None:
             chat = await self._chat(chat_id)
             target_engine = engine if engine is not None else chat.engine
             if target_model is None and engine is None:
                 target_model = chat.model
-            scope = await self._visual_scope(chat.id)
+            if registry is None:
+                scope = await self._bb_preflight_scope(chat)
+            else:
+                scope = await self._visual_scope(chat.id)
+        elif engine is not None:
+            target_engine = engine
         else:
-            target_engine = engine if engine is not None else await disk_call(self.registry.default)
-        await self.registry.require_known(target_engine)
+            target_engine = "codex" if registry is None else await disk_call(registry.default)
+        if registry is not None:
+            await registry.require_known(target_engine)
         return await preflight_visual_turn(
             kb=self.kb,
             sources=self._sources(),
-            registry=self.registry,
+            registry=registry,
             engine_id=target_engine,
             model_id=target_model,
             given=given,
@@ -1463,7 +1493,9 @@ class ChatService:
             earlier = history(prior) if decision is None else tuple(turn for _, turn in entries)
             # A long chat: what left the history window, retold by this chat's own agent (slice 5);
             # never on a live continue — the agent compacts its own conversation (decision 13).
-            summary = await self.summaries.for_turn(chat.id, earlier, run.engine, chat.model, chat.effort)
+            summary = await self.summaries.for_turn(
+                chat.id, earlier, self.background_engine(run.engine), chat.model, chat.effort,
+            )
             messages: tuple[TurnMessage, ...] = (*earlier, TurnMessage("user", request))
         else:
             before = run.session.context if run.session is not None else None
@@ -2111,6 +2143,7 @@ class ChatService:
     async def _shape_turn(self, engine: AgentEngine, model: str | None, effort: str | None,
                           edit: shaping.AnalysisEdit) -> tuple[str, Failed | None]:
         await self._check_model(engine.id, model, effort)
+        engine = self.background_engine(engine)
         turn = AgentTurn(new_id("shape"), (TurnMessage("user", edit.prompt),), shaping.INSTRUCTIONS,
                          tools=None, model=model, effort=effort, response_schema=shaping.SCHEMA)
         try:

@@ -28,6 +28,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
   const [confirm, setConfirm] = useState(false);
   const [keepExperience, setKeepExperience] = useState(true);
   const [busy, setBusy] = useState(false);
+  const archives = Boolean(bridge.bbChat);
 
   const exportChat = async () => {
     const res = await chats.getState().exportChat(chat.id);
@@ -60,7 +61,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
         { id: 'export', label: 'Export as .md', icon: 'export', onSelect: () => void exportChat() },
         { id: 'save', label: 'Save to wiki as analysis', icon: 'saveWiki', onSelect: () => void saveToWiki() },
         ...(onCloseTab ? [{ id: 'close-tab', label: 'Close tab', icon: 'close' as const, onSelect: onCloseTab }] : []),
-        { id: 'delete', label: 'Delete', icon: 'trash', danger: true, onSelect: () => { setKeepExperience(true); setConfirm(true); } },
+        { id: 'delete', label: archives ? 'Archive' : 'Delete', icon: 'trash', danger: true, onSelect: () => { setKeepExperience(true); setConfirm(true); } },
       ]} />
       {!onRename && (
         <Popover open={renaming} onClose={() => setRenaming(false)} anchorRef={anchor} label="Rename chat" placement="bottom-end" width={280}>
@@ -72,12 +73,13 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
           }} />
         </Popover>
       )}
-      <Modal open={confirm} onClose={() => setConfirm(false)} title="Delete this chat?" className="kb-confirm" testId="confirm-delete-chat">
+      <Modal open={confirm} onClose={() => setConfirm(false)} title={archives ? "Archive this chat?" : "Delete this chat?"} className="kb-confirm" testId="confirm-delete-chat">
         <div className="kb-confirm__body">
+          {archives ? <p>“{chat.title}” will move to Archived in All chats. You can restore it there.</p> : <>
           <p>“{chat.title}” and its answers will be deleted. Pages you saved to the wiki stay.</p>
           <label><input type="checkbox" checked={keepExperience}
             onChange={(e) => setKeepExperience(e.currentTarget.checked)} /> Keep anonymous learning counts in Me</label>
-          <p>Clear this to also remove this chat’s contribution to patterns.</p>
+          <p>Clear this to also remove this chat’s contribution to patterns.</p></>}
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setConfirm(false)}>Cancel</Button>
@@ -86,9 +88,9 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
             void chats.getState().remove(chat.id, keepExperience).then((r) => {
               setBusy(false);
               setConfirm(false);
-              onNotice(r.ok ? 'Chat deleted.' : `Couldn’t delete: ${r.error}`);
+              onNotice(r.ok ? (archives ? 'Chat archived.' : 'Chat deleted.') : r.error);
             });
-          }}>Delete</Button>
+          }}>{archives ? 'Archive' : 'Delete'}</Button>
         </footer>
       </Modal>
     </>

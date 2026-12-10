@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from ..agents import background_api
 from . import (
     agent_updates,
     agents,
@@ -74,4 +75,5 @@ ROUTERS: tuple[APIRouter, ...] = (
     repeats.router,
     study_library.router,
     material_activity.router,
+    background_api.router,
 )

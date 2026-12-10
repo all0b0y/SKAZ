@@ -21,6 +21,7 @@ The agent gets ``{"status": "applied" | "denied" | "cancelled", "reason"?, "page
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import logging
@@ -219,50 +220,62 @@ class WikiEditor:
 
     # -- tools ------------------------------------------------------------------------------------
 
-    def tools(self) -> tuple[SkazTool, ...]:
+    def tools(self, *, runs: Callable[[str], RunRef | None] | None = None) -> tuple[SkazTool, ...]:
         waits = (" The user is asked first (Allow / Allow in this chat / Deny) and you wait for the "
                  "answer; the result says applied, denied (with the user's reason) or cancelled.")
         return (
             SkazTool("skaz_wiki_create_page",
                      "Propose a new wiki page (concept, note or analysis) with its blocks." + waits,
-                     CreatePageArgs, run=self._tool(self.plan_create), timeout_s=None),
+                     CreatePageArgs, run=self._tool(self.plan_create, runs), timeout_s=None),
             SkazTool("skaz_wiki_edit_page",
                      "Propose changes to blocks of a wiki page by block id: add, replace or remove the "
                      "agent's "
                      "blocks. The user's own notes can't be changed or removed." + waits,
-                     EditPageArgs, run=self._tool(self.plan_edit), timeout_s=None),
+                     EditPageArgs, run=self._tool(self.plan_edit, runs), timeout_s=None),
             SkazTool("skaz_wiki_rename_page",
                      "Propose a new title for a wiki page; links to it follow." + waits,
-                     RenamePageArgs, run=self._tool(self.plan_rename), timeout_s=None),
+                     RenamePageArgs, run=self._tool(self.plan_rename, runs), timeout_s=None),
             SkazTool("skaz_wiki_delete_page",
                      "Propose deleting a wiki page (links to it are unlinked, sources stay); always asks."
                      + waits,
-                     DeletePageArgs, run=self._tool(self.plan_delete), timeout_s=None),
+                     DeletePageArgs, run=self._tool(self.plan_delete, runs), timeout_s=None),
         )
 
-    def _tool(self, planner: Callable[[RunRef, Any], Plan]) -> Callable[[ToolContext | None, Any], Any]:
+    def _tool(self, planner: Callable[[RunRef, Any], Plan],
+              runs: Callable[[str], RunRef | None] | None) -> Callable[[ToolContext | None, Any], Any]:
         async def run(context: ToolContext | None, args: Any) -> dict[str, Any]:
-            ref = self.runs(context.run_id) if context is not None else None
+            lookup = self.runs if runs is None else runs
+            ref = await disk_call(lookup, context.run_id) if context is not None else None
             if ref is None:
                 raise ToolInputError(NOT_IN_CHAT)
             plan = await disk_call(planner, ref, args)
-            return await self.ask_and_apply(ref, plan)
+            return await self.ask_and_apply(ref, plan, active=runs)
 
         return run
 
-    async def ask_and_apply(self, ref: RunRef, plan: Plan) -> dict[str, Any]:
-        verdict: Verdict = await self.broker.request(ref, plan.kind, page_id=plan.page_id, title=plan.title,
-                                                     preview=plan.preview)
+    async def ask_and_apply(self, ref: RunRef, plan: Plan, *,
+                            active: Callable[[str], RunRef | None] | None = None) -> dict[str, Any]:
+        try:
+            # Leave headroom for the harness to receive a cancelled result and continue.
+            async with asyncio.timeout(240 if active is not None else None):
+                verdict: Verdict = await self.broker.request(
+                    ref, plan.kind, page_id=plan.page_id, title=plan.title, preview=plan.preview,
+                )
+        except TimeoutError:
+            return {"status": "cancelled", "reason": "This approval expired. Ask the user to try again."}
         record = verdict.permission
         if verdict.status == "denied":
             return {"status": "denied", "reason": record.reason or DENIED}
         if verdict.status != "allowed":
             return {"status": "cancelled", "reason": record.reason or CANCELLED}
         try:
-            page_id, states = await disk_call(self._apply, plan)
+            page_id, states = await disk_call(self._apply, plan, ref, active)
         except (KnowledgeError, ToolInputError, OSError, ValueError) as error:
             reason = CHANGED.format(title=plan.title)
-            await self.broker.settle(record.id, status="cancelled", reason=reason)
+            if active is None:
+                await self.broker.settle(record.id, status="cancelled", reason=reason)
+            else:
+                await self.broker.settle(record.id, reason=reason)
             log.info("Permission %s could not be applied (%s)", record.id, type(error).__name__)
             return {"status": "cancelled", "reason": reason}
         await self.broker.settle(record.id, applied=True, page_id=page_id,
@@ -270,9 +283,12 @@ class WikiEditor:
         log.info("Permission %s applied (%s)", record.id, plan.kind)
         return {"status": "applied", "page_id": page_id}
 
-    def _apply(self, plan: Plan) -> tuple[str, list[FileState]]:
+    def _apply(self, plan: Plan, ref: RunRef,
+               active: Callable[[str], RunRef | None] | None) -> tuple[str, list[FileState]]:
         library = self.kb.require()
         with self.wiki.write_lock:
+            if active is not None and active(ref.run_id) != ref:
+                raise ToolInputError(CANCELLED)
             touched = list(dict.fromkeys(plan.touched()))
             before = {path: _read(path) for path in touched}
             page_id = plan.apply()

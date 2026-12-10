@@ -30,7 +30,8 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
   /** Another search, filter or folder: the selection starts over. */
   resetKey?: unknown;
 }): ChatSelection {
-  const { chats, ui } = useServices();
+  const { chats, ui, bridge } = useServices();
+  const archives = Boolean(bridge.bbChat);
   const exp = useExportItems();
   const exportItems = exp.run;
   const exportMd = exportItems ? (picked: Array<KbChatSummary>) => { exportItems(picked.map((c) => ({ type: 'chat' as const, id: c.id }))); } : null;
@@ -93,7 +94,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
       id: 'export', label: 'Export .md', icon: 'export', shortcut: '⌘⇧E', disabled: !exportMd,
       onSelect: () => exportMd?.(pick(ids())),
     },
-    { id: 'delete', label: 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => confirmDelete(ids()) },
+    { id: 'delete', label: archives ? 'Archive' : 'Delete', icon: 'trash', shortcut: '⌘⌫', danger: true, onSelect: () => confirmDelete(ids()) },
   ];
   const more: Array<SelectionAction> = [
     { id: 'unpin', label: 'Unpin', icon: 'unpin', onSelect: () => void setPinned(ids(), false) },
@@ -118,17 +119,17 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
       <ShortcutsPopover open={sel.shortcutsOpen} onClose={() => sel.setShortcutsOpen(false)} anchorRef={sel.listRef}
         has={{ delete: true, export: Boolean(exportMd) }} />
       <BatchDeleteDialog open={deleteIds !== null} onClose={() => setDeleteIds(null)} count={doomed.length} testId="delete-chats"
-        title={`Delete ${countOf(doomed.length, 'chat')}?`}
+        verb={archives ? 'Archive' : 'Delete'} title={`${archives ? 'Archive' : 'Delete'} ${countOf(doomed.length, 'chat')}?`}
         preview={async () => (
           <ul className="kb-delprev__list">
             <li>{namesList(doomed.map((c) => c.title))} and {doomed.length === 1 ? 'its messages' : 'their messages'}</li>
-            <li>Wiki pages saved from them stay</li>
+            <li>{archives ? 'Restore archived chats from All chats.' : 'Wiki pages saved from them stay'}</li>
             <li>{answering.length
               ? <>{namesList(answering.map((c) => c.title))} {answering.length === 1 ? 'is' : 'are'} still answering — skipped</>
               : 'A chat that is still answering is skipped — it says so'}</li>
           </ul>
         )}
-        options={<label><input type="checkbox" checked={keepExperience}
+        options={!archives && <label><input type="checkbox" checked={keepExperience}
           onChange={(event) => setKeepExperience(event.currentTarget.checked)} /> Keep anonymous learning counts in Me</label>}
         onDelete={async () => {
           const res: BatchResult = { done: [], skipped: [] };
@@ -139,7 +140,7 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
           }
           setDeleteIds(null);
           sel.clear();
-          toast(resultText('Deleted', res, 'chat'), res);
+          toast(resultText(archives ? 'Archived' : 'Deleted', res, 'chat'), res);
         }} />
     </>
   );

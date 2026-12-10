@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..permissions.broker import PermissionBroker
 from ..permissions.questions import QuestionBroker
@@ -45,15 +45,21 @@ EditorDep = Annotated[WikiEditor, Depends(get_editor)]
 
 @router.post("/permissions/{permission_id}/decide")
 async def decide_permission(permission_id: str, body: KbPermissionDecide,
-                            permissions: PermissionsDep) -> KbPermissionPart:
+                            permissions: PermissionsDep, request: Request) -> KbPermissionPart:
     """The agent waits for this; it gets the decision (and a Deny's reason) right away."""
+    prior = await kb_call(permissions.get, permission_id)
+    if await kb_call(request.app.state.runtime.kb_bb_mcp.owns_activation, prior.run_id, prior.chat_id):
+        raise HTTPException(status_code=404, detail="This decision is available in the agent chat.")
     record = await permissions.decide(permission_id, body.decision, body.reason)
     return await kb_call(permission_part, record)
 
 
 @router.post("/permissions/{permission_id}/undo")
-async def undo_permission(permission_id: str, editor: EditorDep) -> KbPermissionPart:
+async def undo_permission(permission_id: str, editor: EditorDep, request: Request) -> KbPermissionPart:
     """Undo an applied change (e.g. one allowed by "Allow in this chat")."""
+    prior = await kb_call(editor.broker.get, permission_id)
+    if await kb_call(request.app.state.runtime.kb_bb_mcp.owns_activation, prior.run_id, prior.chat_id):
+        raise HTTPException(status_code=404, detail="This change is available in the agent chat.")
     record = await editor.undo(permission_id)
     return await kb_call(permission_part, record)
 

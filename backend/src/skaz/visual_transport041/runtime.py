@@ -240,8 +240,11 @@ def derive_visual_intent(
                         for number in explicit_pages:
                             if not 0 < number < 2**63:
                                 continue
-                            rows = conn.execute('SELECT seg FROM fragments WHERE material_id=? AND page=? AND trim(text) != \'\'',
-                                                (record.id, number))
+                            rows = conn.execute(
+                                "SELECT seg FROM fragments WHERE material_id=? AND page=? "
+                                "AND trim(text) != ''",
+                                (record.id, number),
+                            )
                             if any(r[0] not in hidden for r in rows):
                                 selected_text = True
                                 break
@@ -522,10 +525,9 @@ def _preflight_source(
         has_selected_text = candidate.has_source_text and candidate.has_selected_pdf_text is not False
         selected_text_available = text_only_available and has_selected_text
         try:
+            from ..knowledge.sources.card_window import is_stored_card
             from ..knowledge.sources.native_intake041.formats import MAX_PDF_BYTES
             from ..knowledge.sources.pdf import PdfRejected, open_pdf
-
-            from ..knowledge.sources.card_window import is_stored_card
             record = sources.kb.material_repo.get(candidate.material_id)
             if candidate.explicit_pages and record is not None and is_stored_card(record):
                 sources.visual._card_selection(record, candidate.explicit_pages, probe=True)
@@ -627,7 +629,7 @@ async def preflight_visual_turn(
     *,
     kb: KnowledgeService,
     sources: SourceService,
-    registry: EngineRegistry,
+    registry: EngineRegistry | None,
     engine_id: EngineId,
     model_id: str | None,
     given: MessageInput,
@@ -658,7 +660,17 @@ async def preflight_visual_turn(
 
     assert plan.candidates
     primary = plan.candidates[0]
-    decision, _transport, compatible = await evaluate_target_capability(registry, engine_id, model_id)
+    if registry is None:
+        decision = VisualCapabilityDecision(
+            engine=engine_id, model_id=model_id, state="unverified",
+            supported=False, transport_supports_image=False, model_supports_image=None,
+            reason_code="model_capability_unverified",
+            reason="SKAZ cannot verify image delivery for the current agent.",
+            verified_by="bb",
+        )
+        compatible: tuple[CompatibleModelHint, ...] = ()
+    else:
+        decision, _transport, compatible = await evaluate_target_capability(registry, engine_id, model_id)
 
     blocked, locator, text_only_available = await disk_call(
         _check_sources,
@@ -689,6 +701,8 @@ async def preflight_visual_turn(
             locator=primary.locator,
             text_only_available=text_only_available,
             compatible_models=compatible,
+            custom_title="Image delivery unavailable" if registry is None else None,
+            custom_detail=decision.reason if registry is None else None,
         )
         return VisualPreflightOutcome(
             requires_visual=True,

@@ -4,6 +4,7 @@ import { Banner, Button, EmptyState, Icon, IconButton, Segmented, Spinner, useIc
 import { clockOrDate, dayBucket, groupBy } from '../ui/time';
 import { ActiveTab } from '../ui/ActiveTab';
 import { useChats, useLibrary, useServices, useUi } from '../state/context';
+import { chatDirectory } from '../state/bbChatDirectory';
 import { ChatMenu } from './ChatMenu';
 import { useFolderTone } from './parts';
 import { useChatSelection } from './chatBatch';
@@ -120,11 +121,11 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   );
 }
 
-type Filter = 'all' | 'pinned' | 'recording';
+type Filter = 'all' | 'pinned' | 'recording' | 'archived';
 
 /** "All chats" over the whole centre (v16): search, filter, folder, groups by date, ⋯ per row. */
 export function AllChats() {
-  const { client } = useServices();
+  const { client, bridge } = useServices();
   const openChat = useOpenChat();
   const showCenter = useUi((s) => s.showCenter);
   const [newPlay, replayNew] = useIconPlay();
@@ -146,7 +147,7 @@ export function AllChats() {
     return () => window.clearTimeout(t);
   }, [q]);
   const page = useCursorPage(JSON.stringify([root, query, filter, folder]), listVersion, query === q.trim(),
-    (cursor, limit) => client.call('GET /kb/chats', { query: { q: query || undefined, filter, folder_id: folder || undefined, paged: true, limit, ...cursor } }),
+    (cursor, limit) => chatDirectory(client, bridge.bbChat, { query, filter, folder, cursor, limit }),
     (c) => ({ after_key: c.updated_at, after_id: c.id }));
   const pending = query !== q.trim();
   const groups = groupBy(pending ? [] : page.rows, (c) => dayBucket(c.updated_at));
@@ -172,7 +173,8 @@ export function AllChats() {
           <input id={searchId} type="search" placeholder="Find in chats…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
         </div>
         <Segmented<Filter> label="Show" size="sm" value={filter} onChange={setFilter}
-          options={[{ value: 'all', label: 'All' }, { value: 'pinned', label: 'Pinned' }, { value: 'recording', label: 'During recording' }]} />
+          options={[{ value: 'all', label: 'All' }, { value: 'pinned', label: 'Pinned' }, { value: 'recording', label: 'During recording' },
+            ...(bridge.bbChat ? [{ value: 'archived' as const, label: 'Archived' }] : [])]} />
         <span className="kb-head__spacer" />
         {/* Label and select wrap together, never apart (QA D16). */}
         <span className="kb-allchats__folder" data-testid="allchats-folder">

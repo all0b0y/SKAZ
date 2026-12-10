@@ -7,6 +7,8 @@ import type { KbClient } from '../api/client';
 import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
 import { providerEnabled } from './modelAvailability';
+import { createBbAgentCatalog } from './bbAgentCatalog';
+import { isBbProviderEngine } from '../../api/bbProviders';
 
 export interface InstallView {
   task: KbInstallTask;
@@ -93,7 +95,7 @@ export interface AgentsActions {
 
 export type AgentsStore = StoreApi<AgentsData & AgentsActions>;
 
-export const ENGINE_ORDER: ReadonlyArray<EngineId> = ['codex', 'claude_code', 'hermes', 'opencode'];
+export const ENGINE_ORDER: ReadonlyArray<EngineId> = ['codex', 'hermes', 'opencode'];
 export const ENGINE_NAME: Record<EngineId, string> = {
   codex: 'Codex', claude_code: 'Claude Code', hermes: 'Hermes Agent', opencode: 'OpenCode',
 };
@@ -122,6 +124,7 @@ export function answeringModel(agent: KbAgent | undefined, model: string | null 
  * chosen for it, while the agent still lists that model; else the agent's own current model.
  */
 interface StartingChoice { engine: EngineId; model: string | null; effort: string | null }
+interface InstallObservation { id: string; stop: () => void; cancel?: () => void }
 
 export function startingChoice(agents: KbAgents, engine: EngineId): StartingChoice {
   const a = agentOf(agents, engine);
@@ -160,10 +163,11 @@ function optimistic(agents: KbAgents, changes: Array<KbModelChange>): KbAgents {
 }
 
 export function createAgentsStore(client: KbClient, clock: { now: () => number; hidden: () => boolean } = DEFAULT_CLOCK): AgentsStore {
+  const bb = createBbAgentCatalog(client);
   return createStore<AgentsData & AgentsActions>()((set, get) => {
     const inflight = new Map<EngineId, Promise<ActionResult<KbAgent>>>();
     const following = new Map<EngineId, () => void>();
-    const installsFollowing = new Map<EngineId, { id: string; stop: () => void }>();
+    const installsFollowing = new Map<EngineId, InstallObservation>();
     let monitoring = true;
     const putSignIn = (engine: EngineId, view: SignInView | null) => set((st) => {
       const { [engine]: _old, ...rest } = st.signIns;
@@ -210,10 +214,9 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
       statusWrites.set(agent.id, { agent });
       const agents = get().agents;
       const { [agent.id]: _error, ...checkErrors } = get().checkErrors;
-      set({
-        checkedAt: stamped([agent.id]), checkErrors,
-        ...(agents ? { agents: { ...agents, agents: agents.agents.map((a) => (a.id === agent.id ? agent : a)) } } : {}),
-      });
+      const patch: Partial<AgentsData> = { checkedAt: stamped([agent.id]), checkErrors };
+      if (agents) { patch.agents = { ...agents, agents: agents.agents.map((a) => (a.id === agent.id ? agent : a)) }; }
+      set(patch);
       settle(agent);
     };
     return {
@@ -236,7 +239,7 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
           const installsAtRead = get().installs;
           set({ load: 'loading' });
           try {
-            const catalog = await client.call('GET /kb/agents');
+            const catalog = bb ? await bb.read() : await client.call('GET /kb/agents');
             const { agents: previous, checking, checkErrors } = get();
             const accepts = (id: EngineId) => !checking[id] && statusWrites.get(id) === writesAtRead.get(id);
             const current = new Map(previous?.agents.map((agent) => [agent.id, agent]));
@@ -270,7 +273,7 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
 
       setDefault: async (engine) => {
         try {
-          const agents = await client.call('PUT /kb/agents/default', { body: { engine } });
+          const agents = bb ? await bb.setDefault(engine) : await client.call('PUT /kb/agents/default', { body: { engine } });
           set({ agents });
           return { ok: true, value: undefined };
         } catch (error) {
@@ -312,13 +315,12 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
         active?.stop();
         const current = get().installs[engine];
         if (!monitoring || (current?.task.id === taskId && current.task.state !== 'running')) { return () => {}; }
-        let cancel: (() => void) | undefined;
-        const owner = { id: taskId, stop: () => {
-          cancel?.();
+        const owner: InstallObservation = { id: taskId, stop: () => {
+          owner.cancel?.();
           if (installsFollowing.get(engine) === owner) { installsFollowing.delete(engine); }
         } };
         installsFollowing.set(engine, owner);
-        cancel = longPoll<number>(async (after, wait, signal) => {
+        owner.cancel = longPoll<number>(async (after, wait, signal) => {
           const ended = { cursor: after, changed: false, done: true };
           try {
             const task = await client.call('GET /kb/agents/install/{task_id}', { path: { task_id: taskId }, query: { after, wait } });
@@ -386,7 +388,7 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
         const before = get().agents;
         if (before) { set({ agents: optimistic(before, changes) }); }
         try {
-          const agents = await client.call('PATCH /kb/agents/models', { body: { changes } });
+          const agents = bb ? await bb.changeModels(changes) : await client.call('PATCH /kb/agents/models', { body: { changes } });
           set({ agents });
           return { ok: true, value: undefined };
         } catch (error) {
@@ -412,6 +414,14 @@ export function createAgentsStore(client: KbClient, clock: { now: () => number; 
       },
 
       check: (engine) => {
+        if (bb) {
+          return (async () => {
+            if (!isBbProviderEngine(engine)) { return { ok: false, error: 'This agent is unavailable.' }; }
+            await get().refresh();
+            const agent = agentOf(get().agents, engine);
+            return !get().error && agent ? { ok: true, value: agent } : { ok: false, error: get().error ?? 'Agent status unavailable.' };
+          })();
+        }
         const running = inflight.get(engine);
         if (running) { return running; }
         const done = (async (): Promise<ActionResult<KbAgent>> => {

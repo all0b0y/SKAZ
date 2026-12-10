@@ -9,6 +9,7 @@ import { useAgents, useServices } from '../state/context';
 import { WebSearchNote } from '../chat/webSearch';
 import { AgentUpdateOffer } from './AgentUpdates';
 import { InstallSummary } from './InstallProgress';
+import { BbAgentSetup } from './BbAgentSetup';
 
 const ACCOUNT: Record<EngineId, string> = {
   codex: 'ChatGPT subscription',
@@ -284,7 +285,6 @@ function CheckedWhen({ engine, checkedAt }: { engine: EngineId; checkedAt: strin
   const checking = useAgents((s) => s.checking[engine] ?? false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setNow(Date.now());
     const id = setInterval(() => { if (document.visibilityState === 'visible') { setNow(Date.now()); } }, 30_000);
     return () => clearInterval(id);
   }, [checkedAt]);
@@ -294,6 +294,15 @@ function CheckedWhen({ engine, checkedAt }: { engine: EngineId; checkedAt: strin
 
 /** All three agents; a short honest line when they can't be read. */
 export function AgentCards() {
+  if (window.skaz?.bbProvider) {
+    return <ul className="kb-agentcards">{(['codex', 'hermes', 'opencode'] as const).map((engine) => (
+      <BbAgentSetup key={engine} engine={engine} variant="card" />
+    ))}</ul>;
+  }
+  return <LegacyAgentCards />;
+}
+
+function LegacyAgentCards() {
   const { agents: store } = useServices();
   const agents = useAgents((s) => s.agents);
   const load = useAgents((s) => s.load);

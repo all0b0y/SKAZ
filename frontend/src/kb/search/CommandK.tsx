@@ -1,3 +1,4 @@
+import { chatDirectory } from '../state/bbChatDirectory';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { KbChatSummary, KbSearchResults } from '../../api/kb/types.gen';
@@ -84,7 +85,7 @@ const PER_SECTION = 3;
  * last row. Searches `/kb/search` and `/kb/chats?q=` together.
  */
 export function CommandK() {
-  const { client, ui, chats } = useServices();
+  const { client, ui, chats, bridge } = useServices();
   const defaultChoice = useAgentChoice(null);
   const [askChoice, setAskChoice] = useState<AgentChoice | null>(null);
   const choice = askChoice ?? defaultChoice;
@@ -124,7 +125,7 @@ export function CommandK() {
     const t = window.setTimeout(() => {
       void Promise.allSettled([
         client.call('GET /kb/search', { query: { q: query, limit: 20 } }),
-        client.call('GET /kb/chats', { query: { q: query, limit: 20 } }),
+        chatDirectory(client, bridge.bbChat, { query, limit: 20 }),
       ]).then(([s, c]) => {
         if (!live) {
           return;
@@ -139,7 +140,7 @@ export function CommandK() {
       });
     }, 150);
     return () => { live = false; window.clearTimeout(t); };
-  }, [client, q, open]);
+  }, [bridge.bbChat, client, q, open]);
 
   const hits = useMemo(() => toHits(res, chatHits), [res, chatHits]);
   const counts: Record<Tab, number> = {

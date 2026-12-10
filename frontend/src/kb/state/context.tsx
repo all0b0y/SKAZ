@@ -12,6 +12,8 @@ import { createAgentsStore } from './agents';
 import type { AgentsActions, AgentsData, AgentsStore } from './agents';
 import { createAgentUpdatesStore } from './agentUpdates';
 import type { AgentUpdatesActions, AgentUpdatesData, AgentUpdatesStore } from './agentUpdates';
+import { createBbSendIdentity } from './bbSendIdentity';
+import { connectBbChats } from './bbChats';
 import { createChatsStore } from './chats';
 import type { ChatsActions, ChatsData, ChatsStore } from './chats';
 import { createComposerBus } from './composer';
@@ -35,7 +37,7 @@ type OptionalBridge = 'chooseStorageRoot' | 'getBackendStatus' | 'onBackendStatu
   | 'openNative' | 'sendNativeAudio' | 'endNative' | 'onNativeFailure' | 'reportCaptureState'
   | 'chooseAudioFile' | 'systemAudioSupported' | 'mediaAccess' | 'chooseExportFolder' | 'showInFinder' | 'openInObsidian'
   | 'updateState' | 'checkForUpdates' | 'prepareUpdate' | 'cancelUpdate' | 'installUpdate' | 'onUpdateState'
-  | 'getCloseQuits' | 'setCloseQuits';
+  | 'getCloseQuits' | 'setCloseQuits' | 'bbStatus' | 'bbChat' | 'bbProvider' | 'bbCapability' | 'bbWatch' | 'onBbChanged' | 'bbExportItems';
 
 export type KbBridge = Pick<BridgeApi, 'request'> & Partial<Pick<BridgeApi, OptionalBridge>>;
 
@@ -90,6 +92,9 @@ export function createServices(
       if (shows) { closeDoc(); }
     },
   });
+  if (bridge.bbChat) {
+    connectBbChats(chats, bridge.bbChat, client, bridge, createBbSendIdentity(storage, () => library.getState().library?.library_id ?? null));
+  }
   const recording = createRecordingStore({
     client, bridge, ui,
     capture: options.capture !== undefined ? options.capture : defaultCapture(bridge),

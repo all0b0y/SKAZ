@@ -14,6 +14,10 @@ import { answerQuestion, decidePermission, isWaitingPart, partsOf, undoPermissio
 import type { AnyMessagePart, KbChatSummaryP, KbPermissionDecision, KbPermissionPart, KbQuestionAnswer, KbQuestionPart } from '../api/permissions';
 
 export interface OpenChat {
+  bbSource?: 'bb' | 'adoptable' | 'legacy' | 'archive';
+  bbAdoptionChoice?: AgentChoice;
+  bbExpanded?: boolean;
+  bbOlder?: import('../../api/bbChat').BbChatCursor | null;
   chat: KbChat | null;
   load: Load;
   error: string | null;
@@ -77,12 +81,14 @@ export interface ChatsActions {
   load: (id: string) => Promise<void>;
   /** Follow one chat's events (streamed text, states, title). Returns stop. */
   follow: (id: string) => () => void;
+  loadOlder?: (id: string) => Promise<ActionResult>;
   /** Create the chat if needed, then send. A Hermes receipt alone does not commit the draft. */
   send: (input: KbMessageInput, context: KbOpenContext, options?: {
     newChat?: boolean;
     /** The caller opens the new chat only when its draft is no longer needed (Search). */
     deferOpen?: boolean;
     draftChatId?: string | null;
+    recordingMaterialId?: string;
     onDraftChatCreated?: (chatId: string) => void;
     /** SKAZ recorded this turn; its outcome is not known yet. The next draft can be edited. */
     onAwaitingOutcome?: () => void;

@@ -1683,7 +1683,7 @@ def _reading_facts(
         "read_url": _read_url(work, details.get("read_url")),
         "new_line": new_line,
         "has_abstract": _real_abstract(work.abstract, work.title),
-        "discuss_chat_id": details.get("discuss_chat_id"),
+        "discuss_chat_id": details.get("bb_discuss_chat_id") or details.get("discuss_chat_id"),
         "importing": importing,
         "imported_content": imported_content,
     }

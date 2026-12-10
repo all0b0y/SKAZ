@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
 from ..errors import KnowledgeError
+from ..service import KnowledgeService
 from ..wiki.export import ChatFile, export_items
 from .chats import ChatsDep
 from .deps import kb_call
@@ -46,13 +48,29 @@ async def start_export(body: KbExportRequest, wiki: WikiDep) -> KbJob:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
 
 
-@router.post("/items")
-async def export_chosen(body: KbExportItemsRequest, wiki: WikiDep, chats: ChatsDep) -> KbExportItemsResult:
-    """The chosen items as ``.md`` (pages and materials laid out as in the full export, chats in
-    ``Chats/``); 409 with the same folder rules as ``POST /kb/export``; unknown items are skipped."""
+BB_PROJECTION_REQUIRED = "The BB conversation couldn't be read for export."
+
+
+def bound_chat_ids(kb: KnowledgeService, body: KbExportItemsRequest) -> set[str]:
+    ids = {item.id for item in body.items if item.type == "chat"}
+    if not ids:
+        return set()
+    placeholders = ",".join("?" for _ in ids)
+    with kb.db.read() as connection:
+        rows = connection.execute(
+            f"SELECT chat_id FROM bb_chat_bindings WHERE chat_id IN ({placeholders})", tuple(ids),
+        )
+        return {str(row["chat_id"]) for row in rows}
+
+
+async def render_legacy_chats(body: KbExportItemsRequest, chats: ChatsDep) -> dict[str, ChatFile | str]:
+    bound = await kb_call(bound_chat_ids, chats.kb, body)
     rendered: dict[str, ChatFile | str] = {}
     for item in body.items:
         if item.type != "chat" or item.id in rendered:
+            continue
+        if item.id in bound:
+            rendered[item.id] = BB_PROJECTION_REQUIRED
             continue
         try:
             exported = await chats.export(item.id)
@@ -60,9 +78,17 @@ async def export_chosen(body: KbExportItemsRequest, wiki: WikiDep, chats: ChatsD
             rendered[item.id] = error.message
         else:
             rendered[item.id] = ChatFile(exported.file_name, exported.markdown)
-    result = await kb_call(
-        export_items, wiki.kb, body.path, [(item.type, item.id) for item in body.items],
-        overwrite=body.overwrite, chats=rendered,
+    return rendered
+
+
+def write_chosen(kb: KnowledgeService, body: KbExportItemsRequest,
+                 rendered: Mapping[str, ChatFile | str], *,
+                 verified: frozenset[str] = frozenset()) -> KbExportItemsResult:
+    current = dict(rendered)
+    for chat_id in bound_chat_ids(kb, body) - verified:
+        current[chat_id] = BB_PROJECTION_REQUIRED
+    result = export_items(
+        kb, body.path, [(item.type, item.id) for item in body.items], overwrite=body.overwrite, chats=current,
     )
     return KbExportItemsResult(
         written=[KbExportWritten(type=kind, id=item_id, file=file)
@@ -70,3 +96,10 @@ async def export_chosen(body: KbExportItemsRequest, wiki: WikiDep, chats: ChatsD
         skipped=[KbExportSkipped(type=kind, id=item_id, reason=reason)
                  for kind, item_id, reason in result.skipped],
     )
+
+
+@router.post("/items")
+async def export_chosen(body: KbExportItemsRequest, chats: ChatsDep) -> KbExportItemsResult:
+    """Write the selected legacy chats, pages and materials with the existing folder rules."""
+    rendered = await render_legacy_chats(body, chats)
+    return await kb_call(write_chosen, chats.kb, body, rendered)

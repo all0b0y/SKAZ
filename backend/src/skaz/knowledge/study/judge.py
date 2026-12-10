@@ -15,8 +15,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from ...native_io import disk_call
+from ..agents.background_registry import BackgroundLookup
 from ..agents.engine import AgentTurn, Failed, TurnMessage, collect
-from ..agents.registry import EngineRegistry
 from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
 from ..service import KnowledgeService
@@ -36,7 +36,7 @@ def parse_object(text: str) -> dict[str, Any]:
     return value
 
 
-def make_judge(kb: KnowledgeService, registry: Callable[[], EngineRegistry]) -> Judge:
+def make_judge(kb: KnowledgeService, registry: Callable[[], BackgroundLookup]) -> Judge:
     repo = ChatRepository(kb.db)
 
     async def judge(call: JudgeCall) -> Mapping[str, Any]:
@@ -72,7 +72,7 @@ def make_judge(kb: KnowledgeService, registry: Callable[[], EngineRegistry]) -> 
     return judge
 
 
-async def _who(registry: EngineRegistry, engine: str, model: str | None) -> str:
+async def _who(registry: BackgroundLookup, engine: str, model: str | None) -> str:
     from ..agents.registry import ENGINE_NAMES
 
     name = ENGINE_NAMES.get(engine, engine)  # type: ignore[call-overload]

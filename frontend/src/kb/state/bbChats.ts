@@ -1,0 +1,270 @@
+import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../api/bbChat';
+import type { BridgeApi } from '../../api/bridge';
+import type { KbChatSummary } from '../../api/kb/types.gen';
+import { errorText } from '../api/client';
+import { createBbChatClient } from '../api/bbChatClient';
+import type { KbClient } from '../api/client';
+import type { AgentChoice, ChatsActions, ChatsStore, OpenChat } from './chats';
+import { createBbSendIdentity } from './bbSendIdentity';
+import { longPoll } from './poll';
+
+type Dispatch = (request: BbChatRequest) => Promise<BbChatResponse>;
+const providers = { codex: 'codex', hermes: 'acp-hermes-agent', opencode: 'acp-opencode' } satisfies Record<string, BbChatProvider>;
+const archiveMessage = 'This conversation is read-only. Start a new chat to continue.';
+function provider(choice?: AgentChoice | null): BbChatProvider | undefined {
+  if (choice?.engine === 'claude_code') { throw new Error('Choose Codex, Hermes or OpenCode.'); }
+  return choice ? providers[choice.engine] : undefined;
+}
+
+const unsupported = (message: string) => Promise.resolve({ ok: false as const, error: message });
+
+async function result<T>(run: () => Promise<T>) {
+  try { return { ok: true as const, value: await run() }; }
+  catch (error) { return { ok: false as const, error: errorText(error) }; }
+}
+
+/** Route the existing chat UI through Electron. Python remains the reader for old conversations. */
+export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: KbClient, events: Pick<BridgeApi, 'bbWatch' | 'onBbChanged'> = {},
+  identities = createBbSendIdentity(null, () => null)): void {
+  const previous = store.getState();
+  const revisions = new Map<string, number>();
+  const inflight = new Set<string>();
+  let listRevision = 0;
+
+  const api = createBbChatClient(dispatch);
+
+  function patchOpen(id: string, update: Partial<OpenChat>) {
+    store.setState((state) => ({ chats: { ...state.chats, [id]: { ...(state.chats[id] ?? { chat: null, load: 'idle', error: null }), ...update } } }));
+  }
+
+  async function read(id: string, signal?: AbortSignal) {
+    const revision = (revisions.get(id) ?? 0) + 1;
+    revisions.set(id, revision);
+    if (!store.getState().chats[id]?.chat) { patchOpen(id, { load: 'loading', error: null }); }
+    const current = () => !signal?.aborted && revisions.get(id) === revision;
+    try {
+      const snapshot = await api.request({ op: 'snapshot', chatId: id });
+      let entry: Partial<OpenChat>;
+      if (snapshot.kind === 'legacy' || snapshot.kind === 'adoptable') {
+        const chat = await client.call('GET /kb/chats/{chat_id}', { path: { chat_id: id } });
+        if (snapshot.kind === 'adoptable' && (snapshot.chatId !== chat.id || chat.messages.length > 0)) {
+          throw new Error('The pending conversation has changed. Reopen it to continue.');
+        }
+        entry = { chat, bbSource: snapshot.kind };
+      } else if (snapshot.kind === 'snapshot') {
+        const existing = store.getState().chats[id];
+        const first = snapshot.chat.messages[0];
+        const earlier = existing?.bbExpanded && first ? existing.chat?.messages.filter((message) => message.seq < first.seq) : undefined;
+        const chat = earlier?.length ? { ...snapshot.chat, messages: [...earlier, ...snapshot.chat.messages] } : snapshot.chat;
+        entry = { chat, bbSource: snapshot.archived ? 'archive' : 'bb', bbAdoptionChoice: undefined,
+          bbOlder: earlier?.length ? existing?.bbOlder : snapshot.older };
+      } else { throw new Error('Couldn’t open this conversation.'); }
+      if (current()) { patchOpen(id, { ...entry, load: 'ready', error: null }); }
+    } catch (error) {
+      if (current()) { patchOpen(id, { load: 'error', error: errorText(error) }); }
+      throw error;
+    }
+  }
+
+  async function list(signal?: AbortSignal) {
+    const revision = ++listRevision;
+    if (store.getState().listLoad !== 'ready') { store.setState({ listLoad: 'loading' }); }
+    try {
+      const [sdk, recent, pinned, total] = await Promise.all([
+        api.request({ op: 'list' }), client.call('GET /kb/chats', { query: { limit: 50 } }),
+        client.call('GET /kb/chats', { query: { limit: 8, filter: 'pinned' } }), client.call('GET /kb/chats/count'),
+      ]);
+      if (sdk.kind !== 'list') { throw new Error('Couldn’t read chat history.'); }
+      if (signal?.aborted || listRevision !== revision) { return; }
+      const bound = new Set(sdk.boundChatIds);
+      const rows = new Map<string, KbChatSummary>();
+      for (const chat of [...recent, ...pinned]) { if (!bound.has(chat.id)) { rows.set(chat.id, chat); } }
+      for (const chat of sdk.chats) { rows.set(chat.id, chat); }
+      store.setState({ list: [...rows.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
+        listTotal: Math.max(rows.size, total - bound.size + sdk.chats.length), listLoad: 'ready', listError: null });
+    } catch (error) {
+      if (!signal?.aborted && listRevision === revision) { store.setState({ listLoad: 'error', listError: errorText(error) }); }
+      throw error;
+    }
+  }
+
+  async function sourceOf(id: string) {
+    if (!store.getState().chats[id]?.bbSource) { await read(id); }
+    return store.getState().chats[id]?.bbSource;
+  }
+  async function editable(id: string) {
+    if (await sourceOf(id) !== 'bb') { throw new Error(archiveMessage); }
+  }
+
+  const send: ChatsActions['send'] = (input, context, options = {}) => result(async () => {
+    const state = store.getState();
+    const chatId = options.draftChatId !== undefined ? options.draftChatId : options.newChat ? null : state.currentId;
+    const source = chatId ? await sourceOf(chatId) : undefined;
+    if (chatId && source !== 'adoptable') { await editable(chatId); }
+    const open = chatId ? store.getState().chats[chatId] : undefined;
+    const choice = options.expectedTarget ?? (source === 'adoptable' ? open?.bbAdoptionChoice ?? options.initialAgent ?? open?.chat
+      : chatId ? null : options.newChat ? options.initialAgent ?? state.draftAgent : state.draftAgent ?? options.initialAgent);
+    const rules = !chatId && !options.newChat && state.draftSearchRules;
+    const scope = options.recordingMaterialId
+      ? { kind: 'session' as const, material_id: options.recordingMaterialId }
+      : context.open_material_id ? { kind: 'material' as const, material_id: context.open_material_id }
+        : { kind: 'all' as const };
+    const draft: Omit<BbChatSend, 'requestId'> = {
+      op: 'send', ...(chatId && { chatId }), input, context, providerId: provider(choice),
+      ...(!chatId && { scope }),
+      ...(choice && { model: choice.model, reasoning: choice.effort }),
+      ...(rules && { searchRules: { sources_only: rules.sources_only, sources: rules.sources.map((ref) => ref.id),
+        excluded: rules.excluded.map((ref) => ref.id), web: rules.web } }),
+    };
+    const slot = chatId ?? (options.newChat ? 'search:new' : 'composer:new');
+    if (inflight.has(slot)) { throw new Error('Your message is already being sent.'); }
+    inflight.add(slot);
+    let activate = !options.deferOpen;
+    const unsubscribe = store.subscribe((next) => {
+      if (next.currentId !== state.currentId || next.allTabsClosed !== state.allTabsClosed) { activate = false; }
+    });
+    try {
+      const pending = await identities.begin(slot, JSON.stringify(draft));
+      const sent = await dispatch({ ...draft, requestId: pending.id });
+      if (sent.kind === 'error') {
+        // Main marks an ambiguous native delivery explicitly. A rejected admission may be edited.
+        if (!sent.retainRequestId) { pending.finish(); }
+        throw new Error(sent.message);
+      }
+      if (sent.kind !== 'sent') { throw new Error('Couldn’t confirm message delivery. Your draft was kept.'); }
+      if (sent.delivery === 'uncertain') { throw new Error('Delivery is unconfirmed. Retry the same draft to check it.'); }
+      pending.finish();
+      if (!chatId) {
+        options.onDraftChatCreated?.(sent.chatId);
+        if (activate) { store.getState().open(sent.chatId); }
+        else if (!options.deferOpen) {
+          store.setState((next) => next.allTabsClosed || next.openTabIds.includes(sent.chatId) ? {} : { openTabIds: [...next.openTabIds, sent.chatId] });
+        }
+        if (!options.newChat && state.draftAgent === store.getState().draftAgent) { store.setState({ draftAgent: null }); }
+        if (rules && rules === store.getState().draftSearchRules) { store.setState({ draftSearchRules: null }); }
+      }
+      // The persisted receipt commits the draft even if a subsequent detail request loses its socket.
+      void read(sent.chatId).catch(() => undefined);
+      void list().catch(() => undefined);
+      return sent.chatId;
+    } finally { inflight.delete(slot); unsubscribe(); }
+  });
+
+  async function mutate(request: BbChatRequest & { chatId: string }) {
+    await editable(request.chatId);
+    const reply = await api.request(request);
+    if (reply.kind !== 'done') { throw new Error('Couldn’t confirm this chat action.'); }
+    await read(request.chatId);
+    void list().catch(() => undefined);
+  }
+
+
+  store.setState({
+    send,
+    load: async (id) => { await read(id).catch(() => undefined); },
+    loadOlder: (id) => result(async () => {
+      const open = store.getState().chats[id];
+      const before = open?.bbOlder;
+      if (!before || !open.chat) { return; }
+      const page = await api.request({ op: 'snapshot', chatId: id, before });
+      if (page.kind !== 'snapshot' || page.chat.id !== id) { throw new Error('Couldn’t load earlier messages.'); }
+      const current = store.getState().chats[id];
+      if (!current?.chat || current.bbOlder?.anchorId !== before.anchorId || current.bbOlder.anchorSeq !== before.anchorSeq) { return; }
+      const ids = new Set(current.chat.messages.map((message) => message.id));
+      const earlier = page.chat.messages.filter((message) => !ids.has(message.id));
+      if (page.older?.anchorId === before.anchorId && page.older.anchorSeq === before.anchorSeq) { throw new Error('This history page has changed. Reopen the chat.'); }
+      patchOpen(id, { chat: { ...current.chat, messages: [...earlier, ...current.chat.messages] }, bbOlder: page.older, bbExpanded: true });
+    }),
+    follow: (id) => {
+      const controller = new AbortController();
+      let dirty = false;
+      let reading = false;
+      const refresh = async () => {
+        dirty = true;
+        if (reading) { return; }
+        reading = true;
+        try {
+          while (dirty && !controller.signal.aborted) {
+            dirty = false;
+            await read(id, controller.signal);
+          }
+        } finally { reading = false; }
+      };
+      const unsubscribe = events.onBbChanged?.((changed) => {
+        if (id === changed) { void refresh().catch(() => undefined); }
+      });
+      const poll = longPoll(async (cursor) => {
+        await refresh();
+        const source = store.getState().chats[id]?.bbSource;
+        if (source === 'bb' && !controller.signal.aborted) { await events.bbWatch?.(id); }
+        return { cursor, changed: false, done: source === 'legacy' || source === 'archive' };
+      }, 0);
+      return () => {
+        controller.abort();
+        poll();
+        unsubscribe?.();
+        void events.bbWatch?.(null).catch(() => undefined);
+      };
+    },
+    loadList: async () => { await list().catch(() => undefined); },
+    startListPoll: () => longPoll(async (cursor, _wait, signal) => {
+      await list(signal);
+      return { cursor, changed: false };
+    }, 0),
+    saveMessage: (chatId, messageId) => result(async () => {
+      const source = await sourceOf(chatId);
+      if (source === 'legacy') {
+        const reply = await previous.saveMessage(chatId, messageId);
+        if (!reply.ok) { throw new Error(reply.error); }
+        return reply.value;
+      }
+      const reply = await api.request({ op: 'saveAnswer', chatId, messageId });
+      if (reply.kind !== 'saved') { throw new Error('Couldn’t save this answer.'); }
+      return reply.page;
+    }),
+    saveChat: (chatId) => result(async () => {
+      if (await sourceOf(chatId) === 'legacy') {
+        const reply = await previous.saveChat(chatId);
+        if (!reply.ok) { throw new Error(reply.error); }
+        return reply.value;
+      }
+      const reply = await api.request({ op: 'saveChat', chatId });
+      if (reply.kind !== 'saved') { throw new Error('Couldn’t save this conversation.'); }
+      return reply.page;
+    }),
+    exportChat: (chatId) => result(async () => {
+      if (await sourceOf(chatId) === 'legacy') {
+        const reply = await previous.exportChat(chatId);
+        if (!reply.ok) { throw new Error(reply.error); }
+        return reply.value;
+      }
+      const reply = await api.request({ op: 'export', chatId, format: 'markdown' });
+      if (reply.kind !== 'export') { throw new Error('Couldn’t export this conversation.'); }
+      return { file_name: reply.file_name, markdown: reply.markdown };
+    }),
+    stop: (chatId) => result(() => mutate({ op: 'stop', chatId })),
+    regenerate: (chatId) => result(() => mutate({ op: 'retry', chatId })),
+    resume: (chatId) => result(() => mutate({ op: 'retry', chatId })),
+    edit: () => unsupported('Create a branch from this message to edit its question.'),
+    rename: (chatId, title) => result(() => mutate({ op: 'rename', chatId, title })),
+    setPinned: (chatId, pinned) => result(() => mutate({ op: 'pin', chatId, pinned })),
+    remove: (chatId) => result(async () => {
+      await mutate({ op: 'archive', chatId });
+      store.getState().closeTab(chatId);
+    }),
+    markRead: async (chatId) => {
+      if (!store.getState().list.some((chat) => chat.id === chatId && chat.unread)) { return; }
+      await result(() => mutate({ op: 'markRead', chatId }));
+    },
+    setAgent: (chatId, choice) => !chatId ? previous.setAgent(null, choice) : result(async () => {
+      if (await sourceOf(chatId) === 'adoptable') {
+        provider(choice);
+        patchOpen(chatId, { bbAdoptionChoice: choice });
+        return;
+      }
+      await editable(chatId);
+      if (choice.engine !== store.getState().chats[chatId]?.chat?.engine) { throw new Error('Start a new chat to change the agent.'); }
+      await mutate({ op: 'configure', chatId, model: choice.model, reasoning: choice.effort });
+    }),
+  });
+}

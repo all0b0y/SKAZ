@@ -6,7 +6,11 @@ import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 import { fileURLToPath } from 'node:url';
 import { BackendManager } from './backend';
 import { BbRuntime } from './bbRuntime';
+import { BbBootstrap } from './bb/bootstrap';
+import { createBbBackend } from './bb/backend';
 import { registerIpc } from './ipc';
+import { createBbExportTarget } from './bb/exportTarget';
+import { startBbFeatures } from './bb/features';
 import type { NativeLiveClient } from './nativeLive';
 import { CHANNELS } from './channels';
 import { isAllowedExternalUrl } from './ipcPolicy';
@@ -105,6 +109,16 @@ const manager = new BackendManager({
   },
 });
 
+let bbFeatures: ReturnType<typeof startBbFeatures> | undefined;
+const bbBackend = createBbBackend(manager);
+const bbBootstrap = new BbBootstrap({
+  startRuntime: () => bb.start(),
+  currentRuntime: () => bb.getHandle(),
+  readLibrary: async (signal) => manager.getHandle() ? bbBackend.request('GET', '/kb/library', undefined, signal) : undefined,
+  documentsPath: app.getPath('documents'),
+  pluginPath: app.isPackaged ? path.join(process.resourcesPath, 'skaz-bb-plugin') : path.join(REPO_ROOT, 'integrations', 'bb-plugin-skaz'),
+});
+
 // Single authority for close/quit: authorize (warn) before any shutdown, keep
 // the backend alive on cancel, and never double-dialog or double-shutdown.
 const rendererSave = new RendererSaveBarrier((id) => {
@@ -169,7 +183,9 @@ const quitController = new QuitController({
     return choice === 1;
   },
   stopBackend: async () => {
-    const outcomes = await Promise.allSettled([manager.stop(), bb.stop()]);
+    const cleanup = await Promise.allSettled([bbFeatures?.close()]);
+    const outcomes = await Promise.allSettled([manager.stop(), bbBootstrap.stop(), bb.stop()]);
+    outcomes.push(...cleanup);
     for (const outcome of outcomes) {
       if (outcome.status === 'rejected') { throw outcome.reason; }
     }
@@ -371,10 +387,19 @@ app.whenReady().then(() => {
       console.error('[main] microphone access request failed:', error instanceof Error ? error.message : error);
     });
   }
+  const exportTarget = createBbExportTarget();
   nativeClient = registerIpc(manager, () => mainWindow?.webContents.id ?? null, (failure) => {
     if (mainWindow && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(CHANNELS.nativeFailure, failure);
     }
+  }, (chosen) => exportTarget.remember(chosen));
+  bbFeatures = startBbFeatures({
+    consumeTarget: (chosen) => exportTarget.consume(chosen),
+    bootstrap: bbBootstrap, backend: bbBackend, profileDirectory: app.getPath('userData'),
+    invalidate: (chatId) => {
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) { mainWindow.webContents.send(CHANNELS.bbChanged, chatId); }
+    },
+    expectedId: () => mainWindow?.webContents.id ?? null,
   });
   ipcMain.on(CHANNELS.quitPrepared, (event, id: unknown, saved: unknown) => {
     if (!isTrustedFrame({
@@ -443,9 +468,7 @@ app.whenReady().then(() => {
     console.error('[main] backend failed to start:', error instanceof Error ? error.message : error);
   });
 
-  void bb.start().catch(() => {
-    process.stderr.write('[main] bundled bb runtime unavailable\n');
-  });
+  bbBootstrap.start();
 
   app.on('activate', () => {
     // A Dock click while the hidden window is still shutting down reaches THIS process on macOS.

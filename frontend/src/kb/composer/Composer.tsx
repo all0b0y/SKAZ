@@ -105,8 +105,12 @@ function chosenAgent(chat: AgentChoice | null, draft: AgentChoice | null, agents
   return draft ?? (agents ? startingChoice(agents, agents.default) : null);
 }
 
-const chatChoice = (state: ChatsData, chatId: string | null) =>
-  chatId ? state.list.find((c) => c.id === chatId) ?? state.chats[chatId]?.chat ?? null : null;
+const chatChoice = (state: ChatsData, chatId: string | null) => {
+  if (!chatId) { return null; }
+  const open = state.chats[chatId];
+  if (open?.bbSource === 'adoptable') { return open.bbAdoptionChoice ?? open.chat; }
+  return state.list.find((c) => c.id === chatId) ?? open?.chat ?? null;
+};
 
 function sameChoice(left: AgentChoice | null, right: AgentChoice | null): boolean {
   return left?.engine === right?.engine && left?.model === right?.model && left?.effort === right?.effort;
@@ -447,8 +451,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     setError(null);
     let owner = key;
     try {
-      const result = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [recId] }, openContext(), {
-        draftChatId: chatId, initialAgent: choice,
+      const recordingChatId = bridge.bbChat && open?.recording_material_id !== recId ? null : chatId;
+      const context: KbOpenContext = bridge.bbChat ? { open_material_id: recId } : openContext();
+      const result = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [recId] }, context, {
+        draftChatId: recordingChatId, recordingMaterialId: recId, initialAgent: choice,
         onDraftChatCreated: (id) => {
           // The preset is a separate question; don't move unsubmitted text or files with it.
           draftState().setPosting(id, true);
@@ -628,6 +634,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       if (activation.current === admittedFrom) { replaySend(); }
       const result = await chats.getState().send(input, context, {
         draftChatId: chatId,
+        recordingMaterialId: recId && ready.some((item) => item.materialId === recId) ? recId : undefined,
         initialAgent: choice,
         expectedTarget: mayNeedVisual && choice ? choice : undefined,
         onDraftChatCreated: (createdId) => {
