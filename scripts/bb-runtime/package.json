@@ -1,0 +1,11 @@
+{
+  "name": "skaz-bb-runtime",
+  "private": true,
+  "dependencies": {
+    "@tailwindcss/node": "4.3.0",
+    "@tailwindcss/oxide": "4.3.0",
+    "bb-app": "0.51.1-nightly.48446888482.1",
+    "esbuild": "0.28.2",
+    "tailwindcss": "4.3.0"
+  }
+}

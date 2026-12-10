@@ -19,7 +19,8 @@
     "icon:tray": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/make-tray-icon.mts",
     "build:backend": "backend/.venv/bin/pyinstaller --noconfirm --clean --distpath backend/dist --workpath backend/build/pyinstaller backend/skaz-backend.spec",
     "build:media": "backend/.venv/bin/python scripts/prepare-media-tools.py",
-    "dist:mac": "npm run icon && npm run build:media && npm run build:backend && npm run build && electron-builder --mac --config electron-builder.yml"
+    "build:bb": "node scripts/prepare-bb-runtime.mjs",
+    "dist:mac": "npm run icon && npm run build:media && npm run build:backend && npm run build:bb && npm run build && electron-builder --mac --config electron-builder.yml"
   },
   "dependencies": {
     "@animateicons/react": "0.12.1",

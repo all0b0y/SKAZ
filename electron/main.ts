@@ -5,6 +5,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 import { fileURLToPath } from 'node:url';
 import { BackendManager } from './backend';
+import { BbRuntime } from './bbRuntime';
 import { registerIpc } from './ipc';
 import type { NativeLiveClient } from './nativeLive';
 import { CHANNELS } from './channels';
@@ -86,6 +87,11 @@ const crashDirectory = path.join(app.getPath('userData'), 'crashes');
 mkdirSync(crashDirectory, { recursive: true, mode: 0o700 });
 app.setPath('crashDumps', crashDirectory);
 const DATA_DIR = path.join(app.getPath('userData'), 'data');
+const bb = new BbRuntime({
+  dataDir: path.join(app.getPath('userData'), 'bb'),
+  executable: process.execPath,
+  runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, 'bb-runtime') : path.join(REPO_ROOT, '.runtime', 'bb'),
+});
 
 // Latest capture snapshot reported by the renderer (validated). Consulted on
 // close/quit so unsent audio is never dropped without a warning.
@@ -162,14 +168,19 @@ const quitController = new QuitController({
     const choice = mainWindow?.isVisible() ? dialog.showMessageBoxSync(mainWindow, options) : dialog.showMessageBoxSync(options);
     return choice === 1;
   },
-  stopBackend: () => manager.stop(),
+  stopBackend: async () => {
+    const outcomes = await Promise.allSettled([manager.stop(), bb.stop()]);
+    for (const outcome of outcomes) {
+      if (outcome.status === 'rejected') { throw outcome.reason; }
+    }
+  },
   quit: () => app.quit(),
   hideWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.hide(); } },
   showWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { showMainWindow(); } },
   relaunch: () => app.relaunch(),
   closeToTray: () => trayBehavior.onWindowClose(),
   onShutdownError: (err) => {
-    console.error('[main] backend shutdown failed; quitting anyway:', err instanceof Error ? err.message : err);
+    console.error('[main] service shutdown failed; quitting anyway:', err instanceof Error ? err.message : err);
   },
 });
 
@@ -430,6 +441,10 @@ app.whenReady().then(() => {
   manager.start().catch((error: unknown) => {
     // Status is already set to 'error' inside the manager; log for the operator.
     console.error('[main] backend failed to start:', error instanceof Error ? error.message : error);
+  });
+
+  void bb.start().catch(() => {
+    process.stderr.write('[main] bundled bb runtime unavailable\n');
   });
 
   app.on('activate', () => {
