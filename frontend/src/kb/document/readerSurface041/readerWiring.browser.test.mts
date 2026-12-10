@@ -174,6 +174,10 @@ for (const theme of ['light', 'dark']) {
       await expect(targetQuote).toHaveText('S equals k times the log of W');
       await expect(targetQuote).toBeFocused();
       await expect(panel).toHaveAttribute('data-state', 'open');
+      await expect(panel.getByRole('button', { name: 'Open the notes' })).toHaveCount(0);
+      await panel.getByRole('button', { name: 'Open full material' }).press('Enter');
+      await expect(targetQuote).toHaveText('S equals k times the log of W');
+      await expect(targetQuote).toBeFocused();
       const materialLayout = await checkHeaderActions(panel);
       assert.equal(materialLayout.count, 8);
       const notes = panel.getByRole('button', { name: 'Open the notes' });
