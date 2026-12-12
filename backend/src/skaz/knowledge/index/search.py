@@ -8,6 +8,7 @@ parts (``text``, ``match``) so a client never has to render HTML.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -16,9 +17,10 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from ..logsafe import error_note
-from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
-from .source_queries import evidence_expression, id_clause, source_rows
+from .keys import search_key
+from .names import label_rows
+from .source_queries import adjacent_evidence, id_clause, library_terms, ranked_ids, source_rows
 
 logger = logging.getLogger(__name__)
 
@@ -96,8 +98,9 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
            evidence: bool = False) -> SearchResults:
     """``only`` / ``excluded``: material and page ids a chat's sources allow (N7-4), applied before the
     ranking cut so a chosen source outside the library's top hits is still found (Q1 n78 M-1)."""
-    expression = fts_query(query)
-    if expression is None:
+    terms = library_terms(query, evidence=evidence)
+    expression = " AND ".join(terms)
+    if not expression or limit <= 0:
         return SearchResults(query=query)
     fragment_sql, fragment_params = id_clause("m.id", only, excluded)
     block_sql, block_params = id_clause("p.id", only, excluded)
@@ -118,31 +121,28 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
         fragment_sql += " AND m.id=?"
         fragment_params.append(material)
         block_sql += " AND 0"
+    diversify = material is None and (only is None or len(only) != 1)
     with db.read() as connection:
         try:
             fragment_rows = source_rows(
                 connection,
-                (evidence_expression(query) if evidence else None) or expression,
+                expression,
                 limit,
                 fragment_sql,
                 fragment_params,
                 hidden=hidden,
-                diversify=evidence and material is None and (only is None or len(only) != 1),
+                diversify=diversify,
             )
-            block_rows = connection.execute(
-                "SELECT blocks_fts.page_id AS page_id, blocks_fts.block_id AS block_id, "
-                f"snippet(blocks_fts, 0, '{_OPEN}', '{_CLOSE}', '…', 24) AS marked, "
-                "p.title AS title, p.kind AS page_kind, b.kind AS kind, b.owner AS owner "
-                "FROM blocks_fts JOIN pages p ON p.id = blocks_fts.page_id "
-                "JOIN blocks b ON b.page_id = blocks_fts.page_id AND b.block_id = blocks_fts.block_id "
-                f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY}{block_sql} ORDER BY rank LIMIT ?",
-                (expression, *block_params, limit),
-            ).fetchall()
+            if evidence and not fragment_rows and len(terms) == 2:
+                fragment_rows = adjacent_evidence(
+                    connection, terms, limit, fragment_sql, fragment_params, hidden, diversify=diversify
+                )
+            block_rows = _blocks(connection, expression, limit, block_sql, block_params)
+            pages = _pages(connection, query, limit, block_sql, block_params)
         except sqlite3.OperationalError as error:
             # L1: a broken or busy index used to look exactly like "no matches", with no trace.
             logger.warning("Full-text search failed: %s", error_note(error))
             return SearchResults(query=query, degraded=True)
-        pages = _pages(connection, query, limit, block_sql, block_params)
     return SearchResults(
         query=query,
         fragments=tuple(
@@ -159,23 +159,40 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
     )
 
 
+def _blocks(connection: sqlite3.Connection, expression: str, limit: int, scope: str,
+            params: list[str]) -> list[sqlite3.Row]:
+    cursor = connection.execute(
+        "SELECT blocks_fts.rowid, p.id FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
+        f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY}{scope} ORDER BY rank",
+        (expression, *params),
+    )
+    ids = ranked_ids(cursor, limit, diversify=True)
+    if not ids:
+        return []
+    rows = connection.execute(
+        "SELECT b.rowid AS rid,b.page_id,b.block_id,p.title,p.kind AS page_kind,b.kind,b.owner, "
+        f"snippet(blocks_fts,0,'{_OPEN}','{_CLOSE}','…',24) AS marked "
+        "FROM blocks_fts JOIN blocks b ON b.rowid=blocks_fts.rowid JOIN pages p ON p.id=b.page_id "
+        "WHERE blocks_fts MATCH ? AND blocks_fts.rowid IN (SELECT value FROM json_each(?))",
+        (expression, json.dumps(ids)),
+    )
+    by_id = {row["rid"]: row for row in rows}
+    return [by_id[rid] for rid in ids]
+
+
 def _pages(connection: sqlite3.Connection, query: str, limit: int, scope: str,
            params: list[str]) -> tuple[PageHit, ...]:
-    key = name_key(query.strip())
-    if not key:
-        return ()
-    hits: dict[str, PageHit] = {}
-    for row in connection.execute(
-        "SELECT p.id, p.title, p.kind FROM pages p "
-        f"WHERE {WIKI_PAGES_ONLY}{scope} ORDER BY p.title COLLATE NOCASE",
-        params,
-    ):
-        if key in name_key(row["title"]):
-            hits[row["id"]] = PageHit(row["id"], row["title"], row["kind"], None)
-    for row in connection.execute(
-        "SELECT p.id, p.title, p.kind, a.alias, a.alias_key FROM aliases a JOIN pages p ON p.id = a.page_id "
-        f"WHERE {WIKI_PAGES_ONLY}{scope}", params
-    ):
-        if key in row["alias_key"] and row["id"] not in hits:
-            hits[row["id"]] = PageHit(row["id"], row["title"], row["kind"], row["alias"])
-    return tuple(list(hits.values())[:limit])
+    key = search_key(query.strip())
+    # Keep only the best spelling per page, then cut. An exact alias beats a title substring.
+    rows, _ = label_rows(
+        connection, key,
+        "WITH hits AS (SELECT p.id,p.title,p.kind,l.alias, "
+        "CASE WHEN l.folded=? THEN (l.alias IS NOT NULL) "
+        "WHEN instr(l.folded,?)=1 THEN 2 ELSE 3 END AS priority "
+        "FROM {} JOIN pages p ON p.id=l.page_id "
+        f"WHERE {{}} AND {WIKI_PAGES_ONLY}{scope}), "
+        "ranked AS (SELECT *,row_number() OVER (PARTITION BY id ORDER BY priority,alias) AS pos FROM hits) "
+        "SELECT * FROM ranked WHERE pos=1 ORDER BY priority,title COLLATE NOCASE,id LIMIT ?",
+        (*params, limit), ranked=True,
+    )
+    return tuple(PageHit(row["id"], row["title"], row["kind"], row["alias"]) for row in rows)

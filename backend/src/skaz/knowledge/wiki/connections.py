@@ -41,6 +41,8 @@ write finish (``native_io.drain_on_cancel``) and nothing is written between call
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
@@ -49,10 +51,12 @@ from uuid import uuid4
 from ...native_io import disk_call
 from ..agents.prompting import untrusted_block
 from ..ids import utc_now
+from ..index.search import WIKI_PAGES_ONLY, fts_query
 from ..ingest.checkpoints import fingerprint
 from ..ingest.checks import clean_text
 from ..ingest.pages import insert_into_section, spaced
 from ..ingest.prompts import instructions_for
+from ..logsafe import error_note
 from ..markdown.page import Block, Cite, PageDocument
 from ..store.database import KnowledgeDatabase
 from ..store.records import PageRecord
@@ -67,6 +71,8 @@ from .prompts import (
     connections_prompt,
 )
 from .statements import Statement, page_statements
+
+logger = logging.getLogger(__name__)
 
 MAX_CANDIDATES = 4
 #: Statements of each page of a pair (the same for both pages: a pair's input doesn't depend on
@@ -108,13 +114,12 @@ def linked_pages(db: KnowledgeDatabase, page_id: str) -> set[PairIds]:
     """The pairs of this page's connections written by SKAZ (``c-link-*`` blocks) with the concept
     pages they link to, as the index has them now."""
     with db.read() as connection:
-        concepts = {row[0].removesuffix(".md"): row[1] for row in connection.execute(
-            "SELECT rel_path, id FROM pages WHERE kind = 'concept'")}
         rows = connection.execute(
             "SELECT text FROM blocks WHERE page_id = ? AND kind = 'connection' AND block_id LIKE ?",
             (page_id, f"{LINK_PREFIX}%")).fetchall()
-    return {unordered(page_id, concepts[target]) for row in rows for target in link_targets(row[0])
-            if concepts.get(target, page_id) != page_id}
+        paths = {target + ".md" for row in rows for target in link_targets(row[0])}
+        return {unordered(page_id, row[0]) for path in paths for row in connection.execute(
+            "SELECT id FROM pages WHERE rel_path=? AND kind='concept' AND id<>?", (path, page_id))}
 
 
 def remember_removed(db: KnowledgeDatabase, pairs: Iterable[PairIds]) -> None:
@@ -304,35 +309,50 @@ class Connections:
         """Every candidate of ``page``, best first: mentions it or shares a source, other folders
         first, never one already connected."""
         kb = self.ctx.kb
-        concepts = {record.id: record for record in kb.pages(kind="concept")}
         connected = {
             edge.target if edge.source == page.id else edge.source
-            for edge in self.ctx.graph.edges()
-            if edge.kind == "connection" and page.id in (edge.source, edge.target)
+            for edge in self.ctx.graph.incident(page.id)
+            if edge.kind == "connection"
         }
         scored: dict[str, int] = {}
-        for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
-            if not name.strip():
-                continue
-            for hit in kb.search(name, limit=20).blocks:
-                if hit.page_id in concepts:
-                    scored[hit.page_id] = scored.get(hit.page_id, 0) + 2
-        for record in concepts.values():
-            if set(record.sources) & set(page.sources):
-                scored[record.id] = scored.get(record.id, 0) + 1
-        result = []
-        for page_id, _score in sorted(scored.items(), key=lambda item: -item[1]):
-            candidate = concepts.get(page_id)
-            if candidate is None or page_id == page.id or page_id in connected:
-                continue
-            result.append(candidate)
+        with kb.db.read() as connection:
+            # Preserve the top 20 wiki blocks per name and the extra vote for each mention.
+            # The agent doesn't need snippets, material results or title hits for this step.
+            for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
+                expression = fts_query(name)
+                if expression is None:
+                    continue
+                try:
+                    hits = connection.execute(
+                        "SELECT p.id,p.kind FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
+                        f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY} ORDER BY rank LIMIT 20",
+                        (expression,),
+                    ).fetchall()
+                except sqlite3.OperationalError as error:
+                    logger.warning("Wiki mention search failed: %s", error_note(error))
+                    continue
+                for target, kind in hits:
+                    if kind == "concept":
+                        scored[target] = scored.get(target, 0) + 2
+            # A shared source counts once per page even if several materials overlap.
+            for (target,) in connection.execute(
+                "SELECT DISTINCT p.id FROM page_sources own "
+                "CROSS JOIN page_sources other ON other.material_id=own.material_id "
+                "CROSS JOIN pages p ON p.id=other.page_id WHERE own.page_id=? AND p.kind='concept' "
+                "ORDER BY p.title COLLATE NOCASE,p.rowid", (page.id,),
+            ):
+                scored[target] = scored.get(target, 0) + 1
+        ids = [target for target in sorted(scored, key=lambda item: -scored[item])
+               if target != page.id and target not in connected]
+        result = kb.page_repo.get_many(ids)
         result.sort(key=lambda record: bool(set(record.folders) & set(page.folders)))  # other folders first
         return result
 
     # -- bookkeeping (worker threads) ---------------------------------------------------------
 
     def _concept_ids(self) -> set[str]:
-        return {record.id for record in self.ctx.kb.pages(kind="concept")}
+        with self.ctx.kb.db.read() as connection:
+            return {row[0] for row in connection.execute("SELECT id FROM pages WHERE kind='concept'")}
 
     def _pending(self) -> list[str]:
         with self.ctx.kb.db.read() as connection:

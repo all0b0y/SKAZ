@@ -2,17 +2,19 @@
 
 Edges are derived from the page index — every wikilink from one page to
 another is a ``link``; a link inside an agent ``connection`` statement (not the
-code-written navigation blocks) is a ``connection``. The table is rebuilt from
-the blocks whenever the set of indexed page files changed (cheap check by the
-pages' file hashes), so it is always reproducible from the library files.
+code-written navigation blocks) is a ``connection``. Dirty pages carry their own
+outgoing links, including unresolved ones. Rename and removal also invalidate
+links written on other pages that use the affected path or title.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-import threading
+import sqlite3
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from ..ingest.pages import NAV_CONCEPTS_ID, NAV_FOLDERS_ID, NAV_RELATED_ID
@@ -56,11 +58,90 @@ def link_targets(text: str) -> list[str]:
     return [match.group(1).strip() for match in _WIKILINK.finditer(text) if match.group(1).strip()]
 
 
+def _references(connection: sqlite3.Connection) -> Iterator[tuple[str, str, str, str, str, int]]:
+    """Only changed pages need their blocks parsed. Keep the first link of each kind."""
+    for source, block_id, kind, text, ordinal in connection.execute(
+        "SELECT d.page_id,b.block_id,b.kind,b.text,b.ordinal FROM graph_dirty d "
+        "CROSS JOIN blocks b ON b.page_id=d.page_id ORDER BY d.page_id,b.ordinal"
+    ):
+        role = "connection" if kind == "connection" and block_id not in NAV_IDS else "link"
+        for target in link_targets(text):
+            yield source, target, name_key(target.rsplit("/", 1)[-1]), role, block_id, ordinal
+
+
+def _refresh_names(connection: sqlite3.Connection) -> None:
+    """Compare the namespace before and after the entire batch, including old names on deletion."""
+    initial = connection.execute("SELECT 1 FROM graph_names LIMIT 1").fetchone() is None
+    changed_paths: set[str] = set()
+    changed_titles: set[str] = set()
+    removed: list[tuple[str]] = []
+    names: list[tuple[str, str, str | None]] = []
+    for page_id, old_path, old_title, rel_path, title, kind in connection.execute(
+        "SELECT d.page_id,n.path,n.title_key,p.rel_path,p.title,p.kind FROM graph_dirty d "
+        "LEFT JOIN graph_names n ON n.page_id=d.page_id LEFT JOIN pages p ON p.id=d.page_id"
+    ):
+        path = rel_path.removesuffix(".md") if rel_path is not None else None
+        key = name_key(title) if title is not None and kind not in ("deck", "test") else None
+        if (path, key) == (old_path, old_title):
+            continue
+        if not initial and path != old_path:
+            changed_paths.update(x for x in (old_path, path) if x is not None)
+        if not initial and key != old_title:
+            changed_titles.update(x for x in (old_title, key) if x is not None)
+        if path is not None:
+            names.append((page_id, path, key))
+        else:
+            removed.append((page_id,))
+
+    connection.executemany("DELETE FROM graph_names WHERE page_id=?", removed)
+    connection.executemany("INSERT OR REPLACE INTO graph_names VALUES (?,?,?)", names)
+    connection.executemany(
+        "INSERT OR IGNORE INTO graph_dirty SELECT source FROM graph_refs WHERE target=?",
+        ((path,) for path in changed_paths),
+    )
+    connection.executemany(
+        "INSERT OR IGNORE INTO graph_dirty SELECT source FROM graph_refs WHERE title_key=?",
+        ((key,) for key in changed_titles),
+    )
+
+
+def _refresh_edges(connection: sqlite3.Connection, force: bool) -> None:
+    if force:
+        connection.execute("DELETE FROM edges WHERE src_kind='page' AND dst_kind='page'")
+        connection.execute("DELETE FROM graph_names")
+        connection.execute("DELETE FROM graph_refs")
+        connection.execute("INSERT OR IGNORE INTO graph_dirty SELECT id FROM pages")
+    connection.execute("DELETE FROM graph_refs WHERE source IN graph_dirty")
+    connection.executemany(
+        "INSERT OR IGNORE INTO graph_refs(source,target,title_key,kind,block_id,ordinal) "
+        "VALUES (?,?,?,?,?,?)",
+        _references(connection),
+    )
+    # Only now add sources affected indirectly. Their saved references are still current.
+    _refresh_names(connection)
+    connection.execute(
+        "DELETE FROM edges WHERE src_kind='page' AND src_id IN graph_dirty AND dst_kind='page'"
+    )
+    # Path wins over title, including a path to a study page. Several targets can resolve to
+    # the same page. Inserting in block order preserves the first citation for each edge kind.
+    connection.execute("""
+        WITH resolved AS MATERIALIZED (
+            SELECT r.source,r.kind,r.block_id,r.ordinal,
+                coalesce((SELECT page_id FROM graph_names WHERE path=r.target),
+                         (SELECT min(page_id) FROM graph_names WHERE title_key=r.title_key
+                          HAVING count(*)=1)) AS destination
+            FROM graph_dirty d CROSS JOIN graph_refs r ON r.source=d.page_id
+        )
+        INSERT OR IGNORE INTO edges(src_kind,src_id,dst_kind,dst_id,kind,page_id,block_id)
+        SELECT 'page',source,'page',destination,kind,source,block_id FROM resolved
+        WHERE destination<>source ORDER BY ordinal
+    """)
+    connection.execute("DELETE FROM graph_dirty")
+
+
 class GraphIndex:
     def __init__(self, db: KnowledgeDatabase) -> None:
         self.db = db
-        self._signature: str | None = None
-        self._lock = threading.Lock()
         #: (the connection's change counter, the signature computed at it).
         self._computed: tuple[int, str] | None = None
 
@@ -81,62 +162,44 @@ class GraphIndex:
             return self._computed[1]
 
     def refresh(self, *, force: bool = False) -> bool:
-        """Rebuild ``edges`` when pages changed; returns whether it was rebuilt."""
-        with self._lock:
-            signature = self.signature()
-            if not force and signature == self._signature:
+        """Publish a graph update and acknowledge the dirty pages in one transaction."""
+        with self.db.read() as connection:
+            if not force and connection.execute("SELECT 1 FROM graph_dirty LIMIT 1").fetchone() is None:
                 return False
-            edges = self._derive()
-            with self.db.write_rebuildable() as connection:
-                connection.execute("DELETE FROM edges")
-                connection.executemany(
-                    "INSERT OR IGNORE INTO edges(src_kind, src_id, dst_kind, dst_id, kind, page_id, "
-                    "block_id) VALUES ('page', ?, 'page', ?, ?, ?, ?)",
-                    [(edge.source, edge.target, edge.kind, edge.page_id, edge.block_id) for edge in edges],
-                )
-            self._signature = signature
+            with self.db.write_rebuildable() as writer:
+                _refresh_edges(writer, force)
             return True
 
-    def _derive(self) -> list[Edge]:
+    @contextmanager
+    def _snapshot(self) -> Iterator[sqlite3.Connection]:
+        # The database lock is reentrant. No page write can land between refresh and the read.
         with self.db.read() as connection:
-            pages = connection.execute("SELECT id, kind, title, rel_path FROM pages").fetchall()
-            blocks = connection.execute(
-                "SELECT page_id, block_id, kind, owner, text FROM blocks ORDER BY page_id, ordinal"
-            ).fetchall()
-        by_path = {row["rel_path"].removesuffix(".md"): row["id"] for row in pages}
-        titles: dict[str, list[str]] = defaultdict(list)
-        for row in pages:
-            if row["kind"] not in ("deck", "test"):  # a name means the wiki page, not a deck called the same
-                titles[name_key(row["title"])].append(row["id"])
-        edges: dict[tuple[str, str, str], Edge] = {}
-        for row in blocks:
-            source = row["page_id"]
-            agent_link = row["kind"] == "connection" and row["block_id"] not in NAV_IDS
-            kind = "connection" if agent_link else "link"
-            for target in link_targets(row["text"]):
-                page_id = by_path.get(target)
-                if page_id is None:
-                    named = titles.get(name_key(target.rsplit("/", 1)[-1]), [])
-                    page_id = named[0] if len(named) == 1 else None
-                if page_id is None or page_id == source:
-                    continue
-                key = (source, page_id, kind)
-                if key not in edges:
-                    edges[key] = Edge(source, page_id, kind, source, row["block_id"])
-        return list(edges.values())
+            self.refresh()
+            yield connection
 
     def edges(self) -> list[Edge]:
-        self.refresh()
-        with self.db.read() as connection:
+        with self._snapshot() as connection:
             rows = connection.execute(
                 "SELECT src_id, dst_id, kind, page_id, block_id FROM edges WHERE src_kind = 'page' "
                 "AND dst_kind = 'page' ORDER BY src_id, dst_id, kind"
             ).fetchall()
         return [Edge(row[0], row[1], row[2], row[3], row[4]) for row in rows]
 
+    def incident(self, page_id: str) -> list[Edge]:
+        """Both directions, in the same order as the graph. Avoid scanning unrelated edges."""
+        with self._snapshot() as connection:
+            rows = connection.execute(
+                "SELECT src_id,dst_id,kind,page_id,block_id FROM edges "
+                "WHERE src_kind='page' AND dst_kind='page' AND src_id=? UNION ALL "
+                "SELECT src_id,dst_id,kind,page_id,block_id FROM edges INDEXED BY edges_by_target "
+                "WHERE src_kind='page' AND dst_kind='page' AND dst_id=? AND src_id<>? "
+                "ORDER BY src_id,dst_id,kind", (page_id, page_id, page_id)
+            )
+            return [Edge(*row) for row in rows]
+
     def graph(self, folder_id: str | None = None) -> Graph:
-        edges = self.edges()
         with self.db.read() as connection:
+            edges = self.edges()
             pages = connection.execute(
                 # Decks and tests are study material, not knowledge pages: not in the graph (0.3.1 S).
                 "SELECT id, kind, title FROM pages WHERE kind NOT IN ('deck', 'test') "
@@ -166,9 +229,13 @@ class GraphIndex:
 
     def neighbours(self, page_id: str) -> tuple[list[str], list[str]]:
         """(related, mentioned_in): pages it links/connects to; pages linking here that aren't related."""
+        return self.classify(self.incident(page_id), page_id)
+
+    @staticmethod
+    def classify(edges: Iterable[Edge], page_id: str) -> tuple[list[str], list[str]]:
         related: dict[str, None] = {}
         mentioned: dict[str, None] = {}
-        for edge in self.edges():
+        for edge in edges:
             if edge.source == page_id:
                 related.setdefault(edge.target, None)
             elif edge.target == page_id:
@@ -179,7 +246,11 @@ class GraphIndex:
         return list(related), [item for item in mentioned if item not in related]
 
     def connected(self, page_id: str, other: str) -> bool:
-        return any(
-            edge.kind == "connection" and {edge.source, edge.target} == {page_id, other}
-            for edge in self.edges()
-        )
+        with self._snapshot() as connection:
+            return any(
+                connection.execute(
+                    "SELECT 1 FROM edges WHERE src_kind='page' AND src_id=? AND dst_kind='page' "
+                    "AND dst_id=? AND kind='connection'", pair
+                ).fetchone() is not None
+                for pair in ((page_id, other), (other, page_id))
+            )

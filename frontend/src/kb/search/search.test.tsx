@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
@@ -14,6 +14,24 @@ const openK = async () => {
 };
 
 describe('⌘K', () => {
+  it('shows library hits while the chat directory is pending and clears stale hits on input', async () => {
+    renderKb({ world: chatWorld() });
+    const dialog = await openK();
+    const input = within(dialog).getByRole('combobox');
+    const directory = await import('../state/bbChatDirectory');
+    const spy = vi.spyOn(directory, 'chatDirectory').mockReturnValueOnce(new Promise(() => {}));
+    try {
+      fireEvent.change(input, { target: { value: 'entropy' } });
+      await waitFor(() => expect(within(dialog).getAllByRole('option').length).toBeGreaterThan(2));
+      expect(spy).toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: 'zzqqxx' } });
+      expect(within(dialog).getAllByRole('option')).toHaveLength(1);
+      expect(await within(dialog).findByText('Nothing found for “zzqqxx”.')).toBeInTheDocument();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('never shows "Nothing found" before the answer for that query has arrived (QA E8)', async () => {
     renderKb({ world: chatWorld() });
     const dialog = await openK();
@@ -214,6 +232,23 @@ describe('⌘K', () => {
       materials: [],
     }, null);
     expect(hits.map((h) => h.key)).toEqual(['p-p1', 'b-p2-b2', 'f-m1-1']);
+    expect(hits[0]?.open).toEqual({ doc: { type: 'page', id: 'p1', block_id: 'b1' } });
+  });
+
+  it('keeps a matching title and jumps to the best passage of that material', () => {
+    const hits = toHits({
+      query: 'lesson', counts: { wiki: 0, materials: 1, chats: 0 }, degraded: false,
+      pages: [], blocks: [],
+      fragments: [
+        { material_id: 'm1', material_title: 'Lesson', material_kind: 'pdf', seg: 4, start_ms: null, page: 3, snippet: [] },
+      ],
+      materials: [
+        { id: 'm1', title: 'Lesson', kind: 'pdf', folder_id: 'inbox', folder_name: 'Inbox', created_at: '2026-11-18T10:00:00Z', snippet: [] },
+      ],
+    }, null);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.open).toEqual({ doc: { type: 'material', id: 'm1', seg: 4 } });
+    expect(hits[0]?.meta).toContain('p. 3');
   });
 
   it('maps docx and image material hits to their truthful icons', () => {

@@ -14,6 +14,7 @@ from ..index.search import fts_query
 from ..logsafe import error_note
 from ..permissions.search_rules import ChatRules
 from ..store.database import KnowledgeDatabase
+from ..store.schema.chats import WIKI_STUDY_CHAT_ID as WIKI_STUDY_CHAT_ID
 from .model import (
     Chat,
     Failure,
@@ -34,9 +35,6 @@ _CHAT_COLUMNS = frozenset({
     "updated_at",
 })
 RESTART_REASON = "SKAZ was closed before the answer finished."
-#: Bug 1 (2026-10-26): tests and decks opened from the wiki live beside the chat only. Their blocks
-#: belong to this one SKAZ-owned thread, which is never listed, counted or found as a chat.
-WIKI_STUDY_CHAT_ID = "chat-wiki-study"
 
 
 #: 0.4.0 B3: a research task's chat says so (``KbChatSummary.research_task_id``).
@@ -160,8 +158,8 @@ class ChatRepository:
             wanted = list(ids)
             if not wanted:
                 return []
-            clauses.append(f"id IN ({','.join('?' * len(wanted))})")
-            args.extend(wanted)
+            clauses.append("id IN (SELECT value FROM json_each(?))")
+            args.append(json.dumps(wanted))
         where = f" WHERE {' AND '.join(clauses)}"
         tie = 'id' if paged else 'rowid'
         sql = f"SELECT {_CHAT_SELECT} FROM chat_threads{where} ORDER BY updated_at DESC, {tie} DESC"

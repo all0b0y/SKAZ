@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import threading
 import time
@@ -58,7 +59,7 @@ from .gone import KIND as GONE_KIND
 from .gone import GoneMaterials
 from .graph import Graph, GraphIndex
 from .jobs import JobContext, WikiBusy, WikiJobs
-from .links import LinkResolver, LinkView
+from .links import LinkResolver, LinkView, block_link_targets
 from .move import move_material
 from .overview import FolderOverviews
 from .page_ops import PageDeletePlan, execute_page_delete, plan_page_delete, rename_page
@@ -198,7 +199,7 @@ class WikiService:
             self._refresh_index()
         try:
             self.store.rebuild_index()
-            self.graph.refresh(force=True)
+            self.graph.refresh()
         except Exception as error:  # the scan itself succeeded; these indexes are rebuilt on the next one
             logger.error("rebuilding the corrections index or graph after a scan failed: %s",
                          error_note(error))
@@ -689,15 +690,18 @@ class WikiService:
 
     def page(self, page_id: str) -> PageDetail:
         view = self.kb.page(page_id)
-        related, mentioned = self.graph.neighbours(page_id)
-
-        def refs(ids: Sequence[str]) -> list[PageRefView]:
-            found = []
-            for other in ids:
-                record = self.kb.page_repo.get(other)
-                if record is not None and (view.kind in STUDY_KINDS or record.kind not in STUDY_KINDS):
-                    found.append(PageRefView(record.id, record.kind, record.title))
-            return found
+        targets = {target for entry in view.entries for target in block_link_targets(entry.text)}
+        with self.kb.db.read() as connection:
+            related, mentioned = self.graph.neighbours(page_id)
+            refs = {
+                pid: PageRefView(pid, kind, title)
+                for pid, kind, title in connection.execute(
+                    "SELECT id,kind,title FROM pages WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(related + mentioned),),
+                )
+                if view.kind in STUDY_KINDS or kind not in STUDY_KINDS
+            }
+            resolver = LinkResolver(self.kb.db, targets=targets) if targets else None
 
         names = []
         for folder_id in view.folders:
@@ -710,8 +714,9 @@ class WikiService:
             updated_at = (
                 datetime.fromtimestamp(stamp, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
             )
-        links = LinkResolver(self.kb.db).for_blocks((entry.id, entry.text) for entry in view.entries)
-        return PageDetail(view, refs(related), refs(mentioned), names, updated_at, links)
+        links = resolver.for_blocks((entry.id, entry.text) for entry in view.entries) if resolver else {}
+        return PageDetail(view, [refs[x] for x in related if x in refs],
+                          [refs[x] for x in mentioned if x in refs], names, updated_at, links)
 
     def wiki_file(self, name: str) -> tuple[str, list[LinkView]]:
         """``Wiki/index.md`` or ``Wiki/log.md`` as text with its links resolved (read-only view, B20).
@@ -738,7 +743,7 @@ class WikiService:
                     and renamed.stem != Path(before.rel_path).stem):
                 append_page_log(self.kb.require(), self.ingest.settings().language,
                                 f"{Path(before.rel_path).stem} → {renamed.stem}", renamed=True)
-        self.graph.refresh(force=True)
+        self.graph.refresh()
         self._refresh_index()
         self._touch()
         return self.page(page_id)
@@ -760,7 +765,7 @@ class WikiService:
                 about = subject.get("id") == page_id or item.payload.get("page_id") == page_id
                 if about and not item.dismissed_at:
                     self.kb.dismiss_notification(item.id)
-        self.graph.refresh(force=True)
+        self.graph.refresh()
         self._refresh_index()
         self._touch()
         return plan
@@ -809,7 +814,7 @@ class WikiService:
 
     def after_change(self) -> None:
         """An agent's change landed or was undone: the graph and ``Wiki/index.md`` follow."""
-        self.graph.refresh(force=True)
+        self.graph.refresh()
         self._refresh_index()
         self._touch()
 

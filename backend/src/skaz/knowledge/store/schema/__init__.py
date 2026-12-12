@@ -29,8 +29,10 @@ from . import (
     explore,
     extensions,
     freshness,
+    graph_delta,
     ingest,
     library_access,
+    lookup,
     maintenance,
     material_activity,
     repeats,
@@ -82,6 +84,8 @@ MODULES: tuple[SchemaModule, ...] = (
     bb_background_jobs,
     bb_chat_adoptions,
     bb_chat_deletions,
+    lookup,
+    graph_delta,
 )
 
 _VERSIONS_SQL = """
@@ -107,6 +111,8 @@ def apply_schemas(connection: sqlite3.Connection, modules: Sequence[SchemaModule
         stored = current.get(module.NAME)
         if stored is None:
             connection.executescript(module.SQL)
+            if module is lookup:
+                lookup.backfill(connection)
         elif stored > module.VERSION:
             raise SchemaError(
                 f"The knowledge database was written by a newer SKAZ ({module.NAME} v{stored})."

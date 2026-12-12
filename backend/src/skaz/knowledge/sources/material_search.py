@@ -17,16 +17,19 @@ import sqlite3
 import unicodedata
 from dataclasses import dataclass
 
+from ..index.keys import search_key
+from ..index.names import label_rows
 from ..index.search import WIKI_PAGES_ONLY, SnippetPart, fts_query
+from ..index.source_queries import library_expression
 from ..logsafe import error_note
-from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
+from ..store.schema.chats import WIKI_STUDY_CHAT_ID
 
 logger = logging.getLogger(__name__)
 
 _TOKEN = re.compile(r"\w+")
 MAX_TOKENS = 12
-#: Counting stops here (the UI shows "1000+"-like totals as plain numbers).
+#: Counting stops here (the UI shows a lower bound for capped totals).
 COUNT_CAP = 1000
 
 
@@ -49,12 +52,12 @@ class SearchCounts:
 
 
 def tokens(query: str) -> list[str]:
-    return [name_key(token) for token in _TOKEN.findall(unicodedata.normalize("NFC", query))[:MAX_TOKENS]]
+    return [search_key(token) for token in _TOKEN.findall(unicodedata.normalize("NFC", query))[:MAX_TOKENS]]
 
 
 def title_snippet(title: str, words: list[str]) -> tuple[SnippetPart, ...]:
     """The title split into parts, with every occurrence of a query word marked."""
-    folded = name_key(title)
+    folded = search_key(title)
     if len(folded) != len(title):  # casefold changed the length (e.g. "ß"): no safe offsets
         return (SnippetPart(title, False),)
     marked = [False] * len(title)
@@ -71,22 +74,21 @@ def title_snippet(title: str, words: list[str]) -> tuple[SnippetPart, ...]:
     return tuple(parts)
 
 
-def _title_matches(title: str, words: list[str]) -> bool:
-    folded = name_key(title)
-    return all(word in folded for word in words)
-
-
 def search_materials(db: KnowledgeDatabase, query: str, *, limit: int) -> tuple[list[MaterialHit], set[str]]:
-    """Up to ``limit`` title hits (newest first) and the ids of *all* materials whose title matches."""
+    """Rank exact and prefix hits first. Only COUNT_CAP IDs are needed by the counters."""
     words = tokens(query)
     if not words:
         return [], set()
+    key = search_key(query.strip())
     with db.read() as connection:
-        rows = connection.execute(
-            "SELECT m.id, m.title, m.kind, m.folder_id, m.created_at, f.name AS folder_name "
-            "FROM materials m JOIN folders f ON f.id = m.folder_id ORDER BY m.created_at DESC, m.rowid DESC"
-        ).fetchall()
-    matched = [row for row in rows if _title_matches(row["title"], words)]
+        matched, words = label_rows(
+            connection, key,
+            "SELECT m.id,m.title,m.kind,m.folder_id,m.created_at,f.name AS folder_name, "
+            "(l.folded=?) AS exact, (instr(l.folded,?)=1) AS prefix "
+            "FROM {} JOIN materials m ON m.id=l.material_id JOIN folders f ON f.id=m.folder_id "
+            "WHERE {} ORDER BY exact DESC,prefix DESC,m.created_at DESC,m.rowid DESC LIMIT ?",
+            (max(limit, COUNT_CAP),), ranked=True, words=words
+        )
     hits = [MaterialHit(row["id"], row["title"], row["kind"], row["folder_id"], row["folder_name"],
                         row["created_at"], title_snippet(row["title"], words)) for row in matched[:limit]]
     return hits, {row["id"] for row in matched}
@@ -102,24 +104,19 @@ def _distinct(connection: sqlite3.Connection, sql: str, parameters: tuple[object
 
 def _page_titles(connection: sqlite3.Connection, query: str) -> set[str]:
     """Pages whose title or alias contains the query (the rule of the index search's page hits)."""
-    key = name_key(query.strip())
-    if not key:
-        return set()
-    found = {row["id"] for row in connection.execute(
-        f"SELECT p.id, p.title FROM pages p WHERE {WIKI_PAGES_ONLY}")
-             if key in name_key(row["title"])}
-    found |= {row["page_id"] for row in connection.execute(
-        "SELECT a.page_id, a.alias_key FROM aliases a JOIN pages p ON p.id = a.page_id "
-        f"WHERE {WIKI_PAGES_ONLY}")
-              if key in row["alias_key"]}
-    return found
+    rows, _ = label_rows(
+        connection, search_key(query.strip()),
+        "SELECT DISTINCT p.id FROM {} JOIN pages p ON p.id=l.page_id "
+        f"WHERE {{}} AND {WIKI_PAGES_ONLY} LIMIT ?", (COUNT_CAP,)
+    )
+    return {row[0] for row in rows}
 
 
 def counts(db: KnowledgeDatabase, query: str, *, material_titles: set[str]) -> SearchCounts:
     """Totals per ⌘K section. ``material_titles``: materials already found by title."""
-    words = tokens(query)
-    expression = fts_query(query)
-    if not words or expression is None:
+    chat_expression = fts_query(query)
+    expression = library_expression(query)
+    if chat_expression is None or expression is None:
         return SearchCounts(0, 0, 0)
     with db.read() as connection:
         page_ids = _page_titles(connection, query)
@@ -131,28 +128,12 @@ def counts(db: KnowledgeDatabase, query: str, *, material_titles: set[str]) -> S
             "SELECT DISTINCT blocks_fts.page_id FROM blocks_fts JOIN pages p ON p.id = blocks_fts.page_id "
             f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY} LIMIT ?",
             (expression, COUNT_CAP))
-        chats = _chat_count(connection, words)
+        chats = _distinct(
+            connection, "SELECT DISTINCT chat_id FROM chat_fts WHERE chat_fts MATCH ? AND chat_id<>? LIMIT ?",
+            (chat_expression, WIKI_STUDY_CHAT_ID, COUNT_CAP),
+        )
     return SearchCounts(
         wiki=min(COUNT_CAP, len(page_ids | block_pages)),
         materials=min(COUNT_CAP, len(material_titles | fragment_materials)),
-        chats=chats,
+        chats=len(chats),
     )
-
-
-def _chat_count(connection: sqlite3.Connection, words: list[str]) -> int:
-    """Chats whose title or messages contain every word (case-folded, compared in Python)."""
-    found = 0
-    try:  # the chats tables belong to area C1 and may not exist (yet) in this library
-        for chat in connection.execute("SELECT id, title FROM chats").fetchall():
-            if _title_matches(chat["title"], words):
-                found += 1
-            else:
-                texts = [name_key(row[0] or "") for row in connection.execute(
-                    "SELECT content FROM messages WHERE chat_id = ?", (chat["id"],))]
-                if all(any(word in text for text in texts) for word in words):
-                    found += 1
-            if found >= COUNT_CAP:
-                break
-    except sqlite3.OperationalError:
-        return found
-    return found

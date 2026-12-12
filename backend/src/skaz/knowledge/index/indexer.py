@@ -10,6 +10,7 @@ from ..markdown.page import plain_text
 from ..markdown.source import Fragment
 from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
+from ..store.schema import lookup
 from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanStopped, StopCheck
 
 #: Tables rebuilt from files, children first (the FTS tables before their rows, so the delete
@@ -130,7 +131,7 @@ def clear_index(db: KnowledgeDatabase) -> None:
     were the new one's while the new one can't be read (QA E15).
     """
     with db.write() as connection:
-        for table in (*_REBUILT, "edges", "corrections"):
+        for table in (*_REBUILT, "edges", "graph_names", "graph_refs", "graph_dirty", "corrections"):
             connection.execute(f"DELETE FROM {table}")
 
 
@@ -221,6 +222,7 @@ def _put_material(connection: sqlite3.Connection, material: ScannedMaterial) -> 
     # FTS rows go with their fragments (trigger ``fragments_fts_forget``, by rowid).
     connection.execute("DELETE FROM materials WHERE rel_dir = ? AND id != ?", (material.rel_dir, material_id))
     connection.execute("DELETE FROM fragments WHERE material_id = ?", (material_id,))
+    origin = json.dumps(manifest.origin.model_dump(), ensure_ascii=False) if manifest.origin else None
     connection.execute(
         "INSERT INTO materials(id, folder_id, kind, status, title, rel_dir, source_file, origin, languages, "
         "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
@@ -229,9 +231,10 @@ def _put_material(connection: sqlite3.Connection, material: ScannedMaterial) -> 
         "origin = excluded.origin, languages = excluded.languages, created_at = excluded.created_at",
         (material_id, files.folder_id, manifest.kind, manifest.status, files.title, material.rel_dir,
          material.source_file,
-         json.dumps(manifest.origin.model_dump(), ensure_ascii=False) if manifest.origin else None,
+         origin,
          json.dumps(manifest.languages, ensure_ascii=False), manifest.created_at),
     )
+    lookup.put_material(connection, material_id, files.title, origin)
     connection.execute('UPDATE material_access SET stamp=?, span_ms=0 WHERE id=?', (files.stamp, material_id))
     for ordinal, fragment in enumerate(files.fragments, start=1):
         _insert_fragment(connection, material_id, ordinal, fragment)
@@ -273,6 +276,7 @@ def _put_page(connection: sqlite3.Connection, page: ScannedPage) -> None:
             seen_aliases.add(key)
             connection.execute("INSERT INTO aliases(page_id, alias, alias_key) VALUES (?, ?, ?)",
                                (meta.skaz_id, alias.strip(), key))
+    lookup.put_page(connection, meta.skaz_id, page.title)
     seen_blocks: set[str] = set()
     for block in page.blocks:
         if block.block_id in seen_blocks:

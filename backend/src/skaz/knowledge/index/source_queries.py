@@ -1,6 +1,7 @@
 """Rank source evidence inside the requested scope; a source gets one turn before repeats."""
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import unicodedata
@@ -8,10 +9,10 @@ from collections.abc import Callable, Collection
 
 # Question words and function words contribute no topical evidence. Prefixes cover case/number
 # endings in Russian without changing the stored text (all snippets remain verbatim).
-_WORD = re.compile(r"[^\W_]+", re.UNICODE)
+_WORD = re.compile(r"\w+", re.UNICODE)
 _FUNCTION = frozenset({
     "и", "или", "а", "в", "во", "к", "по", "из", "на", "от", "с", "со", "чем", "что", "чего",
-    "как", "какой", "какая", "какое", "какие", "каких", "для", "это", "этот", "этой", "эти",
+    "такое", "как", "какой", "какая", "какое", "какие", "каких", "для", "это", "этот", "этой", "эти",
     "при", "за", "у", "не", "о", "об", "без", "же", "ли", "бы", "он", "она", "они", "мы",
     "где", "когда", "почему", "зачем", "между", "который", "которые", "можно", "нужно",
     "расскажи", "объясни", "обсуждали", "the", "a", "an", "of", "about", "what", "why", "when",
@@ -19,27 +20,83 @@ _FUNCTION = frozenset({
 })
 _END = re.compile(r"(иями|ями|ами|ого|его|ому|ему|ыми|ими|ией|иям|иях|ов|ев|ей|ам|ям|ах|ях|ом|ем|"
                   r"ые|ие|ый|ий|ой|ая|яя|ое|ее|ую|юю|их|ых|ия|ию|ии|а|я|о|и|ы|е|у|ю|ь)$")
+_NOUN_FORMS = ("", "а", "ы", "и", "е", "у", "ой", "ом", "ов", "ам", "ами", "ах")
 
 
-def evidence_expression(query: str) -> str | None:
-    words = _WORD.findall(unicodedata.normalize('NFC', query).casefold())
-    terms: list[str] = []
-    for word in (w for w in words if w not in _FUNCTION):
-        stem = _END.sub('', word) if re.fullmatch('[а-яё]+', word) else word
-        terms.append(stem if len(stem) >= 3 else word)
-    unique = list(dict.fromkeys(terms or words))[:16]
-    return ' OR '.join(f'"{word}"*' for word in unique) or None
+def _stem(word: str) -> str:
+    stem = _END.sub("", word)
+    # For short nouns in -ие/-ия, keep the и (сжатие → сжати*, not сжат*).
+    if len(stem) == 4 and word.endswith(("ие", "ия", "ии", "ию")):
+        return word[:-1]
+    return stem
+
+
+def title_terms(folded: str) -> list[str]:
+    """Conservative second pass for Russian names. Leave identifiers and punctuation literal."""
+    if not re.fullmatch(r"[а-яё\s]+", folded):
+        return []
+    words = folded.split()
+    if len(words) > 12:
+        return []
+    terms = []
+    for word in words:
+        if word in _FUNCTION and word not in ("не", "без"):
+            continue
+        stem = _stem(word)
+        terms.append(stem if len(stem) >= 5 else word)
+    return terms if terms != words and any(len(t) >= 3 for t in terms) else []
+
+
+def library_terms(query: str, *, evidence: bool = False) -> list[str]:
+    """Require every topical term. Never expand arbitrary user input as FTS syntax.
+
+    Keep negations, Latin names and identifiers. Retain the literal term in an OR
+    for ranking and to avoid losing exact matches when expanding Russian endings.
+    """
+    words = [w for w in _WORD.findall(unicodedata.normalize("NFC", query))[:12] if w.strip("_")]
+    keep = [w for w in words if w.casefold() not in _FUNCTION or w.casefold() in ("не", "без")
+            or (not evidence and w.isascii())]
+    clauses = []
+    for literal in dict.fromkeys(keep or words):
+        word = literal.casefold()
+        # unicode61 folds case itself, but does not turn ß into ss. Keep the original FTS phrase.
+        variants = [literal]
+        exact: list[str] = []
+        if re.fullmatch("[а-яё]+", word):
+            variants = [word]
+            stem = _stem(word)
+            if len(stem) >= 5 and len(word) > len(stem):
+                variants.append(stem)
+            elif 3 <= len(stem) <= 4 and stem != word and word[len(stem):] in _NOUN_FORMS:
+                # A bare short prefix would confuse плата with плато. Try whole forms only.
+                exact = [stem + ending for ending in _NOUN_FORMS if stem + ending != word]
+            # unicode61 does not fold Cyrillic ё. Only expand single substitutions.
+            base = variants[-1].replace("ё", "е")
+            variants.append(base)
+            if len(base) >= 3:
+                variants.extend(base[:i] + "ё" + base[i + 1:] for i in
+                                [j for j, char in enumerate(base) if char == "е"][:3])
+        suffix = "" if word in ("не", "без") else "*"
+        terms = [f'"{term}"{suffix}' for term in dict.fromkeys(variants)]
+        terms.extend(f'"{form}"' for form in exact)
+        clauses.append(terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")")
+    return list(dict.fromkeys(clauses))
+
+
+def library_expression(query: str) -> str | None:
+    return " AND ".join(library_terms(query)) or None
 
 
 def id_clause(column: str, only: Collection[str] | None, excluded: Collection[str]) -> tuple[str, list[str]]:
     sql = ''
     params: list[str] = []
+    # One bound parameter per set, even for a library-wide permission list.
     if only is not None:
-        sql += f" AND {column} IN ({','.join('?' for _ in only) or 'NULL'})"
-        params.extend(only)
+        sql += f" AND {column} IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(list(only)))
     if excluded:
-        sql += f" AND {column} NOT IN ({','.join('?' for _ in excluded)})"
-        params.extend(excluded)
+        sql += f" AND {column} NOT IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(list(excluded)))
     return sql, params
 
 
@@ -51,32 +108,70 @@ def source_rows(conn: sqlite3.Connection, expression: str, limit: int, scope: st
         'SELECT x.rowid AS rid, x.material_id, x.seg FROM fragments_fts '
         'JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id '
         f'WHERE fragments_fts MATCH ?{scope} ORDER BY rank', (expression, *values))
+    ids = ranked_ids(cursor, limit, diversify=diversify, hidden=hidden)
+    return _snippets(conn, expression, ids)
+
+
+def ranked_ids(cursor: sqlite3.Cursor, limit: int, *, diversify: bool,
+               hidden: Callable[[str, int], bool] | None = None) -> list[int]:
+    """Order by the best matching passage of each document, then fill unused slots."""
     primary: list[int] = []
     repeats: list[int] = []
     seen: set[str] = set()
+    selected: set[int] = set()
     try:
         for row in cursor:
-            mid = row['material_id']
-            if hidden and hidden(mid, row['seg']):
+            owner = row[1]
+            if row[0] in selected:
                 continue
-            if diversify and mid in seen:
+            if hidden and (hidden(owner, row[2]) or (len(row) > 3 and hidden(owner, row[3]))):
+                continue
+            if diversify and owner in seen:
                 if len(repeats) < limit:
-                    repeats.append(row['rid'])
+                    repeats.append(row[0])
+                    selected.add(row[0])
                 continue
-            seen.add(mid)
-            primary.append(row['rid'])
+            seen.add(owner)
+            primary.append(row[0])
+            selected.add(row[0])
             if len(primary) == limit:
                 break
     finally:
         cursor.close()
-    ids = (primary + repeats)[:limit]
+    return (primary + repeats)[:limit]
+
+
+def adjacent_evidence(conn: sqlite3.Connection, terms: list[str], limit: int,
+                      scope: str, values: list[str], hidden: Callable[[str, int], bool] | None,
+                      *, diversify: bool,
+                      ) -> list[sqlite3.Row]:
+    """Two topical terms, split across consecutive passages of one allowed source.
+
+    Return the passage containing the first term as an anchor. Both must be visible
+    to the agent. Avoid the previous one-word OR fallback on an unrelated document.
+    """
+    # Unary + keeps rowid out of the join key. Probe the two adjacent ordinals first,
+    # then check membership. Otherwise SQLite can probe every second-term hit for every x.
+    cursor = conn.execute(
+        "SELECT x.rowid,x.material_id,x.seg,y.seg FROM fragments_fts "
+        "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
+        "JOIN fragments y ON y.material_id=x.material_id AND y.ordinal IN (x.ordinal-1,x.ordinal+1) "
+        "WHERE fragments_fts MATCH ? AND +y.rowid IN "
+        f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope} ORDER BY rank",
+        (*terms, *values),
+    )
+    ids = ranked_ids(cursor, limit, diversify=diversify, hidden=hidden)
+    return _snippets(conn, terms[0], ids)
+
+
+def _snippets(conn: sqlite3.Connection, expression: str, ids: list[int]) -> list[sqlite3.Row]:
     if not ids:
         return []
     found = conn.execute(
         'SELECT x.rowid AS rid,x.material_id,x.seg,x.start_ms,x.page,m.title,m.kind, '
         "snippet(fragments_fts,0,char(2),char(3),'…',24) AS marked FROM fragments_fts "
         'JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id '
-        f"WHERE fragments_fts MATCH ? AND fragments_fts.rowid IN ({','.join('?' for _ in ids)})",
-        (expression, *ids))
+        "WHERE fragments_fts MATCH ? AND fragments_fts.rowid IN (SELECT value FROM json_each(?))",
+        (expression, json.dumps(ids)))
     by_id = {row['rid']: row for row in found}
     return [by_id[i] for i in ids]

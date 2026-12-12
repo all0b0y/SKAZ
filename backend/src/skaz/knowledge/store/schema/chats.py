@@ -15,6 +15,8 @@ from __future__ import annotations
 import sqlite3
 
 NAME = "chats"
+# This SKAZ-owned thread hosts wiki study blocks and never appears in chat lists or counts.
+WIKI_STUDY_CHAT_ID = "chat-wiki-study"
 #: v2 (0.3.1 P): agents' permission requests, "Allow in this chat" grants and agents' questions.
 #: v3: preserve earlier wiki decisions and add chat-scoped permissions for external MCP.
 #: v5: measured work for a finished assistant attempt.

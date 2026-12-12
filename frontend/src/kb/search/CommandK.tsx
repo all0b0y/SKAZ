@@ -25,6 +25,7 @@ export interface Hit {
   section: Exclude<Tab, 'all'>;
   icon: IconName;
   title: string;
+  titleParts?: KbSearchResults['materials'][number]['snippet'];
   snippet: KbSearchResults['blocks'][number]['snippet'] | null;
   meta: string;
   open: { doc: DocRef } | { chat: string };
@@ -39,10 +40,11 @@ export function toHits(res: KbSearchResults | null, chats: Array<KbChatSummary> 
   if (res) {
     const pages = new Set<string>();
     for (const p of res.pages) {
+      const best = res.blocks.find((b) => b.page_id === p.id);
       pages.add(p.id);
-      out.push({ key: `p-${p.id}`, section: 'wiki', icon: PAGE_ICON.get(p.kind) ?? 'wiki', title: p.title, snippet: null,
+      out.push({ key: `p-${p.id}`, section: 'wiki', icon: PAGE_ICON.get(p.kind) ?? 'wiki', title: p.title, snippet: best?.snippet ?? null,
         meta: [PAGE_KIND.get(p.kind), p.matched_alias ? `also “${p.matched_alias}”` : ''].filter(Boolean).join(' · '),
-        open: { doc: { type: 'page', id: p.id } } });
+        open: { doc: { type: 'page', id: p.id, block_id: best?.block_id } } });
     }
     for (const b of res.blocks) {
       if (pages.has(b.page_id)) {
@@ -54,9 +56,12 @@ export function toHits(res: KbSearchResults | null, chats: Array<KbChatSummary> 
     }
     const mats = new Set<string>();
     for (const m of res.materials ?? []) {
+      const best = res.fragments.find((f) => f.material_id === m.id);
+      const location = best && best.start_ms !== null ? clock(best.start_ms)
+        : best && best.page !== null ? `p. ${best.page}` : '';
       mats.add(m.id);
-      out.push({ key: `m-${m.id}`, section: 'materials', icon: KIND_ICON[m.kind], title: m.title, snippet: null,
-        meta: m.folder_name, open: { doc: { type: 'material', id: m.id } } });
+      out.push({ key: `m-${m.id}`, section: 'materials', icon: KIND_ICON[m.kind], title: m.title, titleParts: m.snippet, snippet: best?.snippet ?? null,
+        meta: [m.folder_name, location].filter(Boolean).join(' · '), open: { doc: { type: 'material', id: m.id, seg: best?.seg } } });
     }
     for (const f of res.fragments) {
       const key = `f-${f.material_id}-${f.seg}`;
@@ -105,7 +110,7 @@ export function CommandK() {
   const [loading, setLoading] = useState(false);
   /** The query the shown results answer; "Nothing found" only for that one (QA E8). */
   const [answered, setAnswered] = useState<string | null>(null);
-  const [active, setActive] = useState(0);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listId = useId();
 
@@ -114,9 +119,9 @@ export function CommandK() {
   if (previous.open !== open || previous.searchText !== searchText) {
     setPrevious({ open, searchText });
     setLoading(open && Boolean(searchText));
-    if (!open || !searchText) { setRes(null); setChatHits(null); setAnswered(null); }
+    setRes(null); setChatHits(null); setAnswered(null); setActiveKey(null); setError(null);
     if (!open) {
-      setQ(''); setTab('all'); setError(null); setActive(0);
+      setQ(''); setTab('all');
       setAskError(null); setAskChoice(null); setAsking(false);
     }
   }
@@ -129,23 +134,20 @@ export function CommandK() {
     if (!open || !searchText) { return undefined; }
     const query = searchText;
     let live = true;
+    const failed = (reason: unknown) => { if (live) { setError(errorText(reason)); } };
     const t = window.setTimeout(() => {
-      void Promise.allSettled([
-        client.call('GET /kb/search', { query: { q: query, limit: 20 } }),
-        chatDirectory(client, bridge.bbChat, { query, limit: 20 }),
-      ]).then(([s, c]) => {
-        if (!live) {
-          return;
-        }
-        setRes(s.status === 'fulfilled' ? s.value : null);
-        setChatHits(c.status === 'fulfilled' ? c.value : null);
-        const failed = [s, c].find((x) => x.status === 'rejected');
-        setError(failed ? errorText(failed.reason) : null);
+      // Publish either section immediately. Only an empty state has to wait for both.
+      void Promise.all([
+        client.call('GET /kb/search', { query: { q: query, limit: 20 } })
+          .then((value) => { if (live) { setRes(value); } }, failed),
+        chatDirectory(client, bridge.bbChat, { query, limit: 20 })
+          .then((value) => { if (live) { setChatHits(value); } }, failed),
+      ]).then(() => {
+        if (!live) { return; }
         setLoading(false);
         setAnswered(query);
-        setActive(0);
       });
-    }, 150);
+    }, 100);
     return () => { live = false; window.clearTimeout(t); };
   }, [bridge.bbChat, client, searchText, open]);
 
@@ -157,11 +159,17 @@ export function CommandK() {
     all: 0,
   };
   counts.all = counts.wiki + counts.materials + counts.chats;
+  const capped = (tabName: Tab) => tabName === 'all'
+    ? counts.wiki >= 1000 || counts.materials >= 1000
+    : tabName !== 'chats' && counts[tabName] >= 1000;
   const shown = tab === 'all'
     ? (['wiki', 'materials', 'chats'] as const).flatMap((s) => hits.filter((h) => h.section === s).slice(0, PER_SECTION))
     : hits.filter((h) => h.section === tab);
   const query = q.trim();
   const rows = query ? shown.length + 1 : 0; // + "Ask agent"
+  // Late-arriving sections may insert rows ahead of the current keyboard selection.
+  const active = activeKey === 'ask' ? shown.length : Math.max(0, shown.findIndex((h) => h.key === activeKey));
+  const setActive = (index: number) => setActiveKey(shown[index]?.key ?? 'ask');
 
   const close = () => { askGeneration.current++; ui.getState().setSearchOpen(false); };
   const openHit = (hit: Hit) => {
@@ -214,8 +222,8 @@ export function CommandK() {
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== inputRef.current) { return; }
-    if (event.key === 'ArrowDown' && rows) { event.preventDefault(); setActive((i) => (i + 1) % rows); }
-    else if (event.key === 'ArrowUp' && rows) { event.preventDefault(); setActive((i) => (i - 1 + rows) % rows); }
+    if (event.key === 'ArrowDown' && rows) { event.preventDefault(); setActive((active + 1) % rows); }
+    else if (event.key === 'ArrowUp' && rows) { event.preventDefault(); setActive((active - 1 + rows) % rows); }
     else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void ask(); }
     else if (event.key === 'Enter' && rows) {
       event.preventDefault();
@@ -231,7 +239,7 @@ export function CommandK() {
       const i = TABS.indexOf(tab);
       const nextTab = TABS[(i + (event.shiftKey ? TABS.length - 1 : 1)) % TABS.length];
       if (nextTab) { setTab(nextTab); }
-      setActive(0);
+      setActiveKey(null);
     }
   };
 
@@ -249,8 +257,8 @@ export function CommandK() {
         <div className="kb-search__tabs" role="tablist" aria-label="Sections">
           {TABS.map((t) => (
             <button key={t} type="button" role="tab" aria-selected={tab === t} tabIndex={-1} className={`kb-search__tab${tab === t ? ' is-on' : ''}`}
-              onClick={() => { setTab(t); setActive(0); inputRef.current?.focus(); }}>
-              {t === 'all' ? 'All' : SECTION_LABEL[t]}{query && <span className="kb-search__count">{counts[t]}</span>}
+              onClick={() => { setTab(t); setActiveKey(null); inputRef.current?.focus(); }}>
+              {t === 'all' ? 'All' : SECTION_LABEL[t]}{query && <span className="kb-search__count">{counts[t]}{capped(t) && '+'}</span>}
             </button>
           ))}
         </div>
@@ -272,7 +280,7 @@ export function CommandK() {
                   {head && (
                     <div className="kb-search__section" role="presentation">
                       <span>{SECTION_LABEL[head]}</span>
-                      <button type="button" tabIndex={-1} className="kb-search__all" onClick={() => { setTab(head); setActive(0); inputRef.current?.focus(); }}>
+                      <button type="button" tabIndex={-1} className="kb-search__all" onClick={() => { setTab(head); setActiveKey(null); inputRef.current?.focus(); }}>
                         all <Icon name="chevronRight" size={12} />
                       </button>
                     </div>
@@ -281,7 +289,8 @@ export function CommandK() {
                     onMouseEnter={() => setActive(i)} onClick={() => openHit(h)}>
                     <span className="kb-search__icon" aria-hidden="true"><Icon name={h.icon} size={14} /></span>
                     <span className="kb-search__main">
-                      <span className="kb-search__title"><Highlight text={h.title} query={query} /></span>
+                      <span className="kb-search__title">{h.titleParts?.length
+                        ? <Snippet parts={h.titleParts} /> : <Highlight text={h.title} query={query} />}</span>
                       {h.snippet && <span className="kb-search__snippet"><Snippet parts={h.snippet} /></span>}
                     </span>
                     <span className="kb-search__meta">{h.meta}</span>

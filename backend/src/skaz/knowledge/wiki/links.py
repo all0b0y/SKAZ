@@ -1,7 +1,7 @@
 """What the wikilinks of a page's blocks point at (QA C1/C2): another page, a material, or nothing.
 
 The page shows block text without the raw ``[[…]]``; a link the reader can follow needs the
-target resolved the same way the graph does it (``graph.GraphIndex._derive``): by the path
+target resolved the same way the graph does it (``graph._refresh_edges``): by the path
 inside the library, then — for a link typed by hand — by a page title that is unique.
 Material links (``[[Materials/<Folder>/<Title>/<File>|…]]``) resolve to the material whose
 folder holds that file. Citation links (``#^seg-N``) are not listed: the citations are the
@@ -10,6 +10,7 @@ block's footnotes.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections import defaultdict
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from ..library.layout import LEGACY_STUDY_FOLDERS, STUDY_DIR, STUDY_KINDS
 from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
+from .graph import GraphIndex
 
 #: ``Wiki/Decks/`` → ``Study/Decks/``: where a link written before 0.4.0 points now.
 _MOVED_FOLDERS = tuple((f"{folder}/", f"{STUDY_DIR}/{folder.split('/', 1)[1]}/")
@@ -46,11 +48,44 @@ def block_link_targets(text: str) -> list[str]:
     return list(found)
 
 
+def _page_links(connection: sqlite3.Connection, targets: set[str]) -> list[sqlite3.Row]:
+    paths = targets | {new + path[len(old):] for old, new in _MOVED_FOLDERS
+                       for path in targets if path.startswith(old)}
+    names = {name_key(path.rsplit("/", 1)[-1]) for path in targets if not path.startswith("Materials/")}
+    return connection.execute(
+        "SELECT id,kind,title,rel_path FROM pages WHERE id IN ("
+        "SELECT page_id FROM graph_names WHERE path IN (SELECT value FROM json_each(?)) UNION "
+        "SELECT page_id FROM graph_names WHERE title_key IN (SELECT value FROM json_each(?)))",
+        (json.dumps(list(paths)), json.dumps(list(names))),
+    ).fetchall()
+
+
+def _materials(connection: sqlite3.Connection, targets: set[str] | None) -> list[sqlite3.Row]:
+    if targets is not None:
+        paths = {path for path in targets if path.startswith("Materials/")}
+        if not paths:
+            return []
+        folders = {path.rsplit("/", 1)[0] for path in paths}
+        rows = connection.execute(
+            "SELECT id,rel_dir FROM materials WHERE rel_dir IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(paths | folders)),),
+        ).fetchall()
+        exact = {row["rel_dir"] for row in rows}
+        if all(path in exact or path.rsplit("/", 1)[0] in exact for path in paths):
+            return rows
+    # Hand-typed material links can differ from the indexed name in case or Unicode composition.
+    return connection.execute("SELECT id,rel_dir FROM materials").fetchall()
+
+
 class LinkResolver:
-    def __init__(self, db: KnowledgeDatabase) -> None:
+    def __init__(self, db: KnowledgeDatabase, *, targets: set[str] | None = None) -> None:
         with db.read() as connection:
-            pages = connection.execute("SELECT id, kind, title, rel_path FROM pages").fetchall()
-            materials = connection.execute("SELECT id, rel_dir FROM materials").fetchall()
+            if targets is None:
+                pages = connection.execute("SELECT id, kind, title, rel_path FROM pages").fetchall()
+            else:
+                GraphIndex(db).refresh()
+                pages = _page_links(connection, targets)
+            materials = _materials(connection, targets)
         self._by_path = {row["rel_path"].removesuffix(".md"): row for row in pages}
         titles: dict[str, list[sqlite3.Row]] = defaultdict(list)
         for row in pages:
