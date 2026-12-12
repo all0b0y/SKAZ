@@ -74,6 +74,7 @@ class KbAddFile(_Request):
     #: (``false``), or let Settings → Wiki decide (``null``).
     to_wiki: bool | None = None
     selection_source: Literal["picker", "drop", "clipboard"] | None = None
+    image_ocr: bool = Field(default=False, strict=True)
     expected_size: int | None = Field(default=None, ge=1)
     expected_sha256: str | None = Field(
         default=None, min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$"

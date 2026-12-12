@@ -42,6 +42,7 @@ export function AddMaterialModal() {
   const [toWiki, setToWiki] = useState<boolean | null>(null);
   const [language, setLanguage] = useState('');
   const [translate, setTranslate] = useState(false);
+  const [imageOcr, setImageOcr] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   // N2: items whose file / address / DOI is already in the library — answered with that material, not added again;
@@ -59,7 +60,7 @@ export function AddMaterialModal() {
     if (open) {
       setItems([]); setPaste(''); setErrors({}); setAlready({}); setNoneAdded(false); setToWiki(null); setDropError(null);
       setLanguage(''); setTranslate(false); setCreating(false); setNewName(''); setFolderError(null);
-      setSpeechSettings(null); setKeys(null);
+      setSpeechSettings(null); setKeys(null); setImageOcr(false);
     }
   }
 
@@ -214,6 +215,8 @@ export function AddMaterialModal() {
   // A link that failed its check stays on the list with its reason; Add neither counts nor sends it (QA B23).
   const sendable = items.filter((i) => !broken(i) && !already[i.id]);
   const localVideo = sendable.some(isLocalVideo);
+  const images = sendable.some((item) => item.type === 'file' && item.kind === 'image');
+  const wikiEligible = sendable.some((item) => item.type !== 'file' || item.kind !== 'image');
   const typed = creating ? newName.trim() : '';
   const taken = typed ? folders.find((f) => sameName(f.name, typed)) ?? null : null;
   const pendingNew = typed !== '' && taken === null;
@@ -247,7 +250,7 @@ export function AddMaterialModal() {
     const background = sendable.filter((item) => item.type === 'file' && /\.pdf$/i.test(item.name)
       || item.type === 'link' && item.info?.kind === 'pdf');
     const intake = bridge.nativeIntake;
-    const options: AddOptions = { folderId: target, language: language || null, translate, toWiki: wikiOn,
+    const options: AddOptions = { folderId: target, language: language || null, translate, imageOcr, toWiki: wikiOn,
       importSelection: intake ? (selection) => intake.importSelection(selection) : undefined };
     if (background.length) {
       ui.getState().showToast({ text: 'Importing PDF in the background…' });
@@ -403,12 +406,22 @@ export function AddMaterialModal() {
             {creating && pendingNew && !folderError && (
               <p className="kb-arow__hint kb-muted">New folder — made when you press Add.</p>
             )}
-            <div className="kb-arow">
+            {images && (
+              <>
+                <div className="kb-arow">
+                  <span className="kb-arow__label">Images</span>
+                  <Switch label="Recognize image text for search" checked={imageOcr} onChange={setImageOcr} disabled={busy} />
+                  <span>Recognize image text for search</span>
+                </div>
+                <p className="kb-arow__hint kb-muted">SKAZ reads new images on this computer and keeps them out of the wiki.</p>
+              </>
+            )}
+            {wikiEligible && <div className="kb-arow">
               <span className="kb-arow__label">Wiki</span>
               <Switch label="Add to wiki after processing" checked={wikiOn} onChange={setToWiki} />
               <span>Add to wiki after processing</span>
-            </div>
-            {noAgent && (
+            </div>}
+            {wikiEligible && noAgent && (
               <p className="kb-arow__hint kb-muted" data-testid="add-wiki-no-agent">
                 Connect an agent in Settings → Accounts &amp; keys to add materials to the wiki.{' '}
                 <button type="button" className="kb-linkbtn" onClick={() => { setOpen(false); openSettings('conn'); }}>Open Accounts &amp; keys</button>

@@ -8,23 +8,22 @@ detector (layer 3) → ``KnowledgeService.create_material`` (status
 
 Material ``.skaz/`` files written here:
 
-* ``original.<ext>`` — the untouched input (PDF, HTML, pasted text, file);
+* ``material.html``, ``image.webp`` or ``original.<ext>`` — the portable representation;
 * ``intake.json`` — extractor, failure reason, layer-2 findings;
 * ``excluded.json`` — fragments kept out of processing and restore decisions.
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import shutil
 import stat
 import threading
-import weakref
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -46,7 +45,7 @@ from ..markdown.source import Fragment, MaterialKind, MaterialStatus, Origin
 from ..markdown.text import block_hash, format_timestamp
 from ..service import KnowledgeService
 from . import web_page
-from .duplicates import Duplicate, content_hash, find_duplicate, url_key
+from .duplicates import Duplicate, content_hash, doi_of, find_duplicate, url_key
 from .fetch import MAX_PAGE_BYTES, FetchFailed, LinkRejected, SafeFetcher, check_url
 from .fragments import sanitize_title
 from .guard import Detection, Finding, detect_instruction
@@ -264,10 +263,6 @@ class SourceService:
         #: Q1 n2 L3: one add at a time per file content / per address (duplicate check, then store).
         self._same_file = KeyedThreadLocks()
         self._same_link = KeyedLocks()
-        #: One save at a time per page: a double click makes one material, one request.
-        self._web_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
-            weakref.WeakValueDictionary()
-        )
 
     # -- events ---------------------------------------------------------------
 
@@ -303,6 +298,7 @@ class SourceService:
         selection_source: SelectionSource = "picker",
         expected_size: int | None = None,
         expected_sha256: str | None = None,
+        image_ocr: bool = False,
     ) -> IntakeResult:
         """A PDF (or book), DOCX, Markdown/text, or image (JPEG, PNG, WebP, HEIC) picked by the user."""
         self._typed_name(title)  # a typed name that can't be one is refused first, duplicate or not
@@ -325,19 +321,19 @@ class SourceService:
         with self._same_file.hold(validated.sha256):
             category = validated.classification.category
             if category in ("pdf", "presentation", "text"):
+                duplicate = find_duplicate(self.kb, digest=validated.sha256, size=validated.size_bytes)
+                existing = self._existing(duplicate) if duplicate is not None else None
+                if existing is not None and not (category == "pdf" and existing.status == "failed"):
+                    return existing
                 data = read_bounded_bytes(
                     validated.resolved_path,
                     max_bytes=validated.classification.max_bytes,
                 )
                 if len(data) != validated.size_bytes or hashlib.sha256(data).hexdigest() != validated.sha256:
                     raise SourceRejected(FILE_CHANGED_MESSAGE)
-                duplicate = find_duplicate(self.kb, content=data)
-                if duplicate is not None:
-                    result = self._existing(duplicate)
-                    if category == "pdf" and result.status == "failed":
-                        pages = self._duplicate_pdf_pages(result.material_id, data)
-                        return replace(result, saved_pdf_page_count=pages)
-                    return result
+                if existing is not None:
+                    pages = self._duplicate_pdf_pages(existing.material_id, data)
+                    return replace(existing, saved_pdf_page_count=pages)
                 origin = Origin.model_validate(
                     {
                         "type": "file",
@@ -380,8 +376,30 @@ class SourceService:
             else:
                 native = prepare_image_selection(validated, generate_preview=False)
             prepared = self._from_native(native)
+            if prepared.kind == "image" and image_ocr:
+                prepared = self._recognize_image(prepared)
             effective_to_wiki = False if prepared.kind == "image" else to_wiki
             return self._publish(prepared, folder_id, title, effective_to_wiki)
+
+    @staticmethod
+    def _recognize_image(prepared: Prepared) -> Prepared:
+        """Explicit local file import only. Keep the verified WebP even if OCR is unavailable."""
+        from .document_card import recognize_image
+
+        assert prepared.original is not None and prepared.original.data is not None
+        text = recognize_image(prepared.original.data)
+        if text is None:
+            return prepared
+        # Apply the same hidden-character checks and paragraph splitting as pasted text.
+        # _publish also runs the instruction detector before releasing the ready event.
+        transcript = prepare_text(text, origin=prepared.origin)
+        return replace(
+            prepared,
+            fragments=transcript.fragments,
+            findings=transcript.findings,
+            origin=prepared.origin.model_copy(update={"ocr_performed": True}),
+            extra={**prepared.extra, "ocr_performed": True},
+        )
 
     def add_clipboard_image(
         self,
@@ -468,7 +486,7 @@ class SourceService:
         classified = classify_extension(resolved)
         if classified.category != "image":
             raise SourceRejected("This material's original file isn't a supported image.")
-        from .native_intake041.images import material_webp
+        from .native_intake041.images import inspect_still
 
         data = read_bounded_bytes(resolved, max_bytes=classified.max_bytes)
         origin = files.manifest.origin
@@ -476,7 +494,7 @@ class SourceService:
         expected = (metadata or {}).get("stored_sha256") or (metadata or {}).get("sha256")
         if expected and content_hash(data) != expected:
             raise SourceRejected("The stored material has changed since import.")
-        _, decoded = material_webp(
+        decoded = inspect_still(
             data,
             cast(ImageFormat, classified.format_id),
             generate_preview=True,
@@ -532,29 +550,36 @@ class SourceService:
         content_type = fetched.content_type
         domain = domain_of(address)
         # After redirects: the page it landed on, or the same bytes, may be in the library already.
-        duplicate = await disk_call(find_duplicate, self.kb, urls=[fetched.url], content=fetched.body)
+        digest = await disk_call(content_hash, fetched.body)
+        duplicate = await disk_call(
+            find_duplicate, self.kb, urls=[fetched.url], digest=digest, size=len(fetched.body)
+        )
         if duplicate is not None:
             return self._existing(duplicate)
         origin = Origin.model_validate(
             {"type": "url", "url": address, "final_url": fetched.url, "content_type": content_type,
-             "sha256": content_hash(fetched.body)}
+             "sha256": digest}
         )
         if content_type == "application/pdf" or (
             content_type in ("", "application/octet-stream") and fetched.body.startswith(b"%PDF-")
         ):
             original = Original("original.pdf", data=fetched.body)
-            prepared = prepare_pdf(fetched.body, origin=origin, fallback=domain, original=original)
+            prepared = await disk_call(
+                prepare_pdf, fetched.body, origin=origin, fallback=domain, original=original
+            )
         elif content_type in ("text/html", "application/xhtml+xml") or (
             content_type == "" and b"<html" in fetched.body[:2048].lower()
         ):
             html = decode_html(fetched.body, fetched.charset)
-            prepared = prepare_html(
+            prepared = await disk_call(
+                prepare_html,
                 html, origin=origin, fallback=domain, original=Original("original.html", data=fetched.body)
             )
             if prepared.failure:
                 raise SourceRejected(prepared.failure)
         elif content_type == "text/plain":
-            prepared = prepare_text(
+            prepared = await disk_call(
+                prepare_text,
                 decode_html(fetched.body, fetched.charset), origin=origin, fallback=domain
             )
             if prepared.failure:
@@ -563,7 +588,31 @@ class SourceService:
             raise SourceRejected(MEDIA_FILE_LINK)
         else:
             raise SourceRejected(f"SKAZ can't read this kind of page ({content_type or 'unknown type'}).")
-        return await self._publish_async(prepared, folder_id, title, to_wiki)
+        return await disk_call(
+            self._publish_link, prepared, folder_id, title, to_wiki, digest, (address, fetched.url)
+        )
+
+    def _publish_link(self, prepared: Prepared, folder_id: str, title: str | None,
+                      to_wiki: bool | None, digest: str, urls: tuple[str, str]) -> IntakeResult:
+        """Recheck after extraction while holding the same digest lock as a local file.
+
+        Two independent requests can reach one redirect target or DOI with different bytes.
+        Acquire those keys in a stable order. All locks stay on this worker through publication.
+        """
+        keys = {digest}
+        for url in urls:
+            if address := url_key(url):
+                keys.add("url:" + address)
+            if doi := doi_of(url):
+                keys.add("doi:" + doi)
+        with contextlib.ExitStack() as held:
+            for key in sorted(keys):
+                held.enter_context(self._same_file.hold(key))
+            # The previous check already inspected same-size legacy originals.
+            duplicate = find_duplicate(self.kb, urls=urls, digest=digest)
+            if duplicate is not None:
+                return self._existing(duplicate)
+            return self._publish(prepared, folder_id, title, to_wiki)
 
     async def add_web_page(self, url: str, folder_id: str, *, to_wiki: bool = True) -> WebPageSaved:
         """W-3 "Add to wiki": one request to ``url`` (and its redirects), the whole page as text.
@@ -581,10 +630,7 @@ class SourceService:
             raise WebPageUnavailable(error.message) from error
         key = page_key(address) or address
         # One lock per page, not per folder: the same page is one material in the whole library (N2).
-        lock = self._web_locks.get(key)
-        if lock is None:
-            lock = self._web_locks[key] = asyncio.Lock()
-        async with lock:
+        async with self._same_link.hold(url_key(address) or key):
             existing = await disk_call(self._saved_page, folder_id, key)
             if existing is None:
                 duplicate = await disk_call(find_duplicate, self.kb, urls=[address])
@@ -645,10 +691,18 @@ class SourceService:
             return None
 
     def _saved_page(self, folder_id: str, key: str) -> str | None:
-        for record in self.kb.materials(folder_id=folder_id, kind="web"):
-            origin = record.origin or {}
+        # The folder-local preference uses the stricter page_key (a trailing slash
+        # is significant). The shared URL index gives a superset to verify.
+        with self.kb.db.read() as conn:
+            rows = conn.execute(
+                "SELECT m.id,m.origin FROM material_keys k JOIN materials m ON m.id=k.material_id "
+                "WHERE k.kind='url' AND k.value=? AND m.folder_id=? AND m.kind='web' "
+                "ORDER BY m.created_at DESC,m.title COLLATE NOCASE", (url_key(key), folder_id)
+            ).fetchall()
+        for material_id, raw in rows:
+            origin = json.loads(raw)
             if key in (page_key(origin.get("url")), page_key(origin.get("final_url"))):
-                return record.id
+                return str(material_id)
         return None
 
     def _not_in_wiki(self, material_id: str) -> bool:

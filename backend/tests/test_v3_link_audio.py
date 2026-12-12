@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 import pytest
 
-from skaz import media_tools
+from skaz import asr_providers, media_tools
 from skaz.import_service import ImportRequest
 from tests.sessions_support import runtime_of
 from tests.test_imports_api import Provider, settle, speech
@@ -13,6 +13,32 @@ from tests.test_imports_api import provider as provider
 from tests.test_imports_api import ready as ready
 
 URL = "https://vimeo.com/11111111"
+
+
+async def test_partial_pcm_is_removed_immediately_when_decoder_fails(
+    ready: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asr_providers, "local_asr_available", lambda: True)
+    monkeypatch.setattr(asr_providers, "local_model_cache_present", lambda *a, **k: True)
+    settings = await ready.put("/settings", json={"transcription_provider": "local-whisper"})
+    assert settings.status_code == 200
+    original = tmp_path / "lecture.m4a"
+    original.write_bytes(b"untouched")
+    scratch: list[Path] = []
+
+    async def fail(source: Path, directory: Path) -> Path:
+        pcm = directory / "audio.s16le"
+        pcm.write_bytes(b"partial")
+        scratch.append(pcm)
+        raise media_tools.MediaError("Decoder failed")
+
+    monkeypatch.setattr(media_tools, "decode_pcm16k", fail)
+    bridge = speech(ready)
+    sid = bridge.create_import_session("Interrupted local decoder")
+    await bridge.start_import(ImportRequest(sid, original, False, 2500))
+    await settle(ready, sid, expect="failed")
+    assert len(scratch) == 1 and not scratch[0].exists()
+    assert original.read_bytes() == b"untouched"
 
 
 @pytest.mark.parametrize("inventory", ["audio", "combined", "interrupted"])
@@ -121,7 +147,10 @@ async def test_local_original_and_retry_survive_link_cleanup(
     directory = imports.temp.directory(sid)
     local_scratch = directory / "download.m4a"
     local_scratch.write_bytes(b"local scratch")
+    pcm = directory / "audio.s16le"
+    pcm.write_bytes(b"left by a previously interrupted local decoder")
     imports.sweep_temp()
+    assert not pcm.exists()
     assert local_scratch.read_bytes() == b"local scratch"
     assert (directory / "ready.m4a").read_bytes() == b"prepared local audio"
     provider.queue(provider.failed("audio_error", "fixture failure"))

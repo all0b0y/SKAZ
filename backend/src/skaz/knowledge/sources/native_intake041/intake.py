@@ -21,7 +21,7 @@ from ..intake import (
 from ..presentation import presentation_pdf
 from .docx import extract_docx
 from .formats import MAX_IMAGE_BYTES, ImageFormat, sniff_image_format
-from .images import MAX_PREVIEW_EDGE, DecodedImageInfo, material_webp
+from .images import MAX_PREVIEW_EDGE, DecodedImageInfo, inspect_still, material_webp
 from .trusted import (
     FILE_CHANGED_MESSAGE,
     TrustedFileSelection,
@@ -145,13 +145,12 @@ def decode_verified_image(
     data = read_bounded_bytes(validated.resolved_path, max_bytes=validated.classification.max_bytes)
     if len(data) != validated.size_bytes or hashlib.sha256(data).hexdigest() != validated.sha256:
         raise SourceRejected(FILE_CHANGED_MESSAGE)
-    _, decoded = material_webp(
+    return inspect_still(
         data,
         cast(ImageFormat, validated.classification.format_id),
         generate_preview=generate_preview,
         max_preview_edge=max_preview_edge,
     )
-    return decoded
 
 
 def prepare_image_selection(

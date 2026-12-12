@@ -529,8 +529,11 @@ def _preflight_source(
             from ..knowledge.sources.native_intake041.formats import MAX_PDF_BYTES
             from ..knowledge.sources.pdf import PdfRejected, open_pdf
             record = sources.kb.material_repo.get(candidate.material_id)
-            if candidate.explicit_pages and record is not None and is_stored_card(record):
-                sources.visual._card_selection(record, candidate.explicit_pages, probe=True)
+            if record is not None and is_stored_card(record):
+                sources.visual._card_selection(
+                    record, candidate.explicit_pages or (), probe=True,
+                    query=query if candidate.has_source_text else None,
+                )
                 return selected_text_available
 
             files = sources.visual._material_files(candidate.material_id)

@@ -143,15 +143,18 @@ export function createPreloadIntakeBoundary<Reply>(bridge: {
     const previewChannel = bridge.channels.imagePreview;
     const full: NativeIntakeBridgeApi = {
       ...base,
-      importSelection: (request: NativeIntakeImportRequest) =>
-        bridge.invoke(importChannel, {
+      importSelection: (request: NativeIntakeImportRequest) => {
+        const payload: NativeIntakeImportRequest = {
           selectionId: request.selectionId,
           folderId: request.folderId,
           title: request.title ?? null,
           toWiki: request.toWiki ?? null,
           language: request.language ?? null,
           translate: request.translate === true,
-        }).then(parseImport),
+        };
+        if (request.imageOcr === true) { payload.imageOcr = true; }
+        return bridge.invoke(importChannel, payload).then(parseImport);
+      },
       imagePreview: (selectionId: string) =>
         bridge.invoke(previewChannel, selectionId).then(parsePreview),
     };

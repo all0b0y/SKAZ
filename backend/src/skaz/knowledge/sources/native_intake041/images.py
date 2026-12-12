@@ -102,6 +102,28 @@ def material_webp(
     generate_preview: bool = False,
     max_preview_edge: int = MAX_PREVIEW_EDGE,
 ) -> tuple[bytes, DecodedImageInfo]:
+    encoded, info = _decode_still(
+        data, expected_format, encode=True,
+        generate_preview=generate_preview, max_preview_edge=max_preview_edge,
+    )
+    assert encoded is not None
+    return encoded, info
+
+
+def inspect_still(
+    data: bytes, expected_format: ImageFormat, *, generate_preview: bool, max_preview_edge: int,
+) -> DecodedImageInfo:
+    """A picker preview should not encode a second full-resolution WebP."""
+    _, info = _decode_still(
+        data, expected_format, encode=False,
+        generate_preview=generate_preview, max_preview_edge=max_preview_edge,
+    )
+    return info
+
+
+def _decode_still(
+    data: bytes, expected_format: ImageFormat, *, encode: bool, generate_preview: bool, max_preview_edge: int,
+) -> tuple[bytes | None, DecodedImageInfo]:
     """Decode the primary still at its native size and apply the source orientation once."""
     if sniff_image_format(data[:64]) != expected_format:
         raise SourceRejected("The image content does not match its file type.")
@@ -111,14 +133,16 @@ def material_webp(
             image = ImageOps.exif_transpose(source)
             width, height = image.size
             mode = "RGBA" if image.has_transparency_data else "RGB"
-            output = io.BytesIO()
-            if (expected_format == "webp" and source.getexif().get(274, 1) == 1
-                    and not getattr(source, "is_animated", False)):
-                encoded = data
-            else:
-                image.convert(mode).save(output, format="WEBP", quality=88, method=4,
-                                         lossless=expected_format in ("png", "webp"))
-                encoded = output.getvalue()
+            encoded = None
+            if encode:
+                if (expected_format == "webp" and source.getexif().get(274, 1) == 1
+                        and not getattr(source, "is_animated", False)):
+                    encoded = data
+                else:
+                    output = io.BytesIO()
+                    image.convert(mode).save(output, format="WEBP", quality=88, method=4,
+                                             lossless=expected_format in ("png", "webp"))
+                    encoded = output.getvalue()
             media = {"jpeg": "image/jpeg", "png": "image/png", "heic": "image/heic", "webp": "image/webp"}
             info = DecodedImageInfo(expected_format, media[expected_format], width, height, mode)
             if generate_preview:

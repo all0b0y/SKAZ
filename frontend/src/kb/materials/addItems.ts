@@ -2,7 +2,7 @@
 // route per item (API-B2 §4; package-1 routes for files, text and speech imports).
 
 import { DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS, SPEECH_EXTENSIONS, VIDEO_EXTENSIONS } from '../../api/bridge';
-import type { NativeIntakeApi } from '../../api/bridge';
+import type { NativeIntakeApi, NativeIntakeImportRequest } from '../../api/bridge';
 import type { KbEndpoints, KbKeys, KbLinkInfo, KbMaterialSummary, KbSpeechMaterial, KbSpeechSettings } from '../../api/kb/types.gen';
 import type { SettingsSection } from '../state/ui';
 import { KbApiError } from '../api/client';
@@ -193,6 +193,8 @@ export interface AddOptions {
   translate: boolean;
   /** Decision 15: the user's "Add to wiki" switch, sent with the request; the backend honours it. */
   toWiki: boolean;
+  /** Explicit, on-device text recognition for newly selected image files only. */
+  imageOcr?: boolean;
   /** V1 native intake selection import when available on the Electron bridge. */
   importSelection?: NativeIntakeApi['importSelection'];
 }
@@ -207,6 +209,7 @@ export interface Added {
   part?: 'video';
   /** Mode "both": why the video beside the article was not added. */
   videoFailure?: string;
+  noRecognizedText?: boolean;
 }
 
 /** N2: what the Add list says under an item that is already in the library. */
@@ -218,6 +221,9 @@ export const ALREADY_IN_LIBRARY = 'This is already in your library';
 export function addedNote(made: ReadonlyArray<Added>): { openId: string; text: string } | null {
   const article = made.find((m) => m.part !== 'video');
   if (!article) { return null; }
+  if (article.noRecognizedText && !article.existing) {
+    return { openId: article.materialId, text: 'Image saved. No searchable text was recognized on this computer.' };
+  }
   const video = made.find((m) => m.part === 'video');
   const failure = article.videoFailure;
   if (!video && !failure) {
@@ -259,14 +265,18 @@ function materialStatus(value: unknown): value is KbMaterialSummary['status'] {
 export async function submitItem(client: KbClient, item: AddItem, o: AddOptions): Promise<Array<Added>> {
   // N2: the same video link / media file already in the library answers with that material (200).
   if (item.type === 'file') {
+    const imageOcr = item.kind === 'image' && o.imageOcr === true;
+    const toWiki = item.kind === 'image' ? false : o.toWiki;
     if (item.selectionId && o.importSelection) {
-      const res = await o.importSelection({
+      const request: NativeIntakeImportRequest = {
         selectionId: item.selectionId,
         folderId: o.folderId,
-        toWiki: o.toWiki,
+        toWiki,
         language: o.language,
         translate: o.translate,
-      });
+      };
+      if (imageOcr) { request.imageOcr = true; }
+      const res = await o.importSelection(request);
       if (!res.ok) { throw new KbApiError(res.status, res.detail || `Request failed (${res.status}).`, res.code); }
       const data: unknown = res.data;
       if (data !== null && typeof data === 'object') {
@@ -279,8 +289,12 @@ export async function submitItem(client: KbClient, item: AddItem, o: AddOptions)
           const material = data.material;
           if ('id' in material && typeof material.id === 'string' && 'title' in material && typeof material.title === 'string'
             && 'status' in material && materialStatus(material.status)) {
-            return [fromSummary({ id: material.id, title: material.title, status: material.status },
-              'already_in_library' in data && data.already_in_library === true)];
+            const added = fromSummary({ id: material.id, title: material.title, status: material.status },
+              'already_in_library' in data && data.already_in_library === true);
+            if (imageOcr && 'fragment_count' in material && material.fragment_count === 0) {
+              added.noRecognizedText = true;
+            }
+            return [added];
           }
         }
       }
@@ -290,8 +304,14 @@ export async function submitItem(client: KbClient, item: AddItem, o: AddOptions)
       const view = await client.call('POST /kb/imports', { body: { path: item.path, folder_id: o.folderId, translate: o.translate, language: o.language, to_wiki: o.toWiki } });
       return [fromSpeech(view)];
     }
-    const added = await client.call('POST /kb/materials/file', { body: { path: item.path, folder_id: o.folderId, to_wiki: o.toWiki } });
-    return [fromSummary(added.material, added.already_in_library === true)];
+    const fileBody: KbEndpoints['POST /kb/materials/file']['body'] = {
+      path: item.path, folder_id: o.folderId, to_wiki: toWiki,
+    };
+    if (imageOcr) { fileBody.image_ocr = true; }
+    const added = await client.call('POST /kb/materials/file', { body: fileBody });
+    const result = fromSummary(added.material, added.already_in_library === true);
+    if (imageOcr && added.material.fragment_count === 0) { result.noRecognizedText = true; }
+    return [result];
   }
   if (item.type === 'text') {
     const added = await client.call('POST /kb/materials/text', { body: { text: item.text, folder_id: o.folderId, to_wiki: o.toWiki } });

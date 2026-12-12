@@ -89,8 +89,6 @@ def read_bounded_bytes(path: Path, *, max_bytes: int) -> bytes:
     """Read a regular file up to ``max_bytes`` without loading unbounded data into RAM."""
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
-    chunks: list[bytes] = []
-    total = 0
     try:
         with path.open("rb") as handle:
             info = os.fstat(handle.fileno())
@@ -98,19 +96,15 @@ def read_bounded_bytes(path: Path, *, max_bytes: int) -> bytes:
                 raise SourceRejected("Choose a regular file.")
             if info.st_size > max_bytes:
                 raise SourceRejected(_too_large_message(max_bytes))
-            while True:
-                chunk = handle.read(min(_READ_CHUNK_BYTES, max_bytes - total + 1))
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > max_bytes:
-                    raise SourceRejected(_too_large_message(max_bytes))
-                chunks.append(chunk)
+            # A single bounded allocation avoids retaining all chunks during a second full-size join.
+            data = handle.read(info.st_size)
+            if len(data) != info.st_size or handle.read(1):
+                raise SourceRejected(FILE_CHANGED_MESSAGE)
     except OSError as error:
         raise SourceRejected("This file doesn't exist any more or can't be opened.") from error
-    if total == 0:
+    if not data:
         raise SourceRejected("This file is empty.")
-    return b"".join(chunks) if len(chunks) > 1 else chunks[0]
+    return data
 
 
 def validate_trusted_selection(

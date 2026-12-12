@@ -292,6 +292,9 @@ export function kbBridgeHandlers(deps: KbBridgeDeps) {
           expected_size: checked.size,
         };
         if (checked.sha256) { body.expected_sha256 = checked.sha256; }
+        if (checked.route === 'image' && 'imageOcr' in req && req.imageOcr === true) {
+          body.image_ocr = true;
+        }
         return postJson(handle, '/kb/materials/file', body);
       }
 

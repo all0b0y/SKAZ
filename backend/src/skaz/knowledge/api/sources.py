@@ -201,6 +201,7 @@ async def add_file(payload: KbAddFile, request: Request, response: Response) -> 
         selection_source=payload.selection_source or "picker",
         expected_size=payload.expected_size,
         expected_sha256=payload.expected_sha256,
+        image_ocr=payload.image_ocr,
     )
     if result.existing:
         response.status_code = 200

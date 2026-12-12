@@ -2,7 +2,7 @@
 
 * **Source images:** validated through authorized paths (``given_path`` + ``resolved_file`` against
   ``kb.data_dir``) and magic-byte header checks (PNG, JPEG, WebP, GIF) within ``MAX_IMAGE_BYTES``.
-* **PDF pages on demand:** selected from ``.skaz/original.pdf`` without mass rendering at import or
+* **PDF pages on demand:** selected from a portable card or legacy ``.skaz/original.pdf`` without
   permanent PNG files. Explicit page numbers/ranges take priority; otherwise non-excluded fragments
   are searched by headings, captions and visible text. Unlocatable scans ask for a page or short range.
 * **Video frames:** local video files stay audio-only (``local_video_audio_only``). For permitted
@@ -693,7 +693,8 @@ class VisualSourcePreparer:
     # -- 2. On-demand selected PDF pages ----------------------------------------
 
     def _card_selection(
-        self, record: MaterialRecord, numbers: Sequence[int], *, probe: bool = False
+        self, record: MaterialRecord, numbers: Sequence[int], *, probe: bool = False,
+        query: str | None = None, max_pages: int = DEFAULT_SEARCH_PDF_PAGES,
     ) -> tuple[PreparedVisual, ...]:
         from .card_window import CardChanged, open_card
         from .document_card import CARD_NAME, card_pages, render_card_section
@@ -712,6 +713,24 @@ class VisualSourcePreparer:
         try:
             with open_card(self.kb, record) as card:
                 count = card.pages
+                if not numbers:
+                    # Rank the text, then seek only the chosen sections and WebP assets.
+                    if has_text and query:
+                        files = self._material_files(record.id)
+                        numbers = select_pdf_pages_by_text(
+                            files.fragments, hidden, query, max_pages=max_pages
+                        )
+                    if not numbers:
+                        message = (
+                            "SKAZ couldn't locate a matching page from headings, captions or text."
+                            if has_text else "This PDF has no text layer to locate the page automatically."
+                        )
+                        raise VisualSourceUnsupported(
+                            "page_range_required",
+                            f"{message} Specify a page number or a short page range (1–{count}).",
+                            ask_page_range=True, page_count=count, has_source_text=has_text,
+                            text_fallback_detail=detail,
+                        )
                 invalid = next((p for p in numbers if p < 1 or p > count), None)
                 if invalid is not None:
                     raise VisualSourceUnsupported(
@@ -806,8 +825,7 @@ class VisualSourcePreparer:
                 if page_range is not None
                 else parse_explicit_pages(query)
             )
-            if numbers:
-                return self._card_selection(record, numbers)
+            return self._card_selection(record, numbers, query=query, max_pages=max_pages)
         files = self._material_files(material_id)
         if files.manifest.kind not in ("pdf", "book"):
             raise VisualSourceUnsupported(

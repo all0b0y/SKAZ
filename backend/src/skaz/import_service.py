@@ -224,8 +224,10 @@ class ImportService:
             record = self.store.get(session_id)
             try:
                 if record is not None and record.status not in ("completed", "cancelled"):
-                    if record.source.url and record.status in ("failed", "interrupted"):
-                        self.temp.discard_link_downloads(session_id)
+                    if record.status in ("failed", "interrupted"):
+                        self.temp.discard_pcm(session_id)
+                        if record.source.url:
+                            self.temp.discard_link_downloads(session_id)
                     continue
                 self.temp.remove(session_id)
             except (OSError, ValueError) as error:
@@ -399,13 +401,17 @@ class ImportService:
         path = await self._audio_path(record)
         await disk_call(self.store.stage, session_id, "preparing")
         directory = await disk_call(self.temp.directory, session_id)
-        pcm = await media_tools.decode_pcm16k(path, directory)
-        await disk_call(self.store.stage, session_id, "processing")
-        target, languages = await disk_call(self.store.recognition_settings, session_id)
-        transcript = await transcribe_import(
-            self._runtime, record.model, pcm, languages=languages,
-            translation_target=target if record.translate else None,
-        )
+        try:
+            pcm = await media_tools.decode_pcm16k(path, directory)
+            await disk_call(self.store.stage, session_id, "processing")
+            target, languages = await disk_call(self.store.recognition_settings, session_id)
+            transcript = await transcribe_import(
+                self._runtime, record.model, pcm, languages=languages,
+                translation_target=target if record.translate else None,
+            )
+        finally:
+            with contextlib.suppress(OSError, ValueError):
+                await disk_call(self.temp.discard_pcm, session_id)
         await disk_call(self.temp.remove, session_id)
         await disk_call(
             self.store.apply_transcript, session_id, tokens=transcript.tokens,

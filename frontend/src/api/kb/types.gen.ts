@@ -35,6 +35,7 @@ export interface KbAddFile {
   title?: string | null;
   to_wiki?: boolean | null;
   selection_source?: "picker" | "drop" | "clipboard" | null;
+  image_ocr?: boolean;
   expected_size?: number | null;
   expected_sha256?: string | null;
 }

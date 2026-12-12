@@ -65,6 +65,7 @@ export interface NativeIntakeImportRequest {
   toWiki?: boolean | null;
   language?: string | null;
   translate?: boolean;
+  imageOcr?: boolean;
 }
 
 export interface NativeIntakeImagePreview {

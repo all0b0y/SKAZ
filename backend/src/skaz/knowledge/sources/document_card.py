@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from html import escape
 from pathlib import Path
@@ -83,7 +83,9 @@ def _bitmap(page: pdfium.PdfPage) -> Image.Image:
         bitmap.close()
 
 
-def _visual_page(display: bytes, comparisons: Sequence[bytes]) -> VisualPage:
+def _render_page(
+    display: bytes, comparisons: Sequence[bytes]
+) -> tuple[VisualPage, Image.Image | None, list[tuple[Box, bool]]]:
     with _PDFIUM_LOCK, pdfium.PdfDocument(display) as doc:
         page = doc[0]
         width, height = page.get_size()
@@ -145,44 +147,83 @@ def _visual_page(display: bytes, comparisons: Sequence[bytes]) -> VisualPage:
             with pdfium.PdfDocument(comparison) as filtered:
                 if _bitmap(filtered[0]).tobytes() != rendered.tobytes():
                     result.blocked = True
-                    return result
-        result.raster = _webp(rendered, photo=result.scan)
-        if result.whole:
-            result.figures.append((full, result.raster))
-            return result
-        sx, sy = rendered.width / width, rendered.height / height
-        for box, photo in regions:
-            crop = (
-                max(0, math.floor(box[0] * sx)),
-                max(0, math.floor(box[1] * sy)),
-                min(rendered.width, math.ceil(box[2] * sx)),
-                min(rendered.height, math.ceil(box[3] * sy)),
-            )
-            if crop[2] > crop[0] and crop[3] > crop[1]:
-                result.figures.append((box, _webp(rendered.crop(crop), photo=photo)))
-        return result
+                    return result, None, []
+        return result, rendered, [(full, result.scan)] if result.whole else regions
 
 
-def _visual_pages(data: bytes) -> list[VisualPage]:
+def _encode_page(
+    page: VisualPage, rendered: Image.Image, regions: Sequence[tuple[Box, bool]], *, keep_raster: bool
+) -> None:
+    # _bitmap made an independent RGB copy. Never hold the PDFium lock while encoding WebP.
+    if page.whole:
+        page.raster = _webp(rendered, photo=page.scan)
+        page.figures.append((regions[0][0], page.raster))
+        return
+    if keep_raster:
+        page.raster = _webp(rendered, photo=False)
+    sx, sy = rendered.width / page.width, rendered.height / page.height
+    for box, photo in regions:
+        crop = (
+            max(0, math.floor(box[0] * sx)),
+            max(0, math.floor(box[1] * sy)),
+            min(rendered.width, math.ceil(box[2] * sx)),
+            min(rendered.height, math.ceil(box[3] * sy)),
+        )
+        if crop[2] > crop[0] and crop[3] > crop[1]:
+            page.figures.append((box, _webp(rendered.crop(crop), photo=photo)))
+
+
+def _visual_pages(
+    data: bytes, text_task: Future[PdfExtraction], work: ThreadPoolExecutor
+) -> tuple[list[VisualPage], dict[int, str | None]]:
     reader = open_pdf(data)
     pages: list[VisualPage] = []
+    recognized: dict[int, str | None] = {}
+    pending_ocr: tuple[int, Future[str | None]] | None = None
+    scan_pages: set[int] | None = None
+    unique: dict[bytes, bytes] = {}
     encoded_bytes = 0
     optional_bytes = 0
     for number in range(1, len(reader.pages) + 1):
         display, *checks = pdf_raster_inputs(reader, number)
         try:
-            page = _visual_page(display, checks)
+            page, rendered, regions = _render_page(display, checks)
+            if rendered is not None:
+                _encode_page(page, rendered, regions, keep_raster=optional_bytes < MAX_CARD_BYTES)
         except (pdfium.PdfiumError, ValueError, RuntimeError) as exc:
             raise PdfRejected(f"Could not read the layout of page {number}.") from exc
-        encoded_bytes += sum(len(content) for _, content in page.figures)
+        if page.scan or page.blocked:
+            if scan_pages is None:
+                scan_pages = set(text_task.result().scan_pages)
+            if number in scan_pages:
+                if rendered is None:
+                    raise PdfRejected(f"SKAZ can't faithfully read the scan on page {number}.")
+                # Once extraction finishes its worker can recognize a scan while the next page
+                # renders. Keep at most one pending bitmap, using the original verified pixels.
+                if pending_ocr is not None:
+                    recognized[pending_ocr[0]] = pending_ocr[1].result()
+                pending_ocr = number, work.submit(_ocr, rendered)
+        del rendered
+        # The portable card embeds identical figures once. Match that accounting here, and
+        # release repeated bytes as each page is assembled (common with logos and slide masters).
+        for i, (box, content) in enumerate(page.figures):
+            if content not in unique:
+                unique[content] = content
+                encoded_bytes += 4 * ((len(content) + 2) // 3)
+            else:
+                page.figures[i] = (box, unique[content])
+                if page.whole:
+                    page.raster = unique[content]
         if page.raster is not None and not page.whole:
-            optional_bytes += len(page.raster)
-            if optional_bytes * 4 // 3 >= MAX_CARD_BYTES:
+            optional_bytes += 4 * ((len(page.raster) + 2) // 3)
+            if optional_bytes >= MAX_CARD_BYTES:
                 page.raster = None
-        if encoded_bytes * 4 // 3 >= MAX_CARD_BYTES:
+        if encoded_bytes >= MAX_CARD_BYTES:
             raise PdfRejected("The illustrated material exceeds the local import size limit.")
         pages.append(page)
-    return pages
+    if pending_ocr is not None:
+        recognized[pending_ocr[0]] = pending_ocr[1].result()
+    return pages, recognized
 
 
 _VISION = """
@@ -206,21 +247,22 @@ function run(argv) {
 """
 
 
-def _ocr(webp: bytes) -> str | None:
+def _ocr(image: Image.Image) -> str | None:
+    binary = shutil.which("tesseract")
+    if not binary and sys.platform != "darwin":
+        return None
     with tempfile.TemporaryDirectory(prefix="skaz-ocr-") as tmp:
         path = Path(tmp) / "scan.png"
-        with Image.open(io.BytesIO(webp)) as scan:
-            scan.save(path, "PNG")
+        image.save(path, "PNG")
         commands: list[list[str]] = []
         if sys.platform == "darwin":
             commands.append(["/usr/bin/osascript", "-l", "JavaScript", "-e", _VISION, str(path)])
-        binary = shutil.which("tesseract")
         if binary:
-            commands.append([binary, str(path), "stdout", "--psm", "3"])
+            commands.append([binary, str(path), "stdout", "-l", "rus+eng", "--psm", "3"])
         for command in commands:
             try:
                 job = subprocess.run(command, capture_output=True, timeout=30, check=True)
-                return clean_invisible(job.stdout.decode("utf-8", "replace")).text.strip()
+                return job.stdout.decode("utf-8", "replace").strip()
             except (OSError, subprocess.SubprocessError):
                 continue
         return None
@@ -230,21 +272,14 @@ def _key(text: str) -> str:
     return "".join(text.casefold().split())
 
 
-def _read_text(data: bytes) -> tuple[PdfExtraction, dict[int, str | None]]:
-    extraction = extract_pdf(data)
-    recognized: dict[int, str | None] = {}
-    if extraction.scan_pages:
-        reader = open_pdf(data)
-        for number in extraction.scan_pages:
-            display, *comparisons = pdf_raster_inputs(reader, number)
-            with _PDFIUM_LOCK, pdfium.PdfDocument(display) as doc:
-                image = _bitmap(doc[0])
-                for comparison in comparisons:
-                    with pdfium.PdfDocument(comparison) as filtered:
-                        if _bitmap(filtered[0]).tobytes() != image.tobytes():
-                            raise PdfRejected(f"SKAZ can't faithfully read the scan on page {number}.")
-            recognized[number] = _ocr(_webp(image, photo=False))
-    return extraction, recognized
+def recognize_image(webp: bytes) -> str | None:
+    """Local recognition of the already verified, normalized material image."""
+    try:
+        with Image.open(io.BytesIO(webp)) as image:
+            image.thumbnail((MAX_PAGE_EDGE, MAX_PAGE_EDGE), Image.Resampling.LANCZOS)
+            return _ocr(image)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
 
 
 def _box(box: Box) -> str:
@@ -288,10 +323,10 @@ def _in_reading_order(blocks: list[CardBlock], width: float) -> list[CardBlock]:
 
 
 def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="skaz-pdf-visual") as work:
-        visual_task = work.submit(_visual_pages, data)
-        extraction, recognized = _read_text(data)
-        pages = visual_task.result()
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="skaz-pdf-text") as work:
+        text_task = work.submit(extract_pdf, data)
+        pages, recognized = _visual_pages(data, text_task, work)
+        extraction = text_task.result()
     title = escape(extraction.title or fallback)
     output = [
         f'<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>'
@@ -303,8 +338,12 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
     ]
     assets: dict[str, bytes] = {}
     paragraphs: list[Paragraph] = []
+    by_page: dict[int, list[Paragraph]] = {}
+    for paragraph in extraction.paragraphs:
+        if paragraph.page is not None:
+            by_page.setdefault(paragraph.page, []).append(paragraph)
     for number, page in enumerate(pages, 1):
-        source = [p for p in extraction.paragraphs if p.page == number]
+        source = by_page.get(number, [])
         output.append(
             f'<section data-page="{number}" data-width="{page.width}" data-height="{page.height}"'
             f' data-blocked="{int(page.blocked)}"><h2>Page {number}</h2>'
@@ -354,6 +393,7 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
                 if ocr is None:
                     output.append("<p>Text recognition is unavailable on this computer.</p>")
                 elif ocr:
+                    ocr = clean_invisible(ocr, page=number).text
                     transcript = [Paragraph(line, page=number) for line in ocr.splitlines() if line.strip()]
             if transcript:
                 output.append("<details><summary>Recognized text</summary>")

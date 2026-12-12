@@ -163,13 +163,16 @@ describe('V1 production bridge wiring — kbBridgeHandlers', () => {
     // Import admitted HEIC forces to_wiki: false even if caller passes true
     const heicPath = join(dir, 'sample-chart.heic');
     const heicSha = createHash('sha256').update(readFileSync(heicPath)).digest('hex');
-    const heicImport = await bridge.importSelection({ selectionId: 'sel-5', folderId: 'fld-1', toWiki: true });
+    const heicImport = await bridge.importSelection({
+      selectionId: 'sel-5', folderId: 'fld-1', toWiki: true, imageOcr: true,
+    });
     expect(heicImport).toMatchObject({ ok: true, status: 201 });
     const heicCallBody = fetchMock.mock.calls[1]?.[1]?.body;
     if (typeof heicCallBody !== 'string') { throw new Error('Expected a JSON HEIC import'); }
     const heicPayload: unknown = JSON.parse(heicCallBody);
     expect(heicPayload).toMatchObject({
       to_wiki: false,
+      image_ocr: true,
       selection_source: 'picker',
       expected_size: statSync(heicPath).size,
       expected_sha256: heicSha,
