@@ -11,6 +11,7 @@ than overwrite.
 """
 from __future__ import annotations
 
+import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -23,9 +24,11 @@ from ..index import indexer
 from ..index.scanner import read_page
 from ..library.fsio import write_atomic
 from ..library.library import Library
-from ..library.names import validate_name
+from ..library.names import numbered_name, validate_name
 from ..markdown.page import Block, PageDocument, PageFormatError, PageMeta, parse_page, render_page
+from ..markdown.text import name_key
 from ..service import KnowledgeService
+from ..store.records import PageRecord
 from .checks import CheckedBlock, connection_complete
 from .drafts import ConceptDraft, DraftSection, file_name
 from .jobs import IngestScope
@@ -104,20 +107,54 @@ class _Resolver:
     Notes page or a folder overview, which only restate their materials.
     """
 
-    def __init__(self, kb: KnowledgeService) -> None:
-        self.refs: dict[str, PageRef] = {}
-        for record in kb.pages(kind="concept"):
+    def __init__(self, concepts: Sequence[PageRecord]) -> None:
+        self.refs: dict[str, PageRef | None] = {}
+        self.current: dict[str, PageRef | None] = {}
+        for record in concepts:
             ref = PageRef(record.rel_path.removesuffix(".md"), record.title, record.id)
             for name in (record.title, record.original or "", *record.aliases):
                 if name.strip():
-                    self.refs.setdefault(match_key(name), ref)
+                    self._remember(self.refs, match_key(name), ref)
+
+    @staticmethod
+    def _remember(refs: dict[str, PageRef | None], key: str, ref: PageRef) -> None:
+        if refs.setdefault(key, ref) != ref:
+            refs[key] = None  # an ambiguous alias cannot safely supply a link
 
     def add(self, keys: set[str], ref: PageRef) -> None:
         for key in keys:
-            self.refs[key] = ref
+            self._remember(self.current, key, ref)
 
     def __call__(self, title: str) -> PageRef | None:
-        return self.refs.get(match_key(title))
+        key = match_key(title)
+        return self.current.get(key, self.refs.get(key))
+
+
+def _previous_concept(prior: Sequence[PageRecord], draft: ConceptDraft, name: str) -> PageRecord | None:
+    """Reuse this material's own page on retry, including a previously numbered homonym."""
+    for record in prior:
+        suffix = re.search(r" \(([0-9]{1,4})\)$", record.title)
+        if name_key(record.title) != name_key(name) and (
+            not suffix or name_key(record.title) != name_key(numbered_name(name, int(suffix[1])))
+        ):
+            continue
+        if match_key(record.title) == match_key(draft.display_title):
+            return record
+        # Sanitising two different titles can produce the same file name.
+        if match_key(draft.title) in {match_key(alias) for alias in record.aliases}:
+            return record
+    return None
+
+
+def _reserve_name(name: str, taken: set[str]) -> str:
+    """Reserve before rendering links so other drafts and files keep distinct targets."""
+    for number in range(1, 10_000):
+        candidate = numbered_name(name, number)
+        key = name_key(f"{candidate}.md")
+        if key not in taken:
+            taken.add(key)
+            return candidate
+    raise NameTaken()
 
 
 def _source_ref(library: Library, material_id: str, rel_dir: str | None) -> SourceRef:
@@ -203,18 +240,24 @@ class WikiWriter:
         library = self.kb.require()
         result = WriteResult()
         source = _source_ref(library, plan.material_id, plan.rel_dir)
-        resolve = _Resolver(self.kb)
+        concepts = self.kb.pages(kind="concept")
+        by_id = {page.id: page for page in concepts}
+        prior = [page for page in concepts if plan.material_id in page.sources]
+        resolve = _Resolver(concepts)
         concept_dir = library.page_directory("concept")
+        taken: set[str] = set()
         if plan.scope != "notes":
             concept_dir.mkdir(parents=True, exist_ok=True)
+            taken = {name_key(entry.name) for entry in concept_dir.iterdir()}
 
         # Final page for every concept: an existing page, or a new file name.
         targets: list[tuple[ConceptTarget, PageRef, Path]] = []
+        matched: dict[str, ConceptDraft] = {}
         for target in plan.concepts if plan.scope != "notes" else []:
-            record = self.kb.page_repo.get(target.page_id) if target.page_id else None
-            if record is not None:
-                path = library.root / record.rel_path
-                ref = PageRef(record.rel_path.removesuffix(".md"), record.title, record.id)
+            if target.page_id:
+                record = by_id.get(target.page_id)
+                if record is None:
+                    raise PageConflict("A matched concept changed during import. Retry the material.")
             else:
                 try:
                     name = validate_name(file_name(target.draft.display_title))
@@ -223,6 +266,18 @@ class WikiWriter:
                                           f"(“{target.draft.display_title[:60]}”).")
                     result.dropped["concept_bad_name"] += 1
                     continue
+                record = _previous_concept(prior, target.draft, name)
+            if record is not None:
+                path = library.root / record.rel_path
+                ref = PageRef(record.rel_path.removesuffix(".md"), record.title, record.id)
+                if record.id in matched:
+                    # A second rewrite would remove the first draft's contribution.
+                    matched[record.id].absorb(target.draft)
+                    resolve.add(target.draft.keys(), ref)
+                    continue
+                matched[record.id] = target.draft
+            else:
+                name = _reserve_name(name, taken)
                 path = concept_dir / f"{name}.md"
                 ref = PageRef(library.relative(path).removesuffix(".md"), name)
             resolve.add(target.draft.keys(), ref)
@@ -239,23 +294,23 @@ class WikiWriter:
             related = [found for found in (resolve(title) for title in draft.related)
                        if found is not None and found.target != ref.target]
             update = ConceptUpdate(plan.material_id, blocks, draft.all_aliases(), related)
-            existed = path.exists()
-            page_id = self._write_concept(library, path, draft, update, plan.language, result, plan.rel_dir)
+            page_id = self._write_concept(library, path, draft, update, plan.language, result, plan.rel_dir,
+                                          expected_id=ref.page_id)
             if page_id is None:
                 continue
             touched.append(path)
             result.blocks_written += len(blocks)
             written_refs.append(replace(ref, page_id=page_id))
-            if existed:
-                result.updated.append(draft.display_title)
+            if ref.page_id is not None:
+                result.updated.append(ref.title)
                 result.new_blocks[page_id] = [block.id for block in blocks]
             else:
-                result.created.append(draft.display_title)
+                result.created.append(ref.title)
 
         # Concept pages this material contributed to before but not in this run.
         written_ids = {ref.page_id for ref in written_refs}
-        for record in self.kb.pages(kind="concept") if plan.scope != "notes" else []:
-            if plan.material_id not in record.sources or record.id in written_ids:
+        for record in prior if plan.scope != "notes" else []:
+            if record.id in written_ids:
                 continue
             path = library.root / record.rel_path
 
@@ -285,8 +340,7 @@ class WikiWriter:
             note_refs = written_refs
             if plan.scope == "notes":
                 note_refs = [PageRef(page.rel_path.removesuffix(".md"), page.title, page.id)
-                             for page in self.kb.pages(kind="concept")
-                             if plan.material_id in page.sources]
+                             for page in prior]
             note_path, created = self._write_note(library, plan, source, sections, note_refs)
             result.note_created = created
             touched.append(note_path)
@@ -323,16 +377,19 @@ class WikiWriter:
         return result
 
     def _write_concept(self, library: Library, path: Path, draft: ConceptDraft, update: ConceptUpdate,
-                       language: str, result: WriteResult, rel_dir: str | None = None) -> str | None:
+                       language: str, result: WriteResult, rel_dir: str | None, *,
+                       expected_id: str | None) -> str | None:
         def build(document: PageDocument) -> PageDocument:
+            if expected_id and (document.meta.skaz_id != expected_id or document.meta.kind != "concept"):
+                raise PageConflict(f"“{path.stem}” changed during import. Retry the material.")
             return merge_concept(document, update, material_id=update.material_id,
                                  folders_of=self._folders_of, folders_body=self._folders_body,
                                  rel_dir=rel_dir)
 
-        if path.exists():
+        if expected_id is not None:
             try:
                 _rewrite(library, path, build)
-                return parse_page(path.read_text(encoding="utf-8")).meta.skaz_id
+                return expected_id
             except (PageFormatError, UnicodeDecodeError):
                 result.journal.append(
                     f"“{path.stem}” exists but is not a SKAZ page; the concept was skipped.")
@@ -343,12 +400,8 @@ class WikiWriter:
                         language=language)
         try:
             library.create_page(build(new_concept(meta)))
-        except NameTaken:
-            if path.exists():  # created by a parallel writer between the check and now: merge into it
-                return self._write_concept(library, path, draft, update, language, result, rel_dir)
-            result.journal.append(f"“{path.stem}” clashes with another page name; the concept was skipped.")
-            result.dropped["concept_name_taken"] += 1
-            return None
+        except NameTaken as error:
+            raise PageConflict(f"“{path.stem}” appeared during import. Retry the material.") from error
         return meta.skaz_id
 
     def _note_path(self, library: Library, plan: WritePlan, source: SourceRef) -> Path | None:
@@ -393,16 +446,14 @@ class WikiWriter:
         labels = INDEX_TITLES.get(language, INDEX_TITLES["en"])
         lines = ["# Index", ""]
         for kind in ("concept", "note", "folder", "analysis"):  # decks and tests: not the wiki (N4-7)
-            pages = self.kb.pages(kind=kind)
+            pages = self.kb.page_repo.index_entries(kind)
             if not pages:
                 continue
             lines.append(f"## {labels[kind]}")
             lines.append("")
-            for page in pages:
-                blocks = self.kb.page_repo.blocks(page.id)
-                first = next((block.text for block in blocks if block.kind == "from_source"), "")
+            for title, rel_path, first in pages:
                 summary = description(first)
-                link = f"[[{page.rel_path.removesuffix('.md')}|{page.title}]]"
+                link = f"[[{rel_path.removesuffix('.md')}|{title}]]"
                 lines.append(f"- {link} — {summary}" if summary else f"- {link}")
             lines.append("")
         write_atomic(library.wiki_dir / "index.md", ("\n".join(lines).rstrip() + "\n").encode("utf-8"))

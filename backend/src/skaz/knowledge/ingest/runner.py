@@ -42,6 +42,7 @@ from .jobs import CONTEXT_LIMIT, IngestScope, JobRepository, JobStep, agent_fail
 from .matching import (
     AgentNeeded,
     Candidate,
+    ConceptNames,
     MatchDecision,
     agent_choices,
     agent_decision,
@@ -713,7 +714,7 @@ class IngestRun:
                         if found is not None and not draft.add(found):
                             self._duplicates += 1
                     # Duplicate filter (WR3): a concept listed again merges into its draft.
-                    same = next((known for known in drafts if known.keys() & draft.keys()), None)
+                    same = draft.repeated_draft(drafts)
                     if same is not None:
                         self._duplicates += same.absorb(draft)
                     else:
@@ -740,11 +741,14 @@ class IngestRun:
         """The decision layer per concept first; the undecided ones go to the agent together."""
         decided: list[tuple[ConceptDraft, MatchDecision | None]] = []
         waiting: list[tuple[int, list[Candidate], str]] = []
+        names = None
         for draft in drafts:
             if not any(block.kind == "from_source" for block in draft.blocks):
                 self.report.stats.dropped["concept_without_source"] += 1
                 continue
-            candidates = await disk_call(find_candidates, self.kb, draft)
+            if names is None:
+                names = await disk_call(ConceptNames, self.kb)
+            candidates = await disk_call(find_candidates, self.kb, draft, names)
             decision = await decide_locally(draft, candidates, self.decisions)
             if isinstance(decision, AgentNeeded):
                 waiting.append((len(decided), candidates, decision.reason))

@@ -1,7 +1,7 @@
 """Which existing Concept page (if any) a new concept belongs to.
 
-Candidates come from titles/aliases (normalised: NFC, case, ё = е) and the
-page-title search. The decision is asked from the decision layer (D1); when it
+Candidates come from a snapshot of concept titles/aliases (normalised: NFC, case,
+ё = е). The decision is asked from the decision layer (D1); when it
 is absent or ``Undecided``, the writing agent is asked instead — the undecided concepts of a
 material together, in batches (``agent_choices``) — and the job journal says so. Nothing is picked
 silently.
@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from ..agents.prompting import untrusted_block
 from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer, Undecided
 from ..service import KnowledgeService
-from ..store.records import PageRecord
 from .drafts import ConceptDraft
 from .pages import description, match_key
 
@@ -34,38 +33,54 @@ class Candidate:
         return f"{self.title} (also: {names}): {self.summary}"
 
 
-def _related_names(keys: set[str], names: set[str]) -> bool:
-    """Same name, or one name inside the other (``энтропия`` / ``энтропия шеннона``)."""
-    if keys & names:
-        return True
-    return any(len(short) >= 3 and short in long
-               for key in keys for name in names
-               for short, long in ((key, name), (name, key)))
+class ConceptNames:
+    """One snapshot per material. Only the finalists need full records and statements."""
+
+    def __init__(self, kb: KnowledgeService) -> None:
+        self.by_name: dict[str, list[str]] = {}
+        self.titles: dict[str, list[str]] = {}
+        with kb.db.read() as connection:
+            rows = connection.execute(
+                "SELECT p.id, p.title, p.original, a.alias FROM pages p "
+                "LEFT JOIN aliases a ON a.page_id = p.id WHERE p.kind = 'concept' "
+                "ORDER BY p.title COLLATE NOCASE, p.id"
+            ).fetchall()
+        previous = None
+        for page_id, title, original, alias in rows:
+            if page_id != previous:
+                self.titles.setdefault(match_key(title), []).append(page_id)
+            names = (alias,) if page_id == previous else (title, original, alias)
+            for name in names:
+                if name:
+                    ids = self.by_name.setdefault(match_key(name), [])
+                    if not ids or ids[-1] != page_id:
+                        ids.append(page_id)
+            previous = page_id
+
+    def candidates(self, draft: ConceptDraft) -> list[str]:
+        # Keep the full title ahead of common aliases, even if more than five
+        # pages share one of those aliases. An alias is evidence, never a merge.
+        primary = [match_key(name) for name in (draft.display_title, draft.title, draft.original) if name]
+        keys = list(dict.fromkeys([*primary, *sorted(draft.keys())]))
+        found = dict.fromkeys(page_id for key in primary for page_id in self.titles.get(key, ()))
+        found.update(dict.fromkeys(page_id for key in keys for page_id in self.by_name.get(key, ())))
+        if len(found) < MAX_CANDIDATES:
+            for name, ids in self.by_name.items():
+                if any(((len(key) >= 3 or key in primary) and key in name)
+                       or (len(name) >= 3 and name in key) for key in keys):
+                    found.update(dict.fromkeys(ids))
+                    if len(found) >= MAX_CANDIDATES:
+                        break
+        return list(found)[:MAX_CANDIDATES]
 
 
-def find_candidates(kb: KnowledgeService, draft: ConceptDraft) -> list[Candidate]:
-    """Exact name matches first, then containing names and title-search hits; at most ``MAX_CANDIDATES``."""
-    keys = draft.keys()
-    pages = kb.pages(kind="concept")
-
-    def names(page: PageRecord) -> set[str]:
-        return {match_key(name) for name in (page.title, page.original or "", *page.aliases) if name.strip()}
-
-    exact = [page for page in pages if keys & names(page)]
-    found = {page.id: page for page in exact}
-    for page in pages:
-        if page.id not in found and _related_names(keys, names(page)):
-            found[page.id] = page
-    for query in (draft.title, draft.original or ""):
-        if not query.strip():
-            continue
-        for hit in kb.search(query, limit=MAX_CANDIDATES).pages:
-            if hit.kind == "concept" and hit.id not in found:
-                record = next((page for page in pages if page.id == hit.id), None)
-                if record is not None:
-                    found[record.id] = record
+def find_candidates(kb: KnowledgeService, draft: ConceptDraft,
+                    names: ConceptNames | None = None) -> list[Candidate]:
     candidates = []
-    for record in list(found.values())[:MAX_CANDIDATES]:
+    ids = (names or ConceptNames(kb)).candidates(draft)
+    for record in kb.page_repo.get_many(ids):
+        if record.kind != "concept":
+            continue  # a page can change while a decision is being made
         blocks = kb.page_repo.blocks(record.id)
         first = next((block.text for block in blocks if block.kind == "from_source"), "")
         candidates.append(Candidate(record.id, record.title, record.aliases, description(first, 200)))

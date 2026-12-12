@@ -67,11 +67,26 @@ class ConceptDraft:
             return f"{self.title} ({self.original})"
         return self.title
 
+    def primary_keys(self) -> set[str]:
+        return {match_key(name) for name in (self.title, self.display_title, self.original) if name}
+
     def keys(self) -> set[str]:
-        names = [self.title, self.display_title, *(self.aliases)]
-        if self.original:
-            names.append(self.original)
-        return {match_key(name) for name in names if name.strip()}
+        return self.primary_keys() | {match_key(alias) for alias in self.aliases if alias.strip()}
+
+    def repeated_draft(self, drafts: Sequence[ConceptDraft]) -> ConceptDraft | None:
+        """A shared alias alone cannot identify a concept, e.g. two meanings of 'ML'."""
+        primary = self.primary_keys()
+        keys = self.keys()
+        alternatives = []
+        for draft in drafts:
+            if self.original and draft.original and match_key(self.original) != match_key(draft.original):
+                continue
+            other = draft.primary_keys()
+            if primary & other:
+                return draft
+            if other & keys or primary & draft.keys():
+                alternatives.append(draft)
+        return alternatives[0] if len(alternatives) == 1 else None
 
     def all_aliases(self) -> list[str]:
         """Aliases for the page: the wiki-language title, the original and every synonym."""
@@ -92,8 +107,8 @@ class ConceptDraft:
         in order. Returns how many of ``other``'s statements were repeats merged into kept ones."""
         if not self.original and other.original:
             self.original = other.original
-        known = {match_key(alias) for alias in self.aliases}
-        for alias in other.aliases:
+        known = self.keys()
+        for alias in other.all_aliases():
             if match_key(alias) not in known:
                 known.add(match_key(alias))
                 self.aliases.append(alias)

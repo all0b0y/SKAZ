@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from ..ids import new_id, utc_now
@@ -287,6 +287,14 @@ class MaterialRepository:
         return found
 
 
+def _id_batches(connection: sqlite3.Connection, ids: list[str]) -> Iterator[tuple[str, list[str]]]:
+    """Bound each IN clause by the actual SQLite build and connection limit."""
+    size = min(900, connection.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER))
+    for start in range(0, len(ids), size):
+        batch = ids[start:start + size]
+        yield ",".join("?" * len(batch)), batch
+
+
 class PageRepository:
     def __init__(self, db: KnowledgeDatabase) -> None:
         self.db = db
@@ -321,14 +329,17 @@ class PageRepository:
         ids = [row["id"] for row in rows]
         if not ids:
             return []
-        marks = ",".join("?" * len(ids))
-        for table, column in (("page_folders", "folder_id"), ("page_sources", "material_id"),
-                              ("aliases", "alias")):
-            for row in connection.execute(
-                f"SELECT page_id, {column} AS value FROM {table} WHERE page_id IN ({marks}) ORDER BY rowid",
-                ids,
-            ):
-                lists[row["page_id"]][table].append(row["value"])
+        # A library can exceed SQLite's per-statement parameter limit. Keep each
+        # page in one batch so its folder, source and alias order stays intact.
+        for marks, batch in _id_batches(connection, ids):
+            for table, column in (("page_folders", "folder_id"), ("page_sources", "material_id"),
+                                  ("aliases", "alias")):
+                for row in connection.execute(
+                    f"SELECT page_id, {column} AS value FROM {table} "
+                    f"WHERE page_id IN ({marks}) ORDER BY rowid",
+                    batch,
+                ):
+                    lists[row["page_id"]][table].append(row["value"])
         return [
             PageRecord(
                 id=row["id"], kind=row["kind"], title=row["title"], rel_path=row["rel_path"],
@@ -358,6 +369,23 @@ class PageRepository:
             rows = connection.execute("SELECT * FROM pages WHERE id = ?", (page_id,)).fetchall()
             records = self._with_lists(connection, rows)
         return records[0] if records else None
+
+    def get_many(self, ids: list[str]) -> list[PageRecord]:
+        """Keep request order, including repeated IDs. Skip pages that disappeared."""
+        with self.db.read() as connection:
+            rows = [row for marks, batch in _id_batches(connection, list(dict.fromkeys(ids)))
+                    for row in connection.execute(f"SELECT * FROM pages WHERE id IN ({marks})", batch)]
+            records = {record.id: record for record in self._with_lists(connection, rows)}
+        return [records[key] for key in ids if key in records]
+
+    def index_entries(self, kind: str) -> list[tuple[str, str, str]]:
+        """Title, path and first source statement for one section of Wiki/index.md."""
+        with self.db.read() as connection:
+            return [(row[0], row[1], row[2] or "") for row in connection.execute(
+                "SELECT p.title, p.rel_path, (SELECT b.text FROM blocks b "
+                "WHERE b.page_id = p.id AND b.kind = 'from_source' ORDER BY b.ordinal LIMIT 1) "
+                "FROM pages p WHERE p.kind = ? ORDER BY p.title COLLATE NOCASE", (kind,)
+            )]
 
     def blocks(self, page_id: str) -> list[BlockRecord]:
         with self.db.read() as connection:
