@@ -40,7 +40,11 @@
 /* No highlight (N7 v2): the feedback is the globe turning once. */
 .kb-sbtn:hover { color: var(--kb-text); }
 .kb-sbtn:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 1px; }
-.kb-sbtn__label { color: var(--kb-text); }
+.kb-sbtn__label { color: var(--kb-text); overflow: hidden; text-overflow: ellipsis; }
+.kb-sbtn:has(.kb-sbtn__label) { min-width: 36px; }
+@media (max-width: 680px) {
+  .kb-sbtn:has(.kb-sbtn__label) { color: var(--kb-fx-accent); }
+}
 
 .kb-spanel {
   position: absolute; left: 8px; bottom: calc(100% + 8px); z-index: 30; width: min(440px, calc(100% - 16px));

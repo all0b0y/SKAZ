@@ -43,6 +43,7 @@ from skaz.knowledge.explore import register_notifications
 from skaz.knowledge.explore.jobs import SqliteJobStore
 from skaz.knowledge.explore.novelty import NoveltyUnavailable, WikiClaims
 from skaz.knowledge.explore.reading import ReadingDesk
+from skaz.knowledge.explore.rules import blocked_by_rules
 from skaz.knowledge.explore.service import OFF_TOPIC, ExploreFunnel
 from skaz.knowledge.markdown.source import FragmentInput, Origin
 from skaz.knowledge.permissions.search_rules import ActiveRules
@@ -631,6 +632,24 @@ async def test_n7_rules_and_explicit_dates(parts: SimpleNamespace) -> None:
     assert run.counters.after_rules == 1
     reasons = parts.jobs.results(run.id, "rules")
     assert '"search_rules"' in reasons["work-1"] and '"outside_dates"' in reasons["work-2"]
+
+
+def test_a_single_mirror_must_meet_both_domain_rules() -> None:
+    rules = ActiveRules(only=("example.org",), never=("blocked.example.org",))
+    blocked = KbScienceLocation(url="https://blocked.example.org/p", kind="publisher", open_access=False)
+    outside = KbScienceLocation(url="https://other.org/p", kind="open_page", open_access=True)
+    allowed = KbScienceLocation(url="https://archive.example.org/p", kind="open_page", open_access=True)
+    assert blocked_by_rules(work(1, locations=[blocked, outside]), rules)
+    assert not blocked_by_rules(work(2, locations=[blocked, outside, allowed]), rules)
+    assert blocked_by_rules(work(3), rules)
+    assert not blocked_by_rules(work(4), ActiveRules(never=rules.never))
+
+
+def test_empty_allowlist_hides_mirrors_and_implicit_arxiv_pages() -> None:
+    paper = work(1).model_copy(update={"arxiv_id": "1706.03762"})
+    assert not blocked_by_rules(paper, ActiveRules(only=("arxiv.org",)))
+    assert blocked_by_rules(paper, ActiveRules(only_empty=True))
+    assert blocked_by_rules(work(2), ActiveRules(only_empty=True))
 
 
 # -- free steps, Check novelty, reuse ----------------------------------------------------------------------

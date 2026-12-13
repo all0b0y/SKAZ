@@ -93,7 +93,8 @@ function hostOf(url: string): string {
 const covered = (host: string, sites: ReadonlyArray<string>) => !!host && sites.some((s) => host === s || host.endsWith(`.${s}`));
 
 /** N7 on a link the agent wrote: a Never site, or outside «only these sites» (an unclear host too). */
-export function ruledOut(url: string, rules: Pick<KbRulesInForce, 'never' | 'only'> | null | undefined): boolean {
+export function ruledOut(url: string, rules: Pick<KbRulesInForce, 'never' | 'only' | 'only_empty'> | null | undefined): boolean {
+  if (rules?.only_empty) { return true; }
   if (!rules || (!rules.never.length && !rules.only.length)) { return false; }
   const host = hostOf(url);
   return !host || covered(host, rules.never) || (rules.only.length > 0 && !covered(host, rules.only));
@@ -129,7 +130,7 @@ function questionBefore(messages: ReadonlyArray<KbMessage>, index: number): stri
 }
 
 /** ``rules``: the chat's rules in force — links the agent wrote to sites they rule out are only counted. */
-export function chatOverview(messages: ReadonlyArray<KbMessage>, rules?: Pick<KbRulesInForce, 'never' | 'only'> | null): ChatOverviewData {
+export function chatOverview(messages: ReadonlyArray<KbMessage>, rules?: Pick<KbRulesInForce, 'never' | 'only' | 'only_empty'> | null): ChatOverviewData {
   const seen = new Set<string>();
   const searches: Array<OvSearch> = [];
   const inMessages: Array<OvLink> = [];

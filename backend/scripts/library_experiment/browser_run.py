@@ -98,12 +98,13 @@ class Fixture:
     def chat(self, _chat):
         return ChatRules()
 
-    async def request(self, ref, query, *, browser=True):
-        assert browser
+    async def request(self, ref, query, *, browser_host):
+        assert browser_host in HOSTS
         now = utc_now()
         record = WebSearchRecord(
             id=new_id("search"), chat_id=ref.chat_id, message_id=ref.message_id, run_id=ref.run_id,
-            engine="codex", query=query.query, allowed_domains=query.allowed_domains, blocked_domains=(),
+            engine="codex", query=f"[{browser_host}] {query.query}",
+            allowed_domains=query.allowed_domains, blocked_domains=(),
             status="allowed", auto=True, reason=None, links=(), created_at=now, decided_at=now,
             rules=self.active(ref.chat_id),
         )

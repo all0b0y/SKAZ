@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Iterator
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -126,6 +127,34 @@ async def test_denial_and_invalid_inputs_cannot_reach_browser(browser: Browsing)
     assert (await browser.registry.call(WEB_READ_TOOL, {"url": PAGE})).is_error
     assert (await browser.registry.call(WEB_TOOL, {"query": "python"})).is_error
     assert not browser.desktop.requests and not browser.html_requests
+
+
+async def test_empty_list_blocks_search_and_previously_approved_reads(browser: Browsing) -> None:
+    saved = await browser.open_page()
+    browser.rules.set_global(WebRules(only_on=True))
+    before = len(browser.desktop.requests)
+    for site in ("web", "python"):
+        assert json.loads((await browser.search(site=site)).text)["status"] == "denied"
+        card = browser.records[-1]
+        assert card.rules and card.rules.only_empty
+        restored = browser.broker.get(card.id)
+        assert restored.rules and restored.rules.only_empty
+    assert (await browser.read()).is_error
+    assert (await browser.read(snapshot_id=saved["snapshot_id"])).is_error
+    assert (await browser.read(mode="html")).is_error
+    assert len(browser.desktop.requests) == before and not browser.html_requests
+
+
+async def test_scoped_web_query_and_result_match_the_approved_card(browser: Browsing) -> None:
+    browser.grant()
+    browser.rules.set_global(WebRules(only_on=True, only=("python.org",)))
+    browser.desktop.results["links"].append({"title": "not allowed", "url": OTHER})
+    for query in ("asyncio", "site:python.org asyncio"):
+        found = payload(await browser.search(query=query))
+        assert found["links"] == [{"title": "asyncio", "url": PAGE}]
+        assert browser.records[-1].query == "[duckduckgo.com] site:python.org asyncio"
+        sent = parse_qs(urlsplit(browser.desktop.requests[-1]["url"]).query)
+        assert sent == {"q": ["site:python.org asyncio"]}
 
 
 async def test_fixed_endpoints_and_empty_results(browser: Browsing) -> None:

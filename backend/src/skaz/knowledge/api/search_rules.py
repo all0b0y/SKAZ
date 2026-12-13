@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Request
 from ..chats.service import ChatService
 from ..errors import NotFound
 from ..permissions.search_rules import (
+    BadSite,
     ChatRules,
     SearchRulesStore,
     WebRules,
@@ -192,7 +193,9 @@ async def reset_chat_search_rules(chat_id: str, kb: KbDep, store: StoreDep) -> K
 async def search_everywhere_once(chat_id: str, kb: KbDep, store: StoreDep) -> KbChatSearchRules:
     """Only on the user's click: the next search of this chat is not limited to «only these sites»."""
     def lift() -> KbChatSearchRules:
-        chat_rules(kb, store, chat_id)
+        current = chat_rules(kb, store, chat_id)
+        if not current.active.only:
+            raise BadSite("Select at least one allowed site before requesting a one-time exception.")
         store.set_chat(chat_id, replace(store.chat(chat_id), everywhere_once=True))
         return chat_rules(kb, store, chat_id)
 

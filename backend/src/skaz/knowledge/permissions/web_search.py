@@ -20,11 +20,14 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
+from urllib.parse import quote_plus
+from weakref import WeakValueDictionary
 
 from ...native_io import disk_call
 from ..agents.web import WebLink, WebQuery, WebVerdict, clean_links
@@ -33,7 +36,7 @@ from ..ids import new_id
 from ..ids import utc_now as _now
 from ..store.database import KnowledgeDatabase
 from .broker import ALREADY, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
-from .search_rules import ActiveRules, engine_domains, restricted_query, screen
+from .search_rules import ActiveRules, covered, engine_domains, normalize_site, restricted_query, screen
 from .store import RunRef
 from .waits import RunWaits
 
@@ -49,6 +52,42 @@ DENIED = ("The user didn't allow this web search; nothing was sent. Don't search
           "the user asks — answer from the library or say what is missing.")
 CANCELLED = "The web search was cancelled; nothing was sent."
 SEARCH_FAILED = "Web search could not be completed. Check the search agent and try again."
+GENERAL_SEARCH = "duckduckgo.com"
+NO_SITES = "Only these sites is on, but there are no sites. Web access is blocked. Nothing was sent."
+_SITE_OPERATOR = re.compile(r"(?<![\w-])site:([^\s()]+)", re.IGNORECASE)
+
+
+def _browser_terms(text: str, host: str, rules: ActiveRules | None,
+                   allowed: tuple[str, ...]) -> tuple[str, str | None]:
+    """Build the actual public query before approval. Never send the user's Never list."""
+    if rules is None:
+        return text, None
+    if rules.only_empty:
+        return text, NO_SITES
+    if covered(host, rules.never):
+        return text, OUTSIDE_RULES
+    if host != GENERAL_SEARCH:
+        return text, None  # A direct site form receives plain terms and has its own host check.
+    if rules.hard:
+        for token in _SITE_OPERATOR.findall(text):
+            site = normalize_site(token)
+            if (not site or covered(site, rules.never)
+                    or (rules.only and not covered(site, rules.only))):
+                return text, OUTSIDE_RULES
+    if not allowed:
+        return text, None
+    # A site operator helps ranking. The independent filter on URLs is the hard boundary.
+    if len(allowed) == 1:
+        prefix = f"site:{allowed[0]}"
+        if text.lower().startswith(prefix + " "):
+            return text, None
+    else:
+        prefix = "(" + " OR ".join(f"site:{site}" for site in allowed) + ")"
+    scoped = f"{prefix} {text}"
+    if len(quote_plus(scoped)) + len("https://duckduckgo.com/?q=") > 4096:
+        return text, ("This list is too long for one search URL. Use an allowed site's direct "
+                      "search or narrow the list. Nothing was sent.")
+    return scoped, None
 #: Q1 n78 H-2: the agent's own search (Claude Code's WebSearch) under the user's hard search rules.
 NATIVE_HELD = ("The user's search rules (blocked sites or «only these sites») are on in this chat, so SKAZ "
                "doesn't use your own web search here: SKAZ couldn't remove the links they rule out before "
@@ -255,6 +294,7 @@ class WebSearchBroker:
         self._monotonic = monotonic
         self._started: dict[str, float] = {}
         self._execution_lock = asyncio.Lock()
+        self._once_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._futures: dict[str, asyncio.Future[WebSearchRecord]] = {}
         self.listeners: list[Listener] = []
 
@@ -292,28 +332,44 @@ class WebSearchBroker:
             raise NotFound("Web search not found.")
         return record
 
-    async def request(self, run: RunRef, query: WebQuery, *, browser: bool = False) -> WebSearchRecord:
-        now = self._clock()
+    async def request(self, run: RunRef, query: WebQuery, *,
+                      browser_host: str | None = None) -> WebSearchRecord:
         rules = await disk_call(self.rules, run.chat_id) if self.rules is not None else None
+        if rules and rules.everywhere_once and self.rules is not None:
+            # A concurrent call must see whether the first one was allowed before showing its card.
+            async with self._once_locks.setdefault(run.chat_id, asyncio.Lock()):
+                current = await disk_call(self.rules, run.chat_id)
+                return await self._request(run, query, current, browser_host)
+        return await self._request(run, query, rules, browser_host)
+
+    async def _request(self, run: RunRef, query: WebQuery, rules: ActiveRules | None,
+                       browser_host: str | None) -> WebSearchRecord:
+        now = self._clock()
         allowed, blocked = query.allowed_domains, query.blocked_domains
-        refused = False
+        refusal = NO_SITES if rules and rules.only_empty else None
         if rules is not None and query.searcher is None:
-            # The asking agent's own search filters by domain (Claude Code): the card shows what is sent.
             sent = engine_domains(rules, allowed, blocked)
-            allowed, blocked, refused = sent.allowed, sent.blocked, sent.refused
+            allowed, blocked = sent.allowed, sent.blocked
+            if sent.refused:
+                refusal = refusal or OUTSIDE_RULES
+        display = restricted_query(query.query, rules) if query.searcher is not None else query.query
+        if browser_host is not None:
+            terms, reason = _browser_terms(query.query, browser_host, rules, allowed)
+            display = f"[{browser_host}] {terms}"
+            refusal = refusal or reason
         search_id = new_id("web")
         call_id = query.call_id if query.searcher is None else None
         base = WebSearchRecord(
             id=search_id, chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
             engine=str(run.engine),
-            query=restricted_query(query.query, rules) if query.searcher is not None else query.query,
+            query=display,
             allowed_domains=allowed,
             blocked_domains=blocked, status="pending", auto=False, reason=None, links=(),
             created_at=now, decided_at=None, searcher=query.searcher,
             rules=None if rules is None or rules.empty else rules,
-            call_id=_browser_marker(search_id) if browser else call_id)
-        if refused:
-            record = replace(base, status="denied", auto=True, reason=OUTSIDE_RULES, decided_at=now)
+            call_id=_browser_marker(search_id) if browser_host is not None else call_id)
+        if refusal:
+            record = replace(base, status="denied", auto=True, reason=refusal, decided_at=now)
             await disk_call(self.store.add, record)
             log.info("Web search %s (%s) refused by the user's search rules", record.id, record.engine)
             self._notify(record)

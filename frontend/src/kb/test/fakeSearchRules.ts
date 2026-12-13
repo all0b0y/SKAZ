@@ -76,7 +76,9 @@ function view(w: FakeWorld, chatId: string, fail: (status: number, detail: strin
   const text = label(settings, chat);
   return {
     settings: structuredClone(settings), web: chat.web ? structuredClone(chat.web) : null,
-    active: { never, settings_never: [...settings.never], only: once ? [] : [...only], prefer: settings.beta ? [...lists.prefer] : [], origin: chat.web ? 'chat' : 'settings', everywhere_once: once },
+    active: { never, settings_never: [...settings.never], only: once ? [] : [...only],
+      ...(settings.beta && lists.only_on && !only.length && { only_empty: true }),
+      prefer: settings.beta ? [...lists.prefer] : [], origin: chat.web ? 'chat' : 'settings', everywhere_once: once },
     sources_only: chat.sources_only, sources: chat.sources.map(ref), excluded: chat.excluded.map(ref),
     everywhere_once: chat.everywhere_once, differs: text !== null, label: text,
     sources_since: chat.sources_since ?? null,

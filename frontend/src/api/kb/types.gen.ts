@@ -2268,6 +2268,7 @@ export interface KbRulesInForce {
   prefer: Array<string>;
   origin: "settings" | "chat";
   everywhere_once: boolean;
+  only_empty?: boolean;
 }
 
 /** One batch of a job. Continue starts the next batch; ``total_used`` spans all batches. */

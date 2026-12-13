@@ -348,7 +348,7 @@ def web_search_part(record: WebSearchRecord) -> KbWebSearchPart:
 def rules_in_force(rules: ActiveRules) -> KbRulesInForce:
     return KbRulesInForce(never=list(rules.never), settings_never=list(rules.settings_never),
                           only=list(rules.only), prefer=list(rules.prefer), origin=rules.origin,
-                          everywhere_once=rules.everywhere_once)
+                          everywhere_once=rules.everywhere_once, only_empty=rules.only_empty)
 
 
 def question_part(record: QuestionRecord) -> KbQuestionPart:

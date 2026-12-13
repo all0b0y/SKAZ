@@ -3,8 +3,8 @@
 * Already in the library — the N2 duplicate rule (``sources/duplicates.py``): same DOI or address.
 * Date window — the user's window, or the default: Continues look back to when the source was added
   (at least 12 months, never before the source was published); Branches and Search look back 12 months.
-* N7 search rules — a work whose every page is on a Never site, or (with «only these sites») none of
-  whose pages is on an allowed site, is left out.
+* N7 search rules — at least one page of a work must meet all active domain restrictions.
+  Metadata without a page can stay when there is no allowlist.
 """
 
 from __future__ import annotations
@@ -116,10 +116,15 @@ def _period_end(year: int, month: int | None) -> date:
 def blocked_by_rules(work: KbScienceWork, rules: ActiveRules | None) -> bool:
     if rules is None or not rules.hard:
         return False
-    hosts = [host for host in (host_of(url) for url in _page_urls(work)) if host]
-    if rules.only and not any(covered(host, rules.only) for host in hosts):
+    if rules.only_empty:
         return True
-    return bool(hosts) and all(covered(host, rules.never) for host in hosts)
+    hosts = [host for host in (host_of(url) for url in _page_urls(work)) if host]
+    if not hosts:
+        return bool(rules.only)
+    return not any(
+        (not rules.only or covered(host, rules.only)) and not covered(host, rules.never)
+        for host in hosts
+    )
 
 
 def _page_urls(work: KbScienceWork) -> Iterable[str]:

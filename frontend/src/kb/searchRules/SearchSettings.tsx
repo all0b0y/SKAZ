@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useServices } from '../state/context';
 import { Switch } from '../ui';
-import { EMPTY_RULES, SiteList, searchSettingsStore, useSearchSettings } from './sites';
+import { EMPTY_RULES, OnlySitesNote, SiteList, searchSettingsStore, useSearchSettings } from './sites';
 
 /**
  * N7 · Settings → Search (the last section of the menu): the global rules every chat starts from.
@@ -54,8 +54,9 @@ export function SearchRowList({ id }: { id: SearchRowId }) {
   return (
     <div className="kb-srow__below" aria-busy={saving || undefined}>
       {list}
+      {id === 'search-only' && <OnlySitesNote rules={rules} />}
       {id === 'search-prefer' && (
-        <p className="kb-srow__hint">Google Scholar can’t be searched directly — its results aren’t in the agents’ web search. Scientific sites such as arxiv.org, semanticscholar.org or pubmed.ncbi.nlm.nih.gov work.</p>
+        <p className="kb-srow__hint">Google Scholar can’t be searched directly. For scientific articles, try arxiv.org or pubmed.ncbi.nlm.nih.gov. Some sites require cookies or sign-in.</p>
       )}
       {id === 'search-never' && error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
     </div>

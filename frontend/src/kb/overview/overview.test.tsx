@@ -67,6 +67,8 @@ describe('chat overview model', () => {
     expect(data.inMessagesHidden).toBe(2);
     const only = chatOverview(messages(), { ...active, never: [], only: ['arxiv.org'] });
     expect(only.inMessages.map((l) => l.site)).toEqual(['github.com']);
+    const empty = chatOverview([...messages(), extra], { never: [], only: [], only_empty: true });
+    expect(empty.inMessages.map((l) => l.by)).toEqual(['you']);
   });
 
   it('used: cited with counts and the first message; looked at; added by you', () => {

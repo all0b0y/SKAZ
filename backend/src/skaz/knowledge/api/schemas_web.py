@@ -31,6 +31,7 @@ class KbRulesInForce(BaseModel):
     origin: Literal["settings", "chat"]
     #: «Search everywhere once» lifted «only these sites» for this search.
     everywhere_once: bool
+    only_empty: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class KbHiddenSite(BaseModel):

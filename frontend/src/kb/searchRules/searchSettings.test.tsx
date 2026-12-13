@@ -82,10 +82,14 @@ describe('Settings → Search (N7)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Search' }));
     const only = row(dialog, 'Only these sites');
     await user.click(await within(only).findByRole('button', { name: 'Add site' }));
+    expect(only).toHaveTextContent('Web search is blocked until you add a site');
+    expect(only).toHaveTextContent('DuckDuckGo');
+    expect(only).toHaveTextContent('Explore uses OpenAlex separately');
     await user.type(within(only).getByRole('textbox', { name: 'Add to only these sites' }), 'https://www.Example.org/evidence');
     await user.click(within(dialog).getByRole('heading', { name: 'Search', level: 3 }));
     await waitFor(() => expect(lastPut(fake.calls)).toHaveProperty('only', ['example.org']));
     expect(within(only).getByText('example.org')).toBeInTheDocument();
+    expect(only).not.toHaveTextContent('Web search is blocked');
     await user.click(within(dialog).getByRole('button', { name: 'Close' }));
     const reopened = await openSettings();
     await user.click(within(reopened).getByRole('button', { name: 'Search' }));
@@ -187,7 +191,7 @@ describe('Settings → Search (N7)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Search' }));
     const beta = row(dialog, 'Beta search features');
     expect(within(beta).getByRole('switch', { name: 'Beta search features' })).not.toBeChecked();
-    expect(within(beta).getByText('When off, these rules are paused for new searches. Your lists are kept.')).toBeInTheDocument();
+    expect(within(beta).getByText(/Switching off pauses these rules and keeps your lists/)).toBeInTheDocument();
     expect(row(dialog, 'Blocked sites')).toBeInTheDocument();
     expect(within(dialog).queryByRole('group', { name: 'Only these sites' })).toBeNull();
     expect(within(dialog).queryByRole('group', { name: 'Preferred sites' })).toBeNull();

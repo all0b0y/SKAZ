@@ -15,12 +15,11 @@ from ...native_io import disk_call
 from ..agents.tools import ToolContext, ToolInputError
 from ..agents.web import WebLink, WebQuery, clean_links, link_host, query_problem
 from ..sources.fetch import public_name
-from .search_rules import ActiveRules, SearchRulesStore, active_rules, normalize_site, screen
+from .search_rules import ActiveRules, SearchRulesStore, active_rules, covered, normalize_site, screen
 from .store import RunRef
 from .web_evidence import discussion_hint
-from .web_search import CANCELLED, DENIED, OUTSIDE_RULES, WebSearchBroker, WebSearchRecord
+from .web_search import CANCELLED, DENIED, GENERAL_SEARCH, WebSearchBroker, WebSearchRecord
 
-GENERAL_SEARCH = "duckduckgo.com"
 SEARCH_HOSTS = frozenset({
     GENERAL_SEARCH, "docs.python.org", "en.wikipedia.org", "ru.wikipedia.org", "arxiv.org",
     "pubmed.ncbi.nlm.nih.gov", "www.rfc-editor.org", "docs.djangoproject.com", "developer.mozilla.org",
@@ -67,13 +66,24 @@ class BrowserPolicy:
         requested = ActiveRules(only=record.allowed_domains, never=record.blocked_domains)
         return record.rules, current, requested
 
-    def _running(self, ref: RunRef, record: WebSearchRecord, site: str) -> tuple[ActiveRules | None, ...]:
+    def _running(self, ref: RunRef, record: WebSearchRecord, site: str, *,
+                 sending: bool = False) -> tuple[ActiveRules | None, ...]:
         latest = self.broker.store.get(record.id)
         if (self.runs(ref.run_id) != ref or latest is None or latest.chat_id != ref.chat_id
                 or latest.status != "allowed" or latest.execution != "running"):
             raise ToolInputError(ENDED)
         rules = self._checks(latest)
-        if not _allowed(site, rules):
+        if _host(site) == GENERAL_SEARCH:
+            # Only constrains *sources*. The search intermediary is disclosed on the card
+            # and can be blocked explicitly. Do not issue a stale, broader approved query.
+            if any(r and (r.only_empty or covered(GENERAL_SEARCH, r.never)) for r in rules):
+                raise ToolInputError(OUTSIDE)
+            current = rules[1]
+            if sending and current:
+                before = latest.rules or ActiveRules()
+                if current.only != before.only or current.never != before.never:
+                    raise ToolInputError("Website rules changed. Nothing was sent. Start a new search.")
+        elif not _allowed(site, rules):
             raise ToolInputError(OUTSIDE)
         return rules
 
@@ -87,14 +97,11 @@ class BrowserPolicy:
         if problem := query_problem(query):
             raise ToolInputError(problem)
         terms = query.strip()
-        if not _allowed(site_url, (await disk_call(self.rules.active, ref.chat_id),)):
-            return {"status": "denied", "message": OUTSIDE_RULES}
-        # BB displays the query alone. Include the recipient there for both approval surfaces.
         domains = () if host == GENERAL_SEARCH else (host,)
-        request = WebQuery("skaz_web_search", f"[{host}] {terms}", allowed_domains=domains)
+        request = WebQuery("skaz_web_search", terms, allowed_domains=domains)
         try:
             async with asyncio.timeout(self.approval_timeout_s):
-                record = await self.broker.request(ref, request, browser=True)
+                record = await self.broker.request(ref, request, browser_host=host)
         except TimeoutError:
             return {"status": "cancelled", "message": "Search approval expired. Nothing was sent."}
         if record.status == "denied":
@@ -102,8 +109,11 @@ class BrowserPolicy:
         if record.status != "allowed" or await self.broker.started(record.id) is None:
             return {"status": "cancelled", "message": CANCELLED}
         try:
-            await disk_call(self._running, ref, record, site_url)
-            results = await execute(terms)
+            prefix = f"[{host}] "
+            if not record.query.startswith(prefix):
+                raise ToolInputError(OUTSIDE)
+            await disk_call(self._running, ref, record, site_url, sending=True)
+            results = await execute(record.query[len(prefix):])
             rules = await disk_call(self._running, ref, record, site_url)
             links = clean_links([link for link in results if (target := _host(link.url))
                                  and (host == GENERAL_SEARCH or target == host)])

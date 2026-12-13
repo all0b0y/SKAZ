@@ -171,7 +171,11 @@ function EverywhereOnce({ chatId, part }: { chatId: string; part: KbWebSearchPar
   // Q1 n78 L-7: also on a search the rules blocked outright (every site asked was outside them).
   const nothing = (part.status === 'allowed' && part.execution === 'done' && part.links.length === 0)
     || (part.status === 'denied' && part.auto);
-  if (!part.rules?.only.length || !nothing) { return null; }
+  if (!nothing) { return null; }
+  if (part.rules?.only_empty) {
+    return <p className="kb-spanel__note">The allowed list is empty. Add a site in the chat’s search rules to enable web search.</p>;
+  }
+  if (!part.rules?.only.length) { return null; }
   const lift = async () => {
     setState('busy');
     setError(null);

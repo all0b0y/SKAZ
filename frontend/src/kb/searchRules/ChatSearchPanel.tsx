@@ -12,7 +12,7 @@ import { chatSearchRules, resetChatSearchRules, saveChatSearchRules, saveSearchS
 import type { KbChatSearchRules, KbSourceRef } from '../api/searchRules';
 import { useServices } from '../state/context';
 import { Button, Icon, IconButton, Segmented, Switch } from '../ui';
-import { full, fullSettings, SEARCH_SETTINGS_CHANGED, SiteList, searchSettingsChanged, searchSettingsStore } from './sites';
+import { full, fullSettings, OnlySitesNote, SEARCH_SETTINGS_CHANGED, SiteList, searchSettingsChanged, searchSettingsStore } from './sites';
 import type { SearchSettings, WebRules } from './sites';
 
 /**
@@ -133,15 +133,27 @@ function newChatRules(settings: SearchSettings, changes: KbChatSearchRules | nul
   const lists = own ?? settings;
   const sources = changes?.sources ?? [];
   const excluded = changes?.excluded ?? [];
-  const only = settings.beta && own?.only_on ? own.only.length : 0;
   const sourcesOnly = changes?.sources_only ?? false;
   const changed = own && visibleWebDiffers(own, settings);
-  const label = sourcesOnly || only ? `Only these · ${sources.length + only}`
+  const label = sourcesOnly ? `Only these · ${sources.length}`
     : excluded.length ? `${excluded.length} excluded` : changed ? 'Changed' : null;
   return { settings, web: own, active: { never: [...new Set([...settings.never, ...(own?.never ?? [])])],
+    ...(settings.beta && lists.only_on && !lists.only.length && { only_empty: true }),
     settings_never: settings.never, only: settings.beta && lists.only_on ? lists.only : [], prefer: settings.beta ? lists.prefer : [],
     origin: own ? 'chat' : 'settings', everywhere_once: false }, sources_only: sourcesOnly, sources,
     excluded, everywhere_once: false, differs: label !== null, label, sources_since: null };
+}
+
+/** Inherited web limits are visible, but do not make a chat differ from Settings. */
+function buttonLabel(rules: KbChatSearchRules | null) {
+  if (!rules) { return null; }
+  const web = full(rules.web ?? rules.settings);
+  if (!rules.settings.beta || !web.only_on) { return rules.label; }
+  const count = web.only.length;
+  const scope = count ? `Only ${count} ${count === 1 ? 'site' : 'sites'}` : 'Web blocked';
+  const library = rules.sources_only ? `Library · ${rules.sources.length}`
+    : rules.excluded.length ? `${rules.excluded.length} excluded` : null;
+  return library ? `${library} / ${scope}` : scope;
 }
 
 export function ChatSearchButton({ chatId }: { chatId: string | null }) {
@@ -206,13 +218,14 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
   }, [open]);
 
   // Named without «sources»: the answer's own «Sources» buttons keep their name to themselves.
-  const name = rules?.label ? `Search rules for this chat: ${rules.label}` : 'Search rules for this chat';
+  const label = buttonLabel(rules);
+  const name = label ? `Search rules for this chat: ${label}` : 'Search rules for this chat';
   return (
     <>
-      <button ref={button} type="button" className="kb-sbtn" aria-label={name} aria-expanded={open} aria-haspopup="dialog"
+      <button ref={button} type="button" className="kb-sbtn" aria-label={name} title={name} aria-expanded={open} aria-haspopup="dialog"
         onClick={() => { setTurns((n) => n + 1); setOpen((v) => !v); }}>
         <Icon name="web" size={16} play={turns} />
-        {rules?.label && <span className="kb-sbtn__label">{rules.label}</span>}
+        {label && <span className="kb-sbtn__label">{label}</span>}
       </button>
       {open && rules && (
         <SearchPanel chatId={chatId} rules={rules} panelRef={panel} onSaved={(next) => {
@@ -238,32 +251,33 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
   onSaved: (rules: KbChatSearchRules) => void; onClose: () => void;
 }) {
   const { client } = useServices();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(rules));
-  /** Q1 n78 M-8: the web lists are sent only when the user touched them (or the chat has its own) —
-   *  never a copy of Settings that would pin them on the chat. */
-  const [webTouched, setWebTouched] = useState(false);
-  const webTouchedRef = useRef(false);
-  const [busy, setBusy] = useState<'save' | 'global' | 'reset' | null>(null);
+  // Only override fields the user edited. Restoring global lists must keep unsaved library and site
+  // choices, and saving a library-only edit must not pin a copy of Settings onto this chat.
+  const [edits, setEdits] = useState<Partial<Omit<Draft, 'web'>> & { web?: Partial<WebRules> }>({});
+  const draft = useMemo(() => {
+    const original = draftOf(rules);
+    return { ...original, ...edits, web: { ...original.web, ...edits.web } };
+  }, [rules, edits]);
+  const webTouched = !!edits.web;
+  const [busy, setBusy] = useState<'save' | 'global' | 'reset' | 'enable' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panel = panelRef;
-  useEffect(() => {
-    setDraft((current) => {
-      const next = draftOf(rules);
-      if (!webTouchedRef.current) {
-        return next;
-      }
-      return { ...next, web: { ...next.web, only_on: current.web.only_on, only: current.web.only, prefer: current.web.prefer } };
-    });
-  }, [rules]);
   useEffect(() => { panel.current?.focus(); }, [panel]);
 
   const settings = fullSettings(rules.settings);
   const changed = draft.sourcesOnly || draft.excluded.length > 0 || visibleWebDiffers(draft.web, settings);
-  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
-  const setWeb = (patch: Partial<WebRules>) => {
-    webTouchedRef.current = true;
-    setWebTouched(true);
-    setDraft((d) => ({ ...d, web: { ...d.web, ...patch } }));
+  const set = (patch: Partial<Omit<Draft, 'web'>>) => setEdits((d) => ({ ...d, ...patch }));
+  const setWeb = (patch: Partial<WebRules>) => setEdits((d) => ({ ...d, web: { ...d.web, ...patch } }));
+  const enableLists = async () => {
+    const store = searchSettingsStore(client);
+    setBusy('enable');
+    setError(null);
+    try {
+      await store.getState().save({ beta: true });
+      setError(store.getState().error);
+    } finally {
+      setBusy(null);
+    }
   };
 
   const run = useCallback(async (kind: 'save' | 'global' | 'reset') => {
@@ -271,10 +285,6 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
       && !Array.from(panel.current.querySelectorAll<HTMLInputElement>('input')).every((field) => field.reportValidity())) { return; }
     setBusy(kind);
     setError(null);
-    if (kind === 'reset') {
-      webTouchedRef.current = false;
-      setWebTouched(false);
-    }
     try {
       if (!chatId) {
         let global = settings;
@@ -291,6 +301,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
           sources_only: kind === 'reset' ? false : draft.sourcesOnly,
           sources: kind === 'reset' ? [] : draft.sources, excluded: kind === 'reset' ? [] : draft.excluded });
         onSaved(next);
+        if (kind === 'reset') { setEdits({}); }
         if (kind !== 'reset') {
           onClose();
         }
@@ -303,6 +314,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
           excluded: draft.excluded.map((s) => s.id), as_global: kind === 'global',
         });
       onSaved(next);
+      if (kind === 'reset') { setEdits({}); }
       if (kind === 'global') {
         void searchSettingsStore(client).getState().load();
         searchSettingsChanged();
@@ -364,12 +376,19 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
             </>
           )}
         </section>
-        {settings.beta && (
+        {settings.beta ? (
           <section className="kb-spanel__group" aria-label="Web · only these sites">
             <h4 className="kb-spanel__title">Web · only these sites
               <Switch label="Web · only these sites" checked={draft.web.only_on} onChange={(on) => setWeb({ only_on: on })} />
             </h4>
             <SiteList label="Only these sites" sites={draft.web.only} dim={!draft.web.only_on} onChange={(only) => setWeb({ only })} />
+            <OnlySitesNote rules={draft.web} />
+          </section>
+        ) : (
+          <section className="kb-spanel__group" aria-label="Web search lists">
+            <h4 className="kb-spanel__title">Web search lists</h4>
+            <p className="kb-spanel__note">Turning on Beta search features immediately restores saved “Only these sites” and “Preferred sites” rules across all chats. Blocked sites stay blocked.</p>
+            <Button size="sm" disabled={!!busy} busy={busy === 'enable'} onClick={() => void enableLists()}>Enable site lists for all chats</Button>
           </section>
         )}
         <section className="kb-spanel__group" aria-label="Never search">

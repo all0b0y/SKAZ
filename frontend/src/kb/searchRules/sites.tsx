@@ -55,6 +55,23 @@ export function sitesShort(sites: ReadonlyArray<string>, shown = 1): string {
   return `${sites.slice(0, shown).join(', ')} +${sites.length - shown}`;
 }
 
+/** The list controls the sources a chat can use. A general search still sends terms to a search engine. */
+export function OnlySitesNote({ rules }: { rules: WebRules }) {
+  return (
+    <>
+      {rules.only_on && !rules.only.length && (
+        <p className="kb-sites__problem" role="status">Web search is blocked until you add a site or turn off this limit.</p>
+      )}
+      <p className="kb-spanel__note">
+        This limit covers web results and pages the chat can read, including subdomains.
+        General search sends your query and the allowed domains to DuckDuckGo using <code>site:</code>.
+        Block duckduckgo.com to allow only direct searches on supported sites.
+        Explore uses OpenAlex separately.
+      </p>
+    </>
+  );
+}
+
 export interface SiteListProps {
   /** Accessible name of the list («Blocked sites»). */
   label: string;
@@ -143,7 +160,7 @@ export interface SearchSettingsState {
   error: string | null;
   saving: boolean;
   load: () => Promise<void>;
-  save: (next: SearchSettings) => Promise<void>;
+  save: (next: SearchSettings | { beta: true }) => Promise<void>;
 }
 
 const stores = new WeakMap<KbClient, StoreApi<SearchSettingsState>>();
@@ -188,11 +205,15 @@ export function searchSettingsStore(client: KbClient): StoreApi<SearchSettingsSt
       save: async (next) => {
         const version = ++revision;
         ++readVersion;
-        const wanted = { never: [...next.never], only_on: next.only_on, only: [...next.only], prefer: [...next.prefer], beta: next.beta };
-        set({ rules: wanted, saving: true, error: null });
+        // A chat can enable the global feature without writing any of its own or stale global lists.
+        // Show the restored lists only once the server has confirmed this change.
+        const snapshot = 'never' in next
+          ? { never: [...next.never], only_on: next.only_on, only: [...next.only], prefer: [...next.prefer], beta: next.beta }
+          : null;
+        set({ rules: snapshot ?? get().rules, saving: true, error: null });
         writes = writes.then(async () => {
           try {
-            confirmed = fullSettings(await saveSearchSettings(client, wanted));
+            confirmed = fullSettings(await saveSearchSettings(client, snapshot ?? next));
             if (version === revision) {
               set({ rules: confirmed, saving: false });
               searchSettingsChanged();

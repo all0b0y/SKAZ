@@ -147,6 +147,20 @@ async def set_settings(env: Env, **rules: Any) -> dict[str, Any]:
     return data
 
 
+async def test_empty_only_list_is_a_hard_stop_even_with_a_chat_grant(env: Env) -> None:
+    await set_settings(env, only_on=True, only=[])
+    chat_id = await env.chat("codex")
+    url = f"/kb/chats/{chat_id}/search-rules"
+    assert (await env.client.get(url)).json()["active"]["only_empty"] is True
+    assert (await env.client.post(f"{url}/everywhere-once")).status_code == 422
+    env.runtime.kb_web.store.grant(chat_id, "2026-01-01T00:00:00Z")
+    await env.send(chat_id)
+    await finished(env.runtime.kb_chats)
+    assert not env.codex_search.calls
+    card, = await env.parts(chat_id)
+    assert card["status"] == "denied" and card["rules"]["only_empty"]
+
+
 async def test_links_outside_the_rules_never_reach_the_agent_and_are_counted_on_the_card(env: Env) -> None:
     await set_settings(env, never=["pinterest.com"], only_on=True, only=["arxiv.org", "semanticscholar.org"],
                        prefer=["arxiv.org"])

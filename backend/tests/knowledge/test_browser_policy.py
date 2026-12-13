@@ -134,8 +134,9 @@ async def test_general_search_checks_provider_results_and_new_rules(chat: Browse
     chat.grant()
     chat.rules.set_global(WebRules(only_on=True, only=("nasa.gov",)))
     result = await chat.policy.search(CONTEXT, DDG, "moon", chat.execute)
-    assert result["status"] == "denied" and not chat.terms
-    chat.rules.set_global(WebRules(only_on=True, only=("duckduckgo.com", "nasa.gov"),
+    assert chat.terms == ["site:nasa.gov moon"]
+    assert [link["url"] for link in result["links"]] == [OTHER]
+    chat.rules.set_global(WebRules(only_on=True, only=("nasa.gov",),
                                    never=("blocked.nasa.gov",)))
     chat.links.append(WebLink("blocked", "https://blocked.nasa.gov"))
     result = await chat.policy.search(CONTEXT, DDG, "moon", chat.execute)
@@ -148,6 +149,59 @@ async def test_general_search_checks_provider_results_and_new_rules(chat: Browse
         await chat.policy.approved(CONTEXT, OTHER)
 
 
+async def test_approved_query_is_scoped_and_excludes_blocked_siblings(chat: BrowserChat) -> None:
+    chat.rules.set_global(WebRules(only_on=True, only=("nasa.gov", "arxiv.org", "example.org"),
+                                   never=("example.org", "private.nasa.gov")))
+    chat.links.extend([WebLink("spoof", "https://badnasa.gov/"),
+                       WebLink("blocked", "https://private.nasa.gov/page"),
+                       WebLink("child", "https://science.nasa.gov/moon"),
+                       WebLink("paper", "https://arxiv.org/abs/1")])
+    task = asyncio.create_task(chat.policy.search(CONTEXT, DDG, "moon", chat.execute))
+    await asyncio.wait_for(chat.asked.wait(), 3)
+    card = chat.records[0]
+    expected = "(site:nasa.gov OR site:arxiv.org) moon"
+    assert card.query == f"[duckduckgo.com] {expected}" and not chat.terms
+    await chat.broker.decide(card.id, "allow")
+    result = await task
+    assert chat.terms == [expected]
+    assert [link["url"] for link in result["links"]] == [
+        OTHER, "https://science.nasa.gov/moon", "https://arxiv.org/abs/1"]
+    assert result["hidden_by_rules"] == 3
+
+
+async def test_new_only_list_before_approval_cannot_send_an_old_query(chat: BrowserChat) -> None:
+    task = asyncio.create_task(chat.policy.search(CONTEXT, DDG, "moon", chat.execute))
+    await asyncio.wait_for(chat.asked.wait(), 3)
+    chat.rules.set_chat("chat", ChatRules(web=WebRules(only_on=True, only=("nasa.gov",))))
+    await chat.broker.decide(chat.records[0].id, "allow")
+    with pytest.raises(ToolInputError, match="rules changed"):
+        await task
+    assert not chat.terms
+
+
+async def test_rejected_search_has_a_card_without_network_traffic(chat: BrowserChat) -> None:
+    chat.grant()
+    chat.rules.set_global(WebRules(only_on=True, only=("nasa.gov",)))
+    for site, query in ((DOCS, "moon"), (DDG, "site:outside.org moon")):
+        assert (await chat.policy.search(CONTEXT, site, query, chat.execute))["status"] == "denied"
+        assert chat.records[-1].auto and chat.records[-1].browser
+    chat.rules.set_global(WebRules(only_on=True, only=("python.org",), never=("duckduckgo.com",)))
+    assert (await chat.policy.search(CONTEXT, DDG, "moon", chat.execute))["status"] == "denied"
+    assert not chat.terms
+    assert (await chat.policy.search(CONTEXT, DOCS, "asyncio", chat.execute))["links"]
+    assert chat.terms == ["asyncio"]
+
+
+async def test_one_shot_cannot_be_spent_by_two_parallel_searches(chat: BrowserChat) -> None:
+    chat.grant()
+    chat.rules.set_global(WebRules(only_on=True, only=("nasa.gov",)))
+    chat.rules.set_chat("chat", ChatRules(everywhere_once=True))
+    results = await asyncio.gather(*(chat.policy.search(CONTEXT, DDG, "moon", chat.execute)
+                                     for _ in range(4)))
+    assert chat.terms.count("moon") == 1 and chat.terms.count("site:nasa.gov moon") == 3
+    assert sorted(len(result["links"]) for result in results) == [1, 1, 1, 2]
+
+
 async def test_one_shot_applies_only_to_approved_search_and_respects_never(chat: BrowserChat) -> None:
     chat.grant()
     chat.rules.set_global(WebRules(only_on=True, only=("arxiv.org",), never=("nasa.gov",)))
@@ -156,8 +210,8 @@ async def test_one_shot_applies_only_to_approved_search_and_respects_never(chat:
     assert [link["url"] for link in result["links"]] == [PAGE]
     assert not chat.rules.chat("chat").everywhere_once
     assert (await chat.policy.approved(CONTEXT, PAGE)).id == chat.records[-1].id
-    assert (await chat.policy.search(CONTEXT, DDG, "moon", chat.execute))["status"] == "denied"
-    assert chat.terms == ["asyncio"]
+    assert not (await chat.policy.search(CONTEXT, DDG, "moon", chat.execute))["links"]
+    assert chat.terms == ["asyncio", "site:arxiv.org moon"]
 
 
 async def test_navigation_requires_exact_root_same_chat_same_https_origin(chat: BrowserChat) -> None:

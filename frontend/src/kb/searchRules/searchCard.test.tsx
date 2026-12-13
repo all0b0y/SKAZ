@@ -43,6 +43,14 @@ async function open(w: FakeWorld) {
 }
 
 describe('Search card with the user’s rules (N7)', () => {
+  it('explains an empty allowlist without offering a one-time unrestricted search', async () => {
+    const { centre } = await open(world([part('web-empty', {
+      status: 'denied', auto: true, browser: true, searcher: null, rules: { ...RULES, only_empty: true },
+    })]));
+    expect(await within(centre()).findByText(/The allowed list is empty/)).toBeInTheDocument();
+    expect(within(centre()).queryByRole('button', { name: 'Search everywhere once' })).toBeNull();
+  });
+
   it('shows the rules in force and where they come from while it asks', async () => {
     const { centre } = await open(world([part('web-1')], true));
     const card = await within(centre()).findByRole('region', { name: 'Codex wants to search the web' });

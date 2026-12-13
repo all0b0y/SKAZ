@@ -66,7 +66,10 @@ def normalize_site(text: object) -> str | None:
     raw = text.strip().lower()
     if not raw or len(raw) > 300 or any(char.isspace() for char in raw):
         return None
-    raw = (urlsplit(raw).hostname or "") if "://" in raw else raw.split("/", 1)[0].split(":", 1)[0]
+    try:
+        raw = (urlsplit(raw).hostname or "") if "://" in raw else raw.split("/", 1)[0].split(":", 1)[0]
+    except ValueError:
+        return None
     raw = unicodedata.normalize("NFKC", raw).translate(_DOTS).lower()
     raw = raw.removeprefix("*.").removeprefix(".").rstrip(".").removeprefix("www.")
     try:
@@ -211,20 +214,22 @@ class ActiveRules:
     everywhere_once: bool = False
     #: Never sites that came from Settings (a chat can't lift them; the card marks them).
     settings_never: tuple[str, ...] = field(default=(), compare=False)
+    #: An enabled, empty allowlist must never silently open the entire web.
+    only_empty: bool = False
 
     @property
     def empty(self) -> bool:
-        return not (self.never or self.only or self.prefer or self.everywhere_once)
+        return not (self.hard or self.prefer or self.everywhere_once)
 
     @property
     def hard(self) -> bool:
         """A Never site or «only these sites» is in force (Prefer is only a hint)."""
-        return bool(self.never or self.only)
+        return bool(self.never or self.only or self.only_empty)
 
     def to_json(self) -> dict[str, Any]:
         return {"never": list(self.never), "only": list(self.only), "prefer": list(self.prefer),
                 "origin": self.origin, "everywhere_once": self.everywhere_once,
-                "settings_never": list(self.settings_never)}
+                "settings_never": list(self.settings_never), "only_empty": self.only_empty}
 
     @classmethod
     def from_json(cls, data: object) -> ActiveRules | None:
@@ -236,6 +241,7 @@ class ActiveRules:
                    prefer=sites(_list(data.get("prefer")), strict=False),
                    origin="chat" if origin == "chat" else "settings",
                    everywhere_once=data.get("everywhere_once") is True,
+                   only_empty=data.get("only_empty") is True,
                    settings_never=sites(_list(data.get("settings_never")), strict=False))
 
 
@@ -245,7 +251,7 @@ def restricted_query(query: str, rules: ActiveRules | None) -> str:
     Site tokens express search intent, not the hard boundary: screen() still filters every result.
     Keep raw-query validation separate: generated operators can legitimately exceed its length cap.
     """
-    if rules is None or not rules.hard:
+    if rules is None or not rules.hard or rules.only_empty:
         return query
     restrictions: list[str] = []
     if rules.only:
@@ -263,6 +269,7 @@ def active_rules(settings: WebRules, chat: ChatRules | None, *, beta: bool = Fal
     only = lists.only if beta and lists.only_on else ()
     once = bool(chat is not None and chat.everywhere_once and only)
     return ActiveRules(never=never, only=() if once else only, prefer=lists.prefer if beta else (),
+                       only_empty=beta and lists.only_on and not lists.only,
                        origin="chat" if own is not None else "settings", everywhere_once=once,
                        settings_never=settings.never)
 
@@ -286,7 +293,7 @@ def screen(links: Sequence[WebLink], rules: ActiveRules | None) -> Screened:
     hidden: dict[str, int] = {}
     for link in links:
         host = host_of(link.url)
-        if ((not host and rules.hard) or covered(host, rules.never)
+        if (rules.only_empty or (not host and rules.hard) or covered(host, rules.never)
                 or (rules.only and not covered(host, rules.only))):
             site = host.removeprefix("www.") or "?"
             hidden[site] = hidden.get(site, 0) + 1
@@ -315,6 +322,8 @@ def engine_domains(rules: ActiveRules, asked_allowed: Sequence[str],
     be sent; SKAZ's own screening of the results still removes it from the card."""
     allowed = sites(asked_allowed, strict=False)
     blocked = sites(asked_blocked, strict=False)
+    if rules.only_empty:
+        return EngineDomains(refused=True)
     if rules.only:
         chosen = tuple(site for site in allowed if covered(site, rules.only)) if allowed else rules.only
         chosen = tuple(site for site in chosen if not covered(site, rules.never))
@@ -328,6 +337,9 @@ def engine_domains(rules: ActiveRules, asked_allowed: Sequence[str],
 #: The agent's instructions on the chat's rules (part of the web instruction text: a change reaches a
 #: live session as a note, ``chats.live.context_note``).
 def rules_instructions(rules: ActiveRules) -> str:
+    if rules.only_empty:
+        return ("<search_rules>Web access is blocked. The user enabled Only these sites with no "
+                "sites selected. Use the library or explain what evidence is missing.</search_rules>")
     if not (rules.never or rules.only or rules.prefer):
         return ""
     lines = ["Search rules the user set (SKAZ keeps them in code: links outside them are removed from "
