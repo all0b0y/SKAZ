@@ -12,6 +12,8 @@ export interface SkazMcpGrant {
   port: number;
   expiresAtMs: number;
   grant: string;
+  /** Private dispatch-hook credential. It must never enter the provider's MCP configuration. */
+  dispatchKey: string;
   humanizerEnabled?: boolean;
 }
 
@@ -79,6 +81,7 @@ function readRecord(file: string) {
       port: 'port' in record ? record.port : undefined,
       expiresAtMs: 'expiresAtMs' in record ? record.expiresAtMs : undefined,
       grant: 'grant' in record ? record.grant : undefined,
+      dispatchKey: 'dispatchKey' in record ? record.dispatchKey : undefined,
       humanizerEnabled: 'humanizerEnabled' in record && record.humanizerEnabled === true,
     };
   } finally { closeSync(fd); }
@@ -86,11 +89,11 @@ function readRecord(file: string) {
 
 /** Returns whether BB must reconnect to pick up a changed address, credential or tuple. */
 export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolean {
-  const { threadId, projectId, hostId, providerId, port, expiresAtMs, grant, humanizerEnabled = false } = record;
+  const { threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled = false } = record;
   if (!ID.test(threadId) || !ID.test(projectId) || !ID.test(hostId) || !isBbProviderId(providerId)
     || !Number.isSafeInteger(port) || port < 1024 || port > 65_535
     || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now() || !TOKEN.test(grant)
-    || typeof humanizerEnabled !== 'boolean') {
+    || !TOKEN.test(dispatchKey) || dispatchKey === grant || typeof humanizerEnabled !== 'boolean') {
     throw new Error('Invalid SKAZ MCP grant');
   }
   const file = grantPath(dataDir, threadId, true);
@@ -99,9 +102,9 @@ export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolea
   const changed = !previous || previous.threadId !== threadId || previous.projectId !== projectId
     || previous.hostId !== hostId || previous.providerId !== providerId || previous.port !== port || previous.grant !== grant
     || (previous.humanizerEnabled === true) !== humanizerEnabled;
-  if (!changed && previous?.expiresAtMs === expiresAtMs) { return false; }
+  if (!changed && previous?.expiresAtMs === expiresAtMs && previous.dispatchKey === dispatchKey) { return false; }
   const temporary = `${file}.${randomUUID()}.tmp`;
-  const contents = JSON.stringify({ threadId, projectId, hostId, providerId, port, expiresAtMs, grant, humanizerEnabled });
+  const contents = JSON.stringify({ threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled });
   const fd = openSync(temporary, 'wx', 0o600);
   try {
     try { writeFileSync(fd, contents); } finally { closeSync(fd); }

@@ -6,6 +6,7 @@ import { readBbChatPage, readTurnOutcomes } from './chatPages';
 import type { ChatSendRecord, ChatSendStore } from './chatOutbox';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread, ChatSdkTimeline } from './chatSdk';
 import { isReservation, projectChatRows, timelineMessageIdentities } from './chatTimeline';
+import { projectMaterialActivity } from './materialActivity';
 
 const HOLD_MS = 100 * 365 * 24 * 60 * 60 * 1000;
 const PERMISSION_MODE = 'accept-edits' as const;
@@ -205,6 +206,15 @@ export function createBbChatService(options: BbChatServiceOptions) {
     }
   }
 
+  async function confirmDispatch(conn: BbChatSession, binding: BbChatBinding, messageId: string) {
+    // Manual sends bypass message.dispatch. A queued or failed send must leave the active
+    // answer's budget alone. Once BB confirms delivery, never offer to resend on an ACK failure.
+    try {
+      checkCurrent(conn);
+      await bindings.dispatched(binding, messageId);
+    } catch { /* The previous read limit continues to apply if the backend is unavailable. */ }
+  }
+
   async function reserve(request: BbChatSend, conn: BbChatSession, row: ChatSendRecord, bound: BbChatBinding | null, plannedProvider: BbChatProvider) {
     const threads = conn.client.threads;
     if (bound) {
@@ -346,7 +356,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const target = { threadId, queuedMessageId: row.queuedId };
     const item = (await threads.queuedMessages.list({ threadId })).find((entry) => entry.id === target.queuedMessageId);
     if (!item) { return result(row, 'uncertain'); }
-    await bindings.authorize(bound, request.requestId);
+    await bindings.authorize(bound);
     checkCurrent(conn);
     const input: Array<ChatSdkPrompt> = [
       { type: 'text', text: request.input.text.trim() ? request.input.text : 'Review the attached material.' },
@@ -368,6 +378,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
         row.phase = 'queued';
       }
       outbox.save(row);
+      if (row.phase === 'sent') { await confirmDispatch(conn, bound, request.requestId); }
       return result(row, row.phase);
     } catch { return result(row, 'uncertain'); }
   }
@@ -434,6 +445,12 @@ export function createBbChatService(options: BbChatServiceOptions) {
       resolveAnswerParts: raw || !bindings.resolveAnswerParts ? undefined
         : (answers) => bindings.resolveAnswerParts?.(row, answers) ?? Promise.resolve([]),
     });
+    if (!raw && bindings.visibleActivity) {
+      // Activity metadata is optional. A failed lookup must not block the answer.
+      await projectMaterialActivity(threads, threadId, timeline.maxSeq, messages,
+        (refs) => bindings.visibleActivity?.(row, refs) ?? Promise.resolve([]))
+        .catch(() => undefined);
+    }
     const last = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
     const text = last?.parts.find((part) => part.type === 'text');
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
@@ -510,7 +527,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       const fingerprint = createHash('sha256').update(JSON.stringify(request)).digest('hex');
       return sameRequest(request.requestId, fingerprint, () => exclusive(request.chatId, () => handleBound(request, raw)));
     }
-    if (request.op === 'archive' || request.op === 'restore') {
+    if (request.op === 'archive' || request.op === 'restore' || request.op === 'queueSend' || request.op === 'queueDelete') {
       return exclusive(request.chatId, () => handleBound(request, raw));
     }
     return handleBound(request, raw);
@@ -548,7 +565,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
         if (!target || target.messageId !== request.messageId) {
           return fail('BB_RETRY_UNAVAILABLE', 'Only the current failed message can be retried.');
         }
-        await bindings.authorize(row, randomUUID());
+        await bindings.authorize(row);
         await threads.retry({ threadId, turnRequestId: target.turnRequestId });
         break;
       }
@@ -586,8 +603,16 @@ export function createBbChatService(options: BbChatServiceOptions) {
           await threads.queuedMessages.delete(target);
           break;
         }
-        await bindings.authorize(row, randomUUID());
+        // BB's explicit Send now deliberately bypasses message.dispatch. Use the same
+        // receipt on retries, even if the original release reply was lost.
+        const receiptId = item.content.find((part) => part.type === 'text' && part.visibility === 'agent-only'
+          && part.text?.startsWith('SKAZ transport receipt '))?.text?.slice('SKAZ transport receipt '.length);
+        await bindings.authorize(row);
+        checkCurrent(conn);
         const reply = await threads.queuedMessages.send({ ...target, mode: 'auto' });
+        if (reply.delivery === 'sent') {
+          await confirmDispatch(conn, row, receiptId ?? createHash('sha256').update(item.id).digest('hex'));
+        }
         return { kind: 'done', delivery: reply.delivery };
       }
     }

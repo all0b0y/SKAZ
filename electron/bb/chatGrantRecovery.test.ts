@@ -43,7 +43,7 @@ function profile() {
 const filename = (threadId: string) => `${createHash('sha256').update(threadId).digest('hex')}.json`;
 const grantFor = (threadId: string) => ({
   threadId, projectId: binding.project_id, hostId, providerId: binding.provider_id, port: oldPort,
-  expiresAtMs: Date.now() + 100_000, grant: oldGrant,
+  expiresAtMs: Date.now() + 100_000, grant: oldGrant, dispatchKey: 'c'.repeat(43),
 });
 const receipt = (id: string) => JSON.stringify([{ type: 'text', text: `SKAZ transport receipt ${id}`, visibility: 'agent-only' }]);
 
@@ -109,7 +109,7 @@ it('cold-start stages the new C3 grant for the one live matching queue row', asy
   request
     .mockResolvedValueOnce(library)
     .mockResolvedValueOnce({ bindings: [binding] })
-    .mockResolvedValueOnce({ binding, port, activation_id: 'activation-new', humanizer_enabled: false,
+    .mockResolvedValueOnce({ binding, port, activation_id: 'activation-new', dispatch_key: 'd'.repeat(43), humanizer_enabled: false,
       expires_at_ms: Date.now() + 90_000, url: `http://127.0.0.1:${port}/kb/mcp/bb/${nativeThread}`, grant: activeGrant })
     .mockResolvedValueOnce(library);
   const host = { port };
@@ -122,7 +122,9 @@ it('cold-start stages the new C3 grant for the one live matching queue row', asy
   expect(activations[0]?.[2]).toMatchObject({ thread_id: nativeThread, chat_id: binding.chat_id,
     expected_scope_revision: binding.scope_revision });
   const grants = join(dataDir, 'skaz-mcp-grants');
-  expect(JSON.parse(readFileSync(join(grants, filename(nativeThread)), 'utf8'))).toMatchObject({ port, grant: activeGrant });
+  expect(JSON.parse(readFileSync(join(grants, filename(nativeThread)), 'utf8'))).toMatchObject({
+    port, grant: activeGrant, dispatchKey: 'd'.repeat(43),
+  });
   expect(existsSync(join(grants, filename(foreignThread)))).toBe(false);
   const queue = new DatabaseSync(join(dataDir, 'bb.db'), { readOnly: true });
   try { expect(queue.prepare('SELECT count(*) AS count FROM queued_thread_messages').get()).toEqual({ count: 3 }); }

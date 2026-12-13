@@ -350,7 +350,8 @@ TIME_WINDOW_RULES = (
     "with one line \"Looking at YYYY–YYYY\" (by default the last three years up to now) — the user can "
     "change it with one click. Split the answer: first \"From YYYY–YYYY sources\" (only sources whose date "
     "you know is inside the window), then the rest, marked as older or undated. If little is recent, say "
-    "so plainly."
+    "so plainly. This reporting window is not a freshness guarantee. Apply it to current overviews, "
+    "respect an explicit historical date and keep short answers concise."
 )
 #: N7-5, the web part: told only where SKAZ holds web searches.
 TIME_WINDOW_WEB = (

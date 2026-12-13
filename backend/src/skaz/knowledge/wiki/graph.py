@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import chain
 
 from ..ingest.pages import NAV_CONCEPTS_ID, NAV_FOLDERS_ID, NAV_RELATED_ID
 from ..markdown.text import name_key
@@ -196,6 +197,35 @@ class GraphIndex:
                 "ORDER BY src_id,dst_id,kind", (page_id, page_id, page_id)
             )
             return [Edge(*row) for row in rows]
+
+    def read_incident(self, page_id: str) -> list[Edge]:
+        """Agent read. Until the next graph refresh, resolve pending changes without publishing them."""
+        with self.db.read() as connection:
+            if connection.execute("SELECT 1 FROM graph_dirty LIMIT 1").fetchone() is None:
+                return self.incident(page_id)  # Same lock. No pending updates to publish.
+            page = connection.execute("SELECT rel_path,title FROM pages WHERE id=?", (page_id,)).fetchone()
+            if page is None:
+                return []
+            # A changed name may affect a link from an unchanged page. Re-resolve those links too.
+            path, title = page[0].removesuffix(".md"), name_key(page[1])
+            paths: dict[str, str] = {}
+            titles: dict[str, str | None] = {}
+            for item, rel_path, label, kind in connection.execute("SELECT id,rel_path,title,kind FROM pages"):
+                paths[rel_path.removesuffix(".md")] = item
+                if kind not in ("deck", "test"):
+                    key = name_key(label)
+                    titles[key] = None if key in titles else item
+            saved = connection.execute(
+                "SELECT source,target,title_key,kind,block_id,ordinal FROM graph_refs "
+                "WHERE source NOT IN graph_dirty AND (source=? OR target=? OR title_key=?)",
+                (page_id, path, title),
+            )
+            result: dict[tuple[str, str, str], Edge] = {}
+            for source, target, key, role, block, _ in chain(saved, _references(connection)):
+                dest = paths.get(target) or titles.get(key)
+                if dest and source != dest and page_id in (source, dest):
+                    result.setdefault((source, dest, role), Edge(source, dest, role, source, block))
+            return [result[key] for key in sorted(result)]
 
     def graph(self, folder_id: str | None = None) -> Graph:
         with self.db.read() as connection:

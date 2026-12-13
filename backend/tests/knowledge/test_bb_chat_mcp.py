@@ -227,6 +227,11 @@ async def test_citations_resolve_only_current_bound_sources_and_rules(
         "material_id": include, "seg": 1, "available": True, "material_title": "Visible",
         "start_ms": 0, "end_ms": 1000, "page": None, "quote": None, "index": None,
     }]
+    hits = [*refs, {"material_id": include}, {"material_id": exclude}, {"material_id": include, "seg": 99}]
+    anonymous = await client.post(f"{CONTROL}/material-activity", json={**fields, "refs": hits})
+    assert anonymous.status_code == 401
+    visible = await _control(client, "material-activity", {**fields, "refs": hits})
+    assert sorted(visible.json()) == [1, 4]
     await _control(client, "archive", fields)
     assert (await _control(client, "citations", {**fields, "refs": refs})).json() == response.json()
 

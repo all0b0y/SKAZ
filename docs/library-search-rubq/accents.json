@@ -1,0 +1,24 @@
+{
+  "description": "First grep pattern, identical order, 8 results. Remove U+0301 in corpus only.",
+  "n": 100,
+  "questions_with_accented_gold": 33,
+  "hits_original": 59,
+  "hits_without_acute": 66,
+  "paired_without_vs_original": {
+    "n": 100,
+    "wins": 7,
+    "losses": 0,
+    "ties": 93,
+    "mcnemar_exact_p": 0.015625
+  },
+  "gained": [
+    397,
+    593,
+    600,
+    2028,
+    6064,
+    6214,
+    6458
+  ],
+  "lost": []
+}

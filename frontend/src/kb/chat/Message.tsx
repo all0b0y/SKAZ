@@ -305,6 +305,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
       {/* Stage 6 B3: the agent's work (thinking line, live timer, a chip per tool call) folds into
           `N tool calls · M failed` after the answer. */}
       <ThoughtLine message={message} inlineTools={inlineTools}
+        cited={sources.list.filter((source) => source.quotes.some((cite) => cite.available)).length}
         head={empty && message.state === 'streaming' ? waitingFor ?? 'Writing an answer…' : null} />
       {textOnly && <TextOnlyDisclosure visible />}
       {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}

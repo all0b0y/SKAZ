@@ -89,6 +89,9 @@ const TOOL_ICON: ReadonlyArray<[string, IconName]> = [
   ['skaz_wiki_index', 'wiki'],
   ['skaz_read_page', 'concept'],
   ['skaz_search', 'search'],
+  ['skaz_grep', 'search'],
+  ['skaz_neighbors', 'graph'],
+  ['skaz_research_status', 'search'],
   ['skaz_read_material', 'materials'],
   ['skaz_list_materials', 'materials'],
   ['skaz_list_folders', 'folder'],
@@ -290,12 +293,29 @@ function EarlierCallsGroup({
   );
 }
 
+/** Counts are cumulative in completion order, which can differ from the tool row order. */
+function materialProgress(message: KbMessage, cited: number) {
+  let found: number | undefined;
+  let read: number | undefined;
+  for (const part of message.parts) {
+    if (part.type !== 'tool' || part.status !== 'done') { continue; }
+    if (typeof part.found_materials === 'number') { found = Math.max(found ?? 0, part.found_materials); }
+    if (typeof part.read_materials === 'number') { read = Math.max(read ?? 0, part.read_materials); }
+  }
+  if (found === undefined && read === undefined && !cited) { return null; }
+  const facts = [];
+  if (found !== undefined) { facts.push(`${found} found`); }
+  if (read !== undefined) { facts.push(`${read} read`); }
+  if (cited || message.state === 'done') { facts.push(`${cited} cited`); }
+  return <div className="kb-thought__materials">Materials · {facts.join(' · ')}</div>;
+}
+
 /**
  * The agent's work above an answer. `head` is the thinking line's words (shown while the answer has
  * nothing to read yet), or null; the row itself (nodes + live timer) stays while the answer streams.
  */
-export function ThoughtLine({ message, head, inlineTools = false }: {
-  message: KbMessage; head: string | null; inlineTools?: boolean;
+export function ThoughtLine({ message, head, inlineTools = false, cited = 0 }: {
+  message: KbMessage; head: string | null; inlineTools?: boolean; cited?: number;
 }) {
   const calls = inlineTools ? [] : callStates(message.parts, message.state);
   const { n, failed } = inlineTools ? { n: 0, failed: 0 } : activityCounts(message.parts);
@@ -319,7 +339,8 @@ export function ThoughtLine({ message, head, inlineTools = false }: {
     const id = setTimeout(foldAway, FOLD_UNMOUNT_MS);
     return () => clearTimeout(id);
   }, [unfolded, kept, level]);
-  if (!working && n === 0) { return null; }
+  const progress = materialProgress(message, cited);
+  if (!working && n === 0) { return progress; }
   const arrived = !working && clock.wasWorking;
   const workedMs = 'work_duration_ms' in message && typeof message.work_duration_ms === 'number'
     ? message.work_duration_ms : null;
@@ -341,6 +362,7 @@ export function ThoughtLine({ message, head, inlineTools = false }: {
           {calls.length > 0 && <Icon name="chevronDown" size={12} className={`kb-thought__chev${open ? ' is-open' : ''}`} />}
         </Summary>
       )}
+      {progress}
       <div className="kb-thought__fold" data-open={unfolded ? 'true' : 'false'} {...(unfolded ? {} : INERT)}
         onTransitionEnd={(e) => { if (e.target === e.currentTarget && !unfolded) { foldAway(); } }}>
         <div className="kb-thought__inner">

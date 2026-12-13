@@ -132,16 +132,16 @@ def web_support(engine: object, searcher: str | None = None) -> WebSupport:
     return WebSupport(False, UNKNOWN_REASON)
 
 
-WEB_ON = (
-    "Web search: you may use WebSearch when the library doesn't answer, or the user needs current or "
-    "outside facts. SKAZ shows each query to the user before it is sent, and the user may deny it. "
-    + _QUERY_RULES
+_WEB_WHEN = (
+    "Prefer library evidence that covers the relevant period. An old or undated snapshot may need "
+    "a current external check for changing facts. Search online for an explicit web request, current "
+    "information or a gap requiring outside evidence. Honor restrictions to the user's materials. "
+    "SKAZ shows each query to the user and asks for permission unless already granted for this chat. "
 )
+WEB_ON = "Web search: you may use WebSearch. " + _WEB_WHEN + _QUERY_RULES
 WEB_TOOL_ON = (
     "Web search: you have no web search of your own; the only way to search the web is the SKAZ tool "
-    "skaz_web_search, when the library doesn't answer or the user needs current or outside facts. SKAZ "
-    "shows each query to the user before anything is sent, and the user may deny it; the tool returns "
-    "the result links. " + _QUERY_RULES
+    "skaz_web_search. It returns result links. " + _WEB_WHEN + _QUERY_RULES
 )
 WEB_OFF = "You can't search the web in this chat. If the user needs it, say so plainly."
 

@@ -558,7 +558,7 @@ class SourceService:
             return self._existing(duplicate)
         origin = Origin.model_validate(
             {"type": "url", "url": address, "final_url": fetched.url, "content_type": content_type,
-             "sha256": digest}
+             "sha256": digest, "fetched_at": utc_now()}
         )
         if content_type == "application/pdf" or (
             content_type in ("", "application/octet-stream") and fetched.body.startswith(b"%PDF-")

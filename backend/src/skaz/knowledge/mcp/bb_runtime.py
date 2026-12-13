@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...native_io import disk_call
+from ..agents.library_reads import MAX_LIBRARY_READS
 from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, ToolRegistry
 from ..chats.wiki_fix import FIX_TOOL
 from ..errors import LibraryUnavailable, NotFound
@@ -34,6 +35,7 @@ class BbGrant:
     activation_id: str
     expires_at_ms: int
     grant: str = field(repr=False)
+    dispatch_key: str = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class _Session:
     activation_id: str
     expires_at_ms: int
     grant: str = field(repr=False)
+    dispatch_key: str = field(repr=False)
 
 
 def _wall_time_ms() -> int:
@@ -64,6 +67,7 @@ class BbChatMcp:
         self._me_tools: frozenset[str] = frozenset()
         registry = ToolRegistry(kb)
         registry.scope = self._tool_scope
+        registry.library_reads.persistent = self._reserve_read
         self.server = McpServer(registry, self._tokens)
 
     def register_wiki_tools(self, tools: tuple[SkazTool, ...]) -> None:
@@ -147,15 +151,19 @@ class BbChatMcp:
     def activate(self, request: BbActivate) -> BbGrant:
         now = self._clock_ms()
         with self._lock:
-            for session in tuple(self._sessions.values()):
-                if session.expires_at_ms <= now:
-                    self._forget(session.activation_id)
             with self.bindings.kb.db.write() as connection:
                 bound = self.bindings.resolve(connection, request)
                 activation_id, expires = self._obtain_activation(connection, request, bound, now)
+                if request.dispatch_message_id is not None:
+                    self._dispatch(connection, activation_id, request.dispatch_message_id, now)
+            for session in tuple(self._sessions.values()):
+                replaced = (session.thread.chat_id == request.chat_id
+                            and session.activation_id != activation_id)
+                if replaced or session.expires_at_ms <= now:
+                    self._forget(session.activation_id)
             live = self._sessions.get(activation_id)
             if live is None or self._tokens.resolve(live.grant) is None:
-                self._tokens.revoke_run(activation_id)
+                self.server.revoke_run(activation_id)
                 tool_names = frozenset(TOOL_NAMES) | self._web_tools | self._me_tools | self._wiki_fix_tools
                 # The existing folder inventory is library-wide metadata. Restricted
                 # chats use the scoped material/wiki inventory instead.
@@ -165,9 +173,9 @@ class BbChatMcp:
                     tool_names |= self._wiki_tools
                 token = self.server.issue_mcp_token(McpRunScope(activation_id, tool_names))
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
-                live = _Session(thread, activation_id, expires, token)
+                live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
                 self._sessions[activation_id] = live
-            return BbGrant(bound.binding, activation_id, expires, live.grant)
+            return BbGrant(bound.binding, activation_id, expires, live.grant, live.dispatch_key)
 
     def _forget(self, activation_id: str) -> None:
         self._sessions.pop(activation_id, None)
@@ -190,8 +198,10 @@ class BbChatMcp:
     def _active(self, activation_id: str, *, thread_id: str | None = None) -> ResolvedBinding | None:
         with self._lock:
             session = self._sessions.get(activation_id)
-            if (session is None or (thread_id is not None and session.thread.thread_id != thread_id)
-                    or self._clock_ms() >= session.expires_at_ms):
+            if session is None or (thread_id is not None and session.thread.thread_id != thread_id):
+                return None
+            if self._clock_ms() >= session.expires_at_ms:
+                self._forget(activation_id)
                 return None
             try:
                 with self.bindings.kb.db.read() as connection:
@@ -199,12 +209,14 @@ class BbChatMcp:
                         "SELECT scope_revision FROM bb_chat_activations WHERE id = ? AND revoked = 0",
                         (activation_id,),
                     ).fetchone()
-                    if active is None:
-                        return None
-                    resolved = self.bindings.resolve(connection, session.thread)
-                    return resolved if active["scope_revision"] == resolved.grant_revision else None
+                    if active is not None:
+                        resolved = self.bindings.resolve(connection, session.thread)
+                        if active["scope_revision"] == resolved.grant_revision:
+                            return resolved
             except (BbBindingConflict, NotFound, LibraryUnavailable):
-                return None
+                pass
+            self.server.registry.research.forget(activation_id)
+            return None
 
     def authorize(self, thread_id: str, headers: Mapping[str, str]) -> bool:
         token = _bearer(headers.get("authorization"))
@@ -212,6 +224,64 @@ class BbChatMcp:
             return False
         scope = self._tokens.resolve(token)
         return scope is not None and self._active(scope.run_id, thread_id=thread_id) is not None
+
+    def dispatch_message(self, thread_id: str, headers: Mapping[str, str], message_id: str) -> bool:
+        """Only the BB dispatch hook gets this second credential. MCP clients cannot select a budget."""
+        token = _bearer(headers.get("authorization"))
+        proof = headers.get("x-skaz-dispatch-key", "")
+        if not token or len(token) != 43 or len(proof) != 43 or not proof.isascii():
+            return False
+        scope = self._tokens.resolve(token)
+        with self._lock:
+            session = self._sessions.get(scope.run_id) if scope else None
+            if session is None or not secrets.compare_digest(session.dispatch_key, proof):
+                return False
+            if self._active(session.activation_id, thread_id=thread_id) is None:
+                return False
+            with self.bindings.kb.db.write() as connection:
+                return self._dispatch(connection, session.activation_id, message_id, self._clock_ms())
+
+    def _dispatch(self, connection: sqlite3.Connection, activation_id: str, message_id: str,
+                  now: int) -> bool:
+        # Reusing a grant for a new message invalidates the old tools' in-flight research leases.
+        # A retry for the same receipt keeps both the notes and its durable library budget.
+        row = connection.execute(
+            "SELECT read_message_id FROM bb_chat_activations "
+            "WHERE id = ? AND revoked = 0 AND expires_at_ms > ?", (activation_id, now),
+        ).fetchone()
+        if row is None:
+            return False
+        if row["read_message_id"] != message_id:
+            connection.execute("UPDATE bb_chat_activations SET read_message_id = ? WHERE id = ?",
+                               (message_id, activation_id))
+            self.server.registry.research.forget(activation_id)
+        return True
+
+    async def _reserve_read(self, activation_id: str) -> int | None:
+        # A grant may span multiple messages. The receipt survives reconnects, including
+        # after expiry. A client without receipts uses the activation as its unit of work.
+        def reserve() -> int | None:
+            with self.bindings.kb.db.write() as connection:
+                now = self._clock_ms()
+                row = connection.execute(
+                    "INSERT INTO bb_chat_read_counts(chat_id, message_id, reads) "
+                    "SELECT chat_id, COALESCE(read_message_id, id), 1 FROM bb_chat_activations "
+                    "WHERE id = ? AND revoked = 0 AND expires_at_ms > ? "
+                    "ON CONFLICT(chat_id, message_id) DO UPDATE SET reads = reads + 1 WHERE reads < ? "
+                    "RETURNING reads", (activation_id, now, MAX_LIBRARY_READS),
+                ).fetchone()
+                if row is not None:
+                    return int(row[0])
+                active = connection.execute(
+                    "SELECT 1 FROM bb_chat_activations WHERE id = ? AND revoked = 0 AND expires_at_ms > ?",
+                    (activation_id, now),
+                ).fetchone()
+                return 0 if active is not None else None
+
+        try:
+            return await disk_call(reserve)
+        except (LibraryUnavailable, sqlite3.Error):
+            return None
 
     async def _tool_scope(self, name: str, args: Any,
                           context: ToolContext | None) -> tuple[str | None, ResultNarrowing | None]:

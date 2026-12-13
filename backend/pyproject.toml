@@ -20,6 +20,8 @@ dependencies = [
     "pillow-heif>=1,<2",
     "onnxruntime>=1.18",
     "tokenizers>=0.20",
+    # Last release with Apple Silicon wheels for macOS 13.
+    "google-re2==1.1.20251105",
     "numpy>=1.26",
 ]
 
@@ -71,7 +73,7 @@ ignore_errors = true
 
 [[tool.mypy.overrides]]
 # Optional local-ASR extras are not installed in the default dev environment.
-module = ["faster_whisper.*", "numpy.*", "onnxruntime.*"]
+module = ["faster_whisper.*", "numpy.*", "onnxruntime.*", "re2.*"]
 ignore_missing_imports = true
 
 [tool.mypy]

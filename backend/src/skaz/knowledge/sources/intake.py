@@ -22,7 +22,7 @@ from .fragments import (
     to_fragments,
 )
 from .guard import Finding, clean_invisible, detect_instruction
-from .html import extract_article
+from .html import ArticleExtraction, extract_article
 from .markdown_blocks import block_of_offset, markdown_blocks
 from .visual import (
     MAX_IMAGE_BYTES,
@@ -198,6 +198,17 @@ def prepare_pdf(data: bytes, *, origin: Origin, fallback: str, original: Origina
     )
 
 
+def article_metadata(extraction: ArticleExtraction) -> dict[str, str]:
+    """Keep the publisher's declarations separate from when SKAZ saved the page."""
+    return {
+        field: value for field, value in (
+            ("published_at", extraction.published_at),
+            ("modified_at", extraction.modified_at),
+            ("author", extraction.author),
+        ) if value
+    }
+
+
 def prepare_html(html: str, *, origin: Origin, fallback: str, original: Original) -> Prepared:
     extraction = extract_article(html)
     failure = None if extraction.paragraphs else "SKAZ couldn't find any article text on this page."
@@ -207,7 +218,7 @@ def prepare_html(html: str, *, origin: Origin, fallback: str, original: Original
         fallback_title=fallback,
         fragments=to_fragments(extraction.paragraphs),
         findings=flag_instructions(extraction.findings),
-        origin=origin,
+        origin=origin.model_copy(update=article_metadata(extraction)),
         extractor="html",
         original=original,
         failure=failure,

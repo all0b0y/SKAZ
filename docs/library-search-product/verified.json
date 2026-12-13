@@ -1,0 +1,114 @@
+{
+  "hotpot_before.jsonl": {
+    "sha256": "d48c4d2516d8ff6e4b195b2c19df1a96fb9c1a2d632f8323205649be84644896",
+    "n": 100,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 214,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "hotpot_after.jsonl": {
+    "sha256": "d7352617e85864640ab527809afa60c171546f2a5447eef770875ac13bcfa5a7",
+    "n": 100,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 214,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "hotpot_titles.jsonl": {
+    "sha256": "d01bcb01cd75ef4b9900e1301dde6f502671cdcd20631dd5aa70da31718ba198",
+    "n": 100,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 213,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "hotpot_before_control.jsonl": {
+    "sha256": "2d1eea7265e937db09c1d1dc0c1dafd238dabb334c7ce3299418fcde67c7d7cc",
+    "n": 30,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 66,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "hotpot_after_control.jsonl": {
+    "sha256": "e15d506134ec966cef9ef2149c52240c85badf01aed455cd4ddc245d553e463e",
+    "n": 30,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 67,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "hotpot_after_gpt-6-luna.jsonl": {
+    "sha256": "d885ae6426ca4831ed7a8187a994aa1792db81168af2dd926aedc8d54d913f3d",
+    "n": 10,
+    "model": "gpt-6-luna",
+    "validated_quotes": 14,
+    "invalid_quotes": 1,
+    "reported_cost": 0
+  },
+  "rubq_before.jsonl": {
+    "sha256": "456889742ccb7f5e12c2422f0f605e1eec03a7369db94f0fa4f646a241d6e938",
+    "n": 100,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 111,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "rubq_after.jsonl": {
+    "sha256": "432a717bfe7b2120980fd617fa575047bbe5822f62933ed4d867b21bd83204ba",
+    "n": 100,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 114,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "rubq_titles.jsonl": {
+    "sha256": "d993e249b4a9c945d858952be5fe9d5a9e9a729d2f6a3b017fb1361ffd39d9c1",
+    "n": 100,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 108,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "rubq_before_control.jsonl": {
+    "sha256": "771a75c78c0033bb63b10f66c939aeee636ff7697f45929ce32bd9a1e23b509b",
+    "n": 30,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 40,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "rubq_after_control.jsonl": {
+    "sha256": "f4a0d60a0cf8495a48965747ec1dc5576d7c93daa9fae26e3982c917a1071544",
+    "n": 30,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 37,
+    "invalid_quotes": 1,
+    "reported_cost": 0
+  },
+  "rubq_after_gpt-6-luna.jsonl": {
+    "sha256": "982c83b89d5f2b7bf358d4f9871692f52dbd14d9beec0c12ed89fe9fca4f47b7",
+    "n": 10,
+    "model": "gpt-6-luna",
+    "validated_quotes": 10,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  },
+  "reviews_before.jsonl": {
+    "sha256": "c2ce25f90a44578f2e16fcc98467a0765a5e543774f0f433e83ee5a842229dab",
+    "n": 4,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 47,
+    "invalid_quotes": 1,
+    "reported_cost": 0
+  },
+  "reviews_after.jsonl": {
+    "sha256": "57a9575ce317e8617aa95b87bbd27b98d7ac9c49df6ae16237d0a19e7e1b115b",
+    "n": 4,
+    "model": "gpt-6.2-sol",
+    "validated_quotes": 46,
+    "invalid_quotes": 0,
+    "reported_cost": 0
+  }
+}

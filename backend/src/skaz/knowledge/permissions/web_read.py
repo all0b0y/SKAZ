@@ -32,6 +32,7 @@ from ..sources.links import domain_of
 from ..sources.web_page import HTML_TYPES, check_readable_page
 from .search_rules import ActiveRules, SearchRulesStore, active_rules, screen
 from .store import RunRef
+from .web_evidence import discussion_hint
 from .web_search import WebSearchRecord, WebSearchStore
 from .web_snapshot import CheckedPageFile, WebText, decoded_chunks, page_file, write_bytes
 
@@ -64,6 +65,7 @@ class _Snapshot:
     fetched_at: str
     text: WebText
     truncated: bool
+    metadata: dict[str, str]
 
 
 class WebPageReader:
@@ -143,12 +145,12 @@ class WebPageReader:
                 accept="text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
                 total_seconds=TOTAL_SECONDS, pin_address=True, allow_vpn_fake_ip=False, url_guard=guard)
             fetched_at = utc_now()
-            title, text = await self._prepare(raw, fetched, args.url, prepared_files)
+            title, text, metadata = await self._prepare(raw, fetched, args.url, prepared_files)
             await guard(fetched.url)
             if not text.length:
                 raise ToolInputError("The page returned no readable text.")
             document = _Snapshot(new_id("webdoc"), record, fetched.url, title[:300], fetched_at,
-                                 text, False)
+                                 text, False, metadata)
             previous = self._snapshots.get(key)
             self._snapshots[key] = document
             prepared_files.pop_all()  # ownership moves to this exact cached snapshot, not to the run
@@ -176,7 +178,7 @@ class WebPageReader:
             await disk_call(cleanup.close)
 
     async def _prepare(self, raw: BinaryIO, fetched: Fetched, url: str,
-                       owner: ExitStack) -> tuple[str, WebText]:
+                       owner: ExitStack) -> tuple[str, WebText, dict[str, str]]:
         stopped = threading.Event()
         deadline = monotonic() + TOTAL_SECONDS
 
@@ -197,9 +199,10 @@ class WebPageReader:
             raise
 
     def _prepare_file(self, raw: BinaryIO, fetched: Fetched, url: str,
-                      owner: ExitStack, check: Callable[[], None]) -> tuple[str, WebText]:
+                      owner: ExitStack, check: Callable[[], None]) -> tuple[str, WebText, dict[str, str]]:
         check()
         text = WebText(page_file(self.cache_dir, owner), self.cache_dir)
+        metadata: dict[str, str] = {}
         if fetched.content_type == "text/plain":
             for piece in decoded_chunks(raw, fetched.charset, check=check):
                 check()
@@ -220,6 +223,10 @@ class WebPageReader:
             check()
             check_readable_page(extraction)
             title = extraction.title or domain_of(url) or "Web page"
+            for key, value in (("published_at", extraction.published_at),
+                               ("modified_at", extraction.modified_at), ("author", extraction.author)):
+                if value:
+                    metadata[key] = value
             for index, fragment in enumerate(to_fragments(extraction.paragraphs)):
                 check()
                 if index:
@@ -227,7 +234,7 @@ class WebPageReader:
                 text.add(fragment.text)
         check()
         text.finish()
-        return title, text
+        return title, text, metadata
 
     def close(self) -> None:
         """After chat work is drained, Runtime closes the bounded set of anonymous cache files."""
@@ -251,7 +258,12 @@ class WebPageReader:
                 high = middle - 1
         piece = piece[:low]
         end = args.offset + len(piece)
+        # Keep a search-time warning across redirects and continuations. A landing page may
+        # also identify itself as a discussion even when the original link did not.
+        title = next((link.title for link in document.record.links if link.url == args.url), "")
+        hint = discussion_hint(args.url, title) or discussion_hint(document.final_url, document.title)
         return {"status": "ok", "url": args.url, "final_url": document.final_url, "title": document.title,
+                **hint, **document.metadata,
                 "fetched_at": document.fetched_at, "snapshot_id": document.id, "offset": args.offset,
                 "next_offset": end if end < document.text.length else None,
                 "total_chars": document.text.length,
@@ -267,6 +279,8 @@ class WebPageReader:
             "Read the visible text of an approved web-search result in this chat. Use the exact result "
             "URL before claiming page contents. No extra approval is needed for that page. HTML/plain "
             "text only; continue using next_offset and snapshot_id. No arbitrary page links, cookies, "
-            "sign-in, scripts or unrestricted web access.",
+            "sign-in, scripts or unrestricted web access. Separate article text from reader comments. "
+            "Optional published_at, modified_at and author are page declarations. fetched_at is retrieval. "
+            "Check factual claims from discussions against primary evidence, even without a source_hint.",
             WebReadArgs, run=self.read, timeout_s=None, max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
             untrusted_result=True)

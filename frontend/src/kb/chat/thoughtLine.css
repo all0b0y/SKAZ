@@ -4,6 +4,13 @@
  * collapse behind one stationary trigger that reveals them inline below the row on hover or focus.
  */
 
+.kb-thought__materials {
+  margin-block: var(--kb-sp-4);
+  color: var(--kb-muted);
+  font-size: var(--t-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .kb-thought__family {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,6 @@
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
+import { libraryAction } from './materialActivity';
 
 export interface BbSourceRef { material_id: string; seg: number }
 export interface BbAnswerInput { id: string; text: string; aliases?: Array<string> }
@@ -31,6 +32,7 @@ interface RawTimelineRow {
   title?: unknown;
   operationKind?: unknown;
   workKind?: unknown;
+  toolName?: unknown;
   callId?: unknown;
   status?: unknown;
   turnId?: unknown;
@@ -175,9 +177,11 @@ const labels = new Map([
 
 function work(row: RawTimelineRow, id: string): KbToolPart {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
+  const action = name === 'tool' ? libraryAction(row.toolName) : undefined;
   const status = row.status === 'running' ? 'running' : (row.status === 'failed' || row.status === 'error') ? 'error'
     : row.status === 'interrupted' ? 'stopped' : row.status === 'completed' ? 'done' : 'unknown';
-  return { type: 'tool', name, label: labels.get(name) ?? 'Agent activity', call_id: typeof row.callId === 'string' ? row.callId : id, status };
+  return { type: 'tool', name: action?.name ?? name, label: action?.label ?? labels.get(name) ?? 'Agent activity',
+    call_id: typeof row.callId === 'string' ? row.callId : id, status };
 }
 
 function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: unknown, outcomes: ReadonlyMap<string, KbMessage['state']>): KbMessage | null {

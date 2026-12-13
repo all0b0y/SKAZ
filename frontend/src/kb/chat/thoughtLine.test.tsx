@@ -32,6 +32,21 @@ function firstCallChip() {
 
 afterEach(() => { cleanup(); vi.useRealTimers(); delete document.documentElement.dataset.motion; });
 
+it('shows confirmed distinct totals across parallel calls and keeps them with inline BB tools', () => {
+  const parts = [
+    tool('skaz_search', 'Searched', { status: 'done', found_materials: 5 }),
+    tool('skaz_grep', 'Searched text', { status: 'done', found_materials: 3 }),
+    tool('skaz_read_material', 'Read', { status: 'done', read_materials: 2 }),
+    tool('skaz_read_material', 'Failed', { status: 'error', read_materials: 10 }),
+  ];
+  const { rerender } = render(<ThoughtLine message={msg(parts)} head={null} />);
+  expect(screen.getByText('Materials · 5 found · 2 read')).toBeTruthy();
+  rerender(<ThoughtLine message={msg(parts, 'done')} head={null} inlineTools cited={1} />);
+  expect(screen.getByText('Materials · 5 found · 2 read · 1 cited')).toBeTruthy();
+  rerender(<ThoughtLine message={msg([tool('skaz_search', 'Searched', { status: 'done' })], 'done')} head={null} inlineTools />);
+  expect(screen.queryByText(/Materials ·/u)).toBeNull();
+});
+
 describe('callStates: only explicit persisted tool outcomes', () => {
   it('parallel calls stay running when another call or text follows, until their own result', () => {
     const parts = [tool('skaz_search', 'Searched «entropy»'), tool('skaz_read_page', 'Read page Entropy')];

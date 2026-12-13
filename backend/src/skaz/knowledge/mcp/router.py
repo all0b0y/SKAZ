@@ -15,6 +15,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ...native_io import disk_call
+from .bb_models import Identifier
 from .bb_runtime import BbChatMcp
 from .server import MAX_BODY_BYTES, UNAUTHORIZED, McpReply, McpServer
 
@@ -33,6 +34,14 @@ async def mcp_post(request: Request) -> Response:
 def _unauthorized() -> JSONResponse:
     return JSONResponse({"detail": UNAUTHORIZED}, status_code=401,
                         headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
+
+
+@router.post("/bb/{thread_id}/dispatch/{message_id}")
+async def bb_dispatch(thread_id: str, message_id: Identifier, request: Request) -> Response:
+    runtime = cast(BbChatMcp, request.app.state.runtime.kb_bb_mcp)
+    if not await disk_call(runtime.dispatch_message, thread_id, request.headers, message_id):
+        return _unauthorized()
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/bb/{thread_id}")

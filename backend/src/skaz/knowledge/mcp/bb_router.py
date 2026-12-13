@@ -15,7 +15,7 @@ from .bb_batch_export import router as batch_export_router
 from .bb_bindings import BbBindingConflict
 from .bb_capabilities import router as capabilities_router
 from .bb_chat_actions import BbChatExport, export, save
-from .bb_citations import resolve_citations
+from .bb_citations import resolve_citations, visible_activity
 from .bb_compose import compose
 from .bb_deletions import deletion_action, pending_deletions
 from .bb_models import (
@@ -24,6 +24,7 @@ from .bb_models import (
     BbBinding,
     BbCitations,
     BbCompose,
+    BbMaterialActivity,
     BbRevoke,
     BbSaveAnswer,
     BbSetScope,
@@ -129,6 +130,11 @@ async def citations(request: BbCitations, runtime: BbRuntime) -> list[KbCitation
     return await _control(resolve_citations, runtime.bindings, request)
 
 
+@router.post("/material-activity")
+async def material_activity(request: BbMaterialActivity, runtime: BbRuntime) -> list[int]:
+    return await _control(visible_activity, runtime.bindings, request)
+
+
 @router.post("/compose")
 async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, str]:
     app = app_request.app.state.runtime
@@ -170,6 +176,7 @@ async def activate(request: BbActivate, runtime: BbRuntime, response: Response) 
         "url": f"http://127.0.0.1:{runtime.port}/kb/mcp/bb/{request.thread_id}",
         "expires_at_ms": activation.expires_at_ms,
         "grant": activation.grant,
+        "dispatch_key": activation.dispatch_key,
         "humanizer_enabled": humanizer_enabled,
     }
 

@@ -33,6 +33,7 @@ from ..agents.web import MAX_QUERY, NO_SEARCHER, WebQuery, clean_links, query_pr
 from ..agents.web_runner import WebSearchRunner
 from .search_rules import ActiveRules, screen
 from .store import RunRef
+from .web_evidence import discussion_hint
 from .web_search import CANCELLED, DENIED, ChatWebGate, WebSearchBroker
 
 WEB_TOOL = "skaz_web_search"
@@ -100,7 +101,8 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
             return {"status": "error", "reason": outcome.error}
         payload: dict[str, Any] = {
             "status": "ok", "query": query, "searched_with": ENGINE_LABELS.get(searcher, searcher),
-            "links": [{"title": link.title, "url": link.url} for link in screened.kept],
+            "links": [{"title": link.title, "url": link.url, **discussion_hint(link.url, link.title)}
+                      for link in screened.kept],
             "note": f"{RESULTS_NOTE} {UNDATED_NOTE}"}
         if screened.hidden_count:
             payload["hidden_by_rules"] = screened.hidden_count
@@ -110,9 +112,14 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
 
     return SkazTool(
         WEB_TOOL,
-        "Search the web. SKAZ first shows the user your exact query and runs it only if the user allows it; "
+        "Search the web for explicit online requests, current facts or gaps requiring outside evidence. "
+        "Prefer a library passage when it covers the period in question. Check changing facts even "
+        "when an old snapshot gives a plausible answer. "
+        "SKAZ first shows the user your exact query and runs it only if the user allows it; "
         "then an agent's own web search runs it in a separate run that gets only the query, and you get the "
         "result links (title + URL). Then read relevant pages with skaz_web_read before claiming their "
-        "contents. Write short general search terms only — never private details from the "
-        "library or the chat, links or encoded data. If the user denies it, don't search for it again.",
+        "contents. Prefer relevant primary sources. Treat source_hint=discussion as a lead or an opinion. "
+        "An unmarked link still needs evaluation. Write short general search terms only — never private "
+        "details from the library or the chat, links or encoded data. If the user denies it, don't "
+        "search for it again.",
         WebSearchArgs, run=run, timeout_s=None, untrusted_result=True)

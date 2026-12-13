@@ -25,11 +25,13 @@ export interface BbChatBindings {
   list(): Promise<Array<BbChatBinding>>;
   bind(tuple: BbChatTuple & { title: string; scope: BbChatScope; model?: string; search_rules?: KbChatSearchRulesUpdate;
     parent_chat_id?: string; expected_parent_scope_revision?: string; expected_library_id?: string }): Promise<BbChatBinding>;
-  authorize(binding: BbChatBinding, requestId: string): Promise<void>;
+  authorize(binding: BbChatBinding): Promise<void>;
+  dispatched(binding: BbChatBinding, messageId: string): Promise<void>;
   archive(binding: BbChatBinding): Promise<void>;
   restore(binding: BbChatBinding): Promise<void>;
   resolveAnswerParts?(binding: BbChatBinding, answers: Array<BbAnswerInput>): Promise<ReadonlyArray<BbAnswerPresentation>>;
   resolveSources(binding: BbChatBinding, refs: Array<BbSourceRef>): Promise<Array<KbCitation>>;
+  visibleActivity?(binding: BbChatBinding, refs: Array<{ material_id: string; seg?: number }>): Promise<Array<number>>;
   legacySnapshot?(chatId: string): Promise<KbChat | null>;
   /** Returns scoped SKAZ context as data for the provider. */
   compose?(binding: BbChatBinding, request: BbChatSend): Promise<string | null>;

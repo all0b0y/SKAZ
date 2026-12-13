@@ -100,6 +100,9 @@ class ToolPart:
     status: ToolStatus = "unknown"
     started_at: str | None = None
     duration_ms: int | None = None
+    #: Cumulative distinct material counts in this answer. Never persist raw tool results.
+    found_materials: int | None = None
+    read_materials: int | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +215,10 @@ def part_to_json(part: Part) -> dict[str, Any]:
                             "duration_ms": part.duration_ms}
     if part.target is not None:
         data["target"] = {"type": part.target[0], "id": part.target[1]}
+    if part.found_materials is not None:
+        data["found_materials"] = part.found_materials
+    if part.read_materials is not None:
+        data["read_materials"] = part.read_materials
     return data
 
 
@@ -246,6 +253,8 @@ def part_from_json(data: Mapping[str, Any]) -> Part | None:
                         call_id=_optional(data.get("call_id")),
                         status=cast(ToolStatus, data.get("status", "unknown")),
                         started_at=_optional(data.get("started_at")),
+                        found_materials=data.get("found_materials"),
+                        read_materials=data.get("read_materials"),
                         duration_ms=int(data["duration_ms"]) if data.get("duration_ms") is not None else None)
     if kind == "permission":
         return PermissionPart(str(data["id"]))

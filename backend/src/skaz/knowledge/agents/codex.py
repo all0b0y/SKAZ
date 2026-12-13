@@ -186,7 +186,8 @@ class _RunTools(CodexTools):
     def __init__(self, run: _Run, registry: ToolRegistry, names: Sequence[str], thread_id: str,
                  turn_id: str) -> None:
         async def call(name: str, arguments: dict[str, Any]) -> str:
-            outcome = await registry.call(name, arguments, ToolContext(run.run_id, "codex"))
+            outcome = await registry.call(name, arguments, ToolContext(run.run_id, "codex"),
+                                          active=lambda: not run.cancelled)
             run.tool_error = outcome.is_error
             return f"Error: {outcome.text}" if outcome.is_error else outcome.text
 
@@ -461,7 +462,12 @@ class CodexEngine:
         self._runs.pop(run.run_id, None)
         if self.waits is not None:
             self.waits.forget(run.run_id)
-        await run.shutdown()
+        try:
+            await run.shutdown()
+        finally:
+            if self._registry is not None:
+                self._registry.library_reads.forget(run.run_id)
+                self._registry.research.forget(run.run_id)
 
     async def _drive(self, turn: AgentTurn, run: _Run) -> AsyncGenerator[AgentEvent, None]:
         run_id = turn.run_id

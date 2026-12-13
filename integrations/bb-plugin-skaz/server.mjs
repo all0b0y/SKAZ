@@ -16,7 +16,7 @@ const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
  * on every resolution so removed and expired grants never attach to new sessions.
  * @param {string} directory
  * @param {{thread:{id:string},project:{id:string},host?:{id:string}|null,provider:{id:string}}} context
- * @returns {{ port: number, grant: string, humanizerEnabled: boolean } | null}
+ * @returns {{ port: number, grant: string, dispatchKey: string, humanizerEnabled: boolean } | null}
  */
 function readGrant(directory, context) {
   const { thread, project, host, provider } = context;
@@ -41,10 +41,11 @@ function readGrant(directory, context) {
       if (record?.threadId !== thread.id || record.projectId !== project.id || record.hostId !== host.id
         || record.providerId !== provider.id || !Number.isSafeInteger(record.expiresAtMs)
         || record.expiresAtMs <= Date.now() || !Number.isSafeInteger(record.port) || record.port < 1024
-        || record.port > 65_535 || typeof record.grant !== 'string' || !GRANT.test(record.grant)) {
+        || record.port > 65_535 || typeof record.grant !== 'string' || !GRANT.test(record.grant)
+        || typeof record.dispatchKey !== 'string' || !GRANT.test(record.dispatchKey) || record.dispatchKey === record.grant) {
         return null;
       }
-      return { port: record.port, grant: record.grant, humanizerEnabled: record.humanizerEnabled === true };
+      return { port: record.port, grant: record.grant, dispatchKey: record.dispatchKey, humanizerEnabled: record.humanizerEnabled === true };
     } finally {
       closeSync(fd);
     }
@@ -58,11 +59,23 @@ export default function skazPlugin(bb) {
   const dataDir = bb.server.experimental_dataDir;
   if (!isAbsolute(dataDir)) { throw new Error('SKAZ requires a private BB data directory'); }
   const directory = join(dataDir, 'skaz-mcp-grants');
-  bb.experimental_hooks.on('message.dispatch', (context) => {
-    const owned = context.input.blocks.some((part) => part.type === 'text' && part.visibility === 'agent-only' && RECEIPT.test(part.text));
-    if (!owned) { return { action: 'proceed' }; }
+  bb.experimental_hooks.on('message.dispatch', async (context) => {
+    const receipt = context.input.blocks.find((part) => part.type === 'text' && part.visibility === 'agent-only' && RECEIPT.test(part.text));
+    if (receipt?.type !== 'text') { return { action: 'proceed' }; }
     const provider = { id: context.requestedExecution.providerId };
-    if (readGrant(directory, { ...context, provider })) { return { action: 'proceed' }; }
+    const active = readGrant(directory, { ...context, provider });
+    if (active) {
+      const id = receipt.text.slice('SKAZ transport receipt '.length);
+      try {
+        // A queue can contain several messages behind one provider connection. Switch
+        // the budget only on dispatch. The second credential stays outside MCP.
+        const response = await fetch(`http://127.0.0.1:${active.port}/kb/mcp/bb/${context.thread.id}/dispatch/${id}`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1500),
+          headers: { Authorization: `Bearer ${active.grant}`, 'X-SKAZ-Dispatch-Key': active.dispatchKey },
+        });
+        if (response.status === 204) { return { action: 'proceed' }; }
+      } catch { /* The service may still be starting. BB will recheck this receipt. */ }
+    }
     return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
   });
   bb.agents.configure((context) => {

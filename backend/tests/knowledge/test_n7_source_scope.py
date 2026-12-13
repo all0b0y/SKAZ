@@ -76,7 +76,7 @@ async def test_only_these_sources_reach_the_agent_through_the_library_tools(env:
     assert f"[SKAZ — excluded from this chat by the user] Don't use: {lib.textbook}." in request
     # Titles are data (Q1 n78 M-3): in an untrusted block, after SKAZ's lines.
     titles = request.split("<untrusted-data", 1)[1]
-    assert f"{lib.lecture}: Лекция 8" in titles and f"{lib.textbook}: Учебник химии" in titles
+    assert f"{lib.lecture}: Лекция 8" in titles and "Учебник химии" not in titles
     assert request.rstrip().endswith("Что такое энтропия?")
     gate.set()
     await finished(env.chats)
@@ -90,6 +90,7 @@ async def test_excluded_material_only_is_dropped_and_page_quotes_of_it_are_hidde
     assert (await call("skaz_read_material", {"material_id": lib.lecture}, context)).text == EXCLUDED
     page = await call("skaz_read_page", {"page_id": lib.concept}, context)
     assert not page.is_error and "мера беспорядка системы\"" not in page.text
+    assert '"material_title":"Лекция 8"' not in page.text
     assert '"excluded":true' in page.text.replace(" ", "")
     gate.set()
     await finished(env.chats)

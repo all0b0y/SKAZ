@@ -1,0 +1,72 @@
+{
+  "verified": true,
+  "batch": "extra",
+  "trace_sha256": "4c672d51debab9ba0d5071f30cb1299a1f4f547ff72d1b6bb6abc761b7724377",
+  "raw_sha256": "4e9ecb5c8d3b719f624d66b60f8d56bf227f03914f5f0753d6fa1b359d7104ea",
+  "documents_checked": 66581,
+  "questions": 100,
+  "types": {
+    "comparison": 50,
+    "bridge": 50
+  },
+  "source_mappings": 200,
+  "supporting_facts": 234,
+  "model": "gpt-6.2-sol",
+  "auto_guard": 64,
+  "tiers": {
+    "default": 200
+  },
+  "total": {
+    "totalTokens": 3648316,
+    "inputTokens": 3625948,
+    "cachedInputTokens": 2140800,
+    "outputTokens": 22368,
+    "runs": 200,
+    "replayed_calls": 677,
+    "denied": 0,
+    "limited": 0,
+    "interrupted": 0,
+    "skaz_grep": 168,
+    "tool_errors": 0,
+    "skaz_read": 331,
+    "skaz_search": 178,
+    "noncachedInputTokens": 1485148,
+    "usd_standard": 3.408056
+  },
+  "by_mode": {
+    "3": {
+      "totalTokens": 1792417,
+      "inputTokens": 1781388,
+      "cachedInputTokens": 1046400,
+      "outputTokens": 11029,
+      "runs": 100,
+      "replayed_calls": 295,
+      "denied": 0,
+      "limited": 0,
+      "interrupted": 0,
+      "skaz_grep": 113,
+      "tool_errors": 0,
+      "skaz_read": 138,
+      "skaz_search": 44,
+      "noncachedInputTokens": 734988,
+      "usd_standard": 1.684906
+    },
+    "4": {
+      "totalTokens": 1855899,
+      "inputTokens": 1844560,
+      "cachedInputTokens": 1094400,
+      "outputTokens": 11339,
+      "runs": 100,
+      "replayed_calls": 382,
+      "denied": 0,
+      "limited": 0,
+      "interrupted": 0,
+      "skaz_search": 134,
+      "tool_errors": 0,
+      "skaz_read": 193,
+      "skaz_grep": 55,
+      "noncachedInputTokens": 750160,
+      "usd_standard": 1.72315
+    }
+  }
+}

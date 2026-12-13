@@ -107,3 +107,10 @@ it('legacy native cards count attempted calls without inventing success or failu
   expect(screen.getByText('1 tool call', { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('button')).toBeNull();
 });
+
+it('a browser card issued by Claude does not count as a second native call', () => {
+  const search = { ...tool('browser-call', 'done'), name: 'skaz_web_search' };
+  const card = nativeCard({ call_id: null, browser: true, execution: 'done' });
+  render(<ThoughtLine message={{ ...message(search, 'done'), parts: [search, card] }} head={null} />);
+  expect(screen.getByText('1 tool call', { exact: true })).toBeInTheDocument();
+});

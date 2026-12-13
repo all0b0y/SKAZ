@@ -1,0 +1,18 @@
+{
+  "source": "https://raw.githubusercontent.com/vladislavneon/RuBQ/master/RuBQ_2.0",
+  "sha256": {
+    "dev": "6cd20dcfad3404736691c5dcee271d19f579b6c5755a1aad4c4de644bc9dfd05",
+    "test": "63d9e32a1bdefb2de713a9ccf3a0f9f0a4a48f2fdddd35b3908d6846b63dc85b",
+    "paragraphs": "f91c2fd1d688b1d9f0f89f33c61d678c834e4e52ed9e1324bb76477374c5a6ab"
+  },
+  "passages": 56952,
+  "pages": 9105,
+  "dev": {
+    "n": 580,
+    "eligible": 444
+  },
+  "test": {
+    "n": 2330,
+    "eligible": 1694
+  }
+}

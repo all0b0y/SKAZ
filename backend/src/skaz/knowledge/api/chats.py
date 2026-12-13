@@ -261,6 +261,7 @@ class Presenter:
         return KbMessagePart(KbToolPart(
             type="tool", name=part.name, label=tool_label(part.name, part.label), target=target,
             call_id=part.call_id, status=part.status, started_at=part.started_at,
+            found_materials=part.found_materials, read_materials=part.read_materials,
             duration_ms=part.duration_ms))
 
     def message(self, message: Message) -> KbMessage:

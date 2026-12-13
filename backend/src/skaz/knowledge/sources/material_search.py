@@ -15,12 +15,13 @@ import logging
 import re
 import sqlite3
 import unicodedata
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 
 from ..index.keys import search_key
 from ..index.names import label_rows
 from ..index.search import WIKI_PAGES_ONLY, SnippetPart, fts_query
-from ..index.source_queries import library_expression
+from ..index.source_queries import library_expression, material_scope
 from ..logsafe import error_note
 from ..store.database import KnowledgeDatabase
 from ..store.schema.chats import WIKI_STUDY_CHAT_ID
@@ -74,21 +75,40 @@ def title_snippet(title: str, words: list[str]) -> tuple[SnippetPart, ...]:
     return tuple(parts)
 
 
-def search_materials(db: KnowledgeDatabase, query: str, *, limit: int) -> tuple[list[MaterialHit], set[str]]:
-    """Rank exact and prefix hits first. Only COUNT_CAP IDs are needed by the counters."""
+def _title_rows(db: KnowledgeDatabase, query: str, limit: int, scope: str,
+                params: list[str]) -> tuple[list[sqlite3.Row], list[str]]:
     words = tokens(query)
     if not words:
-        return [], set()
+        return [], []
     key = search_key(query.strip())
     with db.read() as connection:
-        matched, words = label_rows(
+        return label_rows(
             connection, key,
             "SELECT m.id,m.title,m.kind,m.folder_id,m.created_at,f.name AS folder_name, "
             "(l.folded=?) AS exact, (instr(l.folded,?)=1) AS prefix "
             "FROM {} JOIN materials m ON m.id=l.material_id JOIN folders f ON f.id=m.folder_id "
-            "WHERE {} ORDER BY exact DESC,prefix DESC,m.created_at DESC,m.rowid DESC LIMIT ?",
-            (max(limit, COUNT_CAP),), ranked=True, words=words
+            f"WHERE {{}}{scope} ORDER BY exact DESC,prefix DESC,m.created_at DESC,m.rowid DESC LIMIT ?",
+            (*params, limit), ranked=True, words=words
         )
+
+
+def agent_titles(db: KnowledgeDatabase, query: str, *, limit: int, only: Collection[str] | None,
+                 excluded: Collection[str], folder: str | None, kinds: Collection[str] | None,
+                 material: str | None, visible: Callable[[str], bool]) -> list[dict[str, str]]:
+    """Material names only. Never invent a passage for a match in a title."""
+    scope, params = material_scope(only, excluded, folder, kinds, material)
+    take = limit
+    while True:
+        rows, _ = _title_rows(db, query, take, scope, params)
+        hits = [{"id": r["id"], "title": r["title"], "kind": r["kind"]} for r in rows if visible(r["id"])]
+        if len(hits) >= limit or len(rows) < take:
+            return hits[:limit]
+        take *= 2
+
+
+def search_materials(db: KnowledgeDatabase, query: str, *, limit: int) -> tuple[list[MaterialHit], set[str]]:
+    """Rank exact and prefix hits first. Only COUNT_CAP IDs are needed by the counters."""
+    matched, words = _title_rows(db, query, max(limit, COUNT_CAP), "", [])
     hits = [MaterialHit(row["id"], row["title"], row["kind"], row["folder_id"], row["folder_name"],
                         row["created_at"], title_snippet(row["title"], words)) for row in matched[:limit]]
     return hits, {row["id"] for row in matched}

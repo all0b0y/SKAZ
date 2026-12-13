@@ -31,6 +31,7 @@ interface ChatActivation {
   url: string;
   expires_at_ms: number;
   grant: string;
+  dispatch_key: string;
   humanizer_enabled: boolean;
 }
 
@@ -56,7 +57,7 @@ function verifiedGrant(binding: BbChatBinding, activation: ChatActivation, expec
   }
   return {
     threadId: binding.thread_id, projectId: binding.project_id, hostId: binding.host_id, providerId: binding.provider_id,
-    port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant,
+    port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant, dispatchKey: activation.dispatch_key,
     humanizerEnabled: activation.humanizer_enabled,
   };
 }
@@ -73,8 +74,9 @@ export function createProductBbChatService(options: ProductChatOptions) {
   };
   const stopping = new AbortController();
   const preparing = new Set<Promise<void>>();
-  const dispatchActivation = (binding: BbChatBinding, requestId: string, signal?: AbortSignal) => backend.request<ChatActivation>(
-    'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision }, signal,
+  const dispatchActivation = (binding: BbChatBinding, requestId: string, signal: AbortSignal, messageId?: string) => backend.request<ChatActivation>(
+    'POST', `${BASE}/activate`, { ...tuple(binding), request_id: requestId, expected_scope_revision: binding.scope_revision,
+      dispatch_message_id: messageId }, signal,
   );
 
   async function activate(binding: BbChatBinding, signal: AbortSignal): Promise<ChatActivation> {
@@ -179,6 +181,11 @@ export function createProductBbChatService(options: ProductChatOptions) {
       authorizing.set(binding.thread_id, task);
       return task;
     },
+    async dispatched(binding, messageId) {
+      // Only acknowledge the current grant. Never renew it or restart a provider after delivery.
+      const signal = AbortSignal.any([stopping.signal, AbortSignal.timeout(1500)]);
+      await dispatchActivation(binding, ledger.activationRequest(binding.chat_id), signal, messageId);
+    },
     async archive(binding) {
       const session = requireSession();
       await backend.request('POST', `${BASE}/archive`, tuple(binding));
@@ -195,6 +202,9 @@ export function createProductBbChatService(options: ProductChatOptions) {
     },
     resolveSources(binding, refs: Array<BbSourceRef>) {
       return backend.request<Array<KbCitation>>('POST', `${BASE}/citations`, { ...tuple(binding), refs });
+    },
+    visibleActivity(binding, refs) {
+      return backend.request<Array<number>>('POST', `${BASE}/material-activity`, { ...tuple(binding), refs });
     },
     async compose(binding, request) {
       let answer: { message_id: string; text: string } | undefined;

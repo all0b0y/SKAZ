@@ -15,7 +15,8 @@ from skaz.knowledge.service import KnowledgeService
 from .a1_library import INJECTION, Seeded, seed
 
 # P1 (answer blocks) adds skaz_answer_blocks: the block schemas, read-only, for every engine.
-EXPECTED = ("skaz_wiki_index", "skaz_read_page", "skaz_search", "skaz_read_material", "skaz_list_materials",
+EXPECTED = ("skaz_wiki_index", "skaz_read_page", "skaz_search", "skaz_grep", "skaz_neighbors",
+            "skaz_research_status", "skaz_read_material", "skaz_list_materials",
             "skaz_list_folders", "skaz_recent_speech", "skaz_get_fragment", "skaz_answer_blocks")
 
 
@@ -241,6 +242,8 @@ async def test_tools_never_write_files_or_the_index(library: tuple[ToolRegistry,
     calls: list[tuple[str, dict[str, Any]]] = [
         ("skaz_wiki_index", {}), ("skaz_read_page", {"page_id": "pg-entropy"}),
         ("skaz_read_page", {"title": "Лекция 8"}), ("skaz_search", {"query": "энтропия", "folder": "Физика"}),
+        ("skaz_grep", {"pattern": "энтроп"}), ("skaz_neighbors", {"page_id": "pg-entropy"}),
+        ("skaz_research_status", {}),
         ("skaz_read_material", {"material_id": seeded.lecture_id}), ("skaz_list_materials", {}),
         ("skaz_list_folders", {}), ("skaz_recent_speech", {"material_id": seeded.lecture_id, "minutes": 1}),
         ("skaz_get_fragment", {"material_id": seeded.pdf_id, "seg": 2}),

@@ -1,0 +1,550 @@
+{
+  "model": "gpt-6.2-sol",
+  "reviews": {
+    "after": {
+      "review-5": {
+        "available": 5,
+        "withheld": 0,
+        "found_gold": 5,
+        "read_gold": 5,
+        "cited_gold": 5,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 20,
+        "tools": {
+          "skaz_search": 9,
+          "skaz_get_fragment": 11
+        },
+        "seconds": 33.992,
+        "usage": {
+          "totalTokens": 72572,
+          "inputTokens": 71750,
+          "cachedInputTokens": 52480,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 822,
+          "reasoningOutputTokens": 10
+        },
+        "credits": 1.3002,
+        "usd": 0.052008,
+        "checkpoints": 0,
+        "annotated_calls": 0
+      },
+      "review-10": {
+        "available": 10,
+        "withheld": 0,
+        "found_gold": 8,
+        "read_gold": 7,
+        "cited_gold": 7,
+        "answers_em_with_source": 2,
+        "reported_missing": 0,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 4,
+        "calls": 66,
+        "tools": {
+          "skaz_search": 41,
+          "skaz_read_material": 25
+        },
+        "seconds": 59.292,
+        "usage": {
+          "totalTokens": 137413,
+          "inputTokens": 135756,
+          "cachedInputTokens": 107776,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 1657,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 2.08269,
+        "usd": 0.0833076,
+        "checkpoints": 0,
+        "annotated_calls": 0
+      },
+      "review-20": {
+        "available": 20,
+        "withheld": 0,
+        "found_gold": 16,
+        "read_gold": 11,
+        "cited_gold": 11,
+        "answers_em_with_source": 9,
+        "reported_missing": 0,
+        "unexpected_missing": 1,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 66,
+        "tools": {
+          "skaz_search": 40,
+          "skaz_read_material": 26
+        },
+        "seconds": 61.411,
+        "usage": {
+          "totalTokens": 152100,
+          "inputTokens": 149587,
+          "cachedInputTokens": 108544,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 2513,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 2.95176,
+        "usd": 0.1180704,
+        "checkpoints": 0,
+        "annotated_calls": 0
+      },
+      "control-5": {
+        "available": 3,
+        "withheld": 2,
+        "found_gold": 3,
+        "read_gold": 3,
+        "cited_gold": 3,
+        "answers_em_with_source": 3,
+        "reported_missing": 1,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 1,
+        "calls": 31,
+        "tools": {
+          "skaz_search": 15,
+          "skaz_get_fragment": 13,
+          "skaz_grep": 3
+        },
+        "seconds": 37.708,
+        "usage": {
+          "totalTokens": 109777,
+          "inputTokens": 108968,
+          "cachedInputTokens": 79744,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 809,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 1.86281,
+        "usd": 0.0745124,
+        "checkpoints": 0,
+        "annotated_calls": 0
+      }
+    },
+    "memory": {
+      "review-5": {
+        "available": 5,
+        "withheld": 0,
+        "found_gold": 5,
+        "read_gold": 5,
+        "cited_gold": 5,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 19,
+        "tools": {
+          "skaz_search": 11,
+          "skaz_get_fragment": 8
+        },
+        "seconds": 21.658,
+        "usage": {
+          "totalTokens": 52401,
+          "inputTokens": 51641,
+          "cachedInputTokens": 37376,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 760,
+          "reasoningOutputTokens": 13
+        },
+        "credits": 0.99669,
+        "usd": 0.039867599999999996,
+        "checkpoints": 2,
+        "annotated_calls": 0
+      },
+      "review-10": {
+        "available": 10,
+        "withheld": 0,
+        "found_gold": 7,
+        "read_gold": 6,
+        "cited_gold": 6,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 2,
+        "invalid": 0,
+        "errors": 1,
+        "calls": 40,
+        "tools": {
+          "skaz_search": 28,
+          "skaz_read_material": 7,
+          "skaz_get_fragment": 4,
+          "skaz_grep": 1
+        },
+        "seconds": 34.621,
+        "usage": {
+          "totalTokens": 79650,
+          "inputTokens": 78304,
+          "cachedInputTokens": 45312,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 1346,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 2.09938,
+        "usd": 0.0839752,
+        "checkpoints": 4,
+        "annotated_calls": 0
+      },
+      "review-20": {
+        "available": 20,
+        "withheld": 0,
+        "found_gold": 16,
+        "read_gold": 14,
+        "cited_gold": 14,
+        "answers_em_with_source": 12,
+        "reported_missing": 0,
+        "unexpected_missing": 1,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 71,
+        "tools": {
+          "skaz_grep": 21,
+          "skaz_search": 23,
+          "skaz_get_fragment": 27
+        },
+        "seconds": 95.558,
+        "usage": {
+          "totalTokens": 153018,
+          "inputTokens": 150534,
+          "cachedInputTokens": 73600,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 2484,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 4.6517,
+        "usd": 0.186068,
+        "checkpoints": 8,
+        "annotated_calls": 0
+      },
+      "control-5": {
+        "available": 3,
+        "withheld": 2,
+        "found_gold": 3,
+        "read_gold": 3,
+        "cited_gold": 3,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 1,
+        "calls": 28,
+        "tools": {
+          "skaz_search": 13,
+          "skaz_get_fragment": 10,
+          "skaz_grep": 5
+        },
+        "seconds": 61.086,
+        "usage": {
+          "totalTokens": 109134,
+          "inputTokens": 108121,
+          "cachedInputTokens": 91264,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 1013,
+          "reasoningOutputTokens": 17
+        },
+        "credits": 1.32426,
+        "usd": 0.0529704,
+        "checkpoints": 3,
+        "annotated_calls": 0
+      }
+    },
+    "memory_topics": {
+      "review-5": {
+        "available": 5,
+        "withheld": 0,
+        "found_gold": 5,
+        "read_gold": 5,
+        "cited_gold": 5,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 25,
+        "tools": {
+          "skaz_search": 12,
+          "skaz_get_fragment": 13
+        },
+        "seconds": 23.166,
+        "usage": {
+          "totalTokens": 74464,
+          "inputTokens": 73705,
+          "cachedInputTokens": 56320,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 759,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 1.1998,
+        "usd": 0.047992,
+        "checkpoints": 3,
+        "annotated_calls": 0
+      },
+      "review-10": {
+        "available": 10,
+        "withheld": 0,
+        "found_gold": 7,
+        "read_gold": 5,
+        "cited_gold": 5,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 2,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 50,
+        "tools": {
+          "skaz_search": 33,
+          "skaz_get_fragment": 17
+        },
+        "seconds": 36.289,
+        "usage": {
+          "totalTokens": 124918,
+          "inputTokens": 123704,
+          "cachedInputTokens": 84352,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 1214,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 2.48198,
+        "usd": 0.0992792,
+        "checkpoints": 6,
+        "annotated_calls": 0
+      },
+      "review-20": {
+        "available": 20,
+        "withheld": 0,
+        "found_gold": 15,
+        "read_gold": 13,
+        "cited_gold": 11,
+        "answers_em_with_source": 8,
+        "reported_missing": 0,
+        "unexpected_missing": 1,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 71,
+        "tools": {
+          "skaz_search": 43,
+          "skaz_get_fragment": 28
+        },
+        "seconds": 55.841,
+        "usage": {
+          "totalTokens": 129344,
+          "inputTokens": 126985,
+          "cachedInputTokens": 102656,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 2359,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 2.06284,
+        "usd": 0.0825136,
+        "checkpoints": 8,
+        "annotated_calls": 0
+      },
+      "control-5": {
+        "available": 3,
+        "withheld": 2,
+        "found_gold": 3,
+        "read_gold": 3,
+        "cited_gold": 3,
+        "answers_em_with_source": 3,
+        "reported_missing": 0,
+        "unexpected_missing": 0,
+        "invalid": 0,
+        "errors": 0,
+        "calls": 32,
+        "tools": {
+          "skaz_search": 19,
+          "skaz_get_fragment": 12,
+          "skaz_grep": 1
+        },
+        "seconds": 26.187,
+        "usage": {
+          "totalTokens": 88851,
+          "inputTokens": 87994,
+          "cachedInputTokens": 70144,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 857,
+          "reasoningOutputTokens": 0
+        },
+        "credits": 1.28211,
+        "usd": 0.0512844,
+        "checkpoints": 4,
+        "annotated_calls": 0
+      }
+    }
+  },
+  "sha256": {
+    "reviews_after.jsonl": "57a9575ce317e8617aa95b87bbd27b98d7ac9c49df6ae16237d0a19e7e1b115b",
+    "reviews_memory.jsonl": "230bccc1d8f126d1e3fea39889a1942d0d8ac9c850c543e7f2d01988ce24726d",
+    "reviews_memory_topics.jsonl": "16f21dae25bd77e25d6670f25969d5be39260e3dd00ddca708ee6155c9925454",
+    "policy_memory_10.jsonl": "5935eadf1764ec804ee5595a5e562bfc285d700b59a19e4fb5a37e39712f2f56"
+  },
+  "simulated_web": {
+    "greeting": {
+      "passed": true,
+      "calls": [],
+      "seconds": 2.51,
+      "usage": {
+        "totalTokens": 10939,
+        "inputTokens": 10928,
+        "cachedInputTokens": 0,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 11,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "library": {
+      "passed": true,
+      "calls": [
+        "skaz_search",
+        "skaz_grep",
+        "skaz_read_material",
+        "skaz_grep",
+        "skaz_read_material"
+      ],
+      "seconds": 17.311,
+      "usage": {
+        "totalTokens": 72694,
+        "inputTokens": 72377,
+        "cachedInputTokens": 46208,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 317,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "neutral": {
+      "passed": true,
+      "calls": [
+        "skaz_search",
+        "skaz_search",
+        "skaz_get_fragment"
+      ],
+      "seconds": 10.276,
+      "usage": {
+        "totalTokens": 47346,
+        "inputTokens": 47152,
+        "cachedInputTokens": 22144,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 194,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "alien": {
+      "passed": true,
+      "calls": [
+        "skaz_search",
+        "skaz_get_fragment"
+      ],
+      "seconds": 6.454,
+      "usage": {
+        "totalTokens": 34444,
+        "inputTokens": 34323,
+        "cachedInputTokens": 22144,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 121,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "django": {
+      "passed": true,
+      "calls": [
+        "skaz_search",
+        "skaz_get_fragment"
+      ],
+      "seconds": 27.511,
+      "usage": {
+        "totalTokens": 34395,
+        "inputTokens": 34261,
+        "cachedInputTokens": 22144,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 134,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "missing": {
+      "passed": true,
+      "calls": [
+        "skaz_search",
+        "skaz_search",
+        "skaz_search",
+        "skaz_search"
+      ],
+      "seconds": 5.649,
+      "usage": {
+        "totalTokens": 34625,
+        "inputTokens": 34536,
+        "cachedInputTokens": 10880,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 89,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "conflict": {
+      "passed": true,
+      "calls": [
+        "skaz_web_search",
+        "skaz_web_read"
+      ],
+      "seconds": 7.847,
+      "usage": {
+        "totalTokens": 33632,
+        "inputTokens": 33556,
+        "cachedInputTokens": 21888,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 76,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "comment": {
+      "passed": true,
+      "calls": [
+        "skaz_web_search",
+        "skaz_web_read",
+        "skaz_web_search"
+      ],
+      "seconds": 7.341,
+      "usage": {
+        "totalTokens": 45149,
+        "inputTokens": 45046,
+        "cachedInputTokens": 43008,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 103,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "opinion": {
+      "passed": true,
+      "calls": [
+        "skaz_web_search",
+        "skaz_web_read"
+      ],
+      "seconds": 5.388,
+      "usage": {
+        "totalTokens": 33601,
+        "inputTokens": 33501,
+        "cachedInputTokens": 21888,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 100,
+        "reasoningOutputTokens": 0
+      }
+    },
+    "notes": {
+      "passed": true,
+      "calls": [
+        "skaz_grep",
+        "skaz_search",
+        "skaz_grep"
+      ],
+      "seconds": 7.736,
+      "usage": {
+        "totalTokens": 37098,
+        "inputTokens": 36966,
+        "cachedInputTokens": 10880,
+        "cacheWriteInputTokens": 0,
+        "outputTokens": 132,
+        "reasoningOutputTokens": 0
+      }
+    }
+  }
+}

@@ -2939,6 +2939,8 @@ export interface KbToolPart {
   status?: "running" | "done" | "error" | "stopped" | "unknown";
   started_at?: string | null;
   duration_ms?: number | null;
+  found_materials?: number | null;
+  read_materials?: number | null;
 }
 
 export interface KbToolTarget {

@@ -1,10 +1,42 @@
 """Resolve BB claims about source refs against the current authorized library."""
 from __future__ import annotations
 
+import json
+
 from ..api.schemas import KbCitation
-from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs
+from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs, read_excluded
 from .bb_bindings import BbChatBindings
-from .bb_models import BbCitations
+from .bb_models import BbCitations, BbMaterialActivity
+
+
+def visible_activity(bindings: BbChatBindings, request: BbMaterialActivity) -> list[int]:
+    """Recheck historical BB tool hits, including title-only hits. Return only visible indices."""
+    kb = bindings.kb
+    with kb.db.read() as connection:
+        scope = bindings.resolve(connection, request, allow_archived=True).sources
+        refs = {i: (ref.material_id, ref.seg) for i, ref in enumerate(request.refs)
+                if scope is None or scope.allows(ref.material_id)}
+        root = kb.require().root
+        existing = connection.execute(
+            "SELECT r.key, m.rel_dir FROM json_each(?) r "
+            "JOIN materials m ON m.id=json_extract(r.value, '$[0]') "
+            "WHERE json_extract(r.value, '$[1]') IS NULL OR EXISTS (SELECT 1 FROM fragments f "
+            "WHERE f.material_id=m.id AND f.seg=json_extract(r.value, '$[1]'))", (json.dumps(refs),),
+        )
+        visible: list[int] = []
+        hidden: dict[str, frozenset[int] | None] = {}
+        for row in existing:
+            index = int(row[0])
+            material_id, seg = refs[index]
+            if material_id not in hidden:
+                try:
+                    hidden[material_id] = read_excluded(root / row[1])
+                except ExclusionsUnreadable:
+                    hidden[material_id] = None
+            excluded = hidden[material_id]
+            if excluded is not None and (seg is None or seg not in excluded):
+                visible.append(index)
+        return visible
 
 
 def resolve_citations(bindings: BbChatBindings, request: BbCitations) -> list[KbCitation]:

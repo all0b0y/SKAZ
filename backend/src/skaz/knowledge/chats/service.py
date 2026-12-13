@@ -1277,6 +1277,7 @@ class ChatService:
                         run.observe_epoch = None  # rewritten attachment inputs are not personal experience
             assert question.input is not None
             scope = scope_of(await disk_call(SearchRulesStore(self.kb.db, self.kb.settings).chat, chat.id))
+            resolver.library_allows = scope.allows if scope is not None else None
             request = await disk_call(builder.request, chat, question.input, self._other_chat, scope)
             # N7-4: the narrowed sources, told before the question each turn (kept in code by the tools).
             note = await disk_call(self._sources_note, chat.id)
@@ -1405,7 +1406,7 @@ class ChatService:
                             part = replace(part, target=None)  # no identity can confirm this read
                         self._add_part(run, part)
                     elif isinstance(event, ToolResult):
-                        await self._tool_result(run, event)
+                        await self._tool_result(run, event, resolver)
                     elif isinstance(event, SessionBound):
                         await self._bound(run, event)
                     elif isinstance(event, Compacted):
@@ -1865,7 +1866,7 @@ class ChatService:
             return
         self._add_part(run, TextPart(text, (frame,) if frame is not None else ()))
 
-    async def _tool_result(self, run: _Run, event: ToolResult) -> None:
+    async def _tool_result(self, run: _Run, event: ToolResult, resolver: Resolver) -> None:
         """Record only the outcome, not raw tool output; failed reads have no looked-at target."""
         pending = run.tool_parts.pop(event.call_id, None)
         if pending is None:
@@ -1877,6 +1878,8 @@ class ChatService:
         updated = replace(part, status="error" if event.is_error else "done",
                           duration_ms=max(0, round((time.monotonic() - started) * 1000)),
                           target=None if event.is_error else part.target)
+        if not event.is_error:
+            updated = resolver.tool_progress(updated, event.output)
         parts[index] = updated
         run.message = run.message.with_parts(parts)
         self._feed(run.chat_id).emit("part_update", run.message.id, part=updated)
@@ -1894,6 +1897,7 @@ class ChatService:
 
     async def _finish(self, run: _Run, terminal: Completed | Failed | None,
                       work_ended_at: float | None) -> None:
+        self.tools.research.forget(run.run_id)
         work_duration_ms = (round((work_ended_at - run.started_at) * 1000)
                             if work_ended_at is not None else None)
         state, failure = _outcome(terminal)

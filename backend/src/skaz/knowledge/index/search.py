@@ -20,7 +20,7 @@ from ..logsafe import error_note
 from ..store.database import KnowledgeDatabase
 from .keys import search_key
 from .names import label_rows
-from .source_queries import adjacent_evidence, id_clause, library_terms, ranked_ids, source_rows
+from .source_queries import id_clause, library_terms, material_scope, ranked_ids, source_rows
 
 logger = logging.getLogger(__name__)
 
@@ -95,31 +95,24 @@ def snippet_parts(marked: str) -> tuple[SnippetPart, ...]:
 def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collection[str] | None = None,
            excluded: Collection[str] = (), folder: str | None = None, kinds: Collection[str] | None = None,
            material: str | None = None, hidden: Callable[[str, int], bool] | None = None,
-           evidence: bool = False) -> SearchResults:
+           evidence: bool = False, fragment_offset: int = 0, block_offset: int = 0, page_offset: int = 0,
+           titles_only: bool = False) -> SearchResults:
     """``only`` / ``excluded``: material and page ids a chat's sources allow (N7-4), applied before the
     ranking cut so a chosen source outside the library's top hits is still found (Q1 n78 M-1)."""
     terms = library_terms(query, evidence=evidence)
     expression = " AND ".join(terms)
     if not expression or limit <= 0:
         return SearchResults(query=query)
-    fragment_sql, fragment_params = id_clause("m.id", only, excluded)
+    fragment_sql, fragment_params = material_scope(only, excluded, folder, kinds, material)
     block_sql, block_params = id_clause("p.id", only, excluded)
     if folder is not None:
-        fragment_sql += " AND m.folder_id=?"
-        fragment_params.append(folder)
         block_sql += " AND EXISTS(SELECT 1 FROM page_folders pf WHERE pf.page_id=p.id AND pf.folder_id=?)"
         block_params.append(folder)
     if kinds is not None:
-        for col, params in (("m.kind", fragment_params), ("p.kind", block_params)):
-            predicate, vals = id_clause(col, kinds, ())
-            if col == "m.kind":
-                fragment_sql += predicate
-            else:
-                block_sql += predicate
-            params.extend(vals)
+        predicate, vals = id_clause("p.kind", kinds, ())
+        block_sql += predicate
+        block_params.extend(vals)
     if material is not None:
-        fragment_sql += " AND m.id=?"
-        fragment_params.append(material)
         block_sql += " AND 0"
     diversify = material is None and (only is None or len(only) != 1)
     with db.read() as connection:
@@ -132,13 +125,14 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
                 fragment_params,
                 hidden=hidden,
                 diversify=diversify,
+                offset=fragment_offset,
+                distinct=titles_only,
+                adjacent=terms if evidence and len(terms) == 2 else None,
             )
-            if evidence and not fragment_rows and len(terms) == 2:
-                fragment_rows = adjacent_evidence(
-                    connection, terms, limit, fragment_sql, fragment_params, hidden, diversify=diversify
-                )
-            block_rows = _blocks(connection, expression, limit, block_sql, block_params)
-            pages = _pages(connection, query, limit, block_sql, block_params)
+            block_rows = _blocks(connection, expression, limit, block_sql, block_params,
+                                 offset=block_offset, titles_only=titles_only)
+            # Resolve the literal/inflected fallback on the entire prefix before slicing.
+            pages = _pages(connection, query, limit + page_offset, block_sql, block_params)[page_offset:]
         except sqlite3.OperationalError as error:
             # L1: a broken or busy index used to look exactly like "no matches", with no trace.
             logger.warning("Full-text search failed: %s", error_note(error))
@@ -160,15 +154,21 @@ def search(db: KnowledgeDatabase, query: str, *, limit: int = 20, only: Collecti
 
 
 def _blocks(connection: sqlite3.Connection, expression: str, limit: int, scope: str,
-            params: list[str]) -> list[sqlite3.Row]:
+            params: list[str], *, offset: int, titles_only: bool) -> list[sqlite3.Row]:
     cursor = connection.execute(
         "SELECT blocks_fts.rowid, p.id FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
-        f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY}{scope} ORDER BY rank",
+        f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY}{scope} ORDER BY rank,blocks_fts.rowid",
         (expression, *params),
     )
-    ids = ranked_ids(cursor, limit, diversify=True)
+    ids = ranked_ids(cursor, limit + offset, diversify=True, distinct=titles_only)[offset:]
     if not ids:
         return []
+    if titles_only:
+        return connection.execute(
+            "SELECT b.page_id,b.block_id,p.title,p.kind AS page_kind,b.kind,b.owner,'' AS marked "
+            "FROM json_each(?) j JOIN blocks b ON b.rowid=j.value JOIN pages p ON p.id=b.page_id "
+            "ORDER BY j.key", (json.dumps(ids),)
+        ).fetchall()
     rows = connection.execute(
         "SELECT b.rowid AS rid,b.page_id,b.block_id,p.title,p.kind AS page_kind,b.kind,b.owner, "
         f"snippet(blocks_fts,0,'{_OPEN}','{_CLOSE}','…',24) AS marked "

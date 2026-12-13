@@ -19,6 +19,7 @@ from skaz.knowledge.agents.engine import (
     ToolCall,
     ToolResult,
 )
+from skaz.knowledge.agents.tools import render
 from skaz.knowledge.chats.model import Message, ToolPart
 from skaz.knowledge.chats.resolve import Resolver
 from tests.knowledge.chat_support import chips, finished, text
@@ -49,6 +50,37 @@ async def test_a_tool_result_is_saved_and_exposed_without_its_raw_output(
     assert part["started_at"] and part["duration_ms"] >= 0
     assert "PRIVATE_TOOL_OUTPUT" not in json.dumps(part)
     assert chips(await env.message(chat["id"], message["id"]), "tool") == [part]
+
+
+async def test_material_progress_is_distinct_and_excludes_failed_or_empty_reads(env: Env) -> None:
+    first, second = env.library.lecture, env.library.textbook
+    found = {"materials": [{"id": first}], "fragments": [{"material_id": second, "seg": 1},
+                                                           {"material_id": first, "seg": 1}]}
+    fragment = {"seg": 1, "text": "PRIVATE_RESULT"}
+    read = {"material": {"id": first}, "fragments": [fragment]}
+    env.agents.scripts["codex"] = lambda _turn: [
+        ToolCall("", "s", "skaz_search", {"query": "entropy"}),
+        ToolResult("", "s", render("skaz_search", found)),
+        ToolCall("", "g", "skaz_grep", {"pattern": "heat"}),
+        ToolResult("", "g", render("skaz_grep", found)),
+        ToolCall("", "r", "skaz_read_material", {"material_id": first}),
+        ToolResult("", "r", render("skaz_read_material", read)),
+        ToolCall("", "f", "skaz_get_fragment", {"material_id": first, "seg": 1}),
+        ToolResult("", "f", render("skaz_get_fragment", {"material": {"id": first}, "fragment": fragment})),
+        ToolCall("", "empty", "skaz_read_material", {"material_id": second}),
+        ToolResult("", "empty", render("skaz_read_material", {"material": {"id": second}, "fragments": []})),
+        ToolCall("", "bad", "skaz_read_material", {"material_id": second}),
+        ToolResult("", "bad", render("skaz_read_material", {**read, "material": {"id": second}}), True),
+        *text("A controlled answer."),
+    ]
+    chat = await env.chat()
+    message = await env.answered(chat["id"], "Find and read")
+    parts = chips(message, "tool")
+    assert [p["found_materials"] for p in parts[:2]] == [2, 2]
+    assert [p["read_materials"] for p in parts[2:]] == [1, 1, 1, None]
+    assert parts[1]["label"] == "Searched for text “heat”"
+    assert "PRIVATE_RESULT" not in json.dumps(message)
+    assert chips(await env.message(chat["id"], message["id"]), "tool") == parts
 
 
 @pytest.mark.parametrize(("terminal", "expected"), [

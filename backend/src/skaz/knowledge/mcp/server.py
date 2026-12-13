@@ -104,6 +104,8 @@ class McpServer:
     def revoke_run(self, run_id: str) -> None:
         """End every token of ``run_id`` (engines call this through ``wiring.McpGrants`` when a run ends)."""
         self.tokens.revoke_run(run_id)
+        self.registry.library_reads.forget(run_id)
+        self.registry.research.forget(run_id)
 
     # -- HTTP --------------------------------------------------------------------
 
@@ -250,7 +252,8 @@ class McpServer:
         if not self.tokens.count_call(token):
             text, is_error = "Too many tool calls in this run.", True
         else:
-            outcome = await self.registry.call(name, arguments, ToolContext(scope.run_id))
+            outcome = await self.registry.call(name, arguments, ToolContext(scope.run_id),
+                                               active=lambda: self.tokens.resolve(token) is scope)
             text, is_error = outcome.text, outcome.is_error
         result: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
         if modern:

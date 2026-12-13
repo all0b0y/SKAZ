@@ -100,20 +100,43 @@ def id_clause(column: str, only: Collection[str] | None, excluded: Collection[st
     return sql, params
 
 
+def material_scope(only: Collection[str] | None, excluded: Collection[str], folder: str | None,
+                   kinds: Collection[str] | None, material: str | None) -> tuple[str, list[str]]:
+    """Apply exactly the same restrictions to material labels and fragment matches."""
+    sql, params = id_clause("m.id", only, excluded)
+    if folder is not None:
+        sql += " AND m.folder_id=?"
+        params.append(folder)
+    if kinds is not None:
+        predicate, values = id_clause("m.kind", kinds, ())
+        sql += predicate
+        params.extend(values)
+    if material is not None:
+        sql += " AND m.id=?"
+        params.append(material)
+    return sql, params
+
+
 def source_rows(conn: sqlite3.Connection, expression: str, limit: int, scope: str, values: list[str], *,
-                hidden: Callable[[str, int], bool] | None, diversify: bool) -> list[sqlite3.Row]:
+                hidden: Callable[[str, int], bool] | None, diversify: bool, offset: int = 0,
+                distinct: bool = False, adjacent: list[str] | None = None) -> list[sqlite3.Row]:
     # Do not cap the candidate cursor: a thousand repetitions or withheld fragments must never
     # push the first eligible source out. Fetch text/snippets only for the winning rowids.
     cursor = conn.execute(
         'SELECT x.rowid AS rid, x.material_id, x.seg FROM fragments_fts '
         'JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id '
-        f'WHERE fragments_fts MATCH ?{scope} ORDER BY rank', (expression, *values))
-    ids = ranked_ids(cursor, limit, diversify=diversify, hidden=hidden)
-    return _snippets(conn, expression, ids)
+        f'WHERE fragments_fts MATCH ?{scope} ORDER BY rank,x.rowid', (expression, *values))
+    ids = ranked_ids(cursor, limit + offset, diversify=diversify, hidden=hidden, distinct=distinct)
+    # Only fall back when the entire result is empty, never at the end of a later page.
+    if not ids and adjacent is not None:
+        ids = adjacent_evidence(conn, adjacent, limit + offset, scope, values, hidden,
+                                diversify=diversify, distinct=distinct)
+        expression = adjacent[0]
+    return _snippets(conn, expression, ids[offset:], titles_only=distinct)
 
 
 def ranked_ids(cursor: sqlite3.Cursor, limit: int, *, diversify: bool,
-               hidden: Callable[[str, int], bool] | None = None) -> list[int]:
+               hidden: Callable[[str, int], bool] | None = None, distinct: bool = False) -> list[int]:
     """Order by the best matching passage of each document, then fill unused slots."""
     primary: list[int] = []
     repeats: list[int] = []
@@ -123,6 +146,8 @@ def ranked_ids(cursor: sqlite3.Cursor, limit: int, *, diversify: bool,
         for row in cursor:
             owner = row[1]
             if row[0] in selected:
+                continue
+            if distinct and owner in seen:
                 continue
             if hidden and (hidden(owner, row[2]) or (len(row) > 3 and hidden(owner, row[3]))):
                 continue
@@ -143,8 +168,7 @@ def ranked_ids(cursor: sqlite3.Cursor, limit: int, *, diversify: bool,
 
 def adjacent_evidence(conn: sqlite3.Connection, terms: list[str], limit: int,
                       scope: str, values: list[str], hidden: Callable[[str, int], bool] | None,
-                      *, diversify: bool,
-                      ) -> list[sqlite3.Row]:
+                      *, diversify: bool, distinct: bool) -> list[int]:
     """Two topical terms, split across consecutive passages of one allowed source.
 
     Return the passage containing the first term as an anchor. Both must be visible
@@ -157,16 +181,22 @@ def adjacent_evidence(conn: sqlite3.Connection, terms: list[str], limit: int,
         "JOIN fragments x ON x.rowid=fragments_fts.rowid JOIN materials m ON m.id=x.material_id "
         "JOIN fragments y ON y.material_id=x.material_id AND y.ordinal IN (x.ordinal-1,x.ordinal+1) "
         "WHERE fragments_fts MATCH ? AND +y.rowid IN "
-        f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope} ORDER BY rank",
+        f"(SELECT rowid FROM fragments_fts WHERE fragments_fts MATCH ?){scope} ORDER BY rank,x.rowid",
         (*terms, *values),
     )
-    ids = ranked_ids(cursor, limit, diversify=diversify, hidden=hidden)
-    return _snippets(conn, terms[0], ids)
+    return ranked_ids(cursor, limit, diversify=diversify, hidden=hidden, distinct=distinct)
 
 
-def _snippets(conn: sqlite3.Connection, expression: str, ids: list[int]) -> list[sqlite3.Row]:
+def _snippets(conn: sqlite3.Connection, expression: str, ids: list[int], *,
+              titles_only: bool = False) -> list[sqlite3.Row]:
     if not ids:
         return []
+    if titles_only:
+        return conn.execute(
+            "SELECT x.material_id,x.seg,x.start_ms,x.page,m.title,m.kind,'' AS marked "
+            "FROM json_each(?) j JOIN fragments x ON x.rowid=j.value JOIN materials m ON m.id=x.material_id "
+            "ORDER BY j.key", (json.dumps(ids),)
+        ).fetchall()
     found = conn.execute(
         'SELECT x.rowid AS rid,x.material_id,x.seg,x.start_ms,x.page,m.title,m.kind, '
         "snippet(fragments_fts,0,char(2),char(3),'…',24) AS marked FROM fragments_fts "

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from ..agents.mcp_access import tool_name
+from ..agents.prompting import UNTRUSTED_HEADER
 from ..errors import KnowledgeError
 from ..ingest.checks import MIN_QUOTE_CHARS, clean_text
 from ..ingest.protocols import IdentityTextLayer, TextLayer
@@ -71,6 +73,8 @@ class Resolver:
         self.kb = kb
         self.reader = reader
         self.library_allows = library_allows
+        self._found: set[str] = set()
+        self._read: set[str] = set()
 
     def cite(self, token: CiteToken) -> CitePart | None:
         if self.library_allows is not None and not self.library_allows(token.material_id):
@@ -135,9 +139,45 @@ class Resolver:
 
     def tool(self, name: str, arguments: Mapping[str, Any]) -> ToolPart:
         short = tool_name(name)
+        source_id = arguments.get("material_id") if short in _MATERIAL_TOOLS else arguments.get("page_id")
+        if self.library_allows and isinstance(source_id, str) and not self.library_allows(source_id):
+            return ToolPart(short, tool_label(short))
         labeller = _TOOL_LABELS.get(short)
         label = labeller(self, arguments) if labeller is not None else tool_label(short)
         return ToolPart(short, _clip(label, 160), self.target(short, arguments))
+
+    def tool_progress(self, part: ToolPart, output: str) -> ToolPart:
+        """A successful SKAZ result is already scoped by the registry. Never save its contents."""
+        if part.name not in _MATERIAL_TOOLS | _SEARCH_TOOLS or len(output) > 64_000:
+            return part
+        start = f'{UNTRUSTED_HEADER}\n<untrusted-data label="skaz tool {part.name}">\n'
+        end = "\n</untrusted-data>"
+        if not output.startswith(start) or not output.endswith(end):
+            return part
+        try:
+            payload = json.loads(output[len(start):-len(end)])
+        except (ValueError, RecursionError):
+            return part
+        if not isinstance(payload, dict):
+            return part
+        if part.name in _SEARCH_TOOLS:
+            materials, fragments = payload.get("materials"), payload.get("fragments", [])
+            if not isinstance(materials, list) or not isinstance(fragments, list):
+                return part
+            for rows, key in ((materials, "id"), (fragments, "material_id")):
+                for row in rows:
+                    mid = row.get(key) if isinstance(row, dict) else None
+                    if isinstance(mid, str) and mid and (not self.library_allows or self.library_allows(mid)):
+                        self._found.add(mid)
+            return replace(part, found_materials=len(self._found))
+        material = payload.get("material")
+        passages = [payload["fragment"]] if "fragment" in payload else payload.get("fragments")
+        if (not part.target or not isinstance(material, dict) or material.get("id") != part.target[1]
+                or not isinstance(passages, list)):
+            return part
+        if any(isinstance(row, dict) and row.get("text") for row in passages):
+            self._read.add(part.target[1])
+        return replace(part, read_materials=len(self._read))
 
     def target(self, name: str, arguments: Mapping[str, Any]) -> tuple[str, str] | None:
         """N8: the material or page a read tool opened (only ids the library has), for «Looked at»."""
@@ -191,6 +231,12 @@ def _search_label(_resolver: Resolver, arguments: Mapping[str, Any]) -> str:
     return f"Searched “{query}”" if isinstance(query, str) and query.strip() else "Searched the library"
 
 
+def _grep_label(_resolver: Resolver, arguments: Mapping[str, Any]) -> str:
+    pattern = arguments.get("pattern")
+    return (f"Searched for text “{pattern}”" if isinstance(pattern, str) and pattern.strip()
+            else "Looked for matching text")
+
+
 def _recent_label(resolver: Resolver, arguments: Mapping[str, Any]) -> str:
     minutes = arguments.get("minutes")
     span = f"the last {minutes} min of " if isinstance(minutes, int) else "the latest part of "
@@ -199,12 +245,16 @@ def _recent_label(resolver: Resolver, arguments: Mapping[str, Any]) -> str:
 
 #: N8: read tools whose ``material_id`` names what the agent looked at.
 _MATERIAL_TOOLS = frozenset({"skaz_read_material", "skaz_recent_speech", "skaz_get_fragment"})
+_SEARCH_TOOLS = frozenset({"skaz_search", "skaz_grep", "skaz_list_materials"})
 
 #: Argument-free titles also project old generic labels without modifying saved history.
 _TOOL_ACTIONS: dict[str, str] = {
     "skaz_wiki_index": "Browse Wiki Index",
     "skaz_read_page": "Read Wiki Page",
     "skaz_search": "Search Library",
+    "skaz_grep": "Find Matching Text",
+    "skaz_neighbors": "Explore Linked Pages",
+    "skaz_research_status": "Review Evidence",
     "skaz_read_material": "Read Material",
     "skaz_list_materials": "List Materials",
     "skaz_list_folders": "List Folders",
@@ -250,6 +300,9 @@ _TOOL_LABELS: dict[str, Callable[[Resolver, Mapping[str, Any]], str]] = {
     "skaz_wiki_index": lambda _r, _a: "Looked through the wiki index",
     "skaz_read_page": lambda r, a: f"Read page {r.page_title(a)}",
     "skaz_search": _search_label,
+    "skaz_grep": _grep_label,
+    "skaz_neighbors": lambda r, a: f"Explored pages linked to {r.page_title(a)}",
+    "skaz_research_status": lambda _r, _a: "Reviewed evidence and open questions",
     "skaz_read_material": lambda r, a: f"Read {r.material_title(a)}",
     "skaz_list_materials": lambda _r, _a: "Listed materials",
     "skaz_list_folders": lambda _r, _a: "Listed folders",

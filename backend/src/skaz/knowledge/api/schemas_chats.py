@@ -153,6 +153,8 @@ class KbToolPart(BaseModel):
     status: ToolStatus = "unknown"
     started_at: str | None = None
     duration_ms: int | None = Field(default=None, ge=0)
+    found_materials: int | None = Field(default=None, ge=0)
+    read_materials: int | None = Field(default=None, ge=0)
 
 
 class KbPermissionSummary(BaseModel):

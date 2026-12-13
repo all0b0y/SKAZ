@@ -136,6 +136,17 @@ describe('P1b: Copy as Markdown and the answer', () => {
     expect(within(bad).getByRole('button', { name: 'Ask the agent to fix' })).toBeInTheDocument();
   });
 
+  it('counts each visible document once across text and block citations', async () => {
+    const { chat } = await openAnswer([
+      { type: 'tool', name: 'skaz_search', label: 'Searched', status: 'done', found_materials: 4 },
+      { type: 'tool', name: 'skaz_read_material', label: 'Read', status: 'done', read_materials: 3 },
+      { type: 'text', text: 'Intro ' }, LECTURE,
+      part('blk-1', BLOCKS[1]!),
+      { type: 'cite', citation: { ...BOOK.citation, material_id: 'missing', available: false } },
+    ]);
+    expect(within(chat).getByText('Materials · 4 found · 3 read · 2 cited')).toBeInTheDocument();
+  });
+
   it('the answer’s Sources count and its Copy include what only blocks cite', () => {
     const parts: Array<KbMessagePart> = [
       { type: 'text', text: 'Intro ' }, { type: 'cite', citation: LECTURE.citation },

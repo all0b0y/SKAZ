@@ -69,6 +69,8 @@ class BbBind(BbThread):
 class BbActivate(BbThread):
     request_id: Identifier
     expected_scope_revision: Revision | None = None
+    # Explicit Send now bypasses BB's normal dispatch hook.
+    dispatch_message_id: Identifier | None = None
 
 
 class BbRevoke(BbThread):
@@ -98,6 +100,15 @@ class BbCitationReference(_Input):
 
 class BbCitations(BbThread):
     refs: list[BbCitationReference] = Field(max_length=100)
+
+
+class BbMaterialRef(_Input):
+    material_id: Identifier
+    seg: int | None = Field(default=None, ge=1, le=MAX_DB_INT, strict=True)
+
+
+class BbMaterialActivity(BbThread):
+    refs: list[BbMaterialRef] = Field(max_length=1000)
 
 
 MessageId = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[a-zA-Z0-9_.:-]+$")]

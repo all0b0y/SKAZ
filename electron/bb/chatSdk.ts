@@ -65,7 +65,7 @@ export interface BbChatSdk {
     unpin(input: ByThread): Promise<ChatSdkThread>;
     markRead(input: ByThread): Promise<ChatSdkThread>;
     events: { list(input: ByThread & { order: 'desc'; limit: number; afterSeq?: number; beforeSeq?: number;
-      types: ReadonlyArray<'client/turn/requested' | 'turn/completed' | 'turn/input/accepted'> }): Promise<Array<ChatSdkEvent>> };
+      types: ReadonlyArray<'client/turn/requested' | 'turn/completed' | 'turn/input/accepted' | 'item/completed'> }): Promise<Array<ChatSdkEvent>> };
     interactions?: { list(input: ByThread): Promise<Array<{ status: string }>> };
     queuedMessages: {
       list(input: ByThread): Promise<Array<ChatSdkQueueItem>>;

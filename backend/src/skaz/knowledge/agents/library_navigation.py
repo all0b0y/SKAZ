@@ -1,0 +1,217 @@
+"""Scoped passage scans and wiki traversal. No paths or executables in the tool interface."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from collections.abc import Callable
+from typing import Any
+
+import re2
+from cryptography.fernet import Fernet, InvalidToken
+
+from ..index.search import WIKI_PAGES_ONLY
+from ..index.source_queries import id_clause, material_scope
+from ..library.layout import STUDY_KINDS
+from ..markdown.text import format_timestamp
+from ..service import KnowledgeService
+from ..wiki.graph import GraphIndex
+from .tools import (
+    DEFAULT_MAX_OUTPUT_BYTES,
+    SOURCE_FILTER,
+    GrepArgs,
+    NeighborsArgs,
+    ReadPageArgs,
+    ToolInputError,
+    _allowed,
+    _folder,
+    _Hidden,
+    _page,
+    render,
+    size,
+)
+
+# A scan can stop between matches. Do not expose SQLite row numbers (they include hidden sources).
+_CURSORS = Fernet(Fernet.generate_key())
+_SCAN_SECONDS = 7.0
+_BATCH = 512
+_FOLD = str.maketrans({"ё": "е", "Ё": "Е", "\u0301": None, "\u0341": None})
+
+
+def _fold(text: str) -> str:
+    if text.isascii():
+        return text
+    return text.replace("ё", "е").replace("Ё", "Е").replace("\u0301", "").replace("\u0341", "")
+
+
+def _matcher(args: GrepArgs) -> Callable[[str], tuple[int, int] | None]:
+    pattern = _fold(args.pattern) if args.normalize else args.pattern
+    if not pattern:
+        raise ToolInputError("The normalized pattern is empty.")
+    if args.regex:
+        options = re2.Options()
+        options.log_errors = False
+        options.case_sensitive = args.case_sensitive
+        options.max_mem = 4 * 1024 * 1024
+        try:
+            compiled = re2.compile(pattern, options=options)
+        except re2.error as error:
+            raise ToolInputError("Invalid or unsupported RE2 pattern. Try a simpler expression.") from error
+    elif not args.case_sensitive:
+        pattern = pattern.casefold()
+
+    def find(text: str) -> tuple[int, int] | None:
+        subject = _fold(text) if args.normalize else text
+        if args.regex:
+            match = compiled.search(subject)
+            if match is None:
+                return None
+            start, end = match.span()
+        else:
+            if not args.case_sensitive:
+                subject = subject.casefold()
+            start = subject.find(pattern)
+            if start == -1:
+                return None
+            end = start + len(pattern)
+        if len(subject) == len(text):
+            return start, end
+        # Stress removal and case folding can change character offsets. Only map a matching row.
+        pos = 0
+        left = len(text)
+        for i, char in enumerate(text):
+            if pos >= end:
+                return min(left, i), i
+            value = char.translate(_FOLD) if args.normalize else char
+            pos += len(value.casefold() if not args.regex and not args.case_sensitive else value)
+            if pos > start and left == len(text):
+                left = i
+        return left, len(text)
+
+    return find
+
+
+def _hit(row: sqlite3.Row, wiki: bool, span: tuple[int, int]) -> dict[str, Any]:
+    start, end = span
+    text = row["text"]
+    left = max(0, start - 90)
+    right = min(len(text), max(start + 130, min(end + 90, start + 320)))
+    hit: dict[str, Any] = {"snippet": text[left:right], "match_start": start, "match_end": end}
+    if wiki:
+        hit.update(page_id=row["page_id"], block_id=row["block_id"], page_title=row["title"][:300])
+    else:
+        hit.update(material_id=row["material_id"], material_title=row["title"][:300], seg=row["seg"],
+                   ref=f"{row['material_id']}:seg-{row['seg']}")
+        if row["page"] is not None:
+            hit["page"] = row["page"]
+        if row["start_ms"] is not None:
+            hit["time"] = format_timestamp(row["start_ms"])
+    return hit
+
+
+def _queries(args: GrepArgs, folder: str | None) -> tuple[str, list[tuple[str, list[str]]]]:
+    scope = SOURCE_FILTER.get()
+    only = scope.only if scope else None
+    excluded = scope.excluded if scope else frozenset()
+    key = json.dumps([args.model_dump(exclude={"cursor", "limit", "topic"}), folder,
+                      sorted(only) if only is not None else None, sorted(excluded)])
+    digest = hashlib.sha256(key.encode()).hexdigest()[:24]
+    where, values = material_scope(only, excluded.union(args.exclude_material_ids),
+                                   folder, args.kinds, args.material_id)
+    queries = [(
+        "SELECT f.rowid AS rid,f.material_id,f.seg,f.text,f.page,f.start_ms,m.title "
+        "FROM fragments f JOIN materials m ON m.id=f.material_id "
+        f"WHERE f.rowid>?{where} ORDER BY f.rowid LIMIT ?", values,
+    )]
+    if args.material_id is None:
+        where, values = id_clause("p.id", only, excluded)
+        if folder is not None:
+            where += " AND EXISTS(SELECT 1 FROM page_folders pf WHERE pf.page_id=p.id AND pf.folder_id=?)"
+            values.append(folder)
+        if args.kinds is not None:
+            sql, kinds = id_clause("p.kind", args.kinds, ())
+            where += sql
+            values.extend(kinds)
+        queries.append((
+            "SELECT b.rowid AS rid,b.page_id,b.block_id,b.text,p.title FROM blocks b "
+            f"JOIN pages p ON p.id=b.page_id WHERE b.rowid>? AND {WIKI_PAGES_ONLY}{where} "
+            "ORDER BY b.rowid LIMIT ?", values,
+        ))
+    return digest, queries
+
+
+def grep(kb: KnowledgeService, args: GrepArgs) -> dict[str, Any]:
+    deadline = time.monotonic() + _SCAN_SECONDS
+    find = _matcher(args)
+    folder = _folder(kb, args.folder)
+    key, queries = _queries(args, folder.id if folder else None)
+    section = last = 0
+    if args.cursor:
+        try:
+            previous, section, last = json.loads(_CURSORS.decrypt(args.cursor.encode()))
+        except InvalidToken as error:
+            raise ToolInputError("Invalid or expired grep cursor. Restart without cursor.") from error
+        if previous != key:
+            raise ToolInputError("Grep query or source selection changed. Restart without cursor.")
+    payload: dict[str, Any] = {"fragments": [], "blocks": [], "materials": [], "pages": [],
+                               "has_more": False, "timed_out": False, "next_cursor": None}
+    hidden = _Hidden(kb)
+    remaining = args.limit
+
+    def partial(*, timeout: bool) -> dict[str, Any]:
+        cursor = _CURSORS.encrypt(json.dumps([key, section, last]).encode()).decode()
+        payload.update(has_more=True, timed_out=timeout, next_cursor=cursor)
+        return payload
+
+    while section < len(queries):
+        sql, values = queries[section]
+        # Release the shared DB lock before matching, visibility checks and response formatting.
+        with kb.db.read() as db:
+            batch = db.execute(sql, (last, *values, _BATCH)).fetchall()
+        for row in batch:
+            if time.monotonic() >= deadline:
+                return partial(timeout=True)
+            match = find(row["text"])
+            if match is not None and (section or not hidden(row["material_id"], row["seg"])):
+                if remaining == 0:
+                    return partial(timeout=False)
+                items = payload["blocks" if section else "fragments"]
+                items.append(_hit(row, bool(section), match))
+                if size(render("skaz_grep", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 512:
+                    items.pop()
+                    return partial(timeout=False)
+                remaining -= 1
+            last = row["rid"]
+        if len(batch) < _BATCH:
+            section += 1
+            last = 0
+    return payload
+
+
+def neighbors(kb: KnowledgeService, args: NeighborsArgs) -> dict[str, Any]:
+    if not _allowed(args.page_id):
+        raise ToolInputError("Page unavailable.")
+    page = _page(kb, ReadPageArgs(page_id=args.page_id))
+    graph = GraphIndex(kb.db)
+    edges = (e for e in graph.read_incident(page.id)
+             if _allowed(e.source) and _allowed(e.target) and (not e.page_id or _allowed(e.page_id)))
+    related, incoming = graph.classify(edges, page.id)
+    items: list[dict[str, str]] = []
+    payload: dict[str, Any] = {"page_id": page.id, "pages": items, "has_more": False, "next_offset": None}
+    skip = args.offset
+    for relation, peers in (("related", related), ("mentioned_in", incoming)):
+        for peer in peers:
+            record = kb.page_repo.get(peer)
+            if record is None or record.kind in STUDY_KINDS or peer == page.id:
+                continue
+            if skip:
+                skip -= 1
+                continue
+            items.append({"id": peer, "title": record.title[:300], "kind": record.kind, "relation": relation})
+            if (len(items) > args.limit
+                    or size(render("skaz_neighbors", payload)) > DEFAULT_MAX_OUTPUT_BYTES - 256):
+                items.pop()
+                payload.update(has_more=True, next_offset=args.offset + len(items))
+                return payload
+    return payload

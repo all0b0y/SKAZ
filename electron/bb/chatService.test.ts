@@ -23,7 +23,8 @@ function barrier() {
 
 function setup(onRelease?: () => Promise<void>) {
   const trace: Array<string> = [];
-  const scenarios = { grantUnavailable: false, bindUnavailable: false, loseRelease: false, loseBeforeRelease: false };
+  const receipts: Array<string> = [];
+  const scenarios = { grantUnavailable: false, ackUnavailable: false, bindUnavailable: false, loseRelease: false, loseBeforeRelease: false };
   const thread: ChatSdkThread = {
     id: 'hidden-native-thread', projectId: 'project', providerId: 'acp-hermes-agent', title: null,
     status: 'pending', createdAt: 1, updatedAt: 1, pinnedAt: null,
@@ -90,6 +91,10 @@ function setup(onRelease?: () => Promise<void>) {
       trace.push('grant');
       if (scenarios.grantUnavailable) { throw new Error('Unavailable'); }
     },
+    async dispatched(_binding, messageId) {
+      if (scenarios.ackUnavailable) { throw new Error('Unavailable'); }
+      receipts.push(messageId);
+    },
     async archive() {}, async restore() {}, async resolveSources() { return []; },
   };
   let activeSession = { client: { threads }, hostId: 'host', projectId: 'project', libraryId: 'lib', workspace: '/skaz-private' };
@@ -99,10 +104,72 @@ function setup(onRelease?: () => Promise<void>) {
   };
   const request: BbChatSend = { op: 'send', requestId: randomUUID(), providerId: 'acp-hermes-agent', scope: { kind: 'all' }, context: {},
     input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
-  return { ...service, request, trace, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
+  return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
 }
 
 describe('C5 trusted send', () => {
+  it('leaves a queued receipt pending until dispatch and reuses it for a manual Send now', async () => {
+    const { dispatch, request, receipts, threads } = setup();
+    const result = await dispatch(request);
+    if (result.kind !== 'sent') { throw new Error('Expected a queued message.'); }
+    expect(receipts).toEqual([]);
+    threads.queuedMessages.send = async () => {
+      expect(receipts).toEqual([]);
+      return { delivery: 'sent' };
+    };
+    expect(await dispatch({ op: 'queueSend', chatId: result.chatId, queuedId: 'row' })).toMatchObject({ kind: 'done' });
+    expect(receipts).toEqual([request.requestId]);
+  });
+
+  it('selects the steering message receipt on explicit dispatch', async () => {
+    const { dispatch, request, receipts, threads } = setup();
+    threads.queuedMessages.send = async () => ({ delivery: 'sent' });
+    expect(await dispatch({ ...request, mode: 'steer' })).toMatchObject({ kind: 'sent' });
+    expect(receipts).toEqual([request.requestId]);
+  });
+
+  it('keeps the running answer on its original receipt when Send now is queued or fails', async () => {
+    const { dispatch, request, receipts, threads, thread } = setup();
+    threads.queuedMessages.send = async () => ({ delivery: 'sent' });
+    const first = await dispatch({ ...request, mode: 'steer' });
+    if (first.kind !== 'sent') { throw new Error('Expected a running answer.'); }
+    thread.status = 'active';
+    const next = randomUUID();
+    threads.queuedMessages.list = async () => [{ id: 'next', createdAt: 2, updatedAt: 2, sendAt: null,
+      content: [{ type: 'text', text: 'Next' }, { type: 'text', text: `SKAZ transport receipt ${next}`, visibility: 'agent-only' }] }];
+    const sendNow = () => dispatch({ op: 'queueSend', chatId: first.chatId, queuedId: 'next' });
+    threads.queuedMessages.send = async () => ({ delivery: 'queued' });
+    expect(await sendNow()).toMatchObject({ kind: 'done', delivery: 'queued' });
+    expect(receipts).toEqual([request.requestId]);
+    threads.queuedMessages.send = async () => { throw new Error('Disconnected'); };
+    expect(await sendNow()).toMatchObject({ kind: 'error' });
+    expect(receipts).toEqual([request.requestId]);
+    threads.queuedMessages.send = async () => ({ delivery: 'sent' });
+    expect(await sendNow()).toMatchObject({ kind: 'done', delivery: 'sent' });
+    expect(receipts).toEqual([request.requestId, next]);
+  });
+
+  it('does not activate a steering receipt on a failed update or deferred send', async () => {
+    const { dispatch, request, threads, receipts, scenarios } = setup();
+    scenarios.loseBeforeRelease = true;
+    expect(await dispatch({ ...request, mode: 'steer' })).toMatchObject({ delivery: 'uncertain' });
+    expect(receipts).toEqual([]);
+    scenarios.loseBeforeRelease = false;
+    threads.queuedMessages.send = async () => ({ delivery: 'queued' });
+    expect(await dispatch({ ...request, mode: 'steer' })).toMatchObject({ delivery: 'queued' });
+    expect(receipts).toEqual([]);
+  });
+
+  it('preserves confirmed delivery even if recording the steering receipt fails', async () => {
+    const { dispatch, request, threads, scenarios, trace } = setup();
+    scenarios.ackUnavailable = true;
+    threads.queuedMessages.send = async () => ({ delivery: 'sent' });
+    const send = () => dispatch({ ...request, mode: 'steer' });
+    expect(await send()).toMatchObject({ kind: 'sent', delivery: 'sent' });
+    expect(await send()).toMatchObject({ kind: 'sent', delivery: 'sent' });
+    expect(trace.filter((item) => item === 'release')).toHaveLength(1);
+  });
+
   it('rejects a historical retry before dispatching the exact currently failed native request', async () => {
     const { dispatch, request, threads, thread, trace } = setup();
     const started = await dispatch(request);
