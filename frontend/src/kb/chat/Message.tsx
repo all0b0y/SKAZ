@@ -44,11 +44,12 @@ import { UnclearClearRow, useLastUnclearAnswer } from '../study/Unclear';
 import { FileToolDialog } from '../ui/FileToolDialog';
 import { ResultFile } from './ResultFile';
 import { AnswerFrames } from './videoFrames041/AnswerFrames';
+import { webSource } from '../cite/webSource';
 
-/** An inline slot: a run of source citations (one claim) or a wiki page chip. */
+/** A run of material citations (one claim), a web passage or a wiki page. */
 export type InlineSlot =
   | { type: 'cites'; citations: Array<KbCitation> }
-  | Extract<KbMessagePart, { type: 'page' }>;
+  | Extract<KbMessagePart, { type: 'page' | 'web_cite' }>;
 
 type Block =
   | { kind: 'inline'; pieces: Array<string | number>; slots: Array<InlineSlot> }
@@ -178,6 +179,10 @@ export function plainText(parts: Array<KbMessagePart>): string {
   return parts.map((p) => {
     if (p.type === 'text') { return p.text; }
     if (p.type === 'cite') { return p.citation.material_title ?? ''; }
+    if (p.type === 'web_cite') {
+      const source = webSource(p);
+      return source ? `<${source.href}>` : '';
+    }
     if (p.type === 'page') { return p.page.title; }
     if (p.type === 'connection') { return `\n${p.folders.map((f) => `${f.folder_name}: ${f.text}`).join('\n')}\n${p.inference}\n`; }
     if (p.type === 'answer_block') { return p.markdown ? `\n\n${p.markdown}\n\n` : ''; } // P1: the block's Markdown

@@ -15,6 +15,7 @@ from ..answer_blocks.registry import KbAnswerBlock
 from ..answer_blocks.text import markdown_of
 from ..markdown.text import format_timestamp
 from .schemas import KbCitation, KbPageRef
+from .schemas_web import KbWebCitePart
 
 
 class KbBlockCiteSource(BaseModel):
@@ -37,6 +38,7 @@ class KbBlockWebSource(BaseModel):
     url: str
     title: str
     site: str
+    passage: KbWebCitePart | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 KbBlockSource = Annotated[KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource,
@@ -95,8 +97,11 @@ def answer_block_part(part: BlockPart, citation: Callable[[str, int, str | None]
             sources.append(KbBlockPageSource(type="page", page=ref, block_id=source.block_id,
                                              available=page_exists(source.page_id)))
         else:
+            quote = source.passage
+            passage = (KbWebCitePart(type="web_cite", id=quote.id, title=quote.title, url=quote.url,
+                                     text=quote.text, fetched_at=quote.fetched_at) if quote else None)
             sources.append(KbBlockWebSource(type="web", url=source.url, title=source.title,
-                                            site=site_of(source.url)))
+                                            site=site_of(source.url), passage=passage))
     markdown = markdown_of(block, copy_refs(sources)) if block is not None else ""
     return KbAnswerBlockPart(type="answer_block", id=part.block_id, state=state, block=block, sources=sources,
                              hidden=part.hidden, error=error, raw=part.raw, beside=part.beside,

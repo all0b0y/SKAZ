@@ -167,6 +167,7 @@ from .parsing import (
     PageToken,
     StreamParser,
     TextOut,
+    WebCiteToken,
 )
 from .resolve import MaterialReader, Resolver
 from .selection import SelectionInvalid, check_selection
@@ -1197,6 +1198,8 @@ class ChatService:
             dropped.add(ASK_TOOL)
         if self.web is None or (chat.engine in NATIVE_WEB and not skaz_web):
             dropped.add(WEB_TOOL)
+        if self.web is None:
+            dropped.update(("skaz_science_search", "skaz_web_read"))
         return tuple(spec for spec in self.tools.specs() if spec.name not in dropped)
 
     def _graph_projection(self, graph: MeGraphStore, question: Message, given: MessageInput,
@@ -1812,6 +1815,10 @@ class ChatService:
                 cite = await disk_call(resolver.cite, output)
                 if cite is not None:
                     self._add_part(run, cite)
+            elif isinstance(output, WebCiteToken):
+                passage = await disk_call(resolver.web_cite, output, run.chat_id)
+                if passage is not None:
+                    self._add_part(run, passage)
             elif isinstance(output, FrameToken):
                 visual = next((item for item in run.visuals
                                if item.visual_id == output.visual_id and item.linked_frame is not None), None)

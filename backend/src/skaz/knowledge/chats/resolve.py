@@ -21,8 +21,8 @@ from ..ingest.sources import ExclusionsUnreadable, IngestSource, load_source
 from ..markdown.source import Fragment
 from ..markdown.text import normalize_text, quote_in_fragment
 from ..service import KnowledgeService
-from .model import CitePart, ConnectionPart, ConnectionSide, PagePart, TextPart, ToolPart
-from .parsing import CiteToken, PageToken, parse_token, strip_tokens
+from .model import CitePart, ConnectionPart, ConnectionSide, PagePart, TextPart, ToolPart, WebCitePart
+from .parsing import CiteToken, PageToken, WebCiteToken, parse_token, strip_tokens
 
 MAX_SIDE_CHARS = 1_000
 MAX_INFERENCE_CHARS = 2_000
@@ -83,6 +83,11 @@ class Resolver:
             return None
         return CitePart(token.material_id, token.seg,
                         self.reader.checked_quote(token.material_id, token.seg, token.quote))
+
+    def web_cite(self, token: WebCiteToken, chat_id: str) -> WebCitePart | None:
+        from ..permissions.web_citations import resolve_passage
+
+        return resolve_passage(self.kb, chat_id, token.id)
 
     def page(self, token: PageToken) -> PagePart | None:
         if self.library_allows is not None and not self.library_allows(token.page_id):
@@ -283,6 +288,7 @@ _TOOL_ACTIONS: dict[str, str] = {
     "skaz_mcp_call": "Call MCP Tool",
     "skaz_ask_user": "Ask Question",
     "skaz_web_search": "Search Web",
+    "skaz_science_search": "Search Scientific Publications",
     "skaz_web_read": "Read Web Page",
     "WebSearch": "Search Web",
 }

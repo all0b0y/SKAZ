@@ -5,6 +5,7 @@ The agent writes plain Markdown plus:
 * ``⟦m:<material_id>:<seg>⟧`` (``<seg>`` may be ``seg-12``), optionally with the
   verbatim words it relied on: ``⟦m:<material_id>:<seg>|<exact words>⟧``;
 * ``⟦p:<page_id>⟧`` or ``⟦p:<page_id>#<block_id>⟧``;
+* ``⟦w:<passage_id>⟧`` for a complete passage issued by SKAZ's web reader;
 * ``⟦frame:<visual_id>⟧`` for a linked frame supplied to this turn;
 * a fenced block ```` ```skaz-connection ```` holding JSON;
 * a fenced answer block ```` ```skaz-block ```` holding JSON (P1): its opening is reported at once
@@ -52,6 +53,11 @@ class CiteToken:
 
 
 @dataclass(frozen=True)
+class WebCiteToken:
+    id: str
+
+
+@dataclass(frozen=True)
 class PageToken:
     page_id: str
     block_id: str | None
@@ -83,10 +89,11 @@ class BlockData:
     cut: Cut = ""
 
 
-Output = KnowledgeOut | TextOut | CiteToken | PageToken | FrameToken | ConnectionOut | BlockStart | BlockData
+Output = (KnowledgeOut | TextOut | CiteToken | WebCiteToken | PageToken | FrameToken | ConnectionOut
+          | BlockStart | BlockData)
 
 
-def parse_token(body: str) -> CiteToken | PageToken | FrameToken | KnowledgeOut | None:
+def parse_token(body: str) -> CiteToken | WebCiteToken | PageToken | FrameToken | KnowledgeOut | None:
     """Parse a reference without its brackets."""
     if body == "knowledge":
         return KnowledgeOut()
@@ -101,6 +108,8 @@ def parse_token(body: str) -> CiteToken | PageToken | FrameToken | KnowledgeOut 
         quote = match.group(3)
         quote = quote.strip().strip("\"“”«»'").strip() if quote is not None else None
         return CiteToken(match.group(1), int(match.group(2)), quote or None)
+    if kind == "w" and re.fullmatch(r"wp-[0-9a-f]{12}", rest):
+        return WebCiteToken(rest)
     if kind == "p":
         match = _PAGE.fullmatch(rest)
         return PageToken(match.group(1), match.group(2)) if match else None

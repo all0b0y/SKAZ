@@ -129,6 +129,10 @@ class WebSearchRecord:
     def browser(self) -> bool:
         return self.searcher is None and self.call_id == _browser_marker(self.id)
 
+    @property
+    def science(self) -> bool:
+        return self.searcher is None and self.call_id == f"skaz:science:{self.id}"
+
 
 def _browser_marker(search_id: str) -> str:
     # Never infer the transport from model-controlled query text or a provider call ID prefix.
@@ -333,17 +337,17 @@ class WebSearchBroker:
         return record
 
     async def request(self, run: RunRef, query: WebQuery, *,
-                      browser_host: str | None = None) -> WebSearchRecord:
+                      browser_host: str | None = None, science_host: str | None = None) -> WebSearchRecord:
         rules = await disk_call(self.rules, run.chat_id) if self.rules is not None else None
         if rules and rules.everywhere_once and self.rules is not None:
             # A concurrent call must see whether the first one was allowed before showing its card.
             async with self._once_locks.setdefault(run.chat_id, asyncio.Lock()):
                 current = await disk_call(self.rules, run.chat_id)
-                return await self._request(run, query, current, browser_host)
-        return await self._request(run, query, rules, browser_host)
+                return await self._request(run, query, current, browser_host, science_host)
+        return await self._request(run, query, rules, browser_host, science_host)
 
     async def _request(self, run: RunRef, query: WebQuery, rules: ActiveRules | None,
-                       browser_host: str | None) -> WebSearchRecord:
+                       browser_host: str | None, science_host: str | None) -> WebSearchRecord:
         now = self._clock()
         allowed, blocked = query.allowed_domains, query.blocked_domains
         refusal = NO_SITES if rules and rules.only_empty else None
@@ -359,6 +363,11 @@ class WebSearchBroker:
             refusal = refusal or reason
         search_id = new_id("web")
         call_id = query.call_id if query.searcher is None else None
+        if science_host is not None:
+            display = f"[{science_host}] {query.query}"
+            if rules and covered(science_host, rules.never):
+                refusal = refusal or OUTSIDE_RULES
+            call_id = f"skaz:science:{search_id}"
         base = WebSearchRecord(
             id=search_id, chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
             engine=str(run.engine),

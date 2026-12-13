@@ -73,7 +73,7 @@ class ItemIn(Strict):
         default=None,
         description=("Where this item comes from: a fragment \"m:<material_id>:<seg>\" (optionally "
                      "\"m:<material_id>:<seg>|<exact words>\"), a wiki page \"p:<page_id>\" or "
-                     "\"p:<page_id>#<block_id>\", or the URL of a web search result in this chat. "
+                     "\"p:<page_id>#<block_id>\", a web reader's passages[].cite token, or a result URL. "
                      f"Up to {MAX_CITES} as a list."),
     )
     basis: Literal["agent"] | None = Field(

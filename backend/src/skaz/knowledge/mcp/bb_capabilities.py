@@ -129,8 +129,9 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
         elif record.execution == "running":
             effect = "pending"
     return {
-        "id": record.id, "kind": "web_search", "title": "Search the web",
-        "detail": record.query,
+        "id": record.id, "kind": "web_search",
+        "title": "Search a research index" if record.science else "Search the web",
+        "detail": f"Send directly to the index {record.query}" if record.science else record.query,
         "status": "cancelled" if not live and record.status == "pending" else record.status,
         "effect": effect,
         "decisions": ["allow", "allow_chat", "deny"] if live and record.status == "pending" else [],

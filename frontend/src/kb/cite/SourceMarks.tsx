@@ -1,6 +1,6 @@
 import { isNode } from '../../lib/isDom';
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { KbCitation } from '../../api/kb/types.gen';
 import { Icon, Popover } from '../ui';
 import { clock } from '../ui/time';
@@ -19,6 +19,7 @@ export function SourcesProvider({ index, children }: { index: SourceIndex; child
 }
 
 const CLOSE_DELAY_MS = 160;
+const CloseCitation = createContext<() => void>(() => {});
 
 function where(c: KbCitation): string | null {
   if (c.start_ms !== null) {
@@ -71,6 +72,8 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
   titleId: string;
   onOpen: (c: KbCitation) => void;
 }) {
+  const close = useContext(CloseCitation);
+  const show = (citation: KbCitation) => { close(); onOpen(citation); };
   return (
     <div className="kb-srcpop">
       <div className="kb-srcpop__title">
@@ -79,7 +82,7 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
       </div>
       {!entry.available ? (
         <p className="kb-srcpop__gone"><Icon name="error" size={12} />This source is no longer available.</p>
-      ) : quotes.map((c) => <QuoteItem key={`${c.seg}:${c.quote ?? ''}`} citation={c} onOpen={onOpen} />)}
+      ) : quotes.map((c) => <QuoteItem key={`${c.seg}:${c.quote ?? ''}`} citation={c} onOpen={show} />)}
     </div>
   );
 }
@@ -89,12 +92,21 @@ function SourcePopup({ entry, quotes, titleId, onOpen }: {
  * Hover or keyboard focus shows the popup; a click pins it (focus moves in); Escape or an outside
  * click closes it and focus comes back to the trigger.
  */
-function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean }) {
-  const open = useOpenDocument();
-  const { chats } = useServices();
-  const ref = useRef<HTMLButtonElement | null>(null);
+export function CitationTrigger({ title, label, className, number, readerKey, scope, onHover, children, preview, triggerRef }: {
+  title: string;
+  label: string;
+  className: string;
+  number?: number;
+  readerKey?: string;
+  scope?: 'pane' | 'window';
+  onHover?: (active: boolean) => void;
+  children: ReactNode;
+  triggerRef?: RefObject<HTMLButtonElement>;
+  preview: ReactNode;
+}) {
+  const localRef = useRef<HTMLButtonElement | null>(null);
+  const ref = triggerRef ?? localRef;
   const popRef = useRef<HTMLDivElement | null>(null);
-  const titleId = useId();
   const [state, setState] = useState<'closed' | 'peek' | 'pinned'>('closed');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Focus coming back to the trigger after a close must not peek the popup open again.
@@ -113,42 +125,39 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
     setState('closed');
   };
   const inside = (node: EventTarget | null) => isNode(node) && !!popRef.current?.parentElement?.contains(node);
-  const label = `Source ${entry.n}: ${entry.title}${entry.available ? '' : ' (no longer available)'}`;
   return (
     <>
       <button
         ref={ref}
         type="button"
-        className={`${row ? 'kb-srcs__item' : 'kb-cn'}${entry.available ? '' : ' is-gone'}${state !== 'closed' ? ' is-on' : ''}`}
+        className={`${className}${state !== 'closed' ? ' is-on' : ''}`}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={state !== 'closed'}
-        data-source={entry.n}
-        onMouseEnter={peek}
-        onMouseLeave={leave}
-        data-reader-citation={entry.key}
+        data-source={number}
+        onMouseEnter={() => { onHover?.(true); peek(); }}
+        onMouseLeave={() => { onHover?.(false); leave(); }}
+        data-reader-citation={readerKey}
         onFocus={(event) => {
+          onHover?.(true);
           if (!quiet.current && !event.currentTarget.hasAttribute('data-reader-restoring-focus')) {
             peek();
           }
         }}
-        onBlur={(e) => { if (state === 'peek' && !inside(e.relatedTarget)) { close(); } }}
+        onBlur={(e) => {
+          onHover?.(false);
+          if (state === 'peek' && !inside(e.relatedTarget)) { close(); }
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape' && state !== 'closed') { e.preventDefault(); e.stopPropagation(); close(); }
         }}
         onClick={() => { cancel(); setState((s) => (s === 'pinned' ? 'closed' : 'pinned')); }}
       >
-        {row ? (
-          <>
-            <b className="kb-srcs__n">{entry.n}</b>
-            <Icon name={entry.recording ? 'play' : 'pdf'} size={12} />
-            <span className="kb-srcs__title">{entry.title}</span>
-          </>
-        ) : entry.n}
+        {children}
         {/* Decorative dots behind the chip while it is hovered or focused (aria-hidden, no text). */}
         <ChipStipple on={state !== 'closed'} />
       </button>
-      <Popover open={state !== 'closed'} onClose={close} anchorRef={ref} label={entry.title}
+      <Popover open={state !== 'closed'} onClose={close} anchorRef={ref} label={title} scope={scope}
         autoFocus={state === 'pinned'} className="kb-srcpop-wrap kb-reader-citation-preview">
         <div
           ref={popRef}
@@ -156,24 +165,47 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
           onMouseLeave={() => { if (state === 'peek') { leave(); } }}
           onBlur={(e) => { if (state === 'pinned' && !inside(e.relatedTarget) && e.relatedTarget !== ref.current && e.relatedTarget) { close(); } }}
         >
-          <SourcePopup entry={entry} quotes={quotes} titleId={titleId} onOpen={(c) => {
-            const trigger = ref.current;
-            const blockId = row ? null : trigger?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
-            const fromPage = trigger?.closest('#kb-doc[data-view="page"]');
-            const fromChat = trigger?.closest('[data-pane="center"][aria-label="Chat"]');
-            const chatId = fromChat ? chats.getState().currentId : null;
-            const origin = document.activeElement;
-            close();
-            open(citationRef(c), {
-              destination: 'target',
-              returnFocus: fromPage && blockId !== undefined ? { blockId, materialId: entry.key } : undefined,
-              closeFocus: trigger && chatId ? { trigger, chatId } : undefined,
-              origin,
-            });
-          }} />
+          <CloseCitation.Provider value={close}>{preview}</CloseCitation.Provider>
         </div>
       </Popover>
     </>
+  );
+}
+
+function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean }) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const open = useOpenDocument();
+  const { chats } = useServices();
+  const titleId = useId();
+  const label = `Source ${entry.n}: ${entry.title}${entry.available ? '' : ' (no longer available)'}`;
+  return (
+    <CitationTrigger title={entry.title} label={label} number={entry.n} readerKey={entry.key}
+      className={`${row ? 'kb-srcs__item' : 'kb-cn'}${entry.available ? '' : ' is-gone'}`}
+      triggerRef={ref}
+      preview={(
+        <SourcePopup entry={entry} quotes={quotes} titleId={titleId} onOpen={(c) => {
+          const trigger = ref.current;
+          const blockId = row ? null : trigger?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
+          const fromPage = trigger?.closest('#kb-doc[data-view="page"]');
+          const fromChat = trigger?.closest('[data-pane="center"][aria-label="Chat"]');
+          const chatId = fromChat ? chats.getState().currentId : null;
+          const origin = document.activeElement;
+          open(citationRef(c), {
+            destination: 'target',
+            returnFocus: fromPage && blockId !== undefined ? { blockId, materialId: entry.key } : undefined,
+            closeFocus: trigger && chatId ? { trigger, chatId } : undefined,
+            origin,
+          });
+        }} />
+      )}>
+      {row ? (
+        <>
+          <b className="kb-srcs__n">{entry.n}</b>
+          <Icon name={entry.recording ? 'play' : 'pdf'} size={12} />
+          <span className="kb-srcs__title">{entry.title}</span>
+        </>
+      ) : entry.n}
+    </CitationTrigger>
   );
 }
 

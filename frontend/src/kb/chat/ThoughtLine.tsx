@@ -18,8 +18,8 @@ import './thoughtLine.css';
  * the end of an answer cannot prove a call succeeded. Old calls without metadata stay unknown.
  */
 
-/** SKAZ's web search tool (backend `permissions/web_tool.py` WEB_TOOL): it has its own card (W-3b). */
-const WEB_TOOL = 'skaz_web_search';
+/** Searches have their own card. */
+const WEB_TOOLS = ['skaz_web_search', 'skaz_science_search'];
 
 export type CallState = 'run' | 'done' | 'stopped' | 'error' | 'unknown';
 
@@ -34,7 +34,7 @@ export interface ToolCall {
 }
 
 const nativeWebCards = (parts: ReadonlyArray<KbMessagePart>): Array<KbWebSearchPart> =>
-  parts.filter((p): p is KbWebSearchPart => p.type === 'web_search' && p.engine === 'claude_code' && !p.searcher && !p.browser);
+  parts.filter((p): p is KbWebSearchPart => p.type === 'web_search' && p.engine === 'claude_code' && !p.searcher && !p.browser && !p.science);
 
 /** Native cards from before tool events still count; match new cards only by real message-local IDs. */
 function activityCounts(parts: ReadonlyArray<KbMessagePart>) {
@@ -69,7 +69,7 @@ export function callStates(parts: ReadonlyArray<KbMessagePart>, state: KbMessage
   const out: Array<ToolCall> = [];
   const nativeIds = new Set(nativeWebCards(parts).flatMap((p) => p.call_id ? [p.call_id] : []));
   parts.forEach((part, index) => {
-    if (part.type !== 'tool' || part.name.endsWith(WEB_TOOL)
+    if (part.type !== 'tool' || WEB_TOOLS.some((name) => part.name.endsWith(name))
       || (part.call_id && nativeIds.has(part.call_id))) { return; }
     out.push(toolCall(part, state, index));
   });
@@ -92,6 +92,9 @@ const TOOL_ICON: ReadonlyArray<[string, IconName]> = [
   ['skaz_grep', 'search'],
   ['skaz_neighbors', 'graph'],
   ['skaz_research_status', 'search'],
+  ['skaz_science_search', 'search'],
+  ['skaz_web_search', 'web'],
+  ['skaz_web_read', 'web'],
   ['skaz_read_material', 'materials'],
   ['skaz_list_materials', 'materials'],
   ['skaz_list_folders', 'folder'],

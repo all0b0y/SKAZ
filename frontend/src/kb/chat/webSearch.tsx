@@ -6,7 +6,8 @@ import { SPRING_SMALL } from '../ui/motion';
 import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { partsOf } from '../api/permissions';
-import { addWebPage, chatWebSearch, decideWebSearch, revokeChatWebSearch } from '../api/webSearch';
+import { chatWebSearch, decideWebSearch, revokeChatWebSearch } from '../api/webSearch';
+import { useAddWebPage } from '../cite/useAddWebPage';
 import type { KbChatWebSearch, KbWebDecision, KbWebLink, KbWebSearchPart } from '../api/webSearch';
 import { agentName } from './permission';
 import { searchEverywhereOnce } from '../api/searchRules';
@@ -31,6 +32,7 @@ export function WebSearchCard({ chatId, part, working }: { chatId: string; part:
 
 const ONLY_QUERY = 'Only this query is sent — nothing else from the chat or your library.';
 const BROWSER_QUERY = 'SKAZ’s background browser sends the search terms directly to the site in brackets. No other chat or library content is sent.';
+const SCIENCE_QUERY = 'SKAZ sends the search terms directly to the research index shown in brackets. No other chat or library content is sent.';
 /** Claude Code's search runs inside Anthropic's search model (`max_uses: 8`), which may refine the approved query. */
 const CLAUDE_REPHRASES = 'Claude may rephrase it for up to 8 searches; nothing else from the chat or your library is sent.';
 /** W-3b: Codex's model writes its own web_search calls from the one message holding the query. */
@@ -42,13 +44,13 @@ export const searchScopeNote = (engine: KbWebSearchPart['engine']): string =>
 
 /** W-3b: `skaz_web_search` queries run in another agent's own search, in a run that gets only the query. */
 const searcherLine = (part: KbWebSearchPart): string | null =>
-  (part.searcher ? `Searched by ${agentName(part.searcher)} in a separate run that gets only this query.` : null);
+  (part.searcher && !part.science && !part.browser ? `Searched by ${agentName(part.searcher)} in a separate run that gets only this query.` : null);
 
 function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchPart }) {
   const { client, chats } = useServices();
   const [busy, setBusy] = useState<KbWebDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const name = `${agentName(part.engine)} wants to search the web`;
+  const name = `${agentName(part.engine)} wants to search ${part.science ? 'a research index' : 'the web'}`;
 
   const send = async (decision: KbWebDecision) => {
     if (busy) { return; }
@@ -74,7 +76,7 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
         <RulesLine part={part} />
         <Domains part={part} />
         {searcherLine(part) && <p className="kb-perm__note">{searcherLine(part)}</p>}
-        <p className="kb-perm__note">{part.browser ? BROWSER_QUERY : searchScopeNote(part.searcher ?? part.engine)}</p>
+        <p className="kb-perm__note">{part.science ? SCIENCE_QUERY : part.browser ? BROWSER_QUERY : searchScopeNote(part.searcher ?? part.engine)}</p>
       </div>
       <div className="kb-perm__foot" role="group" aria-label="Decision">
         <Button size="sm" busy={busy === 'deny'} disabled={!!busy} onClick={() => void send('deny')}>Deny</Button>
@@ -117,8 +119,9 @@ function Domains({ part }: { part: KbWebSearchPart }) {
 
 function outcomeState(part: KbWebSearchPart) {
   if (part.status === 'allowed') {
-    if (part.execution === 'done') { return { state: part.auto ? 'Searched the web · allowed in this chat' : 'Searched the web', detail: null }; }
-    if (part.execution === 'running') { return { state: 'Searching the web…', detail: null }; }
+    const target = part.science ? 'a research index' : 'the web';
+    if (part.execution === 'done') { return { state: `Searched ${target}${part.auto ? ' · allowed in this chat' : ''}`, detail: null }; }
+    if (part.execution === 'running') { return { state: `Searching ${target}…`, detail: null }; }
     if (part.execution === 'error') { return { state: 'Search failed', detail: null }; }
     if (part.execution === 'stopped') { return { state: 'Search stopped', detail: null }; }
     if (part.execution === null) { return { state: 'Search approved', detail: 'Not started' }; }
@@ -137,8 +140,8 @@ const FIRST_LINKS = 5;
  * them before the agent gets the result; Claude Code's own search hands its results to the model first,
  * so SKAZ could only keep them off this card.
  */
-export const hiddenLead = (part: Pick<KbWebSearchPart, 'searcher' | 'browser'>): string =>
-  (part.browser || part.searcher
+export const hiddenLead = (part: Pick<KbWebSearchPart, 'searcher' | 'browser' | 'science'>): string =>
+  (part.browser || part.science || part.searcher
     ? 'SKAZ removed these links before the agent got the results:'
     : 'Hidden on this card only. Claude’s own search returned them to the agent before SKAZ could filter them:');
 
@@ -221,7 +224,8 @@ function WebSearchOutcome({ chatId, part }: { chatId: string; part: KbWebSearchP
   const mark = running || done ? <StippleGlobe complete={done} /> : <Icon name={error ? 'warning' : icon} size={15} />;
   const completion = done ? <span className="kb-web__completion">Done</span> : null;
   const failure = error ? <p className="kb-inline-error kb-inline-error--flat" role="alert">
-    {part.browser ? 'The browser could not complete this search. Try another site.'
+    {part.science ? 'The research index could not complete this search. Try again or choose another index.'
+      : part.browser ? 'The browser could not complete this search. Try another site.'
       : part.execution_error ?? 'Web search could not be completed. Check the search agent and try again.'}
   </p> : null;
   if (count > 0) {
@@ -275,20 +279,7 @@ function WebSearchOutcome({ chatId, part }: { chatId: string; part: KbWebSearchP
 
 /** One web result: title · site on one quiet line; «Add to wiki» is an icon shown on hover/focus. */
 function WebLinkRow({ link, undated = false }: { link: KbWebLink; undated?: boolean }) {
-  const { client } = useServices();
-  const [state, setState] = useState<'idle' | 'busy' | 'added'>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const add = async () => {
-    setState('busy');
-    setError(null);
-    try {
-      await addWebPage(client, link.url);
-      setState('added');
-    } catch (error_) {
-      setError(errorText(error_));
-      setState('idle');
-    }
-  };
+  const { state, error, add } = useAddWebPage(link.url);
   return (
     <li className="kb-web__link" data-state={error ? 'error' : state}>
       <div className="kb-web__row">

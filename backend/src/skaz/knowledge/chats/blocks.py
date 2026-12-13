@@ -25,7 +25,7 @@ from ..answer_blocks.part import (
 from ..answer_blocks.registry import Broken, build_block
 from ..service import KnowledgeService
 from .model import Part
-from .parsing import CiteToken, PageToken, parse_token
+from .parsing import CiteToken, PageToken, WebCiteToken, parse_token
 from .resolve import Resolver
 
 _WEB_PREFIX = "w:"
@@ -102,6 +102,9 @@ class BlockChecker:
         elif ref.startswith("pg-"):
             ref = "p:" + ref
         token = parse_token(ref)
+        if isinstance(token, WebCiteToken):
+            part = self.resolver.web_cite(token, self.web.chat_id)
+            return (WebSource(part.url, part.title, part), False) if part else None
         if isinstance(token, CiteToken):
             cite = self.resolver.cite(token)
             if cite is None:

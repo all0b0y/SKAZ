@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { errorText } from '../api/client';
 import { saveChatSearchRules } from '../api/searchRules';
-import { addWebPage } from '../api/webSearch';
+import { useAddWebPage } from '../cite/useAddWebPage';
 import { useChats, useServices, useUi } from '../state/context';
 import { Icon, IconButton } from '../ui';
 import { openSearchPanel, searchRulesChanged, useChatSearchRules } from '../searchRules/ChatSearchPanel';
@@ -123,20 +123,7 @@ function LinksTab({ data }: { data: ReturnType<typeof chatOverview> }) {
 }
 
 function LinkRow({ link }: { link: OvLink }) {
-  const { client } = useServices();
-  const [state, setState] = useState<'idle' | 'busy' | 'added'>('idle');
-  const [error, setError] = useState<string | null>(null);
-  const add = async () => {
-    setState('busy');
-    setError(null);
-    try {
-      await addWebPage(client, link.url);
-      setState('added');
-    } catch (error_) {
-      setError(errorText(error_));
-      setState('idle');
-    }
-  };
+  const { state, error, add } = useAddWebPage(link.url);
   return (
     <li className="kb-ov__row">
       <button type="button" className="kb-ov__main" onClick={() => jumpToMessage(link.messageId)} title={link.url}>

@@ -13,6 +13,7 @@ from typing import Any, Literal, cast
 
 from ..agents.engine import HERMES_FALLBACK_POLICY_UNAVAILABLE, EngineId, FailureCode, FailureKind
 from ..answer_blocks.part import BlockPart, block_from_json, block_to_json
+from ..answer_blocks.part import WebCitePart as WebCitePart
 from .fix_part import WikiFixPart, fix_from_json, fix_to_json
 
 Role = Literal["user", "assistant", "system"]
@@ -167,7 +168,7 @@ class FilePart:
 
 
 Part = (FilePart | KnowledgePart | TextOnlyPart | TextPart | CitePart | PagePart | ConnectionPart | ToolPart
-        | PermissionPart | QuestionPart | StudyPart
+        | PermissionPart | QuestionPart | StudyPart | WebCitePart
         | WebSearchPart | MemoryPart | BlockPart | WikiFixPart | ResearchPart)
 
 
@@ -185,6 +186,8 @@ def part_to_json(part: Part) -> dict[str, Any]:
         return result
     if isinstance(part, CitePart):
         return {"type": "cite", "material_id": part.material_id, "seg": part.seg, "quote": part.quote}
+    if isinstance(part, WebCitePart):
+        return {"type": "web_cite", **asdict(part)}
     if isinstance(part, PagePart):
         return {"type": "page", "page_id": part.page_id, "block_id": part.block_id, "title": part.title,
                 "kind": part.kind}
@@ -237,6 +240,8 @@ def part_from_json(data: Mapping[str, Any]) -> Part | None:
         return TextPart(str(data.get("text", "")), frames)
     if kind == "cite":
         return CitePart(str(data["material_id"]), int(data["seg"]), _optional(data.get("quote")))
+    if kind == "web_cite":
+        return WebCitePart.from_json(data)
     if kind == "page":
         return PagePart(str(data["page_id"]), _optional(data.get("block_id")), str(data.get("title", "")),
                         str(data.get("kind", "concept")))

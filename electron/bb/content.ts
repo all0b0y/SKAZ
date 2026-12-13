@@ -21,6 +21,7 @@ function project(message: KbMessage): Projection | undefined {
   const text = message.parts.map((part) => {
     if (part.type === 'text') { return part.text; }
     if (part.type === 'cite') { return `⟦m:${part.citation.material_id}:${part.citation.seg}⟧`; }
+    if (part.type === 'web_cite') { return `⟦w:${part.id}⟧`; }
     return '';
   }).join('');
   if (!text.trim()) { return; }

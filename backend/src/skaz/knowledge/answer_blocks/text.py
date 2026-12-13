@@ -45,7 +45,7 @@ def _cite(source: BlockSource) -> str:
         return f"m:{source.material_id}:{source.seg}"
     if isinstance(source, PageSource):
         return f"p:{source.page_id}#{source.block_id}" if source.block_id else f"p:{source.page_id}"
-    return source.url
+    return f"w:{source.passage.id}" if source.passage else source.url
 
 
 def _as_input(node: Any, sources: tuple[BlockSource, ...]) -> Any:

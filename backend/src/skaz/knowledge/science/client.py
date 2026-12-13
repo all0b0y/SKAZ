@@ -66,7 +66,7 @@ from .protocols import (
     TaxonomyNode,
 )
 from .store import ScienceStore
-from .transport import Call, ScienceTransport
+from .transport import Call, ScienceTransport, in_chat_search
 
 logger = logging.getLogger(__name__)
 
@@ -269,6 +269,10 @@ class ScienceGateway:
         return merged
 
     async def _keep(self, works: Sequence[KbScienceWork]) -> list[KbScienceWork]:
+        # The chat screens provider links before persisting them in its own search record.
+        # Keep hidden results out of Explore's global cache and do not merge other editions.
+        if in_chat_search():
+            return list(works)
         return await disk_call(self._with_access, openalex.deduplicate_works(works))
 
     async def _openalex_work(
@@ -368,7 +372,7 @@ class ScienceGateway:
 
     async def _search_openalex(self, body: KbScienceSearch, run_id: str | None) -> KbScienceResults:
         payload = body.payload
-        cached = await disk_call(self.store.works, payload.ids)
+        cached = {} if in_chat_search() else await disk_call(self.store.works, payload.ids)
         missing = [work_id for work_id in payload.ids if work_id not in cached]
         openalex_ids = [work_id for work_id in missing if is_openalex_work(work_id)]
         found = [cached[work_id] for work_id in payload.ids if work_id in cached]

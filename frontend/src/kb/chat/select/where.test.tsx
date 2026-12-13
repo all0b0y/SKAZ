@@ -28,8 +28,11 @@ describe('P2: Where is this from?', () => {
   });
 
   it('a diagram: the sources cited right after it, for the whole diagram — or it says there are none', async () => {
+    const text = 'A full paragraph from the page cited under this diagram.';
     const { user, chat } = await openAnswer([
-      { type: 'text', text: `Cited:\n\n\`\`\`mermaid\n${FLOW}\n\`\`\`\n` }, LECTURE,
+      { type: 'text', text: `Cited:\n\n\`\`\`mermaid\n${FLOW}\n\`\`\`\n` },
+      { type: 'web_cite', id: 'wp-1', title: 'Flow', url: 'https://example.org/flow', text, fetched_at: '2026-11-05T15:00:00Z' },
+      LECTURE,
       { type: 'text', text: '\nUncited:\n\n```mermaid\nflowchart TD\n  X[Alone] --> Y[Too]\n```\nThe end.\n\n' },
     ]);
     const [cited, bare] = await within(chat).findAllByRole('figure', { name: 'Diagram' });
@@ -40,6 +43,9 @@ describe('P2: Where is this from?', () => {
     expect(where).toHaveTextContent('The whole diagram');
     expect(within(where).getByRole('button', { name: 'Open source: Lecture 8 · 43:20' })).toBeInTheDocument();
     expect(where).toHaveTextContent('A diagram’s nodes have no sources of their own');
+    await user.click(within(where).getByRole('button', { name: /Web source · example.org/ }));
+    expect(screen.getByRole('dialog', { name: 'Flow' })).toHaveTextContent(text);
+    await user.keyboard('{Escape}');
     await waitFor(() => expect(bare!.querySelector('[data-item-id="node:X"]')).not.toBeNull());
     await user.click(bare!.querySelector('[data-item-id="node:X"]')!);
     // Another block: the panel closes with the old selection; asked again, it shows this one.

@@ -11,6 +11,15 @@ KbWebSearchStatus = Literal["pending", "allowed", "denied", "cancelled"]
 KbWebExecution = Literal["running", "done", "error", "stopped", "unknown"]
 
 
+class KbWebCitePart(BaseModel):
+    type: Literal["web_cite"]
+    id: str
+    title: str
+    url: str
+    text: str
+    fetched_at: str
+
+
 class KbWebLink(BaseModel):
     title: str
     #: http(s) only.
@@ -76,6 +85,7 @@ class KbWebSearchPart(BaseModel):
     call_id: str | None = None
     #: SKAZ sends the terms directly to the displayed website through its background browser.
     browser: bool = Field(default=False, exclude_if=lambda value: not value)
+    science: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class KbWebSearchDecide(BaseModel):

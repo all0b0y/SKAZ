@@ -11,6 +11,7 @@ from ..chats.parsing import (
     PageToken,
     StreamParser,
     TextOut,
+    WebCiteToken,
 )
 from ..chats.resolve import MaterialReader, Resolver
 from ..permissions.source_scope import SourceScope
@@ -33,7 +34,10 @@ def project_answer(reader: MaterialReader, scope: SourceScope | None, chat_id: s
             part = TextPart(output.text)
         elif isinstance(output, CiteToken):
             part = resolver.cite(output)
+        elif isinstance(output, WebCiteToken):
+            part = resolver.web_cite(output, chat_id)
         elif isinstance(output, PageToken):
+
             part = resolver.page(output)
         elif isinstance(output, KnowledgeOut):
             part = KnowledgePart()

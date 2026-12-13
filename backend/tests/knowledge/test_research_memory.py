@@ -22,6 +22,28 @@ CTX = ToolContext("research", "codex")
 QUOTE = "Энтропия — мера беспорядка системы."
 
 
+async def test_work_identity_across_catalogs_web_revisions_and_discussions(ready: KnowledgeService) -> None:
+    tools = ToolRegistry(ready)
+    book = tools.research.acquire(CTX.run_id)
+    book.observe_results({"status": "ok", "query": "private term", "links": [
+        {"url": "https://arxiv.org/abs/2310.12345v1"},
+        {"url": "https://doi.org/10.1234/ABC", "is_retracted": True},
+        {"url": "https://forum.example.org/comments/123", "source_hint": "discussion"},
+        {"url": "https://openalex.org/W123", "doi": "10.1234/abc", "arxiv_id": "2310.12345"},
+    ]})
+    page = {"status": "ok", "snapshot_id": "one", "final_url": "https://arxiv.org/html/2310.12345v2",
+            "text": "private contents"}
+    book.observe_page(page)
+    book.observe_page(page)
+    book.observe_page({**page, "status": "error", "final_url": "https://outside.example.org/"})
+    status = payload(await tools.call(STATUS, {}, CTX))
+    assert status["external"] == {"result_rows": 4, "distinct_results": 2, "unopened_results": 1,
+                                  "opened_sources": 1, "multiple_versions": 1, "discussion_sources": 1,
+                                  "retraction_flags": 1, "truncated": False}
+    assert status["read"] == status["found"] == status["quote_matches"] == 0
+    assert "private" not in str(status) and "https://" not in str(status)
+
+
 async def test_automatic_dedup_and_passage_level_gaps(ready: KnowledgeService) -> None:
     lib = seed(ready)
     tools = ToolRegistry(ready)

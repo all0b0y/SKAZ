@@ -89,6 +89,12 @@ class BbChatMcp:
         self.server.registry.add((search, read))
         self._web_tools = frozenset({search.name, read.name})
 
+    def register_science_tool(self, tool: SkazTool) -> None:
+        if tool.name != "skaz_science_search":
+            raise ValueError("Unexpected scholarly search tool.")
+        self.server.registry.add((tool,))
+        self._web_tools = self._web_tools | {tool.name}
+
     def register_me_tool(self, tool: SkazTool) -> None:
         if tool.name != EDIT_TOOL:
             raise ValueError("The BB Me tool does not match its consent contract.")

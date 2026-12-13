@@ -277,8 +277,14 @@ class Runtime:
 
         #: Science bases (0.4.0 B1): OpenAlex (keyless; optional key in the secret store), arXiv, Crossref.
         #: Consent gate, egress journal before each request, honest limits; B4/B5 read it as ``kb_science``.
+        from .knowledge.permissions.science_tools import science_search_tool
         from .knowledge.science import build_science
         self.kb_science = build_science(self)
+        self.kb_tools.add((science_search_tool(
+            self.kb_science, self.kb_web, self.kb_search_rules, self.kb_chats.run_ref),))
+        self.kb_bb_mcp.register_science_tool(science_search_tool(
+            self.kb_science, self.kb_web, self.kb_search_rules, self.kb_bb_mcp.product_ref,
+            approval_timeout_s=150))
 
         #: Funnel runs, novelty, findings (0.4.0 B2) and the one JobStore of every 0.4.0 job. Jobs left
         #: running by the last process pause with ``app_exit``; ``kb_explore.science`` is B1's client.

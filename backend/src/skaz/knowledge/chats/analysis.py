@@ -41,7 +41,7 @@ from ..markdown.text import format_timestamp
 from ..service import KnowledgeService
 from ..sources.guard.detector import detect_instruction
 from ..store.records import PageRecord
-from .model import CitePart, ConnectionPart, FrameCitation, PagePart, Part, TextPart
+from .model import CitePart, ConnectionPart, FrameCitation, PagePart, Part, TextPart, WebCitePart
 from .resolve import MaterialReader
 
 TITLE_CHARS = 80
@@ -286,6 +286,8 @@ def paragraphs(parts: Sequence[Part], time_of: TimeOf | None = None) -> list[Chu
                 add_chip(frame)
                 start = end
             add_text(part.text[start:])
+        elif isinstance(part, WebCitePart):
+            add_text(" " + md.link(part.title or part.url, part.url))
         elif isinstance(part, CitePart | PagePart):
             add_chip(part)
         elif isinstance(part, ConnectionPart):

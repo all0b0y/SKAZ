@@ -46,7 +46,7 @@ from .engine import EngineId, ToolSpec
 from .freshness import source_metadata
 from .library_reads import LIBRARY_READS, MAX_LIBRARY_READS, READ_LIMIT_NOTE, LibraryReads
 from .prompting import untrusted_block
-from .research import STATUS, TRACKED, Notebook, ResearchInputError, ResearchMemory
+from .research import EXTERNAL_SEARCHES, STATUS, TRACKED, Notebook, ResearchInputError, ResearchMemory
 
 log = logging.getLogger(__name__)
 #: Materials with a timeline (``start_ms``/``end_ms`` per fragment).
@@ -184,7 +184,7 @@ class NeighborsArgs(_Args):
 
 class ReadMaterialArgs(_PassageArgs):
     material_id: str = _Id
-    from_seg: int | None = Field(default=None, ge=1, description="First fragment number (seg) to read.")
+    from_seg: int | None = Field(default=None, ge=1, description="First fragment (1-based, omit to start).")
     to_seg: int | None = Field(default=None, ge=1, description="Last fragment number (seg) to read.")
     around_ms: int | None = Field(default=None, ge=0,
                                   description="Read fragments around this moment (milliseconds).")
@@ -924,7 +924,7 @@ TOOLS: tuple[SkazTool, ...] = (
     ),
     SkazTool(
         STATUS,
-        "Optional review of library topics, publication dates, newer unread leads and gaps. No web search. "
+        "Optional review of topics, dates, gaps and distinct external results vs pages read. No web search. "
         "Pass {} for a summary. Optional checks tie claims to quotes already opened during this answer. "
         "Checks validate wording only. Use next_offset for more topics." + _UNTRUSTED_NOTE,
         ResearchStatusArgs,
@@ -932,7 +932,7 @@ TOOLS: tuple[SkazTool, ...] = (
     SkazTool(
         "skaz_read_material",
         "Read a material's fragments (transcript paragraphs, PDF or article paragraphs) with seg number, "
-        "time, speaker and page. Select by from_seg/to_seg or around_ms/window_ms; long reads return "
+        "time, speaker and page. Select by 1-based from_seg/to_seg or around_ms/window_ms; long reads return "
         "has_more and next_from_seg." + _UNTRUSTED_NOTE,
         ReadMaterialArgs, _read_material, max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
     ),
@@ -1158,8 +1158,11 @@ class ToolRegistry:
                 json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
         if size(text) > tool.max_output_bytes:
             return ToolOutcome("The result is too large.", is_error=True)
-        if book is not None and tool.name == "skaz_web_read" and (active is None or active()):
-            book.observe_page(payload)
+        if book is not None and (active is None or active()):
+            if tool.name == "skaz_web_read":
+                book.observe_page(payload, redirected=getattr(args, "mode", "html") == "html")
+            elif tool.name in EXTERNAL_SEARCHES:
+                book.observe_results(payload)
         return ToolOutcome(text, is_error=payload.get("status") == "error")
 
 

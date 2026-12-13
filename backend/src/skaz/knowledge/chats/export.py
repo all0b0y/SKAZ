@@ -16,7 +16,7 @@ from ..answer_blocks.part import BlockPart, MaterialSource, PageSource
 from ..answer_blocks.text import block_markdown
 from ..markdown.text import format_timestamp
 from ..service import KnowledgeService
-from .model import Chat, CitePart, ConnectionPart, Message, PagePart, Part, TextPart
+from .model import Chat, CitePart, ConnectionPart, Message, PagePart, Part, TextPart, WebCitePart
 from .text import DEFAULT_TITLE
 
 _FILE_FORBIDDEN = re.compile(r'[/\\:*?"<>|\x00-\x1f]')
@@ -94,6 +94,8 @@ def _render_parts(parts: Sequence[Part], labels: _Labels) -> str:
             out.append(part.text)
         elif isinstance(part, CitePart):
             chip(labels.cite(part.material_id, part.seg))
+        elif isinstance(part, WebCitePart):
+            chip(md.link(part.title or part.url, part.url))
         elif isinstance(part, PagePart):
             chip(labels.page(part))
         elif isinstance(part, BlockPart):

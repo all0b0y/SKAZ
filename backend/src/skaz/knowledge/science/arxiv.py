@@ -84,6 +84,7 @@ def parse_feed(body: bytes) -> tuple[list[ArxivEntry], int]:
             provider_id=arxiv_id,
             doi=doi,
             arxiv_id=arxiv_id,
+            arxiv_version=version,
             title=_text(entry.find(f"{_ATOM}title")),
             authors=[
                 name

@@ -44,6 +44,7 @@ from ..chats.model import (
     TextOnlyPart,
     TextPart,
     ToolPart,
+    WebCitePart,
     WebSearchPart,
 )
 from ..chats.resolve import tool_label
@@ -108,7 +109,7 @@ from .schemas_chats import (
     KbVisualPreflightRequest,
     KbVisualPreflightResponse,
 )
-from .schemas_web import KbHiddenSite, KbRulesInForce, KbWebLink, KbWebSearchPart
+from .schemas_web import KbHiddenSite, KbRulesInForce, KbWebCitePart, KbWebLink, KbWebSearchPart
 from .schemas_wiki_fix import KbWikiFixPart, wiki_fix_part
 from .study import study_part
 
@@ -233,6 +234,9 @@ class Presenter:
         if isinstance(part, CitePart):
             return KbMessagePart(KbCitePart(type="cite",
                                             citation=self.citation(part.material_id, part.seg, part.quote)))
+        if isinstance(part, WebCitePart):
+            return KbMessagePart(KbWebCitePart(type="web_cite", id=part.id, title=part.title,
+                                               url=part.url, text=part.text, fetched_at=part.fetched_at))
         if isinstance(part, PagePart):
             page = self.page_ref(part.page_id, part.title, part.kind)
             available = self.kb.page_repo.get(part.page_id) is not None
@@ -338,8 +342,9 @@ def web_search_part(record: WebSearchRecord) -> KbWebSearchPart:
         allowed_domains=list(record.allowed_domains), blocked_domains=list(record.blocked_domains),
         status=record.status, auto=record.auto, reason=record.reason, links=links,
         execution=record.execution, started_at=record.started_at, duration_ms=record.duration_ms,
-        execution_error=record.execution_error, call_id=None if record.browser else record.call_id,
-        browser=record.browser,
+        execution_error=record.execution_error,
+        call_id=None if record.browser or record.science else record.call_id,
+        browser=record.browser, science=record.science,
         searcher=cast(Any, record.searcher),
         rules=rules_in_force(record.rules) if record.rules is not None else None,
         hidden=[KbHiddenSite(site=site, count=count) for site, count in record.hidden])

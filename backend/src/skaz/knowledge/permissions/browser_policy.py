@@ -67,16 +67,17 @@ class BrowserPolicy:
         return record.rules, current, requested
 
     def _running(self, ref: RunRef, record: WebSearchRecord, site: str, *,
-                 sending: bool = False) -> tuple[ActiveRules | None, ...]:
+                 sending: bool = False, intermediary: bool = False) -> tuple[ActiveRules | None, ...]:
         latest = self.broker.store.get(record.id)
         if (self.runs(ref.run_id) != ref or latest is None or latest.chat_id != ref.chat_id
                 or latest.status != "allowed" or latest.execution != "running"):
             raise ToolInputError(ENDED)
         rules = self._checks(latest)
-        if _host(site) == GENERAL_SEARCH:
+        host = _host(site)
+        if intermediary or host == GENERAL_SEARCH:
             # Only constrains *sources*. The search intermediary is disclosed on the card
             # and can be blocked explicitly. Do not issue a stale, broader approved query.
-            if any(r and (r.only_empty or covered(GENERAL_SEARCH, r.never)) for r in rules):
+            if not host or any(r and (r.only_empty or covered(host, r.never)) for r in rules):
                 raise ToolInputError(OUTSIDE)
             current = rules[1]
             if sending and current:

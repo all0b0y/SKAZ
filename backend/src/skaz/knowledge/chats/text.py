@@ -19,6 +19,7 @@ from .model import (
     TextOnlyPart,
     TextPart,
     ToolPart,
+    WebCitePart,
 )
 
 PREVIEW_CHARS = 140
@@ -67,6 +68,8 @@ def agent_text(parts: Sequence[Part]) -> str:
             pieces.append(part.text)
         elif isinstance(part, CitePart):
             pieces.append(f"⟦m:{part.material_id}:{part.seg}⟧")
+        elif isinstance(part, WebCitePart):
+            pieces.append(f"⟦w:{part.id}⟧")
         elif isinstance(part, PagePart):
             pieces.append(f"⟦p:{part.page_id}#{part.block_id}⟧" if part.block_id else f"⟦p:{part.page_id}⟧")
         elif isinstance(part, ConnectionPart):

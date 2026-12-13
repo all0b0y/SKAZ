@@ -108,9 +108,10 @@ it('legacy native cards count attempted calls without inventing success or failu
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-it('a browser card issued by Claude does not count as a second native call', () => {
-  const search = { ...tool('browser-call', 'done'), name: 'skaz_web_search' };
-  const card = nativeCard({ call_id: null, browser: true, execution: 'done' });
+it.each(['browser', 'science'] as const)('a %s card issued by Claude does not count as a second native call', (transport) => {
+  const search = { ...tool('search-call', 'done'), name: transport === 'browser' ? 'skaz_web_search' : 'skaz_science_search' };
+  const card = nativeCard({ call_id: null, [transport]: true, execution: 'done' });
+  expect(callStates([search, card], 'done')).toEqual([]);
   render(<ThoughtLine message={{ ...message(search, 'done'), parts: [search, card] }} head={null} />);
   expect(screen.getByText('1 tool call', { exact: true })).toBeInTheDocument();
 });

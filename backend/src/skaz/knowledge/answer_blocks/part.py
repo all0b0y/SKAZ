@@ -7,7 +7,7 @@ titles, times and availability are looked up again whenever the message is shown
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 BlockState = Literal["drawing", "ready", "broken"]
@@ -37,11 +37,28 @@ class PageSource:
 
 
 @dataclass(frozen=True)
+class WebCitePart:
+    """A verified passage shared between inline references and structured answer items."""
+
+    id: str
+    title: str
+    url: str
+    text: str
+    fetched_at: str
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> WebCitePart:
+        return cls(str(data["id"]), str(data["title"]), str(data["url"]), str(data["text"]),
+                   str(data["fetched_at"]))
+
+
+@dataclass(frozen=True)
 class WebSource:
     """A result link of a web search made in this chat (only those can be cited)."""
 
     url: str
     title: str
+    passage: WebCitePart | None = None
 
 
 BlockSource = MaterialSource | PageSource | WebSource
@@ -76,7 +93,8 @@ def source_to_json(source: BlockSource) -> dict[str, Any]:
     if isinstance(source, PageSource):
         return {"type": "page", "page_id": source.page_id, "block_id": source.block_id, "title": source.title,
                 "kind": source.kind}
-    return {"type": "web", "url": source.url, "title": source.title}
+    return {"type": "web", "url": source.url, "title": source.title,
+            **({"passage": asdict(source.passage)} if source.passage else {})}
 
 
 def source_from_json(data: Mapping[str, Any]) -> BlockSource | None:
@@ -89,7 +107,8 @@ def source_from_json(data: Mapping[str, Any]) -> BlockSource | None:
         return PageSource(str(data["page_id"]), None if block_id is None else str(block_id),
                           str(data.get("title", "")), str(data.get("kind", "concept")))
     if kind == "web":
-        return WebSource(str(data["url"]), str(data.get("title", "")))
+        return WebSource(str(data["url"]), str(data.get("title", "")),
+                         WebCitePart.from_json(data["passage"]) if data.get("passage") else None)
     return None
 
 

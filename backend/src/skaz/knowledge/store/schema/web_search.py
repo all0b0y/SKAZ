@@ -10,7 +10,19 @@ import sqlite3
 from collections.abc import Callable
 
 NAME = "web_search"
-VERSION = 5
+VERSION = 6
+
+_CITATIONS = """
+CREATE TABLE IF NOT EXISTS web_citations (
+    id         TEXT PRIMARY KEY,
+    search_id  TEXT NOT NULL REFERENCES web_search_requests(id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    url        TEXT NOT NULL,
+    excerpt    TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS web_citations_by_search ON web_citations(search_id);
+"""
 
 SQL = """
 CREATE TABLE IF NOT EXISTS web_search_requests (
@@ -51,7 +63,11 @@ CREATE TABLE IF NOT EXISTS web_search_grants (
     chat_id    TEXT PRIMARY KEY REFERENCES chat_threads(id) ON DELETE CASCADE,
     granted_at TEXT NOT NULL
 );
-"""
+""" + _CITATIONS
+
+
+def _create_citations(connection: sqlite3.Connection) -> None:
+    connection.executescript(_CITATIONS)
 
 def _add_missing(*columns: tuple[str, str]) -> Callable[[sqlite3.Connection], None]:
     """Add each column unless it is there: ``executescript`` commits statement by statement, so a start
@@ -69,6 +85,7 @@ def _add_missing(*columns: tuple[str, str]) -> Callable[[sqlite3.Connection], No
 #: v3 (N7): the search rules in force for the query and the links they hid.
 #: v4 (N9): observed execution, separate from permission; old calls stay unknown.
 #: v5 (N9): native provider call identity, not the SKAZ web-tool name constant.
+#: v6: only excerpts cited in answers survive a restart.
 UPGRADES = {2: _add_missing(("searcher", "TEXT")),
             3: _add_missing(("rules", "TEXT"), ("hidden", "TEXT NOT NULL DEFAULT '{}'")),
             4: _add_missing(
@@ -77,4 +94,4 @@ UPGRADES = {2: _add_missing(("searcher", "TEXT")),
                 ("started_at", "TEXT"),
                 ("duration_ms", "INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0)"),
                 ("execution_error", "TEXT")),
-            5: _add_missing(("call_id", "TEXT"))}
+            5: _add_missing(("call_id", "TEXT")), 6: _create_citations}

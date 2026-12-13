@@ -103,8 +103,9 @@ class WebSupport:
 _QUERY_RULES = (
     "Write only short general search terms in the query — never copy the user's materials, transcripts, "
     "notes, chat text, names or other private details into it. If a search is denied, don't retry it; "
-    "answer from the library or say what is missing. Web results are not library sources: give their "
-    "links as markdown links, apart from the library's citations, and never cite them as ⟦m:…⟧."
+    "answer from the library or say what is missing. Cite web facts with the exact passages[].cite "
+    "from skaz_web_read. Reserve plain links for navigation or bibliographic records. Never turn a "
+    "web result into a library citation ⟦m:…⟧."
 )
 UNKNOWN_REASON = ("SKAZ can't check this agent's web search before it's sent. Web search is off for it.")
 CLAUDE_BLOCKED = ("Claude Code searched the web without SKAZ's approval. Web search is off for Claude Code "
@@ -140,8 +141,8 @@ _WEB_WHEN = (
 )
 WEB_ON = "Web search: you may use WebSearch. " + _WEB_WHEN + _QUERY_RULES
 WEB_TOOL_ON = (
-    "Web search: you have no web search of your own; the only way to search the web is the SKAZ tool "
-    "skaz_web_search. It returns result links. " + _WEB_WHEN + _QUERY_RULES
+    "Web search: use skaz_web_search for websites or skaz_science_search for papers when offered. "
+    "Both return result links for skaz_web_read. " + _WEB_WHEN + _QUERY_RULES
 )
 WEB_OFF = "You can't search the web in this chat. If the user needs it, say so plainly."
 

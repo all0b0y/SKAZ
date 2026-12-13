@@ -26,7 +26,7 @@ export const AGENT_KEY = 'agent';
 export function sourceKey(source: BlockSource): string {
   if (source.type === 'cite') { return `m:${source.citation.material_id}`; }
   if (source.type === 'page') { return `p:${source.page.id}`; }
-  return `w:${source.url}`;
+  return source.passage ? `wp:${source.passage.id}` : `w:${source.url}`;
 }
 
 export interface BlockChip {

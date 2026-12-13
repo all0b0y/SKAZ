@@ -3,6 +3,7 @@ import { copyToClipboard } from '../../../lib/clipboard';
 import type { KbAnswerBlockPart } from '../../../api/kb/types.gen';
 import { Button, Icon, IconButton, Tooltip, useCopied, useIconPlay } from '../../ui';
 import { safeUrl } from '../../ui/markdown/Markdown';
+import { WebCitation } from '../../cite/WebCitation';
 import { citationRef, pageRef, useOpenDocument } from '../../state/document';
 import { useBlockFix } from './blockFix';
 import { BlockScopeProvider } from './hover';
@@ -79,6 +80,9 @@ function SourceChip({ chip, lit, onHover }: { chip: BlockChip; lit: boolean; onH
     );
   }
   const source = chip.source;
+  if (source.type === 'web' && source.passage) {
+    return <WebCitation part={source.passage} className={cls('')} onHover={onHover} />;
+  }
   return (
     <button type="button" className={cls('')} aria-label={`Open source: ${chip.label}`}
       title={source.type === 'web' ? source.title || source.url : undefined}

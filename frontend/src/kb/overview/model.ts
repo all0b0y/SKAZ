@@ -3,6 +3,7 @@
 // check it without rendering.
 
 import type { KbCitation, KbMessage, KbMessagePart, KbRulesInForce } from '../../api/kb/types.gen';
+import { webSource } from '../cite/webSource';
 
 /** Every citation of an answer: its cite chips, a connection's sides and answer blocks' sources (as the Sources row). */
 export function citationsOf(parts: ReadonlyArray<KbMessagePart>): Array<KbCitation> {
@@ -136,6 +137,15 @@ export function chatOverview(messages: ReadonlyArray<KbMessage>, rules?: Pick<Kb
   const inMessages: Array<OvLink> = [];
   let hidden = 0;
   let inMessagesHidden = 0;
+  const citedLinks = new Map(messages.map((message) => [message.id, message.parts.flatMap((part) => {
+    if (message.role !== 'assistant') { return []; }
+    if (part.type === 'web_cite') { return [part]; }
+    return part.type === 'answer_block'
+      ? part.sources.flatMap((s) => s.type === 'web' && s.passage ? [s.passage] : []) : [];
+  }).flatMap((part) => {
+    const source = webSource(part);
+    return source ? [{ url: part.url, title: source.title }] : [];
+  })]));
   const answers = messages.flatMap((m) => m.role === 'assistant' ? [{ id: m.id, text: textOf(m) }] : []);
 
   // Links: search results first (each address once in the whole chat), then the ones written in messages.
@@ -144,12 +154,13 @@ export function chatOverview(messages: ReadonlyArray<KbMessage>, rules?: Pick<Kb
       if (part.type !== 'web_search') { continue; }
       const search = part;
       if (search.status !== 'allowed') { continue; }
-      const later = answers.slice(answers.findIndex((a) => a.id === message.id)).map((a) => a.text).join('\n');
+      const later = answers.slice(answers.findIndex((a) => a.id === message.id));
       const links: Array<OvLink> = [];
       for (const link of search.links) {
         if (seen.has(link.url)) { continue; }
         seen.add(link.url);
-        links.push({ url: link.url, title: link.title, site: link.site, messageId: message.id, used: later.includes(link.url) });
+        const used = later.some((a) => a.text.includes(link.url) || citedLinks.get(a.id)?.some((cite) => cite.url === link.url));
+        links.push({ url: link.url, title: link.title, site: link.site, messageId: message.id, used });
       }
       const count = (search.hidden ?? []).reduce((n, h) => n + h.count, 0);
       hidden += count;
@@ -159,7 +170,7 @@ export function chatOverview(messages: ReadonlyArray<KbMessage>, rules?: Pick<Kb
   });
   for (const message of messages) {
     if (message.role === 'system') { continue; }
-    for (const link of linksIn(textOf(message))) {
+    for (const link of [...(citedLinks.get(message.id) ?? []), ...linksIn(textOf(message))]) {
       if (seen.has(link.url)) { continue; }
       seen.add(link.url);
       if (message.role !== 'user' && ruledOut(link.url, rules)) { inMessagesHidden += 1; continue; }

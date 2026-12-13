@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { KbMessage, KbMessagePart } from '../../../api/kb/types.gen';
+import type { KbMessage, KbMessagePart, KbWebCitePart } from '../../../api/kb/types.gen';
+import { WebCitation } from '../../cite/WebCitation';
 import { Icon, IconButton } from '../../ui';
 import type { IconName } from '../../ui';
 import { safeUrl } from '../../ui/markdown/Markdown';
@@ -21,7 +22,7 @@ import type { QuickAsk } from './SelectionBar';
 
 export interface WhereRow {
   label: string;
-  sources: Array<BlockSource>;
+  sources: Array<BlockSource | KbWebCitePart>;
   /** The agent's own knowledge, not from the user's materials. */
   agent: boolean;
 }
@@ -56,16 +57,17 @@ function collect(node: unknown, src: Set<number>, agent: { on: boolean }): void 
 const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*mermaid[ \t]*\n([\s\S]*?)\n {0,3}\1[ \t]*$/gim;
 
 /** The cites standing right after a diagram's closing fence (the agent is told to put them there). */
-function diagramCites(parts: ReadonlyArray<KbMessagePart>, blockId: string): Array<BlockSource> | null {
+function diagramCites(parts: ReadonlyArray<KbMessagePart>, blockId: string): WhereRow['sources'] | null {
   for (const [i, part] of parts.entries()) {
     if (part.type !== 'text') { continue; }
     const fence = [...part.text.matchAll(FENCE)].find((m) => diagramId(m[2] ?? '') === blockId);
     if (!fence) { continue; }
     // Only cites right after the fence (nothing but spaces between) belong to the diagram.
     if (part.text.slice(fence.index + fence[0].length).trim()) { return []; }
-    const out: Array<BlockSource> = [];
+    const out: WhereRow['sources'] = [];
     for (const next of parts.slice(i + 1)) {
       if (next.type === 'cite') { out.push({ type: 'cite', citation: next.citation }); }
+      else if (next.type === 'web_cite') { out.push(next); }
       else if (next.type === 'page') { out.push({ type: 'page', page: next.page, block_id: next.block_id, available: next.available ?? true }); }
       else if (next.type === 'text' && !next.text.trim()) { continue; }
       else { break; }
@@ -111,6 +113,7 @@ function describe(source: BlockSource): SourceDescription {
 
 function SourceLink({ source }: { source: BlockSource }) {
   const open = useOpenDocument();
+  if (source.type === 'web' && source.passage) { return <WebCitation key={source.passage.id} part={source.passage} />; }
   const d = describe(source);
   const text = <><Icon name={d.icon} size={12} /><span className="kb-where__label">{d.label}</span>{d.meta && <span className="kb-where__meta">{d.meta}</span>}</>;
   if (!d.available) { return <span className="kb-where__src is-gone" aria-label={`${d.label}: no longer available`}>{text}</span>; }
@@ -143,7 +146,8 @@ export function WhereFrom({ selection, onClose }: { selection: Selection; onClos
         <div key={i} className="kb-where__row">
           <div className="kb-where__item">{row.label}</div>
           <div className="kb-where__srcs">
-            {row.sources.map((source, j) => <SourceLink key={j} source={source} />)}
+            {row.sources.map((source, j) => source.type === 'web_cite'
+              ? <WebCitation key={`${source.id}:${j}`} part={source} /> : <SourceLink key={j} source={source} />)}
             {row.agent && (
               <span className="kb-where__src kb-where__src--agent"><Icon name="agent" size={12} />Agent’s knowledge — not from your materials</span>
             )}

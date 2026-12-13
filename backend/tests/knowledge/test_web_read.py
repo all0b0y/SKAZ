@@ -36,6 +36,7 @@ class ReadingAgent(ChatAgent):
     read_args: dict[str, Any] = field(default_factory=lambda: {"url": URL})
     search_first: bool = True
     read_all: bool = False
+    cite_first: bool = False
     after_read: Callable[[AgentTurn, ToolOutcome], Awaitable[None]] | None = None
 
     async def _events(self, turn: AgentTurn) -> AsyncIterator[AgentEvent]:
@@ -63,6 +64,10 @@ class ReadingAgent(ChatAgent):
                                       "snapshot_id": data["snapshot_id"]},
                     ToolContext(turn.run_id, self.engine_id)))
         yield TextDelta(turn.run_id, "A controlled answer.")
+        if self.cite_first:
+            first = payload(self.pages[0])["passages"][0]["cite"]
+            yield TextDelta(turn.run_id, first[:4])
+            yield TextDelta(turn.run_id, first[4:] + "⟦w:wp-0123456789ab⟧")
         yield Completed(turn.run_id)
 
 
@@ -127,6 +132,20 @@ async def read_page(reader: ReaderEnv, *, url: str = URL, chat: str | None = Non
     answer = (await reader.app.client.get(f"/kb/chats/{chat}")).json()["messages"][-1]
     assert answer["state"] == "done", answer.get("failure")
     return chat, agent.pages[-1]
+
+
+async def test_streamed_web_citation_opens_the_same_passage_in_history(reader: ReaderEnv) -> None:
+    reader.agents["codex"].cite_first = True
+    chat, result = await read_page(reader)
+    read = payload(result)
+    ref = read["passages"][0]
+    reader.app.runtime.kb_web_reader.close()
+    answer = (await reader.app.client.get(f"/kb/chats/{chat}")).json()["messages"][-1]
+    quote, = [part for part in answer["parts"] if part["type"] == "web_cite"]
+    assert quote["url"] == read["final_url"]
+    assert quote["text"] == read["text"][ref["start"]:ref["end"]]
+    assert quote["id"] == ref["cite"][3:-1]
+    assert len(reader.requests) == 1
 
 
 @pytest.mark.parametrize("engine", ["codex", "claude_code", "hermes", "opencode"])

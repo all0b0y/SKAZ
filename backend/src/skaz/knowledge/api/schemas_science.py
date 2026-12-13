@@ -55,6 +55,9 @@ class KbScienceWork(BaseModel):
     provider_id: str
     doi: str | None
     arxiv_id: str | None
+    arxiv_version: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    #: Omission means no signal from this catalog, not a clean bill of health.
+    is_retracted: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str
     authors: list[str]
     publication: KbPublicationDate

@@ -19,6 +19,21 @@ STATUS = "skaz_research_status"
 CTX = ToolContext("document-1", "codex")
 
 
+async def test_only_opened_library_copies_match_external_versions(ready: KnowledgeService) -> None:
+    first = article(ready, url="https://arxiv.org/pdf/2212.12345v1.pdf?token=PROTECTED")
+    second = article(ready, url="https://arxiv.org/abs/2212.12345v1")
+    tools = ToolRegistry(ready)
+    await tools.call("skaz_search", {"query": "First"}, CTX)
+    await tools.call("skaz_read_material", {"material_id": first}, CTX)
+    tools.research.acquire(CTX.run_id).observe_results({
+        "status": "ok", "links": [{"url": "https://arxiv.org/html/2212.12345v2"}],
+    })
+    external = payload(await tools.call(STATUS, {}, CTX))["external"]
+    assert external["matching_materials"] == external["other_versions_seen"] == [first]
+    assert second not in str(external) and "PROTECTED" not in str(external)
+    assert external["unopened_results"] == 1
+
+
 async def test_publication_is_consistent_in_attachment_results_and_read(ready: KnowledgeService) -> None:
     mid = article(ready, published_at="2019", modified_at="2020-09", version="v2", author="А. Петров")
     tools = ToolRegistry(ready)

@@ -233,6 +233,10 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
       return <pre key={key} className="md__code"><code>{code}</code></pre>;
     }
     case 'Link': {
+      // An authored link around a citation must never receive clicks on the citation or its portal.
+      if (ctx.slots.some((s) => s.at > node.from && s.at < node.to)) {
+        return <Fragment key={key}>{inner()}</Fragment>;
+      }
       const url = node.getChild('URL');
       const own = url && ctx.inAppLink ? ctx.inAppLink(ctx.src.slice(url.from, url.to), inner(), key) : null;
       if (own) {

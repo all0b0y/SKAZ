@@ -16,7 +16,7 @@ from .schemas_agents import KbEngineId
 from .schemas_blocks import KbAnswerBlockPart
 from .schemas_search import KbChatSearchRulesUpdate
 from .schemas_study import KbStudyPart
-from .schemas_web import KbWebSearchPart
+from .schemas_web import KbWebCitePart, KbWebSearchPart
 from .schemas_wiki_fix import KbWikiFixPart
 
 KbChatState = Literal["idle", "answering"]
@@ -251,7 +251,7 @@ class KbFilePart(BaseModel):
 
 
 class KbMessagePart(RootModel[Annotated[
-    KbFilePart | KbKnowledgePart | KbTextPart | KbTextOnlyPart | KbCitePart | KbPagePart
+    KbFilePart | KbKnowledgePart | KbTextPart | KbTextOnlyPart | KbCitePart | KbWebCitePart | KbPagePart
                                         | KbConnectionPart | KbToolPart
                                         | KbPermissionPart | KbQuestionPart | KbStudyPart
                                         | KbWebSearchPart | KbMemoryPart

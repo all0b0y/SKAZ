@@ -643,7 +643,8 @@ async def test_tool_calls_become_tool_parts_and_turns_carry_the_skaz_tools(env: 
                                                        "skaz_skill_read",
                                                        *STUDY_TOOL_NAMES, "skaz_ask_user", "skaz_web_search",
                                                        "skaz_web_read",
-                                                       "skaz_wiki_propose_fix")
+                                                       "skaz_wiki_propose_fix", "skaz_science_search")
+    assert "passages[].cite" in turn.instructions
     assert "⟦m:<material_id>:<seg>|<exact words>⟧" in turn.instructions
     assert "skaz-connection" in turn.instructions
     assert "analysis" in turn.instructions and "never as evidence" in turn.instructions

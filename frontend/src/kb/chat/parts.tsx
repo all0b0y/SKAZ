@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import type { KbCitation, KbConnectionFolder, KbPageRef } from '../../api/kb/types.gen';
 import { SourceMarks } from '../cite/SourceMarks';
+import { WebCitation } from '../cite/WebCitation';
 import type { InlineSlot } from './Message';
 import { Chip, Icon } from '../ui';
 import { EXIT, SPRING_SMALL } from '../ui/motion';
@@ -35,9 +36,10 @@ export function PageChip({ page, blockId, available = true }: { page: KbPageRef;
   return <Chip kind="wiki" label={page.title} onClick={() => open(pageRef(page, blockId))} />;
 }
 
-/** An inline slot of an answer: one claim's source numbers, or a wiki page chip. */
+/** An inline slot of an answer: material sources, a web passage, or a wiki page. */
 export function InlinePart({ part }: { part: InlineSlot }): ReactNode {
   if (part.type === 'cites') { return <SourceMarks citations={part.citations} />; }
+  if (part.type === 'web_cite') { return <WebCitation key={part.id} part={part} />; }
   return <PageChip page={part.page} blockId={part.block_id} available={part.available !== false} />;
 }
 

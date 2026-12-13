@@ -101,6 +101,7 @@ def parse_work(message: Mapping[str, Any]) -> KbScienceWork | None:
         provider_id=doi,
         doi=doi,
         arxiv_id=None,
+        is_retracted=True if any(u.kind == "retracted" for u in updates_of(message)) else None,
         title=_first(message.get("title")) or "",
         authors=authors,
         publication=publication_of(message, doi)

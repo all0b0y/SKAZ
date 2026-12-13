@@ -387,6 +387,7 @@ export interface KbBlockWebSource {
   url: string;
   title: string;
   site: string;
+  passage?: KbWebCitePart | null;
 }
 
 export interface KbCauseChainBlock {
@@ -1827,7 +1828,7 @@ export interface KbMessageInput {
   text_only?: boolean;
 }
 
-export type KbMessagePart = KbFilePart | KbKnowledgePart | KbTextPart | KbTextOnlyPart | KbCitePart | KbPagePart | KbConnectionPart | KbToolPart | KbPermissionPart | KbQuestionPart | KbStudyPart | KbWebSearchPart | KbMemoryPart | KbAnswerBlockPart | KbWikiFixPart;
+export type KbMessagePart = KbFilePart | KbKnowledgePart | KbTextPart | KbTextOnlyPart | KbCitePart | KbWebCitePart | KbPagePart | KbConnectionPart | KbToolPart | KbPermissionPart | KbQuestionPart | KbStudyPart | KbWebSearchPart | KbMemoryPart | KbAnswerBlockPart | KbWikiFixPart;
 
 export interface KbModelChange {
   kind: "agent" | "provider" | "model" | "favorite" | "defaults" | "hide_all";
@@ -2371,6 +2372,8 @@ export interface KbScienceWork {
   provider_id: string;
   doi: string | null;
   arxiv_id: string | null;
+  arxiv_version?: string | null;
+  is_retracted?: boolean | null;
   title: string;
   authors: Array<string>;
   publication: KbPublicationDate;
@@ -3027,6 +3030,15 @@ export interface KbVisualPreflightResponse {
   compatible_models: Array<KbCompatibleModel>;
 }
 
+export interface KbWebCitePart {
+  type: "web_cite";
+  id: string;
+  title: string;
+  url: string;
+  text: string;
+  fetched_at: string;
+}
+
 export interface KbWebLink {
   title: string;
   url: string;
@@ -3066,6 +3078,7 @@ export interface KbWebSearchPart {
   execution_error?: string | null;
   call_id?: string | null;
   browser?: boolean;
+  science?: boolean;
 }
 
 export interface KbWeeklyCheck {

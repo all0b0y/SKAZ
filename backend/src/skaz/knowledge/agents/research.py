@@ -15,6 +15,7 @@ from ..ingest.checks import MIN_QUOTE_CHARS
 from ..markdown.text import normalize_text, quote_in_fragment
 from ..service import KnowledgeService
 from .freshness import source_metadata
+from .work_identity import WorkIndex, library_overlap
 
 if TYPE_CHECKING:
     from .tools import ResearchStatusArgs, SourceFilter
@@ -22,7 +23,8 @@ if TYPE_CHECKING:
 STATUS = "skaz_research_status"
 SEARCHES = {"skaz_search", "skaz_grep"}
 READS = {"skaz_read_material", "skaz_get_fragment", "skaz_recent_speech"}
-TRACKED = SEARCHES | READS | {"skaz_list_materials", "skaz_web_read", STATUS}
+EXTERNAL_SEARCHES = {"skaz_web_search", "skaz_science_search"}
+TRACKED = SEARCHES | READS | EXTERNAL_SEARCHES | {"skaz_list_materials", "skaz_web_read", STATUS}
 # Normal release is explicit. Bound abandoned runs and optional annotations independently.
 _MAX_RUNS = 64
 _MAX_CHECKS = 64
@@ -127,15 +129,26 @@ class Notebook:
     opened: dict[Ref, Passage] = field(default_factory=dict)
     checks: dict[Check, None] = field(default_factory=dict)
     pages: dict[str, PageRead] = field(default_factory=dict)
+    works: WorkIndex = field(default_factory=WorkIndex)
     clipped: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def observe_page(self, data: dict[str, Any]) -> None:
+    def observe_results(self, data: dict[str, Any]) -> None:
+        if data.get("status") == "ok":
+            with self._lock:
+                for row in data.get("links", []):
+                    self.works.observe(row)
+
+    def observe_page(self, data: dict[str, Any], *, redirected: bool = False) -> None:
         """An approved page read is not itself a claim check. Keep no URL, query or page text."""
         key = data.get("snapshot_id")
         if data.get("status") != "ok" or not data.get("text") or not isinstance(key, str) or not key:
             return
         with self._lock:
+            # The browser's root is also returned for followed links. Do not merge a child with it.
+            self.works.observe({"url": data.get("final_url") or data.get("url"),
+                                "alternate_url": data.get("url") if redirected else None,
+                                "source_hint": data.get("source_hint")}, opened=True)
             if len(self.pages) >= _MAX_CHECKS and key not in self.pages:
                 self.pages.pop(next(iter(self.pages)))
             self.pages[key] = PageRead(key, partial_iso_date(data.get("published_at")),
@@ -228,6 +241,8 @@ class Notebook:
             hits, opened = self.hits.copy(), self.opened.copy()
             checks, clipped = list(self.checks), self.clipped
             pages = self.pages.copy()
+            external = self.works.summary()
+            identities = self.works.by_key.copy()
         for label in args.topics:
             topics.setdefault(label, Topic())
         for proposal in args.checks:
@@ -250,6 +265,7 @@ class Notebook:
             raise ResearchInputError("Research notes are full. Read status without adding notes.")
         visible = {ref for ref in hits | opened.keys() if not hidden(*ref)}
         read = {mid for mid, seg in opened if (mid, seg) in visible}
+        external.update(library_overlap(kb, read, identities))
         accepted: dict[Check, None] = {}
         for i, check in enumerate(checks):
             mid, seg = check.ref
@@ -286,6 +302,7 @@ class Notebook:
         following = args.offset + len(rows_out)
         result = {
             "found": len({mid for mid, seg in hits if (mid, seg) in visible}), "read": len(read),
+            **({"external": external} if external else {}),
             "topics": rows_out, "next_offset": following if following < len(topics) else None,
             "truncated": clipped, "quote_matches": len(accepted),
             "today": date.today().isoformat(),

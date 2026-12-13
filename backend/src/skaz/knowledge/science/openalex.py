@@ -109,10 +109,10 @@ def publication_of(data: Mapping[str, Any], evidence_url: str | None) -> KbPubli
     return UNKNOWN_DATE
 
 
-def _arxiv_of(data: Mapping[str, Any], doi: str | None) -> str | None:
-    found = split_arxiv(doi) if doi else None
-    if found is not None:
-        return found[0]
+def _arxiv_of(data: Mapping[str, Any], doi: str | None) -> tuple[str | None, str | None]:
+    paper, version = split_arxiv(doi) or (None, None)
+    if version:
+        return paper, version
     for location in data.get("locations") or ():
         if not isinstance(location, Mapping):
             continue
@@ -120,9 +120,11 @@ def _arxiv_of(data: Mapping[str, Any], doi: str | None) -> str | None:
             value = location.get(key)
             if isinstance(value, str) and "arxiv.org/" in value.lower():
                 found = split_arxiv(value)
-                if found is not None:
-                    return found[0]
-    return None
+                if found is not None and (not paper or paper == found[0]):
+                    paper, version = found
+                    if version:
+                        return paper, version
+    return paper, version
 
 
 def _is_pdf(url: str) -> bool:
@@ -226,7 +228,7 @@ def parse_work(data: Mapping[str, Any]) -> KbScienceWork | None:
     if work_id is None or not is_openalex_work(work_id):
         return None
     doi = normalize_doi(data.get("doi") if isinstance(data.get("doi"), str) else None)
-    arxiv_id = _arxiv_of(data, doi)
+    arxiv_id, arxiv_version = _arxiv_of(data, doi)
     locations = locations_of(data, work_id, arxiv_id)
     open_access = mapping(data.get("open_access"))
     is_oa = bool(open_access.get("is_oa")) or any(loc.open_access and loc.kind != "tei" for loc in locations)
@@ -262,6 +264,8 @@ def parse_work(data: Mapping[str, Any]) -> KbScienceWork | None:
         provider_id=work_id,
         doi=doi,
         arxiv_id=arxiv_id,
+        arxiv_version=arxiv_version,
+        is_retracted=is_retracted(data) if isinstance(data.get("is_retracted"), bool) else None,
         title=str(title).strip(),
         authors=authors,
         publication=publication_of(data, f"https://openalex.org/{work_id}"),

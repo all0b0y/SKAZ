@@ -14,7 +14,8 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -59,6 +60,25 @@ class Call:
     @property
     def host(self) -> str:
         return httpx.URL(self.url).host
+
+
+_chat_guard: ContextVar[Callable[[Call], Awaitable[None]] | None] = ContextVar(
+    "science_chat_guard", default=None
+)
+
+
+@contextlib.contextmanager
+def chat_search(guard: Callable[[Call], Awaitable[None]]) -> Iterator[None]:
+    """Bind the approval to this task only. Explore and other chats share the same gateway."""
+    token = _chat_guard.set(guard)
+    try:
+        yield
+    finally:
+        _chat_guard.reset(token)
+
+
+def in_chat_search() -> bool:
+    return _chat_guard.get() is not None
 
 
 class _TooLarge(Exception):
@@ -128,8 +148,14 @@ class ScienceTransport:
             self._last[provider] = self.monotonic()
 
     async def _open(self, call: Call, run_id: str | None, key: str | None = None) -> str:
-        await self._gate(call, key)
-        await self._pace(call.provider)
+        # Check the live approval after pacing and before booking a chat request, also on retries.
+        if guard := _chat_guard.get():
+            await self._pace(call.provider)
+            await guard(call)
+            await self._gate(call, key)
+        else:
+            await self._gate(call, key)
+            await self._pace(call.provider)
         # Pacing can wait seconds: ``journal_open`` re-checks consent in the same write as the journal row,
         # right before the request leaves (review R1-02).
         return await disk_call(
@@ -162,7 +188,8 @@ class ScienceTransport:
                     params=dict(call.params),
                     headers=headers,
                     timeout=TIMEOUT,
-                    follow_redirects=True,
+                    # A chat approval names a specific catalog endpoint. It cannot authorize redirects.
+                    follow_redirects=not in_chat_search(),
                 ) as response:
                     status = response.status_code
                     if 200 <= status < 300:

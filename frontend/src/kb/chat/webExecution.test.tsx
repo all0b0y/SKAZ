@@ -21,6 +21,21 @@ function view(record: KbWebSearchPart, working = true) {
 afterEach(() => vi.useRealTimers());
 
 describe('Web execution is independent of its permission', () => {
+  it('identifies the research index and its direct query throughout approval and execution', () => {
+    const request = part({ status: 'pending', science: true, query: '[api.openalex.org] climate' });
+    const { show } = view(request);
+    expect(screen.getByLabelText('Search query')).toHaveTextContent(request.query);
+    expect(screen.getByText(/directly to the research index shown in brackets/)).toBeInTheDocument();
+    expect(screen.queryByText(/may rephrase|separate run|background browser/)).toBeNull();
+    expect(hiddenLead(request)).toContain('before the agent got the results');
+    show({ ...request, status: 'allowed', execution: 'running' });
+    expect(screen.getByRole('status')).toHaveTextContent('Searching a research index');
+    show({ ...request, status: 'allowed', execution: 'done' });
+    expect(screen.getByText('Searched a research index')).toBeInTheDocument();
+    show({ ...request, status: 'allowed', execution: 'error' });
+    expect(screen.getByRole('alert')).toHaveTextContent('research index could not complete');
+  });
+
   it.each(['codex', 'claude_code'] as const)('distinguishes browser searches from %s calls by transport alone', (engine) => {
     const request = part({ status: 'pending', browser: true, engine, query: '[docs.python.org] asyncio' });
     const { show } = view(request);

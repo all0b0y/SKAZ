@@ -76,6 +76,27 @@ async function openAnswer(parts: Array<KbAnswerBlockPart>, keepStorage = false) 
 }
 
 describe('P1: answer blocks in a chat answer', () => {
+  it('keeps distinct quotes from one page linked to their own cells and leaves old web links usable', async () => {
+    const web = { type: 'web' as const, title: 'Entropy', site: 'example.org', url: 'https://example.org/entropy' };
+    const first = { type: 'web_cite' as const, title: web.title, url: web.url, fetched_at: '2026-10-01T00:00:00Z',
+      id: 'wp-1', text: 'The first paragraph explains the formula.' };
+    const second = { ...first, id: 'wp-2', text: 'The second paragraph discusses logarithms.' };
+    const { chat, user } = await openAnswer([{ ...compare, sources: [{ ...web, passage: first }, { ...web, passage: second }, web] }]);
+    const row = within(chat).getByRole('group', { name: 'Sources of this block' });
+    expect(within(row).getByRole('button', { name: 'Open source: example.org' })).toBeInTheDocument();
+    const marks = within(row).getAllByRole('button', { name: /Web source · example.org/ });
+    expect(marks).toHaveLength(2);
+    await user.hover(within(chat).getByText('H = −Σ p·log p'));
+    expect(marks[0]).not.toHaveClass('is-hl');
+    expect(marks[1]).toHaveClass('is-hl');
+    for (const [i, { text }] of [first, second].entries()) {
+      await user.click(marks[i]!);
+      expect(screen.getByRole('dialog', { name: web.title })).toHaveTextContent(text);
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: web.title })).toBeNull());
+    }
+  });
+
   it('compare: a table with one row of source chips, no type caption, the hidden badge only when something is hidden', async () => {
     const { chat } = await openAnswer([compare, steps]);
     const table = within(chat).getByRole('region', { name: 'Comparison' });

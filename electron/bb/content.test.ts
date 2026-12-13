@@ -19,6 +19,19 @@ function page(messages: Array<KbMessage>, earlier: boolean): BbChatResponse {
 }
 
 describe('saving an answer reads and verifies its own SDK history', () => {
+  it('sends just the issued web passage ID back for verification on save', async () => {
+    const answer = message('a', 2, 'assistant', 'A checked answer.');
+    answer.parts.push({ type: 'web_cite', id: 'wp-123456abcdef', title: 'Source',
+      url: 'https://example.org/', text: 'Web contents do not go into the prompt.', fetched_at: '' });
+    const dispatch = vi.fn(async () => page([message('u', 1, 'user', 'Question'), answer], false));
+    const request = vi.fn().mockResolvedValueOnce(binding).mockResolvedValueOnce({ id: 'page' });
+    await bbChatContent({ op: 'saveAnswer', chatId: 'chat', messageId: 'a' },
+      dispatch, { request }, { getSession: () => session });
+    expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/save-answer', expect.objectContaining({
+      messages: [expect.anything(), expect.objectContaining({ text: 'A checked answer.⟦w:wp-123456abcdef⟧' })],
+    }));
+  });
+
   it('merges native answer fragments across pages and preserves a previously saved fragment ID', async () => {
     const user = message('u', 1, 'user', 'My question.');
     const answer = (id: string, seq: number, text: string, beforePartial: boolean) => ({
