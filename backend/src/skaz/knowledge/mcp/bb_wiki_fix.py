@@ -51,6 +51,13 @@ class BbWikiFixes:
         self._lock = threading.Lock()
         self._pending: set[str] = set()
 
+    def clear_chat(self, chat_id: str, *, keep_request_id: str | None = None) -> None:
+        with self._lock:
+            self._references = {
+                key: value for key, value in self._references.items()
+                if value.chat_id != chat_id or (keep_request_id is not None and value.request_id == keep_request_id)
+            }
+
     def note(self, request: BbCompose, answers: tuple[Message, ...], selection: Selection) -> str | None:
         if selection.intent != "wrong" or not request.request_id:
             return None
@@ -61,7 +68,10 @@ class BbWikiFixes:
             return None
         now = time.monotonic()
         with self._lock:
-            self._references = {key: value for key, value in self._references.items() if value.expires > now}
+            self._references = {
+                key: value for key, value in self._references.items()
+                if value.expires > now and value.chat_id != request.chat_id
+            }
             if len(self._references) >= MAX_SOURCE_SELECTIONS:
                 return None
             nonce = secrets.token_urlsafe(24)

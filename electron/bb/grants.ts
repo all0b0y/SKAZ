@@ -90,6 +90,20 @@ function readRecord(file: string) {
   } finally { closeSync(fd); }
 }
 
+function grantChanged(previous: ReturnType<typeof readRecord>, record: SkazMcpGrant): boolean {
+  const { threadId, projectId, hostId, providerId, port, grant, humanizerEnabled = false, instructions } = record;
+  return !previous || previous.threadId !== threadId || previous.projectId !== projectId
+    || previous.hostId !== hostId || previous.providerId !== providerId || previous.port !== port || previous.grant !== grant
+    || (previous.humanizerEnabled === true) !== humanizerEnabled || previous.instructions !== instructions;
+}
+
+/** Read-only check for whether writing this grant requires restarting an existing provider session. */
+export function skazMcpGrantChanged(dataDir: string, record: SkazMcpGrant): boolean {
+  const file = grantPath(dataDir, record.threadId, false);
+  if (!file) { return true; }
+  return grantChanged(readRecord(file), record);
+}
+
 /** Returns whether BB must reconnect to pick up a changed address, credential or tuple. */
 export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolean {
   const {
@@ -106,9 +120,7 @@ export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolea
   const file = grantPath(dataDir, threadId, true);
   if (!file) { throw new Error('SKAZ grant directory is unavailable'); }
   const previous = readRecord(file);
-  const changed = !previous || previous.threadId !== threadId || previous.projectId !== projectId
-    || previous.hostId !== hostId || previous.providerId !== providerId || previous.port !== port || previous.grant !== grant
-    || (previous.humanizerEnabled === true) !== humanizerEnabled || previous.instructions !== instructions;
+  const changed = grantChanged(previous, record);
   if (!changed && previous?.expiresAtMs === expiresAtMs && previous.dispatchKey === dispatchKey) { return false; }
   const contents = JSON.stringify({
     threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled,

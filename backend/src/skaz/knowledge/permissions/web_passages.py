@@ -8,11 +8,11 @@ from ..ids import new_id
 
 # Preserve original offsets. A page header, menu item or a clipped tail is not a quotation.
 _LINE = re.compile(r"[^\r\n]+")
-_END = re.compile(r"""(?:[.!?…]+["'»”’)\]]*(?=\s|$)|[。！？]+[」』】”]*)""")
+_END = re.compile(r"""(?:(?<![.!?…])[.!?…]++["'»”’)\]]*+(?=\s|$)|(?<![。！？])[。！？]++[」』】”]*+)""")
 _WORDS = re.compile(r"\w+")
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]")
 _TARGET = 1200
-_BOUNDARY = re.compile(r"""(?:[.!?…]["'»”’)\]]*(?=\s)|[。！？\n\r])""")
+_BOUNDARY = re.compile(r"""(?:[.!?…]["'»”’)\]]*+(?=\s)|[。！？\n\r])""")
 
 
 def whole_prefix(piece: str, following: str) -> str:

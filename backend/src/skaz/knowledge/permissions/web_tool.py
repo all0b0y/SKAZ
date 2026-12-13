@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from pydantic import Field
@@ -81,33 +82,75 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
             return {"status": status, "message": verdict.message}
         if verdict.search_id and await gate.started(verdict.search_id) is None:
             return {"status": "cancelled", "message": CANCELLED}
-        if approval_timeout_s is not None and await disk_call(runs, ref.run_id) != ref:
+        if await disk_call(runs, ref.run_id) != ref:
             await broker.cancel_run(ref.run_id)
             return {"status": "cancelled", "message": CANCELLED}
+        snapshot_rules = verdict.rules if isinstance(verdict.rules, ActiveRules) else None
+
+        async def live_rules() -> ActiveRules | None:
+            if broker.current is None:
+                return None
+            current = await disk_call(broker.current, ref.chat_id)
+            if snapshot_rules is not None and snapshot_rules.everywhere_once:
+                current = replace(current, only=(), only_empty=False)
+            return current
+
+        before_live = await live_rules()
+        if before_live is not None:
+            before = snapshot_rules or ActiveRules()
+            if before_live.only_empty or before_live.only != before.only or before_live.never != before.never:
+                if verdict.search_id:
+                    await gate.results(verdict.search_id, (), is_error=True)
+                return {"status": "cancelled",
+                        "message": "Website rules changed. Nothing was sent. Start a new search."}
         try:
             outcome = await runner.search(searcher, verdict.effective_query or query)
         except Exception:
             if verdict.search_id:
                 await gate.results(verdict.search_id, (), is_error=True)
             raise  # ToolRegistry emits its safe generic failure, never the provider's raw diagnostic.
+        if await disk_call(runs, ref.run_id) != ref:
+            await broker.cancel_run(ref.run_id)
+            return {"status": "cancelled", "message": CANCELLED}
         links = clean_links(outcome.links)  # http(s) only, each once, at most MAX_LINKS
+        # N7: only what both the approval snapshot and current live rules allow ever reaches the agent
+        # or card storage — never «no rules» when recording failed (M-2).
+        after_live = await live_rules()
+        if after_live is not None and after_live.only_empty:
+            links_for_record = ()
+        elif after_live is not None:
+            links_for_record = screen(links, after_live).kept
+        else:
+            links_for_record = links
         if verdict.search_id:
-            await gate.results(verdict.search_id, links, is_error=bool(outcome.error))
-        # N7: only what the user's rules allow ever reaches the agent (the card keeps the same list) —
-        # screened with the snapshot of the approval, never «no rules» when recording failed (M-2).
-        rules = verdict.rules if isinstance(verdict.rules, ActiveRules) else None
-        screened = screen(links, rules)
+            saved = await gate.results(verdict.search_id, links_for_record, is_error=bool(outcome.error))
+            if saved is None:
+                latest = await disk_call(broker.store.get, verdict.search_id)
+                if latest is not None and latest.execution == "stopped":
+                    return {"status": "cancelled", "message": CANCELLED}
+        if await disk_call(runs, ref.run_id) != ref:
+            return {"status": "cancelled", "message": CANCELLED}
+        screened_snapshot = screen(links, snapshot_rules)
+        if after_live is not None and after_live.only_empty:
+            kept = ()
+        elif after_live is not None:
+            kept = screen(screened_snapshot.kept, after_live).kept
+        else:
+            kept = screened_snapshot.kept
+        hidden_count = len(links) - len(kept)
         if outcome.error:
             return {"status": "error", "reason": outcome.error}
         payload: dict[str, Any] = {
             "status": "ok", "query": query, "searched_with": ENGINE_LABELS.get(searcher, searcher),
             "links": [{"title": link.title, "url": link.url, **discussion_hint(link.url, link.title)}
-                      for link in screened.kept],
+                      for link in kept],
             "note": f"{RESULTS_NOTE} {UNDATED_NOTE}"}
-        if screened.hidden_count:
-            payload["hidden_by_rules"] = screened.hidden_count
-        if rules is not None and rules.only and not screened.kept:
-            payload["note"] = NOTHING_ON_ALLOWED.format(sites=", ".join(rules.only))
+        if hidden_count:
+            payload["hidden_by_rules"] = hidden_count
+        effective_only = (after_live.only if after_live and after_live.only
+                          else snapshot_rules.only if snapshot_rules and snapshot_rules.only else ())
+        if effective_only and not kept:
+            payload["note"] = NOTHING_ON_ALLOWED.format(sites=", ".join(effective_only))
         return payload
 
     return SkazTool(

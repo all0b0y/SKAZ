@@ -15,7 +15,7 @@ import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
-import { removeSkazMcpGrant, writeSkazMcpGrant } from './grants';
+import { removeSkazMcpGrant, skazMcpGrantChanged, writeSkazMcpGrant } from './grants';
 import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
@@ -139,19 +139,22 @@ export function createProductBbChatService(options: ProductChatOptions) {
     if (session !== bootstrap.getSession()) {
       throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
     }
-    const changed = writeSkazMcpGrant(session.dataDir, verifiedGrant(binding, activation));
-    if (!changed) {return; }
-    try {
-      const thread = await session.client.threads.get({ threadId: binding.thread_id });
-      const providerRunning = thread.status === 'active' || thread.status === 'starting' || thread.status === 'stopping';
-      if (providerRunning) {
-        throw new BbChatError('BB_ACCESS_CHANGED', 'The chat’s library access changed. Stop the agent before retrying.');
-      }
-      if (thread.status === 'idle') { await session.client.threads.stop({ threadId: binding.thread_id }); }
-    } catch (error) {
-      removeSkazMcpGrant(session.dataDir, binding.thread_id, activation.grant);
-      throw error;
+    const nextGrant = verifiedGrant(binding, activation);
+    const needsReconnect = skazMcpGrantChanged(session.dataDir, nextGrant);
+    if (!needsReconnect) {
+      writeSkazMcpGrant(session.dataDir, nextGrant);
+      return;
     }
+    const thread = await session.client.threads.get({ threadId: binding.thread_id });
+    const providerRunning = thread.status === 'active' || thread.status === 'starting' || thread.status === 'stopping';
+    if (providerRunning) {
+      throw new BbChatError('BB_ACCESS_CHANGED', 'The chat’s library access changed. Stop the agent before retrying.');
+    }
+    if (thread.status === 'idle') { await session.client.threads.stop({ threadId: binding.thread_id }); }
+    if (session !== bootstrap.getSession()) {
+      throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
+    }
+    writeSkazMcpGrant(session.dataDir, nextGrant);
   }
 
   const bindings: BbChatBindings = {

@@ -184,6 +184,8 @@ class BrowserTools:
         if args.mode == "html":
             if args.find or args.follow:
                 raise ToolInputError("Use browser mode to find text or follow links.")
+            if urlsplit(args.url).scheme != "https":
+                raise ToolInputError("Only public HTTPS pages can be read.")
             return await self.reader.read(context, WebReadArgs(
                 url=args.url, offset=args.offset, snapshot_id=args.snapshot_id))
         if args.snapshot_id:

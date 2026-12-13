@@ -5,11 +5,13 @@ import threading
 from collections import OrderedDict
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 from weakref import WeakKeyDictionary
 
 from ..agents.tools import ToolInputError
 from ..agents.web import WebLink
 from ..chats.model import WebCitePart
+from ..sources.fetch import LinkRejected, literal_address, public_name
 from ..store.database import KnowledgeDatabase
 from .search_rules import ActiveRules, SearchRulesStore, active_rules, screen
 from .web_search import WebSearchRecord, WebSearchStore
@@ -35,6 +37,18 @@ def guard_read(store: WebSearchStore, rules: SearchRulesStore, chat_id: str, sea
             or latest.execution not in (None, "done", "unknown")
             or not any(link.url == original for link in latest.links)):
         raise ToolInputError(NOT_APPROVED)
+    orig_parts = urlsplit(original)
+    dest_parts = urlsplit(destination)
+    dest_host = (dest_parts.hostname or "").lower().rstrip(".")
+    try:
+        dest_literal = literal_address(dest_host) if dest_host else None
+    except LinkRejected as error:
+        raise ToolInputError(OUTSIDE_SITES) from error
+    if (dest_parts.scheme not in ("http", "https")
+            or (orig_parts.scheme == "https" and dest_parts.scheme != "https")
+            or dest_literal is not None
+            or not public_name(destination)):
+        raise ToolInputError(OUTSIDE_SITES)
     # An unspent exception is not a general bypass. Only this search's spent exception lifts Only.
     current = active_rules(rules.global_rules(), replace(rules.chat(chat_id), everywhere_once=False),
                            beta=rules.beta())

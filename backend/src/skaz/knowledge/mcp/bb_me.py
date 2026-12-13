@@ -52,6 +52,10 @@ class BbMeEdits:
         self._intents: dict[str, _Intent] = {}
         self._previews: dict[str, str] = {}
 
+    def clear_chat(self, chat_id: str) -> None:
+        with self._lock:
+            self._intents = {key: val for key, val in self._intents.items() if val.chat_id != chat_id}
+
     def consent_note(self, request: BbCompose) -> str | None:
         given = request.input
         if (not request.request_id or given.quotes or given.attachments or given.mentions
@@ -73,7 +77,10 @@ class BbMeEdits:
             f"{request.chat_id}|{request.request_id}".encode(),
         ).hexdigest()
         with self._lock:
-            self._intents = {key: val for key, val in self._intents.items() if val.expires > now}
+            self._intents = {
+                key: val for key, val in self._intents.items()
+                if val.expires > now and val.chat_id != request.chat_id
+            }
             if len(self._intents) >= MAX_INTENTS:
                 return None
             consent_ref = secrets.token_urlsafe(24)

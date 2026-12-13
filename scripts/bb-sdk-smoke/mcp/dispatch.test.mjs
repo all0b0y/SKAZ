@@ -53,6 +53,21 @@ test('BB dispatch selects the actual receipt; the extra credential never reaches
   assert.ok(!JSON.stringify(exposed).includes(dispatchKey));
   http.mock.mockImplementation(async () => ({ status: 401 }));
   assert.equal((await call('agent-only')).action, 'wait');
+  // Uppercase UUIDs normalize to lowercase before dispatching; malformed prefixed receipts fail closed.
+  http.mock.mockImplementation(async () => ({ status: 204 }));
+  const upper = request.toUpperCase();
+  const upperRes = await dispatch({
+    ...context,
+    input: { blocks: [{ type: 'text', visibility: 'agent-only', text: 'SKAZ transport receipt ' + upper }] },
+  });
+  assert.equal(upperRes.action, 'proceed');
+  const [upperUrl] = http.mock.calls.at(-1).arguments;
+  assert.equal(upperUrl, `http://127.0.0.1:8765/kb/mcp/bb/thread/dispatch/${request}`);
+  const malformedRes = await dispatch({
+    ...context,
+    input: { blocks: [{ type: 'text', visibility: 'agent-only', text: 'SKAZ transport receipt not-a-uuid' }] },
+  });
+  assert.equal(malformedRes.action, 'wait');
 });
 
 test('BB configure forwards session instructions to all providers and appends Hermes tool-name hint', (t) => {

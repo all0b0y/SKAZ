@@ -88,14 +88,28 @@ async def bind(request: BbBind, runtime: BbRuntime) -> BbBinding:
     return result
 
 
+def _clear_chat_refs(app_request: Request, chat_id: str, *, keep_request_id: str | None = None) -> None:
+    app = app_request.app.state.runtime
+    if getattr(app, "kb_bb_wiki_fixes", None) is not None:
+        app.kb_bb_wiki_fixes.clear_chat(chat_id, keep_request_id=keep_request_id)
+    if getattr(app, "kb_bb_me", None) is not None:
+        app.kb_bb_me.clear_chat(chat_id)
+
+
 @router.post("/scope")
-async def set_scope(request: BbSetScope, runtime: BbRuntime) -> BbBinding:
-    return await _control(runtime.bindings.set_scope, request)
+async def set_scope(request: BbSetScope, runtime: BbRuntime, app_request: Request) -> BbBinding:
+    updated = await _control(runtime.bindings.set_scope, request)
+    runtime.forget_chat(request.chat_id)
+    _clear_chat_refs(app_request, request.chat_id)
+    return updated
 
 
 @router.post("/archive")
-async def archive(request: BbThread, runtime: BbRuntime) -> BbBinding:
-    return await _control(runtime.bindings.archive, request, _wall_time_ms())
+async def archive(request: BbThread, runtime: BbRuntime, app_request: Request) -> BbBinding:
+    archived = await _control(runtime.bindings.archive, request, _wall_time_ms())
+    runtime.forget_chat(request.chat_id)
+    _clear_chat_refs(app_request, request.chat_id)
+    return archived
 
 
 @router.post("/restore")
@@ -109,8 +123,10 @@ async def pending_delete(runtime: BbRuntime) -> list[BbThread]:
 
 
 @router.post("/deletions/prepare", status_code=204)
-async def prepare_delete(request: BbThread, runtime: BbRuntime) -> Response:
+async def prepare_delete(request: BbThread, runtime: BbRuntime, app_request: Request) -> Response:
     await _control(deletion_action, runtime.bindings, request, "prepare")
+    runtime.forget_chat(request.chat_id)
+    _clear_chat_refs(app_request, request.chat_id)
     return Response(status_code=204)
 
 
@@ -123,6 +139,8 @@ async def cancel_delete(request: BbThread, runtime: BbRuntime) -> Response:
 @router.post("/deletions/finish", status_code=204)
 async def finish_delete(request: BbThread, runtime: BbRuntime, app_request: Request) -> Response:
     await _control(deletion_action, runtime.bindings, request, "finish")
+    runtime.forget_chat(request.chat_id)
+    _clear_chat_refs(app_request, request.chat_id)
     await app_request.app.state.runtime.kb_chats.delete(request.chat_id, keep_experience=True)
     return Response(status_code=204)
 
@@ -144,6 +162,8 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request, app.kb_bb_wiki_fixes.note,
         sources=app.kb_sources,
     )
+    # Invalidate unused review/consent refs from previous turns in this chat once the new turn is authorized.
+    _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
     note = await _control(app.kb_bb_me.consent_note, request) if app.kb_bb_me is not None else None
     if note:
         return {"text": result["text"] + "\n\n" + note}

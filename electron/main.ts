@@ -480,6 +480,11 @@ function startDesktop(): void {
     else if (hiddenToTray) { showMainWindow(); } // a Dock click brings the window back from the tray
   });
 }
+app.on('select-client-certificate', (event, _wc, _url, _list, callback) => {
+  event.preventDefault();
+  callback();
+});
+
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') { app.quit(); }
 });

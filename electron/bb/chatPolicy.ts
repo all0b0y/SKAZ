@@ -1,7 +1,7 @@
 import type { BbChatRequest } from '../../frontend/src/api/bbChat';
 
 const supportedProviders = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
-const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
+const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const variableId = /^[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,191}$/u;
 const id = (value: unknown): value is string => typeof value === 'string' && variableId.test(value);
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;

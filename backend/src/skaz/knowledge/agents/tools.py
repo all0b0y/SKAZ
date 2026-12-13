@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
+import secrets
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -415,10 +417,32 @@ def _highlight(parts: tuple[SnippetPart, ...]) -> str:
 # -- lookups -----------------------------------------------------------------
 
 
+def _allowed_folders(kb: KnowledgeService, scope: SourceFilter) -> tuple[set[str], dict[str, int]]:
+    """Folder ids visible under ``scope`` and their allowed-only material counts."""
+    counts: dict[str, int] = {}
+    visible: set[str] = set()
+    for material in kb.materials():
+        if scope.allows(material.id):
+            visible.add(material.folder_id)
+            counts[material.folder_id] = counts.get(material.folder_id, 0) + 1
+    for page in kb.page_repo.list_all():
+        if page.kind not in STUDY_KINDS and scope.allows(page.id):
+            visible.update(page.folders)
+    allowed_set = getattr(scope, "folders", None)
+    if allowed_set is not None:
+        # Keep explicitly allowed group folders even if empty, but never expose outside folders.
+        visible = set(allowed_set)
+    return visible, counts
+
+
 def _folder(kb: KnowledgeService, reference: str | None) -> FolderRecord | None:
     if reference is None:
         return None
-    allowed = getattr(SOURCE_FILTER.get(), "folders", None)
+    scope = SOURCE_FILTER.get()
+    allowed: set[str] | frozenset[str] | None = None
+    if scope is not None:
+        explicit = getattr(scope, "folders", None)
+        allowed = explicit if explicit is not None else _allowed_folders(kb, scope)[0]
     exact = kb.folder_repo.get(reference)
     if exact is not None and (allowed is None or exact.id in allowed):
         return exact
@@ -556,7 +580,7 @@ def _read_page(kb: KnowledgeService, args: ReadPageArgs) -> dict[str, Any]:
             found = fragments.get((cite.material_id, cite.seg))
             item: dict[str, Any] = {"ref": f"{cite.material_id}:seg-{cite.seg}",
                                     "available": found is not None}
-            if found is not None and hidden(cite.material_id, cite.seg):
+            if hidden(cite.material_id, cite.seg):
                 item["excluded"] = True  # the quote is text of an excluded fragment
             elif cite.quote:
                 item["quote"] = cite.quote
@@ -584,11 +608,13 @@ def _read_page(kb: KnowledgeService, args: ReadPageArgs) -> dict[str, Any]:
 
 
 _SEARCH_SECTIONS = ("materials", "fragments", "pages", "blocks")
+_SEARCH_CURSOR_KEY = secrets.token_bytes(32)
+_MAX_SEARCH_OFFSET = 10_000
 
 
 def _search_cursor(key: str, offsets: dict[str, int]) -> str:
     positions = ".".join(str(offsets[k]) for k in _SEARCH_SECTIONS)
-    digest = hashlib.sha256(f"{key}:{positions}".encode()).hexdigest()[:20]
+    digest = hmac.new(_SEARCH_CURSOR_KEY, f"{key}:{positions}".encode(), hashlib.sha256).hexdigest()[:20]
     return f"{positions}.{digest}"
 
 
@@ -596,10 +622,12 @@ def _search_offsets(key: str, cursor: str | None) -> dict[str, int]:
     if cursor is None:
         return dict.fromkeys(_SEARCH_SECTIONS, 0)
     parts = cursor.split(".")[:-1]
-    if len(parts) == len(_SEARCH_SECTIONS) and all(s.isascii() and s.isdigit() and len(s) <= 12
+    if len(parts) == len(_SEARCH_SECTIONS) and all(s.isascii() and s.isdigit() and len(s) <= 5
                                                    for s in parts):
         offsets = dict(zip(_SEARCH_SECTIONS, map(int, parts), strict=True))
-        if _search_cursor(key, offsets) == cursor:
+        if all(value <= _MAX_SEARCH_OFFSET for value in offsets.values()) and hmac.compare_digest(
+            _search_cursor(key, offsets), cursor,
+        ):
             return offsets
     raise ToolInputError("Search cursor or source selection changed. Restart without cursor.")
 
@@ -795,8 +823,14 @@ def _list_materials(kb: KnowledgeService, args: ListMaterialsArgs) -> dict[str, 
 
 
 def _list_folders(kb: KnowledgeService, _args: ListFoldersArgs) -> dict[str, Any]:
-    folders = [{"id": f.id, "name": f.name, "system": f.system, "materials": f.material_count}
-               for f in kb.folders()]
+    scope = SOURCE_FILTER.get()
+    if scope is None:
+        folders = [{"id": f.id, "name": f.name, "system": f.system, "materials": f.material_count}
+                   for f in kb.folders()]
+    else:
+        allowed_ids, counts = _allowed_folders(kb, scope)
+        folders = [{"id": f.id, "name": f.name, "system": f.system, "materials": counts.get(f.id, 0)}
+                   for f in kb.folders() if f.id in allowed_ids]
     payload: dict[str, Any] = {}
     chosen, cut = _fit("skaz_list_folders", payload, "folders", folders, DEFAULT_MAX_OUTPUT_BYTES)
     payload.update(folders=chosen, has_more=cut)

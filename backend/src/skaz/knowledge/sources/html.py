@@ -778,7 +778,7 @@ def _pruned(html: str | HtmlReader, check: Callable[[], None] | None = None) -> 
             # The web reader streams canonical UTF-8 into a private file; no giant Python HTML copy.
             # Other import callers keep their original parser and byte limits. No external fetches.
             document = lxml.html.parse(
-                html, parser=lxml.html.HTMLParser(encoding="utf-8", huge_tree=True, no_network=True),
+                html, parser=lxml.html.HTMLParser(encoding="utf-8", no_network=True),
             ).getroot()
     except (etree.ParserError, ValueError) as error:
         raise ArticleRejected("SKAZ can't read this page.") from error

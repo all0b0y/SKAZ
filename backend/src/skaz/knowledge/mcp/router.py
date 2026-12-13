@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from typing import Any, cast
 
 from fastapi import APIRouter, Request, Response
@@ -47,17 +47,25 @@ async def bb_dispatch(thread_id: str, message_id: Identifier, request: Request) 
 @router.post("/bb/{thread_id}")
 async def bb_mcp_post(thread_id: str, request: Request) -> Response:
     runtime = cast(BbChatMcp, request.app.state.runtime.kb_bb_mcp)
-    if not await disk_call(runtime.authorize, thread_id, request.headers):
+
+    async def check_auth() -> bool:
+        return await disk_call(runtime.authorize, thread_id, request.headers)
+
+    if not await check_auth():
         return _unauthorized()
-    response = await _serve(request, runtime.server)
+    response = await _serve(request, runtime.server, post_authorize=check_auth)
     # A read finishing after a changed scope, archive, or revoke cannot deliver old data.
-    if not await disk_call(runtime.authorize, thread_id, request.headers):
+    # Streamed responses run post_authorize inside _waiting after the tool call finishes.
+    if not isinstance(response, StreamingResponse) and not await check_auth():
         return _unauthorized()
     response.headers["Cache-Control"] = "no-store"
     return response
 
 
-async def _serve(request: Request, server: McpServer) -> Response:
+async def _serve(
+    request: Request, server: McpServer, *,
+    post_authorize: Callable[[], Awaitable[bool]] | None = None,
+) -> Response:
     if not server.authorized(request.headers):
         # Before reading a byte of the body: an unauthenticated sender can't make SKAZ buffer it.
         reply = await server.handle(headers=request.headers, body=b"")
@@ -67,16 +75,21 @@ async def _serve(request: Request, server: McpServer) -> Response:
         body = b"" if too_large else await _bounded_body(request)
         too_large = too_large or len(body) > MAX_BODY_BYTES
         if not too_large and server.waits_for_user(request.headers, body):
-            return StreamingResponse(_waiting(server.handle(headers=request.headers, body=body)),
-                                     media_type="text/event-stream",
-                                     headers={"Cache-Control": "no-store"})
+            return StreamingResponse(
+                _waiting(server.handle(headers=request.headers, body=body), post_authorize=post_authorize),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-store"},
+            )
         reply = await server.handle(headers=request.headers, body=body, too_large=too_large)
     if reply.body is None:
         return Response(status_code=reply.status, headers=reply.headers)
     return JSONResponse(reply.body, status_code=reply.status, headers=reply.headers)
 
 
-async def _waiting(reply: Coroutine[Any, Any, McpReply]) -> AsyncIterator[bytes]:
+async def _waiting(
+    reply: Coroutine[Any, Any, McpReply], *,
+    post_authorize: Callable[[], Awaitable[bool]] | None = None,
+) -> AsyncIterator[bytes]:
     """The reply of a call that waits for the user, as one SSE message after keep-alive comments.
 
     Hermes 0.22.1 reads its MCP HTTP stream with ``read=300.0`` s (``tools/mcp_tool_transport.py:571``):
@@ -89,7 +102,14 @@ async def _waiting(reply: Coroutine[Any, Any, McpReply]) -> AsyncIterator[bytes]
             done, _pending = await asyncio.wait({task}, timeout=KEEPALIVE_S)
             if not done:
                 yield b": waiting for the user\n\n"
-        body = task.result().body or {}
+        result = task.result()
+        body = result.body or {}
+        if result.status == 401 or (post_authorize is not None and not await post_authorize()):
+            identity = body.get("id") if isinstance(body, dict) else None
+            if identity is not None:
+                denied = {"jsonrpc": "2.0", "id": identity, "error": {"code": -32001, "message": UNAUTHORIZED}}
+                yield b"event: message\ndata: " + json.dumps(denied, ensure_ascii=False).encode() + b"\n\n"
+            return
         yield b"event: message\ndata: " + json.dumps(body, ensure_ascii=False).encode() + b"\n\n"
     finally:
         if not task.done():

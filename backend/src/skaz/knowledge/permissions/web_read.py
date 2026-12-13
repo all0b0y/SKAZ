@@ -41,6 +41,8 @@ WEB_READ_TOOL = "skaz_web_read"
 READ_CHARS = 8_000
 MAX_SNAPSHOTS = 16
 MAX_CHUNK_BYTES = 24_000
+MAX_PAGE_BYTES = 32 * 1024 * 1024
+MAX_HTML_UTF8_BYTES = MAX_PAGE_BYTES * 2
 TOTAL_SECONDS = 25.0
 
 
@@ -123,7 +125,7 @@ class WebPageReader:
         try:
             raw = await disk_call(page_file, self.cache_dir, downloads)
             fetched = await self.fetcher.fetch(
-                args.url, max_bytes=None, write_body=partial(write_bytes, raw, self.cache_dir),
+                args.url, max_bytes=MAX_PAGE_BYTES, write_body=partial(write_bytes, raw, self.cache_dir),
                 content_types=HTML_TYPES | {"text/plain", "", "application/octet-stream"},
                 accept="text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
                 total_seconds=TOTAL_SECONDS, pin_address=True, allow_vpn_fake_ip=False, url_guard=guard)
@@ -199,9 +201,14 @@ class WebPageReader:
                 raise ToolInputError("This format cannot be read as a web page. Add the file as a material.")
             with ExitStack() as html_files:
                 html = page_file(self.cache_dir, html_files)
+                html_bytes = 0
                 for piece in decoded_chunks(raw, fetched.charset, check=check):
                     check()
-                    write_bytes(html, self.cache_dir, piece.encode("utf-8"))
+                    encoded = piece.encode("utf-8")
+                    html_bytes += len(encoded)
+                    if html_bytes > MAX_HTML_UTF8_BYTES:
+                        raise ToolInputError("The page is too large to read.")
+                    write_bytes(html, self.cache_dir, encoded)
                 html.seek(0)
                 extraction = extract_page(CheckedPageFile(html, check), check=check)
             check()

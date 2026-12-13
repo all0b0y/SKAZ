@@ -195,6 +195,12 @@ class BbChatMcp:
         self._sessions.pop(activation_id, None)
         self.server.revoke_run(activation_id)
 
+    def forget_chat(self, chat_id: str) -> None:
+        with self._lock:
+            for session in tuple(self._sessions.values()):
+                if session.thread.chat_id == chat_id:
+                    self._forget(session.activation_id)
+
     def revoke(self, request: BbRevoke) -> None:
         with self._lock:
             with self.bindings.kb.db.write() as connection:
@@ -229,7 +235,7 @@ class BbChatMcp:
                             return resolved
             except (BbBindingConflict, NotFound, LibraryUnavailable):
                 pass
-            self.server.registry.research.forget(activation_id)
+            self._forget(activation_id)
             return None
 
     def authorize(self, thread_id: str, headers: Mapping[str, str]) -> bool:

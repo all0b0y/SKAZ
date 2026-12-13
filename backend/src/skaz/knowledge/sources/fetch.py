@@ -77,10 +77,29 @@ LOCAL_SUFFIXES = (
 #: Dotted numbers in decimal, octal or hex (``3323068417``, ``198.18.1``, ``0xC6.0x12.0.1``).
 _NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]*|[0-9]+)(?:\.(?:0x[0-9a-f]*|[0-9]+))*", re.IGNORECASE)
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_NAT64_WKP = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+_SIIT_TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")
 
 
 def public_address(address: IPAddress) -> bool:
-    return address.is_global
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            address = address.ipv4_mapped
+        elif (address.is_site_local
+              or address in _NAT64_WKP
+              or address in _NAT64_LOCAL
+              or address in _SIIT_TRANSLATED):
+            return False
+    return (
+        address.is_global
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_unspecified
+    )
 
 
 def fake_ip(address: IPAddress) -> bool:

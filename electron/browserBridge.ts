@@ -30,10 +30,14 @@ function serve(socket: Socket, key: Buffer, driver: BrowserDriver): void {
   let completed = false;
   const deadline = setTimeout(() => socket.destroy(), 35_000);
   deadline.unref();
+  // Hard pre-auth deadline so slow-loris drips cannot hold connection slots open before HMAC verification.
+  const authDeadline = setTimeout(() => socket.destroy(), 3_000);
+  authDeadline.unref();
   socket.setTimeout(3000, () => socket.destroy());
   socket.on('error', () => socket.destroy());
   socket.once('close', () => {
     clearTimeout(deadline);
+    clearTimeout(authDeadline);
     if (!completed) { controller.abort(); }
   });
   let nonces: Buffer | undefined;
@@ -76,6 +80,7 @@ function serve(socket: Socket, key: Buffer, driver: BrowserDriver): void {
     if (buffered.length < HEADER + length) { return; }
     const body = buffered.subarray(HEADER);
     if (!timingSafeEqual(buffered.subarray(4, HEADER), sign('request', body))) { socket.destroy(); return; }
+    clearTimeout(authDeadline);
     sent = true;
     socket.setTimeout(0);
     let payload: unknown;

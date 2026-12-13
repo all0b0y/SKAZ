@@ -103,7 +103,8 @@ class BrowserTunnel:
         pipes: list[asyncio.Task[None]] = []
         try:
             async with asyncio.timeout_at(self._deadline):
-                header = await reader.readuntil(b"\r\n\r\n")
+                async with asyncio.timeout(3.0):
+                    header = await reader.readuntil(b"\r\n\r\n")
                 method, target, protocol = header.split(b"\r\n", 1)[0].decode("ascii").split(" ")
                 if (method != "CONNECT" or target.lower() != f"{self._host}:443"
                         or protocol not in ("HTTP/1.0", "HTTP/1.1")):

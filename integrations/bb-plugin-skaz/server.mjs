@@ -7,7 +7,8 @@ const GRANT_BYTES = 36_864;
 const MAX_INSTRUCTIONS_CHARS = 32_768;
 const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const GRANT = /^[A-Za-z0-9_-]{43}$/u;
-const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
+const RECEIPT_PREFIX = 'SKAZ transport receipt ';
+const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
 
 /** @typedef {import('@get-bb/plugin-sdk').PluginAgentConfigurationContext} AgentContext */
@@ -67,12 +68,16 @@ export default function skazPlugin(bb) {
   if (!isAbsolute(dataDir)) { throw new Error('SKAZ requires a private BB data directory'); }
   const directory = join(dataDir, 'skaz-mcp-grants');
   bb.experimental_hooks.on('message.dispatch', async (context) => {
-    const receipt = context.input.blocks.find((part) => part.type === 'text' && part.visibility === 'agent-only' && RECEIPT.test(part.text));
-    if (receipt?.type !== 'text') { return { action: 'proceed' }; }
+    const candidate = context.input.blocks.find((part) => part.type === 'text' && part.visibility === 'agent-only'
+      && typeof part.text === 'string' && part.text.startsWith(RECEIPT_PREFIX));
+    if (!candidate) { return { action: 'proceed' }; }
+    if (typeof candidate.text !== 'string' || !RECEIPT.test(candidate.text)) {
+      return { action: 'wait', reason: 'Waiting for access to the original SKAZ library.', recheckAt: Date.now() + 2000 };
+    }
     const provider = { id: context.requestedExecution.providerId };
     const active = readGrant(directory, { ...context, provider });
     if (active) {
-      const id = receipt.text.slice('SKAZ transport receipt '.length);
+      const id = candidate.text.slice(RECEIPT_PREFIX.length).toLowerCase();
       try {
         // A queue can contain several messages behind one provider connection. Switch
         // the budget only on dispatch. The second credential stays outside MCP.

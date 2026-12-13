@@ -89,6 +89,11 @@ class Slot {
     // Only loadURL starts a navigation. Block page-initiated navigations, including same-site GET forms.
     wc.on('will-navigate', e => e.preventDefault());
     wc.on('will-redirect', e => { if (!browserTarget(e.url, this.origin)) { e.preventDefault(); } });
+    // Never present OS client certificates to arbitrary public HTTPS sites.
+    wc.on('select-client-certificate', (e, _url, _list, callback) => {
+      e.preventDefault();
+      callback();
+    });
     await wc.loadURL(url.href);
     const deadline = Date.now() + 10_000;
     for (;;) {
