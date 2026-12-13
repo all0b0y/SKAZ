@@ -92,7 +92,7 @@ class Slot {
     // Never present OS client certificates to arbitrary public HTTPS sites.
     wc.on('select-client-certificate', (e, _url, _list, callback) => {
       e.preventDefault();
-      callback();
+      callback(undefined as unknown as Electron.Certificate);
     });
     await wc.loadURL(url.href);
     const deadline = Date.now() + 10_000;
