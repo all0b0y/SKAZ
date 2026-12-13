@@ -231,11 +231,16 @@ def _graph_entry(state: GraphState, entry: GraphEntry,
                  conflicts: dict[str, GraphEntry] | None = None) -> KbGraphEntry:
     status: Literal["ready", "not_used", "needs_context", "conflict"] = "ready"
     hidden_fact = entry.area == "personal" and not state.controls.personal
+    agent_written = entry.kind == "legacy_import" and entry.origin == "agent"
+    situational = entry.area == "practice" or entry.kind == "procedure"
     if not state.controls.enabled or not entry.enabled or hidden_fact:
         status = "not_used"
-    elif classify(entry) is None:
+    elif agent_written or (situational and classify(entry) is None):
         status = "needs_context"
-    if entry.origin == "agent" or entry.kind in ("procedure", "legacy_import"):
+    if agent_written:
+        why = ("Your previous Me’s agent wrote this. Edit and save it to confirm it, and SKAZ will use it "
+               "in your chats.")
+    elif entry.origin == "agent" or entry.kind in ("procedure", "legacy_import"):
         why = "Imported from your previous Me."
     elif entry.source_ref is not None:
         why = "You gave this lasting instruction or fact in a chat."
@@ -246,7 +251,7 @@ def _graph_entry(state: GraphState, entry: GraphEntry,
         if other is not None:
             status = "conflict"
             why += f" This conflicts with “{other.text}” in the same situation. Edit or disable either entry."
-    if status == "needs_context":
+    if status == "needs_context" and not agent_written:
         why += " SKAZ could not match this entry to a supported situation."
     return KbGraphEntry(
         id=entry.id, revision=entry.revision, text=entry.text, title=entry.title,

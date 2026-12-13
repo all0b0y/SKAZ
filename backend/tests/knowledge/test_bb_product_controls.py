@@ -75,23 +75,32 @@ async def test_bb_wiki_product_gate_and_undo(client: httpx.AsyncClient, kb_app: 
 async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: Any) -> None:  # noqa: F811
     fields, token, product = await _activate(client, "me")
     declaration = "Always use short answers."
-    plain = {**fields, "request_id": "authored-1", "input": {"text": declaration}}
-    prepared = await _control(client, "compose", plain)
-    assert prepared.status_code == 200, prepared.text
-    ref = re.search(r'consent_ref="([A-Za-z0-9_-]{32})"', prepared.json()["text"])
-    assert ref is not None, prepared.text
-    # The consent note comes before the delivery check, which stays last.
-    assert prepared.json()["text"].index("consent_ref") < prepared.json()["text"].index("<reply_check>")
-    query = {"name": "skaz_me_edit", "arguments": {"consent_ref": ref[1]}}
-    task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", query))
     runtime = kb_app.state.runtime
     graph = runtime.kb_me_graph
     assert graph is not None
+
+    async def compose(request_id: str, text: str) -> str:
+        body = {**fields, "request_id": request_id, "input": {"text": text}}
+        prepared = await _control(client, "compose", body)
+        assert prepared.status_code == 200, prepared.text
+        return str(prepared.json()["text"])
 
     def stored() -> bool:
         versions = graph.open().entries.values()
         return any(rows[-1].text == declaration and not rows[-1].deleted for rows in versions)
 
+    # Words someone else said are refused before any approval is asked.
+    reported = 'The lecturer said, "Always use short answers."'
+    assert "consent_ref" not in await compose("reported-1", reported)
+    refused = await _mcp(client, token, fields["thread_id"], "tools/call", {
+        "name": "skaz_me_edit", "arguments": {"text": reported, "kind": "instruction"}})
+    assert refused.json()["result"]["isError"] is True
+    assert not (await client.get(product, headers=MAIN)).json()["interactions"]
+
+    composed = await compose("authored-1", declaration)
+    assert "consent_ref" not in composed and "<skaz_me_turn>" not in composed
+    query = {"name": "skaz_me_edit", "arguments": {"text": declaration, "kind": "instruction"}}
+    task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", query))
     try:
         pending = await _pending(client, product, "me_edit")
         record_id = pending["id"]
@@ -113,8 +122,15 @@ async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: 
     assert stored()
     replay = await _mcp(client, token, fields["thread_id"], "tools/call", query)
     assert replay.json()["result"]["isError"] is True
+
+    # Every later turn carries Me, before the delivery check, which stays last.
+    later = await compose("authored-2", "Why do seasons change?")
+    assert "<skaz_me_turn>" in later and declaration in later
+    assert later.index("<skaz_me_turn>") < later.index("<reply_check>") and later.endswith("</reply_check>")
+
     assert (await client.post(f"{product}/{record_id}/undo", headers=MAIN)).status_code == 204
     assert not stored()
+    assert "<skaz_me_turn>" not in await compose("authored-3", "Why does ice float?")
 
 
 async def test_bb_answer_blocks_and_saved_answer_page(client: httpx.AsyncClient) -> None:  # noqa: F811

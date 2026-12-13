@@ -410,6 +410,8 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
     scoped_instr = scoped_act["instructions"]
     assert isinstance(full_instr, str) and 0 < len(full_instr) < 32_768
     assert "<wiki_edits>" in full_instr and "<wiki_edits>" not in scoped_instr
+    # Me rules only: Me itself never enters this plain grant file, it comes with each turn.
+    assert "<me>" in full_instr and "skaz_me_edit" in full_instr
     # A folder chat holds no folder inventory, so its rules must not point at one.
     assert "skaz_list_folders" in full_instr and "skaz_list_folders" not in scoped_instr
     for dead_tag in ("<study>", "<clarifying_questions>", "<me_response_policy>", "<block_examples>"):

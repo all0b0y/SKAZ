@@ -517,7 +517,9 @@ class MeGraphStore:
             return entry
 
     def remember(self, *, text: str, area: Area, chat_id: str, source_id: str, answer_id: str,
-                 epoch: str) -> str:
+                 epoch: str, scoped: bool = True) -> str:
+        """Keep what the user said in a chat message. ``scoped``: only in that chat; otherwise in every
+        chat. Either way the entry goes when its message or chat is deleted (``source_ref``)."""
         with self._locked():
             state = self._open_locked()
             if not state.controls.enabled or state.controls.epoch != epoch:
@@ -528,7 +530,8 @@ class MeGraphStore:
                 raise MeConflict("This message already has a Me edit.")
             entry = GraphEntry(
                 id=uuid4().hex, revision=state.revision + 1, text=self._text(text), area=area,
-                kind=_kind(area), created_at=self._clock(), scope=chat_id, source_ref=source_id,
+                kind=_kind(area), created_at=self._clock(), scope=chat_id if scoped else None,
+                source_ref=source_id,
             )
             self._unique(state, entry)
             edit_id = uuid4().hex

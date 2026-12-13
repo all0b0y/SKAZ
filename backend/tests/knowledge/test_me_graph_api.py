@@ -45,7 +45,7 @@ async def graph_env(
             env.runtime.close()
 
 
-async def test_graph_projects_only_for_matching_requests(graph_env: Env) -> None:
+async def test_graph_profile_reaches_every_turn_as_turn_data(graph_env: Env) -> None:
     client = graph_env.client
     view = (await client.get("/kb/me")).json()
     assert view["schema_version"] == 2
@@ -59,21 +59,27 @@ async def test_graph_projects_only_for_matching_requests(graph_env: Env) -> None
         "text": private_fact, "area": "personal", "expected_revision": entry["revision"],
     })).is_success
     chat = await graph_env.chat()
-    await graph_env.answered(chat["id"], "Define entropy.")
-    matched = answers(graph_env)[-1]
-    held = "\n".join(message.content for message in matched.messages)
-    assert RULE in held and private_fact not in held and RULE not in matched.instructions
-    assert SKILL_TOOL not in {spec.name for spec in matched.tools or ()}
-    await graph_env.answered(chat["id"], "Please list the next steps.")
-    missed = answers(graph_env)[-1]
-    assert all(RULE not in msg.content for msg in missed.messages)
-    assert missed.session is None or missed.session.mode == "start"
+    # Every turn carries Me, not only the ones a rule's grammar matches; it stays out of the system role.
+    for question in ("Define entropy.", "Please list the next steps."):
+        await graph_env.answered(chat["id"], question)
+        turn = answers(graph_env)[-1]
+        held = "\n".join(message.content for message in turn.messages)
+        assert RULE in held and private_fact in held
+        assert RULE not in turn.instructions and private_fact not in turn.instructions
+        assert SKILL_TOOL not in {spec.name for spec in turn.tools or ()}
+
+    revision = (await client.get("/kb/me")).json()["revision"]
+    switched = await client.put("/kb/me/learning", json={"personal": False, "expected_revision": revision})
+    assert switched.is_success
+    await graph_env.answered(chat["id"], "Define velocity.")
+    held = "\n".join(message.content for message in answers(graph_env)[-1].messages)
+    assert RULE in held and private_fact not in held
 
     removed = await client.delete(
         f"/kb/me/entries/{entry['id']}", params={"expected_revision": entry["revision"]},
     )
     assert removed.is_success
-    await graph_env.answered(chat["id"], "Define velocity.")
+    await graph_env.answered(chat["id"], "Define speed.")
     assert all(RULE not in msg.content for msg in answers(graph_env)[-1].messages)
 
 
@@ -82,16 +88,17 @@ async def test_declaration_bound_to_user_turn_and_undo(graph_env: Env, sentence:
     chat = await graph_env.chat()
     engine = agent(graph_env)
 
-    engine.calls = [(EDIT_TOOL, {"start": 0, "end": len(sentence)})]
+    engine.calls = [(EDIT_TOOL, {"text": sentence, "kind": "instruction"})]
     answer = await graph_env.answered(chat["id"], sentence)
     assert not engine.outcomes[-1].is_error
     [chip] = [part for part in answer["parts"] if part["type"] == "memory"]
     assert sentence not in repr(chip)
     entries = (await graph_env.client.get("/kb/me/entries")).json()["entries"]
     assert [entry["text"] for entry in entries] == [sentence]
-    apply_chat = chat["id"]  # an instruction saved from chat stays scoped to its source chat
+    assert entries[0]["scoped"] is False
+    apply_chat = (await graph_env.chat())["id"]  # what the user asked to remember applies in every chat
     await graph_env.answered(apply_chat, "Why do seasons change?")
-    projected = f"<skaz_me_turn>\n- {sentence}\n</skaz_me_turn>"
+    projected = f"How they want you to work:\n- {sentence}\n</skaz_me_turn>"
     assert any(projected in msg.content for msg in answers(graph_env)[-1].messages)
     assert (await graph_env.client.post(f"/kb/me/edits/{chip['edit_id']}/undo")).is_success
     entries = (await graph_env.client.get("/kb/me/entries")).json()["entries"]
@@ -120,7 +127,7 @@ async def test_declaration_requires_own_enduring_text_and_me_enabled(graph_env: 
             "enabled": False, "expected_revision": revision,
         })).is_success
     engine = agent(graph_env)
-    engine.calls = [(EDIT_TOOL, {"start": 0, "end": len(sentence)})]
+    engine.calls = [(EDIT_TOOL, {"text": sentence, "kind": "instruction"})]
     answer = await graph_env.answered(chat["id"], sentence, **extra)
     assert not any(part["type"] == "memory" for part in answer["parts"])
     assert not (await graph_env.client.get("/kb/me/entries")).json()["entries"]

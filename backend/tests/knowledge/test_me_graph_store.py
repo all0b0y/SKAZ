@@ -108,8 +108,8 @@ def test_cold_rule_applies_after_unrelated_turns_and_checks_the_local_exception(
     assert rule in warm.block
     reader.materialized(warm)
     unrelated = TurnContext("chat_one", "Continue the list.", "unknown", False)
-    for _ in range(100):
-        assert not reader.read(graph.open(), unrelated, frozenset(), opportunity=True).block
+    for _ in range(100):  # Me goes with every turn, whatever the situation
+        assert rule in reader.read(graph.open(), unrelated, frozenset(), opportunity=True).block
     reopened = MeGraphStore(tmp_path / "one")
     cold = ProjectionReader()
     assert cold.read(reopened.open(), context, frozenset()).block == warm.block

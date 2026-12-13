@@ -164,9 +164,12 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
     )
     # Invalidate unused review/consent refs from previous turns in this chat once the new turn is authorized.
     _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
-    note = await _control(app.kb_bb_me.consent_note, request) if app.kb_bb_me is not None else None
+    me = None
+    if app.kb_bb_me is not None:
+        await _control(app.kb_bb_me.register, request)
+        me = await _control(app.kb_bb_me.profile, request.chat_id)
     # The delivery check stays the last thing the agent reads, after every per-turn note.
-    return {"text": "\n\n".join(part for part in (result["text"], note, BB_REPLY_CHECK) if part)}
+    return {"text": "\n\n".join(part for part in (result["text"], me, BB_REPLY_CHECK) if part)}
 
 
 @router.post("/save-answer")
@@ -200,6 +203,7 @@ async def activate(
         has_folders=activation.library_wide,
         has_science=runtime.has_science_tool,
         has_browser=has_browser,
+        has_me=getattr(app_request.app.state.runtime, "kb_bb_me", None) is not None,
     )
     return {
         "binding": activation.binding,
