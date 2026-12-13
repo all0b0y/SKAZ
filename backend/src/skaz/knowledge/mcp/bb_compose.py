@@ -136,7 +136,9 @@ def compose(
     text = ContextBuilder(kb, reader, study).request(chat, given, lookup, scope)
     notes = (
         instructions(settings.language if settings.language_chosen else None), ANSWER_DELIVERY,
-        "Apply website search rules through SKAZ's web tools when those tools are available.",
+        "Apply website search rules through SKAZ's web tools when those tools are available. "
+        "If site selection is offered, prefer the documentation or publication directly. "
+        "Use public terms only. Cite the final_url you actually read.",
         "The user chose text-only. No images were supplied." if given.text_only else "",
         rules_instructions(rules.active(chat.id)), f"<time_window>\n{TIME_WINDOW_RULES}\n</time_window>",
         sources_note(rules.chat(chat.id), title), text,

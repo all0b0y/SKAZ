@@ -3,7 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import type { KbWebSearchPart } from '../../api/kb/types.gen';
 import { KbServicesProvider, createServices } from '../state/context';
 import { createFakeBridge } from '../test/fakeBridge';
-import { WebSearchCard } from './webSearch';
+import { hiddenLead, WebSearchCard } from './webSearch';
 
 const START = '2026-11-01T08:00:00Z';
 const part = (extra: Partial<KbWebSearchPart> = {}): KbWebSearchPart => ({
@@ -21,6 +21,21 @@ function view(record: KbWebSearchPart, working = true) {
 afterEach(() => vi.useRealTimers());
 
 describe('Web execution is independent of its permission', () => {
+  it.each(['codex', 'claude_code'] as const)('distinguishes browser searches from %s calls by transport alone', (engine) => {
+    const request = part({ status: 'pending', browser: true, engine, query: '[docs.python.org] asyncio' });
+    const { show } = view(request);
+    expect(screen.getByLabelText('Search query')).toHaveTextContent(request.query);
+    expect(screen.getByText(/background browser sends the search terms/)).toBeInTheDocument();
+    expect(screen.queryByText(/may rephrase/)).toBeNull();
+    expect(hiddenLead(request)).toContain('before the agent got the results');
+    show({ ...request, status: 'allowed', execution: 'error' });
+    expect(screen.getByRole('alert')).toHaveTextContent('browser could not complete');
+    show({ ...request, browser: false });
+    expect(screen.getByText(/may rephrase/)).toBeInTheDocument();
+    expect(hiddenLead({ searcher: null })).toContain('Hidden on this card only');
+    expect(hiddenLead({ searcher: 'codex' })).toContain('before the agent got the results');
+  });
+
   it.each([
     [null, 'Search approved'], ['running', 'Searching the web…'], ['done', 'Searched the web'],
     ['error', 'Search failed'], ['stopped', 'Search stopped'], ['unknown', 'Search result unknown'],

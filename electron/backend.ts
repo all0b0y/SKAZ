@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { BackendStatus } from '../frontend/src/api/bridge';
 import { AppLog } from './logFile';
+import { startBrowserBridge } from './browserBridge';
+import type { BrowserBridge, BrowserDriver } from './browserBridge';
 import { readLoginShellPath } from './shellPath';
 import { app } from 'electron';
 
@@ -61,7 +63,7 @@ export function backendEnvironment(source: NodeJS.ProcessEnv, packaged: boolean)
   const allowed = new Set([...SYSTEM_ENV, ...NETWORK_ENV, ...BACKEND_ENV, ...(packaged ? [] : DEV_ENV)]);
   const envKeys = !packaged && /^(1|true|yes|on)$/i.test(source.SKAZ_ALLOW_ENV_KEYS?.trim() ?? '');
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined) { continue; }
+    if (value === undefined || name.toUpperCase() === 'SKAZ_BROWSER_BRIDGE') { continue; }
     if (allowed.has(name) || name.startsWith('LC_')
       || (!packaged && DEV_PREFIXES.some((prefix) => name.startsWith(prefix)))
       || (envKeys && ENV_KEY_NAMES.has(name))) {
@@ -94,6 +96,7 @@ export interface BackendManagerOptions {
   repoRoot: string;
   dataDir: string;
   onStatus?: StatusListener;
+  createBrowserDriver?: () => BrowserDriver;
 }
 
 export class BackendManager {
@@ -104,6 +107,8 @@ export class BackendManager {
   private readonly dataDir: string;
   private readonly onStatus?: StatusListener;
   private readonly log: AppLog;
+  private readonly createBrowserDriver?: () => BrowserDriver;
+  private bridge: BrowserBridge | undefined;
   /** The login shell's PATH, read once per app run; null if it could not be read. */
   private userPath: Promise<string | null> | null = null;
   /** Set while restart() waits for a stale process to exit. */
@@ -112,6 +117,7 @@ export class BackendManager {
   constructor(options: BackendManagerOptions) {
     this.repoRoot = options.repoRoot;
     this.dataDir = options.dataDir;
+    this.createBrowserDriver = options.createBrowserDriver;
     this.onStatus = options.onStatus;
     this.log = new AppLog(options.dataDir);
   }
@@ -232,8 +238,34 @@ export class BackendManager {
     if (!app.isPackaged) { env.PYTHONPATH = path.join(this.repoRoot, 'backend', 'src'); }
     // Where the user's own tools (Codex, Node) live; see electron/shellPath.ts.
     if (userPath) { env.SKAZ_USER_PATH = userPath; }
-    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let bridge: BrowserBridge | undefined;
+    if (this.createBrowserDriver) {
+      try {
+        bridge = await startBrowserBridge(this.createBrowserDriver());
+        Object.assign(env, bridge.env);
+      } catch {
+        // Keep the library available. A desktop browser outage must never enable provider search.
+        env.SKAZ_BROWSER_BRIDGE = 'unavailable';
+        this.log.write('ERROR', 'app', 'background browser unavailable');
+      }
+    }
+    if (this.status.phase !== 'starting') {
+      bridge?.close();
+      throw new Error('startup aborted');
+    }
+    let child: ChildProcess;
+    try {
+      child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      bridge?.close();
+      throw error;
+    }
     this.child = child;
+    this.bridge = bridge;
+    const closeBridge = (): void => {
+      if (this.bridge === bridge) { this.bridge = undefined; }
+      bridge?.close();
+    };
 
     child.stdout?.on('data', (d: Buffer) => {
       process.stdout.write(`[backend] ${d}`);
@@ -247,6 +279,7 @@ export class BackendManager {
     const abort = new AbortController();
     let exited = false;
     child.on('exit', (code, signalName) => {
+      closeBridge();
       exited = true;
       abort.abort();
       // A process that restart() already replaced must not report over its successor.
@@ -262,6 +295,7 @@ export class BackendManager {
       }
     });
     child.on('error', (err) => {
+      closeBridge();
       exited = true;
       abort.abort();
       if (this.child !== child) { return; }
@@ -277,6 +311,7 @@ export class BackendManager {
     try {
       await this.waitForHealth(handle, abort.signal);
     } catch (error) {
+      closeBridge();
       if (!exited) { this.setStatus({ phase: 'error', detail: error instanceof Error ? error.message : String(error) }); }
       throw error;
     }
@@ -298,6 +333,8 @@ export class BackendManager {
       const stale = this.child;
       this.child = null;
       this.handle = null;
+      this.bridge?.close();
+      this.bridge = undefined;
       await this.terminate(stale);
     } finally {
       this.restarting = false;
@@ -317,6 +354,8 @@ export class BackendManager {
     const child = this.child;
     this.child = null;
     this.handle = null;
+    this.bridge?.close();
+    this.bridge = undefined;
     await this.terminate(child);
   }
 

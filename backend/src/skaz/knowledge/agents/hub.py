@@ -38,6 +38,8 @@ class AgentsHub:
     updates: AgentUpdates | None = None
     #: U1: every run of every engine passes it (an update makes the agent's new work wait).
     gate: UpdateGate | None = None
+    #: None for standalone. On desktop a failed browser launch must not enable another provider.
+    desktop_browser: bool | None = None
 
     def blocked(self, engine: EngineId) -> bool:
         """An update holds ``engine`` now (queued or running): housekeeping that starts the agent outside
@@ -80,6 +82,7 @@ class AgentsHub:
 def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexConnection,
                      mcp: McpAccessProvider | None = None,
                      codex_engine: AgentEngine | None = None,
+                     desktop_browser: bool | None = None,
                      engines: Mapping[EngineId, AgentEngine] | None = None,
                      executor: Executor | None = None, locate_cli: LocateFn | None = None,
                      user_home: Path | None = None) -> AgentsHub:
@@ -171,4 +174,4 @@ def build_agents_hub(data_dir: Path, *, settings: SettingsStore, codex: CodexCon
     updates = AgentUpdates(registry, installs, gate, home=user_home, after_update=after_update,
                            locate=lambda engine: (opencode_finder if engine == "opencode" else finder)(
                                RECIPES[engine].binary))
-    return AgentsHub(registry, installs, accounts, updates, gate)
+    return AgentsHub(registry, installs, accounts, updates, gate, desktop_browser=desktop_browser)

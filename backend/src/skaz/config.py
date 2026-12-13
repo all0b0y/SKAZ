@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .browser_bridge import BrowserBridge
+
 DEFAULT_DATA_DIR = Path.home() / ".skaz" / "dev" / "data"
 LEGACY_DB_NAME = "audiohelper.sqlite3"
 
@@ -30,6 +32,7 @@ class AppConfig:
     use_legacy_me: bool = False
     #: Require an explicitly isolated profile when exercising the smoke harness.
     me_graph_isolated: bool = False
+    browser_bridge: BrowserBridge | None = field(default=None, repr=False, compare=False)
 
     def validate_me_graph_profile(self) -> None:
         if not self.me_graph_isolated:
@@ -52,6 +55,7 @@ class AppConfig:
     def from_env(cls, port: int) -> AppConfig:
         # L3: read once and removed, so ffmpeg, yt-dlp and installers started later never inherit it.
         token = os.environ.pop("SKAZ_TOKEN", "").strip()
+        browser_bridge = BrowserBridge.from_environment()
         if not token:
             raise SystemExit(
                 "SKAZ_TOKEN is required; the desktop process must supply a per-run token."
@@ -62,6 +66,7 @@ class AppConfig:
         )
         return cls(
             token=token,
+            browser_bridge=browser_bridge,
             data_dir=data_dir,
             port=port,
             documents_sandbox=(Path(value) if (value := os.environ.get("SKAZ_DOCUMENTS_SANDBOX")) else None),

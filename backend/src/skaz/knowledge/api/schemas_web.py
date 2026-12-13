@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .schemas_agents import KbEngineId
 
@@ -73,6 +73,8 @@ class KbWebSearchPart(BaseModel):
     execution_error: str | None = None
     #: Native provider call identity for message-local tool/card matching; absent for SKAZ tools/legacy.
     call_id: str | None = None
+    #: SKAZ sends the terms directly to the displayed website through its background browser.
+    browser: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class KbWebSearchDecide(BaseModel):

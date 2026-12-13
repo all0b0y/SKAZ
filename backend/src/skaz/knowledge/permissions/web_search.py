@@ -83,8 +83,17 @@ class WebSearchRecord:
     started_at: str | None = None
     duration_ms: int | None = None
     execution_error: str | None = None
-    #: Native SDK identity only; SKAZ tools use a non-unique constant in WebQuery.call_id.
+    #: Native SDK identity or an internal browser marker scoped to this exact request.
     call_id: str | None = None
+
+    @property
+    def browser(self) -> bool:
+        return self.searcher is None and self.call_id == _browser_marker(self.id)
+
+
+def _browser_marker(search_id: str) -> str:
+    # Never infer the transport from model-controlled query text or a provider call ID prefix.
+    return f"skaz:browser:{search_id}"
 
 
 def _hidden(raw: object) -> tuple[tuple[str, int], ...]:
@@ -283,7 +292,7 @@ class WebSearchBroker:
             raise NotFound("Web search not found.")
         return record
 
-    async def request(self, run: RunRef, query: WebQuery) -> WebSearchRecord:
+    async def request(self, run: RunRef, query: WebQuery, *, browser: bool = False) -> WebSearchRecord:
         now = self._clock()
         rules = await disk_call(self.rules, run.chat_id) if self.rules is not None else None
         allowed, blocked = query.allowed_domains, query.blocked_domains
@@ -292,15 +301,17 @@ class WebSearchBroker:
             # The asking agent's own search filters by domain (Claude Code): the card shows what is sent.
             sent = engine_domains(rules, allowed, blocked)
             allowed, blocked, refused = sent.allowed, sent.blocked, sent.refused
+        search_id = new_id("web")
+        call_id = query.call_id if query.searcher is None else None
         base = WebSearchRecord(
-            id=new_id("web"), chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
+            id=search_id, chat_id=run.chat_id, message_id=run.message_id, run_id=run.run_id,
             engine=str(run.engine),
             query=restricted_query(query.query, rules) if query.searcher is not None else query.query,
             allowed_domains=allowed,
             blocked_domains=blocked, status="pending", auto=False, reason=None, links=(),
             created_at=now, decided_at=None, searcher=query.searcher,
             rules=None if rules is None or rules.empty else rules,
-            call_id=query.call_id if query.searcher is None else None)
+            call_id=_browser_marker(search_id) if browser else call_id)
         if refused:
             record = replace(base, status="denied", auto=True, reason=OUTSIDE_RULES, decided_at=now)
             await disk_call(self.store.add, record)

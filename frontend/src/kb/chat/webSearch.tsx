@@ -30,6 +30,7 @@ export function WebSearchCard({ chatId, part, working }: { chatId: string; part:
 }
 
 const ONLY_QUERY = 'Only this query is sent — nothing else from the chat or your library.';
+const BROWSER_QUERY = 'SKAZ’s background browser sends the search terms directly to the site in brackets. No other chat or library content is sent.';
 /** Claude Code's search runs inside Anthropic's search model (`max_uses: 8`), which may refine the approved query. */
 const CLAUDE_REPHRASES = 'Claude may rephrase it for up to 8 searches; nothing else from the chat or your library is sent.';
 /** W-3b: Codex's model writes its own web_search calls from the one message holding the query. */
@@ -73,7 +74,7 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
         <RulesLine part={part} />
         <Domains part={part} />
         {searcherLine(part) && <p className="kb-perm__note">{searcherLine(part)}</p>}
-        <p className="kb-perm__note">{searchScopeNote(part.searcher ?? part.engine)}</p>
+        <p className="kb-perm__note">{part.browser ? BROWSER_QUERY : searchScopeNote(part.searcher ?? part.engine)}</p>
       </div>
       <div className="kb-perm__foot" role="group" aria-label="Decision">
         <Button size="sm" busy={busy === 'deny'} disabled={!!busy} onClick={() => void send('deny')}>Deny</Button>
@@ -136,8 +137,8 @@ const FIRST_LINKS = 5;
  * them before the agent gets the result; Claude Code's own search hands its results to the model first,
  * so SKAZ could only keep them off this card.
  */
-export const hiddenLead = (part: Pick<KbWebSearchPart, 'searcher'>): string =>
-  (part.searcher
+export const hiddenLead = (part: Pick<KbWebSearchPart, 'searcher' | 'browser'>): string =>
+  (part.browser || part.searcher
     ? 'SKAZ removed these links before the agent got the results:'
     : 'Hidden on this card only. Claude’s own search returned them to the agent before SKAZ could filter them:');
 
@@ -216,7 +217,8 @@ function WebSearchOutcome({ chatId, part }: { chatId: string; part: KbWebSearchP
   const mark = running || done ? <StippleGlobe complete={done} /> : <Icon name={error ? 'warning' : icon} size={15} />;
   const completion = done ? <span className="kb-web__completion">Done</span> : null;
   const failure = error ? <p className="kb-inline-error kb-inline-error--flat" role="alert">
-    {part.execution_error ?? 'Web search could not be completed. Check the search agent and try again.'}
+    {part.browser ? 'The browser could not complete this search. Try another site.'
+      : part.execution_error ?? 'Web search could not be completed. Check the search agent and try again.'}
   </p> : null;
   if (count > 0) {
     const shown = all ? part.links : part.links.slice(0, FIRST_LINKS);

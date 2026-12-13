@@ -3064,6 +3064,7 @@ export interface KbWebSearchPart {
   duration_ms?: number | null;
   execution_error?: string | null;
   call_id?: string | null;
+  browser?: boolean;
 }
 
 export interface KbWeeklyCheck {

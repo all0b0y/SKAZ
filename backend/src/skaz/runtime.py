@@ -45,6 +45,8 @@ from .knowledge.me.tools import graph_search_tool
 from .knowledge.me.tools import graph_tool as me_graph_tool
 from .knowledge.permissions.ask_tool import ask_tool
 from .knowledge.permissions.broker import PermissionBroker
+from .knowledge.permissions.browser_policy import BrowserPolicy
+from .knowledge.permissions.browser_tools import BrowserTools
 from .knowledge.permissions.questions import QuestionBroker
 from .knowledge.permissions.search_rules import SearchRulesStore
 from .knowledge.permissions.source_scope import ChatSourceScopes
@@ -132,6 +134,8 @@ class Runtime:
         #: Agent engines (Codex, Claude Code, Hermes): statuses, installs, sign-in; nothing runs until asked.
         self.kb_agents = build_agents_hub(config.data_dir, settings=self.kb.settings,
                                           codex=self.codex_connection, codex_engine=self.kb_codex,
+                                          desktop_browser=(config.browser_bridge.available
+                                                           if config.browser_bridge is not None else None),
                                           mcp=McpGrants(self.kb_mcp))
         self.kb_background_agents = BackgroundAgentRegistry(
             lambda: self.kb_agents.registry, release=bb_desktop_mode(),
@@ -203,29 +207,7 @@ class Runtime:
         self.kb_study.judge = make_judge(self.kb, lambda: self.kb_background_agents)
         #: SKAZ's own question tool for agents whose native one can't work with SKAZ (Q-A1).
         self.kb_tools.add((ask_tool(self.kb_questions, self.kb_chats.run_ref),))
-        #: W-3b: web search for Codex, Hermes and OpenCode chats — the query waits for the same card,
-        #: then a search-only session holds only the approved query.
-        legacy_searchers: dict[EngineId, Searcher] = {"codex": CodexSearch(self.codex_connection)}
-        if not bb_desktop_mode():
-            legacy_searchers["claude_code"] = EngineSearch()
-        self.kb_web_search = WebSearchRunner(lambda: self.kb_agents.registry, legacy_searchers)
-        self.kb_tools.add((web_search_tool(self.kb_web, self.kb_chats.run_ref, self.kb_web_search),))
-        #: Only pages already returned by an approved search of this chat; no native WebFetch.
-        self.kb_web_reader = WebPageReader(
-            self.kb_web.store, self.kb_search_rules, self.kb_chats.run_ref,
-            cache_dir=config.data_dir / "cache" / "web",
-        )
-        self.kb_tools.add((self.kb_web_reader.tool(),))
-        # The foreground chat always uses BB. The approved query runs in a clean, search-only background
-        # thread with no environments or SKAZ tools and never falls back to another provider.
-        bb_searcher = WebSearchRunner(lambda: self.kb_agents.registry,
-                                      {"codex": CodexSearch(self.codex_connection)})
-        bb_web_read = WebPageReader(self.kb_web.store, self.kb_search_rules, self.kb_bb_mcp.product_ref,
-                                   cache_dir=config.data_dir / "cache" / "web")
-        self.kb_bb_mcp.register_web_tools(
-            web_search_tool(self.kb_web, self.kb_bb_mcp.product_ref, bb_searcher, approval_timeout_s=150),
-            bb_web_read.tool(),
-        )
+        self._wire_web_tools()
         #: P2: «Fix in wiki» — the agent's checked proposal after «That’s wrong», written only on the
         #: user's click, as the user's own edit.
         self.kb_wiki_fixes = WikiFixes(self.kb, self.kb_chats, lambda: self.kb_wiki)
@@ -332,6 +314,49 @@ class Runtime:
             ingest=self.kb_ingest,
         )
 
+    def _wire_web_tools(self) -> None:
+        """Keep the two chat registries' run permissions and page snapshots separate."""
+        cache = self.config.data_dir / "cache" / "web"
+        self.kb_web_reader = WebPageReader(
+            self.kb_web.store, self.kb_search_rules, self.kb_chats.run_ref, cache_dir=cache,
+        )
+        self.kb_bb_web_reader = WebPageReader(
+            self.kb_web.store, self.kb_search_rules, self.kb_bb_mcp.product_ref, cache_dir=cache,
+        )
+        self.kb_browser: BrowserTools | None = None
+        self.kb_bb_browser: BrowserTools | None = None
+        self.kb_web_search: WebSearchRunner | None = None
+        bridge = self.config.browser_bridge
+        if bridge is not None:
+            self.kb_browser = BrowserTools(
+                bridge, BrowserPolicy(self.kb_web, self.kb_search_rules, self.kb_chats.run_ref),
+                self.kb_web_reader,
+            )
+            self.kb_bb_browser = BrowserTools(
+                bridge, BrowserPolicy(self.kb_web, self.kb_search_rules, self.kb_bb_mcp.product_ref,
+                                      approval_timeout_s=150),
+                self.kb_bb_web_reader,
+            )
+            self.kb_tools.add(self.kb_browser.tools())
+            self.kb_bb_mcp.register_web_tools(*self.kb_bb_browser.tools())
+            return
+
+        # Standalone only. A desktop bridge failure must never send queries to a provider.
+        legacy_searchers: dict[EngineId, Searcher] = {"codex": CodexSearch(self.codex_connection)}
+        if not bb_desktop_mode():
+            legacy_searchers["claude_code"] = EngineSearch()
+        self.kb_web_search = WebSearchRunner(lambda: self.kb_agents.registry, legacy_searchers)
+        self.kb_tools.add((
+            web_search_tool(self.kb_web, self.kb_chats.run_ref, self.kb_web_search),
+            self.kb_web_reader.tool(),
+        ))
+        bb_searcher = WebSearchRunner(lambda: self.kb_agents.registry,
+                                      {"codex": CodexSearch(self.codex_connection)})
+        self.kb_bb_mcp.register_web_tools(
+            web_search_tool(self.kb_web, self.kb_bb_mcp.product_ref, bb_searcher, approval_timeout_s=150),
+            self.kb_bb_web_reader.tool(),
+        )
+
     def api_key(self, provider: str) -> str | None:
         return self.secrets.get(provider)
 
@@ -398,7 +423,12 @@ class Runtime:
         if self._close_started:
             return
         self._close_started = True
+        if self.kb_browser is not None:
+            self.kb_browser.close()
+        if self.kb_bb_browser is not None:
+            self.kb_bb_browser.close()
         self.kb_web_reader.close()
+        self.kb_bb_web_reader.close()
         self.local_models.close()
         self.kb_decisions.kill_now()
         self.kb.close()

@@ -173,8 +173,9 @@ the library, briefly suggest adding it alongside the old source, with a link and
 Respect short answer formats. Never save or replace anything without the user's request.
 Web result pages: when skaz_web_read is offered, use it to read an approved result URL before \
 claiming what that page says. Search titles and URLs alone are not page evidence. The reader \
-needs no second approval for a result already allowed in this chat; it cannot open arbitrary \
-URLs or follow links found on a page. Do not refuse merely because native WebFetch, a browser or \
+needs no second approval for a result already allowed in this chat. Only open exact approved \
+results. If follow is offered, use numbered same-site links with their snapshot_id and original \
+result URL. Do not refuse merely because native WebFetch, a browser or \
 shell is unavailable: this SKAZ reader is the supported path. Continue longer pages with the \
 returned next_offset and snapshot_id. If it reports blocked, inaccessible, unsupported or \
 truncated content, state that limitation; never pretend to have read it. fetched_at is retrieval \

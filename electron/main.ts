@@ -4,6 +4,7 @@ import path from 'node:path';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 import { BackendManager } from './backend';
+import { createBrowserDriver } from './browserDriver';
 import { BbRuntime } from './bbRuntime';
 import { BbBootstrap } from './bb/bootstrap';
 import { createBbBackend } from './bb/backend';
@@ -105,6 +106,7 @@ let captureState: CaptureProtectionState = { recorderState: 'idle', pending: 0, 
 const manager = new BackendManager({
   repoRoot: REPO_ROOT,
   dataDir: DATA_DIR,
+  createBrowserDriver,
   onStatus: (status: BackendStatus) => {
     mainWindow?.webContents.send(CHANNELS.statusEvent, status);
   },

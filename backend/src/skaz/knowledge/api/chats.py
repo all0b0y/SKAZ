@@ -338,7 +338,8 @@ def web_search_part(record: WebSearchRecord) -> KbWebSearchPart:
         allowed_domains=list(record.allowed_domains), blocked_domains=list(record.blocked_domains),
         status=record.status, auto=record.auto, reason=record.reason, links=links,
         execution=record.execution, started_at=record.started_at, duration_ms=record.duration_ms,
-        execution_error=record.execution_error, call_id=record.call_id,
+        execution_error=record.execution_error, call_id=None if record.browser else record.call_id,
+        browser=record.browser,
         searcher=cast(Any, record.searcher),
         rules=rules_in_force(record.rules) if record.rules is not None else None,
         hidden=[KbHiddenSite(site=site, count=count) for site, count in record.hidden])

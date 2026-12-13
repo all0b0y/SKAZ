@@ -34,7 +34,7 @@ export interface ToolCall {
 }
 
 const nativeWebCards = (parts: ReadonlyArray<KbMessagePart>): Array<KbWebSearchPart> =>
-  parts.filter((p): p is KbWebSearchPart => p.type === 'web_search' && p.engine === 'claude_code' && !p.searcher);
+  parts.filter((p): p is KbWebSearchPart => p.type === 'web_search' && p.engine === 'claude_code' && !p.searcher && !p.browser);
 
 /** Native cards from before tool events still count; match new cards only by real message-local IDs. */
 function activityCounts(parts: ReadonlyArray<KbMessagePart>) {

@@ -125,8 +125,10 @@ def _visual_transport(hub: AgentsHub, engine_id: str) -> tuple[bool | None, str 
 
 
 def _web_search(hub: AgentsHub, engine_id: str) -> KbAgentWebSearch:
-    """W-2: the engine itself (it may have turned its web search off) or, without one, its id.
-    W-3b: Codex, Hermes and OpenCode — through the searcher the latest checks show connected."""
+    """Desktop owns web access. Standalone checks the engine or its connected search provider."""
+    if hub.desktop_browser is not None:
+        return KbAgentWebSearch(available=hub.desktop_browser,
+                                reason=None if hub.desktop_browser else "The desktop browser is unavailable.")
     engines = getattr(hub.registry, "engines", None)
     engine = engines.get(engine_id, engine_id) if isinstance(engines, dict) else engine_id
     searcher = known_searcher(hub.registry, engine_id) if engine_id in TOOL_WEB else None

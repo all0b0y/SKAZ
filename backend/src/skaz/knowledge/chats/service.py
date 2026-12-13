@@ -91,6 +91,7 @@ from ..me.tools import graph_memory_part
 from ..permissions.ask_tool import ASK_TOOL, NATIVE_QUESTIONS
 from ..permissions.broker import RESTARTED, PermissionBroker
 from ..permissions.broker import STOPPED as STOPPED_WAIT
+from ..permissions.browser_tools import BROWSER_GUIDE, BrowserSearchArgs
 from ..permissions.questions import QuestionBroker
 from ..permissions.search_rules import (
     TIME_WINDOW_RULES,
@@ -272,8 +273,7 @@ class _Run:
     #: Pending call identity → stable part index and observed monotonic start (never raw output).
     tool_parts: dict[str, tuple[int, float]] = field(default_factory=dict)
     tool_ids: set[str] = field(default_factory=set)
-    #: Q1 n78 H-2: a hard search rule is in force, so this (Claude Code) chat searches through
-    #: ``skaz_web_search`` — SKAZ screens the links first — and its own WebSearch is not offered.
+    #: Route a native web engine through SKAZ when desktop browsing or hard rules apply.
     skaz_web: bool = False
     #: V4: verified visual payloads authorized for this turn's model/transport only.
     visuals: tuple[AuthorizedVisualPayload, ...] = ()
@@ -1307,15 +1307,19 @@ class ChatService:
             # W-3b: the other agents search only through ``skaz_web_search`` (their own search stays off).
             rules = (await disk_call(SearchRulesStore(self.kb.db, self.kb.settings).active, chat.id)
                      if self.web is not None else None)
-            # Q1 n78 H-2: Claude Code's own search can't be screened before the model sees its results, so
-            # with a hard rule (Never / only these sites) its chat searches through ``skaz_web_search``.
-            run.skaz_web = run.engine.id in NATIVE_WEB and rules is not None and rules.hard
+            # The desktop browser is shared by every engine. Never run a second, provider-side search.
+            search_tool = self.tools.get(WEB_TOOL)
+            browser = (self.web is not None and search_tool is not None
+                       and search_tool.args is BrowserSearchArgs)
+            run.skaz_web = run.engine.id in NATIVE_WEB and (browser or (rules is not None and rules.hard))
             native = run.engine.id in NATIVE_WEB and not run.skaz_web
             web = web_support(run.engine)
             gate = (ChatWebGate(self.web, RunRef(run.run_id, run.chat_id, run.message.id, run.engine.id))
                     if self.web is not None and native and web.available else None)
             told = instructions(language, skills)
             web_text = web_instructions(web, tool=not native) if self.web is not None else ""
+            if browser:
+                web_text += "\n" + BROWSER_GUIDE
             # N7: the chat's search rules (kept by SKAZ in code) and N7-5's time window — the window in
             # every chat (Q1 n78 M-9), its web sentences only with web.
             time_rules = TIME_WINDOW_RULES + ("\n\n" + TIME_WINDOW_WEB if web_text else "")

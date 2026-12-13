@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type ChildProcessModule from 'node:child_process';
 
@@ -49,7 +50,7 @@ describe('BackendManager checkout provenance', () => {
     try {
       await manager.start();
       if (packaged) { expect(spawnEnvs.at(-1)).not.toHaveProperty('PYTHONPATH'); }
-      else { expect(spawnEnvs.at(-1)?.PYTHONPATH).toBe('/release-checkout/backend/src'); }
+      else { expect(spawnEnvs.at(-1)?.PYTHONPATH).toBe(path.join('/release-checkout', 'backend', 'src')); }
     } finally {
       children.at(-1)?.emit('exit', 0, null);
       Object.assign(app, { isPackaged: false });
@@ -58,6 +59,44 @@ describe('BackendManager checkout provenance', () => {
 });
 
 describe('BackendManager.restart', () => {
+  it('keeps desktop search in browser mode when the driver cannot start', async () => {
+    const { BackendManager } = await import('./backend');
+    const manager = new BackendManager({
+      repoRoot: '/repo', dataDir: '/tmp/skaz-restart-test',
+      createBrowserDriver: () => { throw new Error('Failed to start'); },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 'ok' }) })));
+    await manager.start();
+    expect(manager.getStatus().phase).toBe('ready');
+    expect(spawnEnvs.at(-1)?.SKAZ_BROWSER_BRIDGE).toBe('unavailable');
+    const stopped = manager.stop();
+    children[0]!.emit('exit', 0, null);
+    await stopped;
+  });
+
+  it('retires the private browser together with its backend, including failures and quit', async () => {
+    const { BackendManager } = await import('./backend');
+    const close = vi.fn();
+    const manager = new BackendManager({
+      repoRoot: '/repo', dataDir: '/tmp/skaz-restart-test',
+      createBrowserDriver: () => ({ request: vi.fn(), close }),
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ status: 'ok' }) })));
+    const first = await manager.start();
+    const firstSecret = spawnEnvs.at(-1)?.SKAZ_BROWSER_BRIDGE;
+    expect(firstSecret).toMatch(/^\d+:[\da-f]{64}$/);
+    expect(firstSecret).not.toContain(first.token);
+    children[0]!.emit('exit', 1, null);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(await manager.restart()).toBe(true);
+    await vi.waitFor(() => expect(manager.getStatus().phase).toBe('ready'));
+    expect(spawnEnvs.at(-1)?.SKAZ_BROWSER_BRIDGE).not.toBe(firstSecret);
+    const stopped = manager.stop();
+    children[1]!.emit('exit', 0, null);
+    await stopped;
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
   it('retries a failed start, and a replaced process exiting late cannot flip it back to an error', async () => {
     const { BackendManager } = await import('./backend');
     interface HealthResponse { ok: boolean; json: () => Promise<{ status: string }> }
