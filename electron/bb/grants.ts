@@ -90,18 +90,42 @@ function readRecord(file: string) {
   } finally { closeSync(fd); }
 }
 
-function grantChanged(previous: ReturnType<typeof readRecord>, record: SkazMcpGrant): boolean {
+/**
+ * What writing a grant changes for a provider session that already exists:
+ * - `access`: the address, credential, tuple or skills changed, so the session must restart before it is used;
+ * - `instructions`: only SKAZ's session rules changed (for example the wiki language), which a session reads
+ *   when it starts, so a running session may finish with its current rules;
+ * - `none`: nothing the session depends on changed.
+ */
+export type SkazMcpGrantChange = 'none' | 'instructions' | 'access';
+
+function grantChange(previous: ReturnType<typeof readRecord>, record: SkazMcpGrant): SkazMcpGrantChange {
   const { threadId, projectId, hostId, providerId, port, grant, humanizerEnabled = false, instructions } = record;
-  return !previous || previous.threadId !== threadId || previous.projectId !== projectId
+  if (!previous || previous.threadId !== threadId || previous.projectId !== projectId
     || previous.hostId !== hostId || previous.providerId !== providerId || previous.port !== port || previous.grant !== grant
-    || (previous.humanizerEnabled === true) !== humanizerEnabled || previous.instructions !== instructions;
+    || (previous.humanizerEnabled === true) !== humanizerEnabled) {
+    return 'access';
+  }
+  return previous.instructions !== instructions ? 'instructions' : 'none';
 }
 
-/** Read-only check for whether writing this grant requires restarting an existing provider session. */
-export function skazMcpGrantChanged(dataDir: string, record: SkazMcpGrant): boolean {
+/** Read-only check of what writing this grant changes for an existing provider session. */
+export function skazMcpGrantChange(dataDir: string, record: SkazMcpGrant): SkazMcpGrantChange {
   const file = grantPath(dataDir, record.threadId, false);
-  if (!file) { return true; }
-  return grantChanged(readRecord(file), record);
+  if (!file) { return 'access'; }
+  return grantChange(readRecord(file), record);
+}
+
+/**
+ * The grant to write while the provider session keeps running: the new access data with the rules that session
+ * started with, so the change is still detected (and the session restarted) once it is idle.
+ */
+export function keepSkazMcpInstructions(dataDir: string, record: SkazMcpGrant): SkazMcpGrant {
+  const file = grantPath(dataDir, record.threadId, false);
+  const previous = file ? readRecord(file) : null;
+  if (!previous) { return record; }
+  const { instructions: _next, ...rest } = record;
+  return previous.instructions !== undefined ? { ...rest, instructions: previous.instructions } : rest;
 }
 
 /** Returns whether BB must reconnect to pick up a changed address, credential or tuple. */
@@ -120,7 +144,7 @@ export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolea
   const file = grantPath(dataDir, threadId, true);
   if (!file) { throw new Error('SKAZ grant directory is unavailable'); }
   const previous = readRecord(file);
-  const changed = grantChanged(previous, record);
+  const changed = grantChange(previous, record) !== 'none';
   if (!changed && previous?.expiresAtMs === expiresAtMs && previous.dispatchKey === dispatchKey) { return false; }
   const contents = JSON.stringify({
     threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled,

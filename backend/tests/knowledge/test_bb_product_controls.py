@@ -80,6 +80,8 @@ async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: 
     assert prepared.status_code == 200, prepared.text
     ref = re.search(r'consent_ref="([A-Za-z0-9_-]{32})"', prepared.json()["text"])
     assert ref is not None, prepared.text
+    # The consent note comes before the delivery check, which stays last.
+    assert prepared.json()["text"].index("consent_ref") < prepared.json()["text"].index("<reply_check>")
     query = {"name": "skaz_me_edit", "arguments": {"consent_ref": ref[1]}}
     task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", query))
     runtime = kb_app.state.runtime

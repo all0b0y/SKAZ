@@ -15,7 +15,7 @@ import { hasBbChatSdk } from './chatSdk';
 import { BbChatError, createBbChatService } from './chatService';
 import { projectChatRows } from './chatTimeline';
 import type { BbAnswerPresentation, BbSourceRef } from './chatTimeline';
-import { removeSkazMcpGrant, skazMcpGrantChanged, writeSkazMcpGrant } from './grants';
+import { keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeSkazMcpGrant } from './grants';
 import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
@@ -140,13 +140,22 @@ export function createProductBbChatService(options: ProductChatOptions) {
       throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
     }
     const nextGrant = verifiedGrant(binding, activation);
-    const needsReconnect = skazMcpGrantChanged(session.dataDir, nextGrant);
-    if (!needsReconnect) {
+    const change = skazMcpGrantChange(session.dataDir, nextGrant);
+    if (change === 'none') {
       writeSkazMcpGrant(session.dataDir, nextGrant);
       return;
     }
     const thread = await session.client.threads.get({ threadId: binding.thread_id });
     const providerRunning = thread.status === 'active' || thread.status === 'starting' || thread.status === 'stopping';
+    if (providerRunning && change === 'instructions') {
+      // Only SKAZ's session rules changed: never block the user's message for that. The running session
+      // keeps its rules; the next send to an idle session restarts it with the new ones.
+      if (session !== bootstrap.getSession()) {
+        throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
+      }
+      writeSkazMcpGrant(session.dataDir, keepSkazMcpInstructions(session.dataDir, nextGrant));
+      return;
+    }
     if (providerRunning) {
       throw new BbChatError('BB_ACCESS_CHANGED', 'The chat’s library access changed. Stop the agent before retrying.');
     }

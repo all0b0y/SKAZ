@@ -36,7 +36,8 @@ class BbGrant:
     expires_at_ms: int
     grant: str = field(repr=False)
     dispatch_key: str = field(repr=False)
-    allow_wiki_edits: bool = True
+    #: A chat over the whole library: only its session holds the wiki edit tools and the folder inventory.
+    library_wide: bool = True
 
 
 @dataclass(frozen=True)
@@ -188,7 +189,7 @@ class BbChatMcp:
                 self._sessions[activation_id] = live
             return BbGrant(
                 bound.binding, activation_id, expires, live.grant, live.dispatch_key,
-                allow_wiki_edits=bound.sources is None,
+                library_wide=bound.sources is None,
             )
 
     def _forget(self, activation_id: str) -> None:

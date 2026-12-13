@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from ...visual_transport041.runtime import derive_visual_intent
 from ..api.chats import to_input
-from ..chats.context import BB_REPLY_CHECK, ContextBuilder
+from ..chats.context import ContextBuilder
 from ..chats.model import Message, MessageInput, Quote, Selection
 from ..chats.resolve import MaterialReader
 from ..chats.selection import check_selection
@@ -132,8 +132,8 @@ def compose(
         raise BbBindingConflict(code)
     rules = bindings.rules
     # Static session instructions live in bb.agents.configure(). Keep per-turn payloads
-    # limited to dynamic rules, scoped context, and a brief delivery check (without
-    # repeating the visible user message already sent by Electron).
+    # limited to dynamic rules and scoped context (without repeating the visible user
+    # message already sent by Electron). The route appends the brief delivery check last.
     text = ContextBuilder(kb, reader, study).request(
         chat, given, lookup, scope, include_user_text=False,
     )
@@ -142,7 +142,6 @@ def compose(
         rules_instructions(rules.active(chat.id)),
         sources_note(rules.chat(chat.id), title),
         text,
-        BB_REPLY_CHECK,
     )
     with kb.db.read() as connection:
         if bindings.resolve(connection, request).grant_revision != resolved.grant_revision:

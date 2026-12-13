@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from ..api.deps import kb_call
 from ..api.schemas import KbCitation
 from ..api.schemas_chats import KbSavedAnalysis
-from ..chats.context import bb_instructions
+from ..chats.context import BB_REPLY_CHECK, bb_instructions
 from ..ingest.settings import read_settings
 from ..skills.settings import is_enabled
 from .bb_adoptions import BbAdoption
@@ -165,9 +165,8 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
     # Invalidate unused review/consent refs from previous turns in this chat once the new turn is authorized.
     _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
     note = await _control(app.kb_bb_me.consent_note, request) if app.kb_bb_me is not None else None
-    if note:
-        return {"text": result["text"] + "\n\n" + note}
-    return result
+    # The delivery check stays the last thing the agent reads, after every per-turn note.
+    return {"text": "\n\n".join(part for part in (result["text"], note, BB_REPLY_CHECK) if part)}
 
 
 @router.post("/save-answer")
@@ -197,7 +196,8 @@ async def activate(
     has_browser = getattr(app_request.app.state.runtime, "kb_bb_browser", None) is not None
     session_instructions = bb_instructions(
         settings.language if settings.language_chosen else None,
-        allow_wiki_edits=activation.allow_wiki_edits,
+        allow_wiki_edits=activation.library_wide,
+        has_folders=activation.library_wide,
         has_science=runtime.has_science_tool,
         has_browser=has_browser,
     )
