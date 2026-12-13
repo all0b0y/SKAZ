@@ -1,0 +1,230 @@
+"""Backend work the r052 interface needs (frontend/src/spec/gaps.ts), as tests that fail until it exists.
+
+Each test is strict-xfail: once its routes work it passes, strict mode turns that into a failure,
+and the gap has to be removed from gaps.ts together with the mark below. Shapes are checked by the
+TypeScript contract; these check behaviour the types cannot show.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+import pytest
+
+from skaz.knowledge.markdown.page import Block, Cite, PageDocument, PageMeta
+from skaz.knowledge.markdown.source import FragmentInput
+
+
+def gap(gid: str) -> pytest.MarkDecorator:
+    return pytest.mark.xfail(
+        strict=True, reason=f"[gap:{gid}] not implemented yet; see frontend/src/spec/gaps.ts"
+    )
+
+
+def _routes(kb_app: Any, *routes: str) -> None:
+    """A rejection only counts once the route exists: a missing route answers 404 too."""
+    paths = kb_app.openapi()["paths"]
+    missing = [
+        r
+        for r in routes
+        if r.split(" ", 1)[1] not in paths or r.split(" ", 1)[0].lower() not in paths[r.split(" ", 1)[1]]
+    ]
+    assert missing == []
+
+
+async def _video(kb_app: Any, kb_client: httpx.AsyncClient) -> tuple[str, list[dict[str, Any]]]:
+    await kb_client.post("/kb/library", json={})
+    kb = kb_app.state.runtime.kb
+    folder = kb.create_folder("Course")
+    material = kb.create_material(
+        folder.id,
+        "Lecture 3",
+        "video",
+        [
+            FragmentInput(
+                text="Here: recall after twelve hours awake.", start_ms=0, end_ms=30_000, speaker="1"
+            ),
+            FragmentInput(
+                text="And after twelve hours that include a night.",
+                start_ms=30_000,
+                end_ms=60_000,
+                speaker="1",
+            ),
+        ],
+        languages=("en",),
+    )
+    material_id = material.manifest.id
+    detail = (await kb_client.get(f"/kb/materials/{material_id}")).json()
+    return material_id, detail["fragments"]
+
+
+@gap("G01")
+async def test_annotations_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, fragments = await _video(kb_app, kb_client)
+    base = f"/kb/materials/{material_id}/annotations"
+    anchor = {"fragment_id": fragments[0]["id"], "start": 6, "end": 12, "quote": "recall", "page": None}
+    created = await kb_client.post(base, json={"anchor": anchor, "style": "highlight", "color": "green"})
+    assert created.status_code == 201
+    mark = created.json()
+    assert (await kb_client.get(base)).json()["annotations"] == [mark]
+    changed = (
+        await kb_client.patch(f"{base}/{mark['id']}", json={"color": "rose", "comment": "key line"})
+    ).json()
+    assert (changed["color"], changed["comment"], changed["anchor"]) == ("rose", "key line", anchor)
+    assert (await kb_client.delete(f"{base}/{mark['id']}")).json()["id"] == mark["id"]
+    assert (await kb_client.get(base)).json()["annotations"] == []
+    wrong = {**anchor, "quote": "not in the text"}
+    assert (
+        await kb_client.post(base, json={"anchor": wrong, "style": "highlight", "color": "green"})
+    ).status_code == 422
+    assert (await kb_client.get("/kb/materials/mat-missing/annotations")).status_code == 404
+
+
+@gap("G02")
+async def test_moments_keep_only_the_record(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, _ = await _video(kb_app, kb_client)
+    base = f"/kb/materials/{material_id}/clips"
+    moment = {"kind": "moment", "start_ms": 25_000, "end_ms": 55_000}
+    created = await kb_client.post(
+        base, json={"target": moment, "title": "Awake vs a night", "keep_still": True}
+    )
+    assert created.status_code == 201
+    clip = created.json()
+    # No source picture exists for this material, so asking for a still must not invent one.
+    assert clip["still_frame_id"] is None
+    assert "twelve hours" in (clip["text"] or "")
+    assert [c["id"] for c in (await kb_client.get(base)).json()["clips"]] == [clip["id"]]
+    backwards = {"kind": "moment", "start_ms": 9_000, "end_ms": 3_000}
+    assert (await kb_client.post(base, json={"target": backwards, "title": "x"})).status_code == 422
+    outside = {"kind": "area", "page": None, "slide": None, "rect": {"x": 0.5, "y": 0.5, "w": 0.8, "h": 0.2}}
+    assert (await kb_client.post(base, json={"target": outside, "title": "x"})).status_code == 422
+    assert (await kb_client.delete(f"{base}/{clip['id']}")).status_code == 200
+    assert (await kb_client.get(base)).json()["clips"] == []
+
+
+@gap("G03")
+async def test_playback_never_copies_the_video(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, _ = await _video(kb_app, kb_client)
+    _routes(kb_app, "GET /kb/materials/{material_id}/playback", "PUT /kb/materials/{material_id}/file")
+    playback = (await kb_client.get(f"/kb/materials/{material_id}/playback")).json()
+    assert playback["kind"] in {"embed", "file", "none"}
+    assert playback["kind"] == "none" and playback["url"] is None
+    missing = await kb_client.put(
+        f"/kb/materials/{material_id}/file", json={"path": "/nowhere/lecture-5.mp4"}
+    )
+    assert missing.status_code in {404, 422}
+
+
+@gap("G04")
+async def test_pages_and_slides_only_for_documents_that_have_them(
+    kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    _routes(kb_app, "GET /kb/materials/{material_id}/pages/{page}", "GET /kb/materials/{material_id}/slides")
+    material_id, _ = await _video(kb_app, kb_client)
+    assert (await kb_client.get(f"/kb/materials/{material_id}/pages/1")).status_code in {404, 422}
+    assert (await kb_client.get(f"/kb/materials/{material_id}/slides")).status_code in {404, 422}
+
+
+@gap("G05")
+async def test_text_regions_answer_for_any_material(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, _ = await _video(kb_app, kb_client)
+    found = (await kb_client.get(f"/kb/materials/{material_id}/text-regions")).json()
+    assert found["regions"] == []
+
+
+@gap("G06")
+async def test_figures_answer_for_any_material(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, _ = await _video(kb_app, kb_client)
+    assert (await kb_client.get(f"/kb/materials/{material_id}/figures")).json() == {"figures": []}
+    assert (await kb_client.post(f"/kb/materials/{material_id}/figures/fig-missing/read")).status_code == 404
+
+
+@gap("G07")
+async def test_page_history_records_who_changed_what(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, _ = await _video(kb_app, kb_client)
+    kb = kb_app.state.runtime.kb
+    kb.create_page(
+        PageDocument(
+            meta=PageMeta(
+                skaz_id="pg-h",
+                kind="concept",
+                title="Sleep and memory",
+                language="en",
+                folders=(),
+                sources=(material_id,),
+            ),
+            parts=[Block.create("c-1", "from_source", "Sleep helps recall.", cites=(Cite(material_id, 1),))],
+        )
+    )
+    note = await kb_client.post("/kb/wiki/pages/pg-h/blocks", json={"text": "Check the 2015 replication."})
+    assert note.status_code in {200, 201}
+    versions = (await kb_client.get("/kb/wiki/pages/pg-h/history")).json()["versions"]
+    assert len(versions) >= 2 and versions[0]["by"] == "user"
+    assert any("2015 replication" in line for line in versions[0]["added"])
+    first = min(v["version"] for v in versions)
+    restored = (await kb_client.post(f"/kb/wiki/pages/pg-h/history/{first}/restore")).json()
+    assert all(block["kind"] != "user_note" for block in restored["blocks"])
+
+
+@gap("G08")
+async def test_deck_requests_are_checked_before_any_agent_runs(
+    kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    material_id, _ = await _video(kb_app, kb_client)
+    _routes(kb_app, "POST /kb/study/decks/preview", "POST /kb/study/decks")
+    assert (
+        await kb_client.post("/kb/study/decks/preview", json={"sources": [], "count": 10, "kind": "qa"})
+    ).status_code == 422
+    assert (
+        await kb_client.post("/kb/study/decks", json={"sources": [material_id], "count": 0, "kind": "qa"})
+    ).status_code == 422
+    assert (
+        await kb_client.post("/kb/study/decks", json={"sources": ["mat-missing"], "count": 5, "kind": "qa"})
+    ).status_code in {404, 422}
+
+
+@gap("G09")
+async def test_archived_chats_leave_the_list_and_come_back(kb_client: httpx.AsyncClient) -> None:
+    await kb_client.post("/kb/library", json={})
+    chat = (await kb_client.post("/kb/chats", json={"title": "Spacing"})).json()
+    assert (await kb_client.post(f"/kb/chats/{chat['id']}/archive")).status_code == 200
+    assert chat["id"] not in [c["id"] for c in (await kb_client.get("/kb/chats")).json()]
+    assert [c["id"] for c in (await kb_client.get("/kb/chats/archived")).json()["chats"]] == [chat["id"]]
+    assert (await kb_client.post(f"/kb/chats/{chat['id']}/restore")).status_code == 200
+    assert (await kb_client.get("/kb/chats/archived")).json()["chats"] == []
+
+
+@gap("G10")
+async def test_branching_needs_a_real_message(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    _routes(kb_app, "POST /kb/chats/{chat_id}/messages/{message_id}/branch")
+    await kb_client.post("/kb/library", json={})
+    chat = (await kb_client.post("/kb/chats", json={"title": "Spacing"})).json()
+    assert (
+        await kb_client.post(f"/kb/chats/{chat['id']}/messages/msg-missing/branch", json={})
+    ).status_code == 404
+
+
+@gap("G11")
+async def test_notification_rules_are_kept(kb_client: httpx.AsyncClient) -> None:
+    rules = (await kb_client.get("/kb/settings/notifications")).json()["rules"]
+    assert {r["kind"] for r in rules} == {"decisions", "materials_ready", "connections", "exports"}
+    changed = (
+        await kb_client.put("/kb/settings/notifications", json={"kind": "connections", "on": False})
+    ).json()
+    assert {r["kind"]: r["on"] for r in changed["rules"]}["connections"] is False
+    again = (await kb_client.get("/kb/settings/notifications")).json()
+    assert {r["kind"]: r["on"] for r in again["rules"]}["connections"] is False
+
+
+@gap("G12")
+async def test_bookmarks_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    material_id, fragments = await _video(kb_app, kb_client)
+    base = f"/kb/materials/{material_id}/bookmarks"
+    created = await kb_client.post(base, json={"page": None, "fragment_id": fragments[1]["id"]})
+    assert created.status_code == 201
+    mark = created.json()
+    assert (await kb_client.get(base)).json()["bookmarks"] == [mark]
+    assert (await kb_client.post(base, json={"page": None, "fragment_id": "frag-missing"})).status_code == 422
+    assert (await kb_client.delete(f"{base}/{mark['id']}")).status_code == 200
+    assert (await kb_client.get(base)).json()["bookmarks"] == []
