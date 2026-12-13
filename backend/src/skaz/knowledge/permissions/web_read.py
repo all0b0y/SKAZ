@@ -265,11 +265,9 @@ class WebPageReader:
     def tool(self) -> SkazTool:
         return SkazTool(
             WEB_READ_TOOL,
-            "Read the visible text of an approved web-search result in this chat. Use the exact result "
-            "URL before claiming page contents. No extra approval is needed for that page. HTML/plain "
-            "text only; continue using next_offset and snapshot_id. No arbitrary page links, cookies, "
-            "sign-in, scripts or unrestricted web access. Separate article text from reader comments. "
-            "Optional published_at, modified_at and author are page declarations. fetched_at is retrieval. "
-            "Check factual claims from discussions against primary evidence, even without a source_hint.",
+            "Read visible text of an approved URL returned by skaz_web_search or skaz_science_search in this chat "
+            "(no second approval needed). Use AFTER search before claiming what a page says; paginate with "
+            "snapshot_id + next_offset. Do NOT pass arbitrary URLs or links from inside a page. "
+            "Copy passages[].cite (⟦w:...⟧) after claims; separate article text from comments; fetched_at is retrieval time.",
             WebReadArgs, run=self.read, timeout_s=None, max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
             untrusted_result=True)

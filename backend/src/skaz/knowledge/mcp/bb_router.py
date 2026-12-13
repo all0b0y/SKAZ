@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from ..api.deps import kb_call
 from ..api.schemas import KbCitation
 from ..api.schemas_chats import KbSavedAnalysis
+from ..chats.context import bb_instructions
+from ..ingest.settings import read_settings
 from ..skills.settings import is_enabled
 from .bb_adoptions import BbAdoption
 from .bb_batch_export import router as batch_export_router
@@ -165,10 +167,20 @@ async def export_chat(request: BbTranscript, runtime: BbRuntime, app_request: Re
 
 
 @router.post("/activate")
-async def activate(request: BbActivate, runtime: BbRuntime, response: Response) -> dict[str, object]:
+async def activate(
+    request: BbActivate, runtime: BbRuntime, response: Response, app_request: Request,
+) -> dict[str, object]:
     activation = await _control(runtime.activate, request)
     response.headers["Cache-Control"] = "no-store"
     humanizer_enabled = await _control(is_enabled, runtime.bindings.kb.settings, "humanizer")
+    settings = await _control(read_settings, runtime.bindings.kb.settings)
+    has_browser = getattr(app_request.app.state.runtime, "kb_bb_browser", None) is not None
+    session_instructions = bb_instructions(
+        settings.language if settings.language_chosen else None,
+        allow_wiki_edits=activation.allow_wiki_edits,
+        has_science=runtime.has_science_tool,
+        has_browser=has_browser,
+    )
     return {
         "binding": activation.binding,
         "activation_id": activation.activation_id,
@@ -178,6 +190,7 @@ async def activate(request: BbActivate, runtime: BbRuntime, response: Response) 
         "grant": activation.grant,
         "dispatch_key": activation.dispatch_key,
         "humanizer_enabled": humanizer_enabled,
+        "instructions": session_instructions,
     }
 
 

@@ -389,3 +389,37 @@ async def test_bb_batch_export_checks_projection_target_and_collisions(
     assert stale.status_code == 200
     assert [row["id"] for row in stale.json()["skipped"]] == [fields["chat_id"], sibling["chat_id"]]
     assert not (target / "outside.md").exists()
+
+
+async def test_bb_activate_supplies_compact_session_instructions_and_compose_avoids_duplication(
+    client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    runtime = kb_app.state.runtime
+    folder = runtime.kb.create_folder("Scoped folder")
+    full_fields = _tuple("chat-full", "thread-full")
+    scoped_fields = _tuple("chat-scoped", "thread-scoped")
+    await _binding(client, full_fields, {"kind": "all"})
+    await _binding(client, scoped_fields, {"kind": "group", "folder_id": folder.id})
+
+    full_act = (await _control(client, "activate", {**full_fields, "request_id": "act-full"})).json()
+    scoped_act = (await _control(client, "activate", {**scoped_fields, "request_id": "act-scoped"})).json()
+
+    full_instr = full_act["instructions"]
+    scoped_instr = scoped_act["instructions"]
+    assert isinstance(full_instr, str) and 0 < len(full_instr) < 32_768
+    assert "<wiki_edits>" in full_instr and "<wiki_edits>" not in scoped_instr
+    for dead_tag in ("<study>", "<clarifying_questions>", "<me_response_policy>", "<block_examples>"):
+        assert dead_tag not in full_instr
+
+    # MCP tools/list exposes skaz_web_read as read-only for parallel execution.
+    listed = (await _mcp(client, full_act["grant"], full_fields["thread_id"], "tools/list", {})).json()
+    web_read = next(t for t in listed["result"]["tools"] if t["name"] == "skaz_web_read")
+    assert web_read["annotations"]["readOnlyHint"] is True
+    assert web_read["annotations"]["openWorldHint"] is True
+
+    # Per-turn compose carries only the brief reply check and never duplicates the user text or static rules.
+    unique_msg = "UNIQUE_USER_TURN_TEXT_987654"
+    composed = (await _control(client, "compose", {**full_fields, "input": {"text": unique_msg}})).json()["text"]
+    assert unique_msg not in composed
+    assert "<role>" not in composed and "<tools>" not in composed and "<reply_check>" in composed
+    assert len(composed) < 600

@@ -54,3 +54,41 @@ test('BB dispatch selects the actual receipt; the extra credential never reaches
   http.mock.mockImplementation(async () => ({ status: 401 }));
   assert.equal((await call('agent-only')).action, 'wait');
 });
+
+test('BB configure forwards session instructions to all providers and appends Hermes tool-name hint', (t) => {
+  const dataDir = fs.mkdtempSync(join(tmpdir(), 'skaz-configure-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const folder = join(dataDir, 'skaz-mcp-grants');
+  fs.mkdirSync(folder, { mode: 0o700 });
+  const name = createHash('sha256').update('thread-1').digest('hex');
+  const file = join(folder, `${name}.json`);
+  const grant = 'g'.repeat(43), dispatchKey = 'd'.repeat(43);
+  const write = (providerId, instructions) => {
+    const record = { threadId: 'thread-1', projectId: 'project', hostId: 'host', providerId,
+      port: 8765, expiresAtMs: Date.now() + 60_000, grant, dispatchKey, instructions };
+    fs.writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+  };
+  if (process.platform === 'win32') {
+    const stat = fs.lstatSync, fstat = fs.fstatSync;
+    process.getuid = () => 1;
+    t.mock.method(fs, 'lstatSync', (path) => path === folder
+      ? Object.assign(stat(path), { mode: fs.constants.S_IFDIR | 0o700, uid: 1 }) : stat(path));
+    t.mock.method(fs, 'fstatSync', (fd) => Object.assign(fstat(fd), { mode: fs.constants.S_IFREG | 0o600, uid: 1 }));
+    syncBuiltinESMExports();
+    t.after(() => { delete process.getuid; t.mock.restoreAll(); syncBuiltinESMExports(); });
+  }
+  let configure;
+  plugin({
+    server: { experimental_dataDir: dataDir },
+    experimental_hooks: { on() {} },
+    agents: { configure(callback) { configure = callback; }, experimental_contributeMcpServers() {} },
+  });
+  const base = { thread: { id: 'thread-1' }, project: { id: 'project' }, host: { id: 'host' } };
+  write('codex', '<role>SKAZ rules</role>');
+  assert.equal(configure({ ...base, provider: { id: 'codex' } }).instructions, '<role>SKAZ rules</role>');
+  write('acp-opencode', '<role>SKAZ rules</role>');
+  assert.equal(configure({ ...base, provider: { id: 'acp-opencode' } }).instructions, '<role>SKAZ rules</role>');
+  write('acp-hermes-agent', '<role>SKAZ rules</role>');
+  const hermes = configure({ ...base, provider: { id: 'acp-hermes-agent' } }).instructions;
+  assert.ok(hermes.startsWith('<role>SKAZ rules</role>\n\nUse the SKAZ MCP server'));
+});

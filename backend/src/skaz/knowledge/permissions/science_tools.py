@@ -219,10 +219,11 @@ def science_search_tool(
         return {**answer, "links": rows, "truncated": cut}
 
     return SkazTool(
-        SCIENCE_TOOL, "Discover public papers and citations with permission. Cross-check a DOI in another "
-        "catalog with a separate approved call. Never send notes, chat text or private details. No retry "
-        "after denial. Flag retractions. Metadata cannot establish findings. Read url or alternate_url "
-        "with skaz_web_read before citing (html mode for DOI redirects).",
+        SCIENCE_TOOL,
+        "Search scholarly catalogs (OpenAlex, Crossref, arXiv) for papers, DOIs, or citation graphs (waits for user Allow/Deny). "
+        "Use when locating academic papers, checking DOIs/retractions, or tracing citing/related works. "
+        "Do NOT use for general web pages (use skaz_web_search) or library files (use skaz_search); never send private text or retry a denial. "
+        "Workflow: metadata proves bibliographic facts only — read returned url/alternate_url with skaz_web_read (mode='html' for DOI redirects) before claiming findings.",
         ScienceSearchArgs, run=run, timeout_s=None, untrusted_result=True,
         max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
     )

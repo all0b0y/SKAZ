@@ -33,6 +33,7 @@ interface ChatActivation {
   grant: string;
   dispatch_key: string;
   humanizer_enabled: boolean;
+  instructions?: string;
 }
 
 const BASE = '/kb/internal/bb';
@@ -52,13 +53,16 @@ function verifiedGrant(binding: BbChatBinding, activation: ChatActivation, expec
   if (activation.binding.library_id !== binding.library_id || activation.binding.archived_at_ms !== null
     || (expectedPort !== undefined && activation.port !== expectedPort)
     || activation.url !== `http://127.0.0.1:${activation.port}/kb/mcp/bb/${binding.thread_id}`
-    || typeof activation.humanizer_enabled !== 'boolean') {
+    || typeof activation.humanizer_enabled !== 'boolean'
+    || (activation.instructions !== undefined
+      && (typeof activation.instructions !== 'string' || activation.instructions.length > 32_768))) {
     throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
   }
   return {
     threadId: binding.thread_id, projectId: binding.project_id, hostId: binding.host_id, providerId: binding.provider_id,
     port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant, dispatchKey: activation.dispatch_key,
     humanizerEnabled: activation.humanizer_enabled,
+    ...(activation.instructions !== undefined ? { instructions: activation.instructions } : {}),
   };
 }
 

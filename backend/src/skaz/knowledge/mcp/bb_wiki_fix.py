@@ -131,7 +131,9 @@ class BbWikiFixes:
 
     def tool(self) -> SkazTool:
         return SkazTool(
-            FIX_TOOL, "Propose a correction to a cited Wiki paragraph selected by the user as wrong. "
-            "Use the current question’s review_ref. No page changes until the user chooses Fix in Wiki.",
+            FIX_TOOL,
+            "ONLY call when the current user turn supplies a review_ref (the user marked an answer item as wrong). "
+            "Proposes a correction to a cited Wiki paragraph (waits for user Fix in Wiki click). "
+            "Do NOT call without a current-turn review_ref; call skaz_read_page first for exact block_id and text.",
             BbFixArgs, run=self._propose, timeout_s=None,
         )

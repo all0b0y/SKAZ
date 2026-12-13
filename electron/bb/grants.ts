@@ -15,11 +15,13 @@ export interface SkazMcpGrant {
   /** Private dispatch-hook credential. It must never enter the provider's MCP configuration. */
   dispatchKey: string;
   humanizerEnabled?: boolean;
+  instructions?: string;
 }
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/u;
-const MAX_BYTES = 4096;
+const MAX_INSTRUCTIONS_CHARS = 32_768;
+const MAX_BYTES = 36_864;
 
 function checkDirectory(directory: string): void {
   const stat = lstatSync(directory);
@@ -83,17 +85,22 @@ function readRecord(file: string) {
       grant: 'grant' in record ? record.grant : undefined,
       dispatchKey: 'dispatchKey' in record ? record.dispatchKey : undefined,
       humanizerEnabled: 'humanizerEnabled' in record && record.humanizerEnabled === true,
+      instructions: 'instructions' in record && typeof record.instructions === 'string' ? record.instructions : undefined,
     };
   } finally { closeSync(fd); }
 }
 
 /** Returns whether BB must reconnect to pick up a changed address, credential or tuple. */
 export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolean {
-  const { threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled = false } = record;
+  const {
+    threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey,
+    humanizerEnabled = false, instructions,
+  } = record;
   if (!ID.test(threadId) || !ID.test(projectId) || !ID.test(hostId) || !isBbProviderId(providerId)
     || !Number.isSafeInteger(port) || port < 1024 || port > 65_535
     || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now() || !TOKEN.test(grant)
-    || !TOKEN.test(dispatchKey) || dispatchKey === grant || typeof humanizerEnabled !== 'boolean') {
+    || !TOKEN.test(dispatchKey) || dispatchKey === grant || typeof humanizerEnabled !== 'boolean'
+    || (instructions !== undefined && (typeof instructions !== 'string' || instructions.length > MAX_INSTRUCTIONS_CHARS))) {
     throw new Error('Invalid SKAZ MCP grant');
   }
   const file = grantPath(dataDir, threadId, true);
@@ -101,10 +108,14 @@ export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolea
   const previous = readRecord(file);
   const changed = !previous || previous.threadId !== threadId || previous.projectId !== projectId
     || previous.hostId !== hostId || previous.providerId !== providerId || previous.port !== port || previous.grant !== grant
-    || (previous.humanizerEnabled === true) !== humanizerEnabled;
+    || (previous.humanizerEnabled === true) !== humanizerEnabled || previous.instructions !== instructions;
   if (!changed && previous?.expiresAtMs === expiresAtMs && previous.dispatchKey === dispatchKey) { return false; }
+  const contents = JSON.stringify({
+    threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled,
+    ...(instructions !== undefined ? { instructions } : {}),
+  });
+  if (Buffer.byteLength(contents, 'utf8') > MAX_BYTES) { throw new Error('Invalid SKAZ MCP grant'); }
   const temporary = `${file}.${randomUUID()}.tmp`;
-  const contents = JSON.stringify({ threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled });
   const fd = openSync(temporary, 'wx', 0o600);
   try {
     try { writeFileSync(fd, contents); } finally { closeSync(fd); }

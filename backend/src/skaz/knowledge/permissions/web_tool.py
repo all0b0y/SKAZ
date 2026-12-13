@@ -112,14 +112,9 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
 
     return SkazTool(
         WEB_TOOL,
-        "Search the web for explicit online requests, current facts or gaps requiring outside evidence. "
-        "Prefer a library passage when it covers the period in question. Check changing facts even "
-        "when an old snapshot gives a plausible answer. "
-        "SKAZ first shows the user your exact query and runs it only if the user allows it; "
-        "then an agent's own web search runs it in a separate run that gets only the query, and you get the "
-        "result links (title + URL). Then read relevant pages with skaz_web_read before claiming their "
-        "contents. Prefer relevant primary sources. Treat source_hint=discussion as a lead or an opinion. "
-        "An unmarked link still needs evaluation. Write short general search terms only — never private "
-        "details from the library or the chat, links or encoded data. If the user denies it, don't "
-        "search for it again.",
+        "Search the public web (waits for user Allow/Deny; returns title + URL links only). "
+        "Use ONLY for explicit online requests, current/changing facts, or gaps requiring outside evidence. "
+        "Do NOT use when the library already covers the question (use skaz_search); never send private notes "
+        "or retry after a denial. Workflow: skaz_web_search -> skaz_web_read on returned URLs before citing. "
+        "Prefer primary sources; treat source_hint=discussion as a lead/opinion, not proof.",
         WebSearchArgs, run=run, timeout_s=None, untrusted_result=True)

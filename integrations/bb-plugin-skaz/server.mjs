@@ -3,7 +3,8 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 import { isAbsolute, join } from 'node:path';
 import { skazSkillSelection } from './skills.mjs';
 
-const GRANT_BYTES = 4096;
+const GRANT_BYTES = 36_864;
+const MAX_INSTRUCTIONS_CHARS = 32_768;
 const THREAD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const GRANT = /^[A-Za-z0-9_-]{43}$/u;
 const RECEIPT = /^SKAZ transport receipt [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
@@ -16,7 +17,7 @@ const PROVIDERS = new Set(['codex', 'acp-hermes-agent', 'acp-opencode']);
  * on every resolution so removed and expired grants never attach to new sessions.
  * @param {string} directory
  * @param {{thread:{id:string},project:{id:string},host?:{id:string}|null,provider:{id:string}}} context
- * @returns {{ port: number, grant: string, dispatchKey: string, humanizerEnabled: boolean } | null}
+ * @returns {{ port: number, grant: string, dispatchKey: string, humanizerEnabled: boolean, instructions?: string } | null}
  */
 function readGrant(directory, context) {
   const { thread, project, host, provider } = context;
@@ -42,10 +43,16 @@ function readGrant(directory, context) {
         || record.providerId !== provider.id || !Number.isSafeInteger(record.expiresAtMs)
         || record.expiresAtMs <= Date.now() || !Number.isSafeInteger(record.port) || record.port < 1024
         || record.port > 65_535 || typeof record.grant !== 'string' || !GRANT.test(record.grant)
-        || typeof record.dispatchKey !== 'string' || !GRANT.test(record.dispatchKey) || record.dispatchKey === record.grant) {
+        || typeof record.dispatchKey !== 'string' || !GRANT.test(record.dispatchKey) || record.dispatchKey === record.grant
+        || (record.instructions !== undefined
+          && (typeof record.instructions !== 'string' || record.instructions.length > MAX_INSTRUCTIONS_CHARS))) {
         return null;
       }
-      return { port: record.port, grant: record.grant, dispatchKey: record.dispatchKey, humanizerEnabled: record.humanizerEnabled === true };
+      return {
+        port: record.port, grant: record.grant, dispatchKey: record.dispatchKey,
+        humanizerEnabled: record.humanizerEnabled === true,
+        instructions: record.instructions,
+      };
     } finally {
       closeSync(fd);
     }
@@ -80,9 +87,11 @@ export default function skazPlugin(bb) {
   });
   bb.agents.configure((context) => {
     const active = readGrant(directory, context);
-    const instructions = active && context.provider.id === 'acp-hermes-agent'
+    const hermesHint = active && context.provider.id === 'acp-hermes-agent'
       ? 'Use the SKAZ MCP server to read SKAZ sources. Call tools by the full name shown in your tool list. '
-        + 'For skaz_get_fragment this may be mcp_skaz_skaz_get_fragment or mcp__skaz__skaz_get_fragment.' : undefined;
+        + 'For skaz_get_fragment this may be mcp_skaz_skaz_get_fragment or mcp__skaz__skaz_get_fragment.' : '';
+    const combined = [active?.instructions?.trim(), hermesHint].filter(Boolean).join('\n\n');
+    const instructions = combined ? combined.slice(0, MAX_INSTRUCTIONS_CHARS) : undefined;
     return { tools: [], skills: skazSkillSelection(active?.humanizerEnabled ?? false), instructions };
   });
   bb.agents.experimental_contributeMcpServers((context) => {

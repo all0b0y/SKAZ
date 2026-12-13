@@ -54,6 +54,7 @@ TIMED_KINDS: frozenset[str] = frozenset({"recording", "audio", "video", "video_l
 DEFAULT_TIMEOUT_S = 10.0
 DEFAULT_MAX_OUTPUT_BYTES = 32_000
 TEXT_MAX_OUTPUT_BYTES = 48_000
+MATERIAL_READ_MAX_OUTPUT_BYTES = 24_000
 _SUMMARY_CHARS = 160
 _TRUNCATED = " …[truncated]"
 #: Decks and tests are no wiki pages (N4-7): the study tools read them, these tools never do.
@@ -144,52 +145,61 @@ class ResearchStatusArgs(_Args):
 
 
 class SearchArgs(_TopicArgs):
-    query: str = Field(min_length=1, max_length=300, description="Words to find.")
+    query: str = Field(min_length=1, max_length=300,
+                       description="Short keywords (2-5 distinctive words; all significant words must match).")
     material_id: str | None = Field(default=None, max_length=120, min_length=1,
-                                    description="Search only this material for specific passages.")
+                                    description="Limit search to one material id (from context or skaz_list_materials).")
     kinds: list[SearchKind] | None = Field(
         default=None, max_length=12,
-        description="Only hits of these material kinds (fragments) or page kinds (wiki blocks and pages).",
+        description="Filter by material kinds (fragments) or wiki page kinds.",
     )
     folder: str | None = _FolderRef
     format: Literal["full", "titles", "snippets"] = Field(
-        default="full", description="Full grouped results, distinct source titles, or compact passage hits.")
+        default="full",
+        description="titles = scout distinct sources cheaply; snippets = compact hits; full = grouped results.",
+    )
     exclude_material_ids: list[Annotated[str, _Id]] = Field(
-        default_factory=list, max_length=3000, description="Skip these materials for this search.")
+        default_factory=list, max_length=3000, description="Skip already-checked material ids.")
     cursor: str | None = Field(default=None, min_length=1, max_length=96,
-                               description="Repeat the same search with the previous next_cursor.")
-    limit: int = Field(default=20, ge=1, le=30, description="Hits per type in full, total otherwise.")
+                               description="Pass next_cursor from the previous call to paginate.")
+    limit: int = Field(default=20, ge=1, le=30, description="Max hits per type in full mode, total otherwise.")
 
 
 class GrepArgs(_TopicArgs):
     # Leading and trailing spaces are meaningful in a literal or regular expression.
-    pattern: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=300)]
-    regex: bool = Field(default=False, description="RE2 syntax. No lookarounds or backreferences.")
+    pattern: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=300)] = Field(
+        description="Exact literal substring (default) or RE2 regex when regex=true.",
+    )
+    regex: bool = Field(default=False, description="Treat pattern as RE2 regex (no lookarounds/backreferences).")
     case_sensitive: bool = False
     normalize: bool = Field(default=False, description="Ignore Russian stress marks and fold ё to е.")
-    material_id: str | None = Field(default=None, min_length=1, max_length=120)
+    material_id: str | None = Field(default=None, min_length=1, max_length=120,
+                                    description="Limit grep to one material id.")
     folder: str | None = _FolderRef
     kinds: list[SearchKind] | None = Field(default=None, max_length=12)
     exclude_material_ids: list[Annotated[str, _Id]] = Field(default_factory=list, max_length=3000)
     limit: int = Field(default=8, ge=1, le=30)
     cursor: str | None = Field(default=None, min_length=1, max_length=200,
-                               description="Repeat the same grep with next_cursor to continue.")
+                               description="Pass next_cursor from the previous grep to continue.")
 
 
 class NeighborsArgs(_Args):
-    page_id: str = _Id
+    page_id: str = Field(min_length=1, max_length=120, description="Wiki page id (from skaz_wiki_index or skaz_search).")
     offset: int = Field(default=0, ge=0, le=1_000_000)
     limit: int = Field(default=20, ge=1, le=50)
 
 
 class ReadMaterialArgs(_PassageArgs):
-    material_id: str = _Id
-    from_seg: int | None = Field(default=None, ge=1, description="First fragment (1-based, omit to start).")
-    to_seg: int | None = Field(default=None, ge=1, description="Last fragment number (seg) to read.")
+    material_id: str = Field(min_length=1, max_length=120,
+                             description="Material id from context, skaz_search, or skaz_list_materials. Never invent.")
+    from_seg: int | None = Field(default=None, ge=1,
+                                 description="1-based start seg. Prefer a narrow window around search hits.")
+    to_seg: int | None = Field(default=None, ge=1,
+                               description="1-based end seg (inclusive). Set this to bound output size.")
     around_ms: int | None = Field(default=None, ge=0,
-                                  description="Read fragments around this moment (milliseconds).")
+                                  description="Center timestamp in ms (audio/video/recordings only).")
     window_ms: int = Field(default=120_000, ge=1_000, le=1_800_000,
-                           description="Width of the around_ms window in milliseconds.")
+                           description="Window width in ms around around_ms.")
 
     @model_validator(mode="after")
     def _one_selection(self) -> ReadMaterialArgs:
@@ -225,7 +235,9 @@ class GetFragmentArgs(_PassageArgs):
 
 class AnswerBlocksArgs(_Args):
     names: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(
-        min_length=1, max_length=20, description="Block names from the list in your instructions.")
+        min_length=1, max_length=20,
+        description="Block names to look up (e.g. compare, steps, definition, timeline, pros_cons, verdict).",
+    )
 
 
 Handler = Callable[[KnowledgeService, Any], dict[str, Any]]
@@ -756,7 +768,7 @@ def _read_material(kb: KnowledgeService, args: ReadMaterialArgs) -> dict[str, An
         payload["excluded_segs"] = left_out
         payload["excluded_note"] = EXCLUDED_NOTE.format(segs=", ".join(map(str, left_out)))
     chosen, cut = _fit("skaz_read_material", payload, "fragments", [_fragment(f) for f in selected],
-                       TEXT_MAX_OUTPUT_BYTES)
+                       MATERIAL_READ_MAX_OUTPUT_BYTES)
     payload["fragments"] = chosen
     payload["has_more"] = cut or more is not None
     if payload["has_more"]:
@@ -815,7 +827,7 @@ def _recent_speech(kb: KnowledgeService, args: RecentSpeechArgs) -> dict[str, An
               "may not be transcribed yet."),
     )
     chosen, cut = _fit("skaz_recent_speech", payload, "fragments", [_fragment(f) for f in selected],
-                       TEXT_MAX_OUTPUT_BYTES, newest_first=True)
+                       MATERIAL_READ_MAX_OUTPUT_BYTES, newest_first=True)
     payload.update(fragments=chosen, has_more=cut,
                    omitted_older_fragments=len(selected) - len(chosen))
     if chosen and chosen[0].get("start_ms") is not None:
@@ -888,82 +900,91 @@ def _neighbors(kb: KnowledgeService, args: NeighborsArgs) -> dict[str, Any]:
 TOOLS: tuple[SkazTool, ...] = (
     SkazTool(
         "skaz_wiki_index",
-        "List the wiki catalog: pages with id, kind (concept, note, folder, analysis), title, aliases, "
-        "folder ids and a short summary. Paginated with offset/limit." + _UNTRUSTED_NOTE,
+        "List the wiki catalog (page id, kind, title, aliases, folders, short summary). "
+        "Use when browsing what wiki pages exist or finding a page_id by kind/folder. "
+        "Do NOT use to search inside page or material text — use skaz_search instead.",
         WikiIndexArgs, _wiki_index,
     ),
     SkazTool(
         "skaz_read_page",
-        "Read one wiki page by page_id or exact title/alias: its entries with id, section, kind "
-        "(from_source = stated in a source; connection = agent inference; explanation = agent explanation; "
-        "user_note = the user's own note), owner (agent, user, user_edited) and citations as "
-        "mat-…:seg-N refs." + _UNTRUSTED_NOTE,
+        "Read one wiki page by page_id or exact title/alias (returns block ids, kind, owner, citations). "
+        "Use when inspecting a wiki page's contents or tracing its source citations. "
+        "REQUIRED before skaz_wiki_edit_page or skaz_wiki_propose_fix to get exact block_id and text. "
+        "Note: kind='analysis' pages are saved AI answers — cite primary materials, not them.",
         ReadPageArgs, _read_page,
     ),
     SkazTool(
         "skaz_search",
-        "Ranked full-text search of material titles, passages, wiki blocks and page titles/aliases. "
-        "Use a few keywords; all significant words must match. Try fewer words on an empty result. "
-        "Use format=titles for distinct sources or snippets for compact matches. "
-        "Title matches are leads, not citations. Read supporting passages. Continue with next_cursor."
-        + _UNTRUSTED_NOTE,
+        "DEFAULT ENTRY POINT: ranked full-text search across materials, transcripts, and wiki pages/blocks. "
+        "Use FIRST whenever you need facts, quotes, or to locate which source covers a topic. "
+        "Pass 2-5 distinctive keywords (shorten query if empty); use format='titles' to scout sources cheaply. "
+        "Do NOT browse with skaz_list_materials or dump whole files with skaz_read_material before searching. "
+        "Workflow: search -> open matching passages with skaz_read_material or skaz_get_fragment before citing.",
         SearchArgs, _search,
     ),
     SkazTool(
         "skaz_grep",
-        "Find literal substrings (default) or RE2 patterns in indexed source fragments and wiki blocks. "
-        "Returns matching passages in index order, one hit per fragment or block. "
-        "Use skaz_search for title matches. Open the original to cite." + _UNTRUSTED_NOTE,
+        "Exact substring or RE2 regex search across indexed source fragments and wiki blocks. "
+        "Use when looking for exact symbols, codes, numbers, spelling variants, or regex patterns that keyword search misses. "
+        "Do NOT use for general topic or title lookup — use skaz_search instead. Open originals before citing.",
         GrepArgs, _grep,
     ),
     SkazTool(
         "skaz_neighbors",
-        "Follow a wiki page's related concepts and incoming mentions. Read a page with skaz_read_page "
-        "to trace its sources. Continue with next_offset." + _UNTRUSTED_NOTE,
+        "List wiki pages linked to or mentioning a given page_id. "
+        "Use when exploring related concepts after reading a wiki page. "
+        "Do NOT use to find primary source fragments — use skaz_read_page or skaz_search.",
         NeighborsArgs, _neighbors,
     ),
     SkazTool(
         STATUS,
-        "Optional review of topics, dates, gaps and distinct external results vs pages read. No web search. "
-        "Pass {} for a summary. Optional checks tie claims to quotes already opened during this answer. "
-        "Checks validate wording only. Use next_offset for more topics." + _UNTRUSTED_NOTE,
+        "Optional progress summary of topics, publication dates, unread leads, and external vs opened pages in this turn. "
+        "Use ONLY during large multi-source synthesis to check gaps or verify claims against opened quotes. "
+        "Do NOT call for simple or single-source questions — never required.",
         ResearchStatusArgs,
     ),
     SkazTool(
         "skaz_read_material",
-        "Read a material's fragments (transcript paragraphs, PDF or article paragraphs) with seg number, "
-        "time, speaker and page. Select by 1-based from_seg/to_seg or around_ms/window_ms; long reads return "
-        "has_more and next_from_seg." + _UNTRUSTED_NOTE,
-        ReadMaterialArgs, _read_material, max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
+        "Read a sequential window of fragments from one material (transcript, PDF, article) with seg, time, speaker, page. "
+        "Use AFTER skaz_search to read context around hits, or when summarizing a known range (pass from_seg/to_seg or around_ms). "
+        "Do NOT call unbounded to search a long material — run skaz_search(material_id=...) first. "
+        "For one exact seg, use skaz_get_fragment instead.",
+        ReadMaterialArgs, _read_material, max_output_bytes=MATERIAL_READ_MAX_OUTPUT_BYTES,
     ),
     SkazTool(
         "skaz_list_materials",
-        "List materials (recordings, audio, video, PDFs, books, web articles, pasted text) with id, title, "
-        "kind, status and folder. Optional filters: folder, kind, recent (N newest).",
+        "Browse material metadata (id, title, kind, status, folder, fragment count), newest first. "
+        "Use when the user asks what was added recently, what is in a folder, or to find a material_id by title/kind. "
+        "Do NOT use to search inside material content — use skaz_search instead.",
         ListMaterialsArgs, _list_materials,
     ),
     SkazTool(
         "skaz_list_folders",
-        "List the library folders with id, name and number of materials.",
+        "List library folders (id, name, material count). "
+        "Use when the user asks what folders exist or before filtering another tool by an unknown folder name.",
         ListFoldersArgs, _list_folders,
     ),
     SkazTool(
         "skaz_recent_speech",
-        "The last N minutes of a recording or video as transcribed so far (for 'what did I miss'). "
-        "Reports transcribed_until: speech after it is not available yet." + _UNTRUSTED_NOTE,
-        RecentSpeechArgs, _recent_speech, max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
+        "Read the last N minutes transcribed so far from a recording or video ('what did I miss?'). "
+        "Use ONLY for timed audio/video recordings. "
+        "Do NOT use for PDFs, articles, or text notes — use skaz_read_material instead.",
+        RecentSpeechArgs, _recent_speech, max_output_bytes=MATERIAL_READ_MAX_OUTPUT_BYTES,
     ),
     SkazTool(
         "skaz_get_fragment",
-        "Get one fragment of a material by its seg number, with the neighbouring seg numbers."
-        + _UNTRUSTED_NOTE,
+        "Fetch one exact fragment by material_id + seg (with previous_seg/next_seg). "
+        "Use when you already have a seg number (e.g. from a citation or snippet) and need its verbatim text. "
+        "Do NOT call in a loop for consecutive fragments — use skaz_read_material(from_seg, to_seg).",
         GetFragmentArgs, _get_fragment,
     ),
     SkazTool(
         "skaz_answer_blocks",
-        "The full JSON schema and one example of answer blocks (P1: ready-made blocks SKAZ draws from "
-        "your ```skaz-block data), by name from the block list in your instructions. Call it before "
-        "writing a block you haven't looked up in this conversation.",
+        "Fetch exact JSON schema and one example for SKAZ visual answer blocks "
+        "(compare, pros_cons, verdict, timeline, steps, cause_chain, definition, concept_cards, "
+        "hierarchy, glossary, key_numbers, chart, quote, disagreement, action_items). "
+        "MUST call before writing any ```skaz-block not yet fetched in this chat — never guess JSON fields. "
+        "Do NOT call for plain prose, code, greetings, or short answers.",
         AnswerBlocksArgs, _answer_blocks, own_data=True,
     ),
 )

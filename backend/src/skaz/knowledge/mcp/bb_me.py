@@ -148,8 +148,10 @@ class BbMeEdits:
 
     def tool(self) -> SkazTool:
         return SkazTool(
-            EDIT_TOOL, "Propose saving the user's exact written declaration in Me. Use only the consent_ref "
-            "from the current user message. The text is fixed and SKAZ asks for explicit approval.",
+            EDIT_TOOL,
+            "ONLY call when the current user turn supplies a consent_ref (the user wrote a lasting Me declaration). "
+            "Proposes saving that exact declaration in Me (waits for explicit SKAZ approval). "
+            "Do NOT invent or reuse a consent_ref from earlier turns.",
             _IntentArgs, run=self._propose, timeout_s=None,
         )
 

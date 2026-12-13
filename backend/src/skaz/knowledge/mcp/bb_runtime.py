@@ -36,6 +36,7 @@ class BbGrant:
     expires_at_ms: int
     grant: str = field(repr=False)
     dispatch_key: str = field(repr=False)
+    allow_wiki_edits: bool = True
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,10 @@ class BbChatMcp:
             raise ValueError("Unexpected scholarly search tool.")
         self.server.registry.add((tool,))
         self._web_tools = self._web_tools | {tool.name}
+
+    @property
+    def has_science_tool(self) -> bool:
+        return "skaz_science_search" in self._web_tools
 
     def register_me_tool(self, tool: SkazTool) -> None:
         if tool.name != EDIT_TOOL:
@@ -181,7 +186,10 @@ class BbChatMcp:
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
                 live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
                 self._sessions[activation_id] = live
-            return BbGrant(bound.binding, activation_id, expires, live.grant, live.dispatch_key)
+            return BbGrant(
+                bound.binding, activation_id, expires, live.grant, live.dispatch_key,
+                allow_wiki_edits=bound.sources is None,
+            )
 
     def _forget(self, activation_id: str) -> None:
         self._sessions.pop(activation_id, None)

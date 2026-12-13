@@ -6,16 +6,15 @@ from dataclasses import replace
 
 from ...visual_transport041.runtime import derive_visual_intent
 from ..api.chats import to_input
-from ..chats.context import ANSWER_DELIVERY, ContextBuilder, instructions
+from ..chats.context import BB_REPLY_CHECK, ContextBuilder
 from ..chats.model import Message, MessageInput, Quote, Selection
 from ..chats.resolve import MaterialReader
 from ..chats.selection import check_selection
 from ..chats.store import ChatRepository
 from ..ids import utc_now
 from ..ingest.protocols import TextLayer
-from ..ingest.settings import read_settings
 from ..markdown.text import quote_in_fragment
-from ..permissions.search_rules import TIME_WINDOW_RULES, rules_instructions
+from ..permissions.search_rules import rules_instructions
 from ..permissions.source_scope import SourceScope, sources_note
 from ..sources.service import SourceService
 from ..study.service import StudyService
@@ -131,17 +130,19 @@ def compose(
     if visual.requires_visual and not given.text_only:
         code = "BB_VISUAL_UNAVAILABLE" if visual.has_text_for_all_sources else "BB_VISUAL_TEXT_UNAVAILABLE"
         raise BbBindingConflict(code)
-    settings = read_settings(kb.settings)
     rules = bindings.rules
-    text = ContextBuilder(kb, reader, study).request(chat, given, lookup, scope)
+    # Static session instructions live in bb.agents.configure(). Keep per-turn payloads
+    # limited to dynamic rules, scoped context, and a brief delivery check (without
+    # repeating the visible user message already sent by Electron).
+    text = ContextBuilder(kb, reader, study).request(
+        chat, given, lookup, scope, include_user_text=False,
+    )
     notes = (
-        instructions(settings.language if settings.language_chosen else None), ANSWER_DELIVERY,
-        "Apply website search rules through SKAZ's web tools when those tools are available. "
-        "If site selection is offered, prefer the documentation or publication directly. "
-        "Use public terms only. Cite the final_url you actually read.",
         "The user chose text-only. No images were supplied." if given.text_only else "",
-        rules_instructions(rules.active(chat.id)), f"<time_window>\n{TIME_WINDOW_RULES}\n</time_window>",
-        sources_note(rules.chat(chat.id), title), text,
+        rules_instructions(rules.active(chat.id)),
+        sources_note(rules.chat(chat.id), title),
+        text,
+        BB_REPLY_CHECK,
     )
     with kb.db.read() as connection:
         if bindings.resolve(connection, request).grant_revision != resolved.grant_revision:

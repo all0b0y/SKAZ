@@ -221,24 +221,33 @@ class WikiEditor:
     # -- tools ------------------------------------------------------------------------------------
 
     def tools(self, *, runs: Callable[[str], RunRef | None] | None = None) -> tuple[SkazTool, ...]:
-        waits = (" The user is asked first (Allow / Allow in this chat / Deny) and you wait for the "
-                 "answer; the result says applied, denied (with the user's reason) or cancelled.")
         return (
-            SkazTool("skaz_wiki_create_page",
-                     "Propose a new wiki page (concept, note or analysis) with its blocks." + waits,
-                     CreatePageArgs, run=self._tool(self.plan_create, runs), timeout_s=None),
-            SkazTool("skaz_wiki_edit_page",
-                     "Propose changes to blocks of a wiki page by block id: add, replace or remove the "
-                     "agent's "
-                     "blocks. The user's own notes can't be changed or removed." + waits,
-                     EditPageArgs, run=self._tool(self.plan_edit, runs), timeout_s=None),
-            SkazTool("skaz_wiki_rename_page",
-                     "Propose a new title for a wiki page; links to it follow." + waits,
-                     RenamePageArgs, run=self._tool(self.plan_rename, runs), timeout_s=None),
-            SkazTool("skaz_wiki_delete_page",
-                     "Propose deleting a wiki page (links to it are unlinked, sources stay); always asks."
-                     + waits,
-                     DeletePageArgs, run=self._tool(self.plan_delete, runs), timeout_s=None),
+            SkazTool(
+                "skaz_wiki_create_page",
+                "ONLY when the user explicitly asks to create a wiki page (waits for Allow/Deny) — NEVER proactively. "
+                "Workflow: read source fragments first (skaz_search -> skaz_read_material/skaz_get_fragment) so every "
+                "from_source citation quote is verbatim.",
+                CreatePageArgs, run=self._tool(self.plan_create, runs), timeout_s=None,
+            ),
+            SkazTool(
+                "skaz_wiki_edit_page",
+                "ONLY when the user explicitly asks to edit a wiki page (waits for Allow/Deny) — NEVER proactively. "
+                "Workflow: call skaz_read_page first for exact page_id/block_id; user notes cannot be modified or removed "
+                "(add a new block instead). Never retry if denied.",
+                EditPageArgs, run=self._tool(self.plan_edit, runs), timeout_s=None,
+            ),
+            SkazTool(
+                "skaz_wiki_rename_page",
+                "ONLY when the user explicitly asks to rename a wiki page (waits for Allow/Deny) — NEVER proactively. "
+                "Pass page_id from skaz_wiki_index or skaz_read_page; incoming links update automatically.",
+                RenamePageArgs, run=self._tool(self.plan_rename, runs), timeout_s=None,
+            ),
+            SkazTool(
+                "skaz_wiki_delete_page",
+                "ONLY when the user explicitly asks to delete a wiki page (always waits for Allow/Deny) — NEVER proactively. "
+                "Pass page_id from skaz_wiki_index or skaz_read_page; unlinks references while keeping source materials.",
+                DeletePageArgs, run=self._tool(self.plan_delete, runs), timeout_s=None,
+            ),
         )
 
     def _tool(self, planner: Callable[[RunRef, Any], Plan],
