@@ -1,5 +1,7 @@
 import type { KbMaterialSummary } from '../../api/kb/types.gen';
 import { KIND_LABEL } from '../library/materialMeta';
+import { ReadScans } from '../material/ReadScans';
+import { useLoad } from '../document/useLoad';
 import { useMaterialData, sizeOf } from '../material/MaterialView';
 import { Button, IconButton, Spinner } from '../ui';
 import { useState } from 'react';
@@ -54,6 +56,10 @@ function DetailBody({ item, open }: { item: KbMaterialSummary; open: (id: string
   const [busy, setBusy] = useState(false);
   const material = state.value?.material;
   const jobs = state.value?.jobs ?? [];
+  const card = material?.origin?.display_format === 'document' && (item.kind === 'pdf' || item.kind === 'book')
+    && !/\.(pptx|key)$/i.test(material.origin.file_name ?? '');
+  const display = useLoad(card ? item.id : null, () => client.call('GET /kb/materials/{material_id}/display',
+    { path: { material_id: item.id }, query: { page: 1 } }));
   const recheck = useRecognitionRecheck(material ?? null, jobs, reload);
   const refresh = () => {
     reload();
@@ -118,6 +124,8 @@ function DetailBody({ item, open }: { item: KbMaterialSummary; open: (id: string
         {material.status !== 'failed' && material.status !== 'recording' && material.status !== 'processing'
           && <Button size="sm" variant="quiet" onClick={() => setDialog('remove')}>Remove</Button>}
       </div>
+      {card && display.state.value && <ReadScans material={material} display={display.state.value} first={1}
+        step={display.state.value.page_count ?? 1} jobs={jobs} reload={reload} />}
       {recheck.message}
       {error && <p role="alert">{error}</p>}
       {dialog === 'cards' && <NewDeck initial={[material]} onClose={() => setDialog(null)} />}

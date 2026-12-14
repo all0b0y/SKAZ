@@ -222,9 +222,6 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
   text-overflow: ellipsis;
 }
 .kb-side__body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.kb-side__record { padding: var(--kb-sp-4) var(--kb-sp-12) var(--kb-sp-8); }
-.kb-side__record .kb-voicepill { max-width: 100%; }
-.kb-side__record .kb-capsule__folder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-side__scroll {
   flex: 1;
   min-height: 0;

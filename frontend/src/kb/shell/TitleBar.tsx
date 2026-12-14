@@ -8,11 +8,14 @@ import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
  * Holds the panel toggle, the recording control "Record | Folder ▾" (a capsule while recording —
  * the only place that shows a recording is running) and "+ Material".
  */
-export function TitleBar({ materialActionsInSidebar = false, compactSide }: { materialActionsInSidebar?: boolean; compactSide?: { open: boolean; toggle: () => void } }) {
+export function TitleBar({ compactSide }: { compactSide?: { open: boolean; toggle: () => void } }) {
   const { prefs } = useServices();
   const savedOpen = usePrefs((s) => s.sideOpen);
   const sideOpen = compactSide?.open ?? savedOpen;
   const ready = useLibrary((s) => s.library?.state === 'ready');
+  const materials = usePrefs((s) => s.section === 'materials');
+  const catalog = useUi((s) => s.center === 'materials');
+  const folder = useLibrary((s) => materials ? catalog ? s.catalogFolder : s.openFolderId : null);
   const setAddOpen = useUi((s) => s.setAddMaterialOpen);
   const search = useUi((s) => s.setSearchOpen);
   return (
@@ -32,15 +35,15 @@ export function TitleBar({ materialActionsInSidebar = false, compactSide }: { ma
       <div className="kb-titlebar__drag" />
       <button type="button" className="kb-find" aria-label="Search or ask" aria-haspopup="dialog"
         onClick={() => search(true)}><Icon name="search" size={14} /><span>Search or ask</span><kbd>⌘K</kbd></button>
-      {!materialActionsInSidebar && <div className="kb-titlebar__group">
+      <div className="kb-titlebar__group">
         <RecordControls />
         <Tooltip text={ready ? 'Add files, links or text' : 'Connect the library first'} describes>
           <button type="button" className="kb-pill" aria-disabled={!ready || undefined} data-testid="add-material"
-            aria-haspopup="dialog" onClick={() => { if (ready) { setAddOpen(true); } }}>
+            aria-haspopup="dialog" onClick={() => { if (ready) { setAddOpen(true, folder ? { folderId: folder, files: [], unreadable: 0 } : undefined); } }}>
             <Icon name="plus" size={14} />Material
           </button>
         </Tooltip>
-      </div>}
+      </div>
     </header>
   );
 }

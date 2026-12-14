@@ -187,7 +187,8 @@ describe('Window shell', () => {
   it('opens a material on the right, expands it over the centre and closes it', async () => {
     const user = userEvent.setup();
     renderKb({ prefs: { section: 'materials' } });
-    await user.click(await screen.findByRole('button', { name: /Pasted text: problems/ }));
+    const side = await screen.findByRole('region', { name: 'Materials' });
+    await user.click(await within(side).findByRole('button', { name: /Pasted text: problems/ }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
     expect(await within(doc).findByRole('heading', { name: 'Pasted text: problems' })).toBeInTheDocument();
     expect(within(doc).getByText('First paragraph of the source.')).toBeInTheDocument();

@@ -2,7 +2,7 @@ import type { KbEndpoints, KbMaterialSummary } from '../../api/kb/types.gen';
 import type { KbClient } from '../api/client';
 import type { CatalogStatus } from '../state/library';
 
-function matches(status: CatalogStatus, m: KbMaterialSummary): boolean {
+export function matchesCatalogStatus(status: CatalogStatus, m: KbMaterialSummary): boolean {
   switch (status) {
     case 'all': return true;
     case 'failed': return m.status === 'failed';
@@ -20,7 +20,7 @@ export async function catalogPage(client: KbClient, status: CatalogStatus, searc
   let request = query;
   while (found.length < query.limit && active()) {
     const batch = await client.materialPage(request);
-    found.push(...batch.filter((item) => matches(status, item) && item.title.toLocaleLowerCase().includes(search)));
+    found.push(...batch.filter((item) => matchesCatalogStatus(status, item) && item.title.toLocaleLowerCase().includes(search)));
     const last = batch.at(-1);
     if (batch.length < query.limit || !last || last.id === request.after_id) { break; }
     request = { ...query, after_id: last.id, after_key: query.order === 'name' ? last.title : last.created_at };

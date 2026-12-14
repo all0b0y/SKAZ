@@ -5,6 +5,7 @@ import { Banner, Button, EmptyState, Icon, IconButton, Menu, Spinner } from '../
 import { useLibrary, useServices, useUi } from '../state/context';
 import { KIND_ICON, folderTone } from './materialMeta';
 import { useFolderById, useFolderDirectory } from './folderDirectory';
+import { CatalogStatuses } from '../materials/CatalogStatuses';
 import { ExploreReminder } from '../materials/ExploreReminder';
 import { NameField } from './NameField';
 import { PageControls } from '../ui/cursorPage';
@@ -165,7 +166,7 @@ function Overview() {
     folderId === 'fld-explore' ? undefined : folders.find((f) => f.id === folderId && f.system)?.name;
 
   return (
-    <div className="kb-side__scroll" ref={host}>
+    <div className="kb-side__scroll" data-catalog={allOpen} ref={host}>
       {contentLoad === 'error' && (
         <div className="kb-side__pad">
           <Banner tone="error" title="Couldn’t load materials."
@@ -175,31 +176,40 @@ function Overview() {
         </div>
       )}
 
-      {allOpen && <div className="kb-side__pad">
+      {allOpen && <label className="kb-catalog__query">
+        <Icon name="search" size={16} />
         <input type="search" className="kb-catalog__search" aria-label="Search materials" placeholder="Search materials"
           value={search} onChange={(event) => store.setState({ catalogSearch: event.currentTarget.value })} />
-      </div>}
-      <h3 className="kb-subhead" id="kb-recent" data-entrance="">Recent</h3>
-      {materials.length === 0 && contentLoad === 'loading' && <p className="kb-side__note" data-entrance="">Loading…</p>}
-      {materials.length === 0 && contentLoad !== 'loading' && (
-        // The panel's own empty state has the halftone art like the others (FIX2 S-L3).
-        <div data-entrance="">
-          <EmptyState icon="materials" title="No materials yet" compact art={<HalftoneArt id="library" compact />} />
-        </div>
-      )}
-      {materials.length > 0 && (
-        <MaterialList items={materials.slice(0, RECENT)} labelledBy="kb-recent" resetKey="recent"
-          toneOf={(m) => toneOf(m.folder_id)} metaOf={(m) => systemName(m.folder_id)} />
-      )}
-
+      </label>}
+      {!allOpen && <>
+        <h3 className="kb-subhead" id="kb-recent" data-entrance="">Recent</h3>
+        {materials.length === 0 && contentLoad === 'loading' && <p className="kb-side__note" data-entrance="">Loading…</p>}
+        {materials.length === 0 && contentLoad !== 'loading' && (
+          // The panel's own empty state has the halftone art like the others (FIX2 S-L3).
+          <div data-entrance="">
+            <EmptyState icon="materials" title="No materials yet" compact art={<HalftoneArt id="library" compact />} />
+          </div>
+        )}
+        {materials.length > 0 && (
+          <MaterialList items={materials.slice(0, RECENT)} labelledBy="kb-recent" resetKey="recent"
+            toneOf={(m) => toneOf(m.folder_id)} metaOf={(m) => systemName(m.folder_id)} />
+        )}
+      </>}
       <div className="kb-subhead kb-subhead--row" data-entrance="">
         <h3 className="kb-subhead__text" id="kb-folders">Folders</h3>
         <IconButton icon="folderPlus" label="New folder" size="sm" onClick={() => setCreating(true)} disabled={creating} />
       </div>
       <DropNote />
+      {allOpen && <button type="button" className={'kb-row' + (!scope ? ' is-current' : '')}
+        data-testid="all-materials" aria-current={!scope ? 'true' : undefined}
+        onClick={() => store.setState({ catalogFolder: '' })}>
+        <Icon name="materials" size={16} className="kb-row__icon" />
+        <span className="kb-row__text">All</span>
+        <span className="kb-row__count">{total}</span>
+      </button>}
       <ul className="kb-list" aria-labelledby="kb-folders">
         {folders.map((folder) => (
-          <FolderRow key={folder.id} folder={folder} tone={toneOf(folder.id)} materialsHere={materials.some((m) => m.folder_id === folder.id) || folder.material_count > 0} />
+          <FolderRow key={folder.id} folder={folder} tone={allOpen ? undefined : toneOf(folder.id)} materialsHere={materials.some((m) => m.folder_id === folder.id) || folder.material_count > 0} />
         ))}
       </ul>
       <PageControls label="Folders" page={directory} />
@@ -212,24 +222,14 @@ function Overview() {
           onDone={() => setCreating(false)}
         />
       )}
-      <button type="button" className={`kb-row kb-row--all${allOpen ? ' is-current' : ''}`} data-testid="all-materials" data-entrance=""
-        aria-current={allOpen && !scope && filter === 'all' ? 'true' : undefined} onClick={() => {
+      {!allOpen && <button type="button" className="kb-row kb-row--all" data-testid="all-materials" data-entrance=""
+        onClick={() => {
           store.setState({ catalogFolder: '', catalogStatus: 'all', catalogSearch: '' });
-          showCenter(allOpen && !scope && !search && filter === 'all' ? 'chat' : 'materials');
+          showCenter('materials');
         }}>
         <span className="kb-row__text">All materials · {total}</span>
-      </button>
-      <h3 className="kb-subhead">Status</h3>
-      {([['processing', 'Processing'], ['attention', 'Needs a look'], ['failed', 'Failed']] as const).map(([key, title]) => (
-        <button key={key} type="button" className={'kb-row' + (allOpen && filter === key ? ' is-current' : '')}
-          aria-pressed={allOpen && filter === key}
-          onClick={() => {
-            store.setState({ catalogStatus: allOpen && filter === key ? 'all' : key });
-            showCenter('materials');
-          }}>
-          <span className="kb-row__text">{title}</span>
-        </button>
-      ))}
+      </button>}
+      <CatalogStatuses active={allOpen} status={filter} />
     </div>
   );
 }
@@ -275,7 +275,7 @@ function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: s
       <div className="kb-folder__line">
         <button type="button" className={`kb-row kb-row--folder${drop.className}`} aria-current={catalog && current ? 'true' : undefined}
           onClick={() => {
-            if (catalog) { store.setState({ catalogFolder: current ? '' : folder.id }); }
+            if (catalog) { store.setState({ catalogFolder: folder.id }); }
             else { void store.getState().openFolder(folder.id); }
           }}
           title={drop.reason ?? undefined} {...drop.handlers}>

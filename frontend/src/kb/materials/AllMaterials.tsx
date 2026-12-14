@@ -3,7 +3,7 @@ import type { KbEnginePause, KbMaterialSummary } from '../../api/kb/types.gen';
 import type { KbWikiState } from '../api/names';
 import { Banner, Button, EmptyState, Icon, IconButton, Segmented, Spinner } from '../ui';
 import { KIND_ICON, KIND_LABEL } from '../library/materialMeta';
-import { useFolderTone } from '../document/parts';
+import { useSpotlight } from '../fx/spotlight';
 import { errorText } from '../api/client';
 import { useInterval, useLoad } from '../document/useLoad';
 import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
@@ -92,7 +92,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const openDocument = useUi((s) => s.openDocument);
   const openedId = useUi((s) => s.docMaterialId);
   const setAddOpen = useUi((s) => s.setAddMaterialOpen);
-  const tone = useFolderTone();
+  const spotlight = useSpotlight();
   const [type, setType] = useState<TypeFilter>('all');
   const folderId = useLibrary((s) => s.catalogFolder);
   const [sort, setSort] = useState<Sort>('newest');
@@ -135,8 +135,9 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const enginePauses = useMemo(() => new Map((jobs.state.value ?? [])
     .flatMap((job) => job.material_id && job.engine_pause && (job.state === 'queued' || job.state === 'paused')
       ? [[job.material_id, job.engine_pause] as const] : [])), [jobs.state.value]);
-  const busy = rows.some((m) => m.status === 'processing' || m.status === 'recording'
-    || m.wiki_state === 'processing' || m.wiki_state === 'queued')
+  const processing = rows.find((m) => m.status === 'processing' || m.status === 'recording'
+    || m.wiki_state === 'processing' || m.wiki_state === 'queued');
+  const busy = !!processing
     || (pausedIds.length > 0 && [...enginePauses.values()].some((pause) => pause.retry_at !== null));
   const reload = () => { page.reload(); if (pausedIds.length) { jobs.reload(); } };
   useInterval(busy && enabled && !page.loading, 3000, reload);
@@ -184,12 +185,31 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
             {libraryCount > PAGE_SIZE ? 'Retry failed' : `Retry failed (${failedCount})`}
           </Button>
         )}
-        <Button size="sm" variant="fill" icon="plus" onClick={() => setAddOpen(true)}>Add</Button>
         <IconButton icon="close" label="Close all materials" onClick={() => showCenter('chat')} />
       </SelectionHeader>
       <div className="kb-allmat__body" {...sel.listProps}>
+        {processing && <div className="kb-catalog__progress">
+          <h3>{processing.status === 'recording' ? 'Recording' : 'SKAZ is reading'}</h3>
+          <button type="button" aria-label="Preview material in progress" onClick={() => pick(processing.id)}>
+            <Icon name={KIND_ICON[processing.kind]} size={16} />
+            <span>{processing.title}</span>
+            <WikiCell material={processing} enginePause={enginePauses.get(processing.id)} />
+          </button>
+        </div>}
         <div className="kb-amf">
           <Segmented label="Type" size="sm" value={type} options={TYPE_OPTIONS} onChange={setType} />
+          <label className="kb-select kb-select--sm kb-catalog__sort">
+            <span className="kb-visually-hidden">Sort</span>
+            <select value={sort} onChange={(e) => {
+              const next = e.target.value;
+              if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
+            }} aria-label="Sort">
+              <option value="newest">Recently added</option>
+              <option value="oldest">Oldest first</option>
+              <option value="name">Title</option>
+            </select>
+            <Icon name="chevronDown" size={12} className="kb-select__chev" />
+          </label>
           <Segmented<Layout> label="View" size="sm" value={layout} onChange={(materialView) => prefs.getState().set({ materialView })} options={[
             { value: 'table', label: <span title="List"><Icon name="table" size={14} /></span>, name: 'Table' },
             { value: 'cards', label: <span title="Shelf"><Icon name="cards" size={14} /></span>, name: 'Cards' },
@@ -213,18 +233,6 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Folder</span>
             <FolderSelect value={folderId} onValue={(catalogFolder) => library.setState({ catalogFolder })} aria-label="Folder" initialLabel="Folder: all" />
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
-          </label>
-          <label className="kb-select kb-select--sm">
-            <span className="kb-visually-hidden">Sort</span>
-            <select value={sort} onChange={(e) => {
-              const next = e.target.value;
-              if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
-            }} aria-label="Sort">
-              <option value="newest">Recently added</option>
-              <option value="oldest">Oldest first</option>
-              <option value="name">Title</option>
-            </select>
             <Icon name="chevronDown" size={12} className="kb-select__chev" />
           </label>
         </div>
@@ -260,7 +268,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
                   {/* Own column, as in mockup lib-v1: the box never shares a cell with the type icon. */}
                   <td className="kb-amt__sel"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} /></td>
                   <td className="kb-amt__type">
-                    <Icon name={KIND_ICON[m.kind]} size={15} label={KIND_LABEL[m.kind]} />
+                    <span><Icon name={KIND_ICON[m.kind]} size={17} label={KIND_LABEL[m.kind]} /></span>
                   </td>
                   <td className="kb-amt__name">
                     <button type="button" className="kb-amt__open" onClick={(e) => { e.stopPropagation(); choose(m.id, e.detail); }}>
@@ -268,7 +276,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
                     </button>
                     <span className="kb-catalog__by">{KIND_LABEL[m.kind]}{m.fragment_count > 0 && ' · ' + m.fragment_count + (m.fragment_count === 1 ? ' passage' : ' passages')}</span>
                   </td>
-                  <td className="kb-amt__folder-col"><span className="kb-amt__folder"><span className="kb-fdot" style={{ background: tone(m.folder_id) ?? 'var(--kb-line)' }} aria-hidden="true" /><span className="kb-amt__cell">{folderName(m)}</span></span></td>
+                  <td className="kb-amt__folder-col"><span className="kb-amt__folder"><span className="kb-amt__cell">{folderName(m)}</span></span></td>
                   <td className="kb-amt__added kb-muted"><span className="kb-amt__cell">{addedLabel(m.created_at)}</span></td>
                   <td><WikiCell material={m} enginePause={enginePauses.get(m.id)} />{m.folder_id === 'fld-explore' && m.wiki_state === 'not_in_wiki' && m.status === 'ready' && <AddToWiki materialId={m.id} onAdded={reload} />}</td>
                 </tr>
@@ -293,15 +301,15 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           </section>
         )}
         {rows.length > 0 && layout === 'cards' && (
-          <ul className="kb-amg kb-shelf" aria-label="Materials" {...sel.gridProps}>
+          <ul className="kb-amg kb-shelf" aria-label="Materials" {...sel.gridProps} {...spotlight}>
             {rows.map((m) => (
               <li key={m.id} {...sel.rowProps(m.id)} {...dragProps(m)}>
                 <div role="gridcell">
-                <button type="button" className={'kb-amc' + ((selectedRow?.id ?? openedId) === m.id ? ' is-current' : '')} onClick={(event) => choose(m.id, event.detail)}>
+                <button type="button" className={'kb-amc kb-spot' + ((selectedRow?.id ?? openedId) === m.id ? ' is-current' : '')} onClick={(event) => choose(m.id, event.detail)}>
                   <MaterialCover material={m} />
                   <span className="kb-amc__top"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} /><Icon name={KIND_ICON[m.kind]} size={16} label={KIND_LABEL[m.kind]} /><span className="kb-head__spacer" /><WikiCell material={m} enginePause={enginePauses.get(m.id)} /></span>
                   <span className="kb-amc__title">{m.title}</span>
-                  <span className="kb-amc__meta"><span className="kb-fdot" style={{ background: tone(m.folder_id) ?? 'var(--kb-line)' }} aria-hidden="true" />{folderName(m)}</span>
+                  <span className="kb-amc__meta">{folderName(m)}</span>
 
                 </button>
                 {m.folder_id === 'fld-explore' && m.wiki_state === 'not_in_wiki' && m.status === 'ready' && <AddToWiki materialId={m.id} onAdded={reload} />}

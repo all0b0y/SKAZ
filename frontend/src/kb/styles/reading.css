@@ -276,7 +276,6 @@ article[data-wiki-file] .md p {
 .kb-srow[data-row='wiki-model'] { align-items: flex-start; flex-wrap: wrap; }
 .kb-srow[data-row='wiki-model'] .kb-srow__control { max-width: 100%; min-width: 0; }
 .kb-wiki-pick { width: min(100%, 360px); align-items: stretch; gap: var(--kb-sp-8); }
-.kb-side__record { display: flex; justify-content: center; }
 .kb-recgo { border: 1px solid var(--kb-line); border-radius: var(--kb-r-pill); }
 .kb-recgo .kb-capsule { background: transparent; color: var(--kb-text); border: 0; justify-content: center; }
 .kb-recgo .kb-capsule--folder { border-left: 1px solid var(--kb-line); }

@@ -204,7 +204,7 @@ function useRailMarkY(nav: RefObject<HTMLElement | null>, activeId: string | nul
  * Wiki section (v39).
  */
 export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideVisible?: boolean } = {}) {
-  const { prefs, ui } = useServices();
+  const { prefs, library, ui } = useServices();
   const section = usePrefs((s) => s.section);
   const sideOpen = usePrefs((s) => s.sideOpen);
   const unread = useNotifications((s) => s.unread);
@@ -250,10 +250,17 @@ export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideV
                 onClick={() => {
                   prefs.getState().set({ section: item.id, sideOpen: true });
                   const view = ui.getState();
-                  if (item.id === 'wiki' || item.id === 'study') {
+                  if (item.id === 'materials') {
+                    const folder = library.getState().openFolderId;
+                    if (folder) {
+                      library.setState({ catalogFolder: folder });
+                      void library.getState().openFolder(null);
+                    }
+                  }
+                  if (item.id === 'materials' || item.id === 'wiki' || item.id === 'study') {
                     view.showCenter(item.id);
                     if (view.docExpanded) { view.toggleDocExpanded(); }
-                  } else if (view.center === 'wiki' || view.center === 'study') {
+                  } else if (view.center === 'materials' || view.center === 'wiki' || view.center === 'study') {
                     view.showCenter('chat');
                     if (view.docExpanded) { view.toggleDocExpanded(); }
                   }

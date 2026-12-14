@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KbJob, KbMaterial, KbMaterialDisplay } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { useInterval, useLoad } from '../document/useLoad';
@@ -30,6 +30,7 @@ export function ReadScans({ material, display, first, step, jobs, reload }: Scan
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const [request, setRequest] = useState<{ id: string; pages: number[] } | null>(null);
+  const finished = useRef('');
   const job = request ? jobs.find((j) => j.id === request.id) : undefined;
   useInterval(!!request && !job, 2000, reload);
   const running = starting || jobs.some((j) => j.kind === 'corrections' && (j.state === 'running' || j.state === 'queued'));
@@ -44,6 +45,10 @@ export function ReadScans({ material, display, first, step, jobs, reload }: Scan
 
   useEffect(() => {
     if (!request || !job || job.state === 'running' || job.state === 'queued') { return; }
+    // A synchronous library refresh can render the containing catalog before React
+    // commits the local reset. Apply each terminal job exactly once.
+    if (finished.current === request.id) { return; }
+    finished.current = request.id;
     setRequest(null);
     if (job.state !== 'done') {
       setError(job.error || 'SKAZ couldn’t finish reading these pages.');

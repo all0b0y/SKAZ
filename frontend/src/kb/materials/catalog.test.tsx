@@ -36,3 +36,30 @@ it('[feature:materials.list] finds failed imports after the first cursor page', 
   expect(panel.getAllByRole('row')).toHaveLength(2);
   expect(fake.calls.some((c) => c.path === '/kb/materials' && c.query?.after_id === 'item-9')).toBe(true);
 });
+
+it('[feature:materials.list] opens the catalog from the rail and filters by folder, title and status', async () => {
+  const world = docWorld();
+  const failed = world.materials.find((row) => row.id === 'm-ce')!;
+  failed.status = 'failed';
+  renderKb({ world });
+  const rail = within(await screen.findByRole('navigation', { name: 'Sections' }));
+  fireEvent.click(rail.getByRole('button', { name: /^Materials/ }));
+  const catalog = within(await screen.findByRole('region', { name: 'All materials' }));
+  const side = within(screen.getByRole('region', { name: 'Materials' }));
+  const title = within(screen.getByTestId('titlebar'));
+  expect(title.getByRole('button', { name: 'Record' })).toBeVisible();
+  expect(title.getByTestId('add-material')).toBeVisible();
+  expect(side.queryByRole('grid', { name: 'Recent' })).toBeNull();
+  const input = await side.findByRole('searchbox', { name: 'Search materials' });
+  expect(side.getByRole('button', { name: 'Failed' })).toHaveTextContent('Failed2');
+  expect(side.getByTestId('all-materials')).toHaveAttribute('aria-current', 'true');
+  fireEvent.click(side.getByRole('button', { name: /^Machine learning/ }));
+  expect(await catalog.findByRole('heading', { name: 'Machine learning' })).toBeVisible();
+  fireEvent.change(input, { target: { value: 'cross' } });
+  expect(await catalog.findByRole('button', { name: /Cross-entropy/ })).toBeVisible();
+  expect(catalog.getAllByRole('row')).toHaveLength(2);
+  fireEvent.click(side.getByRole('button', { name: 'Failed' }));
+  expect(catalog.getByRole('combobox', { name: 'Status' })).toHaveValue('failed');
+  fireEvent.click(rail.getByRole('button', { name: /^Chats/ }));
+  expect(await screen.findByRole('region', { name: 'Chat' })).toBeVisible();
+});

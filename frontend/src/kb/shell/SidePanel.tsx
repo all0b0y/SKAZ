@@ -2,13 +2,12 @@ import { SelectionHeader, SelectionHeaderProvider } from '../ui/listSelection';
 import { LibraryPanel } from '../library/LibraryPanel';
 import { ChatList } from '../chat/ChatList';
 import { IconButton } from '../ui';
-import { useServices } from '../state/context';
+import { useServices, useUi } from '../state/context';
 import { NotificationRules } from '../notifications/Rules';
 import { StudyShelf } from '../study/StudyShelf';
 import { GraphSide, WikiSide } from '../wiki/WikiSide';
 import { useLayoutEffect, useRef } from 'react';
 import { useLibrary, usePrefs } from '../state/context';
-import { RecordControls } from '../recording/RecordControls';
 import { useMotionLevel } from '../ui/motionLevel';
 import type { Section } from '../state/prefs';
 import { GUTTER } from './layout';
@@ -37,7 +36,8 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
   const { chats, ui } = useServices();
   const section = usePrefs((s) => s.section);
   const libraryReady = useLibrary((s) => s.library?.state === 'ready');
-  const folderId = useLibrary((s) => s.openFolderId);
+  const catalog = useUi((s) => s.center === 'materials');
+  const folderId = useLibrary((s) => catalog ? s.catalogFolder : s.openFolderId);
   const level = useMotionLevel();
   const body = useRef<HTMLDivElement | null>(null);
   const shownSection = useRef(section);
@@ -60,16 +60,13 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
       <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title">{TITLES[section]}</h2>}>
         <span className="kb-head__spacer" />
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
-          aria-haspopup="dialog" disabled={!libraryReady} data-testid="add-material"
+          aria-haspopup="dialog" disabled={!libraryReady}
           onClick={() => ui.getState().setAddMaterialOpen(true, folderId ? { folderId, files: [], unreadable: 0 } : undefined)} />}
         {section === 'chats' && <IconButton icon="plus" label="New chat" size="sm" onClick={() => { ui.getState().showCenter('chat'); chats.getState().open(null); onNavigate?.(); }} />}
       </SelectionHeader>
       <div className="kb-side__body" data-section={section} ref={body}>
         {section === 'chats' && <ChatList onNavigate={onNavigate} />}
-        {section === 'materials' && <>
-          <div className="kb-side__record"><RecordControls /></div>
-          <LibraryPanel />
-        </>}
+        {section === 'materials' && <LibraryPanel />}
         {section === 'wiki' && <WikiSide />}
         {section === 'explore' && <ExploreSide />}
         {section === 'study' && <StudyShelf />}

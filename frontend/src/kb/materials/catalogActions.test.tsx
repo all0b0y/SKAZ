@@ -42,3 +42,24 @@ it('[feature:materials.cards] starts the deck from the selected material', async
   const dialog = within(await screen.findByRole('dialog', { name: 'New deck' }));
   expect(dialog.getByLabelText('Deck name')).toHaveValue('Cross-entropy explained');
 });
+
+it('[feature:materials.actions] reads a scanned page in the selected material and updates the preview', async () => {
+  const world = docWorld();
+  const item = world.materials.find((m) => m.id === 'm-tb')!;
+  item.origin = { type: 'file', file_name: 'sample.pdf', url: null, display_format: 'document' };
+  item.fragments.forEach((f) => { f.page = 2; });
+  world.displays = { [item.id]: { format: 'document', page_count: 2, content: '<section><figure data-asset="picture"></figure></section>' } };
+  world.paperPages = { [item.id]: [{ page: 1, image: 'data:image/webp;base64,UklGRg==', width: 600, height: 840 }] };
+  world.textRegions = { [item.id]: { engine: 'vision', regions: [{
+    page: 1, text: 'First principles', confidence: 0.96, rect: { x: 0.1, y: 0.1, w: 0.4, h: 0.1 },
+  }] } };
+  const { fake } = renderKb({ world, prefs: { section: 'materials' } });
+  fireEvent.click(await screen.findByTestId('all-materials'));
+  const catalog = within(await screen.findByRole('region', { name: 'All materials' }));
+  fireEvent.click(await catalog.findByRole('button', { name: /^Textbook/ }));
+  const details = within(catalog.getByRole('complementary', { name: 'Material details' }));
+  fireEvent.click(await details.findByRole('button', { name: 'Read the text on these pages' }));
+  await waitFor(() => expect(details.queryAllByLabelText('Pages without text').length).toBe(0));
+  expect(fake.world.materials.find((m) => m.id === item.id)?.fragments.at(-1)?.text).toBe('First principles');
+  expect(fake.calls.filter((req) => req.path === '/kb/materials/m-tb')).toHaveLength(3);
+});

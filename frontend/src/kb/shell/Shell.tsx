@@ -70,8 +70,7 @@ export function Shell() {
 
   return (
     <div className="kb-app kb-reader-finish" ref={appRef}>
-      <TitleBar compactSide={compact ? { open: mobileSide, toggle: () => setNavigationOpen(!mobileSide) } : undefined}
-        materialActionsInSidebar={(layout.side > 0 || mobileSide) && section === 'materials'} />
+      <TitleBar compactSide={compact ? { open: mobileSide, toggle: () => setNavigationOpen(!mobileSide) } : undefined} />
       <div className="kb-body">
         <Rail sideVisible={compact ? mobileSide : undefined} onSection={compact ? () => setNavigationOpen(true) : undefined} />
         {mobileSide && <SidePanel width={windowWidth - 68} onNavigate={() => setNavigationOpen(false)} />}
