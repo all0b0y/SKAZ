@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { KbMaterial } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
+import { getPlayback, locateMedia } from '../api/playback';
+import { useLoad } from '../document/useLoad';
 import { Button, Icon } from '../ui';
 import { useServices } from '../state/context';
 
@@ -23,10 +25,31 @@ export function FailedMaterial({ material, onDelete, onRetried }: {
   onDelete: () => void;
   onRetried: () => void;
 }) {
-  const { client } = useServices();
+  const { client, bridge } = useServices();
+  const local = material.can_retry && (material.kind === 'audio' || material.kind === 'video');
+  const playback = useLoad(local ? material.id : null, () => getPlayback(client, material.id));
+  const file = playback.state.value;
+  const moved = local && file?.file_state === 'moved';
+  const [reconnected, setReconnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const speech = SPEECH.has(material.kind);
+  const locate = async () => {
+    if (busy || !moved || !bridge.chooseMovedFile) { return; }
+    setBusy(true);
+    setError(null);
+    try {
+      const path = await bridge.chooseMovedFile(material.id);
+      if (!path) { return; }
+      const result = await locateMedia(client, material.id, path);
+      playback.set(result);
+      setReconnected(result.file_state === 'found');
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
   const retry = async () => {
     setBusy(true);
     setError(null);
@@ -47,8 +70,14 @@ export function FailedMaterial({ material, onDelete, onRetried }: {
       </p>
       <p className="kb-failed__reason">{material.failure_reason ?? fallbackReason(material)}</p>
       {speech && material.fragments.length > 0 && <p className="kb-muted">The text recognised before it stopped is kept below.</p>}
+      {moved && <p className="kb-muted">{file.path} was moved or deleted. Find the original before retrying.</p>}
+      {reconnected && <p role="status">File found. Retry to resume transcription.</p>}
       <div className="kb-failed__actions">
-        {material.can_retry && <Button size="sm" variant="fill" icon="retry" busy={busy} onClick={() => void retry()}>Retry</Button>}
+        {moved && bridge.chooseMovedFile && <Button size="sm" variant="outline" busy={busy}
+          onClick={() => void locate()}>Find the file…</Button>}
+        {material.can_retry && <Button size="sm" variant="fill" icon="retry" busy={busy && !moved}
+          disabled={!!(local && bridge.chooseMovedFile && (moved || playback.state.load === 'loading'))}
+          onClick={() => void retry()}>Retry</Button>}
         <Button size="sm" variant="outline" icon="trash" onClick={onDelete}>Delete</Button>
       </div>
       {error && <p className="kb-inline-error" role="alert">{error}</p>}

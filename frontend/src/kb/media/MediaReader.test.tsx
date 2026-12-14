@@ -159,3 +159,30 @@ it('[feature:media.moments] advances automatically between chronologically sorte
   await user.click(view.getByRole('button', { name: 'Stop' }));
   expect(view.queryByRole('button', { name: 'Stop' })).toBeNull();
 });
+
+it.each(['video', 'audio'] as const)('[feature:media.file] reconnects a failed local %s import before a separate retry', async (kind) => {
+  const world = baseWorld();
+  const item = world.materials[0]!;
+  const name = kind === 'audio' ? 'lecture.mp3' : 'lecture.mp4';
+  Object.assign(item, { kind, status: 'failed', can_retry: true, failure_reason: 'The import was interrupted.' });
+  world.playback = { [item.id]: { ...playback, path: '/Downloads/' + name, file_state: 'moved', url: null } };
+  const chooseMovedFile = vi.fn(async (): Promise<string | null> => '/Desktop/' + name).mockResolvedValueOnce(null);
+  const { services, fake } = renderKb({ world, bridge: { chooseMovedFile } });
+  act(() => services.ui.getState().openDocument({ type: 'material', id: item.id }));
+  const failed = within(await screen.findByRole('note', { name: 'Recognition failed' }));
+  const locate = await failed.findByRole('button', { name: 'Find the file…' });
+  const retry = failed.getByRole('button', { name: 'Retry' });
+  const writes = () => fake.calls.filter((req) => req.path.endsWith('/retry') || req.path.endsWith('/file'));
+  expect(retry).toBeDisabled();
+  await userEvent.click(locate);
+  expect(chooseMovedFile).toHaveBeenCalledWith(item.id);
+  expect(writes()).toHaveLength(0);
+  await userEvent.click(locate);
+  expect(await failed.findByRole('status')).toHaveTextContent('File found');
+  expect(writes()).toEqual([expect.objectContaining({
+    method: 'PUT', path: '/kb/materials/' + item.id + '/file', body: { path: '/Desktop/' + name },
+  })]);
+  expect(retry).toBeEnabled();
+  await userEvent.click(retry);
+  await waitFor(() => expect(writes()[1]).toMatchObject({ method: 'POST', path: '/kb/imports/' + item.id + '/retry' }));
+});
