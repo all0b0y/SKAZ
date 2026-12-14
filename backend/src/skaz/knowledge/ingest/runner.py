@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -257,37 +257,23 @@ class RunReport:
     blocked: list[dict[str, str]] = field(default_factory=list)
 
 
-class IngestRun:
-    def __init__(self, *, kb: KnowledgeService, jobs: JobRepository, job_id: str, material_id: str,
-                 engine: AgentEngine, detector: InstructionDetector, decisions: DecisionLayer | None,
-                 text_layer: TextLayer, writer: WikiWriter, hook: ConceptUpdateHook | None, language: str,
-                 limits: Limits, recognition: RecognitionCheck | None = None,
-                 topics: TopicLabeller | None = None,
-                 model: str | None = None,
-                 effort: str | None = None, scope: IngestScope = "full",
-                 write_notes_automatically: bool = False) -> None:
-        self.kb = kb
-        self.jobs = jobs
+class NotesRun:
+    """The checked Notes writer. Drafts use it without a job journal, checkpoint or publisher."""
+
+    def __init__(self, *, job_id: str, engine: AgentEngine, detector: InstructionDetector, language: str,
+                 limits: Limits, model: str | None = None, effort: str | None = None,
+                 journal: JobRepository | None = None) -> None:
         self.job_id = job_id
-        self.material_id = material_id
         self.engine = engine
         self.detector = detector
-        self.decisions = decisions
-        self.text_layer = text_layer
-        self.writer = writer
-        self.hook = hook
         self.language = language
         self.limits = limits
-        self.recognition = recognition
-        self.topics = topics
         self.model = model
         self.effort = effort
-        self.scope = scope
-        self.write_notes = scope == "notes" or write_notes_automatically
+        self._journal = journal
         self.checkpoints: Checkpoints | None = None
         self.report = RunReport()
         self.current_run: str | None = None
-        self.writing = False
         self.cancel_requested = False
         self._runs = 0
         self._counters: dict[str, int] = {}
@@ -296,31 +282,15 @@ class IngestRun:
         #: Statements the duplicate filter merged into kept ones (WR3), for the journal.
         self._duplicates = 0
         self._note_drafts: list[DraftSection] = []
-        self._concept_drafts: list[ConceptDraft] = []
-
-    def partial_wiki(self) -> tuple[PartialWikiBlock, ...]:
-        """Return checked, cited blocks only. Once saving starts this run is not a preview."""
-        if self.writing:
-            return ()
-        sections = [(section.title, section.blocks) for section in self._note_drafts]
-        sections.extend((draft.display_title, draft.blocks) for draft in self._concept_drafts
-                        if any(block.kind == "from_source" for block in draft.blocks))
-        verified = [(title, block) for title, blocks in sections for block in blocks if block.quotes]
-        return tuple(PartialWikiBlock(id=f"partial-{index}", kind=block.kind, section=title,
-                                      text=block.text, quotes=block.quotes)
-                     for index, (title, block) in enumerate(verified, start=1))
-
-    # -- bookkeeping --------------------------------------------------------
-
-    async def _step(self, step: JobStep) -> None:
-        await disk_call(self.jobs.set_step, self.job_id, step)
 
     async def _count(self, **values: int) -> None:
         self._counters.update(values)
-        await disk_call(self.jobs.update_counters, self.job_id, dict(values))
+        if self._journal is not None:
+            await disk_call(self._journal.update_counters, self.job_id, dict(values))
 
     async def _log(self, message: str) -> None:
-        await disk_call(self.jobs.log, self.job_id, message)
+        if self._journal is not None:
+            await disk_call(self._journal.log, self.job_id, message)
 
     # -- model calls --------------------------------------------------------
 
@@ -624,7 +594,8 @@ class IngestRun:
 
     # -- phases -------------------------------------------------------------
 
-    async def _notes(self, source: IngestSource, parts: Sequence[Sequence[Fragment]]) -> list[DraftSection]:
+    async def notes(self, source: IngestSource, parts: Sequence[Sequence[Fragment]], *,
+                    marks: Mapping[int, Sequence[str]] | None = None) -> list[DraftSection]:
         fragments = source.by_seg()
         operation = _Operation("notes")
         instructions = prompts.instructions_for(prompts.NOTES_INSTRUCTIONS, self.language)
@@ -632,14 +603,16 @@ class IngestRun:
         live = self._live(operation, "sections", SectionOut, "notes_sections")
         for index, part in enumerate(parts, start=1):
             earlier = [section.title for section in sections]
-            prompt = prompts.notes_prompt(source.title, part, index, len(parts), earlier)
+            highlights = prompts.reader_marks(part, marks) if marks else ""
+            prompt = prompts.notes_prompt(source.title, part, index, len(parts), earlier) + highlights
             accepted: list[DraftSection] = []
 
             def follow_up(items: Sequence[Item], part: Sequence[Fragment] = part, index: int = index,
-                          earlier: Sequence[str] = earlier, accepted: list[DraftSection] = accepted) -> str:
+                          earlier: Sequence[str] = earlier, accepted: list[DraftSection] = accepted,
+                          highlights: str = highlights) -> str:
                 # _answers yields before asking for the next prompt: the consumer below has now
                 # checked the response. Rejected blocks/titles cannot advance the source cursor.
-                return _notes_follow_up(source.title, part, index, len(parts), earlier, accepted)
+                return _notes_follow_up(source.title, part, index, len(parts), earlier, accepted) + highlights
 
             answers = self._answers(operation, instructions, prompt, follow_up, prompts.NOTES_SCHEMA,
                                     NotesOut, live)
@@ -669,7 +642,55 @@ class IngestRun:
                         if not place_block(target.blocks, statement, same, exact_short=False):
                             self._duplicates += 1
             await self._count(parts_done=index, notes_answers=operation.answers)
+        if not any(block.kind == "from_source" for section in sections for block in section.blocks):
+            if self.checkpoints is not None:
+                await disk_call(self.checkpoints.clear)
+            raise IngestFailed("No statement of the notes passed the source check, so nothing was saved. "
+                               "Retry.")
         return [section for section in sections if section.blocks]
+
+
+class IngestRun(NotesRun):
+    def __init__(self, *, kb: KnowledgeService, jobs: JobRepository, job_id: str, material_id: str,
+                 engine: AgentEngine, detector: InstructionDetector, decisions: DecisionLayer | None,
+                 text_layer: TextLayer, writer: WikiWriter, hook: ConceptUpdateHook | None, language: str,
+                 limits: Limits, recognition: RecognitionCheck | None = None,
+                 topics: TopicLabeller | None = None,
+                 model: str | None = None,
+                 effort: str | None = None, scope: IngestScope = "full",
+                 write_notes_automatically: bool = False) -> None:
+        super().__init__(job_id=job_id, engine=engine, detector=detector, language=language,
+                         limits=limits, model=model, effort=effort, journal=jobs)
+        self.kb = kb
+        self.jobs = jobs
+        self.material_id = material_id
+        self.decisions = decisions
+        self.text_layer = text_layer
+        self.writer = writer
+        self.hook = hook
+        self.recognition = recognition
+        self.topics = topics
+        self.scope = scope
+        self.write_notes = scope == "notes" or write_notes_automatically
+        self.writing = False
+        self._concept_drafts: list[ConceptDraft] = []
+
+    def partial_wiki(self) -> tuple[PartialWikiBlock, ...]:
+        """Return checked, cited blocks only. Once saving starts this run is not a preview."""
+        if self.writing:
+            return ()
+        sections = [(section.title, section.blocks) for section in self._note_drafts]
+        sections.extend((draft.display_title, draft.blocks) for draft in self._concept_drafts
+                        if any(block.kind == "from_source" for block in draft.blocks))
+        verified = [(title, block) for title, blocks in sections for block in blocks if block.quotes]
+        return tuple(PartialWikiBlock(id=f"partial-{index}", kind=block.kind, section=title,
+                                      text=block.text, quotes=block.quotes)
+                     for index, (title, block) in enumerate(verified, start=1))
+
+    # -- bookkeeping --------------------------------------------------------
+
+    async def _step(self, step: JobStep) -> None:
+        await disk_call(self.jobs.set_step, self.job_id, step)
 
     async def _concepts(self, source: IngestSource,
                         parts: Sequence[Sequence[Fragment]]) -> list[ConceptDraft]:
@@ -851,12 +872,7 @@ class IngestRun:
         sections: list[DraftSection] = []
         if self.write_notes:
             await self._step("writing_notes")
-            sections = await self._notes(source, parts)
-            if not any(block.kind == "from_source" for section in sections for block in section.blocks):
-                if self.checkpoints is not None:
-                    await disk_call(self.checkpoints.clear)
-                raise IngestFailed("No statement of the notes passed the source check, so nothing was saved. "
-                                   "Retry.")
+            sections = await self.notes(source, parts)
 
         targets: list[ConceptTarget] = []
         if self.scope != "notes":

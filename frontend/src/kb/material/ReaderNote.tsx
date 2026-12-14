@@ -43,7 +43,8 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
         else { report(result.error || 'Couldn’t write a draft.'); }
       } catch (error_) { if (live) { report(errorText(error_)); } }
     }
-    void poll();
+    // StrictMode cleans up the first effect immediately. Starting a paid turn must wait for that pass.
+    pending = window.setTimeout(() => void poll(), 0);
     return () => { live = false; window.clearTimeout(pending); discard(); };
   }, [attempt, client, material.id, ui]);
 

@@ -1,8 +1,26 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { renderKb } from '../test/renderKb';
-import { docWorld } from '../test/fakeBridge';
+import { createFakeBridge, docWorld } from '../test/fakeBridge';
+import { KbServicesProvider } from '../state/context';
+import { ReaderNote } from './ReaderNote';
+
+it('[feature:reader.note] starts only one agent job when StrictMode replays effects', async () => {
+  const user = userEvent.setup();
+  const fake = createFakeBridge(docWorld());
+  const material = fake.world.materials.find((m) => m.id === 'm-tb');
+  if (!material) { throw new Error('Missing test material'); }
+  render(<StrictMode>
+    <KbServicesProvider bridge={fake.bridge}><ReaderNote material={material} /></KbServicesProvider>
+  </StrictMode>);
+  await user.click(screen.getByRole('button', { name: 'Create note' }));
+  await screen.findByText(/Draft ready/);
+  expect(fake.calls.filter((c) => c.method === 'POST' && c.path.endsWith('/note-drafts'))).toHaveLength(1);
+  await user.click(screen.getByText('Discard'));
+  await waitFor(() => expect(fake.world.noteDrafts).toEqual({}));
+});
 
 it('[feature:reader.note] discards the first draft, then saves and opens a separate edited note', async () => {
   const user = userEvent.setup();

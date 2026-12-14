@@ -111,7 +111,7 @@ class WriteResult:
     journal: list[str] = field(default_factory=list)
 
 
-class _Resolver:
+class ConceptResolver:
     """Page titles → wiki links: this run's concepts first, then existing concept pages by title/alias.
 
     Only concept pages: a link resolved here can be the second side of a
@@ -140,6 +140,11 @@ class _Resolver:
     def __call__(self, title: str) -> PageRef | None:
         key = match_key(title)
         return self.current.get(key, self.refs.get(key))
+
+    def links(self, block: CheckedBlock, exclude: str | None = None) -> list[PageRef]:
+        refs = [ref for ref in (self(title) for title in block.links)
+                if ref is not None and ref.target != exclude]
+        return list({ref.target: ref for ref in refs}.values())
 
 
 def _previous_concept(prior: Sequence[PageRecord], draft: ConceptDraft, name: str) -> PageRecord | None:
@@ -241,13 +246,11 @@ class WikiWriter:
             lines.append(f"{name}: {', '.join(links)}")
         return "; ".join(lines) if lines else None
 
-    def _statements(self, blocks: Sequence[CheckedBlock], source: SourceRef, resolve: _Resolver,
+    def _statements(self, blocks: Sequence[CheckedBlock], source: SourceRef, resolve: ConceptResolver,
                     result: WriteResult, *, exclude: str | None = None) -> list[Block]:
         rendered = []
         for block in blocks:
-            links = [ref for ref in (resolve(title) for title in block.links)
-                     if ref is not None and ref.target != exclude]
-            links = list({ref.target: ref for ref in links}.values())
+            links = resolve.links(block, exclude)
             if not connection_complete(block, links):
                 result.dropped["connection_one_side"] += 1
                 continue
@@ -266,7 +269,7 @@ class WikiWriter:
         concepts = self.kb.pages(kind="concept")
         by_id = {page.id: page for page in concepts}
         prior = [page for page in concepts if plan.material_id in page.sources]
-        resolve = _Resolver(concepts)
+        resolve = ConceptResolver(concepts)
         concept_dir = library.page_directory("concept")
         taken: set[str] = set()
         if plan.scope != "notes":

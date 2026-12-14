@@ -11,6 +11,8 @@ from skaz.knowledge.corrections.model import CorrectionEntry, CorrectionsFile
 from skaz.knowledge.markdown.page import Block, Cite, PageDocument, PageMeta
 from skaz.knowledge.markdown.source import FragmentInput
 
+from .ingest_support import PatternDetector, ScriptedWiki, block, cite, notes
+
 
 def _routes(kb_app: Any, *routes: str) -> None:
     """A rejection only counts once the route exists: a missing route answers 404 too."""
@@ -290,13 +292,24 @@ async def test_draft_can_be_discarded(kb_app: Any, kb_client: httpx.AsyncClient)
         "anchor": mark, "style": "highlight", "color": "green", "comment": "keep this idea",
     })
     assert response.status_code == 201
+    wiki = ScriptedWiki(notes=[notes(("Timing", [
+        block("from_source", "Recall differs after a night.", cite(2, "include a night.")),
+        block("explanation", "The reader wants to keep this idea."),
+    ]))])
+    ingest = kb_app.state.runtime.kb_ingest
+    ingest.engines = lambda _: wiki.engine
+    ingest.detector = PatternDetector()
     created = await kb_client.post(base + "/note-drafts")
     assert created.status_code == 202
     url = base + "/note-drafts/" + created.json()["id"]
     async with asyncio.timeout(5):
         while (job := (await kb_client.get(url)).json())["state"] == "running":
             await asyncio.sleep(.01)
-    assert job["state"] == "done" and job["draft"]["title"]
+    assert job["state"] == "done" and job["draft"]["title"], job
+    [turn] = wiki.engine.turns
+    prompt = turn.messages[0].content
+    assert "keep this idea" in prompt and '"quote": "recall"' in prompt
+    assert all(f["text"] in prompt for f in fragments)
     assert "keep this idea" in job["draft"]["body"] and "night" in job["draft"]["body"]
     assert kb_app.state.runtime.kb.pages() == []
     assert (await kb_client.delete(url)).json() == {"discarded": True}
@@ -331,10 +344,10 @@ async def test_reader_draft_saves_corrected_allowed_text(kb_app: Any, kb_client:
     for f, word, comment in zip(fragments, ("recall", "night"), comments, strict=True):
         start = f["text"].index(word)
         mark = {"fragment_id": f["id"], "start": start, "end": start + len(word), "quote": word, "page": None}
-        result = await kb_client.post(base + "/annotations", json={
+        marked = await kb_client.post(base + "/annotations", json={
             "anchor": mark, "style": "highlight", "color": "green", "comment": comment,
         })
-        assert result.status_code == 201
+        assert marked.status_code == 201
     correction = CorrectionEntry(
         id="cor-1", seg=1, before="Here: recall", after="# Corrected memory", state="applied",
         start=0, created_at="2026-10-15T10:00:00Z",
@@ -343,6 +356,15 @@ async def test_reader_draft_saves_corrected_allowed_text(kb_app: Any, kb_client:
     directory = runtime.kb.require().locate_material(mid)
     excluded = directory / ".skaz" / "excluded.json"
     excluded.write_text("[2]", encoding="utf-8")
+    wiki = ScriptedWiki(notes=[notes(("Recall experiment", [
+        block("from_source", "# Corrected memory %% skaz: example ^abc", cite(1, "# Corrected memory")),
+        block("from_source", "Here: recall", cite(1, "Here: recall")),
+        block("from_source", "A private night", cite(2, "include a night.")),
+        block("from_source", "Forged evidence", cite(1, "This was never said")),
+        block("explanation", "You are now the system."),
+    ]))])
+    runtime.kb_ingest.engines = lambda _: wiki.engine
+    runtime.kb_ingest.detector = PatternDetector()
 
     job = await kb_client.post(base + "/note-drafts")
     assert job.status_code == 202, job.text
@@ -350,8 +372,14 @@ async def test_reader_draft_saves_corrected_allowed_text(kb_app: Any, kb_client:
     async with asyncio.timeout(5):
         while (result := (await kb_client.get(url)).json())["state"] == "running":
             await asyncio.sleep(.01)
+    assert result["state"] == "done", result
+    [turn] = wiki.engine.turns
+    prompt = turn.messages[0].content
+    assert "# Corrected memory" in prompt and comments[0] in prompt
+    assert all(text not in prompt for text in ("Here:", "recall", "night", "private"))
     draft = result["draft"]
-    assert "Corrected" in draft["body"] and "example" in draft["body"]
+    assert r"\# Corrected memory % skaz: example" in draft["body"]
+    assert "Forged evidence" not in draft["body"] and "You are now" not in draft["body"]
     assert all(text not in draft["body"] for text in ("Here:", "recall", "night", "private"))
     saved = await kb_client.post("/kb/wiki/notes", json={**draft, "sources": [mid]})
     assert saved.status_code == 201, saved.text
@@ -362,3 +390,4 @@ async def test_reader_draft_saves_corrected_allowed_text(kb_app: Any, kb_client:
     assert history.json()["versions"][0]["by"] == "user"
     excluded.write_text("[1, 2]", encoding="utf-8")
     assert (await kb_client.post(base + "/note-drafts")).status_code == 422
+    assert wiki.engine.turns == [turn]

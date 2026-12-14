@@ -131,7 +131,7 @@ class WikiService:
         self.kb = kb
         self.ingest = ingest
         self.store = CorrectionStore(kb)
-        self.note_drafts = DraftJobs(kb, CorrectionsLayer(self.store))
+        self.note_drafts = DraftJobs(ingest)
         self.corrections = CorrectionService(kb, self.store)
         self.corrections.on_text_changed = self._text_changed
         self.graph = GraphIndex(kb.db)
@@ -889,6 +889,7 @@ class WikiService:
         return job
 
     async def close(self) -> None:
+        await self.note_drafts.close()
         if self._loop_task is not None:
             self._loop_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

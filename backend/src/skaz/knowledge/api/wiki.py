@@ -179,7 +179,7 @@ async def get_draft(material_id: str, draft_id: str, wiki: WikiDep) -> KbDraftJo
 @graph_router.delete("/kb/materials/{material_id}/note-drafts/{draft_id}")
 async def discard_draft(material_id: str, draft_id: str, wiki: WikiDep) -> KbDiscarded:
     try:
-        return wiki.note_drafts.discard(material_id, draft_id)
+        return await wiki.note_drafts.discard(material_id, draft_id)
     except KnowledgeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
 

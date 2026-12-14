@@ -1,7 +1,5 @@
 """Reader records travel with the material and survive an index rebuild."""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Literal, TypeVar
@@ -43,7 +41,8 @@ T = TypeVar("T", bound=ReaderRecord)
 
 
 @contextmanager
-def records(kb: KnowledgeService, material_id: str, name: str, model: type[T]) -> Iterator[list[T]]:
+def records(kb: KnowledgeService, material_id: str, name: str, model: type[T], *,
+            persist: bool = True) -> Iterator[list[T]]:
     """Validate before editing. Never replace a damaged file with an empty list."""
     with kb.writing():
         record = kb.material_repo.get(material_id)
@@ -68,6 +67,8 @@ def records(kb: KnowledgeService, material_id: str, name: str, model: type[T]) -
         if any(row.material_id != material_id for row in rows):
             raise LibraryUnavailable("Reader data belongs to another material.")
         yield rows
+        if not persist:
+            return
         updated = [row.model_dump(mode="json") for row in rows]
         if updated != raw:
             write_atomic(path, dump_json(updated))
@@ -175,8 +176,9 @@ def _anchor(fragments: list[FragmentRecord], anchor: KbAnchor, *, reattach: bool
     return anchor
 
 
-def annotations(kb: KnowledgeService, material_id: str) -> KbAnnotations:
-    with records(kb, material_id, "annotations.json", KbAnnotation) as rows:
+def annotations(kb: KnowledgeService, material_id: str, *, persist: bool = True) -> KbAnnotations:
+    """Reattach anchors in memory only when reading them for a draft."""
+    with records(kb, material_id, "annotations.json", KbAnnotation, persist=persist) as rows:
         fragments = kb.material_repo.fragments(material_id)
         for row in rows:
             row.anchor = _anchor(fragments, row.anchor, reattach=True)
