@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { addMaterial, chooseMaterial } from '../test/addMaterial';
 import { renderKb } from '../test/renderKb';
 import { chatWorld } from '../test/fixtures';
 import { quoteAttrs, readSelectionQuote } from '../ui/Selection';
@@ -77,7 +78,11 @@ describe('Message field', () => {
     const popup = await screen.findByTestId('mention-popup');
     const list = within(popup).getByRole('listbox', { name: 'References' });
     await waitFor(() => expect(within(list).getAllByRole('option').length).toBeGreaterThan(0));
-    expect(within(list).getByText('Wiki')).toBeInTheDocument();
+    expect(within(list).getByRole('option', { name: /^Wiki\s*Entropy\s*concept/i })).toBeInTheDocument();
+    expect(within(list).getAllByRole('option', { name: /^Material/ }).length).toBeGreaterThan(0);
+    expect(within(list).getByRole('option', { name: /^Chat/ })).toBeInTheDocument();
+    await user.click(within(popup).getByRole('tab', { name: 'Wiki' }));
+    expect(within(list).getByRole('option', { name: /^Wiki\s*Entropy\s*concept/i, selected: true })).toBeInTheDocument();
     expect(input).toHaveAttribute('aria-activedescendant');
     await user.keyboard('{Enter}');
     expect(screen.queryByTestId('mention-popup')).not.toBeInTheDocument();
@@ -99,10 +104,10 @@ describe('Message field', () => {
     await user.click(input);
     await user.keyboard('Please explain @entr');
     const popup = within(await screen.findByTestId('mention-popup'));
-    await popup.findByRole('option', { name: /^Lecture 8 — entropy/ });
+    await popup.findByRole('option', { name: /^Material\s*Lecture 8 — entropy/ });
     await user.keyboard('{Tab}');
     expect(popup.getByRole('tab', { name: 'Materials' })).toHaveAttribute('aria-selected', 'true');
-    expect(popup.queryByRole('option', { name: /Entropy concept/ })).toBeNull();
+    expect(popup.queryByRole('option', { name: /^Wiki/ })).toBeNull();
     await user.click(popup.getByRole('tab', { name: 'Wiki' }));
     await user.keyboard('{Enter}');
     await user.click(within(input).getByRole('button', { name: 'Remove Entropy' }));
@@ -113,20 +118,24 @@ describe('Message field', () => {
 
   it('agent picker lists only connected agents as choosable; switching in a chat leaves a record', async () => {
     const user = userEvent.setup();
-    const { fake } = renderKb({ world: chatWorld() });
+    const { fake, services } = renderKb({ world: chatWorld() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveAccessibleName(/Claude Code, Opus 5\.5/));
     await user.click(picker);
     const menu = await screen.findByRole('menu', { name: 'Agent and model' });
-    const hermes = within(menu).getByRole('group', { name: 'Hermes Agent' });
-    expect(within(hermes).getByText('not installed')).toBeInTheDocument();
-    expect(within(hermes).getByRole('menuitemradio')).toHaveAttribute('aria-disabled', 'true');
+    const agents = within(within(menu).getByRole('group', { name: 'Agent' }));
+    const hermes = agents.getByRole('button', { name: 'Hermes Agent', pressed: false });
+    expect(hermes).toHaveTextContent(/Hermes Agent isn.t installed/i);
     expect(within(menu).getByText('A new agent gets this whole chat as context.')).toBeInTheDocument();
-    await user.click(within(menu).getByRole('menuitemradio', { name: 'GPT-5.6-luna' }));
+    await user.click(agents.getByRole('button', { name: 'Codex' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: { engine: 'codex', model: 'gpt-5.6-luna', effort: 'medium' } })));
     expect(await screen.findByText('Switched to Codex', {}, { timeout: 3000 })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Effort: Medium' })).toBeInTheDocument();
+    expect(within(menu).getByRole('radio', { name: 'Medium', checked: true })).toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'GPT-5.6-luna', pressed: true })).toBeInTheDocument();
+    await user.click(hermes);
+    expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
+    expect(fake.calls.filter((c) => c.method === 'PATCH' && c.path === '/kb/chats/c1')).toHaveLength(1);
   });
 
   it('a model change leaves a record in the chat; an effort change leaves none (2026-10-21)', async () => {
@@ -135,13 +144,14 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveAccessibleName(/Claude Code, Opus 5\.5/));
-    await user.click(screen.getByRole('button', { name: 'Effort: Medium' }));
-    await user.click(within(await screen.findByRole('menu', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }));
-    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ effort: 'high' }) })));
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument();
-    expect(notes().filter((t) => /effort/i.test(t))).toEqual([]);
     await user.click(picker);
-    await user.click(within(await screen.findByRole('menu', { name: 'Agent and model' })).getByRole('menuitemradio', { name: 'Sonnet 5.5' }));
+    const reasoning = within(await screen.findByRole('radiogroup', { name: 'Reasoning' }));
+    expect(reasoning.getByRole('radio', { name: 'Medium' })).toBeChecked();
+    await user.click(reasoning.getByRole('radio', { name: 'High' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ effort: 'high' }) })));
+    await waitFor(() => expect(reasoning.getByRole('radio', { name: 'High' })).toBeChecked());
+    expect(notes().filter((t) => /effort/i.test(t))).toEqual([]);
+    await user.click(within(screen.getByRole('group', { name: 'Model' })).getByRole('button', { name: 'Sonnet 5.5' }));
     expect(await screen.findByText('Model changed to claude-sonnet-5-5', {}, { timeout: 3000 })).toBeInTheDocument();
     expect(notes().filter((t) => /effort/i.test(t))).toEqual([]);
   });
@@ -154,11 +164,13 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await waitFor(() => expect(picker).toHaveTextContent('Codex · GPT-5.6-luna'));
-    await user.click(screen.getByRole('button', { name: 'Effort: Medium' }));
-    await user.click(within(await screen.findByRole('menu', { name: 'Effort' })).getByRole('menuitemradio', { name: 'High' }));
+    await user.click(picker);
+    const reasoning = within(await screen.findByRole('radiogroup', { name: 'Reasoning' }));
+    expect(reasoning.getByRole('radio', { name: 'Medium' })).toBeChecked();
+    await user.click(reasoning.getByRole('radio', { name: 'High' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       method: 'PATCH', path: '/kb/chats/c1', body: { engine: 'codex', model: null, effort: 'high' } })));
-    expect(await screen.findByRole('button', { name: 'Effort: High' })).toBeInTheDocument();
+    await waitFor(() => expect(reasoning.getByRole('radio', { name: 'High' })).toBeChecked());
   });
 
   it('an agent that can’t answer is refused with its reason; nothing is swapped silently', async () => {
@@ -169,8 +181,9 @@ describe('Message field', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const picker = await screen.findByTestId('agent-picker');
     await user.click(picker);
-    const codex = within(await screen.findByRole('menu')).getByRole('group', { name: 'Codex' });
-    await user.click(within(codex).getAllByRole('menuitemradio')[0]!);
+    const codex = within(await screen.findByRole('menu', { name: 'Agent and model' })).getByRole('button', { name: 'Codex' });
+    expect(codex).toHaveTextContent(/sign/i);
+    await user.click(codex);
     expect(fake.calls.some((c) => c.method === 'PATCH')).toBe(false);
     expect(picker).toHaveAccessibleName(/Claude Code/);
   });
@@ -284,8 +297,8 @@ describe('Message field', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
-    await user.click(screen.getByRole('option', { name: 'Add files…' }));
+    await chooseMaterial(user);
+    await addMaterial(user);
     const chips = await screen.findByRole('list', { name: 'Draft attachments' });
     expect(within(chips).getByText('paper.pdf')).toBeInTheDocument();
     // Held out of the wiki until the message is sent: the switch decides then (decision 15).
@@ -306,8 +319,8 @@ describe('Message field', () => {
     const { services } = renderKb({ world: chatWorld() });
     await ready();
     const before = services.library.getState().materials.length;
-    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
-    await user.click(screen.getByRole('option', { name: 'Add files…' }));
+    await chooseMaterial(user);
+    await addMaterial(user);
     await waitFor(() => expect(services.library.getState().materials.some((m) => m.title === 'paper')).toBe(true));
     expect(services.library.getState().materials).toHaveLength(before + 1);
   });
@@ -316,8 +329,8 @@ describe('Message field', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
-    await user.click(screen.getByRole('option', { name: 'Add files…' }));
+    await chooseMaterial(user);
+    await addMaterial(user);
     const chips = await screen.findByRole('list', { name: 'Draft attachments' });
     await waitFor(() => expect(fake.calls.some((c) => c.path === '/kb/materials/file')).toBe(true));
     const inWiki = within(chips).getByRole('checkbox', { name: 'In wiki: paper.pdf' });
@@ -400,8 +413,9 @@ describe('Message field', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
-    const mic = screen.getByRole('button', { name: 'Dictate' });
-    await user.click(mic);
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const add = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(add.getByRole('button', { name: 'Dictate' }));
     expect(await screen.findByRole('button', { name: 'Stop dictation' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Listening')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Stop dictation' }));
@@ -416,7 +430,9 @@ describe('Message field', () => {
     state.dictation = { status: 503, detail: 'Speech recognition is not set up.' };
     renderKb({ world: state });
     await ready();
-    await user.click(screen.getByRole('button', { name: 'Dictate' }));
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const add = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(add.getByRole('button', { name: 'Dictate' }));
     await user.click(await screen.findByRole('button', { name: 'Stop dictation' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Dictation: Speech recognition is not set up.');
   });

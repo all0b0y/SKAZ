@@ -7,6 +7,7 @@ import { assertVisualPreflightFixture, createFakeBridge } from '../../test/fakeB
 import type { VisualPreflightFixture } from '../../test/fakeBridge';
 import { chatWorld } from '../../test/fixtures';
 import { renderKb } from '../../test/renderKb';
+import { addMaterial, chooseMaterial } from '../../test/addMaterial';
 
 const fileName = 'scan.pdf';
 const filePath = '/fixture/downloads/scan.pdf';
@@ -79,9 +80,8 @@ async function attachScan(user: ReturnType<typeof userEvent.setup>, source: 'pic
       dataTransfer: { types: ['Files'], files: [new File([header], fileName)] },
     });
   } else {
-    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
-    const menu = await screen.findByRole('listbox', { name: 'References' });
-    await user.click(within(menu).getByRole('option', { name: 'Add files…' }));
+    await chooseMaterial(user);
+    await addMaterial(user);
   }
 }
 

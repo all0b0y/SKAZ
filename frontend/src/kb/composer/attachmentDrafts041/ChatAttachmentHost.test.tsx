@@ -11,6 +11,7 @@ import { LOCAL_VIDEO_AUDIO_ONLY_NOTICE } from '../../materials/addItems';
 import { fragment } from '../../test/fakeKb';
 import { chatWorld } from '../../test/fixtures';
 import { renderKb } from '../../test/renderKb';
+import { addMaterial, chooseMaterial } from '../../test/addMaterial';
 import { ITEMS_MIME } from '../../ui/listSelection/dnd';
 
 function deferred<T>() {
@@ -65,11 +66,6 @@ async function openA(user: ReturnType<typeof userEvent.setup>) {
   const side = screen.getByRole('region', { name: 'Chats' });
   await user.click(await within(side).findByRole('button', { name: /Why is there a logarithm/ }));
   return side;
-}
-
-async function pickFiles(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
-  await user.click(within(await screen.findByRole('listbox', { name: 'References' })).getByRole('option', { name: 'Add files…' }));
 }
 
 const videoPrompt = (name: string) => screen.findByRole('group', { name: `Import audio from ${name}` });
@@ -160,9 +156,13 @@ describe('attachments in the production chat', () => {
     } else {
       fireEvent.input(editor(), { target: { innerHTML: caption } });
       if (source === 'picker') {
-        await pickFiles(user);
+        await chooseMaterial(user);
         expect(nativeIntake.importSelection).not.toHaveBeenCalled();
         await act(async () => choose.resolve({ accepted: selections, rejected: [] }));
+        const panel = screen.getByRole('dialog', { name: 'Add to the message' });
+        for (const file of selections) { expect(within(panel).getByText(file.name)).toBeVisible(); }
+        expect(nativeIntake.importSelection).not.toHaveBeenCalled();
+        await addMaterial(user);
       } else {
         const dataTransfer = dropData(...selections.map(({ name }) => name));
         fireEvent.dragEnter(conversation(), { dataTransfer });
@@ -380,8 +380,11 @@ describe('attachments in the production chat', () => {
     await user.click(screen.getByRole('tab', { name: /Why is there a logarithm/ }));
     expect(editor()).toHaveTextContent('Draft in A');
     expect(row()).toHaveTextContent('notes.docx');
-    await user.click(screen.getByRole('button', { name: /Close tab: Why is there a logarithm/ }));
+    const tab = screen.getByRole('tab', { name: /Why is there a logarithm/ });
+    await user.click(within(tab).getByRole('button', { name: /Close Why is there a logarithm/ }));
+    expect(screen.queryByRole('tab', { name: /Why is there a logarithm/ })).toBeNull();
     await act(() => services.chats.getState().reopenLastTab());
+    expect(screen.getByRole('tab', { name: /Why is there a logarithm/ })).toHaveAttribute('aria-selected', 'true');
     expect(editor()).toHaveTextContent('Draft in A');
     expect(row()).toHaveTextContent('notes.docx');
   });
@@ -458,7 +461,7 @@ describe('attachments in the production chat', () => {
     expect(screen.queryByRole('list', { name: 'Draft attachments' })).toBeNull();
   });
 
-  it('holds native picker selections until the user imports audio or dismisses the disclosure', async () => {
+  it.each(['mention', 'new material'] as const)('holds native picker selections from %s until the user imports audio or dismisses the disclosure', async (route) => {
     const user = userEvent.setup();
     const nativeIntake = nativeBridge();
     const picked = deferred<Awaited<ReturnType<NativeIntakeApi['chooseMaterialFiles']>>>();
@@ -466,11 +469,26 @@ describe('attachments in the production chat', () => {
     nativeIntake.importSelection.mockResolvedValue(speechAdded('chosen-audio'));
     const { fake, services } = renderKb({ world: chatWorld(), bridge: { nativeIntake } });
     const side = await openA(user);
-    await pickFiles(user);
-    await user.click(within(side).getByRole('button', { name: /Transformer paper review/ }));
+    const other = within(side).getByRole('button', { name: /Transformer paper review/ });
+    if (route === 'mention') {
+      // The @ picker attaches directly to the draft that opened it, even after switching tabs.
+      await user.click(editor());
+      await user.keyboard('@');
+      const options = await screen.findByRole('listbox', { name: 'References' });
+      await user.click(within(options).getByRole('option', { name: 'Add files…' }));
+      await user.click(other);
+    } else {
+      await chooseMaterial(user);
+    }
     await act(async () => picked.resolve({
       accepted: [speechSelection('skip.mp4', 'picker'), speechSelection('lecture.mp4', 'picker')], rejected: [],
     }));
+    if (route === 'new material') {
+      expect(nativeIntake.importSelection).not.toHaveBeenCalled();
+      await addMaterial(user);
+      await videoPrompt('skip.mp4');
+      await user.click(other);
+    }
     expect(nativeIntake.importSelection).not.toHaveBeenCalled();
     expect(screen.queryByText(LOCAL_VIDEO_AUDIO_ONLY_NOTICE)).toBeNull();
     await user.click(screen.getByRole('tab', { name: /Why is there a logarithm/ }));
@@ -526,7 +544,9 @@ describe('attachments in the production chat', () => {
     ]);
     const { fake } = renderKb({ world: chatWorld(), bridge: { chooseMaterialFiles } });
     await openA(user);
-    await pickFiles(user);
+    await chooseMaterial(user);
+    expect(fake.calls.some(({ method, path }) => method === 'POST' && path === '/kb/imports')).toBe(false);
+    await addMaterial(user);
     const prompt = within(await videoPrompt('legacy.MP4'));
     expect(prompt.getByText(LOCAL_VIDEO_AUDIO_ONLY_NOTICE)).toBeVisible();
     const speechImports = () => fake.calls.filter(({ method, path }) => method === 'POST' && path === '/kb/imports').map(({ body }) => body);

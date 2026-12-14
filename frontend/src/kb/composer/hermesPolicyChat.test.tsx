@@ -30,6 +30,15 @@ function policyWorld() {
   return world;
 }
 
+async function chooseCodex(user: ReturnType<typeof userEvent.setup>) {
+  const picker = within(await screen.findByRole('menu', { name: 'Agent and model' }));
+  const agents = within(picker.getByRole('group', { name: 'Agent' }));
+  await user.click(agents.getByRole('button', { name: 'Codex' }));
+  const models = within(picker.getByRole('group', { name: 'Model' }));
+  expect(await models.findByRole('button', { name: 'GPT-5.6-luna', pressed: true })).toBeVisible();
+  await user.keyboard('{Escape}');
+}
+
 it.each(['events', 'snapshot'] as const)('keeps only the owning draft on a Hermes refusal read from %s', async (source) => {
   const user = userEvent.setup();
   const { fake, services } = renderKb({ world: policyWorld() });
@@ -88,8 +97,7 @@ it.each(['events', 'snapshot'] as const)('keeps only the owning draft on a Herme
   expect(fake.calls.filter((c) => c.method === 'PATCH' && c.path === `/kb/chats/${id}`)).toHaveLength(0);
 
   await user.click(composer.getByRole('button', { name: 'Choose another agent' }));
-  const picker = within(await screen.findByRole('menu', { name: 'Agent and model' }));
-  await user.click(picker.getByRole('menuitemradio', { name: 'GPT-5.6-luna' }));
+  await chooseCodex(user);
   await waitFor(() => expect(screen.getByTestId('agent-picker')).toHaveAccessibleName(/GPT-5.6-luna/));
   expect(composer.getByRole('textbox', { name: 'Message' }).innerHTML).toBe(before);
   expect(posts()).toHaveLength(1);
@@ -238,8 +246,7 @@ it.each(['done', 'failed'] as const)('accepts NEXT during streaming and handles 
     expect(field().getByText('Test lecture')).toBeVisible();
     expect(editor()).toHaveTextContent(/First question\s*NEXT/);
     await user.click(field().getByRole('button', { name: 'Choose another agent' }));
-    await user.click(within(await screen.findByRole('menu', { name: 'Agent and model' }))
-      .getByRole('menuitemradio', { name: 'GPT-5.6-luna' }));
+    await chooseCodex(user);
     await waitFor(() => expect(screen.getByTestId('agent-picker')).toHaveAccessibleName(/GPT-5.6-luna/));
     expect(posts()).toHaveLength(1);
     await user.click(field().getByRole('button', { name: 'Send' }));

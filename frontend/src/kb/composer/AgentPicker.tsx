@@ -326,8 +326,9 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       )}
       {!settings && <Popover open={open} onClose={closePicker} anchorRef={anchor} placement="top-end"
         label="Agent and model" role="menu" className="pk" scope="window" glide={false} onKeyDown={moveFocus}>
-        <div className="pk-favs">
-          <span className="pk-favs__l">Favorites</span>
+        <div className="pk-favs" role={favoriteRows.length ? 'group' : undefined}
+          aria-label={favoriteRows.length ? 'Favorites' : undefined}>
+          <span className="pk-favs__l" aria-hidden="true">Favorites</span>
           {favoriteRows.map(({ agent, model }) => <button key={agent.id + model.id} className="pk-fav" aria-pressed={isChecked(agent.id, model.id)}
             onClick={() => pick(agent.id, model.id)} title={agent.name + ' · ' + modelName(model)}>
             <EngineBadge engine={agent.id} size={16} /><b>{modelName(model)}</b>
@@ -373,7 +374,8 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
                   return <Fragment key={key}>
                     {shown.length > 0 && <div className="pk-prov">{provider.label || agent.name}</div>}
                     {shown.map(m => <button key={m.id} className="pk-row pk-model" aria-pressed={isChecked(agent.id, m.id)}
-                      disabled={agent.state !== 'ready'} title={m.id + ' · ⇧Click: ' + (m.favorite ? 'Remove from favorites' : 'Add to favorites')}
+                      aria-label={modelName(m) + (m.visible ? '' : ', hidden')} disabled={agent.state !== 'ready'}
+                      title={m.id + (m.visible ? '' : ' · hidden') + ' · ⇧Click: ' + (m.favorite ? 'Remove from favorites' : 'Add to favorites')}
                       onClick={e => e.shiftKey ? star(agent.id, m) : pick(agent.id, m.id, true)}>
                       <span className="pk-ck" aria-hidden="true">{isChecked(agent.id, m.id) && <PaperIcon name="check" />}</span>
                       <span className="t"><b>{m.name || m.label}</b>{m.tag && <small>{m.tag}</small>}</span>

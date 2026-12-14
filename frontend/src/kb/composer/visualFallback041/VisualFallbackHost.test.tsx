@@ -317,6 +317,18 @@ async function openChat(user: ReturnType<typeof userEvent.setup>, titlePattern: 
   await user.click(await within(side).findByRole('button', { name: titlePattern }));
 }
 
+async function chooseVisualModel(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const menu = within(await screen.findByRole('menu', { name: 'Agent and model' }));
+  await user.click(menu.getByRole('button', { name: 'Search models' }));
+  await user.type(menu.getByRole('textbox', { name: 'Search models' }), name);
+  const models = within(menu.getByRole('group', { name: 'Model' }));
+  const target = models.getByRole('button', { name });
+  expect(target).toHaveAttribute('aria-pressed', 'false');
+  await user.click(target);
+  await waitFor(() => expect(target).toHaveAttribute('aria-pressed', 'true'));
+  await user.keyboard('{Escape}');
+}
+
 describe('VisualFallbackHost production wiring', () => {
   it.each([
     ['known', false],
@@ -436,8 +448,7 @@ describe('VisualFallbackHost production wiring', () => {
 
     // Click Choose a model -> opens AgentPicker without sending; switch to Sonnet 5.5 -> draft kept, no auto-submit
     await user.click(within(card).getByRole('button', { name: 'Choose a model' }));
-    const menu = await screen.findByRole('menu', { name: 'Agent and model' });
-    await user.click(within(menu).getByRole('menuitemradio', { name: /Sonnet 5\.5/ }));
+    await chooseVisualModel(user, 'Sonnet 5.5');
 
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Image unavailable' })).toBeNull());
     expect(sentBodies).toHaveLength(0);
@@ -748,8 +759,7 @@ describe('Visual admission ownership', () => {
     await waitFor(() => expect(pause.entered()).toBe(true));
 
     await user.click(screen.getByRole('button', { name: /Agent and model:/ }));
-    const menu = screen.getByRole('menu', { name: 'Agent and model' });
-    await user.click(within(menu).getByRole('menuitemradio', { name: /Claude Sonnet 4\.5/ }));
+    await chooseVisualModel(user, 'Claude Sonnet 4.5');
     await waitFor(() => expect(services.chats.getState().list.find((c) => c.id === 'c6')?.model)
       .toBe('anthropic/claude-sonnet-4-5'));
     await pause.release();
