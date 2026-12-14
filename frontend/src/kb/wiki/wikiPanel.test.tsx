@@ -13,6 +13,17 @@ async function wikiPanel() {
 }
 
 describe('Wiki panel: search, Index and Log (B20)', () => {
+  it('[feature:wiki.page] opens the catalogue on rail activation and reads a selected page on the full sheet', async () => {
+    const { services } = await wikiPanel();
+    const catalogue = within(await screen.findByRole('region', { name: 'Wiki catalogue' }));
+    expect(catalogue.getByRole('heading', { name: 'Wiki' })).toBeVisible();
+    fireEvent.click(await catalogue.findByRole('button', { name: 'Entropy' }));
+    const page = await screen.findByRole('complementary', { name: 'Document' });
+    expect(page).toHaveAttribute('data-state', 'expanded');
+    expect(await within(page).findByRole('heading', { name: 'Entropy' })).toBeVisible();
+    expect(services.ui.getState().center).toBe('wiki');
+  });
+
   it('searches titles and text through the index; ↑↓ move, Enter opens, Esc clears', async () => {
     const user = userEvent.setup();
     const { fake } = await wikiPanel();

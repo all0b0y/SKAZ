@@ -63,13 +63,13 @@ function CatalogueRow({ page, open }: { page: KbPageRef; open: () => void }) {
   </>;
 }
 
-function CatalogueSection({ kind, onClose }: { kind: PageSection; onClose: () => void }) {
+function CatalogueSection({ kind, onClose }: { kind: PageSection; onClose?: () => void }) {
   const revision = useLibrary((s) => s.revision);
   const data = useCatalogue(kind, revision, true);
   const openDocument = useUi((s) => s.openDocument);
   return <tbody>
     {data.rows.map((page) => <CatalogueRow key={page.id} page={page}
-      open={() => { onClose(); openDocument({ type: 'page', id: page.id }); }} />)}
+      open={() => { onClose?.(); openDocument({ type: 'page', id: page.id }); }} />)}
     {data.loading && <tr><td colSpan={3}><Spinner size="sm" label={`Reading ${KIND_LABEL[kind]}`} /></td></tr>}
     {data.error && <tr><td colSpan={3}><Banner tone="error" title={`Couldn’t load ${KIND_LABEL[kind]}.`}
       actions={<Button size="sm" onClick={data.reload}>Try again</Button>}>{data.error}</Banner></td></tr>}
@@ -78,21 +78,47 @@ function CatalogueSection({ kind, onClose }: { kind: PageSection; onClose: () =>
   </tbody>;
 }
 
+export function WikiOverview() {
+  const { client } = useServices();
+  const root = useLibrary(s => s.library?.root);
+  const revision = useLibrary(s => s.revision);
+  const { state } = useLoad(JSON.stringify([root, revision]), () => client.call('GET /kb/wiki/catalog/counts'));
+  const total = PAGE_SECTIONS.reduce((n, kind) => n + (state.value?.[kind] ?? 0), 0);
+  return <section aria-label="Wiki catalogue" data-pane="center" className="kb-center kb-section-home kb-wcatalog">
+    <div>
+      <h1>Wiki</h1>
+      {state.value && <p>{plural(total, 'page')}</p>}
+      <CatalogueTable counts={state.value ?? undefined} />
+    </div>
+  </section>;
+}
+
 export function Catalogue({ initial, onClose }: { initial?: PageSection; onClose: () => void }) {
-  const [selected, setSelected] = useState(initial);
   return <Modal open className="kb-wcatalog" title="All pages" onClose={onClose}>
+    <CatalogueTable initial={initial} onClose={onClose} />
+  </Modal>;
+}
+
+function CatalogueTable({ initial, onClose, counts }: {
+  initial?: PageSection; onClose?: () => void; counts?: Record<string, number>;
+}) {
+  const [selected, setSelected] = useState(initial);
+  const kinds = selected ? [selected] : PAGE_SECTIONS.filter(kind => !counts || counts[kind]);
+  return <>
     <div className="kb-wcatalog__kinds" role="group" aria-label="Kinds">
       <Button size="sm" aria-pressed={!selected} onClick={() => setSelected(undefined)}>All</Button>
       {PAGE_SECTIONS.map((kind) => <Button key={kind} size="sm" aria-pressed={selected === kind}
-        onClick={() => setSelected(kind)}>{KIND_LABEL[kind]}</Button>)}
+        aria-label={onClose ? undefined : 'Filter by ' + KIND_LABEL[kind]}
+        onClick={() => setSelected(kind)}>{KIND_LABEL[kind]}{counts && <span aria-hidden="true">{counts[kind] ?? 0}</span>}</Button>)}
     </div>
     <div className="kb-wcatalog__list">
       <table aria-label="Wiki pages" className="kb-wtable">
         <thead><tr><th>Page</th><th>Kind</th><th>Details</th></tr></thead>
-        {(selected ? [selected] : PAGE_SECTIONS).map((kind) => <CatalogueSection key={kind} kind={kind} onClose={onClose} />)}
+        {!kinds.length && <tbody><tr><td colSpan={3}>The wiki is empty. Add materials to start building it.</td></tr></tbody>}
+        {kinds.map((kind) => <CatalogueSection key={kind} kind={kind} onClose={onClose} />)}
       </table>
     </div>
-  </Modal>;
+  </>;
 }
 
 /** Report citation availability. A link or a quote alone cannot establish that a claim is true. */

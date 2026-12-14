@@ -204,7 +204,7 @@ function useRailMarkY(nav: RefObject<HTMLElement | null>, activeId: string | nul
  * Wiki section (v39).
  */
 export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideVisible?: boolean } = {}) {
-  const { prefs } = useServices();
+  const { prefs, ui } = useServices();
   const section = usePrefs((s) => s.section);
   const sideOpen = usePrefs((s) => s.sideOpen);
   const unread = useNotifications((s) => s.unread);
@@ -247,7 +247,18 @@ export function Rail({ onSection, sideVisible }: { onSection?: () => void; sideV
                 id={item.id} label={item.label} hint={badge > 0 ? `${badge} unread` : waits ? 'Waiting for you' : undefined} icon={item.icon} iconPlay={item.id === 'notifications' ? bellPlay : undefined} active={active} labels={labels}
                 ariaLabel={badge > 0 ? `${item.label}, ${badge} unread` : waits ? `${item.label}, waiting for you` : item.label}
                 attrs={{ 'aria-current': active ? 'page' : undefined }}
-                onClick={() => { prefs.getState().set({ section: item.id, sideOpen: true }); onSection?.(); }}
+                onClick={() => {
+                  prefs.getState().set({ section: item.id, sideOpen: true });
+                  const view = ui.getState();
+                  if (item.id === 'wiki' || item.id === 'study') {
+                    view.showCenter(item.id);
+                    if (view.docExpanded) { view.toggleDocExpanded(); }
+                  } else if (view.center === 'wiki' || view.center === 'study') {
+                    view.showCenter('chat');
+                    if (view.docExpanded) { view.toggleDocExpanded(); }
+                  }
+                  onSection?.();
+                }}
               >
                 {badge > 0 && <span className="kb-badge" aria-hidden="true">{badge > 99 ? '99+' : badge}</span>}
                 {waits && <span className="kb-dot kb-dot--waiting" aria-hidden="true" data-testid="chats-waiting-dot" />}

@@ -1,6 +1,9 @@
 import { AllChats } from '../chat/ChatList';
 import { ChatView } from '../chat/ChatView';
+import { WikiOverview } from '../wiki/WikiCatalogue';
+import { StudyOverview } from '../study/StudyOverview';
 import { useUi } from '../state/context';
+import './sectionOverview.css';
 
 /**
  * Centre column: the open chat or "All chats" over the whole centre (v16).
@@ -12,7 +15,9 @@ export function ChatCenter({ hidden }: { hidden: boolean }) {
   return (
     <>
       {view === 'allChats' && !hidden && <AllChats />}
-      <ChatView hidden={hidden || view === 'allChats'} />
+      {view === 'wiki' && !hidden && <WikiOverview />}
+      {view === 'study' && !hidden && <StudyOverview />}
+      <ChatView hidden={hidden || view !== 'chat'} />
     </>
   );
 }

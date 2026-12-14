@@ -67,7 +67,7 @@ export type RightView =
   | { kind: 'overview'; chatId: string };
 
 /** What the centre column shows: the open chat, or a full-width list (decisions v16, 25). */
-export type CenterView = 'chat' | 'allChats' | 'materials';
+export type CenterView = 'chat' | 'allChats' | 'materials' | 'wiki' | 'study';
 
 interface ReaderHistoryEntry {
   view: RightView;
@@ -163,8 +163,11 @@ export function createNavSlice(set: SetNav): NavState & NavActions {
   const show = (right: RightView, returnFocus?: ReaderFocusTarget) => (s: NavState): Partial<NavState> => ({
     right,
     docMaterialId: materialOf(right),
-    // Every reader open starts beside the chat. Other panels keep their own expansion behavior.
-    docExpanded: !isReader(right) && s.right?.kind === right.kind && s.docExpanded,
+    // Open a page from the catalogue or a review from Study across the reading area.
+    // Citations in chat keep their side-by-side layout.
+    docExpanded: ((s.center === 'wiki' || s.center === 'study') && right.kind === 'doc' && right.target.type === 'page')
+      || (s.center === 'study' && right.kind === 'study')
+      || (!isReader(right) && s.right?.kind === right.kind && s.docExpanded),
     docHistory: pushed(s, right, returnFocus),
   });
   return {

@@ -68,6 +68,23 @@ describe('Fake backend: the /kb/study-library routes', () => {
 });
 
 describe('Study section in the rail and side panel', () => {
+  it('[feature:study.cards] opens a real deck in the centre and starts a short review from the rail', async () => {
+    const user = userEvent.setup();
+    const { fake, services } = renderKb({ world: worldWithTests() });
+    const rail = within(await screen.findByRole('navigation', { name: 'Sections' }));
+    await user.click(rail.getByRole('button', { name: /^Study/ }));
+    const home = within(await screen.findByRole('region', { name: 'Study overview' }));
+    expect(await home.findByRole('heading', { name: 'Thermodynamics' })).toBeVisible();
+    expect(home.getByText('What is coming')).toBeVisible();
+    await user.click(home.getByRole('button', { name: 'Just 5 cards' }));
+    await waitFor(() => expect(services.ui.getState().right?.kind).toBe('study'));
+    expect(services.ui.getState().docExpanded).toBe(true);
+    expect(fake.calls.some(req => req.path === '/kb/study/decks/p-deck/study' && req.method === 'POST')).toBe(true);
+    await user.click(rail.getByRole('button', { name: /^Chats/ }));
+    expect(services.ui.getState().center).toBe('chat');
+    expect(services.ui.getState().docExpanded).toBe(false);
+  });
+
   it('switches from Wiki to Study via the rail item, persists the section, and keeps Study out of Wiki', async () => {
     const user = userEvent.setup();
     renderKb({ world: worldWithTests(), prefs: { section: 'wiki' } });

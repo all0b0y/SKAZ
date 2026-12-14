@@ -66,7 +66,7 @@ function Fold({ id, label, count, open, onToggle, children }: {
  * kept apart from the wiki's concept/note/analysis/folder pages. An archived test's questions and
  * mistakes stay with the agent; here it is only hidden.
  */
-function useShelfSection(kind: 'decks' | 'tests' | 'archived', root: string, revision: string, open: boolean) {
+export function useShelfSection(kind: 'decks' | 'tests' | 'archived', root: string, revision: string, open: boolean) {
   const { client } = useServices();
   return useCursorPage(JSON.stringify([root, kind]), revision, open,
     (cursor, limit) => client.call('GET /kb/study-library/section', { query: { section: kind, limit, ...cursor } }),
@@ -74,8 +74,9 @@ function useShelfSection(kind: 'decks' | 'tests' | 'archived', root: string, rev
 }
 
 export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) {
-  const { client } = useServices();
+  const { client, ui } = useServices();
   const root = useLibrary((s) => s.library?.root) ?? '';
+  const overview = useUi(s => s.center === 'study' && !s.docExpanded);
   const [creating, setCreating] = useState(false);
   const [decksOpen, setDecksOpen] = useState(true);
   const [testsOpen, setTestsOpen] = useState(true);
@@ -98,7 +99,12 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
     : <ul className="kb-list" aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
   return (
     <div className="kb-side__scroll">
-      <Button size="sm" icon="plus" onClick={() => setCreating(true)}>New deck</Button>
+      <button type="button" className={overview ? 'kb-row is-current' : 'kb-row'} aria-current={overview ? 'page' : undefined} onClick={() => {
+        const view = ui.getState();
+        view.showCenter('study');
+        if (view.docExpanded) { view.toggleDocExpanded(); }
+      }}>Overview</button>
+      {!overview && <Button size="sm" icon="plus" onClick={() => setCreating(true)}>New deck</Button>}
       {creating && <NewDeck onClose={() => setCreating(false)} />}
       <Fold id="deck" label="Decks" count={shelf?.decks ?? 0} open={decksOpen} onToggle={() => setDecksOpen(!decksOpen)}>
         {decksOpen && decks.loaded && list(decks.rows, 'deck', 'decks')}
