@@ -181,7 +181,7 @@ test('Settings → Recording & speech deletes the downloaded speech model after 
   await shoot('speech-model-deleted');
 
   // Codex: no sign-in in this fresh profile, so no Sign out — the button appears only when signed in.
-  await dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Accounts & keys' }).click();
+  await dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Agents & models' }).click();
   const codex = dialog.getByRole('group', { name: 'Codex' });
   await expect(codex.locator('.kb-status')).toBeVisible({ timeout: 30_000 });
   await expect(codex.getByRole('button', { name: 'Sign out' })).toHaveCount(0);

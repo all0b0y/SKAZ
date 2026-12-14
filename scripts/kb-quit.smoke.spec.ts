@@ -80,10 +80,17 @@ test(`closing the window keeps SKAZ running in the tray, off the screen within $
     expect(await windows(), 'the window should be hidden, not destroyed').toEqual([false]);
     expect(await backendPhase(page)).toBe('ready');
 
-    // The hint is recorded as shown wherever this system can show one, so it never comes back.
+    // A fresh profile writes tray.json only after showing the first-close hint. On systems
+    // without notifications it must leave the hint pending for a later close.
     const notifications = await app.evaluate(({ Notification }) => Notification.isSupported());
-    const prefs: unknown = JSON.parse(fs.readFileSync(path.join(profile, 'tray.json'), 'utf8'));
-    expect(prefs).toEqual({ closeQuits: false, hintShown: notifications });
+    const prefsFile = path.join(profile, 'tray.json');
+    expect(await page.evaluate(() => window.skaz.getCloseQuits!())).toBe(false);
+    if (notifications) {
+      const prefs: unknown = JSON.parse(fs.readFileSync(prefsFile, 'utf8'));
+      expect(prefs).toEqual({ closeQuits: false, hintShown: true });
+    } else {
+      expect(fs.existsSync(prefsFile)).toBe(false);
+    }
 
     // A Dock click brings it back; closing again hides again.
     await app.evaluate(({ app: main }) => { main.emit('activate'); });

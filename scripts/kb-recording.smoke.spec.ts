@@ -276,8 +276,8 @@ for (const outcome of ['acknowledged', 'quit-timeout'] as const) {
 
       // Continue the same recording through the material view (the old "Continue recording").
       await again.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Materials/ }).click();
-      const recent = again.getByRole('region', { name: 'Materials' }).getByRole('grid', { name: 'Recent' });
-      await recent.locator(`[data-sel-id="${materialId}"]`).getByRole('button', { name: /^Recording/ }).click();
+      const catalog = again.getByRole('region', { name: 'All materials' }).getByRole('grid', { name: 'Materials' });
+      await catalog.locator(`[data-sel-id="${materialId}"]`).getByRole('button', { name: /^Recording/ }).dblclick();
       const doc = again.getByRole('complementary', { name: 'Document' });
       await expect(doc.getByText('fixture', { exact: false }).first()).toBeVisible();
       await injectCapture(again, 'normal');

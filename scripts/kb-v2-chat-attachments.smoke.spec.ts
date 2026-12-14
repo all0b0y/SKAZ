@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
+import { createSmokeLibrary } from './kb-onboarding';
 import type { KbMaterialSummary } from '../frontend/src/api/kb/types.gen';
 import type {} from '../frontend/src/api/bridge';
 
@@ -16,13 +17,7 @@ test('V2 imports a disk-backed chat drop and a clipboard image through the nativ
     await page.waitForLoadState('domcontentloaded');
     await expect.poll(() => page.evaluate(async () => (await window.skaz.getBackendStatus()).phase),
       { timeout: 60_000 }).toBe('ready');
-    const dialog = page.getByRole('dialog', { name: 'Welcome to SKAZ' });
-    await dialog.getByRole('button', { name: 'Next' }).click();
-    await dialog.getByRole('button', { name: 'Skip' }).click();
-    await dialog.getByRole('button', { name: 'Skip' }).click();
-    await dialog.getByRole('button', { name: 'Create library' }).click();
-    await dialog.getByRole('button', { name: 'Open SKAZ' }).click();
-    await expect(dialog).toHaveCount(0);
+    await createSmokeLibrary(page);
 
     const chats = page.getByRole('region', { name: 'Chats', exact: true });
     if (!await chats.isVisible()) { await page.getByRole('button', { name: 'Chats', exact: true }).first().click(); }
@@ -44,10 +39,12 @@ test('V2 imports a disk-backed chat drop and a clipboard image through the nativ
     const pngBefore = hash(originalPng);
     copyFileSync(originalDocx, docx);
     expect(hash(docx)).toBe(docxBefore);
-    const box = await log.boundingBox();
+    await expect(log).toBeVisible();
+    // The home heading overlays the empty conversation. Drop on the message field itself.
+    const box = await editor.boundingBox();
     if (!box) { throw new Error('The draft drop surface is not visible.'); }
     const x = Math.round(box.x + box.width / 2);
-    const y = Math.round(box.y + box.height / 3);
+    const y = Math.round(box.y + box.height / 2);
     // CDP creates a genuine Chromium disk-backed File. The production chat does the drop handling.
     const drag = { x, y, data: { items: [], files: [docx], dragOperationsMask: 1 } };
     const cdp = await page.context().newCDPSession(page);

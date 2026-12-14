@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { launchIsolatedSmoke } from './isolatedSmoke';
+import { createSmokeLibrary } from './kb-onboarding';
 import type { MaterialIntakeBatch } from '../frontend/src/api/bridge';
 import type { Dialog } from 'electron';
 
@@ -50,16 +51,7 @@ test.beforeAll(async () => {
     { timeout: 60_000 }).toBe('ready');
   await expect(page.locator('html[data-kb-ui]')).toHaveCount(1, { timeout: 30_000 });
 
-  // Complete first-launch onboarding into the isolated profile library.
-  const dialog = page.getByRole('dialog', { name: 'Welcome to SKAZ' });
-  await expect(dialog).toBeVisible({ timeout: 30_000 });
-  await dialog.getByRole('button', { name: 'Next' }).click();
-  await dialog.getByRole('button', { name: 'Skip' }).click();
-  await dialog.getByRole('button', { name: 'Skip' }).click();
-  await dialog.getByRole('button', { name: 'Create library' }).click();
-  await expect(dialog.getByRole('heading', { name: 'Ready to start' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Open SKAZ' }).click();
-  await expect(dialog).toHaveCount(0);
+  await createSmokeLibrary(page);
 });
 
 test.afterAll(async () => {
@@ -191,8 +183,8 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   expect(spoofedDrop).toEqual({ accepted: [], rejected: [] });
 
   // 4. Real CDP file drop onto AddMaterialModal drop zone exercises Chromium File -> preload webUtils.getPathForFile -> main.
-  await page.getByRole('button', { name: 'Materials' }).click();
-  await page.getByRole('button', { name: 'Add material' }).click();
+  const addMaterial = page.getByTestId('titlebar').getByRole('button', { name: 'Material', exact: true });
+  await addMaterial.click();
   const addDialog = page.getByTestId('add-material-dialog');
   await expect(addDialog).toBeVisible();
   const dropZone = addDialog.getByTestId('drop-zone');
@@ -307,7 +299,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   });
 
   // 8. Verify AllMaterials filters + MaterialView rendering for both imported DOCX and HEIC in the real window.
-  await page.getByTestId('all-materials').click();
+  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: /^Materials/ }).click();
   const center = page.getByRole('region', { name: 'All materials' });
   await expect(center).toBeVisible();
   await expect(center.getByRole('button', { name: 'Lecture Notes - KV Cache' })).toBeVisible({ timeout: 15_000 });
@@ -322,7 +314,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   await expect(center.getByRole('button', { name: 'Lecture Notes - KV Cache' })).toHaveCount(0);
 
   // Open HEIC image material in MaterialView
-  await center.getByRole('button', { name: 'sample-chart' }).click();
+  await center.getByRole('button', { name: 'sample-chart' }).dblclick();
   const docPanel = page.getByRole('complementary', { name: 'Document' });
   await expect(docPanel.getByRole('heading', { level: 2, name: 'sample-chart' })).toBeVisible();
   await expect(docPanel.getByText('Image saved')).toBeVisible();
@@ -335,7 +327,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
 
   // Open DOCX material in MaterialView
   await center.getByRole('radio', { name: 'Documents' }).click();
-  await center.getByRole('button', { name: 'Lecture Notes - KV Cache' }).click();
+  await center.getByRole('button', { name: 'Lecture Notes - KV Cache' }).dblclick();
   await expect(docPanel.getByRole('heading', { level: 2, name: 'Lecture Notes - KV Cache' })).toBeVisible();
   await expect(docPanel.getByText('Text extracted')).toBeVisible();
   await expect(docPanel.getByRole('button', { name: 'Add to wiki' })).toBeEnabled();
@@ -364,7 +356,7 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
   const directPngId = directBatch.accepted[1].selectionId;
   expect((await page.evaluate((id) => window.skaz.nativeIntake!.imagePreview(id), directPngId)).ok).toBe(true);
 
-  await page.getByRole('button', { name: 'Add material' }).click();
+  await addMaterial.click();
   const editDialog = page.getByTestId('add-material-dialog');
   await expect(editDialog).toBeVisible();
   await editDialog.getByRole('button', { name: 'choose on the computer' }).click();
@@ -402,6 +394,6 @@ test('verifies context-isolated preload boundary, cancellation, stubbed OS picku
 
   await center.getByRole('radio', { name: 'Documents' }).click();
   await expect(center.getByRole('button', { name: 'editable-v1' })).toBeVisible({ timeout: 15_000 });
-  await center.getByRole('button', { name: 'editable-v1' }).click();
+  await center.getByRole('button', { name: 'editable-v1' }).dblclick();
   await expect(docPanel).toContainText('Bravo version');
 });

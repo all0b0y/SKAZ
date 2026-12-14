@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { launchIsolatedSmoke } from './isolatedSmoke';
+import { createSmokeLibrary } from './kb-onboarding';
 import type {} from '../frontend/src/api/bridge';
 
 const instruction = 'When introducing a term, give one example.';
@@ -32,13 +33,7 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
   let close: (() => Promise<void>) | undefined = first.close;
   try {
     let page = await first.app.firstWindow();
-    const welcome = page.getByRole('dialog', { name: 'Welcome to SKAZ' });
-    await welcome.getByRole('button', { name: 'Next' }).click();
-    await welcome.getByRole('button', { name: 'Skip' }).click();
-    await welcome.getByRole('button', { name: 'Skip' }).click();
-    await welcome.getByRole('button', { name: 'Create library' }).click();
-    await welcome.getByRole('button', { name: 'Open SKAZ' }).click();
-    await expect(welcome).toHaveCount(0);
+    await createSmokeLibrary(page);
 
     await first.close();
     close = undefined;
@@ -64,7 +59,7 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
 
     await page.keyboard.press('Meta+,');
     const settings = page.getByRole('dialog', { name: 'Settings' });
-    await settings.getByRole('button', { name: 'Me', exact: true }).click();
+    await settings.getByRole('button', { name: 'ME Graph', exact: true }).click();
     await expect(settings.getByRole('heading', { name: 'What you told me' })).toBeVisible();
     await expect(settings.getByRole('heading', { name: 'Patterns' })).toBeVisible();
 
@@ -77,7 +72,8 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     await expect(study).not.toBeChecked();
     await expect(chat).toBeChecked();
 
-    await settings.getByRole('button', { name: 'Add entry' }).click();
+    const addEntry = settings.getByRole('region', { name: 'What you told me' }).getByRole('button', { name: 'Add', exact: true });
+    await addEntry.click();
     await settings.getByRole('textbox', { name: 'Instruction or fact' }).fill(instruction);
     await settings.getByRole('combobox', { name: 'Applies in' }).selectOption('chat');
     await settings.getByRole('button', { name: 'Save', exact: true }).click();
@@ -113,7 +109,7 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     }
 
     const opposite = 'When introducing a term, skip examples.';
-    await settings.getByRole('button', { name: 'Add entry' }).click();
+    await addEntry.click();
     await settings.getByRole('textbox', { name: 'Instruction or fact' }).fill(opposite);
     await settings.getByRole('combobox', { name: 'Applies in' }).selectOption('chat');
     await settings.getByRole('button', { name: 'Save', exact: true }).click();
