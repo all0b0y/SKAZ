@@ -1,15 +1,20 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { isElement } from '../../lib/isDom';
 import type { ReactNode } from 'react';
-import { AnimatePresence, m } from 'motion/react';
-import { Button, Icon, Modal, PathText } from '../ui';
-import { EXIT, SPRING_LARGE } from '../ui/motion';
-import { useAgents, useLibrary, useServices, useSettings } from '../state/context';
+import { useReducedMotion } from '../ui/motionLevel';
+import { PaperControls } from '../ui/Controls';
+import { PaperIcon } from '../paper/Icon';
+import { EngineBadge } from '../ui/EngineBadge';
+import { PaperDemo, WelcomeArt, ease, stagger } from './PaperDemo';
+import { Button, Modal, PathText } from '../ui';
+
+import { useAgents, usePrefs, useLibrary, useServices, useSettings } from '../state/context';
 import type { KbAgents, KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
 import { NewCardsRow } from '../study/StudySettingsRow';
 import { DefaultAgentRow, WikiLanguageRow, WikiSwitchRow } from '../settings/LiveRows';
 import { ObsidianRow } from '../document/fileActions';
 import { AgentCards } from '../settings/AgentCard';
+import { AgentRow } from '../settings/LiveRows';
 import { AsrRow, KeyRow, LocalWhisperRow, SonioxConsentRow, SpeechLanguagesRow, TranslationRow } from '../settings/LiveRows';
 import { LibraryPlace, useLibraryChoice } from './LibraryStep';
 import { StepArt } from './StepArt';
@@ -21,16 +26,15 @@ const SHORT: ReadonlyArray<Step> = ['agent', 'summary'];
 const LABELS: Record<Step, string> = {
   lang: 'Ask', agent: 'Who answers', library: 'Your sources', speech: 'Listen & remember', summary: 'Ready',
 };
-const TIPS: Record<Step, string> = {
-  lang: 'Type @ to give the agent a paper, a wiki page or a deck. Open the source numbers to check an answer.',
-  agent: 'Choose the agent, model and effort below the message field. You can switch in any chat.',
-  library: 'Drop papers, books, links or recordings. SKAZ reads them into a wiki of plain .md files.',
-  speech: 'Cards come from what you read. Start with a few new cards each day.',
-  summary: 'Everything here can be changed later in Settings.',
+const TITLE:Record<Step,[string,string]>={
+  lang:['Ask your library','Questions go to an agent that reads your papers, not the whole internet. Answers cite the page.'],
+  agent:['Choose who answers','SKAZ works with the agents you already use. Sign in to one; the rest can wait.'],
+  library:['Bring your sources','Everything stays in one folder you own. Nothing is uploaded unless you say so.'],
+  speech:['Listen and remember','Record lectures, then keep what matters with short daily cards.'],
+  summary:['You are set','Here is what SKAZ will use. You can change any of it in Settings.'],
 };
-
-function Heading({ id, children }: { id: string; children: ReactNode }) {
-  return <h2 id={id} className="kb-ob__title">{children}</h2>;
+function TourRow({label,hint,children,wide=false}:{label:string;hint?:string;children:ReactNode;wide?:boolean}){
+  return <div className={'set-row'+(wide?' is-wide':'')}><div className="set-row__l"><b>{label}</b>{hint&&<small>{hint}</small>}</div><div className="set-row__c">{children}</div></div>;
 }
 
 export interface StatusLine {
@@ -55,7 +59,7 @@ function buildSummaryLines(
   const ready = agents?.agents.filter((a) => a.state === 'ready') ?? [];
   const chosen = agents?.agents.find((a) => a.id === agents.default);
   const agent: StatusLine = !agents
-    ? { label: 'Chat and wiki', tone: 'warn', text: 'Agents couldn’t be checked — see Settings → Accounts & keys' }
+    ? { label: 'Chat and wiki', tone: 'warn', text: 'Agents couldn’t be checked — see Settings → Agents & models' }
     : chosen?.state === 'ready'
       ? { label: 'Chat and wiki', tone: 'ok', text: `${chosen.name}${chosen.version ? ` ${chosen.version}` : ''}` }
       : ready.length
@@ -97,7 +101,29 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const agents = useAgents((s) => s.agents);
   const speechSettings = useSettings((s) => s.speech.value);
   const keys = useSettings((s) => s.keys.value);
-  const { settings } = useServices();
+  const { settings, ui, prefs,bridge, agents:agentStore } = useServices();
+  useEffect(()=>{if(open&&step==='agent'&&!bridge.bbProvider){agentStore.getState().autoCheck('open');}},[agentStore,open,step,bridge]);
+  const animals=usePrefs(s=>s.animals);
+  const still=useReducedMotion();
+  const dir=useRef(1);
+  const changing=useRef(false);
+  const go=(to:number)=>{
+    if(changing.current || to===index || choice.busy){return;}
+    dir.current=Math.sign(to-index);
+    const old=stepView.current?.querySelector('.o50-step');
+    const finish=()=>{changing.current=false;setIndex(to);};
+    if(!still&&old?.animate){
+      changing.current=true;
+      old.animate([{opacity:1,transform:'none'},{opacity:0,transform:`translateX(${-dir.current*30}px)`,filter:'blur(3px)'}],
+        {duration:160,easing:'ease-in',fill:'forwards'}).finished.then(finish,finish);
+    }else{finish();}
+  };
+  useEffect(()=>{
+    const box=stepView.current;
+    if(!box||still||path==='welcome'){return;}
+    box.querySelector('.o50-step')?.animate?.([{opacity:0,transform:`translateX(${dir.current*40}px)`,filter:'blur(4px)'},{opacity:1,transform:'none',filter:'blur(0)'}],{duration:380,easing:ease});
+    stagger(box,'.o50-r .set-row,.o50-r .o50-sum li',6,.04,8,2);
+  },[index,path,still]);
   useEffect(() => {
     if (!open) {
       return;
@@ -107,14 +133,12 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
     void settings.getState().loadKeys();
   }, [open, settings]);
 
-  const next = () => setIndex((i) => Math.min(steps.length - 1, i + 1));
+  const next = () => go(Math.min(steps.length-1,index+1));
   const back = () => {
     if (index === 0) { setPath('welcome'); }
-    else { setIndex(index - 1); }
+    else { go(index-1); }
   };
   const lines = buildSummaryLines(library, agents, { settings: speechSettings, keys });
-  const [recordingLine, agentLine, libraryLine] = lines;
-  const tones: [SummaryTone, SummaryTone, SummaryTone] = [recordingLine.tone, agentLine.tone, libraryLine.tone];
   const libReady = library?.state === 'ready';
 
   const primary = async () => {
@@ -127,171 +151,81 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
     }
     next();
   };
-  const primaryLabel = step === 'summary' ? 'Open SKAZ' : step === 'library' && !libReady ? 'Create library' : 'Next';
-
-  return (
-    <Modal open={open} onClose={onFinish} title="Welcome to SKAZ" bare scrim="strong" dismissOnScrim={false}
-      dismissOnEscape={!choice.busy} className="kb-ob kb-ob--tour" testId="onboarding" pane="onboarding">
-      {path === 'welcome' ? (
-        <div className="kb-ob__welcome">
-          <div className="empty__art p50" data-perch="auto" data-size="15" data-cell="5" aria-hidden="true" />
-          <h1>Welcome to SKAZ</h1>
-          <p>A study notebook that reads your sources with you. A short tour sets it up as you go — about two minutes.</p>
-          <div>
-            <Button variant="fill" onClick={() => start('tour')}>Show me how</Button>
-            <Button variant="outline" onClick={() => start('short')}>Skip — just sign in</Button>
-          </div>
+  const signed=agents?.agents.filter(a=>a.state==='ready')??[];
+  const primaryLabel=step==='summary'?'Start using SKAZ':step==='agent'&&!signed.length?'Later':step==='library'&&!libReady?'Create library':'Next';
+  const welcome=path==='welcome';
+  const list=bridge.bbProvider?(['codex','hermes','opencode'] as const):agents?.agents.map(a=>a.id);
+  const add=async()=>{
+    if(libReady||await choice.connect()){ui.getState().setAddMaterialOpen(true);}
+  };
+  return <Modal open={open} onClose={onFinish} title="Welcome to SKAZ" bare scrim="strong" dismissOnScrim={false}
+      dismissOnEscape={!choice.busy} className="o50-shell" testId="onboarding" pane="onboarding">
+    <PaperControls.Provider value={true}><div className="o50" ref={stepView} tabIndex={-1} onKeyDown={event=>{
+      if (event.defaultPrevented||event.altKey||event.metaKey||event.ctrlKey||choice.busy||
+          isElement(event.target)&&event.target.closest('input,textarea,select,[role=radio],[contenteditable=true]')){return;}
+      if(welcome){if(event.key==='Enter'&&event.target===event.currentTarget){start('tour');}return;}
+      if(event.key==='ArrowLeft'){event.preventDefault();back();}
+      if(event.key==='ArrowRight'){event.preventDefault();next();}
+    }}>
+    <header className="o50-top" hidden={welcome}><span className="o50-brand">SKAZ</span>
+      <div className="o50-bar"><div className="o50-seg seg" role="tablist" aria-label="Setup steps">
+        {steps.map((s,i)=><button key={s} role="tab" data-step={s} aria-selected={i===index} aria-label={path==='short'&&s==='agent'?'Sign in':LABELS[s]} data-done={i<index?'':undefined}
+          disabled={choice.busy} onClick={()=>go(i)}><span className="tnum">{i+1}</span>{path==='short'&&s==='agent'?'Sign in':LABELS[s]}</button>)}
+      </div></div>
+      <button className="btn ghost sm" disabled={choice.busy} onClick={()=>path==='tour'?onFinish():start('tour')}>{path==='tour'?'Skip the tour':'Take the tour'}</button>
+    </header>
+    <div className="o50__in">{welcome?<div className="o50-w">
+      <WelcomeArt/><h1>Welcome to SKAZ</h1>
+      <p>A study notebook that reads your sources with you. A short tour sets it up as you go — about two minutes.</p>
+      <div className="o50-w__acts"><button className="btn fill lg" autoFocus aria-label="Show me how" onClick={()=>start('tour')}>Show me how<kbd>↵</kbd></button>
+        <button className="btn line lg" onClick={()=>start('short')}>Skip — just sign in</button></div>
+      <small className="o50-w__f">Nothing is sent anywhere until you choose an agent.</small>
+    </div>:<>
+      <div className="o50-step" key={step} role="group" aria-labelledby={titleId} data-step={step}>
+        <div className="o50-l" data-art={step} data-still={!!still}><PaperDemo step={step}/></div>
+        <div className="o50-r"><h2 id={titleId}>{TITLE[step][0]}</h2><p className="o50-lead">{TITLE[step][1]}</p>
+        {step==='lang'&&<div className="set-list">
+          <TourRow label="I write in"><span>English</span></TourRow>
+          <TourRow label="Wiki language" hint="Original terms stay in brackets"><WikiLanguageRow/></TourRow>
+          <TourRow label="Speech languages" wide><SpeechLanguagesRow labelledBy={titleId}/></TourRow>
+          <TourRow label="Default translation"><TranslationRow optionPrefix="into "/></TourRow>
+        </div>}
+        {step==='agent'&&<>
+          <div className="set-list o50-agents">{!list&&<AgentCards/>}{list?.map(id=><div className="set-row" data-agent={id} key={id}>
+            <div className="set-row__l a50__who"><EngineBadge engine={id}/><span><b>{agents?.agents.find(a=>a.id===id)?.name??({codex:'Codex',hermes:'Hermes Agent',claude_code:'Claude Code',opencode:'OpenCode'})[id]}</b></span></div>
+            <div className="set-row__c"><AgentRow engine={id}/></div></div>)}
+            {agents&&<TourRow label="Who answers" wide><DefaultAgentRow label="Who answers"/></TourRow>}
+          </div><p className="o50-note">One agent is enough to start. Others can wait.</p>
+          <div className="set-list o51-keys"><TourRow label="OpenRouter key" hint="Optional · other models for Hermes Agent and OpenCode, and for wiki jobs if you choose. Kept in the system keychain." wide><KeyRow provider="openrouter" inline/></TourRow></div>
+        </>}
+        {step==='library'&&<div className="set-list">
+          <LibraryPlace base={choice.base} setBase={choice.setBase} error={choice.error}/>
+          {libReady&&<TourRow label="Open it in Obsidian too" hint="The folder works as a vault"><ObsidianRow/></TourRow>}
+          <TourRow label="New files go into the wiki" hint="Or add them one by one"><WikiSwitchRow field="auto_add_files_links" label="New files go into the wiki"/></TourRow>
+          <TourRow label="Add your first material"><button className="btn line sm" disabled={choice.busy} onClick={()=>void add()}>Choose files…</button></TourRow>
+        </div>}
+        {step==='speech'&&<div className="set-list">
+          <TourRow label="Recognise speech with" hint="Recordings and live translation" wide><AsrRow label="Service"/></TourRow>
+          {speechSettings?.provider==='local_whisper'?<TourRow label="Speech model" wide><LocalWhisperRow offerDownload/></TourRow>:<>
+            <TourRow label="Soniox API key" wide hint="From your Soniox account. Kept in the system keychain."><KeyRow provider="soniox" inline/></TourRow>
+            <TourRow label="Send audio to Soniox" wide><SonioxConsentRow label="Send audio to Soniox"/></TourRow>
+          </>}
+          <TourRow label="New cards a day" hint="Fewer is fine"><NewCardsRow label="New cards a day"/></TourRow>
+          <TourRow label="Animals" hint="On the home screen, empty pages and in Study"><button className="switch" role="switch" aria-label="Animals" aria-checked={animals} onClick={()=>prefs.getState().set({animals:!animals})}/></TourRow>
+        </div>}
+        {step==='summary'&&<ul className="o50-sum">
+          {lines.map(line=><li key={line.label} data-tone={line.tone}><b>{line.label}</b><span>{line.label==='Library'&&line.tone==='ok'?<PathText path={line.text}/>:line.text}</span></li>)}
+          <li><b>Keys</b><span>{keys?.providers.filter(p=>p.configured).map(p=>p.id).join(', ')||'None yet — add them later in Settings'}</span></li>
+        </ul>}
         </div>
-      ) : (
-      <div ref={stepView} tabIndex={-1} className="kb-ob__tour" onKeyDown={(event) => {
-        if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || choice.busy ||
-          isElement(event.target) && event.target.closest('input, textarea, select, [role="radio"], [contenteditable="true"]')) { return; }
-        if (event.key === 'ArrowLeft') { event.preventDefault(); back(); }
-        if (event.key === 'ArrowRight') { event.preventDefault(); next(); }
-      }}>
-      <header>
-        <strong>SKAZ</strong>
-        <ol className="kb-ob__steps" aria-label="Setup steps">
-          {steps.map((s, i) => (
-            <li key={s} className={`kb-ob__step${i === index ? ' is-current' : i < index ? ' is-done' : ''}`}
-              aria-current={i === index ? 'step' : undefined} data-step={s}>
-              <button type="button" disabled={choice.busy} onClick={() => setIndex(i)}>
-                <span className="kb-ob__num" aria-hidden="true">{i + 1}</span>
-                {path === 'short' && s === 'agent' ? 'Sign in' : LABELS[s]}
-              </button>
-            </li>
-          ))}
-        </ol>
-        {path === 'tour'
-          ? <Button size="sm" variant="quiet" onClick={onFinish}>Skip the tour</Button>
-          : <Button size="sm" variant="quiet" onClick={() => start('tour')}>Take the tour</Button>}
-      </header>
-      <div className="kb-ob__body" role="group" aria-labelledby={titleId} data-step={step}>
-        <AnimatePresence mode="popLayout" initial={false}>
-          <m.div key={step} className="kb-ob__pane"
-            initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0, transition: SPRING_LARGE }}
-            exit={{ opacity: 0, transition: EXIT }}>
-            <div className="kb-ob__demo">
-              <StepArt step={step} tones={tones} />
-              <p>{TIPS[step]}</p>
-            </div>
-            <div className="kb-ob__setup">
-            {step === 'lang' && (
-              <>
-                <Heading id={titleId}>Which languages do you hear?</Heading>
-                <p className="kb-ob__lead">A hint for speech recognition. You can change it in Settings.</p>
-                <SpeechLanguagesRow labelledBy={titleId} />
-                <div className="kb-srow">
-                  <div className="kb-srow__text">Wiki language</div>
-                  <div className="kb-srow__control"><WikiLanguageRow /></div>
-                </div>
-                <div className="kb-srow">
-                  <div className="kb-srow__text"><div className="kb-srow__label">Default translation</div></div>
-                  <div className="kb-srow__control"><TranslationRow optionPrefix="into " /></div>
-                </div>
-              </>
-            )}
-            {step === 'agent' && (
-              <>
-                <Heading id={titleId}>Choose an agent</Heading>
-                <p className="kb-ob__lead">
-                  The agent answers in chat and builds the wiki. It works through your own account; you can change it in Settings.
-                </p>
-                <AgentCards />
-                {agents && <div className="kb-srow">
-                  <div className="kb-srow__text">Who answers</div>
-                  <div className="kb-srow__control"><DefaultAgentRow label="Who answers" /></div>
-                </div>}
-                <div className="kb-srow">
-                  <div className="kb-srow__text">OpenRouter key</div>
-                  <div className="kb-srow__control"><KeyRow provider="openrouter" /></div>
-                </div>
-                <p className="kb-ob__small">Without an agent, recording and materials work; chat and wiki wait for one.</p>
-              </>
-            )}
-            {step === 'speech' && (
-              <>
-                <Heading id={titleId}>How should speech be recognised?</Heading>
-                <p className="kb-ob__lead">Soniox: live recording with translation, needs a key, audio goes to Soniox. On this computer: no internet, slower, no live translation.</p>
-                <div className="kb-srow">
-                  <div className="kb-srow__text">New cards a day</div>
-                  <div className="kb-srow__control"><NewCardsRow label="New cards a day" /></div>
-                </div>
-                <div className="kb-srow">
-                  <div className="kb-srow__text"><div className="kb-srow__label">Service</div></div>
-                  <div className="kb-srow__control"><AsrRow label="Service" /></div>
-                </div>
-                {speechSettings?.provider === 'local_whisper' ? (
-                  <div className="kb-srow">
-                    <div className="kb-srow__text"><div className="kb-srow__label">Speech model</div></div>
-                    <div className="kb-srow__control"><LocalWhisperRow offerDownload /></div>
-                  </div>
-                ) : (
-                  <>
-                    <div className="kb-srow">
-                      <div className="kb-srow__text"><div className="kb-srow__label">Soniox key</div></div>
-                      <div className="kb-srow__control"><KeyRow provider="soniox" /></div>
-                    </div>
-                    {/* The consent is asked here, with what goes where (QA A12); choosing Soniox never gives it. */}
-                    <div className="kb-srow">
-                      <div className="kb-srow__text"><div className="kb-srow__label">Send audio to Soniox</div></div>
-                      <div className="kb-srow__control"><SonioxConsentRow label="Send audio to Soniox" /></div>
-                    </div>
-                  </>
-                )}
-              </>
-            )}
-            {step === 'library' && (
-              <>
-                <Heading id={titleId}>Where should the library live?</Heading>
-                <p className="kb-ob__lead">Materials and wiki are plain .md files. The folder can be opened in Obsidian.</p>
-                <LibraryPlace base={choice.base} setBase={choice.setBase} error={choice.error} />
-                {libReady && <div className="kb-srow">
-                  <div className="kb-srow__text">Open it in Obsidian too</div>
-                  <div className="kb-srow__control"><ObsidianRow /></div>
-                </div>}
-                <div className="kb-srow">
-                  <div className="kb-srow__text">New files go into the wiki</div>
-                  <div className="kb-srow__control">
-                    <WikiSwitchRow field="auto_add_files_links" label="New files go into the wiki" />
-                  </div>
-                </div>
-              </>
-            )}
-            {step === 'summary' && (
-              <>
-                <Heading id={titleId}>Ready to start</Heading>
-                <ul className="kb-ob__summary">
-                  {lines.map((line) => (
-                    <li key={line.label} className="kb-srow" data-tone={line.tone}>
-                      <div className="kb-srow__text"><div className="kb-srow__label">{line.label}</div></div>
-                      <div className="kb-srow__control">
-                        <span className={`kb-status kb-status--${line.tone}`}>
-                          <Icon name={line.tone === 'ok' ? 'check' : line.tone === 'err' ? 'error' : 'warning'} size={13} />
-                          {line.label === 'Library' && line.tone === 'ok' ? <PathText path={line.text} /> : line.text}
-                        </span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-                <p className="kb-ob__small">What isn’t connected can be set up later in Settings.</p>
-              </>
-            )}
-            </div>
-          </m.div>
-        </AnimatePresence>
       </div>
-      <footer className="kb-ob__foot">
-        <Button variant="quiet" disabled={choice.busy} onClick={back}>Back</Button>
-        <span className="kb-ob__spacer" />
-        <small>← → move · Esc skips the tour</small>
-        <span className="kb-ob__spacer" />
-        {step !== 'lang' && step !== 'summary' && <Button variant="quiet" disabled={choice.busy} onClick={next}>Skip</Button>}
-        <Button variant="fill" busy={choice.busy} onClick={() => void primary()}>{primaryLabel}</Button>
+      <footer className="o50-nav">{index>0?<button className="btn ghost" disabled={choice.busy} onClick={back}><PaperIcon name="arrow-left"/>Back</button>:<span/>}
+        <span className="o50-keys"><kbd>←</kbd><kbd>→</kbd> move · <kbd>esc</kbd> skip</span>
+        <div>{(step==='library'&&!libReady||step==='agent'&&signed.length>0||step==='speech')&&<button className="btn ghost" disabled={choice.busy} onClick={next}>Skip</button>}
+          <button className="btn fill" disabled={choice.busy} onClick={()=>void primary()}>{primaryLabel}{step!=='summary'&&<PaperIcon name="arrow-right"/>}</button></div>
       </footer>
-      </div>)}
-    </Modal>
-  );
+    </>}</div></div></PaperControls.Provider>
+  </Modal>;
 }
 
 /** "Library isn't connected" → the library step of first launch, on its own. */

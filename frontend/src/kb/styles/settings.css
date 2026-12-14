@@ -396,7 +396,3 @@ button.kb-hchip:hover:not(:disabled) { background: var(--kb-accent-soft); }
 .kb-swatch--base::before, .kb-swatch--base::after { content: ''; position: absolute; inset: 0; background: var(--kb-bg); }
 .kb-swatch--base::before { color-scheme: light; }
 .kb-swatch--base::after { color-scheme: dark; clip-path: polygon(85% 0, 100% 0, 100% 100%, 15% 100%); }
-
-.kb-card-limit { display: inline-flex; align-items: center; gap: var(--kb-sp-4); }
-.kb-card-limit input { text-align: center; font-variant-numeric: tabular-nums; }
-.kb-card-limit input::-webkit-inner-spin-button { appearance: none; }

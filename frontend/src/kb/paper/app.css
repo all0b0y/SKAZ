@@ -116,3 +116,21 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 
 .set-row :is(.s51-me__in,.s51-ms,.kb-tools-detail) {grid-column:1/-1;}
 .set-row .set-row__l {overflow-wrap:anywhere;}
+
+.dialog.kb-modal.o50-shell { width:100vw; height:100vh; max-width:none; max-height:none; padding:0; border:0; border-radius:0; box-shadow:none; }
+.o50-shell .o50 { outline:none; }
+.o50-agents .set-row__c { min-width:0; }
+.o50-r .kb-srow { padding:12px 16px; }
+.o50-r .kb-agentrow__when { display:none; }
+.o50-shell .o51-key {flex-wrap:wrap;}
+
+.o50-agents .set-row:not(.is-wide) {grid-template-columns:minmax(130px,1fr) minmax(0,auto);}
+.o50-agents .kb-agentrow {max-width:100%;}
+.o50-agents .kb-agentcard__note {overflow-wrap:anywhere;}
+.o50-r .set-row__c {max-width:100%; min-width:0;}
+.o50-r .set-row__c .seg {flex-wrap:wrap;}
+
+.set-step input {text-align:center; width:4ch; background:transparent; font:inherit; border:0; padding:0;}
+.set-step input::-webkit-inner-spin-button {appearance:none;}
+.o50-r .set-row:has([role=alert]) { grid-template-columns:minmax(0,1fr); }
+.o50-r .set-row:has([role=alert]) .set-row__c {justify-content:flex-start;}

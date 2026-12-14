@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { errorText } from '../api/client';
-import { Button } from '../ui';
+import { PaperIcon } from '../paper/Icon';
 import { useServices } from '../state/context';
 import { studyApi } from './api';
 
@@ -46,14 +46,14 @@ export function NewCardsRow({ label }: { label: string }) {
   };
   return (
     <>
-      <div className="kb-card-limit">
-        <Button size="sm" aria-label="Fewer" disabled={saved === null || saving || value === '0'}
-          onMouseDown={(e) => e.preventDefault()} onClick={() => step(-5)}>−</Button>
-        <span className={`kb-field__box kb-st-num${error ? ' has-error' : ''}`}><input className="kb-field__input" type="number" inputMode="numeric" min={0} max={9999} aria-label={label}
+      <div className="set-step">
+        <button type="button" aria-label="Fewer" disabled={saved === null || saving || value === '0'}
+          onMouseDown={(e) => e.preventDefault()} onClick={() => step(-5)}><PaperIcon name="minus"/></button>
+        <span className="tnum"><input aria-invalid={!!error} type="number" inputMode="numeric" min={0} max={9999} aria-label={label}
           value={value} readOnly={saving} disabled={saved === null && !error} onChange={(e) => setValue(e.target.value)}
           onBlur={() => void save(value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(value); } }} /></span>
-        <Button size="sm" aria-label="More" disabled={saved === null || saving || value === '9999'}
-          onMouseDown={(e) => e.preventDefault()} onClick={() => step(5)}>+</Button>
+        <button type="button" aria-label="More" disabled={saved === null || saving || value === '9999'}
+          onMouseDown={(e) => e.preventDefault()} onClick={() => step(5)}><PaperIcon name="plus"/></button>
       </div>
       {error && <span className="kb-inline-error" role="alert">{error}</span>}
     </>

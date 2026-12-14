@@ -121,7 +121,7 @@ function LegacyAgentRow({ engine }: { engine: EngineId }) {
 const KEY_NAME: Record<KeyProviderId, string> = { openrouter: 'OpenRouter', soniox: 'Soniox', openai: 'OpenAI' };
 
 /** API key: whether one is saved and whether it worked; a new key is sent once and never shown. */
-export function KeyRow({ provider }: { provider: KeyProviderId }) {
+export function KeyRow({ provider, inline=false }: { provider: KeyProviderId; inline?:boolean }) {
   const { settings } = useServices();
   const keys = useSettings((s) => s.keys);
   const row = keys.value?.providers.find((p) => p.id === provider);
@@ -134,9 +134,9 @@ export function KeyRow({ provider }: { provider: KeyProviderId }) {
   const status = !row?.configured ? { tone: 'warn', text: 'No key' }
     : row.valid === false ? { tone: 'err', text: 'Key didn’t work' }
       : row.valid ? { tone: 'ok', text: 'Key works' } : { tone: 'ok', text: 'Key saved' };
-  if (editing) {
+  if (editing || (inline&&!row?.configured)) {
     return (
-      <form className="kb-keyform" onKeyDown={(e) => {
+      <form className={inline?'o51-key':'kb-keyform'} onKeyDown={(e) => {
         if (e.key !== 'Escape') { return; }
         e.stopPropagation(); // QA A17: Esc leaves the key form; the typed key is dropped, Settings stays
         setEditing(false); setValue('');
@@ -146,16 +146,17 @@ export function KeyRow({ provider }: { provider: KeyProviderId }) {
           if (!value.trim()) { return; }
           setBusy('save');
           const r = await settings.getState().saveKey(provider, value.trim());
+          if(inline&&r.ok){const checked=await settings.getState().checkKey(provider);show(checked,'Checked.');}
+          else {show(r, 'Saved.');}
           setBusy(null);
-          show(r, 'Saved.');
           if (r.ok) { setEditing(false); setValue(''); }
         })();
       }}>
         <label htmlFor={id} className="kb-visually-hidden">{KEY_NAME[provider]} key</label>
         <input id={id} className="kb-attachform__input kb-keyform__input" type="password" autoComplete="off" spellCheck={false}
-          placeholder="Paste the key" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
-        <Button size="sm" variant="fill" type="submit" busy={busy === 'save'} disabled={!value.trim()}>Save</Button>
-        <Button size="sm" variant="quiet" onClick={() => { setEditing(false); setValue(''); }}>Cancel</Button>
+          placeholder={inline&&provider==="openrouter"?"sk-or-…":"Paste the key"} value={value} onChange={(e) => setValue(e.target.value)} autoFocus={!inline||editing} />
+        <Button size="sm" variant="fill" type="submit" busy={busy === 'save'} disabled={!value.trim()}>{inline?'Check':'Save'}</Button>
+        {editing&&<Button size="sm" variant="quiet" onClick={() => { setEditing(false); setValue(''); }}>Cancel</Button>}
         {result}
       </form>
     );

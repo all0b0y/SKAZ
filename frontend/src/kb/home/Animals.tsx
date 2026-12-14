@@ -6,7 +6,7 @@ import { useMotionLevel } from '../ui/motionLevel';
 import { mount, ORDER, thumbs } from './zoo49.js';
 import { perch } from './perch50.js';
 
-function useZoo() {
+export function useZoo() {
   const enabled = usePrefs((s) => s.animals);
   const chosen = usePrefs((s) => s.species);
   const size = usePrefs((s) => s.animalSize);
