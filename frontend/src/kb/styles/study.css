@@ -192,6 +192,8 @@
 .kb-st--panel .kb-st-save .kb-st-path:has(.kb-path) { display: none; }
 .kb-st-panel__body { flex: 1; overflow: auto; padding: var(--kb-sp-12); background: var(--kb-bg); }
 .kb-msg--study { display: block; }
+/* Preserve the 560px review card in Paper's 576px reading column, including the enclosing border. */
+.kb-st--chat[data-kind='deck'] .kb-st-stage { padding-inline: var(--kb-sp-6); }
 
 /* the deck page (S12) */
 .kb-deck { padding: var(--kb-sp-4) 0 var(--kb-sp-16); }
@@ -391,7 +393,8 @@
 .kb-shelf__warning { margin: 0 0 var(--kb-sp-10); font-size: var(--t-sm); font-weight: 600; }
 
 /* Only the active face and its controls take keyboard input. */
-.kb-st-stage .kb-st-deck { width: min(100%, 39rem); aspect-ratio: 1.86; min-height: 14rem; }
+.kb-st-stage .kb-st-deck { min-height: 14rem; }
+.kb-st--panel .kb-st-stage .kb-st-deck { width: min(100%, 39rem); aspect-ratio: 1.86; }
 .kb-st-stage .kb-st-pc.is-top .kb-st-pf { border-radius: var(--kb-r-sm); box-shadow: none; }
 .kb-st-stage .kb-st-pc:not(.is-top) .kb-st-pf { background: var(--kb-pane); box-shadow: none; }
 .kb-st-stage .kb-st-pf { padding: clamp(1rem, 3vw, 2.4rem); overflow-y: auto; }
