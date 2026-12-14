@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { launchIsolatedSmoke } from './isolatedSmoke';
-import { createSmokeLibrary } from './kb-onboarding';
+import { createSmokeLibrary, offlineProviderEnv } from './kb-onboarding';
 import type { MaterialIntakeBatch } from '../frontend/src/api/bridge';
 import type { Dialog } from 'electron';
 
@@ -35,7 +35,7 @@ let heicFixture = '';
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  ({ app, close, profile: profileDir } = await launchIsolatedSmoke('skaz-v1-native-'));
+  ({ app, close, profile: profileDir } = await launchIsolatedSmoke('skaz-v1-native-', { env: await offlineProviderEnv() }));
   // Copy authored fixtures into the isolated profile's Documents so no repo files are ever modified
   // and all tested disk paths live inside the throwaway profile.
   const fixtureCopyDir = path.join(profileDir, 'Documents', 'v1-fixtures');

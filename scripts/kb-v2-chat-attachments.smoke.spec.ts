@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
-import { createSmokeLibrary } from './kb-onboarding';
+import { createSmokeLibrary, offlineProviderEnv } from './kb-onboarding';
 import type { KbMaterialSummary } from '../frontend/src/api/kb/types.gen';
 import type {} from '../frontend/src/api/bridge';
 
@@ -11,7 +11,7 @@ const hash = (file: string) => createHash('sha256').update(readFileSync(file)).d
 
 test('V2 imports a disk-backed chat drop and a clipboard image through the native bridge', async () => {
   test.setTimeout(90_000);
-  const { app, close, profile } = await launchIsolatedSmoke('skaz-v2-attachments-');
+  const { app, close, profile } = await launchIsolatedSmoke('skaz-v2-attachments-', { env: await offlineProviderEnv() });
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState('domcontentloaded');

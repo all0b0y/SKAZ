@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { launchIsolatedSmoke } from './isolatedSmoke';
-import { createSmokeLibrary } from './kb-onboarding';
+import { createSmokeLibrary, offlineProviderEnv } from './kb-onboarding';
 import type {} from '../frontend/src/api/bridge';
 
 const instruction = 'When introducing a term, give one example.';
@@ -29,12 +29,7 @@ async function seedLegacyHistory(profile: string) {
 test('Settings Me uses the default graph over the Electron bridge', async () => {
   const testInfo = test.info();
   test.setTimeout(90_000);
-  // Both launches read local history. Provider discovery must neither read the
-  // operator's npm configuration nor wait on registry retries across the restart.
-  const home = testInfo.outputPath('home');
-  await mkdir(home, { recursive: true });
-  await writeFile(resolve(home, '.npmrc'), 'offline=true\n');
-  const env = { HOME: home, CFFIXED_USER_HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/usr/bin/false' };
+  const env = await offlineProviderEnv();
   const first = await launchIsolatedSmoke('skaz-me-graph-', { keepProfile: true, env });
   let close: (() => Promise<void>) | undefined = first.close;
   try {
