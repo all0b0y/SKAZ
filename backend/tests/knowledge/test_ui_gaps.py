@@ -184,14 +184,20 @@ async def test_deck_requests_are_checked_before_any_agent_runs(
     ).status_code in {404, 422}
 
 
-@gap("G09")
 async def test_archived_chats_leave_the_list_and_come_back(kb_client: httpx.AsyncClient) -> None:
     await kb_client.post("/kb/library", json={})
     chat = (await kb_client.post("/kb/chats", json={"title": "Spacing"})).json()
     assert (await kb_client.post(f"/kb/chats/{chat['id']}/archive")).status_code == 200
     assert chat["id"] not in [c["id"] for c in (await kb_client.get("/kb/chats")).json()]
     assert [c["id"] for c in (await kb_client.get("/kb/chats/archived")).json()["chats"]] == [chat["id"]]
+    assert (await kb_client.get("/kb/chats/count")).json() == 0
+    assert (await kb_client.get("/kb/chats?q=Spacing")).json()[0]["archived"] is True
+    blocked = await kb_client.post(f"/kb/chats/{chat['id']}/messages", json={"text": "Continue"})
+    assert blocked.status_code == 409 and blocked.json()["code"] == "ARCHIVED"
     assert (await kb_client.post(f"/kb/chats/{chat['id']}/restore")).status_code == 200
+    assert (await kb_client.get("/kb/chats/count")).json() == 1
+    assert (await kb_client.get("/kb/chats")).json()[0]["archived"] is False
+    assert (await kb_client.post("/kb/chats/chat-missing/archive")).status_code == 404
     assert (await kb_client.get("/kb/chats/archived")).json()["chats"] == []
 
 

@@ -27,6 +27,23 @@
 }
 .kb-row--more { color: var(--kb-text); font-weight: 500; margin-top: var(--kb-sp-4); }
 
+/* Archived threads remain readable and searchable, with a restore action in the composer’s place. */
+.kb-chatrow--archived small, .kb-chat-archive small { color: var(--kb-muted); font-size: var(--t-sm); }
+.kb-chatrow--archived[aria-current] { background: var(--kb-accent-soft); font-weight: 500; }
+.kb-chat-archive {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--kb-sp-10);
+  width: min(744px, calc(100% - 32px));
+  margin: var(--kb-sp-12) auto var(--kb-sp-16);
+  border: 1px solid var(--kb-line);
+  border-radius: 18px;
+  padding: var(--kb-sp-14) var(--kb-sp-16);
+  font-size: var(--t-base);
+}
+.kb-chat-archive > span { display: grid; gap: 3px; flex: 1 1 180px; }
+
 /* ---- Centre: chat ---- */
 .kb-head--chat { gap: var(--kb-sp-8); }
 .kb-head--chat .kb-head__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

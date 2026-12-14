@@ -345,6 +345,15 @@ function pushEvent(world: FakeWorld, chatId: string, event: Omit<KbChatEvent, 's
 /** SKAZ's own thread of the blocks opened from the wiki (bug 1): the backend's `WIKI_STUDY_CHAT_ID`. */
 export const WIKI_STUDY_CHAT = 'chat-wiki-study';
 
+function setArchived(world: FakeWorld, chatId: string, archived: boolean) {
+  const chat = findChat(world, chatId);
+  if (chatId === WIKI_STUDY_CHAT) { return fail(404, 'Chat not found.'); }
+  if (chat.state === 'answering') { return fail(409, 'The agent is still answering in this chat.'); }
+  chat.archived = archived;
+  touchList(world, chat);
+  return chatSummary(chat);
+}
+
 function touchList(world: FakeWorld, c: KbChat): void {
   world.listCursor += 1;
   world.listChanges.push({ seq: world.listCursor, chat: chatSummary(c) });
@@ -1565,10 +1574,17 @@ const ROUTES: FakeRoutes = {
   'POST /kb/recordings/{material_id}/resume': [200, (w, { path }) => setRecording(w, path.material_id, 'recording', 'recording')],
 
   // -- chats --
-  'GET /kb/chats/count': [200, (w) => w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT).length],
+  'GET /kb/chats/archived': [200, (w, { query }) => ({
+    chats: w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT && c.archived)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
+      .slice(0, query.limit ?? 500).map(chatSummary),
+  })],
+  'POST /kb/chats/{chat_id}/archive': [200, (w, { path }) => setArchived(w, path.chat_id, true)],
+  'POST /kb/chats/{chat_id}/restore': [200, (w, { path }) => setArchived(w, path.chat_id, false)],
+  'GET /kb/chats/count': [200, (w) => w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT && !c.archived).length],
   'GET /kb/chats': [200, (w, { query }) => {
     const text = typeof query.q === 'string' ? query.q.trim() : '';
-    const chats = w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT); // never listed (bug 1)
+    const chats = w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT && (text || !c.archived)); // never listed (bug 1)
     let list = (text ? chats.filter((c) => chatMatches(c, text)) : chats).map(chatSummary);
     if (query.filter === 'pinned') {
       list = list.filter((c) => c.pinned);
@@ -1676,6 +1692,7 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/chats/{chat_id}/messages': [202, (w, { path, body }) => {
     const c = findChat(w, path.chat_id);
+    if (c.archived) { return fail(409, 'Restore this chat to keep asking.'); }
     supersedeQuestions(w, c);
     if (c.state === 'answering') {
       fail(409, 'The agent is still answering in this chat.');

@@ -79,7 +79,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     acts: ['export', 'export-copy', 'export-dl'], mockup: 's=chats&c=c-spacing',
     needs: [r('GET /kb/chats/{chat_id}/export'), CLIP, { bridge: 'saveTextFile' }] },
   { id: 'chat.archive', screen: 'chat', does: 'Archive a chat and bring it back', acts: ['archive-toggle', 'restore'],
-    mockup: 's=chats&c=c-spacing', needs: [g('G09')] },
+    mockup: 's=chats&c=c-spacing', needs: [r('GET /kb/chats/archived'), r('POST /kb/chats/{chat_id}/archive'), r('POST /kb/chats/{chat_id}/restore')] },
   { id: 'chat.delete', screen: 'chat', does: 'Delete a chat after confirming', acts: ['del', 'del-yes'],
     mockup: 's=chats&c=c-spacing', needs: [r('DELETE /kb/chats/{chat_id}')] },
   { id: 'chat.tabs', screen: 'chat', does: 'Tabs, overview, jump to a message, thinking and reading steps',

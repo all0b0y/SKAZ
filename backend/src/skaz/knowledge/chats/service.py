@@ -564,11 +564,12 @@ class ChatService:
     async def list_chats(self, *, query: str | None = None, filter: ListFilter = "all",
                    folder_id: str | None = None, limit: int | None = None, paged: bool = False,
                    after_key: str | None = None, after_id: str | None = None,
-                   legacy_only: bool = False) -> list[ChatView]:
+                   legacy_only: bool = False, archived: bool = False) -> list[ChatView]:
         def load() -> list[Chat]:
             return self.repo.list_all(pinned_only=filter == "pinned", recording_only=filter == "recording",
                                       folder_id=folder_id, query=query, limit=limit, paged=paged,
-                                      after_key=after_key, after_id=after_id, legacy_only=legacy_only)
+                                      after_key=after_key, after_id=after_id, legacy_only=legacy_only,
+                                      archived=None if query and query.strip() else archived)
 
         chats, waiting = await disk_call(lambda: (load(), self._waiting_chats()))
         return [self._view(chat, waiting) for chat in chats]
@@ -699,6 +700,18 @@ class ChatService:
             await self.registry.require(engine)
             await self._check_model(engine, model, effort)
         await disk_call(LastChoice(self.registry.settings).remember, engine, model, effort)
+
+    async def set_archived(self, chat_id: str, archived: bool) -> ChatView:
+        if chat_id == WIKI_STUDY_CHAT_ID:
+            raise NotFound("Chat not found.")
+        self._reserve(chat_id)
+        try:
+            await self._chat(chat_id)
+            await disk_call(self.repo.set_archived, chat_id, archived)
+        finally:
+            self._reserved.discard(chat_id)
+        self._list.touch(chat_id)
+        return await self.summary(chat_id)
 
     async def patch(self, chat_id: str, changes: Mapping[str, Any]) -> ChatView:
         chat = await self._chat(chat_id)
@@ -981,6 +994,8 @@ class ChatService:
         if not has_text and not given.attachments:
             raise ChatInvalid("Write a message or attach a material.")
         chat = await self._chat(chat_id)
+        if chat.archived:
+            raise ChatConflict("Restore this chat to keep asking.", "ARCHIVED")
         if expected_target is not None and (chat.engine, chat.model, chat.effort) != expected_target:
             raise ChatConflict(
                 "The agent selection changed. Review it and send again.", "CHAT_TARGET_CHANGED",
@@ -1049,6 +1064,8 @@ class ChatService:
 
     async def _ask_again(self, chat_id: str, message_id: str, *, resume: bool) -> tuple[Message, Message]:
         chat = await self._chat(chat_id)
+        if chat.archived:
+            raise ChatConflict("Restore this chat to keep asking.", "ARCHIVED")
         self._reserve(chat_id)
         try:
             target = await self._message(chat_id, message_id)
@@ -1086,6 +1103,8 @@ class ChatService:
         records, later questions) and it is answered again by the chat's current agent and model.
         Saved wiki pages stay. The question keeps what was open when it was first asked."""
         chat = await self._chat(chat_id)
+        if chat.archived:
+            raise ChatConflict("Restore this chat to keep asking.", "ARCHIVED")
         self._reserve(chat_id)
         try:
             target = await self._message(chat_id, message_id)

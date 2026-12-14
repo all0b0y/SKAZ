@@ -111,6 +111,7 @@ export interface ChatsActions {
   exportChat: (chatId: string) => Promise<ActionResult<{ file_name: string; markdown: string }>>;
   rename: (chatId: string, title: string) => Promise<ActionResult>;
   setPinned: (chatId: string, pinned: boolean) => Promise<ActionResult>;
+  setArchived: (chatId: string, archived: boolean) => Promise<ActionResult>;
   remove: (chatId: string, keepExperience?: boolean) => Promise<ActionResult>;
   markRead: (chatId: string) => Promise<void>;
   /** Change agent/model/effort; on an existing chat the backend records it (409 = not available). */
@@ -146,7 +147,7 @@ const PINNED_PREVIEW = 8;
 function sidebarSummaries(rows: Array<KbChatSummary>): Array<KbChatSummary> {
   const sorted = [...new Map(rows.map((c) => [c.id, c])).values()].sort(byUpdated);
   let pinned = 0, recent = 0;
-  return sorted.filter((c) => c.pinned ? ++pinned <= PINNED_PREVIEW : ++recent <= RECENT_CHATS);
+  return sorted.filter((c) => !c.archived && (c.pinned ? ++pinned <= PINNED_PREVIEW : ++recent <= RECENT_CHATS));
 }
 
 function summaryOf(chat: KbChat): KbChatSummary {
@@ -402,7 +403,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
       set((s) => {
         const open = s.chats[id];
         return {
-          list: s.list.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+          list: patch.archived ? s.list.filter((c) => c.id !== id) : s.list.map((c) => (c.id === id ? { ...c, ...patch } : c)),
           chats: open?.chat ? { ...s.chats, [id]: { ...open, chat: { ...open.chat, ...patch } } } : s.chats,
         };
       });
@@ -504,6 +505,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
                   chat: open.chat && {
                     ...open.chat,
                     title: c.title,
+                    archived: c.archived,
                     pinned: c.pinned,
                     unread: c.unread,
                     ...(useSummary && { state: c.state, waiting_for_user: (c).waiting_for_user }),
@@ -831,6 +833,14 @@ export function createChatsStore(client: KbClient): ChatsStore {
         const s = await client.call('PATCH /kb/chats/{chat_id}', { path: { chat_id: chatId }, body: { pinned } });
         patchSummary(chatId, { pinned: s.pinned });
       }),
+      setArchived: (chatId, archived) => act(async () => {
+        const path = { chat_id: chatId };
+        const updated = archived
+          ? await client.call('POST /kb/chats/{chat_id}/archive', { path })
+          : await client.call('POST /kb/chats/{chat_id}/restore', { path });
+        patchSummary(chatId, updated);
+        await get().loadList();
+      }),
       remove: (chatId, keepExperience = true) => act(async () => {
         await client.call('DELETE /kb/chats/{chat_id}', {
           path: { chat_id: chatId }, query: { keep_experience: keepExperience },
@@ -848,7 +858,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           delete nextAnchors[chatId];
           return {
             list: s.list.filter((c) => c.id !== chatId),
-            listTotal: Math.max(0, s.listTotal - 1),
+            listTotal: s.chats[chatId]?.chat?.archived ? s.listTotal : Math.max(0, s.listTotal - 1),
             chats,
             currentId: nextCurrentId,
             openTabIds: nextOpenIds,

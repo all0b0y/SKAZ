@@ -5,7 +5,7 @@
  * shape. Once it does, `closedGaps` stops compiling: point the features at `{ route }` and delete the gap.
  * Behaviour that types cannot show lives in tests tagged `[gap:Gnn]` (backend/tests/spec/test_ui_gaps.py and others).
  */
-import type { KbChat, KbChatSummary, KbEndpoints, KbJob, KbPage, KbRoute } from '../api/kb/types.gen';
+import type { KbChat, KbEndpoints, KbJob, KbPage, KbRoute } from '../api/kb/types.gen';
 import type { BridgeApi } from '../api/bridge';
 
 type None = Record<string, never>;
@@ -124,10 +124,6 @@ export interface SpecGapEndpoints {
   'POST /kb/study/decks/preview': Endpoint<None, None, SpecDeckRequest, SpecDeckPreview>;
   'POST /kb/study/decks': Endpoint<None, None, SpecDeckRequest, KbJob, 202>;
 
-  'GET /kb/chats/archived': Endpoint<None, { limit?: number }, never, { chats: Array<KbChatSummary> }>;
-  'POST /kb/chats/{chat_id}/archive': Endpoint<{ chat_id: string }, None, never, KbChatSummary>;
-  'POST /kb/chats/{chat_id}/restore': Endpoint<{ chat_id: string }, None, never, KbChatSummary>;
-
   'POST /kb/chats/{chat_id}/messages/{message_id}/branch': Endpoint<{ chat_id: string; message_id: string }, None, { text?: string | null }, KbChat, 201>;
 
   'GET /kb/settings/notifications': Endpoint<None, None, never, SpecNotifyRules>;
@@ -171,7 +167,6 @@ export const GAPS = {
   G07: { title: 'History of wiki pages and notes, restore a version',
     routes: ['GET /kb/wiki/pages/{page_id}/history', 'POST /kb/wiki/pages/{page_id}/history/{version}/restore'] },
   G08: { title: 'New deck from chosen sources, with a preview', routes: ['POST /kb/study/decks/preview', 'POST /kb/study/decks'] },
-  G09: { title: 'Archive and restore chats', routes: ['GET /kb/chats/archived', 'POST /kb/chats/{chat_id}/archive', 'POST /kb/chats/{chat_id}/restore'] },
   G10: { title: 'Branch a chat from a message', routes: ['POST /kb/chats/{chat_id}/messages/{message_id}/branch'] },
   G11: { title: 'Choose which events notify', routes: ['GET /kb/settings/notifications', 'PUT /kb/settings/notifications'] },
 } as const satisfies Record<string, Gap>;

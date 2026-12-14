@@ -43,6 +43,7 @@ describe('Electron IPC policy — knowledge library (/kb) routes of the new inte
   it('allows the package-2 calls of chat, composer, ⌘K, notifications, settings and first launch (U2)', () => {
     const allowed: Array<[string, string]> = [
       ['GET', '/kb/chats'], ['POST', '/kb/chats'], ['GET', '/kb/chats/events'], ['PUT', '/kb/chats/last-choice'],
+      ['GET', '/kb/chats/archived'], ['POST', '/kb/chats/c1/archive'], ['POST', '/kb/chats/c1/restore'],
       ['GET', '/kb/chats/c1'], ['PATCH', '/kb/chats/c1'], ['DELETE', '/kb/chats/c1'],
       ['GET', '/kb/chats/c1/events'], ['POST', '/kb/chats/c1/messages/m1/save'],
       ['POST', '/kb/chats/c1/save'], ['POST', '/kb/chats/c1/read'], ['GET', '/kb/chats/c1/export'],

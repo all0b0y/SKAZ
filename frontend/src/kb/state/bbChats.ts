@@ -302,6 +302,19 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
     edit: () => unsupported('Branch from the question to continue in a new chat.'),
     rename: (chatId, title) => result(() => mutate({ op: 'rename', chatId, title })),
     setPinned: (chatId, pinned) => result(() => mutate({ op: 'pin', chatId, pinned })),
+    setArchived: (chatId, archived) => result(async () => {
+      const source = await sourceOf(chatId);
+      if (source === 'legacy') {
+        const reply = await previous.setArchived(chatId, archived);
+        if (!reply.ok) { throw new Error(reply.error); }
+        return;
+      }
+      if (source !== 'bb' && source !== 'archive') { throw new Error(archiveMessage); }
+      const reply = await api.request({ op: archived ? 'archive' : 'restore', chatId });
+      if (reply.kind !== 'done') { throw new Error('Couldn’t confirm this chat action.'); }
+      await read(chatId);
+      await list();
+    }),
     remove: (chatId) => result(async () => {
       await mutate({ op: 'archive', chatId });
       store.getState().closeTab(chatId);

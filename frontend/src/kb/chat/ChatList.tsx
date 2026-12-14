@@ -52,7 +52,17 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   const load = useChats((s) => s.listLoad);
   const error = useChats((s) => s.listError);
   const center = useUi((s) => s.center);
-  const { chats } = useServices();
+  const { chats, client, bridge } = useServices();
+  const [archived, setArchived] = useState<Array<KbChatSummary>>([]);
+  const [archiveError, setArchiveError] = useState(false);
+  useEffect(() => {
+    if (load !== 'ready') { return; }
+    let live = true;
+    void chatDirectory(client, bridge.bbChat, { filter: 'archived', limit: 5 }).then((rows) => {
+      if (live) { setArchived(rows); setArchiveError(false); }
+    }, () => { if (live) { setArchiveError(true); } });
+    return () => { live = false; };
+  }, [client, bridge.bbChat, load, list]);
   const navigate = useOpenChat();
   const openChat = (id: string | null) => { navigate(id); onNavigate?.(); };
   const showCenter = useUi((s) => s.showCenter);
@@ -95,7 +105,7 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
           </Banner>
         </div>
       )}
-      {load === 'ready' && list.length === 0 && (
+      {load === 'ready' && list.length === 0 && archived.length === 0 && (
         <EmptyState icon="chats" title="No chats yet" compact art={<HalftoneArt id="chats" compact />}>Ask your first question in the field below.</EmptyState>
       )}
       {pinned.length > 0 && (
@@ -110,7 +120,18 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
           <ul className="kb-list" {...sel.gridProps} aria-label={g.label}>{g.items.map(row)}</ul>
         </section>
       ))}
-      {list.length > 0 && (
+      {archived.length > 0 && (
+        <section aria-label="Archived">
+          <h3 className="kb-subhead"><span className="kb-subhead__text">Archived</span></h3>
+          {archived.map((c) => (
+            <button key={c.id} type="button" className="kb-row kb-chatrow kb-chatrow--archived"
+              aria-current={openKey === c.id ? 'page' : undefined} onClick={() => openChat(c.id)}>
+              <span className="kb-row__text">{c.title}</span><small>archived</small>
+            </button>
+          ))}
+        </section>
+      )}
+      {(list.length > 0 || archived.length > 0 || archiveError) && (
         <button type="button" className={`kb-row kb-row--more${center === 'allChats' ? ' is-current' : ''}`} data-entrance=""
           onClick={() => showCenter('allChats')} aria-current={center === 'allChats' ? 'page' : undefined}>
           <span className="kb-row__text">All chats · {total}</span>
@@ -174,7 +195,7 @@ export function AllChats() {
         </div>
         <Segmented<Filter> label="Show" size="sm" value={filter} onChange={setFilter}
           options={[{ value: 'all', label: 'All' }, { value: 'pinned', label: 'Pinned' }, { value: 'recording', label: 'During recording' },
-            ...(bridge.bbChat ? [{ value: 'archived' as const, label: 'Archived' }] : [])]} />
+            { value: 'archived', label: 'Archived' }]} />
         <span className="kb-head__spacer" />
         {/* Label and select wrap together, never apart (QA D16). */}
         <span className="kb-allchats__folder" data-testid="allchats-folder">
@@ -202,6 +223,7 @@ export function AllChats() {
                     <span className="kb-allchats__preview">{c.last_preview}</span>
                   </button>
                   <span className="kb-allchats__tags">
+                    {c.archived && <small>Archived</small>}
                     {isWaitingForUser(c) && <WaitingMark />}
                     {c.recording_material_id && <span className="kb-tag kb-tag--static"><Icon name="mic" size={12} />recording</span>}
                     {c.folder_ids.slice(0, 2).map((id) => folderName(id) && (

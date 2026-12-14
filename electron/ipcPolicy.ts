@@ -80,7 +80,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/save$/ },
   // P2: «Fix in wiki» under an answer — the agent's checked proposal, written as the user's edit.
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/wiki-fixes\/[^/]+\/apply$/ },
-  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/(?:save|read)$/ },
+  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/(?:save|read|archive|restore)$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/export$/ },
   { method: 'GET', pattern: /^\/kb\/mentions$/ },
   { method: 'POST', pattern: /^\/kb\/notifications\/[^/]+\/(?:resolve|dismiss)$/ },

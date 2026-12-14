@@ -239,6 +239,10 @@ export interface KbAnswerFrame {
   retained?: boolean;
 }
 
+export interface KbArchivedChats {
+  chats: Array<KbChatSummary>;
+}
+
 export interface KbArea {
   id: string;
   parent_id: string | null;
@@ -440,6 +444,7 @@ export interface KbChartBlock {
 }
 
 export interface KbChat {
+  archived?: boolean;
   id: string;
   title: string;
   pinned: boolean;
@@ -532,6 +537,7 @@ export interface KbChatSearchRulesUpdate {
 }
 
 export interface KbChatSummary {
+  archived?: boolean;
   id: string;
   title: string;
   pinned: boolean;
@@ -3450,6 +3456,13 @@ export interface KbEndpoints {
     response: KbChat;
     status: 201;
   };
+  "GET /kb/chats/archived": {
+    path: Record<string, never>;
+    query: { limit?: number };
+    body: never;
+    response: KbArchivedChats;
+    status: 200;
+  };
   "GET /kb/chats/count": {
     path: Record<string, never>;
     query: { legacy_only?: boolean };
@@ -3504,6 +3517,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: Array<KbAnswerFrame>;
+    status: 200;
+  };
+  "POST /kb/chats/{chat_id}/archive": {
+    path: { chat_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbChatSummary;
     status: 200;
   };
   "GET /kb/chats/{chat_id}/events": {
@@ -3596,6 +3616,13 @@ export interface KbEndpoints {
     body: never;
     response: void;
     status: 204;
+  };
+  "POST /kb/chats/{chat_id}/restore": {
+    path: { chat_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbChatSummary;
+    status: 200;
   };
   "POST /kb/chats/{chat_id}/save": {
     path: { chat_id: string };

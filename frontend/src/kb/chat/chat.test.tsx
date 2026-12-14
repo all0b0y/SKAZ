@@ -24,6 +24,25 @@ const tabOf = () => side().querySelector<HTMLElement>('[data-testid="active-tab"
 
 const thread = () => screen.getByRole('log', { name: 'Conversation' });
 
+it('[feature:chat.archive] keeps archived chats searchable and read-only, then restores the composer', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+  await user.click(await screen.findByRole('button', { name: /More for “Why is there a logarithm/ }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Archive chat' }));
+  await screen.findByText('This chat is archived');
+  expect(fake.world.chats.find((chat) => chat.id === 'c1')?.archived).toBe(true);
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+  await within(side()).findByRole('button', { name: /logarithm.*archived/ });
+  await user.click(within(side()).getByRole('button', { name: /^All chats/ }));
+  await user.type(await screen.findByRole('searchbox', { name: 'Find in chats' }), 'logarithm');
+  const all = within(screen.getByRole('region', { name: 'All chats' }));
+  await user.click(await all.findByRole('button', { name: /^Why is there a logarithm/ }));
+  await user.click(await screen.findByRole('button', { name: 'Restore' }));
+  await screen.findByRole('textbox', { name: 'Message' });
+  expect(fake.world.chats.find((chat) => chat.id === 'c1')?.archived).toBe(false);
+});
+
 describe('The open chat runs into its window (decisions 24–25)', () => {
 
   it('switching a chat never remounts the list: the same row nodes stay, only the tab and the current class move', async () => {

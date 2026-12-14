@@ -38,7 +38,8 @@ RESTART_REASON = "SKAZ was closed before the answer finished."
 
 
 #: 0.4.0 B3: a research task's chat says so (``KbChatSummary.research_task_id``).
-_CHAT_SELECT = ("chat_threads.*, (SELECT research_tasks.id FROM research_tasks"
+_ARCHIVED = "EXISTS (SELECT 1 FROM chat_archive WHERE chat_id = chat_threads.id)"
+_CHAT_SELECT = (f"chat_threads.*, {_ARCHIVED} AS archived, (SELECT research_tasks.id FROM research_tasks"
                  " WHERE research_tasks.chat_id = chat_threads.id) AS research_task_id")
 
 _LEGACY_CHAT = (
@@ -53,7 +54,7 @@ def _chat(row: sqlite3.Row) -> Chat:
         engine=cast(EngineId, row["engine"]), model=row["model"], effort=row["effort"],
         recording_material_id=row["recording_material_id"], folder_ids=tuple(json.loads(row["folder_ids"])),
         unread=bool(row["unread"]), last_preview=row["last_preview"], created_at=row["created_at"],
-        updated_at=row["updated_at"],
+        updated_at=row["updated_at"], archived=bool(row["archived"]),
         research_task_id=row["research_task_id"] if "research_task_id" in row.keys() else None  # noqa: SIM118,
     )
 
@@ -133,9 +134,11 @@ class ChatRepository:
                  folder_id: str | None = None, ids: Iterable[str] | None = None,
                  limit: int | None = None, query: str | None = None, paged: bool = False,
                  after_key: str | None = None, after_id: str | None = None,
-                 legacy_only: bool = False) -> list[Chat]:
+                 legacy_only: bool = False, archived: bool | None = None) -> list[Chat]:
         clauses: list[str] = ["id != ?"]
         args: list[Any] = [WIKI_STUDY_CHAT_ID]
+        if archived is not None:
+            clauses.append(_ARCHIVED if archived else f"NOT {_ARCHIVED}")
         if legacy_only:
             clauses.append(_LEGACY_CHAT)
         if pinned_only:
@@ -170,11 +173,21 @@ class ChatRepository:
             return [_chat(row) for row in connection.execute(sql, args).fetchall()]
 
     def count(self, *, legacy_only: bool = False) -> int:
-        sql = "SELECT COUNT(*) FROM chat_threads WHERE id != ?"
+        sql = f"SELECT COUNT(*) FROM chat_threads WHERE id != ? AND NOT {_ARCHIVED}"
         if legacy_only:
             sql += f" AND {_LEGACY_CHAT}"
         with self.db.read() as connection:
             return int(connection.execute(sql, (WIKI_STUDY_CHAT_ID,)).fetchone()[0])
+
+    def set_archived(self, chat_id: str, archived: bool) -> None:
+        with self.db.write() as connection:
+            if archived:
+                connection.execute(
+                    "INSERT OR IGNORE INTO chat_archive(chat_id) SELECT id FROM chat_threads WHERE id = ?",
+                    (chat_id,),
+                )
+            else:
+                connection.execute("DELETE FROM chat_archive WHERE chat_id = ?", (chat_id,))
 
     def search(self, query: str) -> set[str]:
         """Chats whose title or messages contain every word of ``query`` (prefix match)."""

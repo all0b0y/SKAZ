@@ -10,12 +10,13 @@ import { savedText } from './saved';
  * Chat ⋯ menu (v3): pin, rename, export .md, save to wiki as an analysis, delete. Every action
  * reports its real outcome through `onNotice` (a status line), never silently.
  */
-export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: {
+export function ChatMenu({ chat, onNotice, onRename, onCloseTab, dock = false, size = 'md' }: {
   chat: KbChatSummary;
   onNotice: (text: string, ms?: number) => void;
   /** Inline rename (chat header); without it a small rename field opens here. */
   onRename?: () => void;
   onCloseTab?: () => void;
+  dock?: boolean;
   size?: 'sm' | 'md';
 }) {
   const { chats, bridge, ui } = useServices();
@@ -28,7 +29,13 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
   const [confirm, setConfirm] = useState(false);
   const [keepExperience, setKeepExperience] = useState(true);
   const [busy, setBusy] = useState(false);
-  const archives = Boolean(bridge.bbChat);
+  const native = Boolean(bridge.bbChat);
+  const toggleArchive = async () => {
+    setBusy(true);
+    const result = await chats.getState().setArchived(chat.id, !chat.archived);
+    setBusy(false);
+    onNotice(result.ok ? (chat.archived ? 'Chat restored.' : 'Chat archived.') : result.error);
+  };
 
   const exportChat = async () => {
     const res = await chats.getState().exportChat(chat.id);
@@ -46,6 +53,11 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
 
   return (
     <>
+      {dock ? <div className="kb-chat-archive">
+        <span><b>This chat is archived</b><small>It stays in search. Restore it to keep asking.</small></span>
+        {!native && <Button size="sm" onClick={() => { setKeepExperience(true); setConfirm(true); }}>Delete</Button>}
+        <Button size="sm" variant="fill" busy={busy} onClick={() => void toggleArchive()}>Restore</Button>
+      </div> : <>
       <IconButton ref={anchor} icon="more" label={`More for “${chat.title}”`} size={size} aria-haspopup="menu" aria-expanded={menu}
         onClick={() => setMenu((v) => !v)} />
       <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Chat actions" className="kb-reader-menu" items={[
@@ -61,8 +73,12 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
         { id: 'export', label: 'Export as .md', icon: 'export', onSelect: () => void exportChat() },
         { id: 'save', label: 'Save to wiki as analysis', icon: 'saveWiki', onSelect: () => void saveToWiki() },
         ...(onCloseTab ? [{ id: 'close-tab', label: 'Close tab', icon: 'close' as const, onSelect: onCloseTab }] : []),
-        { id: 'delete', label: archives ? 'Archive' : 'Delete', icon: 'trash', danger: true, onSelect: () => { setKeepExperience(true); setConfirm(true); } },
+        { id: 'archive', label: chat.archived ? 'Restore chat' : 'Archive chat', disabled: busy || chat.state === 'answering',
+          onSelect: () => void toggleArchive() },
+        ...(!native ? [{ id: 'delete', label: 'Delete', icon: 'trash' as const, danger: true,
+          onSelect: () => { setKeepExperience(true); setConfirm(true); } }] : []),
       ]} />
+      </>}
       {!onRename && (
         <Popover open={renaming} onClose={() => setRenaming(false)} anchorRef={anchor} label="Rename chat" placement="bottom-end" width={280}>
           <RenameForm title={chat.title} onCancel={() => setRenaming(false)} onSave={async (title) => {
@@ -73,13 +89,12 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
           }} />
         </Popover>
       )}
-      <Modal open={confirm} onClose={() => setConfirm(false)} title={archives ? "Archive this chat?" : "Delete this chat?"} className="kb-confirm" testId="confirm-delete-chat">
+      <Modal open={confirm} onClose={() => setConfirm(false)} title="Delete this chat?" className="kb-confirm" testId="confirm-delete-chat">
         <div className="kb-confirm__body">
-          {archives ? <p>“{chat.title}” will move to Archived in All chats. You can restore it there.</p> : <>
           <p>“{chat.title}” and its answers will be deleted. Pages you saved to the wiki stay.</p>
           <label><input type="checkbox" checked={keepExperience}
             onChange={(e) => setKeepExperience(e.currentTarget.checked)} /> Keep anonymous learning counts in Me</label>
-          <p>Clear this to also remove this chat’s contribution to patterns.</p></>}
+          <p>Clear this to also remove this chat’s contribution to patterns.</p>
         </div>
         <footer className="kb-confirm__foot">
           <Button onClick={() => setConfirm(false)}>Cancel</Button>
@@ -88,9 +103,9 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, size = 'md' }: 
             void chats.getState().remove(chat.id, keepExperience).then((r) => {
               setBusy(false);
               setConfirm(false);
-              onNotice(r.ok ? (archives ? 'Chat archived.' : 'Chat deleted.') : r.error);
+              onNotice(r.ok ? 'Chat deleted.' : r.error);
             });
-          }}>{archives ? 'Archive' : 'Delete'}</Button>
+          }}>Delete</Button>
         </footer>
       </Modal>
     </>

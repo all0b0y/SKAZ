@@ -489,3 +489,4 @@ class Chat:
     updated_at: str
     #: 0.4.0 B3: the research task this chat belongs to (read with the chat; never written through it).
     research_task_id: str | None = None
+    archived: bool = False

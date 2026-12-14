@@ -314,6 +314,7 @@ class KbDiscussFinding(BaseModel):
 
 
 class KbChatSummary(BaseModel):
+    archived: bool = False
     id: str
     title: str
     pinned: bool
@@ -336,6 +337,10 @@ class KbChatSummary(BaseModel):
     research_task_id: str | None = None
     #: FX-3: set when this chat was opened by Explore's «Discuss» on a finding.
     discuss_finding: KbDiscussFinding | None = None
+
+
+class KbArchivedChats(BaseModel):
+    chats: list[KbChatSummary]
 
 
 class KbChat(KbChatSummary):

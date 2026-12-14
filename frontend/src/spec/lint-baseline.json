@@ -17,7 +17,5 @@
   "motion-unguarded": {
     "frontend/src/brand/LoadingTree.css": 1
   },
-  "loop-awake": {
-    "frontend/src/kb/chat/ChatView.tsx": 1
-  }
+  "loop-awake": {}
 }

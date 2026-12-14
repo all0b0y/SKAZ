@@ -73,8 +73,11 @@ export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
   return <div className="kb-chat__thread-actions">
     {archived
       ? <>
-        <Button size="sm" disabled={busy} onClick={() => void execute({ op: 'restore', chatId })}>Restore chat</Button>
-        <Button size="sm" variant="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete permanently</Button>
+        <div className="kb-chat-archive">
+          <span><b>This chat is archived</b><small>It stays in search. Restore it to keep asking.</small></span>
+          <Button size="sm" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete</Button>
+          <Button size="sm" variant="fill" disabled={busy} onClick={() => void execute({ op: 'restore', chatId })}>Restore</Button>
+        </div>
         <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Permanently delete this archived chat?">
           <p>This removes this conversation from SKAZ and bb. Pages saved to your wiki stay.</p>
           <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>

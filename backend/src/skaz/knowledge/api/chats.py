@@ -64,6 +64,7 @@ from .deps import kb_call
 from .schemas import KbCitation, KbPageRef
 from .schemas_blocks import answer_block_part
 from .schemas_chats import (
+    KbArchivedChats,
     KbChat,
     KbChatCreate,
     KbChatEvent,
@@ -305,8 +306,8 @@ class Presenter:
 def summary(view: ChatView, discuss: KbDiscussFinding | None = None) -> KbChatSummary:
     chat = view.chat
     return KbChatSummary(
-        id=chat.id, title=chat.title, pinned=chat.pinned, engine=chat.engine, model=chat.model,
-        effort=chat.effort,
+        id=chat.id, title=chat.title, archived=chat.archived, pinned=chat.pinned,
+        engine=chat.engine, model=chat.model, effort=chat.effort,
         created_at=chat.created_at, updated_at=chat.updated_at, last_preview=chat.last_preview,
         recording_material_id=chat.recording_material_id, folder_ids=list(chat.folder_ids), state=view.state,
         unread=chat.unread, waiting_for_user=view.waiting, research_task_id=chat.research_task_id,
@@ -530,6 +531,27 @@ async def visual_preflight(body: KbVisualPreflightRequest, chats: ChatsDep) -> K
             for hint in outcome.compatible_models
         ],
     )
+
+
+@router.get("/archived")
+async def archived_chats(
+    chats: ChatsDep, limit: Annotated[int, Query(ge=1, le=MAX_DB_INT)] = MAX_LIST,
+) -> KbArchivedChats:
+    views = await chats.list_chats(archived=True, limit=limit, paged=True)
+    badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
+    return KbArchivedChats(chats=[summary(view, badges.get(view.chat.id)) for view in views])
+
+
+@router.post("/{chat_id}/archive")
+async def archive_chat(chat_id: str, chats: ChatsDep) -> KbChatSummary:
+    view = await chats.set_archived(chat_id, True)
+    return summary(view, await kb_call(discuss_badge, chats.kb.db, chat_id))
+
+
+@router.post("/{chat_id}/restore")
+async def restore_chat(chat_id: str, chats: ChatsDep) -> KbChatSummary:
+    view = await chats.set_archived(chat_id, False)
+    return summary(view, await kb_call(discuss_badge, chats.kb.db, chat_id))
 
 
 @router.get("/events")

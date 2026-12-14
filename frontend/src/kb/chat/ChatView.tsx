@@ -129,7 +129,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const list = useChats((s) => s.list);
   const openChats = useChats((s) => s.chats);
   const open = useChats((s) => (s.currentId ? s.chats[s.currentId] : undefined));
-  const summary = useChats((s) => (s.currentId ? s.list.find((c) => c.id === s.currentId) : undefined));
+  const summary = list.find((c) => c.id === currentId) ?? open?.chat;
   const openDoc = useOpenDocument();
   const [renaming, setRenaming] = useState(false);
   const [busy, setBusy] = useState<Record<string, string>>({});
@@ -164,7 +164,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const inbox = useLibrary((state) => state.folders.find((folder) => folder.system)?.id ?? null);
   const inWiki = useSettings((state) => state.wiki.value?.auto_add_files_links ?? true);
   const attachments = useExternalAttachmentBoundary({
-    chatId: hidden || posting ? null : draftId,
+    chatId: hidden || posting || summary?.archived || open?.bbSource === 'archive' || open?.bbSource === 'legacy' ? null : draftId,
     store: attachmentDrafts,
     intake: nativeAttachmentIntake(bridge.nativeIntake, inbox, () => { void library.getState().loadContent(); }),
     inWiki,
@@ -402,7 +402,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     }
   }
   const native = open?.bbSource === 'bb';
-  const readOnly = open?.bbSource === 'legacy' || open?.bbSource === 'archive';
+  const readOnly = open?.bbSource === 'legacy' || open?.bbSource === 'archive' || chat?.archived;
 
   const recording = !!(chat?.recording_material_id ?? summary?.recording_material_id);
   const discussFinding = chat?.discuss_finding ?? summary?.discuss_finding ?? null;
@@ -425,7 +425,9 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const closeTab = (id: string) => {
     if (id === currentId) { readingAnchor.captureNow(id); }
     chats.getState().closeTab(id);
-    if (openTabIds.length <= 2) { requestAnimationFrame(() => titleRef.current?.focus({ preventScroll: true })); }
+    if (!hidden && !document.hidden && openTabIds.length <= 2) {
+      requestAnimationFrame(() => { if (!document.hidden) { titleRef.current?.focus({ preventScroll: true }); } });
+    }
   };
   return (
     <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
@@ -475,7 +477,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           if (!result.ok) { throw new Error(result.error); }
           return result.value.markdown;
         }} />}
-        {summary && <ChatMenu chat={summary} onNotice={setNotice} onRename={() => setRenaming(true)}
+        {summary && <ChatMenu chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
@@ -549,7 +551,8 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       {chat && (open?.bbSource === 'bb' || open?.bbSource === 'archive') && !hidden &&
         <BbThreadActions key={chat.id} chatId={chat.id} cursor={chat.cursor} working={chat.state === 'answering'} archived={open.bbSource === 'archive'} />}
       {capabilities}
-      {open?.bbSource === 'legacy' || open?.bbSource === 'archive' ? (
+      {chat?.archived && open?.bbSource !== 'archive' ? <ChatMenu chat={chat} dock onNotice={setNotice} />
+       : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
       ) : <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
         placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
