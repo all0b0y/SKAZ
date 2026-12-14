@@ -56,12 +56,18 @@ describe('Notification feed', () => {
     expect(fake.world.corrections.find((c) => c.id === 'k2')?.state).toBe('applied');
   });
 
-  it('the bell counts unread; opening the feed reads it', async () => {
+  it('the log reads updates and only Mark all read clears pending decisions from the bell', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const bell = await screen.findByRole('button', { name: 'Notifications, 5 unread' });
     expect(bell).toHaveTextContent('5');
     await openFeed(user);
+    // r052 keeps the unread count for 2400 ms, then fades the dots for 900 ms.
+    const markAll = await screen.findByRole('button', { name: 'Mark all read' });
+    expect(markAll).toBeEnabled();
+    await waitFor(() => expect(bell).toHaveAccessibleName('Notifications, 4 unread'), { timeout: 4300 });
+    expect(fake.calls.some(c => c.path === '/kb/notifications/read')).toBe(false);
+    await user.click(markAll);
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/notifications/read', body: { up_to_seq: 7 } })));
     await waitFor(() => expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveAccessibleName('Notifications'));
   });

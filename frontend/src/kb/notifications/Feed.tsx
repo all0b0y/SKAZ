@@ -1,3 +1,5 @@
+import { NumberTicker } from '../paper/NumberTicker';
+import { useReducedMotion } from '../ui/motionLevel';
 import { PaperIcon } from '../paper/Icon';
 import { useEffect, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
@@ -52,7 +54,8 @@ function Digest({ updates, decisions }: { updates: Array<KbNotification>; decisi
   const open = useOpenNotification();
   const latest = recent.find((n) => n.subject && !n.resolved_at);
   let index=0;
-  const words=(text:string)=>text.split(/(\s+)/).map((part,i)=>part.trim()?
+  const still = useReducedMotion();
+  const words=(text:string)=>still?text:text.split(/(\s+)/).map((part,i)=>part.trim()?
     <span key={i} className="g50" style={{animationDelay:Math.min(1800,index++*45)+'ms'}}>{part}</span>:part);
   return <p className="nb-digest g50-on"><span className="nb-digest__k">{words("Since Monday")}</span> {words(recent.length === 1 ? '1 update.' : recent.length + ' updates.')}
     {latest && <> <button type="button" aria-label={'Latest update · ' + latest.title} onClick={() => open(latest)}>{words("Open latest update")}</button>.</>}
@@ -69,16 +72,57 @@ export function NotificationsFeed() {
   const open = useOpenNotification();
   const filter = useNotifications((s) => s.filter);
   const setFilter = useNotifications((s) => s.setFilter);
+  const still = useReducedMotion();
   const unread = useNotifications((s) => s.unread);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
   const [expanded, expand] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  // Looking at the feed reads it: the bell counter goes to zero.
+  // inbox.js gives the reader 2.4 s, then fades the unread dots over
+  // 900 ms. Mark only a feed the user is actually looking at.
+  const [fading, setFading] = useState(false);
+  // The API exposes an aggregate unread count, with newest items first.
+  // Never advance the global watermark automatically over a decision.
+  const logIds = JSON.stringify(items.slice(0, unread)
+    .filter(n => !n.requires_action || n.resolved_at).map(n => n.id));
+  const client = services.client;
   useEffect(() => {
-    const t = window.setTimeout(() => void notifications.getState().markRead(), 600);
-    return () => window.clearTimeout(t);
-  }, [notifications, items.length]);
+    setFading(false);
+    const ids: string[] = JSON.parse(logIds);
+    if (!ids.length || filter === 'decide' || library?.state !== 'ready') { return; }
+    let timer: number;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      setFading(false);
+      if (document.hidden) { return; }
+      timer = window.setTimeout(() => {
+        setFading(true);
+        timer = window.setTimeout(() => {
+          if (document.hidden) { return; }
+          const markLog = async () => {
+            for (const id of ids) {
+              const item = notifications.getState().items.find(n => n.id === id);
+              if (!item || (item.requires_action && !item.resolved_at)) { continue; }
+              try {
+                await client.call('POST /kb/notifications/{notification_id}/read', { path: { notification_id: id } });
+              } catch {
+                setRowError({ id, text: 'Couldn’t mark this update as read.' });
+              }
+            }
+            await notifications.getState().refresh();
+            setFading(false);
+          };
+          void markLog();
+        }, 900);
+      }, 2400);
+    };
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      document.removeEventListener('visibilitychange', schedule);
+      window.clearTimeout(timer);
+    };
+  }, [client, notifications, logIds, filter, library?.state]);
 
   if (library?.state !== 'ready') {
     return <EmptyState icon="bell" title="No notifications" compact field>Connect the library first.</EmptyState>;
@@ -115,7 +159,7 @@ export function NotificationsFeed() {
   return (
     <div className="pg-in nb-pg">
       <header className="pg-head"><h1 className="pg-title">Notifications</h1>
-        <div className="pg-meta"><span>{unread ? <><b>{unread}</b> unread</> : 'All read'}</span></div>
+        <div className="pg-meta"><span>{unread ? <><b><NumberTicker value={unread} duration={600} /></b> unread</> : 'All read'}</span></div>
         <div className="pg-actions"><button className="btn ghost sm" disabled={!unread} onClick={() => void notifications.getState().markRead()}><PaperIcon name="check"/>Mark all read</button></div>
       </header>
       {items.length > 0 && <Digest decisions={pending.length} updates={updates} />}
@@ -140,8 +184,8 @@ export function NotificationsFeed() {
             <h3>{g.label}</h3>
           </>}
           <ol className={g.label==='Needs you'?'nb-queue':'nb-log'}>
-            <AnimatePresence initial={false}>
-              {g.items.map((n) => {
+            <AnimatePresence initial={!still}>
+              {g.items.map((n, position) => {
                 const k = kindOf(n);
                 const decide = n.requires_action && !n.resolved_at;
                 const isOpen = decide && expanded === n.id;
@@ -150,9 +194,13 @@ export function NotificationsFeed() {
                 const count = Array.isArray(n.payload.correction_ids) ? n.payload.correction_ids.length : 0;
                 const tone = n.kind==='discrepancy'?'warn':k.tone==='r'?'danger':k.tone==='y'?'warn':'accent';
                 return (
-                  <m.li key={n.id} layout="position" className={decide?'nb-q':'nb-log__r'+(items.indexOf(n)<unread?' is-unread':'')}
+                  <m.li key={n.id} layout="position" className={decide?'nb-q':'nb-log__r'+(items.indexOf(n)<unread?(fading?' is-unread is-fading':' is-unread'):'')}
                     data-open={!!isOpen} data-kind={n.kind} data-tone={resolvedLabel?'':tone}
-                    initial={{ opacity: 0, y:decide?-14:0 }} animate={{ opacity: 1,y:0,transition:SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
+                    initial={!still && decide && position < 6 ? { opacity: 0, y: -14 } : false}
+                    animate={{ opacity: 1, y: 0, transition: decide
+                      ? { duration: still ? 0 : .38, delay: still ? 0 : position * .09, ease: [.2,.8,.2,1] }
+                      : SPRING_SMALL }}
+                    exit={{ opacity: 0, transition: still ? { duration: 0 } : EXIT }}>
                     <i className={decide?'nb-q__dot':'nb-log__dot'} aria-hidden="true" />
                     <button type="button" className={decide?'nb-q__t':'nb-log__t'} onClick={() => decide ? expand(isOpen ? null : n.id) : open(n)}
                       aria-expanded={decide ? !!isOpen : undefined} aria-label={n.title} disabled={!decide && !n.subject}>
