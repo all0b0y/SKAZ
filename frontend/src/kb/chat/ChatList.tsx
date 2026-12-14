@@ -45,6 +45,11 @@ export function useOpenChatKey(): string | null {
   return currentId ?? NEW_CHAT_KEY;
 }
 
+function ChatRowIcon({ chat }: { chat: KbChatSummary }) {
+  const branch = useChats((s) => !!s.chats[chat.id]?.chat?.branch_of);
+  return <Icon name={chat.pinned && !chat.archived ? 'pin' : branch ? 'branch' : 'chats'} size={15} className="kb-row__icon" />;
+}
+
 /** Left panel → Chats: new chat, pinned, by date (a few), "All chats · N" (decision v2/v16). */
 export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   const list = useChats((s) => s.list);
@@ -53,6 +58,29 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   const error = useChats((s) => s.listError);
   const center = useUi((s) => s.center);
   const { chats, client, bridge } = useServices();
+  const [search, setSearch] = useState('');
+  const text = search.trim();
+  const [query, setQuery] = useState('');
+  const root = useLibrary((s) => s.library?.root);
+  useEffect(() => {
+    if (!text) { setQuery(''); return undefined; }
+    const timer = window.setTimeout(() => setQuery(text), 120);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  const searching = !!text;
+  const page = useCursorPage(JSON.stringify([root, query]), list, searching && query === text,
+    async (cursor, limit) => {
+      // Local title and message search includes archived rows. The native directory
+      // has a separate archive, so merge both ordered windows before paging.
+      const [history, archive] = await Promise.all([
+        chatDirectory(client, bridge.bbChat, { query, cursor, limit }),
+        bridge.bbChat ? chatDirectory(client, bridge.bbChat, { query, cursor, filter: 'archived', limit }) : [],
+      ]);
+      const byId = new Map([...history, ...archive].map((row) => [row.id, row]));
+      return [...byId.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id)).slice(0, limit);
+    }, (chat) => ({ after_key: chat.updated_at, after_id: chat.id }));
+  const pending = searching && (query !== text || (page.loading && !page.loaded));
+  const results = pending ? [] : page.rows;
   const [archived, setArchived] = useState<Array<KbChatSummary>>([]);
   const [archiveError, setArchiveError] = useState(false);
   useEffect(() => {
@@ -66,8 +94,10 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   const navigate = useOpenChat();
   const openChat = (id: string | null) => { navigate(id); onNavigate?.(); };
   const showCenter = useUi((s) => s.showCenter);
-  const { pinned, rest, groups } = sideChats(list);
-  const { sel, overlays } = useChatSelection({ chats: [...pinned, ...rest], onOpen: openChat });
+  const { pinned, rest, groups } = searching
+    ? sideChats(results.filter((chat) => !chat.archived), results.length) : sideChats(list);
+  const archiveRows = searching ? results.filter((chat) => chat.archived) : archived;
+  const { sel, overlays } = useChatSelection({ chats: [...pinned, ...rest], onOpen: openChat, resetKey: text });
   // The open chat's row runs into its window (decision 24 «Chats»): one tab for the whole list.
   // With All chats / All materials (or an expanded document) in the centre no row is open.
   const openKey = useOpenChatKey();
@@ -84,7 +114,7 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
           <button type="button" className={`kb-row kb-row--tabbed kb-chatrow${current ? ' is-current' : ''}${c.unread ? ' is-unread' : ''}`}
             data-tab-key={c.id} aria-current={current ? 'page' : undefined} onClick={() => openChat(c.id)}>
             <SelectionCheckbox checked={sel.selected.has(c.id)} />
-            {c.pinned && <Icon name="pin" size={14} className="kb-row__icon" />}
+            <ChatRowIcon chat={c} />
             <span className="kb-row__text">{c.title}</span>
             <ChatMark chat={c} current={current} />
           </button>
@@ -94,10 +124,27 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   };
 
   return (
-    <div className="kb-side__scroll kb-tabhost" {...sel.listProps}>
+    <>
+    <div className="kb-searchfield kb-chatfilter">
+      <Icon name="search" size={15} />
+      <input type="search" aria-label="Search chats" placeholder="Search chats" value={search}
+        onChange={(event) => setSearch(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); setSearch(''); }
+          if (event.key === 'Enter' && results[0] && searching) {
+            event.preventDefault();
+            openChat((pinned[0] ?? rest[0] ?? results[0]).id);
+          }
+        }} />
+    </div>
+    <div className="kb-side__scroll kb-tabhost kb-chatdirectory" {...sel.listProps}>
       <ActiveTab host={sel.listRef} activeKey={openKey} variant="bridge" />
-      {load === 'loading' && list.length === 0 && <div className="kb-side__wait"><Spinner label="Loading chats" size="sm" /></div>}
-      {load === 'error' && list.length === 0 && (
+      {searching && page.error && <Banner tone="error" title="Chats couldn’t be searched."
+        actions={<Button size="sm" onClick={page.reload}>Try again</Button>}>{page.error}</Banner>}
+      {pending && <p role="status" className="kb-side__note">Searching…</p>}
+      {searching && !pending && page.loaded && !results.length && <p role="status" className="kb-side__note">No chats match.</p>}
+      {!searching && load === 'loading' && list.length === 0 && <div className="kb-side__wait"><Spinner label="Loading chats" size="sm" /></div>}
+      {!searching && load === 'error' && list.length === 0 && (
         <div className="kb-side__pad">
           <Banner tone="error" title="Chats couldn’t be loaded."
             actions={<Button size="sm" icon="retry" onClick={() => void chats.getState().loadList()}>Try again</Button>}>
@@ -105,7 +152,7 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
           </Banner>
         </div>
       )}
-      {load === 'ready' && list.length === 0 && archived.length === 0 && (
+      {!searching && load === 'ready' && list.length === 0 && archived.length === 0 && (
         <EmptyState icon="chats" title="No chats yet" compact art={<HalftoneArt id="chats" compact />}>Ask your first question in the field below.</EmptyState>
       )}
       {pinned.length > 0 && (
@@ -120,17 +167,19 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
           <ul className="kb-list" {...sel.gridProps} aria-label={g.label}>{g.items.map(row)}</ul>
         </section>
       ))}
-      {archived.length > 0 && (
+      {archiveRows.length > 0 && (
         <section aria-label="Archived">
           <h3 className="kb-subhead"><span className="kb-subhead__text">Archived</span></h3>
-          {archived.map((c) => (
+          {archiveRows.map((c) => (
             <button key={c.id} type="button" className="kb-row kb-chatrow kb-chatrow--archived"
               aria-current={openKey === c.id ? 'page' : undefined} onClick={() => openChat(c.id)}>
+              <ChatRowIcon chat={c} />
               <span className="kb-row__text">{c.title}</span><small>archived</small>
             </button>
           ))}
         </section>
       )}
+      {searching && !pending && <PageControls label="Chat results" page={page} />}
       {(list.length > 0 || archived.length > 0 || archiveError) && (
         <button type="button" className={`kb-row kb-row--more${center === 'allChats' ? ' is-current' : ''}`} data-entrance=""
           onClick={() => showCenter('allChats')} aria-current={center === 'allChats' ? 'page' : undefined}>
@@ -139,6 +188,7 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
       )}
       {overlays}
     </div>
+    </>
   );
 }
 

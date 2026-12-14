@@ -4,6 +4,45 @@
  */
 
 /* ---- Side panel: chats ---- */
+.kb-side .kb-chatfilter {
+  display: flex;
+  align-items: center;
+  flex: none;
+  position: relative;
+  z-index: 2;
+  height: 34px;
+  gap: var(--kb-sp-8);
+  padding: 0 var(--kb-sp-12);
+  margin: 0 var(--kb-sp-8) var(--kb-sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--kb-r-md);
+  background: color-mix(in srgb, var(--kb-pane) 70%, transparent);
+  color: var(--kb-muted);
+}
+.kb-side .kb-chatfilter:focus-within { border-color: var(--kb-muted); }
+.kb-side .kb-chatfilter input {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--t-sm);
+  border: none;
+  background: transparent;
+  color: var(--kb-text);
+  outline: none;
+}
+.kb-side .kb-chatfilter input::-webkit-search-cancel-button { filter: grayscale(1); }
+.kb-chatdirectory .kb-tab--bridge {
+  right: calc(var(--kb-gutter) + var(--kb-sp-8));
+  background: var(--kb-pane);
+  border-radius: var(--kb-r-md);
+}
+.kb-chatdirectory .kb-tab--bridge::before, .kb-chatdirectory .kb-tab--bridge::after { content: none; }
+.kb-chatdirectory .kb-row.kb-chatrow.is-current .kb-row__text { font-weight: 600; }
+.kb-chatdirectory .kb-subhead__text { font-weight: 600; }
+.kb-chatdirectory .kb-chatrow { min-height: 33px; font-size: var(--t-sm); }
+.kb-chatdirectory .kb-row__icon { flex: none; }
+.kb-chatdirectory .kb-page-nav { flex-wrap: wrap; }
+
 .kb-chatrow.is-unread .kb-row__text { font-weight: 600; }
 /* The open (bridged) chat reads in regular weight — the bridge already marks it; bold stays the
    «unread» signal (DESIGN-SYSTEM.md decision 29, FIX1 R12). Wins over is-unread if both are set. */

@@ -24,6 +24,28 @@ const tabOf = () => side().querySelector<HTMLElement>('[data-testid="active-tab"
 
 const thread = () => screen.getByRole('log', { name: 'Conversation' });
 
+it('[feature:chat.archive] searches the sidebar across open and archived chats and clears it with Escape', async () => {
+  const user = userEvent.setup();
+  const world = chatWorld();
+  world.chats.find((row) => row.id === 'c1')!.archived = true;
+  const { fake } = renderKb({ world });
+  const search = await within(side()).findByRole('searchbox', { name: 'Search chats' });
+  await user.type(search, 'nothing matches this');
+  expect(await within(side()).findByText('No chats match.')).toBeInTheDocument();
+  await user.clear(search);
+  await user.type(search, 'logarithm');
+  expect(await within(side()).findByRole('button', { name: /logarithm.*archived/ })).toBeInTheDocument();
+  expect(within(side()).queryByRole('region', { name: 'Pinned' })).toBeNull();
+  expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'GET', path: '/kb/chats',
+    query: expect.objectContaining({ q: 'logarithm' }) }));
+  await user.keyboard('{Enter}');
+  expect(await screen.findByText('This chat is archived')).toBeInTheDocument();
+  await user.click(search);
+  await user.keyboard('{Escape}');
+  expect(search).toHaveValue('');
+  expect(await within(side()).findByRole('region', { name: 'Pinned' })).toBeInTheDocument();
+});
+
 it('[feature:chat.archive] keeps archived chats searchable and read-only, then restores the composer', async () => {
   const user = userEvent.setup();
   const { fake } = renderKb({ world: chatWorld() });

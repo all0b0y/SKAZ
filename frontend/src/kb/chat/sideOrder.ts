@@ -7,10 +7,13 @@ export const SIDE_LIMIT = 8;
 export const NEW_CHAT_KEY = '__new';
 
 /** The side panel's chats as shown: pinned first, then the latest few grouped by day (v2/v16). */
-export function sideChats(list: ReadonlyArray<KbChatSummary>) {
+export function sideChats(list: ReadonlyArray<KbChatSummary>, limit = SIDE_LIMIT) {
   const pinned = list.filter((c) => c.pinned);
-  const rest = list.filter((c) => !c.pinned).slice(0, SIDE_LIMIT);
-  const groups = groupBy(rest, (c) => dayBucket(c.updated_at));
+  const rest = list.filter((c) => !c.pinned).slice(0, limit);
+  const groups = groupBy(rest, (c) => {
+    const when = dayBucket(c.updated_at);
+    return when === 'This week' ? 'Previous 7 days' : when;
+  });
   return { pinned, rest, groups, order: [...pinned, ...groups.flatMap((g) => g.items)].map((c) => c.id) };
 }
 

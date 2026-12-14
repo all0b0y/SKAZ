@@ -58,11 +58,14 @@ export function useChatSelection({ chats: list, onOpen, variant = 'compact', res
   });
 
   const setPinned = async (ids: Array<string>, pinned: boolean, withUndo = true) => {
-    // From the store, not this render: Undo runs after the list has changed.
-    const todo = chats.getState().list.filter((c) => ids.includes(c.id) && c.pinned !== pinned).map((c) => c.id);
+    // A search result may be older than the sidebar cache. Undo must use the
+    // current pinned flag where available and still reach those older chats.
+    const current = new Map(chats.getState().list.map((c) => [c.id, c]));
+    const todo = ids.filter((id) => (current.get(id) ?? (withUndo ? byId.get(id) : undefined))?.pinned !== pinned);
     sel.clear();
     if (!todo.length) { ui.getState().showToast({ text: pinned ? 'Already pinned' : 'None of them is pinned' }); return; }
     const res = await each(todo, (id) => chats.getState().setPinned(id, pinned));
+    if (todo.some((id) => !current.has(id))) { await chats.getState().loadList(); }
     const verb = pinned ? 'Pinned' : 'Unpinned';
     toast(res.skipped.length ? resultText(verb, res, 'chat') : `${verb} ${countOf(res.done.length, 'chat')}`, res,
       withUndo ? () => void setPinned(res.done, !pinned, false) : undefined);
