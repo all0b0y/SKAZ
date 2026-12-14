@@ -1,0 +1,27 @@
+/* The desktop window supplies the frame and material in place of the review toolbar. */
+html[data-kb-ui] { --rv-h: 0px; }
+html[data-native] { background: transparent; }
+html[data-mac] .kb-lights { visibility: hidden; }
+html[data-full-screen] .kb-lights { display: none; }
+html[data-size=s] { --type-scale: .94; }
+html[data-size=l] { --type-scale: 1.08; }
+.kb-titlebar { -webkit-app-region: drag; }
+.kb-titlebar :is(button, input, [role=button]) { -webkit-app-region: no-drag; }
+.kb-rail { grid-column: 1; }
+.kb-side { grid-column: 2; }
+.kb-main { grid-column: 3; }
+.kb-body { position: relative; }
+.kb-body > .kb-resizer { position: absolute; inset-block: 0 8px; right: var(--aside-cur); }
+.kb-body > .kb-resizer[aria-controls=kb-side] { left: calc(var(--kb-rail-w) + var(--side-cur) - 8px); }
+.kb-body > .kb-doc { grid-column: 4; margin: 0 8px 8px 0; }
+.kb-body > .kb-doc.is-expanded { grid-column: 3 / -1; }
+[data-accent=cobalt].kb-swatch { background: #2340d8; }
+.kb-app *, html[data-kb-ui] * { scrollbar-width: none; }
+html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .kb-app *::after { animation-play-state: paused !important; }
+.kb-app:not([data-motion=full]) *, .kb-app:not([data-motion=full]) *::before, .kb-app:not([data-motion=full]) *::after {
+  transition-duration: 0s !important; animation: none !important;
+}
+@media (max-width: 820px) {
+  .kb-titlebar__mid { padding-left: 0; }
+  .kb-find span, .kb-find kbd, .rec-opt { display: none; }
+}

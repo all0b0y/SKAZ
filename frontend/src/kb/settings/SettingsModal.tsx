@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { ManageAgent } from './ManageAgent';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
-import { Banner, Button, Icon, Modal, PathText, Segmented } from '../ui';
+import { Banner, Button, Icon, PathText, Segmented } from '../ui';
 import { useAgents, usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
 import type { ThemePref } from '../state/prefs';
@@ -344,11 +344,21 @@ export function SettingsModal() {
   const flagged = new Map(problems.map((p) => [p.section, p.tone] as const));
   const updateSeen = !useAgentUpdatesDot();
 
+  useEffect(() => {
+    if (!open) { return; }
+    searchRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[aria-modal=true]')) { close(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, close]);
+  if (!open) { return null; }
   return (
-    <Modal open={open} onClose={() => { setQuery(''); close(); }} title="Settings" className="kb-settings" testId="settings" pane="settings"
-      initialFocusRef={searchRef}>
+    <section aria-label="Settings" className="kb-settings" data-testid="settings" data-pane="settings">
       <div className="kb-settings__body">
         <nav className="kb-settings__nav" aria-label="Settings sections">
+          <div className="sd-head"><h2>Settings</h2><button className="ib" aria-label="Close settings" onClick={close}><Icon name="close" /></button></div>
           <div className="kb-settings__search">
             <Icon name="search" size={14} />
             <label className="kb-visually-hidden" htmlFor="kb-settings-search">Find a setting</label>
@@ -434,6 +444,6 @@ export function SettingsModal() {
           )}
         </div>
       </div>
-    </Modal>
+    </section>
   );
 }

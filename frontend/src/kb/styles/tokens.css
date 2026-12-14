@@ -1,16 +1,3 @@
-/*
- * SKAZ design tokens — palette "Graphite on milk" (decision 35). The accent equals the text colour,
- * so links, mentions and quote chips are told apart by shape (chip / underline), never by colour
- * alone. Rules and the findings these values fix: .dev/docs/DESIGN-SYSTEM.md (F1–F12).
- *
- * Theme: one declaration per colour, light-dark(light, dark). It follows `color-scheme`: the system's
- * unless html[data-theme] forces light or dark. JS that needs a colour resolves it (ui/color.ts
- * cssColor) — getPropertyValue returns light-dark()/color-mix() unresolved.
- * Text size: html[data-text-size] = s | m | l (scale Б·14 is "m"; nothing below 12px except
- * --t-badge, the digits/letters inside 16px badges).
- * Density: --kb-density scales every --kb-sp-* spacing step (rounded to 2px); 1 = comfortable.
- */
-
 html[data-kb-ui] {
   --kb-window:
     radial-gradient(ellipse at left top, light-dark(#d3dbce, #252822), transparent 50%),
@@ -19,26 +6,8 @@ html[data-kb-ui] {
     var(--kb-side);
   color-scheme: light dark;
 
-  /* Text */
-  --kb-text: light-dark(#2c2e31, #f9f8f3);
-  /* F3: ≥ 4.5:1 on rail and on accent-soft (hover/selected rows) in both themes. */
-  --kb-muted: light-dark(#646565, #a7a7a5);
-  /* Muted text on the darker grounds (rail, segments); F4: in dark it was equal to muted. */
-  --kb-muted-strong: light-dark(#5c5d5d, #bdbdba);
-
-  /* Accent (decision 7: the accent knob paints focus, fills, active states, FX; links keep their shape). */
-  /* Pressed (F9): one step past the hover tint. */
   --kb-accent-press: color-mix(in srgb, var(--kb-accent-soft), var(--kb-text) 9%);
   --kb-art-tint: color-mix(in srgb, var(--kb-accent) 6%, transparent);
-
-  /* States */
-  --kb-danger: light-dark(#b3261e, #ff8a80);
-  --kb-danger-soft: light-dark(#f5e3de, #473a3b);
-  --kb-warn: light-dark(#8a5a00, #f0c060);
-  --kb-warn-soft: light-dark(#ede6d5, #494438);
-  /* 0.3.1 P: added blocks of an agent's change (never the only cue: «Added» is written). */
-  --kb-ok: light-dark(#2f6b3a, #9fd3a6);
-  --kb-ok-soft: light-dark(#e1eadc, #36443a);
 
   /* Folders; F5: folder 4 is teal in both themes (dark was pink). */
   --kb-folder-1: light-dark(#2f62b0, #8fb4f2);
@@ -48,7 +17,6 @@ html[data-kb-ui] {
 
   /* Text on danger badges */
   --kb-badge-text: light-dark(#ffffff, #2c2e31);
-  --kb-scrim: rgba(10, 14, 13, 0.38);
   --kb-scrim-strong: rgba(10, 14, 13, 0.55);
 
   /* Elevation (popovers, modals, the study card). Ring/inset outlines are not elevation and stay where
@@ -60,10 +28,7 @@ html[data-kb-ui] {
   --kb-shadow-card-lo: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.4)),
     0 6px 18px light-dark(rgba(30, 30, 20, 0.08), rgba(0, 0, 0, 0.35));
 
-  /* Type: Inter for everything, Unbounded 600/700 for headings */
-  --kb-font: 'SKAZ Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --kb-font-display: 'SKAZ Unbounded', 'SKAZ Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --kb-font-mono: ui-monospace, Menlo, monospace;
+  /* Text sizes for controls outside the paper shell. */
 
   /* Scale Б·14 (app-v27/v28) */
   --t-xs: 12px;
@@ -113,12 +78,9 @@ html[data-kb-ui] {
   --kb-row-h: 30px;
   --kb-control-h: 30px;
   --kb-control-h-sm: 26px;
-  --kb-lh-read: 1.6;
 
   /* Fixed chrome heights */
-  --kb-titlebar-h: 44px;
   --kb-head-h: 46px;
-  --kb-rail-w: 52px;
   /* Gap around the inset sheets (centre, document panel) and between them; the resizers live in it.
      Fixed like the rail (not density-scaled) because shell/layout.ts GUTTER does the same maths. */
   --kb-gutter: 8px;
@@ -130,82 +92,6 @@ html[data-kb-ui] {
   --kb-icon-lg: 20px;
 }
 
-/* ---- Bases (decision 12): surfaces, line and the neutral hover tint. Generated and checked by
-   .dev/ui-redesign/design-system/palette.mts (AA on every ground, ordered steps ≥ 0.019 OKLCH L).
-   `[data-kb-scope]` lets a preview (the Appearance gallery) show another base inside the app. ---- */
-html[data-kb-ui], [data-kb-scope][data-base='milk'] {
-  /* r052 Milk has one frame and one sheet. In dark mode the pane is slightly raised. */
-  --kb-rail: light-dark(#efeeea, #10100f);
-  --kb-side: var(--kb-rail);
-  --kb-bg: light-dark(#fbfaf6, #181816);
-  --kb-pane: light-dark(#fbfaf6, #1b1b19);
-  --kb-line: light-dark(#dddedb, #555658);
-  /* Hover/selected rows (F3: in dark it was the line colour and hid secondary text). */
-  --kb-accent-soft: light-dark(#e6e6e3, #3c3d40);
-}
-[data-kb-ui][data-base='paper'], [data-kb-scope][data-base='paper'] {
-  --kb-rail: light-dark(#e6e6e6, #151515);
-  --kb-side: light-dark(#eeeeee, #1a1a1a);
-  --kb-bg: light-dark(#f8f8f8, #1f1f1f);
-  --kb-pane: light-dark(#ffffff, #2e2e2e);
-  --kb-line: light-dark(#dedede, #575757);
-  --kb-accent-soft: light-dark(#e5e5e5, #3b3b3b);
-}
-[data-kb-ui][data-base='slate'], [data-kb-scope][data-base='slate'] {
-  --kb-rail: light-dark(#e0e7ee, #0f161c);
-  --kb-side: light-dark(#e8eff6, #151b21);
-  --kb-bg: light-dark(#f2f9ff, #192026);
-  --kb-pane: light-dark(#fcffff, #2b2e32);
-  --kb-line: light-dark(#d8dfe6, #50585f);
-  --kb-accent-soft: light-dark(#dfe6ed, #353c44);
-}
-[data-kb-ui][data-base='sand'], [data-kb-scope][data-base='sand'] {
-  --kb-rail: light-dark(#eee5d6, #18140f);
-  --kb-side: light-dark(#f6edde, #1e1914);
-  --kb-bg: light-dark(#fef5e6, #231e19);
-  --kb-pane: light-dark(#fffef7, #302d2b);
-  --kb-line: light-dark(#e6ddce, #5b5650);
-  --kb-accent-soft: light-dark(#ede4d5, #403b35);
-}
-
-/* ---- Accents (decisions 7, 10): ≥ 4.6:1 on every ground of every base; hue ≥ 30° from folders and
-   state colours, or muted (chroma ≤ 0.07) next to a ≥ 1.4× more saturated one. Ink = the text. ---- */
-html[data-kb-ui], [data-kb-scope][data-accent='ink'] {
-  --kb-accent: light-dark(#2c2e31, #f9f8f3);
-  --kb-fill: light-dark(#2c2e31, #f9f8f3);
-  --kb-fill-border: light-dark(#2c2e31, #f9f8f3);
-  --kb-on-fill: light-dark(#f9f8f3, #2c2e31);
-  /* FX-EFFECTS-SPEC: light = dark cocoa, dark = folder-2 purple. */
-  --kb-fx-accent: light-dark(#4a2c20, #bfa4f4);
-}
-[data-kb-ui][data-accent='clay'], [data-kb-scope][data-accent='clay'] {
-  --kb-accent: light-dark(#885a44, #d29f88);
-  --kb-fill: var(--kb-accent);
-  --kb-fill-border: var(--kb-accent);
-  --kb-on-fill: light-dark(#fffffb, #1e1f21);
-  --kb-fx-accent: var(--kb-accent);
-}
-[data-kb-ui][data-accent='petrol'], [data-kb-scope][data-accent='petrol'] {
-  --kb-accent: light-dark(#296d82, #70b2c9);
-  --kb-fill: var(--kb-accent);
-  --kb-fill-border: var(--kb-accent);
-  --kb-on-fill: light-dark(#fffffb, #1e1f21);
-  --kb-fx-accent: var(--kb-accent);
-}
-[data-kb-ui][data-accent='plum'], [data-kb-scope][data-accent='plum'] {
-  --kb-accent: light-dark(#8d4f7a, #d894c1);
-  --kb-fill: var(--kb-accent);
-  --kb-fill-border: var(--kb-accent);
-  --kb-on-fill: light-dark(#fffffb, #1e1f21);
-  --kb-fx-accent: var(--kb-accent);
-}
-[data-kb-ui][data-accent='slate'], [data-kb-scope][data-accent='slate'] {
-  --kb-accent: light-dark(#51677a, #94acc0);
-  --kb-fill: var(--kb-accent);
-  --kb-fill-border: var(--kb-accent);
-  --kb-on-fill: light-dark(#fffffb, #1e1f21);
-  --kb-fx-accent: var(--kb-accent);
-}
 
 /* ---- Density (decision 13): spacing ×0.75 / ×1 / ×1.25, rows and controls ∓4px, reading line-height. ---- */
 [data-kb-ui][data-density='compact'] {
@@ -213,14 +99,12 @@ html[data-kb-ui], [data-kb-scope][data-accent='ink'] {
   --kb-row-h: 26px;
   --kb-control-h: 26px;
   --kb-control-h-sm: 22px;
-  --kb-lh-read: 1.5;
 }
 [data-kb-ui][data-density='spacious'] {
   --kb-density: 1.25;
   --kb-row-h: 34px;
   --kb-control-h: 34px;
   --kb-control-h-sm: 30px;
-  --kb-lh-read: 1.75;
 }
 
 /* ---- Motion «off» (decision 15): no transitions or CSS animations anywhere. ---- */

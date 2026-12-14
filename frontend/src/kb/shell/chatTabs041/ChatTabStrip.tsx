@@ -1,6 +1,7 @@
+import { PaperIcon } from '../../paper/Icon';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Icon, IconButton, Menu } from '../../ui';
+import { IconButton, Menu } from '../../ui';
 import type { MenuItem } from '../../ui';
 
 export interface ChatTabItem {
@@ -13,6 +14,7 @@ export interface ChatTabItem {
   /** True when the chat has an unread answer. */
   unread?: boolean;
   pinned?: boolean;
+  branch?: boolean;
 }
 
 export interface TabOverflowState {
@@ -108,7 +110,7 @@ export function ChatTabStrip({
   const baseId = useId();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const overflowBtnRef = useRef<HTMLButtonElement | null>(null);
-  const itemRefs = useRef(new Map<string, HTMLDivElement>());
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
   const tabRefs = useRef(new Map<string, HTMLButtonElement>());
   const pendingFocusRef = useRef<{ id: string | null; empty: boolean } | null>(null);
   const revealed = useRef<{ id: string; left: number } | null>(null);
@@ -281,7 +283,7 @@ export function ChatTabStrip({
     <div className={`kb-chattabs${className ? ` ${className}` : ''}`} data-testid="chat-tab-strip">
       <div
         ref={trackRef}
-        className="kb-chattabs__track"
+        className="kb-tabs"
         role="tablist"
         aria-label="Open chats"
         onScroll={(event) => {
@@ -295,64 +297,30 @@ export function ChatTabStrip({
           const isActive = tab.id === activeId;
           const tabIndex = isActive || (!hasActiveInTabs && index === 0) ? 0 : -1;
           return (
-            <div
-              key={tab.id}
-              ref={(el) => {
-                if (el) {
-                  itemRefs.current.set(tab.id, el);
-                }
-                else {
-                  itemRefs.current.delete(tab.id);
-                }
-              }}
-              className="kb-chattabs__item"
-              role="presentation"
-              data-active={isActive ? 'true' : 'false'}
-              data-chat-id={tab.id}
-              onFocus={() => reveal(tab.id)}
-            >
-              <button
-                ref={(el) => {
-                  if (el) {
-                    tabRefs.current.set(tab.id, el);
-                  }
-                  else {
-                    tabRefs.current.delete(tab.id);
-                  }
-                }}
-                id={`${baseId}-tab-${tab.id}`}
-                type="button"
-                role="tab"
-                className="kb-chattabs__tab"
-                aria-selected={isActive}
-                tabIndex={tabIndex}
-                title={tab.title}
-                onClick={() => {
-                  reveal(tab.id);
-                  onSelect(tab.id);
-                  tabRefs.current.get(tab.id)?.focus({ preventScroll: true });
-                }}
-                onKeyDown={(e) => handleTabKeyDown(index, e)}
-              >
-                <span className="kb-chattabs__title">{tab.title}</span>
-                {tab.waiting ? (
-                  <i className="kb-chattabs__dot kb-chattabs__dot--waiting" aria-label="Waiting for you" />
-                ) : tab.working ? (
-                  <i className="kb-chattabs__dot kb-chattabs__dot--working" aria-label="Working" />
-                ) : tab.unread && !isActive ? (
-                  <i className="kb-chattabs__dot kb-chattabs__dot--unread" aria-label="New answer" />
-                ) : null}
-              </button>
-              <button
-                type="button"
-                className="kb-chattabs__close"
-                aria-label={`Close tab: ${tab.title}`}
-                title="Close tab — chat stays in the list"
-                onClick={() => handleCloseClick(index, tab.id)}
-              >
-                <Icon name="close" size={12} />
-              </button>
-            </div>
+            <button key={tab.id} ref={(el) => {
+              if (el) {
+                itemRefs.current.set(tab.id, el);
+                tabRefs.current.set(tab.id, el);
+              } else {
+                itemRefs.current.delete(tab.id);
+                tabRefs.current.delete(tab.id);
+              }
+            }} id={`${baseId}-tab-${tab.id}`} type="button" role="tab" className="kb-tab" data-chat-id={tab.id}
+              aria-selected={isActive} aria-label={tab.title} tabIndex={tabIndex} title={tab.title}
+              onFocus={() => reveal(tab.id)} onClick={() => {
+                reveal(tab.id);
+                onSelect(tab.id);
+                tabRefs.current.get(tab.id)?.focus({ preventScroll: true });
+              }} onKeyDown={(e) => handleTabKeyDown(index, e)}>
+              {tab.branch && <PaperIcon name="git-branch" className="br" />}
+              {(tab.waiting || tab.working || (tab.unread && !isActive)) &&
+                <i className="wait" aria-label={tab.waiting ? 'Waiting for you' : tab.working ? 'Working' : 'New answer'} />}
+              <span>{tab.title}</span>
+              <span className="x" role="button" aria-label={`Close ${tab.title}`} title="Close tab — chat stays in the list"
+                onClick={(event) => { event.stopPropagation(); handleCloseClick(index, tab.id); }}>
+                <PaperIcon name="x" />
+              </span>
+            </button>
           );
         })}
       </div>

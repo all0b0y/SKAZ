@@ -1,3 +1,9 @@
+import type { CSSProperties } from 'react';
+import { PaperSymbols } from '../paper/Icon';
+import { SettingsModal } from '../settings/SettingsModal';
+import { useMotionLevel } from '../ui/motionLevel';
+import { TabsHost } from './TitleBar';
+import '../paper/effects.js';
 import { useEffect, useRef, useState } from 'react';
 import { usePrefs, useServices, useUi } from '../state/context';
 import { RIGHT_MIN, SIDE_MIN } from '../state/prefs';
@@ -39,6 +45,9 @@ const GRAPH_W = 560;
  */
 export function Shell() {
   const { prefs } = useServices();
+  const [tabHost, setTabHost] = useState<HTMLDivElement | null>(null);
+  const settings = useUi((s) => s.settingsOpen);
+  const motion = useMotionLevel();
   const sideOpen = usePrefs((s) => s.sideOpen);
   const section = usePrefs((s) => s.section);
   const sideWidth = usePrefs((s) => s.sideWidth);
@@ -46,6 +55,12 @@ export function Shell() {
   const right = useUi((s) => s.right);
   const center = useUi((s) => s.center);
   const docExpanded = useUi((s) => s.docExpanded);
+  useEffect(() => {
+    const sync = () => document.documentElement.toggleAttribute('data-idle', document.hidden);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, []);
   const windowWidth = useWindowWidth();
   const compact = windowWidth <= 680;
   const [navigation, setNavigation] = useState({ compact, right, center, open: false });
@@ -69,10 +84,17 @@ export function Shell() {
   useStartList(layout.side > 0 ? section : null);
 
   return (
-    <div className="kb-app kb-reader-finish" ref={appRef}>
-      <TitleBar compactSide={compact ? { open: mobileSide, toggle: () => setNavigationOpen(!mobileSide) } : undefined} />
+    <div className="kb-app kb-reader-finish" ref={appRef} data-motion={motion}
+      data-section={settings ? 'settings' : section} data-side={mobileSide || layout.side || settings ? 'open' : 'closed'}
+      data-aside={!settings && !mobileSide && right && layout.centerVisible ? 'open' : 'closed'}
+      style={{ '--side-w': mobileSide ? 'calc(100vw - 60px)' : `${(layout.side || sideWidth) + 8}px`,
+        '--aside-w': `${(layout.right ?? 0) + 8}px` } as CSSProperties}>
+      <PaperSymbols />
+      <TitleBar tabRef={setTabHost} compactSide={compact ? { open: mobileSide, toggle: () => setNavigationOpen(!mobileSide) } : undefined} />
       <div className="kb-body">
-        <Rail sideVisible={compact ? mobileSide : undefined} onSection={compact ? () => setNavigationOpen(true) : undefined} />
+        <Rail onSection={compact ? () => setNavigationOpen(true) : undefined} />
+        {settings && <SettingsModal />}
+        {!settings && <>
         {mobileSide && <SidePanel width={windowWidth - 68} onNavigate={() => setNavigationOpen(false)} />}
         {layout.side > 0 && (
           <>
@@ -88,13 +110,20 @@ export function Shell() {
             />
           </>
         )}
-        <ChatCenter hidden={mobileSide || !layout.centerVisible || center === 'materials' || isExplore || inbox} />
+        </>}
+        <main className="kb-main" hidden={settings || mobileSide || !layout.centerVisible}>
+          <div className="view">
+          <TabsHost.Provider value={tabHost}>
+        <ChatCenter hidden={settings || mobileSide || !layout.centerVisible || center === 'materials' || isExplore || inbox} />
         {inbox && !mobileSide && layout.centerVisible && <section className="kb-center kb-inbox" aria-label="Notifications">
           <NotificationsFeed />
         </section>}
         {!isExplore && !inbox && center === 'materials' && <AllMaterials hidden={mobileSide || !layout.centerVisible} />}
         {isExplore && <ExploreSection hidden={mobileSide || !layout.centerVisible} />}
-        {right !== null && !mobileSide && (
+          </TabsHost.Provider>
+          </div>
+        </main>
+        {right !== null && !settings && !mobileSide && (
           <>
             {layout.right !== null && (
               <Resizer

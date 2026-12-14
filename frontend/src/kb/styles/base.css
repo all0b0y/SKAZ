@@ -8,10 +8,10 @@ html[data-kb-ui] body {
 }
 
 html[data-kb-ui] body {
-  background: var(--kb-bg);
+
   color: var(--kb-text);
   font: var(--t-base) / 1.45 var(--kb-font);
-  font-feature-settings: 'cv11', 'ss01';
+
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

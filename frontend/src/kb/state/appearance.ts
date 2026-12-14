@@ -6,7 +6,7 @@
  */
 
 export type BasePref = 'milk' | 'paper' | 'slate' | 'sand';
-export type AccentPref = 'ink' | 'clay' | 'petrol' | 'plum' | 'slate';
+export type AccentPref = 'cobalt' | 'ink' | 'clay' | 'petrol' | 'plum' | 'slate';
 export type DensityPref = 'compact' | 'comfortable' | 'spacious';
 export type MotionPref = 'full' | 'calm' | 'off';
 export type SoundsPref = 'off' | 'subtle';
@@ -15,8 +15,8 @@ export const BASES: ReadonlyArray<{ value: BasePref; label: string }> = [
   { value: 'milk', label: 'Milk' }, { value: 'paper', label: 'Paper' }, { value: 'slate', label: 'Slate' }, { value: 'sand', label: 'Sand' },
 ];
 export const ACCENTS: ReadonlyArray<{ value: AccentPref; label: string }> = [
-  { value: 'ink', label: 'Ink' }, { value: 'clay', label: 'Clay' }, { value: 'petrol', label: 'Petrol' },
-  { value: 'plum', label: 'Plum' }, { value: 'slate', label: 'Slate' },
+  { value: 'cobalt', label: 'Cobalt' }, { value: 'ink', label: 'Ink' }, { value: 'clay', label: 'Clay' }, { value: 'petrol', label: 'Petrol' },
+  { value: 'plum', label: 'Plum' },
 ];
 export const DENSITIES: ReadonlyArray<{ value: DensityPref; label: string }> = [
   { value: 'compact', label: 'Compact' }, { value: 'comfortable', label: 'Comfortable' }, { value: 'spacious', label: 'Spacious' },
@@ -34,7 +34,7 @@ export type PresetId = 'skaz' | 'lecture' | 'focus' | 'slate';
 
 interface LookPreset { id: PresetId; label: string; note: string; look: Look }
 
-const DEFAULT_PRESET: LookPreset = { id: 'skaz', label: 'SKAZ', note: 'The default look', look: { base: 'milk', accent: 'ink', density: 'comfortable' } };
+const DEFAULT_PRESET: LookPreset = { id: 'skaz', label: 'SKAZ', note: 'The default look', look: { base: 'paper', accent: 'cobalt', density: 'comfortable' } };
 
 export const PRESETS: ReadonlyArray<LookPreset> = [
   DEFAULT_PRESET,

@@ -1,190 +1,3 @@
-/* Window shell: title bar, rail, side panel, centre, document panel. Heights are fixed so
-   nothing shifts when sections or panels change (decision 13, "nothing moves").
-   Inset sheets (DESIGN-SYSTEM.md decision 24 «Windows»): the title bar, the rail and the side panel
-   are one ground (--kb-side, no lines between them); the centre and the document panel are sheets
-   (--kb-pane, radius xl, no shadow at rest) with a --kb-gutter gap to the right and bottom of the
-   window and between them. The resizers live in the gutters (shell/layout.ts counts them). */
-
-.kb-app {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  min-width: 0;
-  background: var(--kb-window);
-}
-
-/* ---- Title bar ---- */
-.kb-titlebar {
-  --kb-titlebar-inset: 80px;
-  height: var(--kb-titlebar-h);
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--kb-sp-10);
-  padding: 0 var(--kb-sp-12) 0 var(--kb-titlebar-inset);
-  background: transparent;
-  -webkit-app-region: drag;
-}
-/* Full screen: no traffic lights, so the toggle moves to the edge (M-1). */
-html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
-.kb-titlebar__group { display: flex; align-items: center; gap: var(--kb-sp-8); -webkit-app-region: no-drag; flex: none; }
-/* The flex slot reserves the final inset. Anchor the control to the window edge so its
-   transform can move it smoothly while the rest of the title bar lays out once. */
-.kb-titlebar__group:first-child {
-  position: relative;
-  left: calc(0px - var(--kb-titlebar-inset));
-  transform: translateX(var(--kb-titlebar-inset));
-}
-@media (prefers-reduced-motion: no-preference) {
-  html[data-motion='full'] .kb-titlebar__group:first-child { transition: transform 200ms ease; }
-}
-.kb-titlebar__drag { flex: 1; min-width: 0; align-self: stretch; }
-@media (max-width: 635px) {
-  .kb-titlebar .kb-find { flex: 0 0 32px; padding: 0; justify-content: center; }
-  .kb-titlebar .kb-find span { display: none; }
-  .kb-titlebar .kb-capsule--folder .kb-capsule__folder { max-width: 16vw; }
-  .kb-titlebar .kb-cap__folder, .kb-titlebar .kb-capsule__div { display: none; }
-}
-@media (max-width: 420px) {
-  .kb-titlebar { gap: var(--kb-sp-4); }
-  .kb-titlebar .kb-pill { width: 28px; gap: 0; padding: var(--kb-sp-6); }
-  .kb-titlebar .kb-pill > span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
-}
-.kb-titlebar__panel-toggle:focus-visible {
-  background: var(--kb-accent-soft);
-  color: var(--kb-text);
-}
-
-.kb-capsule,
-.kb-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kb-sp-6);
-  height: 28px;
-  padding: 0 var(--kb-sp-12);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-pill);
-  background: var(--kb-pane);
-  white-space: nowrap;
-  font-size: var(--t-sm);
-}
-.kb-capsule {
-  background: var(--kb-fill);
-  border-color: var(--kb-fill-border);
-  color: var(--kb-on-fill);
-  font-weight: 600;
-}
-.kb-capsule__main { display: inline-flex; align-items: center; gap: var(--kb-sp-6); }
-.kb-capsule__div { width: 1px; height: 14px; background: var(--kb-on-fill); opacity: 0.35; }
-.kb-capsule__folder { display: inline-flex; align-items: center; gap: var(--kb-sp-4); font-weight: 400; opacity: 0.85; }
-.kb-capsule[aria-disabled='true'],
-.kb-pill[aria-disabled='true'],
-.kb-row[aria-disabled='true'] { opacity: 0.55; }
-
-/* ---- Body ---- */
-.kb-body {
-  flex: 1;
-  display: flex;
-  min-height: 0;
-  min-width: 0;
-  position: relative;
-  padding: 0 var(--kb-gutter) var(--kb-gutter) 0;
-}
-
-/* ---- Rail (summary v39: 52px, icons only; names slide out on hover/focus, v43 B) ---- */
-.kb-rail {
-  width: var(--kb-rail-w);
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--kb-sp-6);
-  padding: var(--kb-sp-10) 0;
-  background: transparent;
-}
-.kb-rail__list { display: flex; flex-direction: column; gap: var(--kb-sp-6); }
-.kb-rail__spacer {
-  flex: 1;
-  min-height: 0;
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  padding-bottom: var(--kb-sp-10);
-  container-type: size;
-}
-.kb-rail__item {
-  position: relative;
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--kb-r-md);
-  color: var(--kb-muted-strong);
-  flex: none;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-.kb-rail__item:hover { color: var(--kb-text); background: var(--kb-accent-soft); }
-.kb-rail__item.is-open { color: var(--kb-text); background: var(--kb-accent-soft); }
-.kb-rail__item.is-active { color: var(--kb-on-fill); }
-.kb-rail__icon { position: relative; }
-.kb-rail__mark {
-  position: absolute;
-  inset-inline: var(--kb-sp-8);
-  top: 0;
-  height: 20px;
-  pointer-events: none;
-  z-index: -1;
-}
-.kb-rail__mark::before {
-  content: '';
-  position: absolute;
-  inset: -8px 0;
-  background: var(--kb-fill);
-  border-radius: var(--kb-r-md);
-}
-.kb-rail__item .kb-badge { top: -2px; right: -4px; box-shadow: 0 0 0 2px var(--kb-side); }
-.kb-rail__item .kb-dot { position: absolute; top: 4px; right: 4px; box-shadow: 0 0 0 2px var(--kb-side); }
-
-/* Names slide out of the button (v43 B): the highlight extends to the right over the next column
-   and shows the name beside the icon — one shape; on the active item too (the soft tile's colours).
-   The rail paints above the columns after it so the name is never covered. */
-.kb-rail { position: relative; z-index: 6; }
-.kb-rail__label {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  gap: var(--kb-sp-10);
-  padding: 0 var(--kb-sp-14) 0 var(--kb-sp-8);
-  border-radius: var(--kb-r-md);
-  background: var(--kb-accent-soft);
-  color: var(--kb-text);
-  font-size: var(--t-sm);
-  font-weight: 500;
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 1;
-  animation: kb-rail-reveal 160ms ease-out both;
-}
-.kb-rail__label > .kb-icon { flex: none; }
-.kb-rail__hint { color: var(--kb-muted); font-size: var(--t-xs); font-weight: 400; }
-.kb-rail__item .kb-dot { z-index: 2; }
-/* The unread count moves into the name ("5 unread") while it is out. */
-.kb-rail__item[data-labelled] .kb-badge { visibility: hidden; }
-/* The keyboard ring follows the shape: around the name while it is out. */
-.kb-rail__item[data-labelled]:focus-visible { outline: none; }
-.kb-rail__item[data-labelled]:focus-visible .kb-rail__label { outline: 2px solid var(--kb-accent); outline-offset: -2px; }
-@keyframes kb-rail-reveal {
-  from { clip-path: inset(0 100% 0 0 round var(--kb-r-md)); }
-  to { clip-path: inset(0 0 0 0 round var(--kb-r-md)); }
-}
-@media (prefers-reduced-motion: reduce) { .kb-rail__label { animation: none; } }
-
 /* ---- Shared column header (46px) ---- */
 .kb-head {
   height: var(--kb-head-h);
@@ -206,22 +19,6 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
 }
 .kb-head__spacer { flex: 1; }
 
-/* ---- Side panel ---- */
-.kb-side {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  background: transparent;
-  /* The pane owns the gutter to its right (FIX1 S1): its box is the column plus --kb-gutter
-     (SidePanel.tsx), its content ends at the gutter, and the chat list reaches across the gutter
-     to the centre sheet inside the pane (the bridge of the open chat, decision 24 «Chats»), so
-     nothing spills out of [data-pane=side] (scripts/paneAudit.ts). */
-  padding-right: var(--kb-gutter);
-  overflow: clip;
-}
-/* The side resizer comes right after the pane and sits back on the pane's gutter. */
-.kb-side + .kb-resizer { margin-left: calc(-1 * var(--kb-gutter)); }
 .kb-head--side { border-bottom: 0; padding: 0 var(--kb-sp-12); }
 .kb-side__title {
   font-family: var(--kb-font);
@@ -338,25 +135,8 @@ p.kb-row--static { margin-top: var(--kb-sp-4); }
 .kb-resizer:focus-visible { outline: none; }
 
 /* ---- Centre (chat) ---- */
-.kb-center {
-  flex: 1 1 360px;
-  min-width: 340px;
-  display: flex;
-  flex-direction: column;
-  background: var(--kb-pane);
-  border-radius: var(--kb-r-xl);
-  overflow: hidden;
-  position: relative;
-}
-.kb-center, .kb-doc { outline: 1px solid color-mix(in srgb, var(--kb-text) 10%, transparent); }
-.kb-titlebar .kb-pill { border-radius: var(--kb-r-sm); }
-.kb-titlebar .kb-capsule {
-  color: var(--kb-text);
-  background: var(--kb-pane);
-  border-color: var(--kb-line);
-}
-.kb-titlebar .kb-capsule__folder { color: var(--kb-text); }
-.kb-center[hidden] { display: none; }
+.kb-center { display: flex; flex-direction: column; height: 100%; overflow: hidden; position: relative; }
+
 .kb-center__body { flex: 1; min-height: 0; overflow: auto; display: flex; padding: var(--kb-sp-16) var(--kb-sp-22); }
 /* ---- Document panel ---- */
 .kb-doc {
@@ -431,7 +211,7 @@ p.kb-row--static { margin-top: var(--kb-sp-4); }
   z-index: 0;
   pointer-events: none;
 }
-.kb-tab { position: absolute; right: 0; pointer-events: none; }
+.kb-tablayer > .kb-tab { position: absolute; right: 0; pointer-events: none; }
 /* Bridge: a piece of the centre sheet that runs from the row into it, with two concave corners. */
 .kb-tab--bridge { background: var(--kb-pane); border-radius: var(--kb-r-sm) 0 0 var(--kb-r-sm); }
 .kb-tab--bridge::before,

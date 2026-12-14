@@ -169,7 +169,7 @@ export function Foundations({ blocks, groups, audit, theme, size }: FoundationsP
         </table>
       </Section>
 
-      <Section id="type" title="Type" note="Inter for everything, Unbounded 600/700 for headings.">
+      <Section id="type" title="Type" note="Inter for body and headings.">
         <div className="kb-board__type">
           {groups.type.map((name) => (
             <div key={name} className="kb-board__typerow" data-token={name}>
@@ -182,7 +182,7 @@ export function Foundations({ blocks, groups, audit, theme, size }: FoundationsP
         </div>
         <div className="kb-board__fonts">
           {[400, 500, 600, 700].map((w) => <p key={w} style={{ fontWeight: w }}>Inter {w} — Съешь же ещё этих мягких французских булок</p>)}
-          {[600, 700].map((w) => <p key={w} style={{ fontFamily: 'var(--kb-font-display)', fontWeight: w, fontSize: 'var(--t-lg)' }}>Unbounded {w} — Конспект SKAZ</p>)}
+          {[600, 700].map((w) => <p key={w} style={{ fontFamily: 'var(--kb-font-display)', fontWeight: w, fontSize: 'var(--t-lg)' }}>Inter {w} — Конспект SKAZ</p>)}
           <p style={{ fontFamily: 'var(--kb-font-mono)' }}>Mono — 00:41:12 · p. 31</p>
         </div>
       </Section>

@@ -10,7 +10,6 @@ import { Shell } from './shell/Shell';
 import { useProblems } from './shell/problems';
 import type { SettingsSection } from './state/ui';
 import { EditModelsModal } from './composer/EditModels';
-import { SettingsModal } from './settings/SettingsModal';
 import { InstallProgressModal } from './settings/InstallProgress';
 import { LibrarySetupModal, Onboarding } from './onboarding/Onboarding';
 import { CommandK } from './search/CommandK';
@@ -33,10 +32,12 @@ function ThemeSync() {
   useEffect(() => {
     const html = document.documentElement;
     html.dataset.kbUi = '';
+    html.toggleAttribute('data-native', !!window.skaz && /Mac|Windows/.test(navigator.userAgent) && !location.hash.startsWith('#design-board'));
+    html.toggleAttribute('data-mac', html.hasAttribute('data-native') && navigator.userAgent.includes('Mac'));
     if (theme === 'system') { delete html.dataset.theme; }
     else { html.dataset.theme = theme; }
     html.dataset.textSize = textSize;
-    Object.assign(html.dataset, { base, accent, density, motion, sounds });
+    Object.assign(html.dataset, { base, accent, density, motion, sounds, size: textSize, glass: 'on', glassField: 'on', rows: 'rect', measure: 'medium', pi: 'colour' });
   }, [theme, textSize, base, accent, density, motion, sounds]);
   return null;
 }
@@ -208,7 +209,6 @@ function Workspace() {
   return (
     <>
       <Shell />
-      <SettingsModal />
       <EditModelsModal />
       <CommandK />
       <DecisionModal />

@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { FolderSelect, useFolderDirectory, useFolderById } from '../library/folderDirectory';
 import { PageControls } from '../ui/cursorPage';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -330,21 +331,21 @@ function RecordBody() {
 
   const disabledReason = !ready ? 'Connect the library first' : null;
   return (
-    <span className="kb-recgo" data-testid="record-capsule">
+    <span className="kb-rec" id="kb-rec" data-testid="record-capsule">
       <Tooltip text={disabledReason ?? `Record into ${folderName}`} describes>
-        <button ref={recordRef} type="button" className="kb-capsule kb-capsule--go" aria-disabled={!ready || phase === 'starting' || undefined}
+        <button ref={recordRef} type="button" className="rec-go" aria-label="Start recording" aria-disabled={!ready || phase === 'starting' || undefined}
           onClick={() => { if (ready && phase === 'idle') { startFromButton(); } }}>
           {phase === 'starting' && !mic.held
             ? <StippleRing className="kb-spinner kb-spinner--inline kb-spinner--onfill" />
-            : <Icon name="mic" size={14} play={mic.play} />}
-          <span className="kb-capsule__main">Record</span>
+            : <span className="rec-wave" aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <i key={i} style={{ "--k": i } as React.CSSProperties} />)}</span>}
+          <span>Record</span>
         </button>
       </Tooltip>
-      <button ref={folderRef} type="button" className="kb-capsule kb-capsule--folder" aria-haspopup="dialog" aria-expanded={menuOpen}
+      <button ref={folderRef} type="button" className="rec-opt" aria-haspopup="dialog" aria-expanded={menuOpen}
         aria-label={`Recording folder and sound: ${folderName}`} aria-disabled={!ready || undefined}
         onClick={() => { if (ready) { setMenuOpen((v) => !v); } }}>
-        <span className="kb-capsule__folder">{folderName}</span>
-        <Icon name="chevronDown" size={12} />
+        <span className="t">{folderName}</span>
+        <PaperIcon name="chevron-down" />
       </button>
       <Popover open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={folderRef} label="Recording settings"
         placement="bottom-end" className="kb-recmenu-pop" width={334}>

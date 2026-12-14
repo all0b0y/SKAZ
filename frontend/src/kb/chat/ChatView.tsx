@@ -1,3 +1,7 @@
+import { useContext } from 'react';
+import { createPortal } from 'react-dom';
+import { TabsHost } from '../shell/TitleBar';
+import { transition } from '../paper/transition';
 import { isDom } from '../../lib/isDom';
 import { usePageVisible } from './usePageVisible';
 import { ShareButton } from '../ui/ShareButton';
@@ -233,6 +237,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     const hasLocalStream = !!itemChat?.messages.some((m) => isLocal(m.id) && m.role === 'assistant' && m.state === 'streaming');
     return {
       id,
+      branch: !!itemChat?.branch_of,
       title: (isActive ? itemChat?.title : itemSummary?.title) ?? itemSummary?.title ?? itemChat?.title ?? 'New chat',
       working: isActive && itemChat
         ? activeWorking
@@ -435,6 +440,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const lastQuestion = [...messages].reverse().find((message) => message.role === 'user');
   const branchLast = last && !readOnly && !activeWorking && !busy[last.id] ? () => void branchFrom(last) : undefined;
   const parent = chat?.branch_of;
+  const tabsHost = useContext(TabsHost);
   const showTabs = openTabIds.length > 1 || (!currentId && openTabIds.length > 0);
   const closeTab = (id: string) => {
     if (id === currentId) { readingAnchor.captureNow(id); }
@@ -450,7 +456,18 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     <section ref={scopeRef} className="kb-center" data-home={!currentId || undefined} data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
       hidden={hidden} {...attachments.paneHandlers}>
       <SelectionProvider chatId={currentId}>
-      <header className={!currentId && !showTabs ? 'kb-visually-hidden' : 'kb-head kb-head--chat'}>
+      {tabsHost && tabItems.length > 0 && createPortal(
+            <ChatTabStrip
+              tabs={tabItems}
+              activeId={currentId}
+              onSelect={(id) => {
+                if (currentId && id !== currentId) { readingAnchor.captureNow(currentId); }
+                void transition(() => chats.getState().selectTab(id));
+              }}
+              onClose={closeTab}
+            />
+        , tabsHost)}
+      <header className={!currentId ? 'kb-visually-hidden' : 'kb-head kb-head--chat'}>
         {renaming && chat ? (
           <>
             <RenameForm title={chat.title} onCancel={() => setRenaming(false)} onSave={async (next) => {
@@ -460,19 +477,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
               return null;
             }} />
             <span className="kb-head__spacer" />
-          </>
-        ) : showTabs ? (
-          <>
-            <ChatTabStrip
-              tabs={tabItems}
-              activeId={currentId}
-              onSelect={(id) => {
-                if (currentId && id !== currentId) { readingAnchor.captureNow(currentId); }
-                chats.getState().selectTab(id);
-              }}
-              onClose={closeTab}
-            />
-            <h1 className="kb-visually-hidden" ref={titleRef}>{title}</h1>
           </>
         ) : (
           <>

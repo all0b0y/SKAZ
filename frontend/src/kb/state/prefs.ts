@@ -15,7 +15,7 @@ export type Section = 'chats' | 'materials' | 'wiki' | 'explore' | 'study' | 'gr
 
 export const SIDE_MIN = 200;
 export const SIDE_MAX = 360;
-export const SIDE_DEFAULT = 248;
+export const SIDE_DEFAULT = 260;
 export const RIGHT_MIN = 320;
 export const RIGHT_MAX = 640;
 export const RIGHT_DEFAULT = 400;

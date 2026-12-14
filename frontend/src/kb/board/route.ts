@@ -34,7 +34,7 @@ export type ScreenWidth = (typeof SCREEN_SIZES)[number]['w'];
 export const THEMES: ReadonlyArray<BoardTheme> = ['light', 'dark'];
 export const SIZES: ReadonlyArray<BoardSize> = ['s', 'm', 'l'];
 
-export const DEFAULT_LOOK: BoardLook = { theme: 'light', size: 'm', base: 'milk', accent: 'ink', density: 'comfortable' };
+export const DEFAULT_LOOK: BoardLook = { theme: 'light', size: 'm', base: 'paper', accent: 'cobalt', density: 'comfortable' };
 
 export type BoardRoute =
   | { kind: 'canvas'; layer: BoardLayer }
@@ -83,6 +83,7 @@ export const canvasHash = (layer: BoardLayer) => (layer === 1 ? '#design-board' 
 /** Put a frame's look on <html>, where the tokens read it (the app's ThemeSync does the same from prefs). */
 export function applyLook(html: HTMLElement, look: BoardLook): void {
   html.dataset.kbUi = '';
+  Object.assign(html.dataset, { size: look.size, glass: 'on', glassField: 'on', rows: 'rect', measure: 'medium', pi: 'colour' });
   html.dataset.theme = look.theme;
   html.dataset.textSize = look.size;
   html.dataset.base = look.base;

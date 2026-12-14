@@ -154,14 +154,6 @@
   overflow-wrap: anywhere;
 }
 
-.kb-find {
-  display: flex; align-items: center; gap: var(--kb-sp-8); min-width: 0; height: 32px;
-  flex: 0 1 238px; padding-inline: var(--kb-sp-10); border: 1px solid var(--kb-line);
-  background: var(--kb-pane); color: var(--kb-muted-strong); font-size: var(--t-sm);
-  border-radius: var(--kb-r-pill); cursor: pointer; -webkit-app-region: no-drag;
-}
-.kb-find span { flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: left; white-space: nowrap; }
-.kb-find kbd { background: var(--kb-accent-soft); border-radius: var(--kb-r-xs); padding: var(--kb-sp-4); }
 .kb-search__panes { display: flex; flex: 1; min-height: 0; }
 .kb-search__results { min-width: 0; }
 .kb-search__preview {

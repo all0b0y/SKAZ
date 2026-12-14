@@ -301,7 +301,9 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 640,
     icon: app.isPackaged ? undefined : APP_ICON,
-    backgroundColor: '#ffffff',
+    backgroundColor: process.platform === 'linux' ? '#f1f1f1' : '#00000000',
+    ...(process.platform === 'darwin' && { vibrancy: 'sidebar' as const, visualEffectState: 'active' as const }),
+    ...(process.platform === 'win32' && { backgroundMaterial: 'acrylic' as const }),
     show: false,
     titleBarStyle: 'hiddenInset',
     webPreferences: {

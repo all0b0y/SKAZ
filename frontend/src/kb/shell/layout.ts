@@ -1,6 +1,6 @@
 import { RIGHT_MAX, RIGHT_MIN, SIDE_MAX, SIDE_MIN } from '../state/prefs';
 
-export const RAIL_W = 52;
+export const RAIL_W = 60;
 export const CENTER_MIN = 340;
 /**
  * The gap around the inset sheets (DESIGN-SYSTEM.md decision 24 «Windows»): right of and below the

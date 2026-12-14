@@ -20,3 +20,17 @@
 @import './answer-select.css';
 @import './search-rules.css';
 @import './reading.css';
+@import '../paper/tokens.css';
+@import '../paper/base.css';
+@import '../paper/shell.css';
+@import '../paper/screens.css';
+@import '../paper/sections.css';
+@import '../paper/chat.css';
+@import '../paper/r046.css';
+@import '../paper/r047.css';
+@import '../paper/r048.css';
+@import '../paper/r049.css';
+@import '../paper/r050.css';
+@import '../paper/r051.css';
+@import '../paper/r052.css';
+@import '../paper/app.css';

@@ -31,6 +31,20 @@ export default defineConfig({
       alias: { '@': resolve(__dirname, 'frontend/src') },
     },
     plugins: [react()],
+    // Preserve the paper stylesheet cascade and scale type without zooming canvas or pointer coordinates.
+    css: {
+      postcss: {
+        plugins: [{
+          postcssPlugin: 'skaz-paper-type',
+          Declaration(decl) {
+            if (!/[/\\]kb[/\\]paper[/\\]/.test(decl.source?.input.file ?? '')) { return; }
+            if (decl.prop !== 'font-size' && decl.prop !== 'font') { return; }
+            decl.value = decl.value.replace(/^((?:(?:var\([^)]+\)|\d+|italic|bold) )?)(\d+(?:\.\d+)?)px/,
+              '$1calc($2px * var(--type-scale, 1))');
+          },
+        }],
+      },
+    },
     build: {
       outDir: resolve(__dirname, 'dist/renderer'),
       emptyOutDir: true,

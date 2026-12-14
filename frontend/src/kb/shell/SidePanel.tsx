@@ -57,6 +57,7 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
     <SelectionHeaderProvider>
     <section id="kb-side" className="kb-side" data-selection-surface="" data-pane="side"
       aria-label={section === 'notifications' ? 'Notification options' : TITLES[section]} style={{ width: width + GUTTER }}>
+      <div className="kb-side__in">
       <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title">{TITLES[section]}</h2>}>
         <span className="kb-head__spacer" />
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
@@ -72,6 +73,7 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
         {section === 'study' && <StudyShelf />}
         {section === 'graph' && <GraphSide />}
         {section === 'notifications' && <NotificationRules onNavigate={onNavigate} />}
+      </div>
       </div>
     </section>
     </SelectionHeaderProvider>

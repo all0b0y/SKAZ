@@ -122,7 +122,7 @@
 .kb-row--all { margin-top: var(--kb-sp-4); }
 
 /* ---- + Material ---- */
-.kb-addmat { width: 540px; }
+.kb-modal.kb-addmat { width: 540px; }
 .kb-addmat__body { gap: var(--kb-sp-10); }
 .kb-drop {
   display: flex;

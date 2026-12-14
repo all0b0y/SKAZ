@@ -1,29 +1,4 @@
-/* Keep the title bar reachable while Settings takes the available reading area. */
-.kb-modal.kb-settings {
-  width: calc(100vw - 16px);
-  max-width: none;
-  height: calc(100dvh - 56px);
-  max-height: none;
-  margin-top: 40px;
-  background: var(--kb-side);
-  border-color: transparent;
-  box-shadow: none;
-}
-.kb-settings > .kb-modal__head { border: none; }
-.kb-settings > .kb-modal__head .kb-modal__title {
-  font-weight: 700;
-  font-size: calc(var(--t-base) * 1.7);
-  letter-spacing: -0.035em;
-}
-@media (min-width: 681px) {
-  .kb-settings { --settings-nav: clamp(204px, 21vw, 276px); }
-  .kb-settings > .kb-modal__head {
-    position: absolute;
-    inset: 0 auto auto 0;
-    width: var(--settings-nav);
-  }
-  .kb-settings .kb-settings__nav { margin-top: 50px; padding-top: 0; }
-}
+.kb-settings { grid-area: 1 / 2 / 2 / -1; min-width: 0; display: flex; --settings-nav: var(--side-w); }
 .kb-settings__body { flex: 1; display: flex; min-height: 0; }
 .kb-settings__nav {
   width: var(--settings-nav);
