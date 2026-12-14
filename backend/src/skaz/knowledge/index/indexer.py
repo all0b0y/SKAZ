@@ -18,6 +18,8 @@ from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanS
 #: triggers find nothing left to drop). Corrections and edges belong to their areas, which rebuild
 #: them from their own files after a scan.
 _REBUILT = (
+    "search_labels",  # label_delete maintains the external-content FTS index
+    "material_keys",
     "publication_pending",
     "card_ranges",
     "card_heads",
