@@ -385,7 +385,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
             ) : material.origin?.display_format === 'document' && view === 'original' ? (
               /\.(pptx|key)$/i.test(material.origin.file_name ?? '') ? <SlideReader material={material} /> :
                 <AnnotationContext.Provider value={annotations}>
-                  <DocumentReader material={material} corrections={data.corrections} view="original" sideBySide={expanded}
+                  <DocumentReader material={material} jobs={data.jobs} reload={reload} corrections={data.corrections} view="original" sideBySide={expanded}
                     target={{ seg: target.seg ?? null, quote: target.quote ?? null }} excluded={guard.excludedSegs}
                     repeats={repeatMarks.view} onCorrectionChanged={onCorrection} />
                 </AnnotationContext.Provider>

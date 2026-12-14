@@ -207,6 +207,9 @@ def unreadable_pages(material_dir: Path, intake: dict[str, object] | None = None
         and item.get("kind") == "unreadable_pdf_text"
         and isinstance(item.get("page"), int)
     }
+    recognized = intake.get("recognized_pages")
+    if isinstance(recognized, list):
+        pages.difference_update(n for n in recognized if isinstance(n, int))
     return sorted(pages)
 
 

@@ -27,3 +27,14 @@
 .kb-slides nav button { width: 100%; padding: var(--kb-sp-8); color: var(--kb-muted); border-radius: var(--kb-r-sm); }
 .kb-slides nav button[aria-current=true] { background: var(--kb-accent-soft); color: var(--kb-text); }
 .kb-slides p { margin: var(--kb-sp-12) 0; white-space: pre-wrap; user-select: text; line-height: 1.55; }
+.kb-scan-gap {
+  display: flex; gap: var(--kb-sp-16); align-items: center; flex-wrap: wrap; padding: var(--kb-sp-16);
+  border-radius: var(--kb-r-xl); background: var(--kb-bg); font: 400 var(--t-sm)/1.5 var(--kb-font);
+}
+.kb-scan-gap > div { display: grid; gap: 4px; grid-template-columns: repeat(2, max-content); }
+.kb-scan-gap > div > span {
+  padding: 24px 6px 4px; font-size: var(--t-xs); color: var(--kb-muted); border-radius: var(--kb-r-sm);
+  background: radial-gradient(circle, var(--kb-accent-soft) 1px, transparent 1px) 0 0 / 4px 4px var(--kb-pane);
+}
+.kb-scan-gap section { flex: 1 1 220px; }
+.kb-scan-gap p { margin: var(--kb-sp-6) 0 var(--kb-sp-12); color: var(--kb-muted); }

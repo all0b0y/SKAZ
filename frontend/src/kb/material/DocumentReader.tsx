@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { KbMaterial } from '../../api/kb/types.gen';
+import type { KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { useLoad } from '../document/useLoad';
 import { usePrefs, useServices } from '../state/context';
 import { Button, IconButton, Segmented } from '../ui';
@@ -8,6 +8,7 @@ import { MaterialContent } from './MaterialContent';
 import { ClipArea } from '../media/ClipArea';
 import { Figures } from '../media/Figures';
 import { useClips } from '../media/useClips';
+import { ReadScans } from './ReadScans';
 import { Transcript } from './Transcript';
 import type { TranscriptProps } from './Transcript';
 import './documentReader.css';
@@ -51,7 +52,7 @@ function PaperPage({ material, page, children }: { material: KbMaterial; page: n
   </section>;
 }
 
-export function DocumentReader(props: TranscriptProps) {
+export function DocumentReader(props: TranscriptProps & { jobs: KbJob[]; reload: () => void }) {
   const { material } = props;
   const { prefs, client } = useServices();
   const zoom = usePrefs((s) => s.readerZoom);
@@ -106,6 +107,9 @@ export function DocumentReader(props: TranscriptProps) {
     {side && <div className="kb-paper-info"><b>{material.title}</b>
       <p>{material.origin?.file_name ?? material.origin?.url}</p><p>{pages} pages · {material.folder_name}</p></div>}
     {display.state.load === 'error' && <p role="alert">{display.state.error} <Button onClick={display.reload}>Try again</Button></p>}
+    {display.state.value && (material.kind === 'pdf' || material.kind === 'book')
+      && <ReadScans key={material.id} material={material} display={display.state.value} first={page} step={step}
+        jobs={props.jobs} reload={props.reload} />}
     {view === 'original' ? <MaterialContent id={material.id} title={material.title} /> : <>
       {view === 'paper' ? <PaperPage material={material} page={page}>{words(page)}</PaperPage> :
         <div className="kb-book-spread" style={{ fontFamily: font === 'serif' ? 'Georgia, serif' : 'var(--kb-font)', fontSize: size }}>

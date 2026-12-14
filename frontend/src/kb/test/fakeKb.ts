@@ -2300,6 +2300,24 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/materials/{material_id}/recognition-check': [202, (w, { path }) => {
     const m = findMaterial(w, path.material_id);
+    if (m.origin?.display_format === 'document' && (m.kind === 'pdf' || m.kind === 'book')) {
+      const pages = (w.paperPages?.[m.id] ?? []).filter(({ page }) => !m.fragments.some((f) => f.page === page));
+      if (!pages.length) { fail(422, 'There are no scanned pages without text in this document.'); }
+      const count = m.fragments.length;
+      for (const { page } of pages) {
+        const text = w.textRegions?.[m.id]?.regions.filter((r) => r.page === page).map((r) => r.text).join(' ');
+        if (text) { m.fragments.push(fragment(m.id, (m.fragments.at(-1)?.seg ?? 0) + 1, text, { page })); }
+      }
+      if (m.fragments.length === count) {
+        const job = newJob(w, 'corrections', m.id, 'failed', 'Reading pages');
+        job.error = 'No readable text was found on these pages.';
+        return job;
+      }
+      m.fragment_count = m.fragments.length;
+      m.status = 'ready';
+      m.failure_reason = null;
+      return newJob(w, 'corrections', m.id, 'done', 'Reading pages');
+    }
     if (!['recording', 'audio', 'video', 'video_link'].includes(m.kind)) {
       fail(409, 'Only recordings, audio and video are checked for recognition errors.');
     }

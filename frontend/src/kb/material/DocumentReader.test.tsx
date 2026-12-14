@@ -43,3 +43,30 @@ it('[feature:media.slides] follows thumbnails with selectable slide text and spe
   await userEvent.click(doc.getByRole('button', { name: 'Save slide' }));
   expect(await doc.findByRole('button', { name: 'Remove saved slide' })).toHaveAttribute('aria-pressed', 'true');
 });
+
+it('[feature:reader.ocr] reads image-only pages on request and replaces the gap with selectable text', async () => {
+  const world = docWorld();
+  const m = world.materials.find((item) => item.id === 'm-tb')!;
+  m.origin = { type: 'file', file_name: 'book.pdf', url: null, display_format: 'document' };
+  m.kind = 'pdf';
+  m.fragments.forEach((f) => { f.page = 3; });
+  world.displays = { [m.id]: { format: 'document', page_count: 3, content: '<section data-page="1"><figure data-asset="scan"></figure></section>' } };
+  world.paperPages = { [m.id]: [1, 2].map((page) => ({ page, image: 'data:image/webp;base64,UklGRg==', width: 600, height: 840 })) };
+  world.textRegions = { [m.id]: { engine: 'tesseract', regions: [1, 2].map((page) => ({
+    page, text: 'Remember history ' + page, confidence: 0.96, rect: { x: 0.1, y: 0.1, w: 0.4, h: 0.1 },
+  })) } };
+  const { services, fake } = renderKb({ world });
+  const reads = () => fake.calls.filter((req) => req.path.endsWith('/recognition-check'));
+  await screen.findByRole('navigation', { name: 'Sections' });
+  act(() => services.ui.getState().openDocument({ type: 'material', id: m.id }));
+  const doc = within(await screen.findByRole('complementary', { name: 'Document' }));
+  const button = await doc.findByRole('button', { name: 'Read the text on these pages' });
+  expect(doc.getByText('Pages 1–2 are pictures of pages')).toBeVisible();
+  expect(reads()).toHaveLength(0);
+  await userEvent.click(button);
+  expect(await doc.findByText('Remember history 1')).toBeVisible();
+  expect(reads()).toHaveLength(1);
+  expect(doc.queryByLabelText('Pages without text')).toBeNull();
+  await userEvent.click(doc.getByRole('button', { name: 'Next page' }));
+  expect(await doc.findByText('Remember history 2')).toBeVisible();
+});

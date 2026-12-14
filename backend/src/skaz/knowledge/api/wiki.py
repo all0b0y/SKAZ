@@ -10,6 +10,8 @@ from ..corrections.settings import RecognitionSettings
 from ..errors import KnowledgeError
 from ..library.layout import STUDY_KINDS
 from ..markdown.page import PageKind
+from ..sources.card_window import is_stored_card
+from ..sources.recognition import read_scans
 from ..store.records import PageRecord
 from ..wiki.history import history
 from ..wiki.links import LinkView
@@ -39,6 +41,7 @@ from .schemas_wiki2 import (
     KbSourceKept,
     KbWikiFile,
 )
+from .sources import get_sources
 
 router = APIRouter(prefix="/kb/wiki", tags=["kb"])
 #: ``/kb/graph`` and ``/kb/library/rescan`` (W2) live outside the ``/kb/wiki`` prefix.
@@ -313,9 +316,12 @@ async def update_recognition_settings(
 
 
 @graph_router.post("/kb/materials/{material_id}/recognition-check", status_code=202)
-async def check_recognition_again(material_id: str, wiki: WikiDep) -> KbJob:
-    """"Check recognition again" of a recording: a ``corrections`` job; 409 when it can't run now."""
+async def check_recognition_again(material_id: str, request: Request, wiki: WikiDep) -> KbJob:
+    """Read still-unrecognised scans locally or check a recording for transcription errors."""
     try:
+        record = await kb_call(wiki.kb.material_repo.get, material_id)
+        if record is not None and is_stored_card(record):
+            return job_view(await read_scans(wiki, get_sources(request), record))
         return job_view(await wiki.check_recognition_again(material_id))
     except KnowledgeError as error:
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
