@@ -14,7 +14,7 @@ import type { AgentChoice, ChatsData } from '../state/chats';
 import { partsOf } from '../api/permissions';
 import { useAgents, useChats, useComposerBus, useLibrary, useRecording, useServices, useSettings, useUi } from '../state/context';
 import { AgentPicker, EffortPicker } from './AgentPicker';
-import { ChatSearchButton } from '../searchRules/ChatSearchPanel';
+import { ChatSearchButton, useComposerFocus } from '../searchRules/ChatSearchPanel';
 import { addMaterial, attachmentKey, isSpeechFile } from './Attach';
 import { DICTATION_MAX_S, startCapture } from './dictation';
 import type { Capture } from './dictation';
@@ -148,7 +148,7 @@ export function useAgentChoice(chatId: string | null): AgentChoice | null {
 export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, onBranch }: {
   onBranch?: () => void;
   chatId: string | null;
-  placeholder: string;
+  placeholder?: string;
   active?: boolean;
   handleImagePaste?: (event: ClipboardEvent<HTMLDivElement>) => boolean;
 }) {
@@ -900,7 +900,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const editingUrl = editingLink?.dataset.url;
   const placeholderShown = empty && dictation.phase === 'idle';
   const folderName = draftGroup && (folders.find(({ id }) => id === draftGroup.id)?.name ?? draftGroup.name);
-  const hint = selection || pinned ? 'Ask about the selection…' : folderName ? `Ask about ${folderName}…` : placeholder;
+  const focus = useComposerFocus(chatId);
+  const hint = selection || pinned ? 'Ask about the selection…' : folderName ? `Ask about ${folderName}…` : placeholder ?? focus.placeholder;
   const filesAvailable = scope === 'All' && !!(bridge.nativeIntake || bridge.chooseMaterialFiles)
     && (mention?.query.toLowerCase().trim().split(/\s+/).every((word) => 'add files upload'.includes(word)) ?? false);
   // A query of several words stays a mention only while something matches; otherwise it is just text.
@@ -1050,7 +1051,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             onReference={(items) => {
               services.composer.getState().push(items.map((ref) => ({ kind: 'mention', ref })));
             }} />
-          <ChatSearchButton chatId={chatId} />
+          <ChatSearchButton focus={focus} />
           {nativeThread && paneActive && chatId && <ChatSkills key={chatId} chatId={chatId} />}
           <span className="kb-composer__spacer" />
           {dictation.phase === 'recording' && (

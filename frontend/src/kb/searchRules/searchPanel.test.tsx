@@ -32,6 +32,8 @@ describe('Search & sources panel in the message field (N7)', () => {
     await user.click(initial.getByRole('radio', { name: 'Last year' }));
     await user.click(initial.getByRole('button', { name: 'Use for new chats' }));
     await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
+    expect(within(composer).getByRole('textbox', { name: 'Message' })).toHaveAttribute(
+      'aria-placeholder', 'Ask the agent \u2014 the library stays out of this chat');
     expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/search',
       body: { focus: { mode: 'agent', web_mode: 'allow', time_window: '1y', sources_only: false, sources: [], excluded: [] } } }));
     await user.click(button());
@@ -43,6 +45,20 @@ describe('Search & sources panel in the message field (N7)', () => {
     await user.click(saved.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       path: '/kb/chats/c3/search-rules', method: 'PUT', body: expect.objectContaining({ web_mode: 'off' }),
+    })));
+  });
+
+  it('[feature:chat.focus] picks a folder by name and saves it as the only source', async () => {
+    const { user, composer, fake } = await openChat();
+    await user.click(within(composer).getByRole('button', { name: /^Search rules for this chat/ }));
+    const focus = within(await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' }));
+    await user.click(focus.getByRole('button', { name: 'Add material' }));
+    await user.type(focus.getByRole('combobox'), 'Physics');
+    await user.click(await focus.findByRole('option', { name: 'Physics' }));
+    expect(focus.getByRole('radio', { name: 'Only these' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(focus.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/chats/c3/search-rules', method: 'PUT', body: expect.objectContaining({ sources_only: true, sources: ['phys'] }),
     })));
   });
 

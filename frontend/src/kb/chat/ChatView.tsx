@@ -481,13 +481,17 @@ export function ChatView({ hidden }: { hidden: boolean }) {
                 className={`kb-chattabs__dot kb-chattabs__dot--${activeWaiting ? 'waiting' : 'working'}`}
                 aria-label={activeWaiting ? 'Waiting for you' : 'Working'} />}{title}
             </h1>
+            {chat && messages.length > 0 && <span className="kb-chat-meta">
+              {dayLabel(chat.updated_at)}, {new Date(chat.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+              {' · '}{replyIds.length} {replyIds.length === 1 ? 'answer' : 'answers'}
+            </span>}
             <span className="kb-head__spacer" />
           </>
         )}
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
-        {chat && <ChatOverviewButton chatId={chat.id} />}
         {last && <IconButton icon="search" label="Find in chat" active={find.isOpen} aria-pressed={find.isOpen}
           onClick={find.isOpen ? find.close : find.open} />}
+        {chat && <ChatOverviewButton chatId={chat.id} />}
         {branchLast && <IconButton icon="branch" label="Branch chat" onClick={branchLast} />}
         {summary && <ShareButton label="Share chat" text={async () => {
           const result = await chats.getState().exportChat(summary.id);
@@ -583,8 +587,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
       ) : <Composer onBranch={branchLast} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
-        placeholder={!currentId ? 'Ask your library · @ to reference · / for tools' :
-          (activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
+        placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : undefined)} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>
     </section>

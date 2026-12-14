@@ -97,28 +97,35 @@
 .kb-chat-export small { display: block; color: var(--kb-muted); font-size: var(--t-sm); }
 
 /* ---- Centre: chat ---- */
+.kb-center[data-chat-text-size] { --kb-chat-measure: calc(32 * var(--kb-chat-text)); }
 .kb-chat-hero {
-  width: min(calc(100% - 44px), 48rem);
+  width: min(calc(100% - 44px), var(--kb-chat-measure));
   margin: var(--kb-sp-24) auto 0;
   color: var(--kb-muted);
   font-size: var(--t-sm);
 }
 .kb-chat-hero > div {
   color: var(--kb-text);
-  font: 700 clamp(26px, 4cqw, 38px)/1.12 var(--kb-font-display);
+  font: 700 clamp(30px, 2.6vw, 40px)/1.08 var(--kb-font-display);
   letter-spacing: -.028em;
   margin-bottom: var(--kb-sp-8);
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
 .kb-chat-lineage {
-  width: min(640px, calc(100% - 44px));
+  width: min(var(--kb-chat-measure), calc(100% - 44px));
   margin: var(--kb-sp-16) auto 0;
   color: var(--kb-muted);
   font-size: var(--t-sm);
 }
 .kb-chat-lineage button { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
 .kb-head--chat { gap: var(--kb-sp-8); }
+.kb-chat-meta {
+  min-width: 0; flex-shrink: 2; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--t-xs); color: var(--kb-muted);
+}
+@container (max-width: 700px) { .kb-chat-meta { display: none; } }
 .kb-head--chat .kb-head__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-head__count { color: var(--kb-muted); font-weight: 400; font-family: var(--kb-font); font-size: var(--t-base); margin-left: var(--kb-sp-4); }
 .kb-tag--static { height: 20px; padding: 0 var(--kb-sp-8); font-size: var(--t-xs); gap: var(--kb-sp-4); color: var(--kb-text); flex: none; }
@@ -161,7 +168,26 @@
  * Its «keep text clear» column follows .kb-chat__messages / .kb-msg--assistant below (CHAT_COLUMN).
  */
 .kb-chat__backdrop { position: absolute; inset: 0; pointer-events: none; animation: kb-fx-fade 600ms ease both; }
-.kb-fx-backdrop { width: 100%; height: 100%; }
+/* Keep motion at the margins and leave the reading column plain. */
+.kb-fx-backdrop {
+  width: 100%; height: 100%; opacity: .08;
+  mask-image: linear-gradient(to right, black, transparent 20%, transparent 80%, black);
+}
+.kb-chat__backdrop[data-working] .kb-fx-backdrop { opacity: .22; }
+.kb-center[data-chat-text-size] .kb-chat__messages {
+  width: min(100%, calc(var(--kb-chat-measure) + 2 * var(--kb-sp-22)));
+}
+.kb-center[data-chat-text-size]:not([data-home]) .kb-composer {
+  width: min(calc(100% - 40px), 740px);
+  padding: var(--kb-sp-14) var(--kb-sp-12) var(--kb-sp-10);
+  background: color-mix(in srgb, var(--kb-pane), var(--kb-on-fill) 60%);
+  border: 1px solid var(--kb-line);
+}
+.kb-center[data-chat-text-size]:not([data-home]) .kb-composer__bar {
+  height: 36px;
+  padding-top: var(--kb-sp-8);
+  border-top: 1px solid var(--kb-line);
+}
 /* The first question rises from the composer into the thread while the field burns out. */
 .kb-chat__messages--enter > .kb-msg--user:first-child { animation: kb-fx-up 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .kb-chat__messages--fade > .kb-msg--user:first-child { animation: kb-fx-fade 200ms linear both; }
