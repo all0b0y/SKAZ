@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { KbAxis, KbChartData, KbFigure, KbMaterial, KbPageImage, KbPageRegion } from '../../api/kb/types.gen';
+import type { KbAxis, KbChartData, KbFigure, KbFigures, KbMaterial, KbPageImage, KbPageRegion } from '../../api/kb/types.gen';
 import { copyToClipboard } from '../../lib/clipboard';
 import { errorText } from '../api/client';
 import { useLoad } from '../document/useLoad';
@@ -124,11 +124,9 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
   </Modal>;
 }
 
-export function Figures({ material, image }: FigureProps) {
-  const { client } = useServices();
+export function Figures({ material, image, load }: FigureProps & { load: () => Promise<KbFigures> }) {
   const [selected, select] = useState<KbFigure>();
-  const { state, reload } = useLoad(material.id, () =>
-    client.call('GET /kb/materials/{material_id}/figures', { path: { material_id: material.id } }));
+  const { state, reload } = useLoad(material.id + '/' + (material.origin?.sha256 ?? ''), load);
   if (state.load === 'error') { return <p role="alert">{state.error} <Button onClick={reload}>Try again</Button></p>; }
   return <div className="kb-area__tools">
     {state.value?.figures.filter((f) => f.page === image.page).map((f, i) =>

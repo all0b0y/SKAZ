@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { KbJob, KbMaterial } from '../../api/kb/types.gen';
+import type { KbFigures, KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { useScrollTarget } from '../document/useScrollTarget';
 import { useLoad } from '../document/useLoad';
 import { usePrefs, useServices } from '../state/context';
@@ -41,7 +41,9 @@ function TextSettings() {
   </details>;
 }
 
-function PaperPage({ material, page, children }: { material: KbMaterial; page: number; children: ReactNode }) {
+function PaperPage({ material, page, children, loadFigures }: {
+  material: KbMaterial; page: number; children: ReactNode; loadFigures: () => Promise<KbFigures>;
+}) {
   const { client } = useServices();
   const zoom = usePrefs((s) => s.readerZoom);
   const { state, reload } = useLoad(material.id + '/' + page, () => client.call('GET /kb/materials/{material_id}/pages/{page}',
@@ -52,7 +54,7 @@ function PaperPage({ material, page, children }: { material: KbMaterial; page: n
         <img src={state.value.image} alt={'Page ' + page} width={state.value.width} height={state.value.height} />
       </ClipArea>
     </div></div>}
-    {state.value && <Figures material={material} image={state.value} />}
+    {state.value && <Figures key={page} material={material} image={state.value} load={loadFigures} />}
     {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
     {state.load === 'loading' && <p role="status">Opening page…</p>}
     {children}
@@ -78,6 +80,19 @@ export function DocumentReader(props: TranscriptProps & { jobs: Array<KbJob>; re
   }
   const display = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/display',
     { path: { material_id: material.id }, query: { page: 1 } }));
+  // Share both the in-flight request and the result across page turns and both sides of a spread.
+  // A text-only session never requests a layout. A failed listing can be retried.
+  const loadFigures = useMemo(() => {
+    let listing: Promise<KbFigures> | undefined;
+    return () => {
+      listing ??= client.call('GET /kb/materials/{material_id}/figures', { path: { material_id: material.id } })
+        .catch((error: unknown) => {
+          listing = undefined;
+          throw error;
+        });
+      return listing;
+    };
+  }, [client, material.id, material.origin?.sha256]);
   const pages = display.state.value?.page_count ?? material.fragments.at(-1)?.page ?? 1;
   const [side, setSide] = useState(false);
   const spread = view === 'book' && props.sideBySide;
@@ -121,10 +136,11 @@ export function DocumentReader(props: TranscriptProps & { jobs: Array<KbJob>; re
       && <ReadScans key={material.id} material={material} display={display.state.value} first={page} step={step}
         jobs={props.jobs} reload={props.reload} />}
     {view === 'original' ? <MaterialContent id={material.id} title={material.title} /> : <>
-      {view === 'paper' ? <PaperPage material={material} page={page}>{words(page)}</PaperPage> :
+      {view === 'paper' ? <PaperPage material={material} page={page} loadFigures={loadFigures}>{words(page)}</PaperPage> :
         <div className="kb-book-spread" style={{ fontFamily: font === 'serif' ? 'Georgia, serif' : 'var(--kb-font)', fontSize: size }}>
           {Array.from({ length: Math.min(step, pages - page + 1) }, (_, i) => page + i).map((n) => (
-            <div data-reader-page={n} key={n}>{words(n) ?? <PaperPage material={material} page={n}>{null}</PaperPage>}</div>
+            <div data-reader-page={n} key={n}>{words(n) ??
+              <PaperPage material={material} page={n} loadFigures={loadFigures}>{null}</PaperPage>}</div>
           ))}
         </div>}
       <div className="kb-book-position">

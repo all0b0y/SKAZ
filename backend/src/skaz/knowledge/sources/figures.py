@@ -10,9 +10,10 @@ from typing import Any, Literal
 
 import numpy as np
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from ..errors import NotFound
+from ..keyed_locks import KeyedThreadLocks
 from .card_window import CardWindow, is_stored_card, open_card
 from .clips import KbClipRect
 from .document_card import _CAPTION, _page_visual_asset, card_pages, render_card_section
@@ -39,6 +40,36 @@ class KbFigure(BaseModel):
 
 class KbFigures(BaseModel):
     figures: list[KbFigure]
+
+
+# Bump when the model, preprocessing or region interpretation changes.
+_LAYOUT_VERSION = 1
+_PAGE_LOCKS = KeyedThreadLocks()
+_REGIONS = TypeAdapter(list[KbPageRegion])
+
+
+def _cached_regions(card: CardWindow, page: int) -> list[KbPageRegion] | None:
+    with card.kb.db.read() as conn:
+        row = conn.execute(
+            "SELECT regions FROM card_layouts WHERE material_id=? AND page=? AND digest=? AND version=?",
+            (card.material_id, page, card.digest, _LAYOUT_VERSION),
+        ).fetchone()
+    if row is None:
+        return None
+    try:
+        return _REGIONS.validate_json(row[0])
+    except ValidationError:
+        return None  # Rebuild damaged cache entries from the verified page.
+
+
+def _remember_regions(card: CardWindow, page: int, regions: list[KbPageRegion]) -> None:
+    # Don't write back to a removed or replaced card after a slow inference.
+    with card.kb.db.write_rebuildable() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO card_layouts(material_id,page,digest,version,regions) "
+            "SELECT material_id,?,digest,?,? FROM card_heads WHERE material_id=? AND digest=? AND stamp=?",
+            (page, _LAYOUT_VERSION, _REGIONS.dump_json(regions), card.material_id, card.digest, card.stamp),
+        )
 
 
 @lru_cache(maxsize=1)
@@ -123,6 +154,25 @@ def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
     return read_chart((0, 0, w, h), labels, strokes, "px")
 
 
+def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
+                   read: bool) -> tuple[list[KbPageRegion], KbChartData | None]:
+    # Concurrent lists and a direct Read share the work. No database lock during rendering or inference.
+    with _PAGE_LOCKS.hold(f"{card.material_id}:{n}"):
+        regions = _cached_regions(card, n) if whole else []
+        if regions is not None and not read:
+            return regions, None
+        section = card_pages(card.html(n, visual=True))[0]
+        with Image.open(io.BytesIO(render_card_section(section, n))) as picture:
+            if regions is None:
+                regions = _layout(picture)
+                _remember_regions(card, n, regions)
+            if not read:
+                return regions, None
+            w, h = picture.size
+            with picture.crop((box.x * w, box.y * h, (box.x + box.w) * w, (box.y + box.h) * h)) as crop:
+                return regions, _raster_data(crop, n)
+
+
 def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbFigure]:
     raw = card.part(f"p{n}")
     if not raw or b"<figure " not in raw:
@@ -142,18 +192,13 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
         if not box:
             continue
         source = "page" if whole else "vector" if figure.get("data-vector") else "raster"
-        regions = []
+        regions: list[KbPageRegion] = []
         chart = figure.get("data-chart")
         data = KbChartData.model_validate_json(chart) if chart else None
         if whole or (source == "raster" and requested and not data):
-            section = card_pages(card.html(n, visual=True))[0]
-            with Image.open(io.BytesIO(render_card_section(section, n))) as picture:
-                if whole:
-                    regions = _layout(picture)
-                if requested:
-                    w, h = picture.size
-                    crop = picture.crop((box.x * w, box.y * h, (box.x + box.w) * w, (box.y + box.h) * h))
-                    data = _raster_data(crop, n)
+            regions, readout = _inspect_image(card, n, box, whole=whole, read=requested is not None)
+            if requested:
+                data = readout
         results.append(
             KbFigure(
                 id=fid,

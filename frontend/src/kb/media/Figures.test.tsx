@@ -15,8 +15,10 @@ async function open(passed: boolean, unit: 'px' | 'pt' = 'pt') {
       check: { passed, unit, max_offset: passed ? .2 : .6, marks: 1 },
     } }] };
   const user = userEvent.setup();
-  render(<KbServicesProvider services={createServices(bridge)}>
-    <Figures material={material} image={{ page: 1, width: 600, height: 800, image: 'data:image/webp;base64,UklGRg==' }} />
+  const services = createServices(bridge);
+  render(<KbServicesProvider services={services}>
+    <Figures material={material} image={{ page: 1, width: 600, height: 800, image: 'data:image/webp;base64,UklGRg==' }}
+      load={() => services.client.call('GET /kb/materials/{material_id}/figures', { path: { material_id: material.id } })} />
   </KbServicesProvider>);
   await user.click(await screen.findByText('Figure 1 · Savings'));
   return { user, dialog: within(await screen.findByRole('dialog')) };
