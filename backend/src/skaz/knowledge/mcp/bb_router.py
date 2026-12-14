@@ -158,7 +158,7 @@ async def material_activity(request: BbMaterialActivity, runtime: BbRuntime) -> 
 @router.post("/compose")
 async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, str]:
     app = app_request.app.state.runtime
-    result = await _control(
+    notes, counts = await _control(
         compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request, app.kb_bb_wiki_fixes.note,
         sources=app.kb_sources,
     )
@@ -169,7 +169,11 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         await _control(app.kb_bb_me.register, request)
         me = await _control(app.kb_bb_me.profile, request.chat_id)
     # The delivery check stays the last thing the agent reads, after every per-turn note.
-    return {"text": "\n\n".join(part for part in (result["text"], me, BB_REPLY_CHECK) if part)}
+    text = "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
+    if request.request_id:
+        counts["skills"] += len(text) - len(notes)
+        await _control(runtime.prepare_context, request.chat_id, request.request_id, counts)
+    return {"text": text}
 
 
 @router.post("/save-answer")
@@ -192,19 +196,23 @@ async def export_chat(request: BbExportTranscript, runtime: BbRuntime, app_reque
 async def activate(
     request: BbActivate, runtime: BbRuntime, response: Response, app_request: Request,
 ) -> dict[str, object]:
-    activation = await _control(runtime.activate, request)
     response.headers["Cache-Control"] = "no-store"
     humanizer_enabled = await _control(is_enabled, runtime.bindings.kb.settings, "humanizer")
     settings = await _control(read_settings, runtime.bindings.kb.settings)
     has_browser = getattr(app_request.app.state.runtime, "kb_bb_browser", None) is not None
-    session_instructions = bb_instructions(
-        settings.language if settings.language_chosen else None,
-        allow_wiki_edits=activation.library_wide,
-        has_folders=activation.library_wide,
-        has_science=runtime.has_science_tool,
-        has_browser=has_browser,
-        has_me=getattr(app_request.app.state.runtime, "kb_bb_me", None) is not None,
-    )
+    has_me = getattr(app_request.app.state.runtime, "kb_bb_me", None) is not None
+
+    def instructions(library_wide: bool) -> str:
+        return bb_instructions(
+            settings.language if settings.language_chosen else None,
+            allow_wiki_edits=library_wide,
+            has_folders=library_wide,
+            has_science=runtime.has_science_tool,
+            has_browser=has_browser,
+            has_me=has_me,
+        )
+
+    activation = await _control(runtime.activate, request, instructions=instructions)
     return {
         "binding": activation.binding,
         "activation_id": activation.activation_id,
@@ -214,7 +222,7 @@ async def activate(
         "grant": activation.grant,
         "dispatch_key": activation.dispatch_key,
         "humanizer_enabled": humanizer_enabled,
-        "instructions": session_instructions,
+        "instructions": activation.instructions,
     }
 
 

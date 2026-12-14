@@ -24,6 +24,7 @@ from . import (
     card_ranges,
     chat_archive,
     chat_branches,
+    chat_context_parts,
     chat_summaries,
     chats,
     core,
@@ -94,6 +95,7 @@ MODULES: tuple[SchemaModule, ...] = (
     wiki_history,
     chat_branches,
     wiki_retirement,
+    chat_context_parts,
 )
 
 _VERSIONS_SQL = """

@@ -543,6 +543,15 @@ export interface KbChat {
   cursor: number;
 }
 
+export interface KbChatContextPart {
+  kind: "materials" | "wiki" | "web" | "skills";
+  characters: number;
+}
+
+export interface KbChatContextParts {
+  parts: Array<KbChatContextPart>;
+}
+
 export interface KbChatCreate {
   title?: string | null;
   engine?: "codex" | "claude_code" | "hermes" | "opencode" | null;
@@ -3886,6 +3895,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbChatSummary;
+    status: 200;
+  };
+  "GET /kb/chats/{chat_id}/context-parts": {
+    path: { chat_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbChatContextParts;
     status: 200;
   };
   "GET /kb/chats/{chat_id}/events": {

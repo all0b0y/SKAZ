@@ -283,10 +283,23 @@ class ChatRepository:
     def delete(self, chat_id: str, receipt: str | None = None) -> bool:
         with self.db.write() as connection:
             connection.execute("DELETE FROM chat_fts WHERE chat_id = ?", (chat_id,))
+            connection.execute("DELETE FROM chat_context_parts WHERE chat_id = ?", (chat_id,))
             deleted = connection.execute("DELETE FROM chat_threads WHERE id = ?", (chat_id,)).rowcount > 0
             if deleted:
                 self._record_change(connection, receipt)
             return deleted
+
+    def context_parts(self, chat_id: str) -> list[dict[str, Any]]:
+        """A chat without measurements is distinct from a missing chat."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT p.kind, p.characters FROM chat_threads AS t "
+                "LEFT JOIN chat_context_parts AS p ON t.id = p.chat_id WHERE t.id = ? ORDER BY p.kind",
+                (chat_id,),
+            ).fetchall()
+        if not rows:
+            raise NotFound("Chat not found.")
+        return [dict(row) for row in rows if row["kind"] is not None]
 
     @classmethod
     def _set_chat(cls, connection: sqlite3.Connection, chat_id: str, values: Mapping[str, Any]) -> None:

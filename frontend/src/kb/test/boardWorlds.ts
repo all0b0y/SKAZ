@@ -16,6 +16,10 @@ function chatWithStudy(): FakeWorld {
   const w = chatWorld();
   const today = new Date();
   w.publicationYears = { m1: 2025, m2: 1998, m3: 2017, m4: 2020, m6: 2014 };
+  w.contextParts = { c1: [
+    { kind: 'materials', characters: 42_880 }, { kind: 'wiki', characters: 12_160 },
+    { kind: 'web', characters: 11_200 }, { kind: 'skills', characters: 8960 },
+  ] };
   w.studyExamDate = studyDay(today, 37);
   type Prompt = [material: string, segment: number, daysUntilDue: number | null, question: string, answer: string];
   function deck(id: string, title: string, prompts: Array<Prompt>) {

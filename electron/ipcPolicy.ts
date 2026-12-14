@@ -87,6 +87,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PATCH', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'DELETE', pattern: /^\/kb\/chats\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/events$/ },
+  { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/context-parts$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/answer-frames$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+\/pin$/ },

@@ -96,7 +96,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     mockup: 's=chats&c=c-spacing', needs: [r('POST /kb/permissions/{permission_id}/decide'), r('POST /kb/permissions/{permission_id}/undo'),
       r('POST /kb/web-searches/{search_id}/decide'), r('POST /kb/questions/{question_id}/answer')] },
   { id: 'chat.usage', screen: 'chat', does: 'See how much of the context a chat uses', acts: ['usage', 'usage-more'],
-    mockup: 's=chats&c=c-spacing&usage=1', needs: [{ bridge: 'bbCapability', op: 'usage.get' }] },
+    mockup: 's=chats&c=c-spacing&usage=1', needs: [r('GET /kb/chats/{chat_id}/context-parts'), { bridge: 'bbCapability', op: 'usage.get' }] },
   { id: 'chat.skills', screen: 'chat', does: 'Turn skills on for a chat and read them',
     acts: ['skills', 'skills-back', 'skill-toggle', 'skill-use', 'skill-view', 's9-back', 's9-open'],
     mockup: 's=chats&c=c-spacing&skills=1',

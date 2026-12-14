@@ -78,6 +78,7 @@ export interface FakeWorld {
   lastFolderId: string;
   // Chats (C1)
   chats: Array<KbChat>;
+  contextParts?: Record<string, KbEndpoints['GET /kb/chats/{chat_id}/context-parts']['response']['parts']>;
   /** Per chat: every event so far (the long poll answers those after `after`). */
   chatEvents: Record<string, Array<KbChatEvent>>;
   listCursor: number;
@@ -881,6 +882,10 @@ const WEB_ROUTES: FakeRoutes = {
     }
     updated(w, found);
     return structuredClone(found.part);
+  }],
+  'GET /kb/chats/{chat_id}/context-parts': [200, (w, { path }) => {
+    const chat = findChat(w, path.chat_id);
+    return { parts: structuredClone(w.contextParts?.[chat.id] ?? []) };
   }],
   'GET /kb/chats/{chat_id}/web-search': [200, (w, { path }) => webGrant(w, path.chat_id)],
   'DELETE /kb/chats/{chat_id}/web-search': [200, (w, { path }) => {

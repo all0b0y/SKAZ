@@ -1,15 +1,18 @@
 """Issue short-lived, revocable BB MCP grants from durable chat activations."""
 from __future__ import annotations
 
+import logging
 import secrets
 import sqlite3
 import threading
 import time
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ...native_io import disk_call
+from ..agents.context_parts import ContextKind, add_characters, record_context
 from ..agents.library_reads import MAX_LIBRARY_READS
 from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, ToolRegistry
 from ..chats.wiki_fix import FIX_TOOL
@@ -27,6 +30,7 @@ from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
 
 GRANT_TTL_S = 20 * 60
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -38,6 +42,7 @@ class BbGrant:
     dispatch_key: str = field(repr=False)
     #: A chat over the whole library: only its session holds the wiki edit tools and the folder inventory.
     library_wide: bool = True
+    instructions: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -47,6 +52,7 @@ class _Session:
     expires_at_ms: int
     grant: str = field(repr=False)
     dispatch_key: str = field(repr=False)
+    instruction_characters: int = 0
 
 
 def _wall_time_ms() -> int:
@@ -62,6 +68,9 @@ class BbChatMcp:
         self._clock_ms = clock_ms
         self._lock = threading.RLock()
         self._sessions: dict[str, _Session] = {}
+        # Compose precedes queuing. Count only receipts that actually dispatch. No message bodies
+        # or instructions are retained, and abandoned queues cannot grow this cache indefinitely.
+        self._turn_sizes: OrderedDict[tuple[str, str], Counter[ContextKind] | None] = OrderedDict()
         self._tokens = McpTokens(ttl_s=ttl_s, prefix="")
         self._wiki_tools: frozenset[str] = frozenset()
         self._wiki_fix_tools: frozenset[str] = frozenset()
@@ -69,6 +78,7 @@ class BbChatMcp:
         self._me_tools: frozenset[str] = frozenset()
         registry = ToolRegistry(kb)
         registry.scope = self._tool_scope
+        registry.count_context = self._count_tool_context
         registry.library_reads.persistent = self._reserve_read
         self.server = McpServer(registry, self._tokens)
 
@@ -160,14 +170,15 @@ class BbChatMcp:
         )
         return activation_id, expires
 
-    def activate(self, request: BbActivate) -> BbGrant:
+    def activate(self, request: BbActivate, *, instructions: Callable[[bool], str] | None = None) -> BbGrant:
         now = self._clock_ms()
         with self._lock:
             with self.bindings.kb.db.write() as connection:
                 bound = self.bindings.resolve(connection, request)
                 activation_id, expires = self._obtain_activation(connection, request, bound, now)
+                prompt = instructions(bound.sources is None) if instructions else ""
                 if request.dispatch_message_id is not None:
-                    self._dispatch(connection, activation_id, request.dispatch_message_id, now)
+                    self._dispatch(connection, activation_id, request.dispatch_message_id, now, len(prompt))
             for session in tuple(self._sessions.values()):
                 replaced = (session.thread.chat_id == request.chat_id
                             and session.activation_id != activation_id)
@@ -186,10 +197,10 @@ class BbChatMcp:
                 token = self.server.issue_mcp_token(McpRunScope(activation_id, tool_names))
                 thread = BbThread(**{name: getattr(request, name) for name in BbThread.model_fields})
                 live = _Session(thread, activation_id, expires, token, secrets.token_urlsafe(32))
-                self._sessions[activation_id] = live
+            self._sessions[activation_id] = replace(live, instruction_characters=len(prompt))
             return BbGrant(
                 bound.binding, activation_id, expires, live.grant, live.dispatch_key,
-                library_wide=bound.sources is None,
+                library_wide=bound.sources is None, instructions=prompt,
             )
 
     def _forget(self, activation_id: str) -> None:
@@ -198,6 +209,9 @@ class BbChatMcp:
 
     def forget_chat(self, chat_id: str) -> None:
         with self._lock:
+            for key in tuple(self._turn_sizes):
+                if key[0] == chat_id:
+                    del self._turn_sizes[key]
             for session in tuple(self._sessions.values()):
                 if session.thread.chat_id == chat_id:
                     self._forget(session.activation_id)
@@ -246,6 +260,15 @@ class BbChatMcp:
         scope = self._tokens.resolve(token)
         return scope is not None and self._active(scope.run_id, thread_id=thread_id) is not None
 
+    def prepare_context(self, chat_id: str, message_id: str, counts: Counter[ContextKind]) -> None:
+        with self._lock:
+            key = chat_id, message_id.lower()
+            if key not in self._turn_sizes or self._turn_sizes[key] is not None:
+                self._turn_sizes[key] = counts
+                self._turn_sizes.move_to_end(key)
+            if len(self._turn_sizes) > 512:
+                self._turn_sizes.popitem(last=False)
+
     def dispatch_message(self, thread_id: str, headers: Mapping[str, str], message_id: str) -> bool:
         """Only the BB dispatch hook gets this second credential. MCP clients cannot select a budget."""
         token = _bearer(headers.get("authorization"))
@@ -260,23 +283,49 @@ class BbChatMcp:
             if self._active(session.activation_id, thread_id=thread_id) is None:
                 return False
             with self.bindings.kb.db.write() as connection:
-                return self._dispatch(connection, session.activation_id, message_id, self._clock_ms())
+                return self._dispatch(connection, session.activation_id, message_id, self._clock_ms(),
+                                      session.instruction_characters)
 
     def _dispatch(self, connection: sqlite3.Connection, activation_id: str, message_id: str,
-                  now: int) -> bool:
+                  now: int, instruction_characters: int) -> bool:
         # Reusing a grant for a new message invalidates the old tools' in-flight research leases.
         # A retry for the same receipt keeps both the notes and its durable library budget.
         row = connection.execute(
-            "SELECT read_message_id FROM bb_chat_activations "
+            "SELECT chat_id, read_message_id FROM bb_chat_activations "
             "WHERE id = ? AND revoked = 0 AND expires_at_ms > ?", (activation_id, now),
         ).fetchone()
         if row is None:
             return False
         if row["read_message_id"] != message_id:
+            chat_id = row["chat_id"]
+            key = chat_id, message_id.lower()
+            counts = self._turn_sizes.get(key) or Counter()
+            if counts:
+                self._turn_sizes[key] = None  # previously dispatched, including after a repeated compose
+            try:
+                # Session instructions belong to the BB thread. Renewing its grant or sending a
+                # queued follow-up does not send a second copy of that fixed prompt.
+                if row["read_message_id"] is None and not connection.execute(
+                    "SELECT 1 FROM bb_chat_activations "
+                    "WHERE chat_id = ? AND read_message_id IS NOT NULL LIMIT 1",
+                    (chat_id,),
+                ).fetchone():
+                    counts["skills"] += instruction_characters
+                add_characters(connection, chat_id, counts)
+            except sqlite3.Error:
+                log.warning("Could not save BB instruction counts.")
             connection.execute("UPDATE bb_chat_activations SET read_message_id = ? WHERE id = ?",
                                (message_id, activation_id))
             self.server.registry.research.forget(activation_id)
         return True
+
+    async def _count_tool_context(self, run_id: str, kind: ContextKind, characters: int) -> None:
+        def save() -> None:
+            ref = self.product_ref(run_id)
+            if ref is not None:
+                record_context(self.bindings.kb.db, ref.chat_id, {kind: characters})
+
+        await disk_call(save)
 
     async def _reserve_read(self, activation_id: str) -> int | None:
         # A grant may span multiple messages. The receipt survives reconnects, including

@@ -7,12 +7,14 @@ rules themselves are written by SKAZ and are the only instructions.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING, Protocol
 
+from ..agents.context_parts import ContextKind
 from ..agents.engine import TurnMessage
 from ..agents.freshness import source_metadata
 from ..agents.library_reads import MAX_LIBRARY_READS
@@ -626,15 +628,23 @@ class ContextBuilder:
         self.study = study
 
     def request(self, chat: Chat, given: MessageInput, chats: ChatLookup,
-                scope: SourceScope | None = None, *, include_user_text: bool = True) -> str:
+                scope: SourceScope | None = None, *, include_user_text: bool = True,
+                counts: Counter[ContextKind] | None = None) -> str:
         """``scope``: the chat's sources (N7-4); what they don't allow is left out of the implicit context."""
         budget = _Budget()
         sections: list[str] = []
 
-        def add(note: str, label: str, body: str) -> None:
+        def append(section: str, kind: ContextKind | None = None) -> None:
+            # Measure only the section that survived the context budget, including its data envelope.
+            # User quotes, chat mentions and selections stay in the conversation's remainder.
+            if kind and counts is not None:
+                counts[kind] += len(section) + (2 if sections else 0)
+            sections.append(section)
+
+        def add(note: str, label: str, body: str, kind: ContextKind | None = None) -> None:
             fitted = budget.take(body)
             if fitted is not None:
-                sections.append(f"{note}\n{untrusted_block(label, fitted)}")
+                append(f"{note}\n{untrusted_block(label, fitted)}", kind)
 
         def allowed(item_id: str, what: str) -> bool:
             """Q1 n78 M-4: implicit context follows the chat's sources; SKAZ only says it is held back."""
@@ -642,24 +652,25 @@ class ContextBuilder:
                 return True
             why = ("the user excluded it from this chat" if item_id in scope.excluded
                    else "it is outside the sources chosen for this chat")
-            sections.append(f"[SKAZ] The user has {what} open next to the chat, but {why}: its text is not "
-                            "given to you.")
+            append(f"[SKAZ] The user has {what} open next to the chat, but {why}: its text is not "
+                   "given to you.", "skills")
             return False
 
         for note, label, body in self._recordings(chat, scope):
-            add(note, label, body)
+            add(note, label, body, "materials")
         # FX-3: the Explore paper this chat discusses — its card, or its material's full text.
         discuss = self._discuss(chat, allowed)
         if discuss is not None:
-            sections.append(discuss)
+            append(*discuss)
         if given.context.page_id and allowed(given.context.page_id, "a wiki page"):
             page = self._page(given.context.page_id)
             if page is not None:
-                add("The user has this wiki page open next to the chat:", "open page", page)
+                add("The user has this wiki page open next to the chat:", "open page", page, "wiki")
         if given.context.material_id and allowed(given.context.material_id, "a material"):
             material = self._material(given.context.material_id)
             if material is not None:
-                add("The user has this material open next to the chat:", "open material", material)
+                add("The user has this material open next to the chat:", "open material",
+                    material, "materials")
         if given.context.study_id and self.study is not None:
             opened = self.study.open_context(given.context.study_id)
             if opened is not None:
@@ -669,7 +680,9 @@ class ContextBuilder:
         for ref in given.mentions:
             mention = self._mention(ref, chat.id, chats)
             if mention is not None:
-                add(*mention)
+                kind: ContextKind | None = ("wiki" if ref.type == "page" else
+                                            "materials" if ref.type == "material" else None)
+                add(*mention, kind)
         # The question's own attachments: their own budget, never cut by the general one (X5).
         attachments_left = ATTACHMENT_CHARS
         for material_id in dict.fromkeys(given.attachments):
@@ -677,8 +690,8 @@ class ContextBuilder:
             if attached is not None:
                 body, used = attached
                 attachments_left -= used
-                sections.append("The user attached this material to the question:\n"
-                                + untrusted_block("attached material", body))
+                append("The user attached this material to the question:\n"
+                       + untrusted_block("attached material", body), "materials")
         for quote in given.quotes:
             add(*(self._block_to_fix(quote, chat.id, chats) or self._diagram_to_fix(quote, chat.id, chats)
                   or self._quote(quote)))
@@ -693,20 +706,26 @@ class ContextBuilder:
             if picked is not None:
                 add(*picked)
         if given.text_only:
-            sections.append(
+            append(
                 "Visual mode note: The user explicitly chose text-only continuation for this message. "
                 "No image bytes are attached; answer from the text fragments "
-                "and state clearly if visual detail is not in the text."
+                "and state clearly if visual detail is not in the text.", "skills",
             )
-        if not include_user_text:
-            return "\n\n".join(sections)
-        if not sections:
+        if include_user_text and not sections:
             return given.text
-        return "\n\n".join([*sections, REPLY_CHECK, f"The user's message:\n{given.text}"])
+        if include_user_text:
+            append(REPLY_CHECK, "skills")
+            prefix = "The user's message:\n"
+            if counts is not None:
+                counts["skills"] += len(prefix) + 2
+            append(prefix + given.text)
+        return "\n\n".join(sections)
 
     # -- pieces ---------------------------------------------------------------------
 
-    def _discuss(self, chat: Chat, allowed: Callable[[str, str], bool]) -> str | None:
+    def _discuss(
+        self, chat: Chat, allowed: Callable[[str, str], bool],
+    ) -> tuple[str, ContextKind | None] | None:
         """FX-3: the Explore paper a Discuss chat is bound to, as service context of every question.
 
         Once the paper is one of the user's materials, its full text enters with the attachment
@@ -727,14 +746,14 @@ class ContextBuilder:
                         f"fragments with ⟦m:{state.material_id}:<seg>|<exact words>⟧; if the material "
                         "is longer than the excerpt below, read the rest with skaz_read_material:")
                 card = card_text(state.finding)
-                return note + "\n" + untrusted_block("paper in materials",
-                                                     card + "\n\nFull text:\n" + body)
+                return (note + "\n" + untrusted_block("paper in materials",
+                                                     card + "\n\nFull text:\n" + body), "materials")
         note = ("This chat is discussing a paper from Explore that is not in the user's materials "
                 "yet. Only its card is available below. Answer from this card; when the user's "
                 "question requires the paper's full text (methods, exact numbers, tables, "
                 "sections), say so in one short sentence and tell the user they can click "
                 "“Add to materials” in this chat to load the full text:")
-        return note + "\n" + untrusted_block("paper card", card_text(state.finding))
+        return note + "\n" + untrusted_block("paper card", card_text(state.finding)), None
 
     def _recordings(self, chat: Chat, scope: SourceScope | None = None) -> list[tuple[str, str, str]]:
         """The chat's own recording (its latest speech) and recordings in progress — only those the

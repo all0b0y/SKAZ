@@ -69,6 +69,7 @@ from .schemas_chats import (
     KbArchivedChats,
     KbBranchParent,
     KbChat,
+    KbChatContextParts,
     KbChatCreate,
     KbChatEvent,
     KbChatEvents,
@@ -573,6 +574,12 @@ async def chat_list_events(chats: ChatsDep, after: After = 0, wait: Wait = 0,
     views, cursor = await chats.list_events(after, wait, limit=limit)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return KbChatListEvents(chats=[summary(view, badges.get(view.chat.id)) for view in views], cursor=cursor)
+
+
+@router.get("/{chat_id}/context-parts")
+async def chat_context_parts(chat_id: str, chats: ChatsDep) -> KbChatContextParts:
+    rows = await kb_call(chats.repo.context_parts, chat_id)
+    return KbChatContextParts.model_validate({"parts": rows})
 
 
 @router.get("/{chat_id}")

@@ -24,6 +24,7 @@ import contextlib
 import logging
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -47,6 +48,7 @@ from ...visual_transport041.video_frames import (
     require_retainable_frame,
 )
 from ..agents import update_gate
+from ..agents.context_parts import ContextKind, record_context
 from ..agents.engine import (
     AgentEngine,
     AgentEvent,
@@ -249,6 +251,7 @@ class _Run:
     #: Counters for ``agent_usage`` (never text): when it began, what was sent, tools it called.
     started_at: float = 0.0
     prompt_characters: int = 0
+    instruction_characters: int = 0
     tool_calls: int = 0
     #: The user (or shutdown) stopped this answer: no reseed starts after it.
     stopping: bool = False
@@ -316,6 +319,7 @@ class ChatService:
         ] | None = None
         self.external_skill_state: Callable[[], tuple[frozenset[str], bool]] = lambda: (frozenset(), False)
         self.tools = tools
+        self.tools.count_context = self._count_tool_context
         self._text_layer = text_layer or (lambda: IdentityTextLayer())
         self._checkpoint_s = checkpoint_s
         self._stop_timeout_s = stop_timeout_s
@@ -1320,11 +1324,14 @@ class ChatService:
             assert question.input is not None
             scope = scope_of(await disk_call(SearchRulesStore(self.kb.db, self.kb.settings).chat, chat.id))
             resolver.library_allows = scope.allows if scope is not None else None
-            request = await disk_call(builder.request, chat, question.input, self._other_chat, scope)
+            context_sizes: Counter[ContextKind] = Counter()
+            request = await disk_call(builder.request, chat, question.input, self._other_chat, scope,
+                                      counts=context_sizes)
             # N7-4: the narrowed sources, told before the question each turn (kept in code by the tools).
             note = await disk_call(self._sources_note, chat.id)
             if note:
                 request = f"{note}\n\n{request}"
+                context_sizes["skills"] += len(note) + 2
             language = await disk_call(self._wiki_language)
             # Read when the turn is built: switching a skill applies from the next answer (H3).
             skills = await disk_call(enabled_skills, self.kb.settings)
@@ -1421,6 +1428,13 @@ class ChatService:
                     break
                 run.prompt_characters = len(turn.instructions) + sum(len(item.content)
                                                                      for item in turn.messages)
+                # Count the current authorized projection only after the engine accepts the turn.
+                # A rejected preparation or lost-session retry must not contribute to the estimate.
+                pending = context_sizes.copy()
+                if run.instruction_characters:
+                    pending["skills"] += run.instruction_characters
+                if projection and projection.block:
+                    pending["skills"] += len(projection.block) + 2
                 stream = run.engine.run(turn)
                 lost = False
                 async for event in stream:
@@ -1430,6 +1444,10 @@ class ChatService:
                             and isinstance(event, TextDelta | ToolCall | SessionBound | Completed)):
                         self._me_reader.materialized(projection)
                         heated = True
+                    if (pending and not run.stopping
+                            and isinstance(event, TextDelta | ToolCall | SessionBound | Completed)):
+                        await disk_call(record_context, self.kb.db, chat.id, pending)
+                        pending.clear()
                     if isinstance(event, TextDelta):
                         run.produced = True
                         await self._apply(run, parser.feed(event.text), resolver)
@@ -1561,6 +1579,7 @@ class ChatService:
         summary: str | None = None
         if decision is None or decision.plan.mode == "start":
             # Stateless engines get the history every time; a new live session gets it once as its seed.
+            run.instruction_characters = len(told)
             earlier = history(prior) if decision is None else tuple(turn for _, turn in entries)
             # A long chat: what left the history window, retold by this chat's own agent (slice 5);
             # never on a live continue — the agent compacts its own conversation (decision 13).
@@ -1571,6 +1590,7 @@ class ChatService:
         else:
             before = run.session.context if run.session is not None else None
             note = context_note(before, run.context, skills) if run.context is not None else ""
+            run.instruction_characters = len(note) + 2 if note else 0
             messages = (TurnMessage("user", f"{note}\n\n{request}" if note else request),)
         tools = self._tools_for(chat, skaz_web=run.skaz_web)
         if run.context is not None and run.context.tools is not None:
@@ -2081,6 +2101,11 @@ class ChatService:
         if run and run.run_id == ref.run_id and not run.stopping and not run.closing and run.question:
             return run.question.input
         return None
+
+    async def _count_tool_context(self, run_id: str, kind: ContextKind, characters: int) -> None:
+        ref = self.run_ref(run_id)
+        if ref is not None:
+            await disk_call(record_context, self.kb.db, ref.chat_id, {kind: characters})
 
     def run_ref(self, run_id: str) -> RunRef | None:
         """The chat answer an agent run belongs to (tools learn their chat this way)."""

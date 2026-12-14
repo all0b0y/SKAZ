@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
+from ..agents.context_parts import ContextKind
 from ..chats.export import ExportFormat
 from ..chats.model import ToolStatus
 from ..store.database import MAX_DB_INT
@@ -37,6 +38,15 @@ MAX_ITEMS = 50
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbChatContextPart(BaseModel):
+    kind: ContextKind
+    characters: int = Field(ge=0)
+
+
+class KbChatContextParts(BaseModel):
+    parts: list[KbChatContextPart]
 
 
 class KbRef(BaseModel):

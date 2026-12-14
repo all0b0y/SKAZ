@@ -28,7 +28,16 @@ function firstCitation(world: FakeWorld) {
   return part.citation;
 }
 
-const openChat = (id: string) => (s: KbServices) => { s.chats.getState().open(id); };
+const openChat = (id: string) => async (s: KbServices, world: FakeWorld) => {
+  s.chats.getState().open(id);
+  if (!world.contextParts?.[id]) { return; }
+  // Show the BB usage control for the board's answered thread. Keep the browser chat transport.
+  await s.chats.getState().load(id);
+  s.chats.setState(({ chats }) => {
+    const entry = chats[id];
+    return entry ? { chats: { ...chats, [id]: { ...entry, bbSource: 'bb' as const } } } : {};
+  });
+};
 
 export const SCREENS: ReadonlyArray<BoardScreen> = [
   { id: 'chat', title: 'Chat with an answer', world: 'chat', prefs: { section: 'chats' }, prepare: openChat(ANSWER_CHAT) },

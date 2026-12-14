@@ -44,6 +44,7 @@ from ..sources.guard.visibility import UNREADABLE, ExclusionsUnreadable, exclude
 from ..sources.material_search import agent_titles
 from ..store.database import MAX_DB_INT
 from ..store.records import FolderRecord, FragmentRecord, MaterialRecord, PageRecord
+from .context_parts import ContextKind, tool_kind
 from .engine import EngineId, ToolSpec
 from .freshness import source_metadata
 from .library_reads import LIBRARY_READS, MAX_LIBRARY_READS, READ_LIMIT_NOTE, LibraryReads
@@ -1055,6 +1056,7 @@ class ToolRegistry:
         self.research = ResearchMemory()
         #: N7-4: what a chat's sources allow its library tools to give (``permissions.source_scope``).
         self.scope: ScopeHook | None = None
+        self.count_context: Callable[[str, ContextKind, int], Awaitable[None]] | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -1107,28 +1109,36 @@ class ToolRegistry:
             if context and book and not self.research.current(context.run_id, book):
                 return unavailable
             return unavailable if active is not None and not active() else outcome
-        if context is None or name not in LIBRARY_READS:
-            outcome = await self._execute(tool, args, context, narrow, book=book, active=active)
-            if book and context and (not self.research.current(context.run_id, book)
-                                     or (active is not None and not active())):
+        ordinal = 0
+        if context is not None and name in LIBRARY_READS:
+            # Scope resolution can wait on disk while a run is stopped. Only validated, authorized
+            # attempts enter the shared budget. An empty result, failure or cancellation never refunds it.
+            if active is not None and not active():
                 return unavailable
-            return outcome
-        # Scope resolution can wait on disk while a run is stopped. Only validated, authorized
-        # attempts enter the shared budget. An empty result, failure or cancellation never refunds it.
-        if active is not None and not active():
-            return unavailable
-        ordinal = await self.library_reads.reserve(context.run_id)
-        if ordinal is None or (active is not None and not active()):
-            return unavailable
-        if ordinal == 0:
-            return ToolOutcome(READ_LIMIT_NOTE, is_error=True)
-        last_read = ordinal == MAX_LIBRARY_READS
+            reserved = await self.library_reads.reserve(context.run_id)
+            if reserved is None or (active is not None and not active()):
+                return unavailable
+            if reserved == 0:
+                return ToolOutcome(READ_LIMIT_NOTE, is_error=True)
+            ordinal = reserved
         outcome = await self._execute(tool, args, context, narrow, ordinal=ordinal, book=book, active=active)
-        if ((active is not None and not active())
-                or (book is not None and not self.research.current(context.run_id, book))):
+
+        def expired() -> bool:
+            if active is not None and not active():
+                return True
+            return (book is not None and context is not None
+                    and not self.research.current(context.run_id, book))
+
+        kind = tool_kind(name)
+        if (ordinal or book or kind) and expired():
             return unavailable
-        if last_read and outcome.is_error:
+        if ordinal == MAX_LIBRARY_READS and outcome.is_error:
             return ToolOutcome(f"{outcome.text} {READ_LIMIT_NOTE}", is_error=True)
+        # Both dynamic Codex tools and MCP return this final, narrowed and size-checked text.
+        if self.count_context and context and kind and not outcome.is_error:
+            await self.count_context(context.run_id, kind, len(outcome.text))
+            if expired():  # dispatch or scope may change during the accounting write
+                return unavailable
         return outcome
 
     async def _status(self, book: Notebook, args: ResearchStatusArgs,

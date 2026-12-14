@@ -27,6 +27,22 @@ export function createBrowserFake(world: FakeWorld = chatWorld()): BrowserFake {
     bridge: {
       request,
       dictate: fakeDictate(world),
+      ...(world.contextParts && {
+        bbCapability: async request => {
+          if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
+          if (request.op === 'skills.list') { return { kind: 'skills', skills: [] }; }
+          if (request.op === 'product.list') { return { kind: 'product', interactions: [] }; }
+          if (request.op !== 'usage.get' || !world.contextParts?.[request.chatId]) {
+            throw new Error('No agent data for this request');
+          }
+          const cache = { cacheReadInput: null, cacheWriteInput: null };
+          return { kind: 'usage', usage: {
+            context: { usedTokens: 32_000, windowTokens: 128_000 },
+            last: { ...cache, input: 30_500, cachedInput: 27_200, output: 1500, reasoningOutput: 640 },
+            total: { ...cache, input: 123_000, cachedInput: 76_000, output: 8200, reasoningOutput: 1100 },
+          } };
+        },
+      }),
       saveTextFile: async (file) => ({ saved: true, path: `/Users/me/Downloads/${file.suggested_name}` }),
       chooseMaterialFiles: async () => [{ path: '/Users/me/Downloads/paper.pdf', name: 'paper.pdf', size: 120_000 }],
       chooseStorageRoot: async () => '/Users/me/Notes',

@@ -1,10 +1,12 @@
 """Build an authorized BB turn from the same structured chat input as legacy SKAZ."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from ...visual_transport041.runtime import derive_visual_intent
+from ..agents.context_parts import ContextKind
 from ..api.chats import to_input
 from ..chats.context import ContextBuilder
 from ..chats.model import Message, MessageInput, Quote, Selection
@@ -93,7 +95,8 @@ def compose(
     review: Callable[[BbCompose, tuple[Message, ...], Selection], str | None] | None = None,
     *,
     sources: SourceService | None = None,
-) -> dict[str, str]:
+) -> tuple[str, Counter[ContextKind]]:
+    """Build the authorized turn and measure the context SKAZ adds to it."""
     kb = bindings.kb
     chats = ChatRepository(kb.db)
     with kb.db.read() as connection:
@@ -134,8 +137,9 @@ def compose(
     # Static session instructions live in bb.agents.configure(). Keep per-turn payloads
     # limited to dynamic rules and scoped context (without repeating the visible user
     # message already sent by Electron). The route appends the brief delivery check last.
+    counts: Counter[ContextKind] = Counter()
     text = ContextBuilder(kb, reader, study).request(
-        chat, given, lookup, scope, include_user_text=False,
+        chat, given, lookup, scope, include_user_text=False, counts=counts,
     )
     notes = (
         "The user chose text-only. No images were supplied." if given.text_only else "",
@@ -147,4 +151,6 @@ def compose(
         if bindings.resolve(connection, request).grant_revision != resolved.grant_revision:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
     verified_review = review(request, own, given.selection) if review and given.selection else None
-    return {"text": "\n\n".join(note for note in (*notes, verified_review) if note)}
+    prepared = "\n\n".join(note for note in (*notes, verified_review) if note)
+    counts["skills"] += len(prepared) - len(text)
+    return prepared, counts
