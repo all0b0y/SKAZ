@@ -5,12 +5,14 @@ import { useInterval, useLoad } from '../document/useLoad';
 import { Button } from '../ui';
 import { exploreIssue } from './errors';
 import { openDiscussion } from './discussChat';
+import type { ResultCounts } from './exploreState';
 import { FINDING_LABEL_TEXT } from './types';
 
 export type ResultsFilter = 'all' | 'search' | 'wiki';
 
 interface Props {
   api: ExploreClient;
+  reportCounts: (counts: ResultCounts | null) => void;
   filter: ResultsFilter;
   hidden: boolean;
   searches: Array<KbSearch>;
@@ -47,7 +49,10 @@ function ResultsChart({ rows, current, select }: {
     return { item, year, key, rank };
   });
   return <section className="kb-ex-chart">
-    <h2>Where the results sit</h2>
+    <div className="kb-ex-results__head">
+      <h2>Where the results sit</h2>
+      <span className="kb-ex-results__legend"><i data-kept="true" />You have it<i />You don’t</span>
+    </div>
     <div className="kb-ex-chart__line">
       <div className="kb-ex-chart__plot">
         {points.map(({ item, year, key, rank }) => {
@@ -59,15 +64,27 @@ function ResultsChart({ rows, current, select }: {
             style={{ bottom: 12 + item.wiki_refs.length / maximum * 76 + '%',
               left: 'clamp(2%, calc(' + x + '% + ' + offset + 'px), 98%)' }} />;
         })}
-        <span>{lo}</span>{lo !== hi && <span>{hi}</span>}
+        {Array.from({ length: Math.min(5, hi - lo + 1) }, (_, index) => {
+          const year = lo + Math.round(index * (hi - lo) / Math.min(4, Math.max(1, hi - lo)));
+          return <span key={year}>{year}</span>;
+        })}
       </div>
-      <p>Each dot is a paper, placed by its year. The higher it sits, the more of your wiki it touches. Solid dots are in Materials. Click one to open it below.</p>
+      <p>Each paper is placed by its year. The higher it sits, the more of your wiki it touches. Rings are papers you haven’t added yet. Solid dots are in Materials. Click one to open it below.</p>
     </div>
   </section>;
 }
 
-export function ExploreResults({ api, hidden, searches, run, busy, filter, changed, discuss, openMaterial }: Props) {
+export function ExploreResults({ api, reportCounts, hidden, searches, run, busy, filter, changed, discuss, openMaterial }: Props) {
   const { state, set, reload } = useLoad(hidden ? null : 'papers', () => api.findings({ limit: 30 }));
+  useEffect(() => {
+    if (!state.value) { reportCounts(null); return; }
+    const active = state.value.groups.flatMap((group) => group.findings).filter((item) =>
+      !item.material_id && item.state !== 'dismissed' && !item.importing && item.state !== 'importing');
+    reportCounts({
+      all: active.length, search: active.filter((item) => item.channel === 'search').length,
+      wiki: active.filter((item) => item.wiki_refs.length > 0).length, more: !!state.value.next_cursor,
+    });
+  }, [state.value, reportCounts]);
   const [selection, select] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -151,7 +168,12 @@ export function ExploreResults({ api, hidden, searches, run, busy, filter, chang
     {error && <p role="alert">{error} <Button size="sm" onClick={() => { setError(''); reload(); }}>Reload</Button></p>}
     <ResultsChart rows={rows} current={selection} select={focus} />
     {state.value && <section aria-label="Explore results">
-      <h2>Results</h2>
+      <div className="kb-ex-results__head">
+        <h2>Results</h2>
+        {rows.length > 0 && <span className="kb-ex-results__keys">
+          <kbd>J</kbd> <kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now
+        </span>}
+      </div>
       {rows.length === 0 && <p className="kb-ex-muted">No papers waiting here. Search above or pick a topic below.</p>}
       {rows.map((item) => {
         const { work } = item;
@@ -173,7 +195,8 @@ export function ExploreResults({ api, hidden, searches, run, busy, filter, chang
           </div>
           {active && <div className="kb-ex-result__detail">
             <p><b>{FINDING_LABEL_TEXT[item.label]}</b> {item.new_line || item.reason}</p>
-            {work.abstract && <p>{work.abstract}</p>}
+            {work.abstract && work.abstract !== item.new_line && <p>{work.abstract}</p>}
+            {item.wiki_refs.length > 0 && <p>In your wiki: {item.wiki_refs.map((ref) => ref.title).join(' · ')}</p>}
             <Button size="sm" disabled={disabled} onClick={() => void action(async () => {
               const result = await openDiscussion(api, item);
               discuss(result.chatId, result.material);

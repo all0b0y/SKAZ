@@ -22,6 +22,8 @@ export function ExploreSide() {
   const store = useMemo(() => exploreState(client, api.searches), [client, api]);
   const page = useStore(store, (s) => s.page);
   const filter = useStore(store, (s) => s.resultsFilter);
+  const counts = useStore(store, (s) => s.counts);
+  const map = useStore(store, (s) => s.mapOnly || !!s.level || !!s.selected || s.multi.length > 0);
   const searches = useStore(store, (s) => s.searches);
   const failed = useStore(store, (s) => s.searchesFailed);
   useEffect(() => watchSearches(store), [store]);
@@ -58,18 +60,20 @@ export function ExploreSide() {
     <nav className="kb-ex-side" aria-label="Explore">
       <h3 className="kb-ex-side__sub">Results</h3>
       {([['all', 'All'], ['search', 'From searches'], ['wiki', 'With wiki links']] as const).map(([key, title]) => (
-        <button key={key} type="button" className={'kb-ex-side__row' + (page.kind === 'map' && filter === key ? ' is-on' : '')}
-          aria-pressed={page.kind === 'map' && filter === key} onClick={() => {
-            store.setState({ resultsFilter: key, page: { kind: 'map' }, level: null, selected: null, multi: [] });
+        <button key={key} type="button" className={'kb-ex-side__row' + (page.kind === 'map' && !map && filter === key ? ' is-on' : '')}
+          aria-pressed={page.kind === 'map' && !map && filter === key} onClick={() => {
+            store.setState({ mapOnly: false, resultsFilter: key, page: { kind: 'map' }, level: null, selected: null, multi: [] });
           }}>
+          <Icon name={key === 'all' ? 'compass' : key === 'wiki' ? 'wiki' : 'search'} size={15} />
           <span className="kb-ex-side__name">{title}</span>
+          {counts && counts[key] > 0 && <small>{counts[key]}{counts.more && '+'}</small>}
         </button>
       ))}
-      <button type="button" className={`kb-ex-side__row${page.kind === 'map' ? ' is-on' : ''}`} aria-current={page.kind === 'map' ? 'page' : undefined}
+      <button type="button" className={`kb-ex-side__row${page.kind === 'map' && map ? ' is-on' : ''}`} aria-current={page.kind === 'map' ? 'page' : undefined}
         onClick={() => store.getState().showMap()}>
-        <Icon name="compass" size={14} /><span className="kb-ex-side__name">Map of your wiki</span>
+        <Icon name="graph" size={15} /><span className="kb-ex-side__name">Map of your wiki</span>
       </button>
-      <h3 className="kb-ex-side__sub">Searches</h3>
+      <h3 className="kb-ex-side__sub">{counts?.all ? 'Recent searches' : 'Searches'}</h3>
       {failed && <p className="kb-ex-muted kb-ex-side__note" role="alert">Searches could not be read. <button type="button" className="kb-ex-link" onClick={() => void store.getState().refresh()}>Try again</button></p>}
       {searches.length === 0 && !failed && <p className="kb-ex-muted kb-ex-side__note">None yet. Pick a topic on the map and press “Find what&apos;s new”.</p>}
       <ul className="kb-ex-side__list">

@@ -12,6 +12,7 @@ import type { SettingsSection, UiState } from '../state/ui';
 import type { ToastData } from '../ui/Toast';
 import { Icon } from '../ui';
 import { exploreIssue } from './errors';
+import type { ResultCounts } from './exploreState';
 import { exploreState, watchSearches } from './exploreState';
 import { ExploreResults } from './ExploreResults';
 import { MapPage } from './MapPage';
@@ -64,6 +65,7 @@ export function ExploreSection({
   const nav = useStore(store);
   useEffect(() => (hidden ? undefined : watchSearches(store)), [store, hidden]);
 
+  const reportCounts = useCallback((counts: ResultCounts | null) => store.setState({ counts }), [store]);
   const pageCover = useCover(store);
   const overlay = useStore(services?.ui ?? NO_UI, overlayUp);
   const covered = hidden || overlay || nav.covers > 0;
@@ -170,6 +172,8 @@ export function ExploreSection({
 
   const page = nav.page;
   const search = page.kind === 'search' ? nav.searches.find((s) => s.id === page.id) ?? null : null;
+  const overview = !search && !nav.mapOnly && !nav.selected && !nav.level && !nav.multi.length;
+  const results = overview && !!nav.counts?.all;
   const nameOf = (id: string | null) => (id ? names.get(id) ?? 'this topic' : 'All your topics');
 
   // A search opened from the side list names a topic this session has not met on the map yet: read its level,
@@ -270,12 +274,14 @@ export function ExploreSection({
     <main className="kb-ex" data-pane="explore" hidden={hidden} data-overview={!search}>
       {!search && <header className="kb-ex-intro">
         <h1>Explore</h1>
-        <p>Find new sources about a topic. Review the papers you don’t have yet.</p>
+        {overview ? <p>Papers you don’t have yet
+          {nav.counts && <span><strong>{nav.counts.all}{nav.counts.more && '+'}</strong> waiting</span>}
+        </p> : <p>Pick a topic on the map to narrow your search.</p>}
       </header>}
-      <form className="kb-ex-bar" onSubmit={find} role="search">
+      <form className="kb-ex-bar" data-results={results} onSubmit={find} role="search">
         <div className="kb-ex-bar__field">
-          <Icon name="search" size={14} />
-          <span className="kb-ex-bar__scope" title={scopeLabel}>
+          <Icon name="search" size={results ? 18 : 14} />
+          {!results && <span className="kb-ex-bar__scope" title={scopeLabel}>
             <span>{scopeLabel}</span>
             {!search && (nav.selected || nav.multi.length > 1) && (
               <button type="button" className="kb-ex-bar__clear" aria-label="Search all your topics"
@@ -283,12 +289,12 @@ export function ExploreSection({
                 <Icon name="close" size={12} />
               </button>
             )}
-          </span>
-          <input className="kb-ex-bar__input" aria-label="What exactly? (optional)" value={query} maxLength={200}
-            placeholder="What exactly? Optional — e.g. evaluating RAG answers" onChange={(e) => setQuery(e.target.value)} />
+          </span>}
+          <input className="kb-ex-bar__input" aria-label={results ? 'Find new sources about' : 'What exactly? (optional)'} value={query} maxLength={200}
+            placeholder={results ? 'Find new sources about…' : 'What exactly? Optional — e.g. evaluating RAG answers'} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <button type="submit" className="kb-ex-bar__go" disabled={busy}>
-          {nav.multi.length > 1 && !search ? `Find in ${nav.multi.length} topics` : "Find what's new"}
+          {results ? 'Search' : nav.multi.length > 1 && !search ? `Find in ${nav.multi.length} topics` : "Find what's new"}
         </button>
         {weekly.day && <span className="kb-ex-bar__note" title="Pinned topics, free steps only">Weekly · {weekly.day}</span>}
         {weekly.waiting && <span className="kb-ex-bar__note">
@@ -298,7 +304,7 @@ export function ExploreSection({
       {issue && <div className="kb-ex-stop kb-ex-stop--page" role="alert"><span>{issue}</span>
         {/settings/i.test(issue) && <button type="button" className="kb-ex-link" onClick={() => openSettings('search')}>Open Settings</button>}
       </div>}
-      {!search && !nav.selected && !nav.level && !nav.multi.length && <ExploreResults api={clients.explore}
+      {overview && <ExploreResults api={clients.explore} reportCounts={reportCounts}
         hidden={hidden} filter={nav.resultsFilter} searches={nav.searches} run={(words) => find(undefined, words)}
         busy={busy} discuss={discuss} openMaterial={(id) => openDocument({ type: 'material', id })}
         changed={() => { void store.getState().refresh(); void services?.library.getState().loadContent(); }} />}

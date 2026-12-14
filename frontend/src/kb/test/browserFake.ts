@@ -7,6 +7,7 @@ import type { BridgeApi } from '../../api/bridge';
 import { fakeDictate, fakeRequest, serveFake } from './fakeKb';
 import type { FakeWorld } from './fakeKb';
 import { chatWorld } from './fixtures';
+import { browserExplore } from './browserExplore';
 
 export interface BrowserFake {
   world: FakeWorld;
@@ -14,8 +15,9 @@ export interface BrowserFake {
 }
 
 export function createBrowserFake(world: FakeWorld = chatWorld()): BrowserFake {
+  const explore = browserExplore(world);
   const request = fakeRequest(async (req) => {
-    const answer = serveFake(world, req) ?? { ok: false as const, status: 404, detail: `Not found: ${req.method} ${req.path}` };
+    const answer = serveFake(world, req) ?? explore(req) ?? { ok: false as const, status: 404, detail: `Not found: ${req.method} ${req.path}` };
     // A real round trip is never instant.
     await new Promise((r) => { setTimeout(r, 30); });
     return answer;

@@ -413,7 +413,14 @@ it('[feature:explore.search] opens the selected finding, discusses it, dismisses
     findings: [findingFixture('f1', 'Spacing and recall'), findingFixture('f2', 'Practice and performance')] });
   const h = setup(world);
   const results = within(await screen.findByRole('region', { name: 'Explore results' }));
+  expect(await screen.findByRole('button', { name: 'Search' })).toBeEnabled();
+  expect(screen.getByRole('textbox', { name: 'Find new sources about' })).toBeVisible();
+  expect(screen.getByText('waiting', { exact: false })).toHaveTextContent('2 waiting');
   const first = await results.findByRole('button', { name: /Spacing and recall/ });
+  fireEvent.click(screen.getByRole('button', { name: /Locate Spacing and recall/ }));
+  expect(first).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(first);
+  expect(first).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(first);
   expect(results.getByRole('link', { name: 'Open original' })).toHaveAttribute('href', 'https://arxiv.org/html/f1');
   fireEvent.keyDown(first, { key: 'x' });

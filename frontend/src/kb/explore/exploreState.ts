@@ -8,9 +8,13 @@ import type { KbSearch, KbSearches } from '../../api/kb/types.gen';
 
 export type ExplorePage = { kind: 'map' } | { kind: 'search'; id: string };
 
+export interface ResultCounts { all: number; search: number; wiki: number; more: boolean }
+
 export interface ExploreState {
   page: ExplorePage;
   resultsFilter: 'all' | 'search' | 'wiki';
+  counts: ResultCounts | null;
+  mapOnly: boolean;
   /** The map level: null = the top; a topic id = its subtopics, or its materials when it has none. */
   level: string | null;
   /** The topic a search goes to (the last clicked tile); null = all your topics. */
@@ -64,6 +68,8 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
     return {
       page: { kind: 'map' },
       resultsFilter: 'all',
+      counts: null,
+      mapOnly: false,
       level: null,
       selected: null,
       multi: [],
@@ -80,7 +86,7 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
           set((s) => ({ covers: Math.max(0, s.covers - 1) }));
         };
       },
-      showMap: () => set({ page: { kind: 'map' } }),
+      showMap: () => set({ page: { kind: 'map' }, mapOnly: true }),
       showSearch: (id) => set({ page: { kind: 'search', id }, multi: [] }),
       goToLevel: (level, selected = level) => set({ level, selected, multi: [] }),
       toggleMulti: (id) => set((s) => {
