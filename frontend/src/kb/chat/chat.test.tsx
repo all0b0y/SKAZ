@@ -35,7 +35,8 @@ it('[feature:chat.archive] keeps archived chats searchable and read-only, then r
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
   await within(side()).findByRole('button', { name: /logarithm.*archived/ });
   await user.click(within(side()).getByRole('button', { name: /^All chats/ }));
-  await user.type(await screen.findByRole('searchbox', { name: 'Find in chats' }), 'logarithm');
+  await user.click(await screen.findByRole('searchbox', { name: 'Find in chats' }));
+  await user.paste('logarithm');
   const all = within(screen.getByRole('region', { name: 'All chats' }));
   await user.click(await all.findByRole('button', { name: /^Why is there a logarithm/ }));
   await user.click(await screen.findByRole('button', { name: 'Restore' }));
@@ -443,7 +444,7 @@ describe('Chats in the side panel', () => {
     expect(await within(centre).findByRole('heading', { name: 'L1 vs L2' })).toBeInTheDocument();
   });
 
-  it('Regenerate with no agent: the reason stays under that answer with the way to fix it, and goes with the chat (QA D6/D10)', async () => {
+  it('[feature:chat.edit] Regenerate with no agent: the reason stays under that answer with the way to fix it, and goes with the chat (QA D6/D10)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     const claude = world.agents.agents.find((a) => a.id === 'claude_code')!;
@@ -453,7 +454,7 @@ describe('Chats in the side panel', () => {
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
     const centre = screen.getByRole('region', { name: 'Chat' });
     const answer = await within(centre).findByRole('article', { name: 'Answer' });
-    await user.click(within(answer).getByRole('button', { name: 'Regenerate' }));
+    await user.click(within(answer).getByRole('button', { name: 'Retry' }));
     const error = await within(answer).findByRole('alert');
     expect(error).toHaveTextContent('Claude Code is not installed.');
     await new Promise((r) => { window.setTimeout(r, 50); });

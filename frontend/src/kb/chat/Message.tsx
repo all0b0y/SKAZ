@@ -343,12 +343,12 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
       {actions.error && (
         <p className="kb-inline-error kb-inline-error--flat kb-msg__error" role="alert">{actions.error}{actions.fix && <> {actions.fix}</>}</p>
       )}
-      {message.state === 'cancelled' && <p className="kb-msg__note">Stopped. The question is kept — you can regenerate the answer.</p>}
+      {message.state === 'cancelled' && <p className="kb-msg__note">Stopped — the answer above is partial.</p>}
       {(message.state === 'done' || message.state === 'cancelled') && (
         <div className="kb-msg__actions" role="group" aria-label="Answer actions">
           <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy'} size="sm"
             onClick={() => { void copyAnswer(); }} />
-          {actions.onRegenerate && <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
+          {actions.onRegenerate && <IconButton icon="retry" iconPlay={regenPlay} label="Retry" size="sm" disabled={!!actions.busy}
             onClick={() => { replayRegen(); actions.onRegenerate?.(); }} />}
           {actions.onBranch && <IconButton icon="branch" label="Branch from here" size="sm" disabled={!!actions.busy} onClick={actions.onBranch} />}
           {actions.onRetry && <IconButton icon="retry" label="Retry this message" size="sm" disabled={!!actions.busy} onClick={actions.onRetry} />}
@@ -390,7 +390,7 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
   useEffect(() => {
     if (editing || !refocus.current) { return; }
     refocus.current = false;
-    articleRef.current?.querySelector<HTMLElement>('[aria-label="Edit"]')?.focus();
+    articleRef.current?.querySelector<HTMLElement>('[aria-label="Edit question"]')?.focus();
   }, [editing]);
   const close = () => { refocus.current = true; setEditing(false); };
   return (

@@ -55,7 +55,7 @@ describe('Feedback motion with reduced motion', () => {
     const answer = await within(centre).findByRole('article', { name: 'Answer' });
     await user.click(within(answer).getByRole('button', { name: 'Copy' }));
     expect(await within(answer).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
-    await user.click(within(answer).getByRole('button', { name: 'Regenerate' }));
+    await user.click(within(answer).getByRole('button', { name: 'Retry' }));
     const question = within(centre).getAllByRole('article', { name: 'Your question' })[0]!;
     await user.click(within(question).getByRole('button', { name: 'Resend' }));
     await waitFor(() => expect(within(centre).getAllByRole('article', { name: 'Your question' }).length).toBeGreaterThan(1));

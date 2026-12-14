@@ -184,15 +184,13 @@
 @media (prefers-reduced-motion: no-preference) { .kb-msg__actions--user { transition: opacity 120ms ease; } }
 .kb-msg--user .kb-msg__error { align-self: flex-end; margin-top: var(--kb-sp-4); }
 /* Edit in place: the bubble becomes a field of the same width, with the note and Cancel · Send. */
-.kb-msg__edit {
-  width: min(88%, 620px);
-  padding: var(--kb-sp-8) var(--kb-sp-12);
-  border: 1.5px solid var(--kb-text);
+.kb-msg__edit { width: min(100%, 560px); }
+.kb-msg__editfield:focus { box-shadow: inset 0 0 0 1.5px var(--kb-text); }
+.kb-msg__editfield {
+  min-height: 76px;
+  padding: var(--kb-sp-12) var(--kb-sp-14);
   border-radius: var(--kb-r-lg);
   background: var(--kb-pane);
-}
-.kb-msg__editfield {
-  min-height: 1.55em;
   max-height: 240px;
   overflow-y: auto;
   line-height: 1.55;

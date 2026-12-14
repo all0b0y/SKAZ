@@ -71,7 +71,7 @@ describe('Feedback motion of the six buttons', () => {
     const { user, answer } = await openC1();
     const copy = within(answer).getByRole('button', { name: 'Copy' });
     await user.hover(copy);
-    await user.hover(within(answer).getByRole('button', { name: 'Regenerate' }));
+    await user.hover(within(answer).getByRole('button', { name: 'Retry' }));
     expect(iconPlays).toEqual([]);
     await user.click(copy);
     const copied = await within(answer).findByRole('button', { name: 'Copied' });
@@ -83,7 +83,7 @@ describe('Feedback motion of the six buttons', () => {
 
   it('regenerate: the arrow plays once per click, not on hover', async () => {
     const { user, answer } = await openC1();
-    const regenerate = within(answer).getByRole('button', { name: 'Regenerate' });
+    const regenerate = within(answer).getByRole('button', { name: 'Retry' });
     await user.hover(regenerate);
     expect(iconPlays).toEqual([]);
     await user.click(regenerate);
@@ -142,8 +142,8 @@ describe('Feedback motion of the six buttons', () => {
 
   it('edit a question: Send in the field plays the arrow', async () => {
     const { user, question } = await openC1();
-    await user.click(within(question).getByRole('button', { name: 'Edit' }));
-    const field = within(question).getByRole('textbox', { name: 'Edit your question' });
+    await user.click(within(question).getByRole('button', { name: 'Edit question' }));
+    const field = within(question).getByRole('textbox', { name: 'Edit message' });
     await user.click(field);
     await user.keyboard(' again');
     expect(iconPlays).toEqual([]);

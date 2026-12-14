@@ -132,10 +132,10 @@ for (const theme of THEMES) {
         return { left: box.left - article.left, right: article.right - box.right,
           textAlign: style.textAlign, background: style.backgroundColor, overflow: el.scrollWidth - el.clientWidth };
       });
-      expect(layout.left).toBeGreaterThan(layout.right);
-      expect(layout.right).toBeCloseTo(0);
+      expect(layout.right).toBeGreaterThan(layout.left);
+      expect(layout.left).toBeCloseTo(0);
       expect(['left', 'start']).toContain(layout.textAlign);
-      expect(layout.background).not.toBe('rgba(0, 0, 0, 0)');
+      expect(layout.background).toBe('rgba(0, 0, 0, 0)');
       expect(layout.overflow).toBeLessThanOrEqual(1);
       const row = second.getByRole('group', { name: 'Message actions' });
       // Hidden until the pointer is over the message.
@@ -148,11 +148,11 @@ for (const theme of THEMES) {
       await shot(`hover-${tag}`);
 
       // Edit in place: the field, the note, Cancel · Send.
-      await row.getByRole('button', { name: 'Edit' }).click();
-      const field = second.getByRole('textbox', { name: 'Edit your question' });
+      await row.getByRole('button', { name: 'Edit question' }).click();
+      const field = second.getByRole('textbox', { name: 'Edit message' });
       await expect(field).toBeFocused();
       await page.keyboard.type(' и чем они отличаются от XDR');
-      await expect(second).toContainText('Answers after this question are removed and it is answered again.');
+      await expect(second).toContainText('Sending replaces the answer below. Later messages are removed.');
       await shot(`editing-${tag}`);
       await page.keyboard.press('Escape');
       await expect(field).toHaveCount(0);
@@ -204,7 +204,7 @@ test('Edit → Send replaces the question and the replies after it — 1440 ligh
   const chat = await open('light', { width: 1440, height: 900 });
   const first = chat.getByRole('article', { name: 'Your question' }).first();
   await first.locator('.kb-msg__bubble').hover();
-  await first.getByRole('group', { name: 'Message actions' }).getByRole('button', { name: 'Edit' }).click();
+  await first.getByRole('group', { name: 'Message actions' }).getByRole('button', { name: 'Edit question' }).click();
   await page.keyboard.type(' коротко');
   await page.keyboard.press('Enter');
   await expect(chat.getByRole('article', { name: 'Your question' })).toHaveCount(1);

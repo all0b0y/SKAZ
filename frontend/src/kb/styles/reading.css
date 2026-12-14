@@ -243,13 +243,22 @@ article[data-wiki-file] .md p {
   letter-spacing: -.014em;
 }
 .kb-msg__bubble { max-width: 100%; background: transparent; padding: 0; }
-/* Distinguish only the question from the canvas; keep its text and the action row left-aligned. */
-.kb-reader-finish .kb-msg--user > .kb-msg__bubble {
-  align-self: flex-end;
-  max-inline-size: min(37rem, calc(100% - var(--kb-sp-16)));
-  border-radius: var(--kb-r-lg);
-  background: var(--kb-side);
-  padding: var(--kb-sp-10) var(--kb-sp-12);
+/* Questions are the headings of the reading column, with hover actions beside the text. */
+.kb-reader-finish .kb-msg--user { position: relative; align-items: flex-start; margin-block: 12px 0; }
+.kb-reader-finish .kb-center .kb-msg--user > .kb-msg__bubble {
+  max-inline-size: min(56ch, calc(100% - 122px));
+  font: 720 calc(var(--kb-chat-text, 18px) + 4px - var(--kb-chat-text-inset, 0px))/1.3 var(--kb-font-display);
+  letter-spacing: -.022em;
+  text-wrap: pretty;
+  text-align: start;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.kb-reader-finish .kb-msg--user .kb-msg__actions--user { position: absolute; top: 0; right: 0; margin: 0; }
+@container (max-width: 420px) {
+  .kb-reader-finish .kb-center .kb-msg--user > .kb-msg__bubble { max-inline-size: calc(100% - 12px); }
+  .kb-reader-finish .kb-msg--user .kb-msg__actions--user { position: static; align-self: flex-end; }
 }
 .kb-composer { width: min(calc(100% - 2 * var(--kb-sp-18)), 48rem); margin-inline: auto; }
 .kb-wiki-engines { border: 0; margin: 0; padding: 0; min-width: 0; }

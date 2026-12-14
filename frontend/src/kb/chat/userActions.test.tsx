@@ -42,7 +42,7 @@ describe('Your message: Copy · Edit · Resend', () => {
   it('has a row of actions named “Message actions”; Copy copies the typed text and says Copied', async () => {
     const { user, question } = await openC1();
     const row = within(question).getByRole('group', { name: 'Message actions' });
-    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Copy', 'Edit', 'Resend']);
+    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Copy', 'Edit question', 'Resend']);
     await user.click(within(row).getByRole('button', { name: 'Copy' }));
     expect(await navigator.clipboard.readText()).toBe(QUESTION);
     expect(within(row).getByRole('button', { name: 'Copied' })).toBeInTheDocument();
@@ -50,24 +50,24 @@ describe('Your message: Copy · Edit · Resend', () => {
 
   it('Edit turns the bubble into a field; Cancel and Esc keep everything as it was', async () => {
     const { user, r, centre, question } = await openC1();
-    await user.click(within(question).getByRole('button', { name: 'Edit' }));
-    const field = within(question).getByRole('textbox', { name: 'Edit your question' });
+    await user.click(within(question).getByRole('button', { name: 'Edit question' }));
+    const field = within(question).getByRole('textbox', { name: 'Edit message' });
     expect(field).toHaveTextContent(QUESTION);
     expect(field).toHaveFocus();
-    expect(question).toHaveTextContent('Answers after this question are removed and it is answered again.');
+    expect(question).toHaveTextContent('Sending replaces the answer below. Later messages are removed.');
     await user.click(within(question).getByRole('button', { name: 'Cancel' }));
     expect(within(question).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(question).getByText(QUESTION)).toBeInTheDocument();
     // Esc cancels too, and the focus goes back to Edit.
-    await user.click(within(question).getByRole('button', { name: 'Edit' }));
+    await user.click(within(question).getByRole('button', { name: 'Edit question' }));
     await user.keyboard(' and why base e?{Escape}');
     expect(within(question).queryByRole('textbox')).not.toBeInTheDocument();
-    expect(within(question).getByRole('button', { name: 'Edit' })).toHaveFocus();
+    expect(within(question).getByRole('button', { name: 'Edit question' })).toHaveFocus();
     expect(within(centre).getByRole('article', { name: 'Answer' })).toBeInTheDocument();
     expect(r.fake.calls.some((c) => /\/edit$/.test(c.path))).toBe(false);
   });
 
-  it('Send replaces the question, removes the answers after it and answers it again', async () => {
+  it('[feature:chat.edit] Send replaces the question, removes the answers after it and answers it again', async () => {
     const world = chatWorld();
     const c1 = world.chats.find((c) => c.id === 'c1')!;
     c1.messages.push(
@@ -77,8 +77,8 @@ describe('Your message: Copy · Edit · Resend', () => {
     c1.cursor = 4;
     const { user, r, centre } = await openC1(world);
     const first = within(centre).getAllByRole('article', { name: 'Your question' })[0]!;
-    await user.click(within(first).getByRole('button', { name: 'Edit' }));
-    const field = within(first).getByRole('textbox', { name: 'Edit your question' });
+    await user.click(within(first).getByRole('button', { name: 'Edit question' }));
+    const field = within(first).getByRole('textbox', { name: 'Edit message' });
     expect(field).toHaveFocus(); // the caret waits at the end of the text
     await user.keyboard(' Is it the same as entropy?');
     await user.click(within(first).getByRole('button', { name: 'Send' }));
@@ -99,8 +99,8 @@ describe('Your message: Copy · Edit · Resend', () => {
     u1.input = { text: 'Compare @Entropy with this', mentions: [{ type: 'page', id: 'p-entropy', title: 'Entropy' }], quotes: [], attachments: ['m5'] };
     u1.parts = [{ type: 'text', text: 'Compare @Entropy with this' }];
     const { user, r, question } = await openC1(world);
-    await user.click(within(question).getByRole('button', { name: 'Edit' }));
-    const field = within(question).getByRole('textbox', { name: 'Edit your question' });
+    await user.click(within(question).getByRole('button', { name: 'Edit question' }));
+    const field = within(question).getByRole('textbox', { name: 'Edit message' });
     expect(within(field).getByLabelText('Reference: Entropy')).toBeInTheDocument();
     await user.keyboard(' please{Enter}');
     await waitFor(() => expect(r.fake.calls.some((c) => /\/c1-u1\/edit$/.test(c.path))).toBe(true));
@@ -129,27 +129,27 @@ describe('Your message: Copy · Edit · Resend', () => {
     await user.click(within(question).getByRole('button', { name: 'Resend' }));
     await waitFor(() => expect(within(centre).getAllByRole('article', { name: 'Your question' })).toHaveLength(2));
     const row = within(question).getByRole('group', { name: 'Message actions' });
-    await waitFor(() => expect(within(row).getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'Edit question' })).toHaveAttribute('aria-disabled', 'true'));
     expect(within(row).getByRole('button', { name: 'Resend' })).toHaveAttribute('aria-disabled', 'true');
-    expect(within(row).getByRole('button', { name: 'Edit' })).toHaveAccessibleDescription('Available when the answer is finished');
+    expect(within(row).getByRole('button', { name: 'Edit question' })).toHaveAccessibleDescription('Available when the answer is finished');
     expect(within(row).getByRole('button', { name: 'Copy' })).toBeEnabled();
     // Pressing a waiting Edit opens nothing.
-    await user.click(within(row).getByRole('button', { name: 'Edit' }));
+    await user.click(within(row).getByRole('button', { name: 'Edit question' }));
     expect(within(question).queryByRole('textbox')).not.toBeInTheDocument();
     finishAnswer(r.fake.world, 'c1');
     await act(() => r.services.chats.getState().load('c1')); // what the next poll would bring
-    await waitFor(() => expect(within(row).getByRole('button', { name: 'Edit' })).not.toHaveAttribute('aria-disabled'));
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'Edit question' })).not.toHaveAttribute('aria-disabled'));
   });
 
   it('a refused edit (the agent is still answering elsewhere, 409) keeps the field and says why', async () => {
     const world = chatWorld();
     world.failures['POST /kb/chats/c1/messages/c1-u1/edit'] = { status: 409, detail: 'The agent is still answering in this chat. Stop it or wait for the answer.' };
     const { user, question } = await openC1(world);
-    await user.click(within(question).getByRole('button', { name: 'Edit' }));
+    await user.click(within(question).getByRole('button', { name: 'Edit question' }));
     await user.keyboard('!');
     await user.click(within(question).getByRole('button', { name: 'Send' }));
     expect(await within(question).findByRole('alert')).toHaveTextContent('The agent is still answering in this chat.');
-    expect(within(question).getByRole('textbox', { name: 'Edit your question' })).toBeInTheDocument();
+    expect(within(question).getByRole('textbox', { name: 'Edit message' })).toBeInTheDocument();
   });
 
   it('another window follows: a `removed` event takes the message out of the chat', () => {

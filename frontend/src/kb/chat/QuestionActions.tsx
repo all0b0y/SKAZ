@@ -25,7 +25,7 @@ export interface QuestionActions {
   error?: string | null;
 }
 
-export const EDIT_NOTE = 'Answers after this question are removed and it is answered again.';
+export const EDIT_NOTE = 'Sending replaces the answer below. Later messages are removed.';
 
 /** An action that waits: still focusable, says why (aria-disabled + description), does nothing. */
 function WaitingButton({ icon, iconPlay, label, reason, onClick }: {
@@ -59,7 +59,7 @@ export function QuestionActionsRow({ text, actions, onEdit }: { text: string; ac
           });
         }} />
       {actions.onBranch && <WaitingButton icon="branch" label="Branch from here" reason={actions.waitReason} onClick={actions.onBranch} />}
-      {actions.canEdit !== false && <WaitingButton icon="pencil" label="Edit" reason={actions.waitReason} onClick={onEdit} />}
+      {actions.canEdit !== false && <WaitingButton icon="pencil" label="Edit question" reason={actions.waitReason} onClick={onEdit} />}
       {actions.onRetry && <WaitingButton icon="retry" label="Retry this message" reason={actions.waitReason} onClick={actions.onRetry} />}
       <WaitingButton icon="retry" iconPlay={resendPlay} label="Resend" reason={actions.waitReason}
         onClick={() => { replayResend(); actions.onResend(); }} />
@@ -110,7 +110,7 @@ export function QuestionEditor({ input, onSend, onCancel }: {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
+    if (event.key === 'Escape' && !sending) { event.preventDefault(); event.stopPropagation(); onCancel(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void send();
@@ -119,8 +119,8 @@ export function QuestionEditor({ input, onSend, onCancel }: {
 
   return (
     <div className="kb-msg__edit">
-      <div ref={ref} className="kb-msg__editfield" contentEditable suppressContentEditableWarning role="textbox"
-        aria-multiline="true" aria-label="Edit your question" tabIndex={0} onKeyDown={onKeyDown}
+      <div ref={ref} className="kb-msg__editfield" contentEditable={!sending} suppressContentEditableWarning role="textbox"
+        aria-multiline="true" aria-label="Edit message" tabIndex={0} onKeyDown={onKeyDown}
         onInput={() => setEmpty(!ref.current || !serialize(ref.current).text.trim())}
         onPaste={(event) => {
           // Only plain text comes in, as in the message field.
@@ -131,8 +131,8 @@ export function QuestionEditor({ input, onSend, onCancel }: {
       {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
       <div className="kb-msg__editfoot">
         <small>{EDIT_NOTE}</small>
-        <Button size="sm" onClick={onCancel}>Cancel</Button>
-        <Button size="sm" variant="fill" icon="send" iconPlay={arrow.play} busy={sending && !arrow.held} disabled={empty} onClick={() => void send()}>Send</Button>
+        <Button size="sm" variant="quiet" disabled={sending} onClick={onCancel}>Cancel</Button>
+        <Button size="sm" variant="fill" icon="send" iconPlay={arrow.play} busy={sending && !arrow.held} disabled={empty || sending} onClick={() => void send()}>Send</Button>
       </div>
     </div>
   );
