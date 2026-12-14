@@ -26,8 +26,8 @@ async function openOpenCode(initial = signedOut) {
   const user = userEvent.setup();
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
-  fireEvent.click(dialog.getByRole('button', { name: /^Accounts & keys/ }));
+  const dialog = within(await screen.findByRole('region', { name: 'Settings' }));
+  fireEvent.click(dialog.getByRole('button', { name: /^Agents & models/ }));
   const row = within(await dialog.findByRole('group', { name: 'OpenCode' }));
   await row.findByRole('button', { name: 'Check' });
   const refresh = async (status?: Status) => {

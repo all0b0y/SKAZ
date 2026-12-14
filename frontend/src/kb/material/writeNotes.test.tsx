@@ -10,7 +10,7 @@ describe('WR6 explicit Notes', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: docWorld() });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const settings = await screen.findByRole('dialog', { name: 'Settings' });
+    const settings = await screen.findByRole('region', { name: 'Settings' });
     await user.click(within(settings).getByRole('button', { name: 'Wiki' }));
     const toggle = await within(settings).findByRole('switch', { name: 'Write notes automatically' });
     expect(toggle).toHaveAttribute('aria-checked', 'false');

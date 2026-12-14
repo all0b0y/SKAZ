@@ -9,7 +9,7 @@ import { unconfiguredWorld } from '../test/fakeBridge';
 const openSettingsByKey = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 
 describe('QA area A — Low', () => {
@@ -25,14 +25,14 @@ describe('QA area A — Low', () => {
     renderKb({ world: chatWorld() });
     await screen.findByTestId('settings-dot');
     const dialog = await openSettingsByKey();
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
   });
 
   it('A5: after Check finds no Hermes, “Nothing starts until you press Check” is gone', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const dialog = await openSettingsByKey();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const hermes = within(dialog).getByRole('group', { name: 'Hermes Agent' });
     expect(within(hermes).getByRole('note')).toHaveTextContent('Nothing starts until you press Check.');
     await user.click(within(hermes).getByRole('button', { name: 'Check' }));
@@ -43,13 +43,13 @@ describe('QA area A — Low', () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const dialog = await openSettingsByKey();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const soniox = within(dialog).getByRole('group', { name: 'Soniox' });
     await user.click(within(soniox).getByRole('button', { name: 'Replace…' }));
     await user.type(within(soniox).getByLabelText('Soniox key'), 'half-a-key');
     await user.keyboard('{Escape}');
     expect(within(soniox).queryByLabelText('Soniox key')).not.toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
   });
 
   it('A31: the “No Soniox key” plate offers Add key…, which leads to Accounts & keys', async () => {
@@ -64,7 +64,7 @@ describe('QA area A — Low', () => {
     const dialog = await openSettingsByKey();
     await user.click(within(dialog).getByRole('button', { name: /Recording & speech/ }));
     await user.click(await within(dialog).findByRole('button', { name: 'Add key…' }));
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
   });
 
   it('A24: the search field takes at most what search accepts', async () => {

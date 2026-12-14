@@ -109,14 +109,14 @@ describe('Wiki terms: the legend on “?” (wiki-terms v1, variant A)', () => {
     expect(readLegend(legend)).toEqual(LEGEND);
     expect(legend).toHaveTextContent('Model, budget and connection settings: Settings → Wiki and Models.');
     await user.click(within(legend).getByRole('button', { name: 'Settings → Wiki' }));
-    await screen.findByRole('dialog', { name: 'Settings' });
+    await screen.findByRole('region', { name: 'Settings' });
     expect(r.services.ui.getState().settingsSection).toBe('wiki');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'What the wiki labels mean' })).not.toBeInTheDocument());
     act(() => r.services.ui.getState().closeSettings());
     await user.click(within(side).getByRole('button', { name: 'What these labels mean' }));
     legend = await screen.findByRole('dialog', { name: 'What the wiki labels mean' });
     await user.click(within(legend).getByRole('button', { name: 'Models' }));
-    await screen.findByRole('dialog', { name: 'Settings' });
+    await screen.findByRole('region', { name: 'Settings' });
     expect(r.services.ui.getState().settingsSection).toBe('models');
   });
 });
@@ -125,7 +125,7 @@ async function openSettings() {
   const r = renderKb({ world: docWorld() });
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   return { ...r, dialog };
 }
 
@@ -150,7 +150,7 @@ describe('Settings → Wiki → Help → Wiki terms', () => {
     // Esc closes the legend, not Settings; focus goes back to “Show…”.
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'What the wiki labels mean' })).not.toBeInTheDocument());
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
     expect(show).toHaveFocus();
     // Its footer moves Settings to Models.
     await user.click(show);

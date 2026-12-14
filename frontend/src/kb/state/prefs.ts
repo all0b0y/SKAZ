@@ -36,6 +36,10 @@ export const ANIMALS = ['Butterflies', 'Moths', 'Jellyfish', 'Dragonflies', 'Koi
 export type Species = typeof ANIMALS[number];
 
 export interface Prefs {
+  glass:boolean;
+  glassField:boolean;
+  rows:'rect'|'card';
+  providerIcons: 'colour'|'accent'|'ink';
   animals: boolean;
   species: Species | 'All' | Species[];
   animalSize: 'S' | 'M' | 'L' | 'XL';
@@ -68,7 +72,7 @@ export interface Prefs {
 export const PREFS_KEY = 'skaz.kb.prefs';
 
 export const DEFAULT_PREFS: Prefs = {
-  animals: true, species: 'All', animalSize: 'M', animalCount: 'Some',
+  glass:true, glassField:true, rows:'rect', providerIcons:'colour', animals: true, species: 'All', animalSize: 'M', animalCount: 'Some',
   readerFont: 'serif', readerMeasure: 'medium', readerView: 'book', readerSize: 18, readerZoom: 100,
   theme: 'system',
   textSize: 'm',
@@ -118,6 +122,9 @@ export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
   const data = raw && typeof raw === 'object' ? raw : {};
   const sideOpen = 'sideOpen' in data ? data.sideOpen : undefined;
   return {
+    glass:!('glass' in data)||data.glass!==false, glassField:!('glassField' in data)||data.glassField!==false,
+    rows:'rows' in data && data.rows==='card'?'card':'rect',
+    providerIcons:oneOf('providerIcons' in data?data.providerIcons:null,['colour','accent','ink'] as const,'colour'),
     animals: !('animals' in data) || data.animals !== false,
     species: 'species' in data && Array.isArray(data.species) && ANIMALS.some((name) => data.species instanceof Array && data.species.includes(name))
       ? ANIMALS.filter((name) => data.species instanceof Array && data.species.includes(name))
@@ -170,7 +177,7 @@ export function createPrefsStore(storage: Storage | null): PrefsStore {
   }));
   store.subscribe((state) => {
     const data: Prefs = {
-      animals: state.animals, species: state.species, animalSize: state.animalSize, animalCount: state.animalCount,
+      glass:state.glass, glassField:state.glassField, rows:state.rows, providerIcons: state.providerIcons, animals: state.animals, species: state.species, animalSize: state.animalSize, animalCount: state.animalCount,
       readerFont: state.readerFont, readerMeasure: state.readerMeasure, readerView: state.readerView,
       readerSize: state.readerSize, readerZoom: state.readerZoom,
       materialView: state.materialView,

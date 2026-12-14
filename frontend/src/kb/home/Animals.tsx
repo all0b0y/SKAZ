@@ -92,3 +92,20 @@ export function Animals() {
     <AnimalPicker />
   </>;
 }
+
+export function AnimalChips(){
+  const cfg=useZoo();
+  const {prefs}=useServices();
+  const set=prefs.getState().set;
+  const [warning,warn]=useState(false);
+  return <div ref={el=>{if(el&&window.Path2D){thumbs(el);}}}>
+          <div className="z9-chips" role="group" aria-label="Which animals">
+            {ORDER.map((k, i) => <button key={k} className="z9-sp" aria-pressed={cfg.species.includes(k)} onClick={() => {
+              const next = ANIMALS.filter((_, j) => cfg.species.includes(ORDER[j]!) !== (j === i));
+              warn(!next.length);
+              if (next.length) { set({ species: next.length === ANIMALS.length ? 'All' : next.length === 1 ? next[0]! : next }); }
+            }}><canvas data-zoo-th={k} aria-hidden="true" /><span>{ANIMALS[i]}</span></button>)}
+          </div>
+          {warning && <p role="status">One kind of animal stays on the sheet</p>}
+  </div>;
+}

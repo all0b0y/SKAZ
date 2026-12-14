@@ -29,6 +29,11 @@ function ThemeSync() {
   const density = usePrefs((s) => s.density);
   const motion = usePrefs((s) => s.motion);
   const sounds = usePrefs((s) => s.sounds);
+  const rows=usePrefs(s=>s.rows);
+  const glass=usePrefs(s=>s.glass);
+  const glassField=usePrefs(s=>s.glassField);
+  const measure=usePrefs(s=>s.readerMeasure);
+  const pi=usePrefs(s=>s.providerIcons);
   useEffect(() => {
     const html = document.documentElement;
     html.dataset.kbUi = '';
@@ -37,8 +42,10 @@ function ThemeSync() {
     if (theme === 'system') { delete html.dataset.theme; }
     else { html.dataset.theme = theme; }
     html.dataset.textSize = textSize;
-    Object.assign(html.dataset, { base, accent, density, motion, sounds, size: textSize, glass: 'on', glassField: 'on', rows: 'rect', measure: 'medium', pi: 'colour' });
-  }, [theme, textSize, base, accent, density, motion, sounds]);
+    Object.assign(html.dataset, { base, accent, density, motion, sounds, size: textSize, rows, measure, pi });
+    if (glass) {html.dataset.glass='on';} else {delete html.dataset.glass;}
+    if (glassField) {html.dataset.glassField='on';} else {delete html.dataset.glassField;}
+  }, [theme, textSize, base, accent, density, motion, sounds, rows, glass, glassField, measure, pi]);
   return null;
 }
 

@@ -7,7 +7,7 @@ import { docWorld } from '../test/fakeBridge';
 const openModels = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   fireEvent.click(within(dialog).getByRole('button', { name: /^Models/ }));
   return within(dialog).getByRole('group', { name: 'Recognition check' });
 };

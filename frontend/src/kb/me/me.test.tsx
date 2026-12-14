@@ -14,7 +14,7 @@ const ok = (data: unknown) => ({ ok: true as const, status: 200, data });
 const openMe = async (user: ReturnType<typeof userEvent.setup>, title: 'Me' | 'ME Graph' = 'Me') => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   await user.click(await within(dialog).findByRole('button', { name: title }));
   await within(dialog).findByRole('heading', { name: title, level: 3 });
   return dialog;

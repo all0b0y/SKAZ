@@ -95,8 +95,8 @@
 .kb-agentcard__st { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: none; }
 .kb-agentcard__checked { font-size: var(--t-xs); color: var(--kb-muted); white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
 .kb-agentcard__reason { color: var(--kb-muted); font-size: var(--t-sm); }
-.kb-agentcard__note { display: flex; align-items: flex-start; gap: var(--kb-sp-6); padding: var(--kb-sp-6) var(--kb-sp-8); border-radius: var(--kb-r-sm); background: var(--kb-warn-soft); font-size: var(--t-sm); }
-.kb-agentcard__note .kb-icon { color: var(--kb-warn); margin-top: var(--kb-sp-2); flex: none; }
+.kb-agentcard__note { display: flex; align-items: flex-start; gap: var(--kb-sp-6); padding: var(--kb-sp-6) var(--kb-sp-8); border-radius: var(--kb-r-sm); color:var(--kb-muted); font-size: var(--t-sm); }
+.kb-agentcard__note .kb-icon { color: currentColor; margin-top: var(--kb-sp-2); flex: none; }
 .kb-agentcard__msg { font-size: var(--t-sm); }
 /* Accounts & keys v3: a sign-in SKAZ follows ("Finish in Terminal…"), then its result line. */
 .kb-signin { display: flex; align-items: flex-start; gap: var(--kb-sp-6); margin: 0; text-align: left; }

@@ -13,8 +13,8 @@ it('Install opens one progress window; background/Details/Escape do not cancel o
   const { fake, services } = renderKb({ world });
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const settings = await screen.findByRole('dialog', { name: 'Settings' });
-  await user.click(within(settings).getByRole('button', { name: /^Accounts & keys/ }));
+  const settings = await screen.findByRole('region', { name: 'Settings' });
+  await user.click(within(settings).getByRole('button', { name: /^Agents & models/ }));
   const codex = await within(settings).findByRole('group', { name: 'Codex' });
   await user.click(within(codex).getByRole('button', { name: 'Install' }));
   let progress = await screen.findByRole('dialog', { name: 'Install Codex' });

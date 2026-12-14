@@ -47,10 +47,10 @@ export function ToolSourceDialog({ kind, close }: { kind: ToolKind; close: () =>
   }
   return <FileToolDialog title={mcp ? 'Add MCP' : 'Add skill'} close={() => { if (!sending.current) { close(); } }}>
     <form onSubmit={(event) => { void submit(event); }}>
-      <label>{mcp ? 'MCP server URL' : 'Skill source URL'}<input autoFocus type="text" value={url} disabled={busy}
-        aria-invalid={!!error} onChange={e => { setUrl(e.target.value); setError(''); }} /></label>
+      <div className="s51-form"><label><span>{mcp ? 'MCP server URL' : 'Skill source URL'}</span><input autoFocus type="text" value={url} disabled={busy}
+        aria-invalid={!!error} onChange={e => { setUrl(e.target.value); setError(''); }} /></label></div>
       {error && <p role="alert">{error}</p>}
-      <footer><Button onClick={close} disabled={busy}>Cancel</Button>
+      <footer className="dialog__foot"><Button onClick={close} disabled={busy}>Cancel</Button>
         <Button type="submit" variant="fill" busy={busy} disabled={busy || !url.trim()}>Send to chat</Button></footer>
     </form>
   </FileToolDialog>;

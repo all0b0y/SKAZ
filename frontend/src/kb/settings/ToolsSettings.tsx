@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbExternalItem, KbToolsSettings } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
@@ -6,7 +6,7 @@ import { useServices, useSettings } from '../state/context';
 import { Button } from '../ui';
 import { ConnectTool } from './ConnectTool';
 import { ToolSourceDialog } from './ToolSourceDialog';
-import { ToolTabs } from './ToolTabs';
+
 import type { ToolKind } from './ToolTabs';
 import './tools.css';
 
@@ -22,7 +22,7 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
   const [refreshing, setRefreshing] = useState<Array<string>>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
-  const prefix = useId();
+
   const mcp = kind === 'mcp';
   const group = mcp ? 'mcp' : 'skills';
 
@@ -77,38 +77,40 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
     }
   }
   return <div className="kb-tools">
-    {!native && <p className="kb-settings__intro">One setup for Codex, Claude Code, Hermes and OpenCode.</p>}
-    <ToolTabs kind={kind} select={setKind} counts={[data?.mcp.length ?? 0, data?.skills.length ?? 0]} prefix={prefix} />
-    <section role="tabpanel" id={prefix + 'panel'} aria-labelledby={prefix + kind}>
-      <header className="kb-tools-heading"><div><h4>{mcp ? 'Connections' : 'Installed skills'}</h4>
-        <p>{mcp
+    {error&&<p role="alert">{error}</p>}
+    {!data&&!error&&<p role="status">Loading tools…</p>}
+    {(['skill','mcp'] as const).map(section=>{
+      const mcp=section==='mcp', group=mcp?'mcp':'skills';
+      return <section key={section} className="set-g" aria-label={mcp?'MCP':'Skills'}>
+      <header className="s51-pv__h"><div><h4 className="set-grp">{mcp ? 'Connections' : 'Installed skills'}</h4>
+        <p className="s51-sub">{mcp
           ? (!canAdd ? 'Manage saved connections. Set up new MCP servers in your agent’s configuration.' : 'Apps your agent can work with.')
           : 'Instructions your agent can use for a task.'}</p></div>
-        {canAdd && <Button size="sm" disabled={!data} onClick={() => setAdding(true)}>{mcp ? 'Add MCP' : 'Add skill'}</Button>}
+        {canAdd && <Button size="sm" disabled={!data} onClick={() => {setKind(section);setAdding(true);}}>{mcp ? 'Add MCP' : 'Add skill'}</Button>}
       </header>
-      {error && <p role="alert">{error}</p>}
-      {!data && !error && <p role="status">Loading tools…</p>}
+
+
       {data && !data[group].length && <div className="kb-tools-empty"><b>{mcp ? 'No connections yet' : 'No skills installed'}</b>
         {canAdd && <p>{mcp ? 'Add an MCP server to see its tools here.' : 'Add a skill to use its instructions.'}</p>}</div>}
-      <div className="kb-tools-list">{data?.[group].map(record => {
+      <div className="set-list">{data?.[group].map(record => {
         const item = record.built_in && humanizer ? { ...record, active: humanizer.enabled } : record;
         const open = expanded.includes(item.id), tools = item.tools ?? [];
         const loadingTools = refreshing.includes(item.id);
-        return <div key={item.id} className="kb-tools-entry" role="group" aria-label={item.name}>
-          <div className="kb-tools-row">
-            <div className="kb-tools-name"><strong>{item.name}</strong>
-              <div>{item.built_in ? 'Built in · Ordinary chat replies'
-                : [item.publisher, item.version].filter(Boolean).join(' · ') || item.recipient || item.url}</div>
+        return <div key={item.id} className="set-row s51-tool" role="group" aria-label={item.name}>
+
+            <div className="set-row__l"><b>{item.name}</b>
+              <small>{item.built_in ? 'Built in · Ordinary chat replies'
+                : [item.publisher, item.version].filter(Boolean).join(' · ') || item.recipient || item.url}</small>
             </div>
-            <Button size="sm" variant="quiet" aria-expanded={open} onClick={() => {
+            <div className="set-row__c"><Button size="sm" variant="quiet" aria-expanded={open} onClick={() => {
                 setExpanded(old => open ? old.filter(id => id !== item.id) : [...old, item.id]);
                 if (!open && mcp && item.active && !/^(?:npx|uvx) /.test(item.recipient ?? '')) {
                   void refreshTools(item.id);
                 }
               }}>
                 {mcp ? tools.length + (tools.length === 1 ? ' tool' : ' tools') : 'Details'}</Button>
-            <button type="button" className="kb-tools-toggle" role="switch" aria-label={item.name} aria-checked={item.active}
-              disabled={!!busy} onClick={() => void change(item)}>{item.active ? 'Active' : 'Inactive'}<i aria-hidden="true" /></button>
+            <button type="button" className="s51-tog" role="switch" aria-label={item.name} aria-checked={item.active}
+              disabled={!!busy} onClick={() => void change(item)}><span>{item.active ? 'Active' : 'Inactive'}</span><i aria-hidden="true" /></button>
           </div>
           {open && <div className="kb-tools-detail">
             {item.built_in ? humanizerDetails : <>
@@ -127,7 +129,7 @@ export function ToolsSettings({ humanizerDetails }: { humanizerDetails: ReactNod
       <p className="kb-shint">{mcp
         ? (native ? 'Chats use the MCP servers configured in the selected agent.' : 'Active connections still follow each chat’s permissions.')
         : 'Skills do not grant permissions or run bundled scripts.'}</p>
-    </section>
+    </section>;})}
     {adding && (bridge.checkToolSource && bridge.connectToolSource
       ? <ConnectTool kind={kind} check={bridge.checkToolSource} connect={bridge.connectToolSource}
         close={() => setAdding(false)} added={(item) => {

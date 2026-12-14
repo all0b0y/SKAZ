@@ -1,3 +1,6 @@
+import type { CSSProperties } from 'react';
+const ACCENTS_SWATCHES = [['cobalt', 'Cobalt', '#2340d8'], ['ink', 'Ink', 'light-dark(#0a0a0a, #f2f2f2)'], ['clay', 'Clay', '#a8401c'], ['petrol', 'Petrol', '#0a6872'], ['plum', 'Plum', '#76308a']] as const;
+const BASES_SWATCHES = [['paper', 'Paper', '#f7f5f0', '#1c1b19'], ['milk', 'Milk', '#fbfaf6', '#181816'], ['sand', 'Sepia', '#f3ecdf', '#1d1a15'], ['slate', 'Slate', '#f4f5f6', '#1a1c1f'], ['white', 'White', '#ffffff', '#141414']] as const;
 import { Button, Segmented } from '../ui';
 import { usePrefs, useServices } from '../state/context';
 import { ACCENTS, BASES, DEFAULT_LOOK, DENSITIES, MOTIONS, PRESETS, SOUNDS, presetLook, presetOf } from '../state/appearance';
@@ -49,9 +52,9 @@ export function PresetGallery() {
 export function BaseRow() {
   const { prefs } = useServices();
   const value = usePrefs((s) => s.base);
-  return <Segmented<BasePref> label="Base" size="sm" value={value} onChange={(v) => prefs.getState().set({ base: v })} options={BASES.map((base) => ({
+  return <Segmented<BasePref> label="Base" size="sm" value={value} onChange={(v) => prefs.getState().set({ base: v })} options={BASES.map((base,i) => ({
     value: base.value, name: base.label, label: <>
-      <span className="kb-swatch kb-swatch--base" data-kb-scope="" data-base={base.value} aria-hidden="true" />
+      <span className="set-sw__c" style={{'--a':BASES_SWATCHES[i]?.[2],'--b':BASES_SWATCHES[i]?.[3]} as CSSProperties} data-kb-scope="" data-base={base.value} aria-hidden="true" />
       <small>{base.label}</small>
     </>,
   }))} />;
@@ -69,10 +72,10 @@ export function AccentRow() {
   const value = usePrefs((s) => s.accent);
   return (
     <Segmented<AccentPref> label="Accent" size="sm" value={value} onChange={(v) => prefs.getState().set({ accent: v })}
-      options={ACCENTS.map((a) => ({
+      options={ACCENTS.map((a,i) => ({
         value: a.value, name: a.label,
         label: <>
-          <span className="kb-swatch" data-kb-scope="" data-accent={a.value} aria-hidden="true" />
+          <span className="set-sw__c" style={{'--c':ACCENTS_SWATCHES[i]?.[2]} as CSSProperties} data-kb-scope="" data-accent={a.value} aria-hidden="true" />
           <small>{a.label}</small>
         </>,
       }))} />

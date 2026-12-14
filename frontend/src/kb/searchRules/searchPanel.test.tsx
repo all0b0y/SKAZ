@@ -426,13 +426,13 @@ describe('Search & sources panel in the message field (N7)', () => {
 
     const beta = async (on: boolean) => {
       fireEvent.keyDown(window, { key: ',', metaKey: true });
-      const settings = await screen.findByRole('dialog', { name: 'Settings' });
+      const settings = await screen.findByRole('region', { name: 'Settings' });
       await user.click(within(settings).getByRole('button', { name: 'Search' }));
       const toggle = await within(settings).findByRole('switch', { name: 'Beta search features' });
       await user.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', String(on)));
       await user.click(within(settings).getByRole('button', { name: 'Close' }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).toBeNull());
     };
 
     await beta(false);
@@ -466,13 +466,13 @@ describe('Search & sources panel in the message field (N7)', () => {
     await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
 
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const settings = await screen.findByRole('dialog', { name: 'Settings' });
+    const settings = await screen.findByRole('region', { name: 'Settings' });
     await user.click(within(settings).getByRole('button', { name: 'Search' }));
     const beta = await within(settings).findByRole('switch', { name: 'Beta search features' });
     await user.click(beta);
     await waitFor(() => expect(beta).not.toBeChecked());
     await user.click(within(settings).getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).toBeNull());
     await user.click(within(composer).getByRole('button', { name: 'Search rules for this chat: Changed' }));
     panel = await within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
     const blocked = within(panel).getByRole('region', { name: 'Never search' });

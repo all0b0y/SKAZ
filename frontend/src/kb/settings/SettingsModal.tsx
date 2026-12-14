@@ -1,8 +1,11 @@
+import { PaperIcon } from '../paper/Icon';
+import { PaperControls } from '../ui/Controls';
+import { transition } from '../paper/transition';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { ManageAgent } from './ManageAgent';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
-import { AnimalPicker } from '../home/Animals';
+import { AnimalChips } from '../home/Animals';
 import { Banner, Button, Icon, PathText, Segmented } from '../ui';
 import { useAgents, usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
@@ -45,6 +48,16 @@ import { OpenAlexKeyRow, ScienceJournalRow, ScienceSwitchRow, WeeklyCheckRow } f
 function RowControl({ row }: { row: RowDef }) {
   const { prefs } = useServices();
   const theme = usePrefs((s) => s.theme);
+  const view=usePrefs(s=>s.readerView);
+  const animals=usePrefs(s=>s.animals);
+  const size=usePrefs(s=>s.animalSize);
+  const count=usePrefs(s=>s.animalCount);
+  const icons=usePrefs(s=>s.providerIcons);
+  const glass=usePrefs(s=>s.glass);
+  const field=usePrefs(s=>s.glassField);
+  const rows=usePrefs(s=>s.rows);
+  const measure=usePrefs(s=>s.readerMeasure);
+  const set=prefs.getState().set;
 
   const library = useLibrary((s) => s.library);
   const setLibrarySetupOpen = useUi((s) => s.setLibrarySetupOpen);
@@ -56,7 +69,7 @@ function RowControl({ row }: { row: RowDef }) {
     case 'agent-updates': return <AgentUpdatesRow label={row.label} />;
     case 'key-openrouter': return <KeyRow provider="openrouter" />;
     case 'key-soniox': return <KeyRow provider="soniox" />;
-    case 'local-whisper': return <LocalWhisperRow />;
+    case 'local-whisper': return <LocalWhisperRow offerDownload />;
     case 'local-decisions': return <LocalDecisionsRow />;
     case 'default-agent': return <DefaultAgentRow label={row.label} />;
     case 'chat-model': return <ChatModelRow />;
@@ -131,7 +144,16 @@ function RowControl({ row }: { row: RowDef }) {
     case 'base': return <BaseRow />;
     case 'accent': return <AccentRow />;
     case 'density': return <DensityRow />;
-    case 'animals': return <AnimalPicker settings />;
+    case 'glass': return <button className="switch" role="switch" aria-label={row.label} aria-checked={glass} onClick={()=>set({glass:!glass})}/>;
+    case 'glass-field': return <button className="switch" role="switch" aria-label={row.label} aria-checked={field} onClick={()=>set({glassField:!field})}/>;
+    case 'measure': return <Segmented<typeof measure> label={row.label} value={measure} onChange={readerMeasure=>set({readerMeasure})} options={[{value:'narrow',label:'Narrow'},{value:'medium',label:'Medium'},{value:'wide',label:'Wide'}]}/>;
+    case 'rows': return <Segmented<typeof rows> label={row.label} value={rows} onChange={rows=>set({rows})} options={[{value:'rect',label:'Rectangle'},{value:'card',label:'Card'}]}/>;
+    case 'animals': return <button className="switch" role="switch" aria-label="Animals" aria-checked={animals} onClick={()=>set({animals:!animals})}/>;
+    case 'species': return <AnimalChips/>;
+    case 'animal-size': return <Segmented label={row.label} value={size} options={(['S','M','L','XL'] as const).map(value=>({value,label:value}))} onChange={animalSize=>set({animalSize})}/>;
+    case 'animal-count': return <Segmented label={row.label} value={count} options={(['Few','Some','Many'] as const).map(value=>({value,label:value}))} onChange={animalCount=>set({animalCount})}/>;
+    case 'provider-icons': return <Segmented<typeof icons> label={row.label} value={icons} options={[{value:'colour',label:'Colour'},{value:'accent',label:'Accent'},{value:'ink',label:'Plain'}]} onChange={providerIcons=>set({providerIcons})}/>;
+    case 'reader-view': return <Segmented<typeof view> label={row.label} value={view} options={[{value:'book',label:'Book'},{value:'paper',label:'Article'},{value:'original',label:'Original'}]} onChange={readerView=>set({readerView})}/>;
     case 'motion': return <MotionRow />;
     case 'sounds': return <SoundsRow />;
     case 'log':
@@ -169,6 +191,8 @@ const ENGINE_OF_ROW = new Map<string, EngineId>([
 
 function Row({ row }: { row: RowDef }) {
   const labelId = useId();
+  const animals=usePrefs(s=>s.animals);
+  const wide=['species','base','accent','speech-languages','wiki-terms','wiki-budget','default-agent'].includes(row.id);
   const engine = ENGINE_OF_ROW.get(row.id);
   const [managing, setManaging] = useState(false);
   const ready = useAgents(s => engine && row.id.startsWith('agent-')
@@ -177,20 +201,21 @@ function Row({ row }: { row: RowDef }) {
   const searchRow = SEARCH_ROWS.find((id) => id === row.id);
   const native = typeof window.skaz?.bbProvider === 'function';
   if (native && (row.id === 'agent-claude' || row.id === 'agent-updates' || row.id === 'skill-claude')) { return null; }
+  if (!animals && ['species','animal-size','animal-count'].includes(row.id)) {return null;}
   return (
-    <div className="kb-srow" data-row={row.id} role="group" aria-labelledby={labelId}>
-      <div className="kb-srow__text">
-        <div id={labelId} className="kb-srow__label">{engine && <EngineBadge engine={engine} />}{row.label}</div>
-        {row.hint && <div className="kb-srow__hint">{row.hint}</div>}
+    <div className={'set-row'+(wide?' is-wide':'')+(engine?' s51-a':'')} data-row={row.id} role="group" aria-labelledby={labelId}>
+      <div className="set-row__l">
+        <b id={labelId}>{engine && <span className="s51-a__m"><EngineBadge engine={engine} /></span>}{row.label}</b>
+        {row.hint && <small>{row.hint}</small>}
         {row.id === 'wiki-model' && <WikiModelNote />}
       </div>
-      <div className="kb-srow__control">
+      <div className="set-row__c">
         <RowControl row={row} />
         {ready && <Button size="sm" variant="quiet" aria-expanded={managing} aria-controls={managing ? manageId : undefined}
           onClick={() => setManaging(open => !open)}>{managing ? 'Close' : 'Manage'}</Button>}
       </div>
       {ready && managing && <ManageAgent id={manageId} agent={ready} />}
-      {!native && row.id === 'agent-hermes' && <HermesProviders />}
+
       {searchRow && <SearchRowList id={searchRow} />}
     </div>
   );
@@ -269,30 +294,30 @@ function SectionBody({ section }: { section: SettingsSection }) {
   const { client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
   const me = useSettings((s) => s.me.value);
+  const hermes=useAgents(s=>s.agents?.agents.find(a=>a.id==='hermes'));
   if (section === 'skills') { return <ToolsSettings humanizerDetails={<>
     <p>{ROWS.find(row => row.id === 'humanizer')?.hint}</p>
     <section aria-label="Applies to">{ROWS.filter(row => row.id.startsWith('skill-')).map(row => <Row key={row.id} row={row} />)}</section>
     <SkillsNote />
   </>} />; }
   if (section === 'me' && isGraphMe(me)) { return <MeGraphSection view={me} />; }
-  const rows = visibleSearchRows(ROWS.filter((r) => r.section === section), beta);
+  const rows = visibleSearchRows(ROWS.filter((r) => r.section === section ||
+    (section==='lang' && ['wiki-language','speech-languages','translate-default'].includes(r.id))), beta);
   return (
     <>
-      {section === 'conn' && <p className="kb-settings__intro">
-        The agents that answer, the providers their models come from, and which of those the message field lists.
-      </p>}
+
       {section === 'storage' && <StorageBanner />}
-      <HealthPlates section={section} />
+      {section!=='conn' && <HealthPlates section={section} />}
       {section === 'me' && <MeIntro />}
-      {section === 'look' && <p className="kb-settings__intro">Applies right away. Try it: the whole app is the preview.</p>}
+
       {groupsOf(rows).map((g, i) => (
         <Fragment key={`${g.title}-${i}`}>
-          <section className="kb-sgroup" aria-label={g.title || undefined}>
-            {g.title && <h4 className="kb-sgroup__title">{g.title}</h4>}
+          <section className="set-g" aria-label={g.title || undefined}>
+            {g.title && <h4 className="set-grp">{g.title==="Agent"?"Agents":g.title}</h4>}
             {section === 'conn' && g.title === 'Agent' && <AgentSetupHint />}
-            <div className="kb-settings__rows">{g.rows.map((row) => <Row key={row.id} row={row} />)}</div>
+            <div className="set-list">{g.rows.map((row) => <Row key={row.id} row={row} />)}</div>
           </section>
-          {section === 'conn' && g.title === 'Agent' && <ProviderModels />}
+          {section === 'conn' && g.title === 'Agent' && <><ProviderModels />{!window.skaz?.bbProvider && hermes && hermes.state!=='not_installed' && <section className="set-g"><h3 className="set-grp">Connect another provider</h3><HermesProviders /></section>}</>}
         </Fragment>
       ))}
       {section === 'models' && (
@@ -306,7 +331,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
   );
 }
 
-/** A modal sheet keeps the invoking view mounted and returns focus on close. */
+/** The settings section shares the rail with the library. */
 export function SettingsModal() {
   const open = useUi((s) => s.settingsOpen);
   const section = useUi((s) => s.settingsSection);
@@ -314,13 +339,8 @@ export function SettingsModal() {
   const setSection = useUi((s) => s.setSettingsSection);
   const problems = useProblems();
   const graph = useSettings((s) => isGraphMe(s.me.value));
-  const native = typeof window.skaz?.bbProvider === 'function';
-  const sectionName = (id: SettingsSection) => {
-    if (native && id === 'conn') { return 'Agents & models'; }
-    if (native && id === 'models') { return 'Defaults'; }
-    if (id === 'me' && graph) { return 'ME Graph'; }
-    return SECTION_LABEL[id];
-  };
+  const sectionName = (id: SettingsSection) => SECTION_LABEL[id];
+  const icons:Record<SettingsSection,string>={conn:'bot',local:'link',models:'cpu',rec:'mic',wiki:'book-open',skills:'wrench',me:'user-round',storage:'hard-drive',privacy:'shield-check',look:'palette',lang:'languages',window:'panel-left',about:'info',search:'globe'};
   const { settings, agents, client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
 
@@ -348,7 +368,8 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (!open) { return; }
-    searchRef.current?.focus();
+
+    searchRef.current?.focus({preventScroll:true});
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('[aria-modal=true]')) { close(); }
     };
@@ -357,12 +378,12 @@ export function SettingsModal() {
   }, [open, close]);
   if (!open) { return null; }
   return (
-    <section aria-label="Settings" className="kb-settings" data-testid="settings" data-pane="settings">
+    <PaperControls.Provider value={true}><section aria-label="Settings" className="kb-settings" data-testid="settings" data-pane="settings">
       <div className="kb-settings__body">
-        <nav className="kb-settings__nav" aria-label="Settings sections">
-          <div className="sd-head"><h2>Settings</h2><button className="ib" aria-label="Close settings" onClick={close}><Icon name="close" /></button></div>
-          <div className="kb-settings__search">
-            <Icon name="search" size={14} />
+        <nav className="kb-settings__nav kb-side__in" aria-label="Settings sections">
+          <div className="sd-head"><h2>Settings</h2></div>
+          <div className="field sd-search">
+            <PaperIcon name="search" />
             <label className="kb-visually-hidden" htmlFor="kb-settings-search">Find a setting</label>
             <input
               id="kb-settings-search"
@@ -388,46 +409,38 @@ export function SettingsModal() {
               </option>)}
             </optgroup>)}
           </select>
-          {NAV.map((g) => (
-            <Fragment key={g.group}>
-              <h3 className="kb-settings__group">{g.group}</h3>
-              <ul className="kb-settings__items">
-                {g.items.map((item) => {
-                  const current = !results && item.id === section;
-                  const tone = flagged.get(item.id);
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        className={`kb-row${current ? ' is-current' : ''}`}
-                        aria-current={current ? 'page' : undefined}
-                        data-settings-section={item.id}
-                        onClick={() => { setQuery(''); setSection(item.id); }}
-                      >
-                        <Icon name={item.icon} size={16} className="kb-row__icon" />
-                        <span className="kb-row__text">{sectionName(item.id)}</span>
-                        {tone && <span className={`kb-dot kb-dot--${tone}`} aria-label="Needs attention" role="img" />}
-                        {!tone && !updateSeen && item.id === 'conn' && <span className="kb-dot kb-dot--update" aria-label="Agent update available" role="img" />}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Fragment>
-          ))}
+          <div className="sd-list" id="set-nav">
+          {results ? <>
+            <div className="sd-group">{results.length} {results.length===1?'row':'rows'}</div>
+            {results.map(row=><button key={row.id} className="sd-row set-hit" onClick={()=>{
+              setSection(row.section); setQuery('');
+              requestAnimationFrame(()=>{
+                const el=document.querySelector<HTMLElement>('.set-pg [data-row="'+row.id+'"]');
+                el?.scrollIntoView?.({block:'center'});el?.classList.add('flash');
+              });
+            }}><PaperIcon name={icons[row.section]}/><span className="t"><b>{row.label}</b><small>{sectionName(row.section)} · {row.group}</small></span></button>)}
+          </> : NAV.map(g=><Fragment key={g.group}>
+            <h3 className="sd-group">{g.group}</h3>
+            {g.items.map(item=><button key={item.id} className="sd-row" aria-current={item.id===section} data-settings-section={item.id}
+              onClick={()=>transition(()=>{setQuery('');setSection(item.id);})}>
+              <PaperIcon name={icons[item.id]}/><span className="t">{sectionName(item.id)}</span>
+              {!updateSeen && item.id==='conn'&&<span className="kb-dot kb-dot--update" aria-label="Agent update available" role="img"/>}
+            </button>)}
+          </Fragment>)}
+          </div>
         </nav>
-        <div className="kb-settings__content" key={results ? 'search' : section}>
+        <div className="kb-main"><div className="view"><div className="pg" key={results ? 'search' : section}><div className="pg-in set-pg">
           {results ? (
             <>
-              <h3 className="kb-settings__title">Search</h3>
+              <h3 className="pg-title">Search</h3>
               <p role="status" className="kb-visually-hidden">
                 {results.length === 1 ? '1 setting found' : `${results.length} settings found`}
               </p>
               {results.length === 0 ? (
                 <p className="kb-muted">No settings match “{query.trim()}”.</p>
               ) : groupsOf(results.map((r) => ({ ...r, group: SECTION_LABEL[r.section] }))).map((g) => (
-                <section key={g.title} className="kb-sgroup" aria-label={g.title}>
-                  <h4 className="kb-sgroup__title">{g.title}</h4>
+                <section key={g.title} className="set-g" aria-label={g.title}>
+                  <h4 className="set-grp">{g.title==="Agent"?"Agents":g.title}</h4>
                   {g.rows.map(({ id }) => {
                     const row = ROWS.find((r) => r.id === id);
                     return row && <Row key={id} row={row} />;
@@ -437,15 +450,26 @@ export function SettingsModal() {
             </>
           ) : (
             <>
-              <h3 className="kb-settings__title">{sectionName(section)}</h3>
+              <header className="set-head"><h1 className="pg-title">{sectionName(section)}</h1>
+              {section==='conn'&&<p>The agents that answer, the providers their models come from, and which of those the message field lists.</p>}
+              {section==='look'&&<p>Applies right away. Try it: the whole app is the preview.</p>}
+              {section==='skills'&&<p>What agents can use: connections to apps (MCP) and skills. Each chat still asks before a tool acts.</p>}
+              {section==='local'&&<p>What runs on this computer, without sending anything.</p>}
+              {section==='models'&&<p>Which model does which job. Chats choose in the message field. These are the defaults.</p>}
+              {section==='wiki'&&<p>What goes into the wiki on its own, and how it keeps itself tidy.</p>}
+              {section==='rec'&&<p>Microphone, computer sound and how speech becomes text.</p>}
+              {section==='storage'&&<p>Your library is a folder of plain Markdown. It stays yours.</p>}
+              {section==='lang'&&<p>What SKAZ speaks, what agents answer in, and what it listens for.</p>}
+              {section==='privacy'&&<p>What leaves this computer, where it goes and when.</p>}
+              {section==='window'&&<p>How SKAZ sits on your desktop. Frame and reading rows apply right away.</p>}
               {section === 'me' && graph && <p className="kb-settings__intro">
                 What SKAZ knows about you and how to work with you: what you told it, and what it noticed. You see why each entry is there.
               </p>}
-              <SectionBody section={section} />
+              </header><SectionBody section={section} />
             </>
           )}
-        </div>
+        </div></div></div></div>
       </div>
-    </section>
+    </section></PaperControls.Provider>
   );
 }

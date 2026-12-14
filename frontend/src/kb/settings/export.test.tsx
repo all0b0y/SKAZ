@@ -7,7 +7,7 @@ import { docWorld } from '../test/fakeBridge';
 const openStorage = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   fireEvent.click(within(dialog).getByRole('button', { name: /^Storage/ }));
   return { dialog, row: within(dialog).getByRole('group', { name: 'Export' }) };
 };

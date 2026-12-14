@@ -1,3 +1,5 @@
+import { useOptionalServices } from '../state/context';
+import {useSyncExternalStore} from 'react';
 import type { CSSProperties } from 'react';
 import openai from '../../brand/providers/openai.svg';
 import claude from '../../brand/providers/claude-color.svg';
@@ -67,14 +69,16 @@ export function hasProviderMark(provider: string): boolean {
  * keys has its icon); a provider without one gets its first letter. Decorative: the name is beside it.
  */
 export function ProviderIcon({ provider, name, size = 16 }: { provider: string; name: string; size?: number }) {
+  const prefs = useOptionalServices()?.prefs;
+  const mode=useSyncExternalStore(cb=>prefs?.subscribe(cb)??(()=>{}),()=>prefs?.getState().providerIcons??'colour');
   const mark = MARKS.get(provider);
   const style: ProviderIconStyle = { '--kb-provider-size': `${size}px` };
   if (!mark) {
     return <span className="kb-provider kb-provider--letter" style={style} aria-hidden="true">{(name.trim()[0] ?? '?').toUpperCase()}</span>;
   }
-  if (mark.mono) {
+  if (mark.mono || mode!=='colour') {
     // Drawn in the text colour, so a black mark stays visible on the dark theme.
-    return <span className="kb-provider kb-provider--mono" style={{ ...style, maskImage: `url("${mark.src}")`, WebkitMaskImage: `url("${mark.src}")` }} aria-hidden="true" />;
+    return <span className="kb-provider kb-provider--mono" style={{ ...style, backgroundColor:mode==='accent'?'var(--kb-accent)':mode==='ink'?'var(--kb-muted-strong)':undefined, maskImage: `url("${mark.src}")`, WebkitMaskImage: `url("${mark.src}")` }} aria-hidden="true" />;
   }
   return (
     <span className="kb-provider" style={style} aria-hidden="true">

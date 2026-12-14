@@ -9,7 +9,7 @@ import { syncSpeechConsent } from '../test/fakeKb';
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
@@ -20,9 +20,9 @@ describe('Live settings (package 2)', () => {
     expect(await screen.findByTestId('settings-dot')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Settings, needs attention' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Settings/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     // The gear opens the section with the problem.
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
     const titles = await within(dialog).findAllByText('Hermes Agent isn’t installed.');
     const banner = titles.map((t) => t.closest<HTMLElement>('.kb-banner')).find(Boolean);
     if (!banner) { throw new Error('Health banner missing'); }
@@ -37,7 +37,7 @@ describe('Live settings (package 2)', () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const codex = row(dialog, 'Codex');
     expect(await within(codex).findByText(/Connected · 1\.0\.0/)).toBeInTheDocument();
     const hermes = row(dialog, 'Hermes Agent');
@@ -71,7 +71,7 @@ describe('Live settings (package 2)', () => {
     state.decisions.cloud_consent = false;
     const { fake } = renderKb({ world: state });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     const def = row(dialog, 'Default agent');
     await waitFor(() => expect(within(def).getByRole('radio', { name: 'Claude Code' })).toBeChecked());
     await user.click(within(def).getByRole('radio', { name: 'Hermes Agent (not connected)' }));
@@ -103,16 +103,16 @@ describe('Live settings (package 2)', () => {
     world.decisions = { ...world.decisions, provider: 'off', cloud_consent: false, openrouter_key: false };
     renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     await user.click(await within(row(dialog, 'Wiki decisions')).findByRole('radio', { name: 'OpenRouter · Jev' }));
     expect(within(row(dialog, 'Wiki decisions')).getByRole('alert')).toHaveTextContent('Add an OpenRouter key');
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const keyRow = await within(dialog).findByRole('group', { name: 'OpenRouter' });
     await user.click(within(keyRow).getByRole('button', { name: 'Add key…' }));
     await user.type(within(keyRow).getByLabelText('OpenRouter key'), 'sk-or-test');
     await user.click(within(keyRow).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(keyRow).getByText('Key saved')).toBeInTheDocument());
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     await user.click(await within(row(dialog, 'Wiki decisions')).findByRole('radio', { name: 'OpenRouter · Jev' }));
     expect(await screen.findByRole('dialog', { name: 'Send decision questions to OpenRouter?' })).toBeInTheDocument();
   });
@@ -156,7 +156,7 @@ describe('Live settings (package 2)', () => {
     expect(within(dialog).queryByText(/Started/)).not.toBeInTheDocument();
     expect(fake.world.jobs.some((j) => j.kind === 'connections')).toBe(false);
     await user.click(within(findRow).getByRole('button', { name: 'Open Accounts & keys' }));
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
   });
 
   it('sending audio to Soniox: allowed only by the user (plate or switch), shown with what goes where, revocable', async () => {
@@ -215,7 +215,7 @@ describe('Live settings (package 2)', () => {
       reason: "SKAZ checks once that Hermes Agent runs with SKAZ's own Hermes folder before first use. Press Check when you're ready." });
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const hermes = row(dialog, 'Hermes Agent');
     expect(hermes).not.toHaveTextContent(/GB|Prepar/);
     // One "Check" (the first check); "look again" makes no sense before it ran.
@@ -237,7 +237,7 @@ describe('Live settings (package 2)', () => {
       reason: "Hermes Agent has to set up its dependencies for SKAZ's own Hermes folder once (a download that can take a few minutes). Press Repair to start it." });
     const { fake } = renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const hermes = row(dialog, 'Hermes Agent');
     expect(within(hermes).queryByRole('button', { name: 'Update' })).not.toBeInTheDocument();
     await user.click(within(hermes).getByRole('button', { name: 'Repair' }));

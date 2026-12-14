@@ -240,7 +240,10 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
     // Settings → Accounts & keys (v21): status and actions on the right; details under them.
     return (
       <div className="kb-agentrow" data-engine={agent.id} data-state={agent.state}>
-        <div className="kb-agentrow__line">{status}{buttons}</div>
+        <div className="kb-agentrow__line">
+          <span className="set-v tnum a50-ver">{agent.version}</span>
+          <span className="set-state" data-tone={agent.state==='ready'?'ok':undefined}><i/>{agent.state==='ready'?'Signed in':STATE_TEXT[agent.state]}</span>
+          {buttons}</div>
         <div className="kb-agentrow__when">{when}</div>
         {details}
         {confirm}

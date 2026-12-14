@@ -13,8 +13,8 @@ import type { KbAgentUpdate } from '../../api/kb/types.gen';
 const openAccounts = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-  fireEvent.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Agents & models/ }));
   return dialog;
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
@@ -41,8 +41,8 @@ describe('Agent updates (U1)', () => {
     const settings = await screen.findByRole('button', { name: 'Settings, agent update available' });
     expect(within(settings).getByTestId('settings-update-dot')).toBeInTheDocument();
     fireEvent.click(settings);
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-    expect(within(dialog).getByRole('heading', { name: 'Accounts & keys' })).toBeInTheDocument();
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models' })).toBeInTheDocument();
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/agents/updates/seen' })));
     await waitFor(() => expect(screen.queryByTestId('settings-update-dot')).not.toBeInTheDocument());
     // No popup and no Health problem: nothing else asks for attention.

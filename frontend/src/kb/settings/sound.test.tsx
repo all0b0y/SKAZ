@@ -39,7 +39,7 @@ function stubDevices() {
 const openSound = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   fireEvent.click(within(dialog).getByRole('button', { name: /Recording & speech/ }));
   return dialog;
 };
@@ -85,7 +85,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     expect(services.recording.getState().options.deviceId).toBe('mic-usb');
 
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument());
     expect(meter.stop).toHaveBeenCalledTimes(2);
     // Settings never started a recording.
     expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/recordings')).toBe(false);
@@ -135,7 +135,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     await user.click(within(sys).getByRole('switch', { name: 'Computer audio' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/settings', body: { capture_system_audio: true } })));
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument());
     await user.click(await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' }));
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
     expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ systemAudio: true });

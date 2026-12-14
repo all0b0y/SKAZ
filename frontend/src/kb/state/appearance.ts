@@ -5,14 +5,14 @@
  * screen). Pure: no React.
  */
 
-export type BasePref = 'milk' | 'paper' | 'slate' | 'sand';
+export type BasePref = 'milk' | 'paper' | 'slate' | 'sand' | 'white';
 export type AccentPref = 'cobalt' | 'ink' | 'clay' | 'petrol' | 'plum' | 'slate';
 export type DensityPref = 'compact' | 'comfortable' | 'spacious';
 export type MotionPref = 'full' | 'calm' | 'off';
 export type SoundsPref = 'off' | 'subtle';
 
 export const BASES: ReadonlyArray<{ value: BasePref; label: string }> = [
-  { value: 'milk', label: 'Milk' }, { value: 'paper', label: 'Paper' }, { value: 'slate', label: 'Slate' }, { value: 'sand', label: 'Sand' },
+  {value:'paper',label:'Paper'}, {value:'milk',label:'Milk'}, {value:'sand',label:'Sepia'}, {value:'slate',label:'Slate'}, {value:'white',label:'White'},
 ];
 export const ACCENTS: ReadonlyArray<{ value: AccentPref; label: string }> = [
   { value: 'cobalt', label: 'Cobalt' }, { value: 'ink', label: 'Ink' }, { value: 'clay', label: 'Clay' }, { value: 'petrol', label: 'Petrol' },

@@ -25,7 +25,7 @@ it.each(['failed', 'in_wiki'] as const)('explains a refused Wiki run (%s) with a
   if (state === 'in_wiki') { expect(processing.getByRole('button', { name: /concept in wiki/ })).toBeVisible(); }
   expect(doc.queryByRole('region', { name: 'Incomplete Wiki result' })).not.toBeInTheDocument();
   await user.click(processing.getByRole('button', { name: 'Choose a Wiki model' }));
-  const settings = within(await screen.findByRole('dialog', { name: 'Settings' }));
+  const settings = within(await screen.findByRole('region', { name: 'Settings' }));
   expect(await settings.findByRole('group', { name: 'Wiki model' })).toBeVisible();
   expect(fake.calls.some((call) => call.method === 'POST' && call.path.endsWith('/ingest'))).toBe(false);
 });

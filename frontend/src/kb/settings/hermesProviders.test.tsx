@@ -13,8 +13,8 @@ import { accountsWorld, chatWorld, providersOf } from '../test/fixtures';
 const openAccounts = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-  fireEvent.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Agents & models/ }));
   return { dialog, block: await within(dialog).findByTestId('hermes-providers') };
 };
 
@@ -236,7 +236,7 @@ describe('Settings → Accounts & keys → Hermes providers (v3)', () => {
     renderKb({ world: chatWorld() });
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     await within(dialog).findByRole('group', { name: 'Hermes Agent' });
     expect(within(dialog).queryByTestId('hermes-providers')).not.toBeInTheDocument();
   });

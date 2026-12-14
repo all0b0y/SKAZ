@@ -646,7 +646,7 @@ describe('The deck page (S12)', () => {
     const { fake } = renderKb({ world: studyWorld() });
     await screen.findByRole('navigation', { name: 'Sections' });
     act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true })); });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     await user.click(within(dialog).getByRole('button', { name: /^Wiki/ }));
     const field = await within(dialog).findByRole('spinbutton', { name: 'New cards per day' });
     await waitFor(() => expect(field).toHaveValue(20));

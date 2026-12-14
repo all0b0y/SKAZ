@@ -29,7 +29,7 @@ function EntryForm({ item, busy, onSave, onCancel }: {
   const [text, setText] = useState(item?.text ?? '');
   const [area, setArea] = useState<KbGraphCreate['area']>(item?.area ?? 'chat');
   return (
-    <form className="kb-me-graph__detail kb-me-graph__form" onSubmit={(e) => {
+    <form className="s51-me__in kb-me-graph__form" onSubmit={(e) => {
       e.preventDefault();
       if (text.trim() && !busy) { onSave(text.trim(), area); }
     }}>
@@ -47,7 +47,7 @@ function EntryForm({ item, busy, onSave, onCancel }: {
           {(Object.entries(AREA)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
-      <div className="kb-me-graph__actions">
+      <div className="s51-me__a">
         <Button type="submit" size="sm" disabled={!text.trim()} busy={busy}>Save</Button>
         <Button size="sm" variant="quiet" onClick={onCancel}>Cancel</Button>
       </div>
@@ -80,8 +80,8 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
 
   useLayoutEffect(() => {
     const detail = detailPanel.current;
-    const host = detail?.closest('.kb-settings__content');
-    const row = openTrigger.current?.closest('.kb-me-graph__row');
+    const host = detail?.closest('.pg');
+    const row = openTrigger.current?.closest('.s51-me');
     if (!openId || !detail || !host || !row) { return; }
     const bounds = host.getBoundingClientRect();
     const overflow = detail.getBoundingClientRect().bottom - bounds.bottom;
@@ -153,7 +153,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
   const closeWhy = () => {
     setInline(null);
     const trigger = openTrigger.current;
-    const host = trigger?.closest('.kb-settings__content');
+    const host = trigger?.closest('.pg');
     if (host && openedAt.current !== null) { host.scrollTop = openedAt.current; }
     trigger?.focus({ preventScroll: true });
   };
@@ -174,7 +174,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
 
   if (view.status === 'migrating') {
     return (
-      <div className="kb-me-graph__detail" role="status">
+      <div className="s51-me__in" role="status">
         <strong>Moving your existing entries</strong>
         <p>Checking the copy before switching. No new activity is collected.</p>
       </div>
@@ -182,7 +182,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
   }
   if (view.status === 'recovery_required') {
     return (
-      <div className="kb-me-graph__detail" role="alert">
+      <div className="s51-me__in" role="alert">
         <strong>Couldn’t read Me</strong>
         <p>Your entries could not be opened. Chat still works without personalization.</p>
         <Button size="sm" busy={busy} onClick={() => void run(() => client.call('POST /kb/me/retry'))}>Try again</Button>
@@ -205,31 +205,31 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
       setInline({ id: item.id, mode: inline?.mode === mode ? 'why' : mode });
     };
     return (
-      <div key={item.id} className="kb-me-graph__entry">
-        <button type="button" className="kb-me-graph__row kb-me-graph__trigger"
+      <div key={item.id} className={'set-row s51-me'+(selected?' is-open':'')}>
+        <button type="button" className="s51-me__l"
           aria-label={selected ? 'Close' : 'Why this?'} aria-describedby={detailsId + '-summary'} aria-expanded={selected}
             aria-controls={selected ? detailsId : undefined} onClick={(event) => {
               if (selected) { closeWhy(); }
               else {
                 openTrigger.current = event.currentTarget;
-                openedAt.current = event.currentTarget.closest('.kb-settings__content')?.scrollTop ?? null;
+                openedAt.current = event.currentTarget.closest('.pg')?.scrollTop ?? null;
                 setAdd(false);
                 setInline({ id: item.id, mode: 'why' });
               }
             }}>
           <span id={detailsId + '-summary'}>
             {item.title && <strong>{item.title}</strong>}
-            <span>{item.text}</span>
+            <b>{item.text}</b>
             {item.description && <span className="kb-srow__hint">{item.description}</span>}
-            <span className="kb-srow__hint">{AREA[item.area]}{item.scoped && item.area === 'chat' && ' · One chat'} · {STATUS[item.status]}</span>
+            <small>{AREA[item.area]}{item.scoped && item.area === 'chat' && ' · One chat'} · {STATUS[item.status]}</small>
           </span>
           <small>{selected ? 'Close' : 'Why this?'}</small>
         </button>
         {selected && (
-          <div className="kb-me-graph__detail" id={detailsId} ref={detailPanel}>
+          <div className="s51-me__in" id={detailsId} ref={detailPanel}>
             <p>{item.why}</p>
             <p className="kb-srow__hint">{observed ? 'Observed by SKAZ' : item.origin === 'agent' ? 'Imported' : 'Declared by you'} · {AREA[item.area]} · {STATUS[item.status]}</p>
-            <div className="kb-me-graph__actions">
+            <div className="s51-me__a">
               <Button size="sm" onClick={(e) => section('edit', e.currentTarget)}>{observed ? 'Correct' : 'Edit'}</Button>
               <Button size="sm" disabled={busy} onClick={() => void run(
                 () => patch(item, { enabled: !item.enabled }),
@@ -263,7 +263,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
             {inline.mode === 'forget' && (
               <div className="kb-me-graph__confirm">
                 <p>Forget this entry and its history? This can’t be undone.</p>
-                <div className="kb-me-graph__actions">
+                <div className="s51-me__a">
                   <Button size="sm" variant="danger" busy={busy} onClick={() => void run(() => client.call(
                     'DELETE /kb/me/entries/{entry_id}', {
                       path: { entry_id: item.id }, query: { expected_revision: item.revision },
@@ -296,11 +296,11 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
         )} />
       </div>
       {!view.enabled && (
-        <p className="kb-me-graph__detail">No Me data reaches the agent. New activity isn’t recorded. You can still manage stored entries.</p>
+        <p className="s51-me__in">No Me data reaches the agent. New activity isn’t recorded. You can still manage stored entries.</p>
       )}
-      <section className="kb-sgroup" aria-label="What you told me">
-        <div className="kb-me-graph__head">
-          <h4 className="kb-sgroup__title">What you told me</h4>
+      <section className="set-g" aria-label="What you told me">
+        <div className="s51-pv__h">
+          <h4 className="set-grp">What you told me</h4>
           <Button ref={addTrigger} size="sm" onClick={() => { setInline(null); setAdd(true); }}>Add</Button>
         </div>
         {add && <EntryForm busy={busy} onCancel={closeAdd} onSave={(text, area) => void run(() => client.call(
@@ -311,11 +311,11 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
             {readError} <Button size="sm" variant="quiet" onClick={() => setRefresh((n) => n + 1)}>Try again</Button>
           </div>
         ) : !page ? <p role="status" className="kb-sintro">Reading…</p> : declared.length
-          ? <div className="kb-me-graph__list">{declared.map(row)}</div> : <p className="kb-sintro">No entries here.</p>}
+          ? <div className="set-list">{declared.map(row)}</div> : <p className="kb-sintro">No entries here.</p>}
       </section>
-      <section className="kb-sgroup" aria-label="Patterns">
-        <div className="kb-me-graph__head"><h4 className="kb-sgroup__title">Patterns</h4></div>
-        {page && (patterns.length ? <div className="kb-me-graph__list">{patterns.map(row)}</div> : (
+      <section className="set-g" aria-label="Patterns">
+        <div className="s51-pv__h"><h4 className="set-grp">Patterns</h4></div>
+        {page && (patterns.length ? <div className="set-list">{patterns.map(row)}</div> : (
           <p className="kb-sintro">{learn ? 'No pattern yet. SKAZ needs separate sessions.' : 'No patterns here. Learning is off.'}</p>
         ))}
       </section>
@@ -332,8 +332,8 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
           })();
         }}>Show more entries</Button>
       )}
-      <section className="kb-sgroup" aria-label="Access & learning">
-        <div className="kb-me-graph__head">
+      <section className="set-g" aria-label="Access & learning">
+        <div className="s51-pv__h">
           <Button size="sm" aria-expanded={access} aria-controls={access ? `${prefix}-access` : undefined}
             onClick={() => { setAccess(!access); setErase(false); }}>Access &amp; learning</Button>
           <span className="kb-srow__hint">{summary}</span>
@@ -356,7 +356,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
             {erase && (
               <div className="kb-me-graph__confirm">
                 <p>Erase all Me data? Learning will be off. You can’t undo this.</p>
-                <div className="kb-me-graph__actions">
+                <div className="s51-me__a">
                   <Button size="sm" variant="danger" busy={busy} onClick={() => void run(
                     () => client.call('DELETE /kb/me/data', { query: { expected_revision: view.revision } }),
                     'All Me data erased. Learning is off.', () => { setInline(null); setAdd(false); closeErase(); },

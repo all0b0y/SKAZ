@@ -14,8 +14,8 @@ describe('Wiki processing profile', () => {
     const { fake } = renderKb({ world });
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     const wiki = within(within(dialog).getByRole('group', { name: 'Wiki model' }));
     await user.click(await wiki.findByRole('button', { name: /^Wiki model:/ }));
     const menu = await screen.findByRole('menu', { name: 'Wiki model' });

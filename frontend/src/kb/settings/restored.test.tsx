@@ -9,7 +9,7 @@ import { chatWorld } from '../test/fixtures';
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
@@ -82,7 +82,7 @@ describe('Settings → Accounts & keys → Codex: sign out (SKAZ’s own Codex s
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const codex = row(dialog, 'Codex');
     expect(await within(codex).findByText(/Connected/)).toBeInTheDocument();
     await signOut(user, codex);
@@ -99,7 +99,7 @@ describe('Settings → Accounts & keys → Codex: sign out (SKAZ’s own Codex s
     world.failures['POST /kb/agents/codex/logout'] = { status: 409, detail: 'SKAZ couldn’t sign out of Codex: Check the Codex connection first' };
     renderKb({ world });
     const dialog = await openSettings();
-    await user.click(within(dialog).getByRole('button', { name: /Accounts & keys/ }));
+    await user.click(within(dialog).getByRole('button', { name: /Agents & models/ }));
     const codex = row(dialog, 'Codex');
     await signOut(user, codex);
     expect(await within(codex).findByRole('alert')).toHaveTextContent('Check the Codex connection first');

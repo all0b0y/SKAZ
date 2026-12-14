@@ -22,7 +22,7 @@ describe('Open in Obsidian (B20)', () => {
     renderKb({ world: docWorld(), bridge: { openInObsidian } });
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Storage/ }));
     const row = within(dialog).getByRole('group', { name: 'Open in Obsidian' });
     const user = userEvent.setup();
@@ -42,7 +42,7 @@ describe('Open in Obsidian (B20)', () => {
     renderKb({ world: docWorld(), bridge: { openInObsidian } });
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     fireEvent.click(within(dialog).getByRole('button', { name: /^Storage/ }));
     const row = within(dialog).getByRole('group', { name: 'Open in Obsidian' });
     const user = userEvent.setup();

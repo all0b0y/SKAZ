@@ -13,8 +13,8 @@ import { createFakeBridge } from '../test/fakeBridge';
 const openAccounts = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-  fireEvent.click(within(dialog).getByRole('button', { name: /^Accounts & keys/ }));
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Agents & models/ }));
   return dialog;
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });

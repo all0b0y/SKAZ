@@ -5,7 +5,7 @@ import { matchesModel, modelName, sectionsOf } from '../composer/modelCatalog';
 import { useAgents, useServices, useUi } from '../state/context';
 import { Button, Icon, Switch } from '../ui';
 import { ProviderIcon } from '../ui/ProviderIcon';
-import './providers.css';
+
 
 /** Each agent owns its own visibility choices, even for the same provider and model id. */
 export function ProviderModels() {
@@ -32,7 +32,7 @@ export function ProviderModels() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const panel = input.current?.closest('[role="dialog"]');
+      const panel = input.current?.closest('[data-pane=settings]');
       if (!panel || !isNode(event.target) || !panel.contains(event.target) || event.defaultPrevented || event.key !== '/'
           || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
           || (isDom(event.target, HTMLElement) && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
@@ -56,25 +56,25 @@ export function ProviderModels() {
     const open = search ? !expanded.has(key) : expanded.has(key);
     const target = { engine: agent.id, provider: provider.id };
     return (
-      <div key={key} className="kb-provider" role="group" aria-label={provider.label + ' · ' + agent.name}>
-        <div className="kb-provider__head">
-          <button type="button" aria-expanded={open} className="kb-provider__name" onClick={() => {
+      <div key={key} className="set-row s51-p" role="group" aria-label={provider.label + ' · ' + agent.name}>
+
+          <button type="button" aria-expanded={open} className="s51-p__l" onClick={() => {
             const next = new Set(expanded);
             if (next.has(key)) { next.delete(key); } else { next.add(key); }
             setExpanded(next);
           }}>
-            <Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} />
+            <span className="s51-chev"><Icon name="chevronRight" size={14} /></span>
             <ProviderIcon name={provider.label} provider={provider.id} size={18} />
-            <span>{provider.label}<small>{agent.name}</small></span>
+            <span className="s51-p__t"><b>{provider.label}</b><small>{agent.name}</small></span>
           </button>
-          <span className="kb-muted">{provider.shown}/{provider.total || models.length}</span>
+          <div className="set-row__c"><span className="s51-n tnum">{provider.shown}<span>/{provider.total || models.length}</span></span>
           <Switch label={provider.label + ' in the model picker'} checked={provider.visible} disabled={busy}
             onChange={value => void save({ kind: 'provider', ...target, value })} />
         </div>
-        {open && <div className="kb-provider__models">
+        {open && <div className="s51-ms">
           {!provider.visible && <p className="kb-shint">Connected, but not in the model picker. Your model choices are saved.</p>}
-          {models.map(model => <div key={model.id} className="kb-provider__model">
-            <span>{modelName(model)}{model.id !== modelName(model) && <small>{model.id}</small>}</span>
+          {models.map(model => <div key={model.id} className="s51-m">
+            <span className="s51-m__t"><b>{modelName(model)}</b>{model.id !== modelName(model) && <small>{model.id}</small>}</span>
             <Switch label={modelName(model) + ' in the picker'} checked={model.selected} disabled={busy}
               onChange={value => void save({ kind: 'model', engine: agent.id, model: model.id, value })} />
           </div>)}
@@ -85,12 +85,12 @@ export function ProviderModels() {
   };
   if (!agents) { return null; }
   return (
-    <section aria-label="Providers and models" className="kb-sgroup kb-providers">
-      <div className="kb-providers__heading">
-        <h4 className="kb-sgroup__title">Providers and models</h4>
-        <span>{shown.length} in the picker · {folded.length} hidden</span>
+    <section aria-label="Providers and models" className="set-g s51-pv">
+      <div className="s51-pv__h">
+        <h4 className="set-grp">Providers and models</h4>
+        <span className="t-meta tnum">{shown.length} in the picker · {folded.length} hidden</span>
       </div>
-      <label className="kb-settings__search">
+      <label className="s51-q">
         <Icon name="search" size={14} />
         <input type="search" aria-label="Find a model or a provider" placeholder="Find a model or a provider"
           ref={input} value={query} autoComplete="off" spellCheck={false}
@@ -108,14 +108,14 @@ export function ProviderModels() {
           {found.length ? `${found.length} ${found.length === 1 ? 'provider' : 'providers'}${found.some(entry => !entry.provider.visible) ? ' · hidden providers included' : ''}`
             : `No model or provider matches “${search}”.`}
         </p>
-        {found.length > 0 && <div className="kb-settings__rows">{found.map(row)}</div>}
+        {found.length > 0 && <div className="set-list s51-list">{found.map(row)}</div>}
       </> : <>
-        {shown.length > 0 && <div className="kb-settings__rows">{shown.map(row)}</div>}
+        {shown.length > 0 && <div className="set-list s51-list">{shown.map(row)}</div>}
         {folded.length > 0 && <>
-          <button type="button" className="kb-providers__fold" aria-expanded={hidden} onClick={() => setHidden(!hidden)}>
+          <button type="button" className="s51-fold" aria-expanded={hidden} onClick={() => setHidden(!hidden)}>
             Hidden · {folded.length}<small>Connected, but not in the model picker</small>
           </button>
-          {hidden && <div className="kb-settings__rows">{folded.map(row)}</div>}
+          {hidden && <div className="set-list s51-list">{folded.map(row)}</div>}
         </>}
         {!catalog.length && <p className="kb-shint">Connect an agent to see its models.</p>}
       </>}

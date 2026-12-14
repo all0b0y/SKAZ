@@ -6,7 +6,7 @@ import { renderKb, storedPrefs } from '../test/renderKb';
 const openAppearance = async () => {
   const user = userEvent.setup();
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+  const dialog = await screen.findByRole('region', { name: 'Settings' });
   await user.click(within(dialog).getByRole('button', { name: 'Appearance' }));
   return { user, dialog };
 };
@@ -76,7 +76,7 @@ describe('Settings → Appearance (design system stage 3)', () => {
     renderKb();
     const user = userEvent.setup();
     fireEvent.keyDown(window, { key: ',', metaKey: true });
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     const search = within(dialog).getByRole('searchbox', { name: 'Find a setting' });
     for (const [q, row] of [['compact', 'density'], ['animation', 'motion'], ['sound', 'sounds'], ['petrol', 'accent'], ['sand', 'base']] as const) {
       await user.clear(search);

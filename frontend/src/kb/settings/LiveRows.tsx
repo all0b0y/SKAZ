@@ -113,6 +113,7 @@ function LegacyAgentRow({ engine }: { engine: EngineId }) {
   const load = useAgents((s) => s.load);
   const error = useAgents((s) => s.error);
   const { agents } = useServices();
+  if(!agent && load==='ready'){return <span className="set-state"><i/>Unavailable</span>;}
   if (!agent) { return load === 'error' ? <Failed error={error ?? ''} retry={() => void agents.getState().refresh()} /> : <Reading />; }
   return <AgentCard agent={agent} variant="row" />;
 }
@@ -209,7 +210,7 @@ export function LocalWhisperRow({ offerDownload = false }: { offerDownload?: boo
   const m = speech.value.local_model;
   if (m.state === 'ready') { return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />Downloaded</span>; }
   if (m.state === 'downloading') { return <Progress value={m.progress} label="Downloading the speech model" />; }
-  const status = <span className={`kb-status kb-status--${m.state === 'failed' ? 'err' : 'warn'}`}><Icon name={m.state === 'failed' ? 'error' : 'warning'} size={13} />{m.state === 'failed' ? m.reason ?? 'Download failed' : 'Not downloaded'}</span>;
+  const status = <span className="set-state"><i/>{m.state === 'failed' ? m.reason ?? 'Download failed' : 'Not downloaded'}</span>;
   if (!offerDownload) { return status; }
   const action = m.state === 'failed' ? 'retry' : 'download';
   return (
@@ -608,7 +609,7 @@ export function SkillEngineRow({ skillId, engine }: { skillId: string; engine: E
   if (!status) { return skills.error ? <Failed error={skills.error} retry={() => void settings.getState().loadSkills()} /> : <Reading />; }
   if (status.state === 'loaded') { return <span className="kb-status kb-status--ok"><Icon name="check" size={13} />Loaded</span>; }
   if (status.state === 'off') { return <span className="kb-status kb-status--off">Off</span>; }
-  return <span className="kb-status kb-status--warn"><Icon name="warning" size={13} />{status.reason ?? 'Not loaded'}</span>;
+  return <span className="set-state"><i/>{status.reason ?? 'Not loaded'}</span>;
 }
 
 /** Background search for connections: switched on only after an explicit "Allow" (W2 §2.5). */

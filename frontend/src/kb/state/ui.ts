@@ -15,7 +15,7 @@ export interface AddMaterialPreset {
   rejected?: Array<string>;
 }
 
-export type SettingsSection = 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';
+export type SettingsSection = 'local' | 'lang' | 'window' | 'conn' | 'models' | 'rec' | 'wiki' | 'skills' | 'me' | 'storage' | 'privacy' | 'look' | 'about' | 'search';
 
 /**
  * Transient UI state of the window (not persisted): what is open right now.
@@ -70,7 +70,7 @@ export function createUiStore(): UiStore {
   return createStore<UiState>()((set) => ({
     ...createNavSlice(set),
     settingsOpen: false,
-    settingsSection: 'look',
+    settingsSection: 'conn',
     librarySetupOpen: false,
     addMaterialOpen: false,
     addMaterialPreset: null,

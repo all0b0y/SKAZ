@@ -196,9 +196,9 @@ describe('Agent checks in the window', () => {
 
     vi.setSystemTime(Date.now() + AUTO_CHECK_MIN_MS + 1000);
     await user.keyboard('{Meta>},{/Meta}');
-    const settings = await screen.findByRole('dialog', { name: 'Settings' });
+    const settings = await screen.findByRole('region', { name: 'Settings' });
     await waitFor(() => expect(checks()).toBe(9));
-    await user.click(within(within(settings).getByRole('navigation')).getByRole('button', { name: /^Accounts & keys/ }));
+    await user.click(within(within(settings).getByRole('navigation')).getByRole('button', { name: /^Agents & models/ }));
     const row = await waitFor(() => {
       const el = settings.querySelector<HTMLElement>('.kb-agentrow[data-engine="codex"]');
       if (!el) { throw new Error('no agent row yet'); }

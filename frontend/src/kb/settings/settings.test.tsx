@@ -7,7 +7,7 @@ import { ROWS, searchRows } from './schema';
 
 const openWithShortcut = async () => {
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 
 describe('Settings window', () => {
@@ -18,7 +18,7 @@ describe('Settings window', () => {
     await user.click(dialog.getByRole('button', { name: 'Appearance' }));
     const base = within(dialog.getByRole('radiogroup', { name: 'Base' }));
     const paper = base.getByRole('radio', { name: 'Paper' });
-    expect(paper.querySelector('.kb-swatch--base')).toHaveAttribute('data-base', 'paper');
+    expect(paper.querySelector('.set-sw__c')).toHaveAttribute('data-base', 'paper');
     await user.click(paper);
     expect(storedPrefs()).toMatchObject({ base: 'paper' });
     await user.click(dialog.getByRole('button', { name: /^Wiki/ }));
@@ -39,13 +39,13 @@ describe('Settings window', () => {
     expect(within(nav).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Connections', 'Work', 'App']);
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
       // 0.3.1 H3 (variant B): Tools in Work, after Wiki; N6: Me («Я») after Tools; N7: Search last.
-      'Accounts & keys', 'Models', 'Recording & speech', 'Wiki', 'Tools', 'Me', 'Storage', 'Privacy', 'Appearance', 'About', 'Search',
+      'Agents & models', 'On this computer', 'Defaults', 'Recording & speech', 'Wiki', 'Tools', 'ME Graph', 'Storage', 'Privacy', 'Appearance', 'Language', 'Window', 'About', 'Search',
     ]);
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument());
     const gear = screen.getByRole('button', { name: /^Settings/ });
     await user.click(gear);
-    expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Settings' })).toBeInTheDocument();
   });
 
   it('search finds rows across sections and switching section clears it', async () => {
@@ -57,18 +57,18 @@ describe('Settings window', () => {
     await user.type(search, 'dark');
     expect(within(dialog).getByRole('heading', { name: 'Search' })).toBeInTheDocument();
     expect(within(dialog).getByRole('region', { name: 'Appearance' })).toBeInTheDocument();
-    expect(within(dialog).getByText('Theme')).toBeInTheDocument();
+    expect(within(dialog).getByRole('group', {name:'Theme'})).toBeInTheDocument();
     await user.clear(search);
     await user.type(search, 'zzzz');
     expect(within(dialog).getByText('No settings match “zzzz”.')).toBeInTheDocument();
     // Escape in the search clears it first; the window stays open.
     await user.keyboard('{Escape}');
     expect(search).toHaveValue('');
-    expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
-    await user.type(search, 'key');
-    await user.click(within(dialog).getByRole('button', { name: 'Storage' }));
+    expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
+    await user.type(search, 'storage');
+    await user.click(within(within(dialog).getByRole('navigation',{name:'Settings sections'})).getAllByRole('button', { name: /Storage/ })[0]!);
     expect(search).toHaveValue('');
-    expect(within(dialog).getByRole('heading', { name: 'Storage', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Storage', level: 1 })).toBeInTheDocument();
   });
 
   it('the search table covers every row and matches synonyms', () => {
@@ -120,7 +120,7 @@ describe('Settings window', () => {
     const user = userEvent.setup();
     renderKb({ world: without(baseWorld()) });
     const dialog = await openWithShortcut();
-    await user.click(within(dialog).getByRole('button', { name: 'Models' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Defaults' }));
     // The wiki/decision/recognition-check reads fail on this backend: each says so with a retry
     // instead of a fake choice (B20: the recognition check has its route now, so no "Not connected yet").
     await waitFor(() => expect(within(dialog).getAllByText(/Couldn’t read/).length).toBeGreaterThanOrEqual(3));
@@ -135,9 +135,9 @@ describe('Settings window', () => {
     renderKb({ world: unconfiguredWorld() });
     expect(await screen.findByTestId('settings-dot')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Settings/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('region', { name: 'Settings' });
     // The gear opens the section with the problem.
-    expect(within(dialog).getByRole('heading', { name: 'Storage', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Storage', level: 1 })).toBeInTheDocument();
     const storage = within(dialog).getByRole('button', { name: /Storage/ });
     expect(within(storage).getByRole('img', { name: 'Needs attention' })).toBeInTheDocument();
     expect(within(dialog).getByRole('status')).toHaveTextContent('The library isn’t connected.');

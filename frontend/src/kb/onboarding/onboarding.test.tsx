@@ -124,7 +124,7 @@ describe('First launch', () => {
     fireEvent.keyDown(window, { key: ',', metaKey: true });
     await new Promise((r) => { setTimeout(r, 50); });
     expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument();
     expect(dialog).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Welcome to SKAZ' })).toBe(dialog);
   });

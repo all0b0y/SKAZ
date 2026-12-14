@@ -10,7 +10,7 @@ import { searchSettingsStore, siteOf, sitesShort } from './sites';
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 type Call = { method: string; path: string; body?: unknown };
 const lastPut = (calls: Array<Call>) => {

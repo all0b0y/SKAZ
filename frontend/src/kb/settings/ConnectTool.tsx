@@ -56,11 +56,11 @@ export function ConnectTool({ kind, check, connect, added, close }: Props) {
           </section>
         ) : (
           <>
-            <label>{mcp ? 'Command or URL' : 'Skill source URL'}
+            <div className="s51-form"><label><span>{mcp ? 'Command or URL' : 'Skill source URL'}</span>
               <input autoFocus spellCheck={false} value={source} disabled={busy} onChange={event => {
                 setSource(event.currentTarget.value); setError('');
               }} placeholder={mcp ? 'npx zotero-mcp  ·  https://mcp.example.com/sse' : 'https://example.com/SKILL.md'} />
-            </label>
+            </label></div>
             {!mcp && <Button size="sm" disabled={busy} onClick={() => void submit(null)}>Choose SKILL.md…</Button>}
           </>
         )}
@@ -68,7 +68,7 @@ export function ConnectTool({ kind, check, connect, added, close }: Props) {
           ? 'SKAZ asks the server for its tools. Each chat still asks before a tool acts.'
           : 'Skills do not grant permissions or run bundled scripts.'}</p>
         {error && <p role="alert">{error}</p>}
-        <footer>
+        <footer className="dialog__foot">
           {ticket && <Button disabled={busy} onClick={() => setTicket(undefined)}>Change source</Button>}
           <Button variant="quiet" disabled={busy} onClick={close}>Cancel</Button>
           <Button type="submit" variant="fill" busy={busy} disabled={busy || (!ticket && !source.trim())}>

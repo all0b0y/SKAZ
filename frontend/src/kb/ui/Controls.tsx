@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { springEasing } from './ActiveTab';
 import { useMotionLevel } from './motionLevel';
@@ -26,7 +26,10 @@ export interface SwitchProps {
  * At motion «full» the knob stretches while it travels (14 → 20 → 14 px, anchored on the near edge,
  * 0.3 s); at «calm» it is the plain CSS slide, at «off» the colour changes at once.
  */
+export const PaperControls = createContext(false);
+
 export function Switch({ checked, onChange, label, disabled = false, describedBy }: SwitchProps) {
+  const paper=useContext(PaperControls);
   const level = useMotionLevel();
   const knob = useRef<HTMLSpanElement | null>(null);
   const was = useRef(checked);
@@ -56,10 +59,10 @@ export function Switch({ checked, onChange, label, disabled = false, describedBy
       aria-label={label}
       aria-describedby={describedBy}
       disabled={disabled}
-      className={`kb-switch${checked ? ' is-on' : ''}`}
+      className={paper?'switch':`kb-switch${checked ? ' is-on' : ''}`}
       onClick={() => onChange(!checked)}
     >
-      <span ref={knob} className="kb-switch__knob" aria-hidden="true" />
+      {!paper&&<span ref={knob} className="kb-switch__knob" aria-hidden="true" />}
     </button>
   );
 }
@@ -83,6 +86,7 @@ export interface SegmentedProps<T extends string> {
 
 /** One-of-N choice (radiogroup). Arrow keys move and select, like native radios. */
 export function Segmented<T extends string>({ value, options, onChange, label, disabled = false, size = 'md' }: SegmentedProps<T>) {
+  const paper=useContext(PaperControls);
   const level = useMotionLevel();
   const group = useId();
   const buttons = useRef(new Map<T, HTMLButtonElement>());
@@ -131,7 +135,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
     buttons.current.get(next.value)?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={`kb-seg kb-seg--${size}`}>
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={paper ? label==='Base'?'set-sw':label==='Accent'?'set-sw set-sw--ac':'seg set-seg' : `kb-seg kb-seg--${size}`}>
       {options.map((o) => {
         const selected = o.value === value;
         return (
@@ -145,15 +149,15 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
             aria-label={o.name}
             tabIndex={(enabled.some((option) => option.value === value) ? selected : o.value === enabled[0]?.value) ? 0 : -1}
             disabled={disabled || o.disabled}
-            className={`kb-seg__opt${selected ? ' is-on' : ''}`}
+            className={paper?undefined:`kb-seg__opt${selected ? ' is-on' : ''}`}
             onClick={() => onChange(o.value)}
             onKeyDown={(event) => {
               if (event.key === 'ArrowRight' || event.key === 'ArrowDown') { event.preventDefault(); move(1, o.value); }
               if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') { event.preventDefault(); move(-1, o.value); }
             }}
           >
-            {selected && <span ref={ind} className="kb-seg__ind" aria-hidden="true" />}
-            <span className="kb-seg__text">{o.label}</span>
+            {!paper&&selected && <span ref={ind} className="kb-seg__ind" aria-hidden="true" />}
+            {paper?o.label:<span className="kb-seg__text">{o.label}</span>}
           </button>
         );
       })}

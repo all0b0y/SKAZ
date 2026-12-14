@@ -7,7 +7,7 @@ import { chatWorld } from '../test/fixtures';
 const openSettings = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
-  return screen.findByRole('dialog', { name: 'Settings' });
+  return screen.findByRole('region', { name: 'Settings' });
 };
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
@@ -69,7 +69,7 @@ describe('Settings → Tools → Skills', () => {
     expect(work?.contains(tools)).toBe(true);
     expect(tools).toBeInTheDocument();
     await user.click(within(nav).getByRole('button', { name: 'Tools' }));
-    await user.click(within(dialog).getByRole('tab', { name: /^Skills/ }));
+    expect(within(dialog).getByRole('region', { name: 'Skills' })).toBeVisible();
     await user.click(await within(dialog).findByRole('button', { name: 'Details' }));
     expect(within(dialog).getByRole('heading', { name: 'Tools', level: 3 })).toBeInTheDocument();
     expect(dialog).toHaveTextContent(
@@ -80,7 +80,7 @@ describe('Settings → Tools → Skills', () => {
     expect(humanizer).toHaveTextContent('Writes like a person: no filler, no AI tells. Used only in ordinary chat replies, not wiki processing, cards or tests. Quotes from sources are never changed.');
     expect(humanizer).toHaveTextContent('v3.1.0 · MIT · github.com/blader/humanizer');
     expect(await within(humanizer).findByRole('switch', { name: 'Humanizer' })).toBeChecked();
-    expect(within(dialog).getByRole('tabpanel')).toContainElement(humanizer);
+    expect(within(dialog).getByRole('region', { name: 'Skills' })).toContainElement(humanizer);
     const applies = within(dialog).getByRole('region', { name: 'Applies to' });
     expect(await within(row(applies, 'Codex')).findByText('Loaded')).toBeInTheDocument();
     expect(within(row(applies, 'Claude Code')).getByText('Loaded')).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('Settings → Tools → Skills', () => {
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
     await user.click(within(dialog).getByRole('button', { name: 'Tools' }));
-    await user.click(within(dialog).getByRole('tab', { name: /^Skills/ }));
+    expect(within(dialog).getByRole('region', { name: 'Skills' })).toBeVisible();
     await user.click(await within(dialog).findByRole('button', { name: 'Details' }));
     const toggle = await within(row(dialog, 'Humanizer')).findByRole('switch', { name: 'Humanizer' });
     await user.click(toggle);
@@ -118,7 +118,7 @@ describe('Settings → Tools → Skills', () => {
     const world = fake.world;
     const dialog = await openSettings();
     await user.click(within(dialog).getByRole('button', { name: 'Tools' }));
-    await user.click(within(dialog).getByRole('tab', { name: /^Skills/ }));
+    expect(within(dialog).getByRole('region', { name: 'Skills' })).toBeVisible();
     await user.click(await within(dialog).findByRole('button', { name: 'Details' }));
     const hermes = () => row(within(dialog).getByRole('region', { name: 'Applies to' }), 'Hermes Agent');
     expect(await within(hermes()).findByText('Hermes Agent is not installed.')).toBeInTheDocument();
