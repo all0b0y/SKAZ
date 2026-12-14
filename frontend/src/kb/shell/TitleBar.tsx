@@ -14,6 +14,7 @@ export function TitleBar({ materialActionsInSidebar = false, compactSide }: { ma
   const sideOpen = compactSide?.open ?? savedOpen;
   const ready = useLibrary((s) => s.library?.state === 'ready');
   const setAddOpen = useUi((s) => s.setAddMaterialOpen);
+  const search = useUi((s) => s.setSearchOpen);
   return (
     <header className="kb-titlebar" data-testid="titlebar">
       <div className="kb-titlebar__group">
@@ -29,6 +30,8 @@ export function TitleBar({ materialActionsInSidebar = false, compactSide }: { ma
         />
       </div>
       <div className="kb-titlebar__drag" />
+      <button type="button" className="kb-find" aria-label="Search or ask" aria-haspopup="dialog"
+        onClick={() => search(true)}><Icon name="search" size={14} /><span>Search or ask</span><kbd>⌘K</kbd></button>
       {!materialActionsInSidebar && <div className="kb-titlebar__group">
         <RecordControls />
         <Tooltip text={ready ? 'Add files, links or text' : 'Connect the library first'} describes>

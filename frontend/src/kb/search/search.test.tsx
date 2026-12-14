@@ -79,7 +79,7 @@ describe('⌘K', () => {
     }
   });
 
-  it('⌘K and the rail button open it; sections with counts, three per section in All, matches marked', async () => {
+  it('[feature:shell.palette] ⌘K and the rail button open it; sections with counts, three per section in All, matches marked', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const dialog = await openK();
@@ -268,4 +268,18 @@ describe('⌘K', () => {
       ['f-m-docx-1', 'pdf'],
     ]);
   });
+});
+
+it('[feature:shell.palette] opens from the title bar, previews library suggestions and jumps to a page', async () => {
+  const user = userEvent.setup();
+  const { services, fake } = renderKb({ world: chatWorld() });
+  await user.click(await screen.findByRole('button', { name: 'Search or ask' }));
+  const palette = within(await screen.findByRole('dialog', { name: 'Search' }));
+  const first = fake.world.pages[0]!;
+  const row = (await palette.findByText(first.title, { selector: '.kb-search__title' })).closest('[role=option]')!;
+  await user.hover(row);
+  expect(row).toHaveAttribute('aria-selected', 'true');
+  expect(document.querySelector('.kb-search__preview')).toHaveTextContent(first.title);
+  await user.click(row);
+  expect(openTarget(services.ui.getState())).toMatchObject({ type: 'page', id: first.id });
 });

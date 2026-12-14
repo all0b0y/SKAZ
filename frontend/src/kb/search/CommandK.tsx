@@ -17,8 +17,10 @@ import { disabledModelReason } from '../state/modelAvailability';
 import { AgentPicker } from '../composer/AgentPicker';
 import { useAgentChoice } from '../composer/Composer';
 import { AgentFix } from '../chat/AgentFix';
+import { useLoad } from '../document/useLoad';
+import type { SettingsSection } from '../state/ui';
 
-export type Tab = 'all' | 'wiki' | 'materials' | 'chats';
+export type Tab = 'all' | 'wiki' | 'materials' | 'chats' | 'study' | 'settings';
 
 export interface Hit {
   key: string;
@@ -28,7 +30,7 @@ export interface Hit {
   titleParts?: KbSearchResults['materials'][number]['snippet'];
   snippet: KbSearchResults['blocks'][number]['snippet'] | null;
   meta: string;
-  open: { doc: DocRef } | { chat: string };
+  open: { doc: DocRef } | { chat: string } | { run: () => void };
 }
 
 const PAGE_ICON = new Map<string, IconName>([['concept', 'concept'], ['note', 'note'], ['analysis', 'analysis'], ['folder', 'folder']]);
@@ -80,8 +82,14 @@ export function toHits(res: KbSearchResults | null, chats: Array<KbChatSummary> 
   return out;
 }
 
-const SECTION_LABEL: Record<Exclude<Tab, 'all'>, string> = { wiki: 'Wiki', materials: 'Materials', chats: 'Chats' };
-const TABS: Array<Tab> = ['all', 'wiki', 'materials', 'chats'];
+const SECTION_LABEL: Record<Exclude<Tab, 'all'>, string> = {
+  wiki: 'Wiki', materials: 'Materials', chats: 'Chats', study: 'Study', settings: 'Settings',
+};
+const SETTINGS: Array<[SettingsSection, string]> = [
+  ['conn', 'Agents and providers'], ['rec', 'Recording and speech'], ['skills', 'Tools and skills'],
+  ['look', 'Appearance'], ['privacy', 'Privacy'], ['me', 'ME Graph'], ['wiki', 'Wiki'],
+];
+const TABS: Array<Tab> = ['all', 'wiki', 'materials', 'study', 'chats', 'settings'];
 const PER_SECTION = 3;
 
 /**
@@ -90,7 +98,7 @@ const PER_SECTION = 3;
  * last row. Searches `/kb/search` and `/kb/chats?q=` together.
  */
 export function CommandK() {
-  const { client, ui, chats, bridge } = useServices();
+  const { client, ui, chats, bridge, prefs, recording } = useServices();
   const defaultChoice = useAgentChoice(null);
   const [askChoice, setAskChoice] = useState<AgentChoice | null>(null);
   const choice = askChoice ?? defaultChoice;
@@ -151,28 +159,74 @@ export function CommandK() {
     return () => { live = false; window.clearTimeout(t); };
   }, [bridge.bbChat, client, searchText, open]);
 
-  const hits = useMemo(() => toHits(res, chatHits), [res, chatHits]);
+  const [recent, remember] = useState<string[]>([]);
+  const suggestions = useLoad(open && !searchText ? 'suggestions' : null, () =>
+    client.call('GET /kb/mentions', { query: { limit: 4 } }));
+  const hits = useMemo(() => toHits(res, chatHits).map((hit): Hit => {
+    if (!('doc' in hit.open) || hit.open.doc.type !== 'page') { return hit; }
+    const id = hit.open.doc.id;
+    const kind = res?.pages.find((p) => p.id === id)?.kind ?? res?.blocks.find((b) => b.page_id === id)?.page_kind;
+    return kind === 'deck' || kind === 'test' ? { ...hit, section: 'study', meta: kind } : hit;
+  }), [res, chatHits]);
+  const shortcuts: Hit[] = [];
+  const command = (title: string, section: Hit['section'], meta: string, run: () => void, icon: IconName) => {
+    shortcuts.push({ key: 'jump-' + title, title, section, icon, snippet: null, meta, open: { run } });
+  };
+  if (!searchText) {
+    for (const q of recent) { command(q, 'chats', 'Recent search', () => setQ(q), 'search'); }
+    command('New chat', 'chats', 'Start with your focus', () => {
+      chats.getState().open(null); prefs.getState().set({ section: 'chats' }); ui.getState().showCenter('chat');
+    }, 'newChat');
+    command('Due cards', 'study', 'Study', () => prefs.getState().set({ section: 'study', sideOpen: true }), 'deck');
+    command('Decisions waiting', 'chats', 'Inbox', () => prefs.getState().set({ section: 'notifications', sideOpen: true }), 'bell');
+    command('Record a lecture', 'materials', 'Save to Materials', () => void recording.getState().start(), 'mic');
+    for (const p of suggestions.state.value?.pages ?? []) {
+      shortcuts.push({ key: 'page-' + p.id, title: p.title, section: p.kind === 'deck' || p.kind === 'test' ? 'study' : 'wiki',
+        snippet: null, meta: p.kind, icon: 'wiki', open: { doc: { type: 'page', id: p.id } } });
+    }
+    for (const m of suggestions.state.value?.materials ?? []) {
+      shortcuts.push({ key: 'material-' + m.id, title: m.title, section: 'materials', snippet: null, meta: 'Material',
+        icon: 'materials', open: { doc: { type: 'material', id: m.id } } });
+    }
+  }
+  if (tab === 'settings' || searchText) {
+    for (const [section, title] of SETTINGS) {
+      if (title.toLowerCase().includes(searchText.toLowerCase())) {
+        command(title, 'settings', 'Settings', () => ui.getState().openSettings(section), 'settings');
+      }
+    }
+  }
+  const results = [...hits, ...shortcuts];
   const counts: Record<Tab, number> = {
-    wiki: res?.counts?.wiki ?? hits.filter((h) => h.section === 'wiki').length,
+    wiki: Math.max(0, (res?.counts?.wiki ?? hits.filter((h) => h.section === 'wiki' || h.section === 'study').length)
+      - hits.filter((h) => h.section === 'study').length),
+    study: hits.filter((h) => h.section === 'study').length,
+    settings: shortcuts.filter((h) => h.section === 'settings').length,
     materials: res?.counts?.materials ?? hits.filter((h) => h.section === 'materials').length,
     chats: chatHits?.length ?? 0,
     all: 0,
   };
-  counts.all = counts.wiki + counts.materials + counts.chats;
+  counts.all = counts.wiki + counts.materials + counts.chats + counts.study + counts.settings;
   const capped = (tabName: Tab) => tabName === 'all'
     ? counts.wiki >= 1000 || counts.materials >= 1000
     : tabName !== 'chats' && counts[tabName] >= 1000;
   const shown = tab === 'all'
-    ? (['wiki', 'materials', 'chats'] as const).flatMap((s) => hits.filter((h) => h.section === s).slice(0, PER_SECTION))
-    : hits.filter((h) => h.section === tab);
+    ? searchText ? TABS.slice(1).flatMap((s) => results.filter((h) => h.section === s).slice(0, PER_SECTION)) : shortcuts
+    : results.filter((h) => h.section === tab);
   const query = q.trim();
-  const rows = query ? shown.length + 1 : 0; // + "Ask agent"
+  const rows = shown.length + Number(Boolean(query));
   // Late-arriving sections may insert rows ahead of the current keyboard selection.
   const active = activeKey === 'ask' ? shown.length : Math.max(0, shown.findIndex((h) => h.key === activeKey));
   const setActive = (index: number) => setActiveKey(shown[index]?.key ?? 'ask');
 
   const close = () => { askGeneration.current++; ui.getState().setSearchOpen(false); };
   const openHit = (hit: Hit) => {
+    if ('run' in hit.open) {
+      if (hit.meta !== 'Recent search') { close(); }
+      hit.open.run();
+      return;
+    }
+    if (query) { remember((items) => [query, ...items.filter((v) => v !== query)].slice(0, 3)); }
     close();
     if ('chat' in hit.open) {
       chats.getState().open(hit.open.chat);
@@ -250,7 +304,7 @@ export function CommandK() {
           <Icon name="search" size={16} />
           <input ref={inputRef} className="kb-search__input" type="text" maxLength={500} role="combobox" aria-expanded={rows > 0} aria-controls={listId}
             aria-activedescendant={rows ? `${listId}-${active}` : undefined} aria-label="Search the wiki, materials and chats"
-            placeholder="Search the wiki, materials and chats" readOnly={asking} value={q}
+            placeholder="Search the library — or ask it" readOnly={asking} value={q}
             onChange={(e) => { setQ(e.target.value); setAskError(null); }} />
           <kbd className="kb-kbd">esc</kbd>
         </div>
@@ -262,8 +316,9 @@ export function CommandK() {
             </button>
           ))}
         </div>
+        <div className="kb-search__panes">
         <div className="kb-search__results">
-          {!query && <p className="kb-search__hint">Type to search. Enter opens, ⌘Enter asks the agent.</p>}
+          {!query && <p className="kb-search__hint">{recent.length && tab === 'all' ? 'Recent' : 'Jump to'}</p>}
           {query && error && <p className="kb-inline-error kb-inline-error--flat" role="alert">Search: {error}</p>}
           {/* L1: a failing full-text index is not "nothing found": say so, the titles still match. */}
           {query && res?.degraded && !error && (
@@ -274,7 +329,7 @@ export function CommandK() {
           {query && !loading && answered === query && shown.length === 0 && !error && !res?.degraded && <p className="kb-search__hint">Nothing found for “{query}”.</p>}
           <ul id={listId} role="listbox" aria-label="Results" className="kb-search__list">
             {shown.map((h, i) => {
-              const head = tab === 'all' && h.section !== shown[i - 1]?.section ? h.section : null;
+              const head = query && tab === 'all' && h.section !== shown[i - 1]?.section ? h.section : null;
               return (
                 <li key={h.key} role="presentation">
                   {head && (
@@ -323,6 +378,12 @@ export function CommandK() {
               buttonText: askChoice ? (agent?.models.find((m) => m.id === askChoice.model)?.name ?? agent?.name ?? 'Choose another agent')
                 : 'Choose another agent', buttonEngine: askChoice?.engine ?? null, testId: 'search-agent-picker' }} />
           )}
+        </div>
+        <div className="kb-search__preview" aria-hidden="true">
+          <p>{shown[active]?.meta || 'Ask your library'}</p>
+          <strong>{shown[active]?.title ?? query}</strong>
+          {shown[active]?.snippet && <p><Snippet parts={shown[active]!.snippet!} /></p>}
+        </div>
         </div>
         <footer className="kb-search__keys" aria-hidden="true">
           <span><kbd className="kb-kbd">↑↓</kbd>choose</span>
