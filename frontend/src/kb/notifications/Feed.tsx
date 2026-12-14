@@ -170,7 +170,7 @@ export function NotificationsFeed() {
       </header>
       {items.length > 0 && <Digest decisions={pending.length} updates={updates} />}
       <div className="nb-tabs"><div className="tabs" role="tablist" aria-label="Show">
-        {(['all','decide','updates'] as const).map((id,i)=><button type="button" role="tab" key={id} aria-selected={id===filter}
+        {(['all','decide','updates'] as const).map((id,i)=><button type="button" role="tab" key={id} aria-label={id === 'decide' && pending.length ? 'Decisions ' + pending.length : undefined} aria-selected={id===filter}
           tabIndex={id===filter?0:-1} onClick={()=>setFilter(id)} onKeyDown={e=>{
             const j=e.key==='ArrowRight'?(i+1)%3:e.key==='ArrowLeft'?(i+2)%3:e.key==='Home'?0:e.key==='End'?2:-1;
             if(j>=0){e.preventDefault();const el=e.currentTarget.parentElement?.querySelectorAll('button')[j];el?.focus();el?.click();}
