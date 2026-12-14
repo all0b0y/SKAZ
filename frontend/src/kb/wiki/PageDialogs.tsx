@@ -57,25 +57,35 @@ export function RenamePageDialog({ page, open, onClose, onDone }: {
 }
 
 function DeleteSummary({ preview }: { preview: KbPageDeletePreview }) {
+  const wikiPage = preview.page.kind !== 'deck' && preview.page.kind !== 'test';
+  const subject = preview.page.kind === 'note' ? 'The note' : 'The page';
   const inNotes = preview.linking_pages.reduce((n, p) => n + p.in_your_notes, 0);
   return (
     <div className="kb-delprev">
+      {wikiPage && <p>{subject} is deleted with its history. This can’t be undone.</p>}
       <ul className="kb-delprev__list">
-        <li>{preview.links_unlinked === 0 ? 'No other page links here.'
-          : <><b>{plural(preview.links_unlinked, 'link')}</b> to this page {preview.links_unlinked === 1 ? 'is' : 'are'} removed; the words stay.</>}</li>
-        {inNotes > 0 && <li>{inNotes === 1 ? 'One of them is in your own note: it keeps its text.' : `${inNotes} of them are in your own notes: they keep their text.`}</li>}
-        {preview.user_notes > 0 && (
-          <li><b>{preview.user_notes === 1 ? 'Your note on this page' : `Your ${preview.user_notes} notes on this page`}</b> {preview.user_notes === 1 ? 'is' : 'are'} deleted with it.</li>
-        )}
-        <li>{preview.sources.length === 0 ? 'No materials are touched.'
+        <li><b>Deleted</b>
+          <span>{subject}{wikiPage && ' and its history'}
+            {preview.user_notes > 0 && (preview.user_notes === 1 ? ', including your note on it' : `, including your ${preview.user_notes} notes on it`)}.</span>
+        </li>
+        <li><b>Links removed</b>
+          <div>
+            <p>{preview.links_unlinked === 0 ? 'No other page links here.'
+            : <><b>{plural(preview.links_unlinked, 'link')}</b> to this page {preview.links_unlinked === 1 ? 'is' : 'are'} removed; the words stay.</>}</p>
+            {inNotes > 0 && <p>{inNotes === 1 ? 'One link is in your own note.' : `${inNotes} links are in your own notes.`}</p>}
+            {preview.linking_pages.length > 0 && <div className="kb-chips">{preview.linking_pages.map((p) => <PageChip key={p.page.id} page={p.page} />)}</div>}
+          </div>
+        </li>
+        <li><b>Stays</b>
+          <span>{preview.sources.length === 0 ? 'No materials are touched.'
           : preview.sources.length === 1 && preview.sources[0] ? `The source “${preview.sources[0].title}” stays in the library.`
-            : `Its ${preview.sources.length} sources stay in the library.`}</li>
+            : `Its ${preview.sources.length} sources stay in the library.`}
+            {preview.sources.length > 1 && <small>{preview.sources.map((s) => s.title).join(' · ')}</small>}
+          </span>
+        </li>
       </ul>
-      {preview.linking_pages.length > 0 && (
-        <div className="kb-delprev__group">
-          <p className="kb-delprev__head">Pages changed</p>
-          <div className="kb-chips">{preview.linking_pages.map((p) => <PageChip key={p.page.id} page={p.page} />)}</div>
-        </div>
+      {preview.page.kind === 'concept' && (
+        <p className="kb-modal__hint">The agent may write the page again if a new source calls for it. Your notes would not come back.</p>
       )}
     </div>
   );

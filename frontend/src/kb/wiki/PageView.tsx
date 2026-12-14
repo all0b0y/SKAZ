@@ -588,6 +588,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                 <div className="kb-wpage-actions">
                   <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
                   <IconButton label="New deck" icon="deck" onClick={() => setCreatingDeck(true)} />
+                  <IconButton label="Delete page…" icon="trash" onClick={() => setDialog('delete')} />
                   <Button size="sm" variant="outline" icon="pencil" onClick={() => setNoteOpen('edit')}>Edit my note</Button>
                   {creatingDeck && <NewDeck initial={[page]} onClose={() => setCreatingDeck(false)} />}
                 </div>

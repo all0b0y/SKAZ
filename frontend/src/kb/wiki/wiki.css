@@ -39,3 +39,14 @@
   font-size: var(--reading-prose);
   line-height: 1.55;
 }
+
+.kb-delprev .kb-delprev__list { list-style: none; padding: 0; }
+.kb-delprev .kb-delprev__list > li {
+  display: grid;
+  grid-template-columns: minmax(5rem, 0.4fr) minmax(0, 1fr);
+  border-top: 1px solid var(--kb-line);
+  gap: var(--kb-sp-12);
+  padding-block: var(--kb-sp-8);
+  overflow-wrap: anywhere;
+}
+.kb-delprev .kb-delprev__list small { display: block; color: var(--kb-muted); margin-top: var(--kb-sp-4); }

@@ -77,3 +77,19 @@ describe('Page ⋯: Rename, Delete, Show in Finder (B20)', () => {
     expect(screen.queryByRole('menuitem', { name: 'Show in Finder' })).not.toBeInTheDocument();
   });
 });
+
+it('[feature:wiki.delete] previews the loss of personal notes and history and keeps the sources', async () => {
+  const user = userEvent.setup();
+  const { doc, fake } = await openPage('p-entropy');
+  const materials = fake.world.materials.map((m) => m.id);
+  await user.click(within(doc).getByRole('button', { name: 'Delete page…' }));
+  const confirm = within(await screen.findByRole('dialog', { name: 'Delete “Entropy”?' }));
+  expect(await confirm.findByText(/deleted with its history/)).toHaveTextContent('This can’t be undone.');
+  expect(confirm.getByText(/including your 2 notes/)).toBeVisible();
+  expect(confirm.getByText('Links removed')).toBeVisible();
+  expect(confirm.getByText(/3 sources stay in the library/)).toBeVisible();
+  expect(fake.calls.some((c) => c.method === 'DELETE')).toBe(false);
+  await user.click(confirm.getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(fake.world.pages.some((p) => p.id === 'p-entropy')).toBe(false));
+  expect(fake.world.materials.map((m) => m.id)).toEqual(materials);
+});
