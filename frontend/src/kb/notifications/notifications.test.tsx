@@ -33,6 +33,29 @@ describe('Notification feed', () => {
     await user.click(screen.getByRole('switch', { name: 'Decisions' }));
     expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeVisible();
   });
+  it('[feature:notifications.feed] expands a decision, plays its source and preserves unchecked words', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.playback = { m1: { kind: 'file', file_state: 'found', url: 'skaz-media://local/m1', path: '/Lecture.mp3',
+      stills: 'not_allowed', duration_ms: 3000000, chapters: [] } };
+    const { fake } = renderKb({ world });
+    const feed = within(await openFeed(user));
+    expect(feed.getByRole('heading', { name: 'Needs you' })).toBeVisible();
+    await user.click(feed.getByRole('button', { name: '2 doubtful corrections' }));
+    const review = within(await feed.findByRole('group', { name: 'Corrections' }));
+    await user.click(review.getByRole('checkbox', { name: /Boltzmann-Adar/ }));
+    expect(fake.calls.some((r) => r.path.endsWith('/playback'))).toBe(false);
+    await user.click(review.getByRole('button', { name: 'Play at 43:20' }));
+    expect(await review.findByLabelText('Listen in context')).toHaveAttribute('src', 'skaz-media://local/m1');
+    await user.click(review.getByRole('button', { name: 'Accept 1' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/notifications/n2/resolve', body: { action: 'accept_all', text: null },
+    })));
+    expect(fake.calls).toContainEqual(expect.objectContaining({ path: '/kb/corrections/k1/keep', method: 'POST' }));
+    expect(fake.world.corrections.find((c) => c.id === 'k1')?.state).toBe('kept');
+    expect(fake.world.corrections.find((c) => c.id === 'k2')?.state).toBe('applied');
+  });
+
   it('the bell counts unread; opening the feed reads it', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });

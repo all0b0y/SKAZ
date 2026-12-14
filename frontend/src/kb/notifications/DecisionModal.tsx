@@ -206,7 +206,7 @@ function Quote({ side, citation, folder, title }: { side: string; citation: KbCi
   );
 }
 
-function Discrepancy({ notification }: { notification: KbNotification }) {
+export function Discrepancy({ notification }: { notification: KbNotification }) {
   const { payload } = notification;
   const sides = Array.isArray(payload.sides) ? payload.sides.map(readSide).filter((side) => side !== null) : [];
   const explanation = payloadText(payload, 'explanation');
@@ -283,7 +283,7 @@ function Doubtful({ payload }: { payload: Payload }) {
   );
 }
 
-function LinkFailed({ notification }: { notification: KbNotification }) {
+export function LinkFailed({ notification }: { notification: KbNotification }) {
   const { payload } = notification;
   return (
     <>
@@ -294,7 +294,7 @@ function LinkFailed({ notification }: { notification: KbNotification }) {
   );
 }
 
-function Excluded({ notification }: { notification: KbNotification }) {
+export function Excluded({ notification }: { notification: KbNotification }) {
   const { client } = useServices();
   const payload = notification.payload as { material_id?: string; material_title?: string; items?: Array<ExcludedItem> };
   const [restored, setRestored] = useState<Record<number, string>>({});

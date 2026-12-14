@@ -256,7 +256,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [r('GET /kb/notifications'), r('POST /kb/notifications/read'), r('POST /kb/notifications/{notification_id}/read'),
       r('POST /kb/notifications/{notification_id}/resolve'), r('POST /kb/notifications/{notification_id}/dismiss'),
       r('POST /kb/corrections/{correction_id}/accept'), r('GET /kb/materials/{material_id}/playback'),
-      r('GET /kb/materials/{material_id}/corrections'), r('POST /kb/corrections/{correction_id}/keep'),
+      r('GET /kb/materials/{material_id}'), r('GET /kb/materials/{material_id}/corrections'), r('POST /kb/corrections/{correction_id}/keep'),
       r('POST /kb/corrections/{correction_id}/reapply'), r('POST /kb/corrections/{correction_id}/revert'),
       r('GET /kb/materials/{material_id}/excluded'), r('POST /kb/materials/{material_id}/excluded/{seg}/restore'),
       r('POST /kb/freshness/marks/{mark_id}/act')] },

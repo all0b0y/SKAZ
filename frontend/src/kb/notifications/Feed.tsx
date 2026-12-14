@@ -9,6 +9,8 @@ import { subjectRef } from '../state/document';
 import { pendingDecisions } from '../state/notifications';
 import { kindOf, quickAction } from './kinds';
 import { NAVIGATION_ACTIONS, runNavigation } from './navigation';
+import { Discrepancy, Excluded, LinkFailed } from './DecisionModal';
+import { CorrectionReview } from './CorrectionReview';
 
 type Filter = 'all' | 'decide' | 'updates';
 
@@ -29,11 +31,28 @@ export function useOpenNotification() {
   };
 }
 
-/**
- * Notifications feed in the left panel (decision 17, variant "Feed"): by day, "Needs a decision"
- * first in the "Decide" filter, a dismiss cross, actions in place. A decision window opens only on
- * a click (decision 18), never by itself.
- */
+function Details({ item }: { item: KbNotification }) {
+  switch (item.kind) {
+    case 'doubtful_corrections': return <CorrectionReview item={item} />;
+    case 'discrepancy': return <Discrepancy notification={item} />;
+    case 'link_failed': return <LinkFailed notification={item} />;
+    case 'excluded_instruction': return <Excluded notification={item} />;
+    default: return <p>{item.body}</p>;
+  }
+}
+
+function Digest({ updates, decisions }: { updates: KbNotification[]; decisions: number }) {
+  const monday = new Date();
+  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+  monday.setHours(0, 0, 0, 0);
+  const recent = updates.filter((n) => new Date(n.created_at) >= monday);
+  const open = useOpenNotification();
+  const latest = recent.find((n) => n.subject && !n.resolved_at);
+  return <p className="kb-inbox__digest"><b>Since Monday</b> {recent.length === 1 ? '1 update' : recent.length + ' updates'}.
+    {latest && <> <button aria-label={'Latest update · ' + latest.title} onClick={() => open(latest)}>Open latest update</button>.</>}
+    {decisions > 0 && <> {decisions === 1 ? 'One thing needs' : decisions + ' things need'} your decision.</>}
+  </p>;
+}
 export function NotificationsFeed() {
   const services = useServices();
   const { notifications, bridge } = services;
@@ -46,6 +65,7 @@ export function NotificationsFeed() {
   const setFilter = useNotifications((s) => s.setFilter);
   const unread = useNotifications((s) => s.unread);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
+  const [expanded, expand] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   // Looking at the feed reads it: the bell counter goes to zero.
@@ -70,8 +90,11 @@ export function NotificationsFeed() {
   if (load !== 'ready' && items.length === 0) { return <div className="kb-side__wait"><Spinner label="Loading notifications" size="sm" /></div>; }
 
   const pending = pendingDecisions(items);
-  const shown = filter === 'decide' ? pending : filter === 'updates' ? items.filter((n) => !n.requires_action || n.resolved_at) : items;
-  const groups = groupBy(shown, (n) => dayLabel(n.created_at));
+  const updates = items.filter((n) => !n.requires_action || n.resolved_at);
+  const groups = [
+    ...(filter !== 'updates' ? [{ label: 'Needs you', items: pending }] : []),
+    ...(filter !== 'decide' ? groupBy(updates, (n) => dayLabel(n.created_at)) : []),
+  ];
 
   const quick = async (n: KbNotification, action: string) => {
     setBusy(n.id);
@@ -86,9 +109,10 @@ export function NotificationsFeed() {
   return (
     <div className="kb-side__scroll kb-feed">
       <h1>Notifications</h1>
-      <div className="kb-inbox-summary"><span>{unread} unread</span>
+      <div className="kb-inbox-summary"><span>{unread ? unread + ' unread' : 'All read'}</span>
         <Button size="sm" variant="quiet" icon="check" disabled={!unread} onClick={() => void notifications.getState().markRead()}>Mark all read</Button>
       </div>
+      {filter === 'all' && items.length > 0 && <Digest decisions={pending.length} updates={updates} />}
       <div className="kb-feed__filter">
         <Segmented<Filter> label="Show" size="sm" value={filter} onChange={setFilter} options={[
           { value: 'all', label: 'All' },
@@ -96,26 +120,32 @@ export function NotificationsFeed() {
           { value: 'updates', label: 'Updates' },
         ]} />
       </div>
-      {shown.length === 0 && (
-        <EmptyState icon="bell" title={filter === 'decide' ? 'Nothing waits for a decision' : 'Nothing needs your attention'} compact field />
-      )}
-      {groups.map((g) => (
-        <section key={g.label} aria-label={g.label}>
-          <h3 className="kb-subhead"><span className="kb-subhead__text">{g.label}</span></h3>
+      {groups.map((g, i) => (
+        <section key={g.label} aria-label={g.label} className={g.label === 'Needs you' ? 'kb-inbox__decisions' : undefined}>
+          {g.label === 'Needs you' ? <>
+            <header><h2>Needs you</h2>{pending.length > 0 && <b className="kb-count">{pending.length}</b>}
+              <span>Nothing changes until you decide</span></header>
+            {!pending.length && <p className="kb-muted">Nothing needs you</p>}
+          </> : <>
+            {i === (filter === 'all' ? 1 : 0) && <header><h2>Updates</h2>
+              <span>{updates.length === 1 ? '1 event' : updates.length + ' events'} · nothing to do</span></header>}
+            <h3 className="kb-subhead"><span className="kb-subhead__text">{g.label}</span></h3>
+          </>}
           <ul className="kb-feed__list">
             <AnimatePresence initial={false}>
               {g.items.map((n) => {
                 const k = kindOf(n);
                 const decide = n.requires_action && !n.resolved_at;
-                const qa = decide ? quickAction(n) : null;
+                const isOpen = decide && expanded === n.id;
+                const qa = decide && !(isOpen && n.kind === 'doubtful_corrections') ? quickAction(n) : null;
                 const resolvedLabel = n.resolved_at ? n.actions.find((a) => a.id === n.resolution)?.label ?? 'Decided' : null;
                 return (
                   <m.li key={n.id} layout="position" className={`kb-note${n.resolved_at ? ' is-done' : ''}`} data-kind={n.kind}
                     initial={{ opacity: 0 }} animate={{ opacity: 1, transition: SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
                     <span className={`kb-note__icon kb-tone--${k.tone}`} aria-hidden="true" />
                     <div className="kb-note__body">
-                      <button type="button" className="kb-note__main" onClick={() => open(n)}
-                        aria-label={`${decide ? 'Needs a decision: ' : ''}${n.title}`} disabled={!decide && !n.subject}>
+                      <button type="button" className="kb-note__main" onClick={() => decide ? expand(isOpen ? null : n.id) : open(n)}
+                        aria-expanded={decide ? isOpen : undefined} aria-label={n.title} disabled={!decide && !n.subject}>
                         <span className="kb-note__top">
                           <span className="kb-note__title">{n.title}</span>
                           <span className="kb-note__time">{shortTime(n.created_at)}</span>
@@ -125,10 +155,11 @@ export function NotificationsFeed() {
                       {resolvedLabel && <span className="kb-note__done"><Icon name="check" size={12} />{resolvedLabel}</span>}
                       {decide && (
                         <span className="kb-note__actions">
+                          <button type="button" className="kb-note__act is-quiet" aria-label={'Needs a decision: ' + n.title}
+                            onClick={() => open(n)}>{k.open}</button>
                           {qa && (
                             <button type="button" className="kb-note__act" disabled={busy === n.id} onClick={() => void quick(n, qa.id)}>{qa.label}</button>
                           )}
-                          <button type="button" className="kb-note__act is-quiet" onClick={() => open(n)}>{k.open}</button>
                         </span>
                       )}
                       {/* B20: a finished export opens its folder (main checks it was chosen for an export). */}
@@ -144,6 +175,7 @@ export function NotificationsFeed() {
                       {!decide && n.subject && !n.resolved_at && (
                         <span className="kb-note__actions"><button type="button" className="kb-note__act is-quiet" onClick={() => open(n)}>{k.open}</button></span>
                       )}
+                      {isOpen && <div className="kb-inbox__details"><Details item={n} /></div>}
                       {rowError?.id === n.id && <span className="kb-inline-error kb-inline-error--flat" role="alert">{rowError.text}</span>}
                     </div>
                     <button type="button" className="kb-note__x" aria-label={`Dismiss “${n.title}”`}
@@ -161,6 +193,7 @@ export function NotificationsFeed() {
           </ul>
         </section>
       ))}
+      {!updates.length && filter !== 'decide' && <EmptyState icon="bell" title="No updates" compact field />}
     </div>
   );
 }

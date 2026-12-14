@@ -2133,6 +2133,14 @@ const ROUTES: FakeRoutes = {
     }
     // Like link_failures.handle: "Delete" removes the failed material.
     const subject = (n.payload as { material_id?: string }).material_id;
+    const ids = n.payload.correction_ids;
+    if (n.kind === 'doubtful_corrections' && action.id === 'accept_all' && Array.isArray(ids)) {
+      for (const c of w.corrections) {
+        if (c.material_id === subject && c.state === 'doubtful' && ids.includes(c.id)) {
+          applyCorrection(w, c, 'accept');
+        }
+      }
+    }
     if (action.id === 'delete_material' && subject) {
       w.materials = w.materials.filter((m) => m.id !== subject);
     }
