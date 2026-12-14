@@ -47,3 +47,48 @@ async def test_deck_preview_is_saved(kb_app: Any, kb_client: httpx.AsyncClient, 
     assert [(c["question"], c["answer"]) for c in saved] == [(c["front"], c["back"]) for c in cards]
     assert saved[0]["citations"][0]["material_id"] == key
     assert saved[1]["basis"] == "source"
+
+
+@pytest.mark.parametrize("count", [None, 10])
+async def test_sparse_deck_uses_verbatim_context_without_padding(
+    kb_app: Any, kb_client: httpx.AsyncClient, count: int | None,
+) -> None:
+    """[feature:wiki.deck] Keep short facts even when they share a paragraph, including unspaced text."""
+    await kb_client.post("/kb/library", json={})
+    kb = kb_app.state.runtime.kb
+    folder = kb.create_folder("Physics")
+    text = "冰是固态的水。水在100度沸腾。"
+    material = kb.create_material(folder.id, "Water", "text", [FragmentInput(text=text)], languages=("zh",))
+    body = {"sources": [material.manifest.id], "count": count, "kind": "mix"}
+    url = "/kb/study/decks"
+    preview = await kb_client.post(f"{url}/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    cards = preview.json()["cards"]
+    assert [(c["front"], c["back"]) for c in cards] == [
+        ("什么是冰？", "固态的水"), ("水在____度沸腾。", "100"),
+    ]
+    response = await kb_client.post(url, json=body)
+    assert response.status_code == 202
+    job_id = response.json()["id"]
+    await kb_app.state.runtime.kb_wiki.jobs.wait(job_id)
+    deck = kb.pages(kind="deck")[0]
+    saved = (await kb_client.get(f"{url}/{deck.id}")).json()["cards"]
+    assert [(c["question"], c["answer"]) for c in saved] == [(c["front"], c["back"]) for c in cards]
+    assert all(c["citations"][0]["quote"] == text for c in saved)
+
+
+async def test_long_passage_keeps_its_last_fact(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:materials.cards] Text without sentence breaks still yields reviewable facts."""
+    await kb_client.post("/kb/library", json={})
+    kb = kb_app.state.runtime.kb
+    folder = kb.create_folder("Physics")
+    text = ("After holding the wire at a constant temperature and recording the signal " * 10
+            + "the measured voltage was 12 volts")
+    material = kb.create_material(folder.id, "Wire", "text", [FragmentInput(text=text)])
+    response = await kb_client.post("/kb/study/decks/preview", json={
+        "sources": [material.manifest.id], "count": None, "kind": "cloze",
+    })
+    assert response.status_code == 200, response.text
+    last = response.json()["cards"][-1]
+    assert last["back"] == "12"
+    assert last["front"].replace("____", "12") in text

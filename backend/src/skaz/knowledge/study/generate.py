@@ -12,8 +12,10 @@ from pydantic import ValidationError
 
 from ..chats.resolve import MaterialReader
 from ..errors import KnowledgeError, NotFound
-from ..ingest.checks import clean_text
+from ..ingest.checks import MIN_QUOTE_CHARS, clean_text
 from ..library.layout import STUDY_KINDS
+from ..markdown.text import normalize_text
+from ..sources.fragments import split_long
 from ..sources.guard.detector import detect_instruction
 from ..wiki.edit import readable_text
 from .checks import MAX_ITEMS, CardIn, CitationIn, Refused, check_card, clean_study_title
@@ -46,10 +48,18 @@ class Preview:
 
 
 def _sentences(text: str) -> Iterator[str]:
-    for part in re.split(r"(?<=[.!?。])\s+|[\n\r]+", text):
-        sentence = part.strip()
-        if 8 <= len(sentence) <= 650 and len(sentence.split()) >= 2 and not detect_instruction(sentence):
-            yield sentence
+    for part in re.split(r"(?<=[.!?])\s+|(?<=[。！？])|[\n\r]+", text):
+        if part.strip() and not detect_instruction(part):
+            yield from split_long(part, limit=650)
+
+
+def _evidence(statement: str, fragment: str) -> str:
+    # A short fact can occupy only part of its paragraph. Keep the neighbouring words
+    # in the verbatim citation so the same minimum evidence rule still applies.
+    if (len(normalize_text(statement)) < MIN_QUOTE_CHARS and len(fragment) <= 2000
+            and statement in fragment and not detect_instruction(fragment)):
+        return fragment
+    return statement
 
 
 def _material(reader: MaterialReader, key: str) -> Iterator[Prompt]:
@@ -58,7 +68,8 @@ def _material(reader: MaterialReader, key: str) -> Iterator[Prompt]:
         raise NotFound("This material cannot be read. Check that it is still in the library.")
     for fragment in source.fragments:
         for text in _sentences(fragment.text):
-            yield Prompt(key, text, CitationIn(material_id=key, seg=fragment.seg, quote=text))
+            ref = CitationIn(material_id=key, seg=fragment.seg, quote=_evidence(text, fragment.text))
+            yield Prompt(key, text, ref)
 
 
 def _page(reader: MaterialReader, key: str) -> Iterator[Prompt]:
@@ -75,7 +86,8 @@ def _page(reader: MaterialReader, key: str) -> Iterator[Prompt]:
                 if fragment is None:
                     continue
                 for text in _sentences(cite.quote or fragment.text):
-                    ref = CitationIn(material_id=cite.material_id, seg=cite.seg, quote=text)
+                    ref = CitationIn(material_id=cite.material_id, seg=cite.seg,
+                                     quote=_evidence(text, fragment.text))
                     yield Prompt(key, text, ref)
         elif entry.owner != "agent" or page.kind != "analysis":
             path = page.rel_path.removesuffix(".md")
@@ -85,16 +97,22 @@ def _page(reader: MaterialReader, key: str) -> Iterator[Prompt]:
 
 
 _DEFINITION = re.compile(r"^(.{1,85}?)\s+(is|are|means|refers to|—|это)\s+(.+)$", re.I)
-_NUMBER = re.compile(r"\b\d+(?:[.,]\d+)?%?")
+_NUMBER = re.compile(r"(?:\b|(?<=[\u3040-\u30ff\u3400-\u9fff]))\d+(?:[.,]\d+)?%?")
+_CHINESE_DEFINITION = re.compile(r"^([\u3400-\u9fff]{1,25}?)(?:是指|指的是|是)([^。！？]+)[。]?$")
 _TERMS = re.compile(r"[^\W\d_][\w-]+", re.UNICODE)
 
 
 def _sides(sentence: str, kind: Literal["qa", "cloze"]) -> tuple[str, str]:
+    if definition := _CHINESE_DEFINITION.fullmatch(sentence):
+        subject, meaning = definition.groups()
+        if kind == "qa":
+            return f"什么是{subject}？", meaning
+        return "____" + sentence[len(subject):], subject
     facts = list(_NUMBER.finditer(sentence))
     words = list(_TERMS.finditer(sentence))
     term = facts[0] if facts else max(words, key=lambda m: len(m.group()), default=None)
-    if term is None:
-        raise Refused("No term to review.")
+    if term is None or not any(c.isalpha() for c in sentence[:term.start()] + sentence[term.end():]):
+        raise Refused("No context for a term to review.")
     if kind == "cloze":
         return sentence[:term.start()] + "____" + sentence[term.end():], term.group()
     definition = _DEFINITION.match(sentence)
