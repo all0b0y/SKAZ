@@ -134,6 +134,7 @@ describe('Empty chat: the dither field', () => {
     world.hold = true;
     renderKb({ world });
     await within(side()).findByRole('region', { name: 'Pinned' });
+    const leave = holdLeaveTimer(LEAVE_MS);
     // Every committed DOM state between the send and the question: a MutationObserver callback runs
     // after each commit, before a later (lower-priority) render could fix it up.
     const frames: Array<{ plate: string | null; leaving: string | null; messages: string | null; field: boolean }> = [];
@@ -160,6 +161,11 @@ describe('Empty chat: the dither field', () => {
       expect(f).toMatchObject({ leaving: 'leaving', field: true, plate: null });
       expect(f.messages).toContain('kb-chat__messages--enter');
     }
+    expect(leave.count).toBeGreaterThan(0);
+    leave.end();
+    expect(field()).toBeNull();
+    expect(stage()).not.toHaveAttribute('data-fx');
+    expect(within(centre()).getByRole('article', { name: 'Your question' })).toBeInTheDocument();
   });
 
   it('a system message into an empty chat (a model switch note) removes the field without the transition', async () => {
