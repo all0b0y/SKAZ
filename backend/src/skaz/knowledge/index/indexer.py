@@ -21,6 +21,7 @@ _REBUILT = (
     "search_labels",  # label_delete maintains the external-content FTS index
     "material_keys",
     "publication_pending",
+    "card_layouts",
     "card_ranges",
     "card_heads",
     "material_access",

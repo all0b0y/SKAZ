@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbFigures, KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { useScrollTarget } from '../document/useScrollTarget';
@@ -82,17 +82,18 @@ export function DocumentReader(props: TranscriptProps & { jobs: Array<KbJob>; re
     { path: { material_id: material.id }, query: { page: 1 } }));
   // Share both the in-flight request and the result across page turns and both sides of a spread.
   // A text-only session never requests a layout. A failed listing can be retried.
-  const loadFigures = useMemo(() => {
-    let listing: Promise<KbFigures> | undefined;
-    return () => {
-      listing ??= client.call('GET /kb/materials/{material_id}/figures', { path: { material_id: material.id } })
-        .catch((error: unknown) => {
-          listing = undefined;
-          throw error;
-        });
-      return listing;
-    };
-  }, [client, material.id, material.origin?.sha256]);
+  const listing = useRef<{ key: string; result: Promise<KbFigures> }>();
+  const loadFigures = () => {
+    const key = material.id + '/' + (material.origin?.sha256 ?? '');
+    if (listing.current?.key === key) { return listing.current.result; }
+    const result = client.call('GET /kb/materials/{material_id}/figures', { path: { material_id: material.id } })
+      .catch((error: unknown) => {
+        if (listing.current?.result === result) { listing.current = undefined; }
+        throw error;
+      });
+    listing.current = { key, result };
+    return result;
+  };
   const pages = display.state.value?.page_count ?? material.fragments.at(-1)?.page ?? 1;
   const [side, setSide] = useState(false);
   const spread = view === 'book' && props.sideBySide;
