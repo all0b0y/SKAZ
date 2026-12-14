@@ -76,9 +76,13 @@ describe('Flashcards in the chat (variant C)', () => {
     expect(within(deck).getByText('3 left')).toBeInTheDocument();
     expect(within(deck).getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?');
     expect(within(deck).queryByRole('region', { name: 'Answer' })).toBeNull();
-    // Decision 14: no grade grid, no intervals; decision 15: no «Not yet» words.
-    expect(within(deck).queryByRole('group', { name: 'How well did you know it?' })).toBeNull();
-    expect(within(deck).queryByText(/Not yet|Again|Easy|next in/)).toBeNull();
+    // Before the flip, grades exist only as hidden drag stamps.
+    expect(within(deck).queryByRole('group', { name: 'How well did you remember?' })).toBeNull();
+    expect(within(deck).queryByRole('button', { name: /^(Again|Hard|Good|Easy)\b/ })).toBeNull();
+    expect(within(deck).queryByText(/Not yet|next in/)).toBeNull();
+    for (const text of ['Again', 'Good', 'Easy']) {
+      expect(within(deck).getByText(text)).toHaveAttribute('aria-hidden', 'true');
+    }
     expect(within(deck).getByRole('button', { name: 'Skip — back to the pile (→)' })).toBeInTheDocument();
     expect(within(deck).getByRole('button', { name: 'Bring back the last card (←)' })).toBeDisabled();
 
@@ -623,10 +627,12 @@ describe('The deck page (S12)', () => {
     const input = await screen.findByRole('textbox', { name: 'Message' });
     await user.click(input);
     await user.keyboard('@thermo');
-    const list = await screen.findByRole('listbox');
-    await within(list).findByText('Thermodynamics');
+    const list = await screen.findByRole('listbox', { name: 'References' });
+    const [first] = await within(list).findAllByRole('option');
     expect(within(list).getByText('Decks')).toBeInTheDocument();
-    expect(within(list).getAllByRole('option')[0]).toHaveTextContent('Thermodynamics');
+    expect(first).toHaveAttribute('aria-selected', 'true');
+    expect(first).toHaveTextContent('Thermodynamics');
+    expect(Array.from(first!.querySelectorAll('u'), (letter) => letter.textContent).join('')).toBe('Thermo');
   });
 
   it('"Make cards from this" puts the request with the page as a token into the message field', async () => {
@@ -669,7 +675,7 @@ describe('Mixed study sets with agent-knowledge provenance (#12)', () => {
     ];
     deck.total = 2;
 
-    const { user } = await openChat(/Lecture 8 — cards/, { world });
+    const { user, fake } = await openChat(/Lecture 8 — cards/, { world });
     const blockEl = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
 
     // Before flip: agent card shows Not based on your materials under the question.
@@ -718,6 +724,9 @@ describe('Mixed study sets with agent-knowledge provenance (#12)', () => {
     expect(within(agentRow).getByText('Not based on your materials')).toBeInTheDocument();
     expect(within(srcRow).queryByText('Not based on your materials')).toBeNull();
 
+    // The Good grade scheduled the agent card for later. Reopen once it is due.
+    const now = fake.world.now ? Date.parse(fake.world.now) : Date.now();
+    fake.world.now = new Date(now + 2 * 86_400_000).toISOString();
     await user.click(within(doc).getByRole('button', { name: 'Study' }));
     const panel = await screen.findByRole('complementary', { name: 'Flashcards and tests' });
     const reopenedFront = within(panel).getByRole('region', { name: 'Question' });

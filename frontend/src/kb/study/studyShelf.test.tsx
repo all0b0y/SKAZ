@@ -91,7 +91,8 @@ describe('Study section in the rail and side panel', () => {
     const user = userEvent.setup();
     renderKb({ world: worldWithTests(), prefs: { section: 'wiki' } });
     const wikiSide = await screen.findByRole('region', { name: 'Wiki' });
-    await within(wikiSide).findByRole('heading', { name: 'Sections', level: 3 });
+    expect(await within(wikiSide).findByRole('button', { name: /^All pages/ })).toBeVisible();
+    expect(await within(wikiSide).findByRole('button', { name: /^Concepts/ })).toHaveAttribute('aria-expanded', 'true');
     expect(within(wikiSide).queryByRole('heading', { name: 'Study' })).not.toBeInTheDocument();
     expect(within(wikiSide).queryByRole('button', { name: /^Decks/ })).not.toBeInTheDocument();
     expect(within(wikiSide).queryByRole('button', { name: /^Tests/ })).not.toBeInTheDocument();
@@ -130,7 +131,8 @@ describe('Study section in the rail and side panel', () => {
     const { side } = await studyPanel(baseWorld());
     expect(await within(side).findByText('No decks yet')).toBeInTheDocument();
     expect(within(side).getByText('No tests yet')).toBeInTheDocument();
-    expect(within(side).getByText(/Concepts and terms stay in the wiki/)).toBeInTheDocument();
+    expect(within(side).getByText('Ask an agent for flashcards from your materials, then “Save to Study” in the block.')).toBeVisible();
+    expect(within(side).getByText('Ask an agent for a test from your materials, then “Save to Study” in the block.')).toBeVisible();
   });
 
   it('an archived test shows why it was archived and is brought back from its fold to the active list', async () => {

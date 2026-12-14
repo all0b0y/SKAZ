@@ -36,7 +36,8 @@ describe('Settings window', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     const dialog = await openWithShortcut();
     const nav = within(dialog).getByRole('navigation', { name: 'Settings sections' });
-    expect(within(nav).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Connections', 'Work', 'App']);
+    expect(within(nav).getByRole('heading', { level: 2, name: 'Settings' })).toBeVisible();
+    expect(within(nav).getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Connections', 'Work', 'App']);
     expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
       // 0.3.1 H3 (variant B): Tools in Work, after Wiki; N6: Me («Я») after Tools; N7: Search last.
       'Agents & models', 'On this computer', 'Defaults', 'Recording & speech', 'Wiki', 'Tools', 'ME Graph', 'Storage', 'Privacy', 'Appearance', 'Language', 'Window', 'About', 'Search',
@@ -130,16 +131,18 @@ describe('Settings window', () => {
     expect(within(dialog).queryAllByRole('switch')).toHaveLength(0);
   });
 
-  it('a library problem is the only coloured spot: banner in Storage, dot on the section and the gear', async () => {
+  it('a library problem flags the gear and Storage in the section picker and opens its banner', async () => {
     const user = userEvent.setup();
     renderKb({ world: unconfiguredWorld() });
-    expect(await screen.findByTestId('settings-dot')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^Settings/ }));
+    const gear = await screen.findByRole('button', { name: /^Settings/ });
+    await waitFor(() => expect(gear.querySelector('.kb-wait')).toBeInTheDocument());
+    await user.click(gear);
     const dialog = await screen.findByRole('region', { name: 'Settings' });
     // The gear opens the section with the problem.
     expect(within(dialog).getByRole('heading', { name: 'Storage', level: 1 })).toBeInTheDocument();
-    const storage = within(dialog).getByRole('button', { name: /Storage/ });
-    expect(within(storage).getByRole('img', { name: 'Needs attention' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Storage' })).toHaveAttribute('aria-current', 'true');
+    const picker = within(dialog).getByRole('combobox', { name: 'Settings section' });
+    expect(within(picker).getByRole('option', { name: 'Storage · needs attention', selected: true })).toBeInTheDocument();
     expect(within(dialog).getByRole('status')).toHaveTextContent('The library isn’t connected.');
   });
 });
