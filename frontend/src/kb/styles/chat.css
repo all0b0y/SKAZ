@@ -441,6 +441,18 @@
   background: var(--kb-bg);
   container-type: inline-size;
 }
+.kb-chat-queue, .kb-queue-hint {
+  width: min(calc(100% - 48px), 44rem);
+  margin: 0 auto 8px;
+  font-size: var(--t-sm);
+  color: var(--kb-muted);
+}
+.kb-chat-queue { border: 1px solid var(--kb-line); border-radius: 14px; padding: 6px 12px; }
+.kb-chat-queue > button, .kb-chat-queue li { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; }
+.kb-chat-queue > button { cursor: pointer; padding-block: 4px; }
+.kb-chat-queue span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-chat-queue b, .kb-chat-queue li { color: var(--kb-text); }
+.kb-chat-queue ol { max-height: 25vh; overflow: auto; padding: 0; }
 .kb-popover.kb-chat-skills { display: grid; gap: 12px; padding: 14px; font-size: var(--t-sm); }
 .kb-chat-skills__head, .kb-chat-skills footer, .kb-chat-skills__rows > div, .kb-chat-skills dd {
   display: flex;

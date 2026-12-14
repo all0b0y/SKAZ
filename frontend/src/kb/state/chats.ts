@@ -6,6 +6,8 @@ import type { KbChatSearchRules } from '../api/searchRules';
 import { errorText, KbApiError } from '../api/client';
 import type { KbClient } from '../api/client';
 import { hermesPolicyRefusal, HERMES_POLICY_UNAVAILABLE_TEXT } from '../api/hermesPolicy';
+import { createMessageQueue } from './messageQueue';
+import type { MessageQueue } from './messageQueue';
 import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
 import { adjacentSelection } from '../shell/chatTabs041';
@@ -72,7 +74,7 @@ export interface ChatsData {
   permissionDecisionsInFlight: Partial<Record<string, KbPermissionDecision['decision']>>;
 }
 
-export interface ChatsActions {
+export interface ChatsActions extends MessageQueue {
   dismissFix: (fixId: string) => void;
   loadList: () => Promise<void>;
   /** Keep the list live (answering / new answer indicators). Returns stop. */
@@ -464,6 +466,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
       draftGroup: null,
       draftSearchRules: null,
       decisions: {},
+      ...createMessageQueue(store),
       dismissedFixes: new Set<string>(),
       dismissFix: (id) => set((s) => ({ dismissedFixes: new Set(s.dismissedFixes).add(id) })),
       permissionDecisionsInFlight: {},

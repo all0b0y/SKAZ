@@ -27,6 +27,7 @@ import { QuickQuestions } from './QuickQuestions';
 import { openTarget } from '../state/document';
 import { extensionOf } from '../materials/addItems';
 import { ingestWhenReady } from '../materials/ingestWhenReady';
+import { MessageQueue } from '../chat/MessageQueue';
 import { ChatSkills } from '../chat/ChatSkills';
 import { ContextMeter } from '../chat/ContextMeter';
 import { AgentFix } from '../chat/AgentFix';
@@ -204,7 +205,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const answering = nativeThread ? open?.state === 'answering' : background ? background.state === 'answering' : !!streaming;
   // An agent question waits (Q-A2): the field stays free — a message of your own answers it instead.
   const questionWaits = !!streaming && partsOf(streaming).some((p) => p.type === 'question' && p.status === 'pending');
-  const queueWhileWorking = nativeThread && answering && !questionWaits;
+  const queueWhileWorking = answering && !questionWaits;
   const blocked = !nativeThread && answering && !questionWaits;
   const choice = useAgentChoice(chatId);
   const agents = useAgents((s) => s.agents);
@@ -531,7 +532,6 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (deleted.length) { setError(`“${deleted[0]}” was deleted. Remove it from the message to send.`); return; }
     if (providerBlock) { return; }
     if (!agentReady) { setError(unavailable); return; }
-    if (blocked) { return; }
     if (unsaved.length && !inboxId) { setError('Connect the library first.'); return; }
 
     const initialReadyIds = initialReady.map((a) => a.materialId);
@@ -651,7 +651,21 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       if (textOnly) { input.text_only = true; }
 
       if (activation.current === admittedFrom) { replaySend(); }
-      const result = await chats.getState().send(input, context, {
+      const onDelivered = () => {
+        // New materials are held out of the wiki until the successful send.
+        for (const a of ready) {
+          if (a.inWiki && canAddAttachmentToWiki(a)) {
+            ingestWhenReady(client, a.materialId, a.materialReady, (detail) => {
+              draftState().setError(owner, `“${a.name}” is saved to Materials but couldn’t go to the wiki yet: ${detail} You can add it from Materials later.`);
+            });
+          }
+        }
+      };
+      const inQueue = !nativeThread && chatId && queueWhileWorking;
+      if (inQueue) {
+        chats.getState().enqueue(chatId, { input, context, expectedTarget: mayNeedVisual && choice ? choice : undefined, onDelivered });
+      }
+      const result = inQueue ? { ok: true as const } : await chats.getState().send(input, context, {
         draftChatId: chatId,
         recordingMaterialId: recId && ready.some((item) => item.materialId === recId) ? recId : undefined,
         initialAgent: choice,
@@ -687,14 +701,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       setFallbacksByDraft((prev) => clearDraftFallback(clearDraftFallback(prev, key), owner));
       if (input.selection && activation.current === admittedFrom
         && selectionStore?.getState().selection === selection) { clearSelection(); }
-      // New materials are held out of the wiki until the successful send.
-      for (const a of ready) {
-        if (a.inWiki && canAddAttachmentToWiki(a)) {
-          ingestWhenReady(client, a.materialId, a.materialReady, (detail) => {
-            draftState().setError(owner, `“${a.name}” is saved to Materials but couldn’t go to the wiki yet: ${detail} You can add it from Materials later.`);
-          });
-        }
-      }
+      if (!inQueue) { onDelivered(); }
     } catch (error) {
       draftState().setError(owner, errorText(error));
     } finally {
@@ -862,7 +869,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const showMic = dictation.phase !== 'idle' || (!answering && !canSend && !sending);
   const stopMessage = nativeThread
     ? (answering && !canSend ? chatId : null)
-    : (answering && streaming && !isLocal(streaming.id) && !(questionWaits && canSend) ? streaming.id : null);
+    : (answering && streaming && !isLocal(streaming.id) && !canSend ? streaming.id : null);
   const sendLabel = queueWhileWorking ? 'Queue message' : 'Send';
   const focusEditor = useCallback(() => editorRef.current?.focus({ preventScroll: true }), []);
   const composerRef = useRef<HTMLDivElement | null>(null);
@@ -897,6 +904,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           onContinueTextOnly={() => { void submit(undefined, { textOnly: true }); }}
         />
       )}
+      {chatId && !nativeThread && <MessageQueue key={chatId} chatId={chatId} />}
+      {canSend && queueWhileWorking && <p className="kb-queue-hint">Enter queues it — the agent reads it after this answer.</p>}
       <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {nativeThread && paneActive && chatId &&
           <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
@@ -1003,8 +1012,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               </button>
             </Tooltip>
           ) : (
-            <Tooltip text={blocked ? 'The agent is still answering' : providerBlock ? 'The selected provider is disabled' : `${sendLabel} (Enter)`} placement="top">
-              <button type="button" className="kb-send" aria-label={sendLabel} aria-disabled={!paneActive || !canSend || sending || blocked || !!blocker || !!providerBlock || undefined}
+            <Tooltip text={providerBlock ? 'The selected provider is disabled' : `${sendLabel} (Enter)`} placement="top">
+              <button type="button" className="kb-send" aria-label={sendLabel} aria-disabled={!paneActive || !canSend || sending || !!blocker || !!providerBlock || undefined}
                 onClick={() => void submit()} data-busy={sending || undefined}>
                 <Icon name="send" size={14} play={sendPlay} />
               </button>

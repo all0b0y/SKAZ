@@ -4,6 +4,7 @@ import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { Button, Modal } from '../ui';
 
+import { QueuedMessages } from './MessageQueue';
 import { DELETE_CHAT_NOTICE } from './ChatMenu';
 
 interface Props {
@@ -93,13 +94,9 @@ export function BbThreadActions({ title, chatId, archived, cursor, working }: Pr
           </footer>
         </Modal>
       </>
-      : <>
-        {queue.map((item) => <div key={item.id}>
-          <span>Queued · {item.text}</span>
-          <Button size="sm" disabled={busy} onClick={() => void execute({ op: 'queueSend', chatId, queuedId: item.id })}>Send now</Button>
-          <Button size="sm" disabled={busy} onClick={() => void execute({ op: 'queueDelete', chatId, queuedId: item.id })}>Remove</Button>
-        </div>)}
-      </>}
+      : <QueuedMessages items={queue} busy={busy}
+          send={(queuedId) => void execute({ op: 'queueSend', chatId, queuedId })}
+          remove={(queuedId) => void execute({ op: 'queueDelete', chatId, queuedId })} />}
     {notice && <p className="kb-notice" role="status">{notice}</p>}
   </div>;
 }
