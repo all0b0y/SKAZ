@@ -286,15 +286,15 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
       if (reply.kind !== 'saved') { throw new Error('Couldn’t save this conversation.'); }
       return reply.page;
     }),
-    exportChat: (chatId) => result(async () => {
+    exportChat: (chatId, format = 'markdown') => result(async () => {
       if (await sourceOf(chatId) === 'legacy') {
-        const reply = await previous.exportChat(chatId);
+        const reply = await previous.exportChat(chatId, format);
         if (!reply.ok) { throw new Error(reply.error); }
         return reply.value;
       }
-      const reply = await api.request({ op: 'export', chatId, format: 'markdown' });
+      const reply = await api.request({ op: 'export', chatId, format });
       if (reply.kind !== 'export') { throw new Error('Couldn’t export this conversation.'); }
-      return { file_name: reply.file_name, markdown: reply.markdown };
+      return { file_name: reply.file_name, content: reply.content, format: reply.format };
     }),
     stop: (chatId) => result(() => mutate({ op: 'stop', chatId })),
     regenerate: (chatId, messageId) => result(() => mutate({ op: 'retry', chatId, messageId })),

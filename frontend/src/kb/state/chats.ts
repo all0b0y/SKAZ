@@ -1,6 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import type { StoreApi } from 'zustand/vanilla';
-import type { KbChat, KbChatEvent, KbChatSummary, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis, KbVisualPreflightResponse } from '../../api/kb/types.gen';
+import type { KbChat, KbChatExport, KbChatEvent, KbChatSummary, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis, KbVisualPreflightResponse } from '../../api/kb/types.gen';
 import type { EngineId } from '../api/names';
 import type { KbChatSearchRules } from '../api/searchRules';
 import { errorText, KbApiError } from '../api/client';
@@ -111,7 +111,7 @@ export interface ChatsActions {
   /** The page written; `warning` names what was left out (a diagram without material quotes). */
   saveMessage: (chatId: string, messageId: string) => Promise<ActionResult<KbSavedAnalysis>>;
   saveChat: (chatId: string) => Promise<ActionResult<KbSavedAnalysis>>;
-  exportChat: (chatId: string) => Promise<ActionResult<{ file_name: string; markdown: string }>>;
+  exportChat: (chatId: string, format?: KbChatExport['format']) => Promise<ActionResult<KbChatExport>>;
   rename: (chatId: string, title: string) => Promise<ActionResult>;
   setPinned: (chatId: string, pinned: boolean) => Promise<ActionResult>;
   setArchived: (chatId: string, archived: boolean) => Promise<ActionResult>;
@@ -838,7 +838,9 @@ export function createChatsStore(client: KbClient): ChatsStore {
         return ref;
       }),
       saveChat: (chatId) => act(() => client.call('POST /kb/chats/{chat_id}/save', { path: { chat_id: chatId } })),
-      exportChat: (chatId) => act(() => client.call('GET /kb/chats/{chat_id}/export', { path: { chat_id: chatId } })),
+      exportChat: (chatId, format = 'markdown') => act(() => client.call('GET /kb/chats/{chat_id}/export', {
+        path: { chat_id: chatId }, query: { format },
+      })),
       rename: (chatId, title) => act(async () => {
         const s = await client.call('PATCH /kb/chats/{chat_id}', { path: { chat_id: chatId }, body: { title } });
         patchSummary(chatId, { title: s.title });

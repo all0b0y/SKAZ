@@ -21,6 +21,7 @@ from ..agents.web import site_of
 from ..answer_blocks.part import BlockPart
 from ..chats.blocks import finish_drawing
 from ..chats.events import ChatEvent
+from ..chats.export import ExportFormat
 from ..chats.fix_part import WikiFixPart
 from ..chats.model import (
     CitePart,
@@ -666,9 +667,9 @@ async def save_chat(chat_id: str, chats: ChatsDep) -> KbSavedAnalysis:
 
 
 @router.get("/{chat_id}/export")
-async def export_chat(chat_id: str, chats: ChatsDep) -> KbChatExport:
-    exported = await chats.export(chat_id)
-    return KbChatExport(file_name=exported.file_name, markdown=exported.markdown)
+async def export_chat(chat_id: str, chats: ChatsDep, format: ExportFormat = "markdown") -> KbChatExport:
+    exported = await chats.export(chat_id, format)
+    return KbChatExport.model_validate(exported, from_attributes=True)
 
 
 @router.post("/{chat_id}/messages/{message_id}/wiki-fixes/{fix_id}/apply")

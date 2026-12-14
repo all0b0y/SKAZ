@@ -16,7 +16,7 @@ from .bb_adoptions import BbAdoption
 from .bb_batch_export import router as batch_export_router
 from .bb_bindings import BbBindingConflict
 from .bb_capabilities import router as capabilities_router
-from .bb_chat_actions import BbChatExport, export, save
+from .bb_chat_actions import BbChatExport, BbExportTranscript, export, save
 from .bb_citations import resolve_citations, visible_activity
 from .bb_compose import compose
 from .bb_deletions import deletion_action, pending_deletions
@@ -183,7 +183,7 @@ async def save_chat(request: BbTranscript, runtime: BbRuntime, app_request: Requ
 
 
 @router.post("/export")
-async def export_chat(request: BbTranscript, runtime: BbRuntime, app_request: Request) -> BbChatExport:
+async def export_chat(request: BbExportTranscript, runtime: BbRuntime, app_request: Request) -> BbChatExport:
     text_layer = app_request.app.state.runtime.kb_ingest.text_layer
     return await _control(export, runtime.bindings, text_layer, request)
 

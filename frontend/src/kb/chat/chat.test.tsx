@@ -325,8 +325,9 @@ describe('Chats in the side panel', () => {
     const centre = screen.getByRole('region', { name: 'Chat' });
     const more = await within(centre).findByRole('button', { name: /More for/ });
     await user.click(more);
-    await user.click(screen.getByRole('menuitem', { name: 'Export as .md' }));
-    await waitFor(() => expect(fake.bridge.saveTextFile).toHaveBeenCalledWith(expect.objectContaining({ suggested_name: 'Why is there a logarithm in the loss?.md' })));
+    await user.click(screen.getByRole('menuitem', { name: 'Export' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Export chat' })).getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(fake.bridge.saveTextFile).toHaveBeenCalledWith(expect.objectContaining({ suggested_name: 'Why is there a logarithm in the loss.md' })));
     expect(await within(centre).findByRole('status')).toHaveTextContent('Exported to /Users/me/Downloads/');
 
     await user.click(more);

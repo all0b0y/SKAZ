@@ -4,10 +4,11 @@ import { Button, IconButton, Menu, Modal } from '../ui';
 import { Popover } from '../ui/Popover';
 import { useServices, useUi } from '../state/context';
 import { useOpenDocument } from '../state/document';
+import { ExportChat } from './ExportChat';
 import { savedText } from './saved';
 
 /**
- * Chat ⋯ menu (v3): pin, rename, export .md, save to wiki as an analysis, delete. Every action
+ * Chat ⋯ menu (v3): pin, rename, export, save to wiki as an analysis, delete. Every action
  * reports its real outcome through `onNotice` (a status line), never silently.
  */
 export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFind, dock = false, size = 'md' }: {
@@ -28,6 +29,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
   const anchor = useRef<HTMLButtonElement | null>(null);
   const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [keepExperience, setKeepExperience] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -39,13 +41,6 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
     onNotice(result.ok ? (chat.archived ? 'Chat restored.' : 'Chat archived.') : result.error);
   };
 
-  const exportChat = async () => {
-    const res = await chats.getState().exportChat(chat.id);
-    if (!res.ok) { onNotice(`Couldn’t export: ${res.error}`); return; }
-    if (!bridge.saveTextFile) { onNotice('Saving files isn’t available in this window.'); return; }
-    const saved = await bridge.saveTextFile({ suggested_name: res.value.file_name, text: res.value.markdown });
-    onNotice(saved.saved ? `Exported to ${saved.path ?? res.value.file_name}` : 'Export cancelled.');
-  };
   const saveToWiki = async () => {
     const res = await chats.getState().saveChat(chat.id);
     if (!res.ok) { onNotice(`Couldn’t save to the wiki: ${res.error}`); return; }
@@ -74,7 +69,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
         { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => (onRename ? onRename() : setRenaming(true)) },
         ...(onBranch ? [{ id: 'branch', label: 'Branch chat', icon: 'branch' as const, onSelect: onBranch }] : []),
         ...(onFind ? [{ id: 'find', label: 'Find in chat', icon: 'search' as const, onSelect: onFind }] : []),
-        { id: 'export', label: 'Export as .md', icon: 'export', onSelect: () => void exportChat() },
+        { id: 'export', label: 'Export', icon: 'export', onSelect: () => setExporting(true) },
         { id: 'save', label: 'Save to wiki as analysis', icon: 'saveWiki', onSelect: () => void saveToWiki() },
         ...(onCloseTab ? [{ id: 'close-tab', label: 'Close tab', icon: 'close' as const, onSelect: onCloseTab }] : []),
         { id: 'archive', label: chat.archived ? 'Restore chat' : 'Archive chat', disabled: busy || chat.state === 'answering',
@@ -93,6 +88,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
           }} />
         </Popover>
       )}
+      {exporting && <ExportChat chatId={chat.id} onClose={() => setExporting(false)} onNotice={onNotice} />}
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Delete this chat?" className="kb-confirm" testId="confirm-delete-chat">
         <div className="kb-confirm__body">
           <p>“{chat.title}” and its answers will be deleted. Pages you saved to the wiki stay.</p>

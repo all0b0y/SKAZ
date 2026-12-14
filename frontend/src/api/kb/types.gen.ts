@@ -539,7 +539,8 @@ export interface KbChatEvents {
 
 export interface KbChatExport {
   file_name: string;
-  markdown: string;
+  format: "markdown" | "text" | "quotes";
+  content: string;
 }
 
 /** A choice made in the New chat field before the chat exists (models screen v2). */
@@ -3715,7 +3716,7 @@ export interface KbEndpoints {
   };
   "GET /kb/chats/{chat_id}/export": {
     path: { chat_id: string };
-    query: Record<string, never>;
+    query: { format?: "markdown" | "text" | "quotes" };
     body: never;
     response: KbChatExport;
     status: 200;

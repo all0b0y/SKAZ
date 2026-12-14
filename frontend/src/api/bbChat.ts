@@ -1,4 +1,4 @@
-import type { KbChat, KbChatSummary, KbChatSearchRulesUpdate, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis } from './kb/types.gen';
+import type { KbChat, KbChatExport, KbChatSummary, KbChatSearchRulesUpdate, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis } from './kb/types.gen';
 
 export type BbChatProvider = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
 export type BbChatScope = { kind: 'all' }
@@ -66,7 +66,7 @@ export type BbChatRequest = BbChatSend
   | { op: 'saveAnswer'; chatId: string; messageId: string }
   | { op: 'saveChat'; chatId: string }
   | { op: 'deleteArchived'; chatId: string; confirmed: true }
-  | { op: 'export'; chatId: string; format: 'markdown' };
+  | { op: 'export'; chatId: string; format: KbChatExport['format'] };
 
 export interface BbChatQueueItem { id: string; text: string; createdAt: number }
 export type BbChatResponse =
@@ -77,7 +77,7 @@ export type BbChatResponse =
   | { kind: 'queue'; items: Array<BbChatQueueItem> }
   | { kind: 'done'; delivery?: 'sent' | 'queued' }
   | { kind: 'saved'; page: KbSavedAnalysis }
-  | { kind: 'export'; file_name: string; markdown: string }
+  | ({ kind: 'export' } & KbChatExport)
   | { kind: 'forked'; chatId: string }
   | { kind: 'adoptable'; chatId: string; title: string; scope: BbChatScope }
   | { kind: 'legacy'; chatId: string }

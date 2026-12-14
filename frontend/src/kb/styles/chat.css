@@ -44,6 +44,19 @@
 }
 .kb-chat-archive > span { display: grid; gap: var(--kb-sp-4); flex: 1 1 180px; }
 
+.kb-chat-export { display: grid; gap: var(--kb-sp-4); }
+.kb-chat-export label {
+  display: flex;
+  gap: var(--kb-sp-12);
+  align-items: center;
+  padding: var(--kb-sp-10) var(--kb-sp-12);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.kb-chat-export input { accent-color: var(--kb-text); }
+.kb-chat-export label:has(input:checked), .kb-chat-export label:hover { background: var(--kb-accent-soft); }
+.kb-chat-export small { display: block; color: var(--kb-muted); font-size: var(--t-sm); }
+
 /* ---- Centre: chat ---- */
 .kb-chat-lineage {
   width: min(640px, calc(100% - 44px));

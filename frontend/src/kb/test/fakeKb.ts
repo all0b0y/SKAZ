@@ -1978,9 +1978,40 @@ const ROUTES: FakeRoutes = {
     const c = findChat(w, path.chat_id);
     return { id: `p-${c.id}`, kind: 'analysis', title: c.title, warning: w.saveWarnings?.[c.id] ?? null };
   }],
-  'GET /kb/chats/{chat_id}/export': [200, (w, { path }) => {
+  'GET /kb/chats/{chat_id}/export': [200, (w, { path, query }) => {
     const c = findChat(w, path.chat_id);
-    return { file_name: `${c.title}.md`, markdown: `# ${c.title}\n\n${c.messages.map((x) => x.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')).join('\n\n')}` };
+    const format = query.format ?? 'markdown';
+    if (format !== 'markdown' && format !== 'text' && format !== 'quotes') { return fail(422, 'Invalid format'); }
+    const stem = c.title.replace(/[/\\:*?"<>|]/gu, ' ').replace(/\s+/gu, ' ').trim() || 'New chat';
+    const file_name = stem + (format === 'text' ? '.txt' : format === 'quotes' ? ' - Quotes.md' : '.md');
+    const sources = new Set<string>();
+    const quotes: Array<string> = [];
+    const turns = c.messages.filter((message) => message.role !== 'system').map((message) => {
+      const who = message.role === 'user' ? 'You' : 'Assistant';
+      const body = message.parts.map((part) => {
+        if (part.type === 'text') { return part.text; }
+        if (format === 'text') { return ''; }
+        let ref = '';
+        if (part.type === 'cite' && part.citation.available) {
+          const cite = part.citation;
+          ref = '[' + cite.material_title + '](Materials/' + cite.material_id + '.md#%5Eseg-' + cite.seg + ')';
+        } else if (part.type === 'page') {
+          ref = '[' + part.page.title + '](Wiki/' + part.page.id + '.md)';
+        } else if (part.type === 'web_cite') {
+          ref = '[' + part.title + '](' + part.url + ')';
+        }
+        if (ref) { sources.add(ref); }
+        return ref;
+      }).join('');
+      if (format === 'text') { return who + ': ' + body.replaceAll('**', '').replace(/\s+([.!?])/gu, '$1'); }
+      for (const line of body.split('\n')) {
+        if ([...sources].some((source) => line.includes(source))) { quotes.push('> ' + line); }
+      }
+      return '## ' + who + '\n\n' + body;
+    }).join('\n\n');
+    const appendix = sources.size ? '\n\n## Sources\n\n- ' + [...sources].join('\n- ') : '';
+    const content = format === 'text' ? turns : format === 'quotes' ? quotes.join('\n\n') : '# ' + c.title + '\n\n' + turns + appendix;
+    return { file_name, format, content };
   }],
   'POST /kb/chats/{chat_id}/read': [204, (w, { path }) => {
     const c = findChat(w, path.chat_id);

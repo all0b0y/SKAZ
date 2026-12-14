@@ -79,7 +79,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [CLIP, r('POST /kb/chats/{chat_id}/messages')] },
   { id: 'chat.find', screen: 'chat', does: 'Find text in a chat',
     acts: ['find', 'find2', 'find-next', 'find-prev'], mockup: 's=chats&c=c-spacing', needs: [VIEW] },
-  { id: 'chat.export', screen: 'chat', does: 'Export a chat as Markdown: copy or save',
+  { id: 'chat.export', screen: 'chat', does: 'Copy or download a chat as Markdown with linked citations and sources, plain text or linked quotes',
     acts: ['export', 'export-copy', 'export-dl'], mockup: 's=chats&c=c-spacing',
     needs: [r('GET /kb/chats/{chat_id}/export'), CLIP, { bridge: 'saveTextFile' }] },
   { id: 'chat.archive', screen: 'chat', does: 'Archive a chat and bring it back', acts: ['archive-toggle', 'restore'],

@@ -77,7 +77,7 @@ async def render_legacy_chats(body: KbExportItemsRequest, chats: ChatsDep) -> di
         except KnowledgeError as error:
             rendered[item.id] = error.message
         else:
-            rendered[item.id] = ChatFile(exported.file_name, exported.markdown)
+            rendered[item.id] = ChatFile(exported.file_name, exported.content)
     return rendered
 
 

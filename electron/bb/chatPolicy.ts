@@ -104,7 +104,8 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
     case 'retry': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
     case 'deleteArchived': return fields(value, ['op', 'chatId', 'confirmed']) && value.confirmed === true;
     case 'saveAnswer': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
-    case 'export': return fields(value, ['op', 'chatId', 'format']) && value.format === 'markdown';
+    case 'export': return fields(value, ['op', 'chatId', 'format']) &&
+      (value.format === 'markdown' || value.format === 'text' || value.format === 'quotes');
     case 'configure': return fields(value, ['op', 'chatId', 'model', 'reasoning'])
       && (value.model !== undefined || value.reasoning !== undefined)
       && optionalText(value.model, 192) && optionalText(value.reasoning, 48);

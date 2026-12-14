@@ -116,7 +116,7 @@ from .analysis import NOTHING_TO_SAVE, ONLY_UNCITED_DIAGRAMS, AnalysisRefused, A
 from .blocks import AnswerBlocks, finish_drawing
 from .context import ANSWER_DELIVERY, ContextBuilder, history, instructions
 from .events import ChatEvent, ChatFeed, ListFeed
-from .export import ChatExport, export_chat
+from .export import ChatExport, ExportFormat, export_chat
 from .fix_part import WikiFixPart
 from .live import (
     BASE_INSTRUCTIONS,
@@ -2374,10 +2374,10 @@ class ChatService:
         record = await disk_call(writer.save, [chat.title], sections, chat_id)
         return record.id, record.kind, record.title, writer.warning
 
-    async def export(self, chat_id: str) -> ChatExport:
+    async def export(self, chat_id: str, format: ExportFormat = "markdown") -> ChatExport:
         chat = await self._chat(chat_id)
         messages = self._live(await disk_call(self.repo.messages, chat_id))
-        return await disk_call(export_chat, self.kb, chat, messages, utc_now)
+        return await disk_call(export_chat, self.kb, chat, messages, utc_now, format)
 
     # -- @-mentions -------------------------------------------------------------------
 

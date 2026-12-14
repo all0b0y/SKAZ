@@ -310,7 +310,7 @@ async def test_bb_saved_projection_is_idempotent_and_export_checks_citations(
     assert wrong.status_code == 409
     exported = await _control(client, "export", body)
     assert exported.status_code == 200
-    markdown = exported.json()["markdown"]
+    markdown = exported.json()["content"]
     assert "## You\n" in markdown and "2026-01-01 15:05" in markdown
     assert "Visible reference · 00:00" in markdown
     assert "Private unrelated reference" not in markdown and exclude not in markdown
@@ -358,7 +358,10 @@ async def test_bb_batch_export_checks_projection_target_and_collisions(
             {"message_id": "answer-1", "role": "assistant", "text": text, "reply_to": "question-1"},
         ]})
         assert rendered.status_code == 200
-        return {**item, **rendered.json()}
+        file = rendered.json()
+        assert file["format"] == "markdown"
+        return {**item, "file_name": file["file_name"], "markdown": file["content"],
+                "scope_revision": file["scope_revision"]}
 
     first = await projection(fields, "First source-approved answer.")
     second = await projection(sibling, "Second source-approved answer.")

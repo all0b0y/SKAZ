@@ -924,12 +924,35 @@ async def test_export_markdown(env: Env) -> None:
         {"source": "chat", "id": chat["id"], "text": "старый ответ ИИ"}])
     exported = (await env.client.get(f"/kb/chats/{chat['id']}/export")).json()
     assert exported["file_name"] == "Энтропия конспект вопросы.md"
-    markdown = exported["markdown"]
+    assert set(exported) == {"format", "file_name", "content"} and exported["format"] == "markdown"
+    markdown = exported["content"]
+    assert "## Sources" in markdown and "[Лекция 8 · 01:00]: <Materials/" in markdown
+    assert "#%5Eseg-2>" in markdown
     assert markdown.startswith("# Энтропия: конспект/вопросы\n")
     assert "## You · " in markdown and "## Codex · " in markdown and "Что растёт?" in markdown
     assert "> *Quoted (AI answer):* старый ответ ИИ" in markdown
     assert "Энтропия растёт [Лекция 8 · 01:00], см. [Энтропия]." in markdown
     assert lib.lecture not in markdown and "⟦" not in markdown
+
+
+async def test_export_text_and_linked_quotes(env: Env) -> None:
+    lib = env.library
+    env.agents.scripts["codex"] = lambda _turn: text(
+        f"**First line.** ⟦m:{lib.lecture}:2⟧\nUncited.\nSecond. ⟦p:{lib.concept}⟧")
+    chat = await env.chat(title="Study")
+    url = f"/kb/chats/{chat['id']}/export"
+    assert (await env.client.get(url, params={"format": "invalid"})).status_code == 422
+    assert (await env.client.get(url, params={"format": "quotes"})).json()["content"] == ""
+    await env.answered(chat["id"], "Why?")
+    exported = (await env.client.get(url, params={"format": "text"})).json()
+    assert exported == {"file_name": "Study.txt", "format": "text",
+                        "content": "You: Why?\n\nCodex: First line.\nUncited.\nSecond.\n"}
+    quotes = (await env.client.get(url, params={"format": "quotes"})).json()
+    assert quotes["format"] == "quotes" and quotes["file_name"] == "Study - Quotes.md"
+    first, second = quotes["content"].strip().split("\n\n")
+    assert first.startswith("> **First line.** [Лекция 8 · 01:00](Materials/")
+    assert first.endswith("#%5Eseg-2)")
+    assert second.startswith("> Second. [Энтропия](Wiki/") and second.endswith(".md)")
 
 
 async def test_list_search_and_filters(env: Env) -> None:

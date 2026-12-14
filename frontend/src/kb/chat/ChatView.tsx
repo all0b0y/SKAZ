@@ -489,7 +489,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         {summary && <ShareButton label="Share chat" text={async () => {
           const result = await chats.getState().exportChat(summary.id);
           if (!result.ok) { throw new Error(result.error); }
-          return result.value.markdown;
+          return result.value.content;
         }} />}
         {summary && <ChatMenu onFind={last ? find.open : undefined} onBranch={branchLast} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}

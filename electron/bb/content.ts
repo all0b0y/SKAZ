@@ -9,7 +9,7 @@ type ContentRequest = Extract<BbChatRequest, { op: 'saveAnswer' | 'saveChat' | '
 type Dispatch = (request: BbChatRequest) => Promise<BbChatResponse>;
 interface Projection { message_id: string; role: 'user' | 'assistant'; text: string; created_at: string; reply_to?: string }
 interface VerifiedExport extends KbChatExport { scope_revision: string }
-export type BbExportProjection = BbChatTuple & VerifiedExport;
+export type BbExportProjection = BbChatTuple & { file_name: string; markdown: string; scope_revision: string };
 export interface BbContentRuntime {
   getSession(): Pick<BbSession, 'libraryId' | 'projectId' | 'hostId'> | undefined;
 }
@@ -91,12 +91,14 @@ export async function bbChatContent(
     const identity = { chat_id: row.chat_id, thread_id: row.thread_id, project_id: row.project_id,
       host_id: row.host_id, provider_id: row.provider_id };
     if (request.op === 'export') {
-      const file = await backend.request<VerifiedExport>('POST', '/kb/internal/bb/export', { ...identity, messages: projected });
+      const file = await backend.request<VerifiedExport>('POST', '/kb/internal/bb/export',
+        { ...identity, messages: projected, format: request.format });
       if (bootstrap.getSession() !== session) { return failure('The active library changed.'); }
-      if (receiveExport && /^[a-f0-9]{64}$/u.test(file.scope_revision)) {
-        receiveExport({ ...identity, file_name: file.file_name, markdown: file.markdown, scope_revision: file.scope_revision });
+      if (file.format !== request.format) { return failure('The export format changed.'); }
+      if (receiveExport && file.format === 'markdown' && /^[a-f0-9]{64}$/u.test(file.scope_revision)) {
+        receiveExport({ ...identity, file_name: file.file_name, markdown: file.content, scope_revision: file.scope_revision });
       }
-      return { kind: 'export', file_name: file.file_name, markdown: file.markdown };
+      return { kind: 'export', file_name: file.file_name, content: file.content, format: file.format };
     }
     const body: BbChatTuple & { messages: Array<Projection>; message_id?: string; aliases?: Array<string> } = {
       ...identity, messages: projected,

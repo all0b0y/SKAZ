@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
 
+from ..chats.export import ExportFormat
 from ..chats.model import ToolStatus
 from ..store.database import MAX_DB_INT
 from .schemas import KbCitation, KbPageRef
@@ -513,7 +514,8 @@ class KbSavedAnalysis(KbPageRef):
 
 class KbChatExport(BaseModel):
     file_name: str
-    markdown: str
+    format: ExportFormat
+    content: str
 
 
 class KbMentions(BaseModel):

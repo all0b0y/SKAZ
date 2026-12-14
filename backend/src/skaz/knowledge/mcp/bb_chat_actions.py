@@ -8,7 +8,7 @@ from datetime import UTC
 
 from ..api.schemas_chats import KbChatExport, KbSavedAnalysis
 from ..chats.analysis import AnalysisRefused, AnalysisWriter, Section
-from ..chats.export import export_chat
+from ..chats.export import ExportFormat, export_chat
 from ..chats.model import Chat, Message, MessageInput, TextPart
 from ..chats.resolve import MaterialReader
 from ..chats.store import ChatRepository
@@ -121,16 +121,20 @@ def save(bindings: BbChatBindings, text_layer: TextLayer, request: BbTranscript)
         return KbSavedAnalysis(id=saved.id, kind="analysis", title=saved.title, warning=writer.warning)
 
 
+class BbExportTranscript(BbTranscript):
+    format: ExportFormat = "markdown"
+
+
 class BbChatExport(KbChatExport):
     scope_revision: str
 
 
-def export(bindings: BbChatBindings, text_layer: TextLayer, request: BbTranscript) -> BbChatExport:
+def export(bindings: BbChatBindings, text_layer: TextLayer, request: BbExportTranscript) -> BbChatExport:
     resolved = _resolve(bindings, request, allow_archived=True)
     chat = _chat(bindings, request.chat_id)
     reader = MaterialReader(bindings.kb, text_layer)
     messages = _messages(chat, reader, resolved.sources, request)
-    result = export_chat(bindings.kb, chat, messages, utc_now)
+    result = export_chat(bindings.kb, chat, messages, utc_now, request.format)
     _verify_current(bindings, request, resolved, allow_archived=True)
-    return BbChatExport(file_name=result.file_name, markdown=result.markdown,
+    return BbChatExport(file_name=result.file_name, format=result.format, content=result.content,
                         scope_revision=resolved.grant_revision)

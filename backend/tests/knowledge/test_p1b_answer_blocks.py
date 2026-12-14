@@ -398,7 +398,7 @@ async def test_a_block_comes_with_its_markdown_its_place_and_its_folders(env: En
     # The chemistry folder is cited only inside a block: the chat still belongs to it.
     chat = (await env.client.get(f"/kb/chats/{chat_id}")).json()
     assert set(chat["folder_ids"]) == {lib.physics, lib.chemistry}
-    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["markdown"]
+    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["content"]
     assert "- **2**: Начала термодинамики [Лекция 8 · 01:00]" in exported
     assert "- **Энтропия**: Мера беспорядка [Учебник химии · p. 10]" in exported
     assert "skaz-block" not in exported
@@ -409,7 +409,7 @@ async def test_a_broken_block_has_no_markdown_and_is_left_out_of_the_export(env:
     chat_id, message = await env.answered("Блок?")
     (block,) = chips(message, "answer_block")
     assert block["state"] == "broken" and block["markdown"] is None
-    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["markdown"]
+    exported = (await env.client.get(f"/kb/chats/{chat_id}/export")).json()["content"]
     assert "oops" not in exported and "До." in exported and "После." in exported
 
 
