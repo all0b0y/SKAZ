@@ -61,9 +61,13 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
   const [search, setSearch] = useState('');
   const text = search.trim();
   const [query, setQuery] = useState('');
+  const changeSearch = (value: string) => {
+    setSearch(value);
+    if (!value.trim()) { setQuery(''); }
+  };
   const root = useLibrary((s) => s.library?.root);
   useEffect(() => {
-    if (!text) { setQuery(''); return undefined; }
+    if (!text) { return undefined; }
     const timer = window.setTimeout(() => setQuery(text), 120);
     return () => window.clearTimeout(timer);
   }, [text]);
@@ -128,9 +132,9 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
     <div className="kb-searchfield kb-chatfilter">
       <Icon name="search" size={15} />
       <input type="search" aria-label="Search chats" placeholder="Search chats" value={search}
-        onChange={(event) => setSearch(event.currentTarget.value)}
+        onChange={(event) => changeSearch(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); setSearch(''); }
+          if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); changeSearch(''); }
           if (event.key === 'Enter' && results[0] && searching) {
             event.preventDefault();
             openChat((pinned[0] ?? rest[0] ?? results[0]).id);

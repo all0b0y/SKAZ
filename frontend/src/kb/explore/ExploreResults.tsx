@@ -109,7 +109,7 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
     setSending(true);
     setError('');
     try { await work(state.value); }
-    catch (cause) { setError(exploreIssue(cause).message); }
+    catch (error_) { setError(exploreIssue(error_).message); }
     finally { setSending(false); }
   }
   function update(data: KbFindings, patches: Array<KbFinding>) {

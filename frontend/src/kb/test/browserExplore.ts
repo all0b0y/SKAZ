@@ -7,6 +7,8 @@ import { exploreWorld, findingFixture, searchFixture, serveExplore } from './exp
 import { serveFake } from './fakeKb';
 import type { FakeWorld } from './fakeKb';
 
+const ok = (data: unknown): JsonResponse<unknown> => ({ ok: true, status: 200, data: structuredClone(data) });
+
 const papers: Array<[string, string, number, string, string]> = [
   ['Calibration of neural classifiers', 'V. Lake', 2017, 'A validation set can tune classifier confidence without changing its predictions.', 'Classification'],
   ['How entropy enters a loss function', 'E. Frost', 2006, 'An example connects average code length to the loss on a training set.', 'Classification'],
@@ -49,7 +51,6 @@ export function browserExplore(library: FakeWorld) {
     })));
   };
   for (const search of world.searches) { collect(search, findings.filter((paper) => paper.run_id === search.id)); }
-  const ok = (data: unknown): JsonResponse<unknown> => ({ ok: true, status: 200, data: structuredClone(data) });
   const missing = { ok: false, status: 404, detail: 'No such search or paper.' } as const;
 
   function importOrDiscuss(paper: KbFinding, discuss: boolean): JsonResponse<unknown> {

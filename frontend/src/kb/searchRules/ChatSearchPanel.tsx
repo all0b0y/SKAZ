@@ -99,6 +99,7 @@ export function useChatSearchRules(chatId: string | null): [KbChatSearchRules | 
 type Mode = NonNullable<KbChatSearchRules['mode']>;
 type Web = NonNullable<KbChatSearchRules['web_mode']>;
 type Time = NonNullable<KbChatSearchRules['time_window']>;
+const modeOrder: ReadonlyArray<Mode> = ['library', 'materials', 'wiki', 'agent'];
 const modes = { library: 'Library', materials: 'Materials', wiki: 'Wiki', agent: 'Agent' };
 const defaultFocus = { mode: 'library', web_mode: 'ask', time_window: 'any' } as const;
 function compatible(mode: Mode, source: KbSourceRef) {
@@ -326,7 +327,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
     }
   };
 
-  const run = useCallback(async (kind: 'save' | 'global' | 'reset' | 'default') => {
+  const run = async (kind: 'save' | 'global' | 'reset' | 'default') => {
     if (kind !== 'reset' && panel.current
       && !Array.from(panel.current.querySelectorAll<HTMLInputElement>('input')).every((field) => field.reportValidity())) { return; }
     setBusy(kind);
@@ -386,7 +387,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
     } finally {
       setBusy(null);
     }
-  }, [client, chatId, draft, webTouched, rules, settings, panel, onSaved, onClose]);
+  };
 
   return (
     <div ref={panel} className="kb-spanel" role="dialog" aria-label="Search and sources for this chat" tabIndex={-1}
@@ -402,7 +403,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
           <Segmented<Mode> label="Answer from" value={draft.mode} onChange={(mode) => {
             const sources = draft.sources.filter((source) => compatible(mode, source));
             set({ mode, sources, sourcesOnly: draft.sourcesOnly && sources.length > 0 });
-          }} options={(Object.keys(modes) as Mode[]).map((value) => ({
+          }} options={modeOrder.map((value) => ({
             value, name: modes[value],
             label: <span className="kb-spanel__mode">
               <span className="kb-spanel__dots" aria-hidden="true">

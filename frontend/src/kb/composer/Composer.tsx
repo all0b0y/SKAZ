@@ -18,7 +18,7 @@ import { ChatSearchButton, useComposerFocus } from '../searchRules/ChatSearchPan
 import { addMaterial, attachmentKey, isSpeechFile } from './Attach';
 import { DICTATION_MAX_S, startCapture } from './dictation';
 import type { Capture } from './dictation';
-import { clearEditor, insertText, insertToken, isEmpty, markGone, pasteLink, mentionAtCaret, serialize } from './editor';
+import { clearEditor, insertText, insertToken, isEmpty, markGone, pasteLink, isTextNode, mentionAtCaret, serialize } from './editor';
 import { HomeQuestions, HomeSheet } from '../home/HomeSheet';
 import type { MentionMatch } from './editor';
 import { inScope, MentionPopup, scopes, useMentions } from './MentionPopup';
@@ -114,7 +114,7 @@ function seamFromPreflight(res: KbVisualPreflightResponse) {
   return { seam, locator };
 }
 
-type Dictation = { phase: 'idle' } | { phase: 'recording'; started: number } | { phase: 'transcribing' };
+type Dictation = { phase: 'idle' } | { phase: 'recording' } | { phase: 'transcribing' };
 type SubmittedDraft = { nodes: Array<Node>; detachedAttachments: ReadonlyArray<DraftAttachment> | null };
 
 function chosenAgent(chat: AgentChoice | null, draft: AgentChoice | null, agents: Parameters<typeof startingChoice>[0] | null) {
@@ -223,7 +223,6 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const mentions = { ...suggestions, options: useMemo(() => suggestions.options.filter((item) => inScope(item, scope)),
     [suggestions.options, scope]) };
   const selectScope = (value: MentionScope) => { setScope(value); setActive(0); editorRef.current?.focus(); };
-  useEffect(() => { if (!mention) { setScope('All'); } }, [mention]);
   const recPhase = useRecording((s) => s.phase);
   const recId = useRecording((s) => s.materialId);
   const recTitle = useRecording((s) => s.title);
@@ -251,6 +250,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     setDraftSnapshot({ text: serialized.text, mentions: serialized.mentions, quotes: serialized.quotes });
     const m = mentionAtCaret(root);
     setMention(m);
+    if (!m) { setScope('All'); }
     setActive((current) => m ? current : 0);
   }, []);
 
@@ -277,7 +277,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const clearPin = () => {
     if (!pinned || !editorRef.current?.contains(pinned)) { return; }
     const space = pinned.nextSibling;
-    if (space instanceof Text && space.data.startsWith('\u00a0')) { space.deleteData(0, 1); }
+    if (space && isTextNode(space) && space.data.startsWith('\u00a0')) { space.deleteData(0, 1); }
     pinned.remove();
     editorRef.current.focus();
     refresh();
@@ -320,6 +320,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (!root || !canChangeDraft()) { return; }
     insertToken(root, { kind: 'mention', ref: option.ref }, mention);
     setMention(null);
+    setScope('All');
     setActive(0);
     refresh();
     root.focus();
@@ -874,7 +875,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     setError(null);
     try {
       captureRef.current = await startCapture();
-      setDictation({ phase: 'recording', started: Date.now() });
+      setDictation({ phase: 'recording' });
     } catch (error_) {
       setError(errorText(error_));
     }
@@ -906,7 +907,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     && (mention?.query.toLowerCase().trim().split(/\s+/).every((word) => 'add files upload'.includes(word)) ?? false);
   // A query of several words stays a mention only while something matches; otherwise it is just text.
   const popupOpen = mention !== null && (!mention.query.includes(' ') || filesAvailable || mentions.loading || suggestions.options.length > 0);
-  const dismissMention = () => setMention(null);
+  const dismissMention = () => { setMention(null); setScope('All'); };
   const pickFiles = () => {
     if (!mention || !canChangeDraft()) { return; }
     mention.node.deleteData(mention.start, mention.end - mention.start);
@@ -1023,7 +1024,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             onMouseUp={refresh}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            onBlur={() => window.setTimeout(() => setMention(null), 120)}
+            onBlur={() => window.setTimeout(dismissMention, 120)}
             onMouseOver={(e) => showHover(e.target)}
             onMouseLeave={() => setHover(null)}
           />

@@ -39,8 +39,8 @@ export function ExportChat({ chatId, onClose, onNotice }: {
         onNotice(`Exported to ${saved.path ?? file_name}`);
       }
       onClose();
-    } catch (reason) {
-      setError(errorText(reason));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(null);
     }

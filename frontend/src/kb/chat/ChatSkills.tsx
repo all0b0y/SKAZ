@@ -21,7 +21,7 @@ export function useChatSkills(chatId: string | null, enabled: boolean) {
     void call({ op: 'skills.list', chatId }).then((result) => {
       if (result.kind !== 'skills') { throw new Error('Could not load skills.'); }
       if (live) { setState({ chatId, skills: result.skills }); }
-    }).catch((error) => { if (live) { setState({ chatId, skills: [], error: errorText(error) }); } });
+    }).catch((error: unknown) => { if (live) { setState({ chatId, skills: [], error: errorText(error) }); } });
     return () => { live = false; };
   }, [call, chatId, enabled, revision]);
   const current = state?.chatId === chatId ? state : undefined;
@@ -48,17 +48,20 @@ export function ChatSkills({ chatId }: { chatId: string }) {
   useEffect(() => {
     if (!call || !selected || !open) { return; }
     let live = true;
-    setInstructions(undefined);
-    setError('');
     void call({ op: 'skills.get', chatId, skillId: selected }).then((result) => {
       if (result.kind !== 'skill') { throw new Error('Could not read this skill.'); }
       if (live) { setInstructions(result.content); }
-    }).catch((reason) => { if (live) { setError(errorText(reason)); } });
+    }).catch((error_: unknown) => { if (live) { setError(errorText(error_)); } });
     return () => { live = false; };
   }, [call, chatId, selected, open]);
 
   if (!call) { return null; }
   const close = () => { setSelected(undefined); setQuery(''); setError(''); setActive(0); setOpen(false); };
+  const inspectSkill = (id: string) => {
+    setInstructions(undefined);
+    setError('');
+    setSelected(id);
+  };
   const manage = () => { close(); ui.getState().openSettings('skills'); };
   const toggle = async (item: BbSkill) => {
     if (saving || item.enabled === null) { return; }
@@ -69,7 +72,7 @@ export function ChatSkills({ chatId }: { chatId: string }) {
       if (result.kind !== 'ok') { throw new Error('Could not change this skill.'); }
       refresh();
       void settings.getState().loadSkills();
-    } catch (reason) { setError(errorText(reason)); }
+    } catch (error_) { setError(errorText(error_)); }
     finally { setSaving(false); }
   };
   const control = (item: BbSkill) => (
@@ -85,7 +88,7 @@ export function ChatSkills({ chatId }: { chatId: string }) {
       list.current?.children.item(next)?.scrollIntoView?.({ block: 'nearest' });
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      setSelected(current.id);
+      inspectSkill(current.id);
     } else if (event.key === ' ' && !query) {
       event.preventDefault();
       void toggle(current);
@@ -131,7 +134,7 @@ export function ChatSkills({ chatId }: { chatId: string }) {
         <div ref={list} className="kb-chat-skills__rows">
           {rows.map((item, index) => (
             <div key={item.id} data-active={index === active} onMouseEnter={() => setActive(index)}>
-              <button type="button" aria-label={'View ' + item.name} onClick={() => setSelected(item.id)}>
+              <button type="button" aria-label={'View ' + item.name} onClick={() => inspectSkill(item.id)}>
                 <b>{item.name}</b> <code>{item.command}</code>
                 <small>{item.enabled === null ? 'Status not reported by the agent' : item.description}</small>
               </button>

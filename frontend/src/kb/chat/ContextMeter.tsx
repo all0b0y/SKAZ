@@ -41,7 +41,7 @@ export function ContextMeter({ chatId, cursor, onBranch }: {
   const room = answerSize > 0 && usage?.last?.output ? Math.floor(free / answerSize) : null;
   const status = pct === null ? '' : pct >= 95 ? 'Full' : pct >= 80 ? 'Almost full'
     : room ? 'Room for about ' + room + (room === 1 ? ' more answer' : ' more answers') : pct + '% full';
-  const noCache = [usage?.total, usage?.last].every((row) => row?.cacheReadInput == null && row?.cacheWriteInput == null);
+  const noCache = [usage?.total, usage?.last].every((row) => typeof row?.cacheReadInput !== 'number' && typeof row?.cacheWriteInput !== 'number');
   const close = () => { setOpen(false); setDetails(false); };
   const track = <span className="kb-context-track" aria-hidden="true"><i style={{ width: (pct ?? 0) + '%' }} /></span>;
   return <>

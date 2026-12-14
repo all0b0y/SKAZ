@@ -6,6 +6,14 @@ import type { BbCapabilityRequest, BbCapabilityResponse } from '../../api/bbCapa
 import { chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 
+const bbCapability = async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+  if (request.op === 'usage.get') {
+    return { kind: 'usage', usage: { context: { usedTokens: 80, windowTokens: 100 }, total: null, last: null } };
+  }
+  if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
+  return { kind: 'product', interactions: [] };
+};
+
 it('[feature:chat.branch] copies through an answer into the next tab and keeps the original intact', async () => {
   const user = userEvent.setup();
   const world = chatWorld();
@@ -45,13 +53,6 @@ it('[feature:chat.branch] the almost-full notice forks the last native message',
     if (request.op === 'queue') { return { kind: 'queue', items: [] }; }
     throw new Error('Unexpected request');
   });
-  const bbCapability = async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
-    if (request.op === 'usage.get') {
-      return { kind: 'usage', usage: { context: { usedTokens: 80, windowTokens: 100 }, total: null, last: null } };
-    }
-    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
-    return { kind: 'product', interactions: [] };
-  };
   const { services: { chats } } = renderKb({ world, bridge: { bbChat, bbCapability } });
   act(() => { chats.getState().open('c1'); });
   await user.click(await screen.findByRole('button', { name: /Context (usage|80% full)/u }));
