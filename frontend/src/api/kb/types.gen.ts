@@ -3073,10 +3073,13 @@ export interface KbStudyOverview {
   ready: number;
   due: number;
   new: number;
+  estimated_minutes: number;
   week: Array<KbStudyDay>;
+  active_days: number;
   retention: KbStudyRetention;
   weeks: Array<KbStudyWeek>;
   forecast: Array<KbStudyDay>;
+  forecast_total: number;
   decks: Array<KbStudyDeckStats>;
 }
 

@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, TypedDict
 
 from .scheduling import CardState, Pick
 from .store import ReviewDay
@@ -37,7 +37,12 @@ def _monday(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
-def _days(start: date, length: int, counts: Counter[date]) -> list[dict[str, date | int]]:
+class Day(TypedDict):
+    day: date
+    count: int
+
+
+def _days(start: date, length: int, counts: Counter[date]) -> list[Day]:
     days = (start + timedelta(days=i) for i in range(length))
     return [{"day": day, "count": counts[day]} for day in days]
 
@@ -83,13 +88,19 @@ def overview(
         })
 
     starts = (monday - timedelta(weeks=i) for i in range(11, -1, -1))
+    ready = len(order.card_ids)
+    week = _days(monday, 7, counts)
+    upcoming = _days(today, 14, forecast)
     return {
-        "ready": len(order.card_ids),
+        "ready": ready,
         "due": due,
-        "new": len(order.card_ids) - due,
-        "week": _days(monday, 7, counts),
+        "new": ready - due,
+        "estimated_minutes": (ready + 1) // 2,  # The Study header budgets half a minute per card.
+        "week": week,
+        "active_days": sum(day["count"] > 0 for day in week),
         "retention": recall.stats(),
         "weeks": [{"start": start, **by_week[start].stats()} for start in starts],
-        "forecast": _days(today, 14, forecast),
+        "forecast": upcoming,
+        "forecast_total": sum(day["count"] for day in upcoming),
         "decks": stats,
     }

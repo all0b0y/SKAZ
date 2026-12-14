@@ -61,6 +61,7 @@ async def test_ready_and_just_five_share_a_queue_and_charge_the_origin_folder(
     assert service.store.blocks_of_chat(WIKI_STUDY_CHAT_ID) == before
     assert {d["page_id"] for d in data["decks"]} == {a, b}
     assert (data["ready"], data["due"], data["new"]) == (5, 2, 3)
+    assert data["estimated_minutes"] == 3
     assert data["retention"] == {"value": None, "reviews": 0}
     assert all(week["value"] is None and week["reviews"] == 0 for week in data["weeks"])
     start = (await kb_client.post("/kb/study/review", json={})).json()
@@ -74,11 +75,15 @@ async def test_ready_and_just_five_share_a_queue_and_charge_the_origin_folder(
     assert [card["id"] for card in limited["cards"]] == [second[1]]
     five = (await kb_client.post("/kb/study/review", json={"limit": 5})).json()["study"]
     assert five["mode"] == "due" and five["total"] == 5
-    for card in five["cards"]:
+    for index, card in enumerate(five["cards"]):
+        grade = "easy" if index % 2 else "good"
         graded = await kb_client.post(f"/kb/study/{five['id']}/grade",
-                                      json={"item_id": card["id"], "grade": "good"})
+                                      json={"item_id": card["id"], "grade": grade})
         assert graded.status_code == 200, graded.text
-        assert service.store.cards([card["id"]])[card["id"]].page_id == card["page_id"]
+        assert service.store.last_rating(card["id"]) == (4 if grade == "easy" else 3)
+        saved = service.store.cards([card["id"]])[card["id"]]
+        assert saved.page_id == card["page_id"]
+        assert saved.due is not None and saved.due > NOW
     assert service.store.new_today(TODAY.isoformat()) == {service._page_folder(a): 3}
     after = (await kb_client.get("/kb/study/overview")).json()
     assert (after["ready"], after["due"], after["new"]) == (0, 0, 0)
@@ -118,6 +123,7 @@ async def test_calendar_and_recall_use_local_days_and_include_different_reviews(
     data = (await kb_client.get("/kb/study/overview")).json()
     assert data["week"][0]["day"] == "2026-06-15"
     assert [day["count"] for day in data["week"]] == [1, 2, 6, 0, 0, 0, 0]
+    assert data["active_days"] == 3
     assert data["retention"] == {"reviews": 5, "value": 3 / 5}
     by_deck = {deck["page_id"]: deck["retention"] for deck in data["decks"]}
     assert by_deck[a] == {"reviews": 3, "value": pytest.approx(2 / 3)}
@@ -146,6 +152,7 @@ async def test_forecast_starts_with_overdue_and_the_rest_of_the_local_day(
     data = (await kb_client.get("/kb/study/overview")).json()
     assert data["forecast"][0]["day"] == TODAY.isoformat()
     assert [day["count"] for day in data["forecast"]] == [2, 1, *([0] * 11), 1]
+    assert data["forecast_total"] == 4
     assert data["ready"] == 2 and data["due"] == 1 and data["new"] == 1
     decks = {deck["page_id"]: deck for deck in data["decks"]}
     assert (decks[a]["cards"], decks[a]["due"]) == (2, 1)
@@ -154,6 +161,11 @@ async def test_forecast_starts_with_overdue_and_the_rest_of_the_local_day(
     sources = decks[a]["sources"]
     assert [source["material_id"] for source in sources] == [world[1].lecture, world[1].textbook]
     assert all(source["title"] for source in sources)
+    await asyncio.to_thread(service.store.put_cards, [
+        _scheduled(b, second[2], NOW + timedelta(days=14)),
+    ], NOW.isoformat())
+    later = (await kb_client.get("/kb/study/overview")).json()
+    assert later["forecast_total"] == 4 and later["new"] == 0
 
 
 async def test_exam_date_survives_budget_changes_and_can_be_cleared(

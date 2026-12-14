@@ -376,10 +376,13 @@ class KbStudyOverview(BaseModel):
     ready: int
     due: int
     new: int
+    estimated_minutes: int
     week: list[KbStudyDay]
+    active_days: int
     retention: KbStudyRetention
     weeks: list[KbStudyWeek]
     forecast: list[KbStudyDay]
+    forecast_total: int
     decks: list[KbStudyDeckStats]
 
 

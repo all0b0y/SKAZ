@@ -82,12 +82,15 @@ export function studyOverview(w: FakeWorld): KbStudyOverview {
       sources: w.materials.filter(m => sources.has(m.id)).map(m => ({ material_id: m.id, title: m.title })),
     };
   });
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const date = day(monday + i);
+    return { day: date, count: rows.filter(r => r.day === date).length };
+  });
   return {
-    ready: cards.length, due: cards.length - fresh, new: fresh, decks, forecast,
-    week: Array.from({ length: 7 }, (_, i) => {
-      const date = day(monday + i);
-      return { day: date, count: rows.filter(r => r.day === date).length };
-    }),
+    ready: cards.length, due: cards.length - fresh, new: fresh, decks, forecast, week,
+    estimated_minutes: Math.ceil(cards.length / 2),
+    active_days: week.filter(d => d.count > 0).length,
+    forecast_total: forecast.reduce((total, d) => total + d.count, 0),
     retention: retention(recent),
     weeks: Array.from({ length: 12 }, (_, i) => {
       const offset = monday + 7 * (i - 11);

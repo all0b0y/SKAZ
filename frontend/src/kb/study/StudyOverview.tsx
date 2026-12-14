@@ -19,10 +19,10 @@ function ExamDate({ date, today }: { date?: string | null; today?: string }) {
   return <span>Exam on <b>{label}</b> · {days ? plural(days, 'day') + ' away' : 'today'}</span>;
 }
 
-function Schedule({ days }: { days: Array<KbStudyDay> }) {
+function Schedule({ days, total }: { days: Array<KbStudyDay>; total: number }) {
   const peak = Math.max(1,...days.map(d=>d.count));
   return <section className="sm-card sm-wide">
-    <div className="sm-card__h"><h2>What is coming</h2><span className="t-meta">{plural(days.reduce((n,d)=>n+d.count,0),'card')} over two weeks · SKAZ spreads them out</span></div>
+    <div className="sm-card__h"><h2>What is coming</h2><span className="t-meta">{plural(total,'card')} over two weeks · SKAZ spreads them out</span></div>
     <div className="sm-fc" role="img" aria-label="Cards due over the next 14 days">
       {days.map(({day,count}, i)=><span key={day} className={'sm-fc__c'+(!i?' is-today':'')} title={plural(count,'card')}>
         <span className="sm-fc__d">{Array.from({length:8},(_,k)=><i key={k} className={k<(count?Math.max(1,Math.round(count/peak*8)):0)?'on':''}/>)}</span>
@@ -39,7 +39,7 @@ function Activity({ overview, animals }: { overview: KbStudyOverview; animals: b
   const min=Math.min(.82,...series.map(p=>p.v)), max=Math.max(.96,...series.map(p=>p.v));
   return <>
     <section className="sm-card s50-week">
-      <div className="sm-card__h"><h2>This week</h2><span className="t-meta">{plural(done.filter(Boolean).length,'day')} with cards · rest days count too</span></div>
+      <div className="sm-card__h"><h2>This week</h2><span className="t-meta">{plural(overview.active_days,'day')} with cards · rest days count too</span></div>
       <ol className="s50w" aria-label="This week">{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,i)=>
         <li key={d} className={'s50w__d'+(index===i?' is-today':index<i?' is-later':'')+(done[i]?' is-on':'')}>
           <span className="s50w__p">{done[i]? animals?<span data-perch="auto" data-size="11" data-cell="4" data-seed={i+3}/>:<i className="s50w__ink"/>:index===i?<span className="s50w__q">today</span>:null}</span>
@@ -117,13 +117,13 @@ export function StudyOverview() {
     {error&&<p role="alert">{error}</p>}
     <div className="sm-bento s50b">
       <section className="sm-card s50-now">
-        {ready!==undefined&&overview?.decks.some(d=>d.cards)?<><div className="s50-now__t"><span className="s50-now__n tnum">{ready}</span><div><b>{ready===1?'card is':'cards are'} ready for you</b>{ready>0&&<small>about {plural(Math.ceil(ready/2),'minute')} · a few minutes is enough</small>}</div></div>
+        {ready!==undefined&&overview?.decks.some(d=>d.cards)?<><div className="s50-now__t"><span className="s50-now__n tnum">{ready}</span><div><b>{ready===1?'card is':'cards are'} ready for you</b>{ready>0&&<small>about {plural(overview.estimated_minutes,'minute')} · a few minutes is enough</small>}</div></div>
           <div className="s50-now__acts"><button type="button" className="btn accent lg" disabled={busy} onClick={()=>void start()}><PaperIcon name="play"/>{ready?'Start':'Review all'}<kbd>↵</kbd></button><button type="button" className="btn line lg" disabled={busy||!ready} onClick={()=>void start(undefined,true)}>Just 5 cards</button></div></>
           :decks.loaded&&!decks.rows.length?<><h2>Make your first deck</h2><p className="t-meta">Choose pages or materials and preview the cards before saving them here.</p><div className="s50-now__acts"><button type="button" className="btn accent lg" onClick={()=>setCreating(true)}>New deck</button></div></>
           :state.load==='loading'||decks.loading?<Spinner label="Reading the deck"/>:<p>Nothing to review now.</p>}
         {animals&&<div className="s50-now__pet" data-perch="auto" data-size="12" data-cell="3" data-seed="7" aria-hidden="true"/>}
       </section>
-      {overview && <><Activity overview={overview} animals={animals}/><Schedule days={overview.forecast}/></>}
+      {overview && <><Activity overview={overview} animals={animals}/><Schedule days={overview.forecast} total={overview.forecast_total}/></>}
     </div>
     <div className="pg-sec"><h2>Decks</h2></div>
     {decks.error&&<p role="alert">{decks.error} <Button onClick={decks.reload}>Try again</Button></p>}
