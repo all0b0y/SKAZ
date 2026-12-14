@@ -6,15 +6,16 @@ import type { BrowserDriver, BrowserSnapshot } from './browserBridge';
 import snapshot from './browserSnapshot.js?raw';
 
 export function browserRequest(payload: unknown) {
-  const command = payload as { action?: unknown; url?: unknown; proxyPort?: unknown };
-  if ((command?.action !== 'read' && command?.action !== 'search') || typeof command.url !== 'string'
-      || command.url.length > 4096 || typeof command.proxyPort !== 'number'
-      || !Number.isInteger(command.proxyPort) || command.proxyPort < 1024 || command.proxyPort > 65_535) {
+  if (!payload || typeof payload !== 'object' || !('action' in payload)
+      || !('url' in payload) || !('proxyPort' in payload)
+      || (payload.action !== 'read' && payload.action !== 'search') || typeof payload.url !== 'string'
+      || payload.url.length > 4096 || typeof payload.proxyPort !== 'number'
+      || !Number.isInteger(payload.proxyPort) || payload.proxyPort < 1024 || payload.proxyPort > 65_535) {
     throw new Error('Invalid browser operation');
   }
-  const url = new URL(command.url);
+  const url = new URL(payload.url);
   if (!browserTarget(url.href, url.origin)) { throw new Error('Invalid website'); }
-  return { url, port: command.proxyPort };
+  return { url, port: payload.proxyPort };
 }
 
 export function browserTarget(raw: string, origin: string): boolean {
@@ -24,6 +25,20 @@ export function browserTarget(raw: string, origin: string): boolean {
       && /^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/u.test(u.hostname) && !u.hostname.endsWith('.local')
       && !u.hostname.endsWith('.localhost') && !u.hostname.endsWith('.internal');
   } catch { return false; }
+}
+
+function isSnapshot(value: unknown): value is BrowserSnapshot {
+  return !!value && typeof value === 'object'
+    && 'url' in value && typeof value.url === 'string'
+    && 'text' in value && typeof value.text === 'string'
+    && 'pending' in value && typeof value.pending === 'boolean'
+    && 'truncated' in value && typeof value.truncated === 'boolean';
+}
+
+// WebContents and app use the same certificate event. Only the app declaration
+// spells out that omitting the certificate cancels the request.
+interface ClientCertificateSelection {
+  choose(certificate?: Electron.Certificate): void;
 }
 
 class Slot {
@@ -92,15 +107,16 @@ class Slot {
     // Never present OS client certificates to arbitrary public HTTPS sites.
     wc.on('select-client-certificate', (e, _url, _list, callback) => {
       e.preventDefault();
-      callback(undefined as unknown as Electron.Certificate);
+      const selection: ClientCertificateSelection = { choose: callback };
+      selection.choose();
     });
     await wc.loadURL(url.href);
     const deadline = Date.now() + 10_000;
     for (;;) {
       signal.throwIfAborted();
       if (!browserTarget(wc.getURL(), this.origin)) { throw new Error('Blocked redirect'); }
-      const data = await wc.executeJavaScriptInIsolatedWorld(732, [{ code: snapshot }]) as BrowserSnapshot;
-      if (!browserTarget(data.url, this.origin)) { throw new Error('Blocked page'); }
+      const data: unknown = await wc.executeJavaScriptInIsolatedWorld(732, [{ code: snapshot }]);
+      if (!isSnapshot(data) || !browserTarget(data.url, this.origin)) { throw new Error('Blocked page'); }
       if (!data.pending || Date.now() >= deadline) {
         while (Buffer.byteLength(JSON.stringify(data)) > 120 * 1024 && data.text.length) {
           data.text = data.text.slice(0, Math.floor(data.text.length / 2));

@@ -3,11 +3,20 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { browserRequest, browserTarget, createBrowserDriver } from './browserDriver';
 import snapshot from './browserSnapshot.js?raw';
 
-const electron = vi.hoisted(() => ({ fromPartition: vi.fn(), view: vi.fn() }));
+interface ViewOptions { webPreferences: Electron.WebPreferences }
+interface ViewStub { webContents: EventEmitter; setBounds: () => void }
+type Hook<T, R> = (details: T, reply: (response: R) => void) => void;
+type BeforeRequest = Hook<{ method: string; resourceType: string; url: string }, { cancel: boolean }>;
+type Outgoing = { requestHeaders: Record<string, string> };
+type Incoming = { responseHeaders: Record<string, Array<string>> };
+
+const electron = vi.hoisted(() => ({
+  fromPartition: vi.fn(), view: vi.fn<(options: ViewOptions) => ViewStub>(),
+}));
 vi.mock('electron', () => ({
   session: { fromPartition: electron.fromPartition },
   WebContentsView: class {
-    constructor(options: unknown) { return electron.view(options); }
+    constructor(options: ViewOptions) { return electron.view(options); }
   },
 }));
 
@@ -49,17 +58,21 @@ beforeEach(() => vi.clearAllMocks());
 
 function fixture() {
   const webRequest = {
-    onBeforeRequest: vi.fn(), onBeforeSendHeaders: vi.fn(), onHeadersReceived: vi.fn(),
+    onBeforeRequest: vi.fn<(handler: BeforeRequest) => void>(),
+    onBeforeSendHeaders: vi.fn<(handler: Hook<Outgoing, Outgoing>) => void>(),
+    onHeadersReceived: vi.fn<(handler: Hook<Incoming, Incoming>) => void>(),
   };
   const ses = Object.assign(new EventEmitter(), {
-    webRequest, setProxy: vi.fn(), setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),
-    setDevicePermissionHandler: vi.fn(), setSpellCheckerEnabled: vi.fn(), closeAllConnections: vi.fn(),
+    webRequest, setProxy: vi.fn(),
+    setPermissionRequestHandler: vi.fn<(handler: (page: EventEmitter, name: string, reply: (allow: boolean) => void) => void) => void>(),
+    setPermissionCheckHandler: vi.fn<(handler: () => boolean) => void>(),
+    setDevicePermissionHandler: vi.fn<(handler: () => boolean) => void>(), setSpellCheckerEnabled: vi.fn(), closeAllConnections: vi.fn(),
     clearAuthCache: vi.fn(), clearData: vi.fn(),
   });
   const wc = Object.assign(new EventEmitter(), {
     loadURL: vi.fn(), isDestroyed: vi.fn(() => false), close: vi.fn(), getURL: vi.fn(() => url),
-    setWebRTCIPHandlingPolicy: vi.fn(), setWindowOpenHandler: vi.fn(),
-    executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue({ url, text: 'ok', pending: false }),
+    setWebRTCIPHandlingPolicy: vi.fn(), setWindowOpenHandler: vi.fn<(handler: () => Electron.WindowOpenHandlerResponse) => void>(),
+    executeJavaScriptInIsolatedWorld: vi.fn().mockResolvedValue({ url, text: 'ok', pending: false, truncated: false }),
   });
   electron.fromPartition.mockReturnValue(ses);
   electron.view.mockReturnValue({ webContents: wc, setBounds: vi.fn() });
@@ -90,6 +103,10 @@ it('isolates the hidden page, disables capabilities and runs only the bundled sn
   ses.emit('will-download', { preventDefault });
   wc.emit('will-attach-webview', { preventDefault });
   expect(preventDefault).toHaveBeenCalledTimes(2);
+  const choose = vi.fn();
+  wc.emit('select-client-certificate', { preventDefault }, url, [], choose);
+  expect(preventDefault).toHaveBeenCalledTimes(3);
+  expect(choose).toHaveBeenCalledExactlyOnceWith();
   expect(wc.loadURL).toHaveBeenCalledWith(url);
   expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledWith(732, [{ code: snapshot }]);
   expect(wc.close).toHaveBeenCalledWith({ waitForBeforeUnload: false });
@@ -102,7 +119,7 @@ it('isolates the hidden page, disables capabilities and runs only the bundled sn
 it('filters live requests and response headers and revokes access before reusing a session', async () => {
   const { driver, webRequest, wc } = fixture();
   const cancelled = (method: string, resourceType: string, target = url) => {
-    const reply = vi.fn();
+    const reply = vi.fn<(response: { cancel: boolean }) => void>();
     webRequest.onBeforeRequest.mock.calls[0]![0]({ method, resourceType, url: target }, reply);
     return reply.mock.calls[0]![0].cancel;
   };
@@ -141,7 +158,7 @@ it('rejects a changed origin before or during extraction and cleans up on failur
   wc.getURL.mockReturnValueOnce(external);
   await expect(driver.request(command, signal())).rejects.toThrow('Blocked redirect');
   expect(wc.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
-  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce({ url: external, text: 'other origin' });
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValueOnce({ url: external, text: 'other origin', pending: false, truncated: false });
   await expect(driver.request(command, signal())).rejects.toThrow('Blocked page');
   expect(ses.clearData).toHaveBeenCalledTimes(2);
   driver.close();
@@ -149,7 +166,7 @@ it('rejects a changed origin before or during extraction and cleans up on failur
 
 it('bounds the response by encoded bytes for multilingual pages', async () => {
   const { driver, wc } = fixture();
-  wc.executeJavaScriptInIsolatedWorld.mockResolvedValue({ url, text: '語'.repeat(72_000), truncated: false });
+  wc.executeJavaScriptInIsolatedWorld.mockResolvedValue({ url, text: '語'.repeat(72_000), pending: false, truncated: false });
   const result = await driver.request(command, signal());
   expect(result).toMatchObject({ truncated: true, text: expect.stringMatching(/^語+$/) });
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(120 * 1024);

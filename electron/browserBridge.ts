@@ -31,7 +31,7 @@ function serve(socket: Socket, key: Buffer, driver: BrowserDriver): void {
   const deadline = setTimeout(() => socket.destroy(), 35_000);
   deadline.unref();
   // Hard pre-auth deadline so slow-loris drips cannot hold connection slots open before HMAC verification.
-  const authDeadline = setTimeout(() => socket.destroy(), 3_000);
+  const authDeadline = setTimeout(() => socket.destroy(), 3000);
   authDeadline.unref();
   socket.setTimeout(3000, () => socket.destroy());
   socket.on('error', () => socket.destroy());

@@ -2,16 +2,27 @@ import { runInNewContext } from 'node:vm';
 import { expect, it } from 'vitest';
 import snapshot from './browserSnapshot.js?raw';
 
+// This suite uses Vitest's jsdom environment. The Electron project has no DOM lib.
+declare const document: {
+  implementation: { createHTMLDocument(title: string): { body: { innerHTML: string } } };
+};
+
+type Link = { title: string; url: string };
+
+function isLink(value: unknown): value is Link {
+  return !!value && typeof value === 'object' && 'title' in value && typeof value.title === 'string'
+    && 'url' in value && typeof value.url === 'string';
+}
+
 function project(url: string, html: string) {
-  const dom = Reflect.get(globalThis, 'document') as {
-    implementation: { createHTMLDocument(title: string): { body: { innerHTML: string } } };
-  };
-  const doc = dom.implementation.createHTMLDocument('Sample');
+  const doc = document.implementation.createHTMLDocument('Sample');
   doc.body.innerHTML = html;
-  return runInNewContext(snapshot, { document: doc, location: new URL(url), URL }) as {
-    links: { title: string; url: string }[];
-    pending: boolean;
-  };
+  const result: unknown = runInNewContext(snapshot, { document: doc, location: new URL(url), URL });
+  if (!result || typeof result !== 'object' || !('pending' in result) || typeof result.pending !== 'boolean'
+    || !('links' in result) || !Array.isArray(result.links) || !result.links.every(isLink)) {
+    throw new Error('Malformed browser projection');
+  }
+  return { links: result.links, pending: result.pending };
 }
 
 it('finds an exact paper title below the link cap and otherwise preserves ordering', () => {
