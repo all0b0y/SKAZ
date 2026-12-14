@@ -20,6 +20,8 @@
 .kb-wtable { width: 100%; font-size: var(--t-sm); border-collapse: collapse; text-align: start; }
 .kb-wtable :is(th, td) { text-align: start; padding: var(--kb-sp-12) var(--kb-sp-6); overflow-wrap: anywhere; }
 .kb-wtable th { font-weight: 600; }
+.kb-wglance thead th { overflow-wrap: normal; }
+.kb-wglance td:last-child { overflow-wrap: normal; }
 .kb-wtable thead { font-size: var(--t-xs); color: var(--kb-muted); }
 .kb-wtable tr { border-bottom: 1px solid var(--kb-line); }
 .kb-wtable tr:last-child:not(thead tr) { border-bottom: none; }

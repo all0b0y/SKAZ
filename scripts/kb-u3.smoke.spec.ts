@@ -61,7 +61,7 @@ function auditExtras(): Array<Extra> {
       if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
-  expectH('.kb-titlebar', 38);
+  expectH('.kb-titlebar', 44);
   expectH('.kb-head', 46);
   // The merged rail is the narrow v39 one (U2): 36 px icon buttons.
   expectH('.kb-rail__item', 36);
@@ -172,6 +172,12 @@ test('wiki page: sections, statement labels, chips; expanded; citation opens the
       await side.getByRole('grid', { name: 'Concepts' }).getByRole('button', { name: 'Entropy', exact: true }).click();
       await expect(doc().getByRole('heading', { level: 2, name: 'Entropy' })).toBeVisible();
       await expect(doc().getByText('Connection — agent inference')).toBeVisible();
+      // The wiki opens a page in the centre. Exercise both directions and the return
+      // to the panel before following its citation.
+      const collapse = doc().getByRole('button', { name: 'Back to side panel' });
+      await expect(collapse).toHaveAttribute('aria-pressed', 'true');
+      await check(`wiki-open-${tag}`, false);
+      await collapse.click();
       await check(`page-${tag}`);
       await page.getByRole('button', { name: 'Expand to the centre' }).click();
       await check(`page-expanded-${tag}`, v.width === 1440);
@@ -180,7 +186,7 @@ test('wiki page: sections, statement labels, chips; expanded; citation opens the
       await check(`wiki-side-${tag}`, v.width === 1440 && theme === 'light');
 
       // Citation → material at that fragment, the checked quote marked, Original shown.
-      await doc().getByRole('button', { name: 'Source 1: Lecture 8 — entropy' }).first().click();
+      await doc().locator('.kb-block__cites').getByRole('button', { name: 'Source 1: Lecture 8 — entropy' }).first().click();
       await page.getByRole('dialog', { name: 'Lecture 8 — entropy' }).getByRole('button', { name: 'Open at quote, 08:12' }).click();
       await expect(doc().getByRole('heading', { level: 2, name: 'Lecture 8 — entropy' })).toBeVisible();
       await expect(doc().locator('mark.kb-quote')).toHaveText('S equals k times the log of W');
