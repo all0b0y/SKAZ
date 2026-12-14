@@ -254,6 +254,7 @@ describe('First launch, step "Agent" (v21)', () => {
     Object.assign(state.agents.agents.find((a) => a.id === 'codex')!, { action: 'login', reason: 'Not signed in.' });
     const { fake } = renderKb({ world: state, prefs: { onboardingDone: false } });
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to SKAZ' });
+    await user.click(within(dialog).getByRole('button', { name: 'Show me how' }));
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
     const cards = await within(dialog).findAllByRole('listitem');
     const byEngine = (e: string) => cards.find((c) => c.getAttribute('data-engine') === e)!;
@@ -272,10 +273,10 @@ describe('First launch, step "Agent" (v21)', () => {
     opened.mockRestore();
 
     await user.click(within(dialog).getByRole('button', { name: 'Next' }));
-    expect(within(dialog).getByRole('heading', { name: 'How should speech be recognised?' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
+    expect(await within(dialog).findByRole('heading', { name: 'How should speech be recognised?' })).toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole('radio', { name: 'Soniox' })).toBeChecked());
     await user.click(within(dialog).getByRole('button', { name: 'Skip' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Create library' }));
     await within(dialog).findByRole('heading', { name: 'Ready to start' });
     const rows = within(dialog).getAllByRole('listitem').filter((li) => li.hasAttribute('data-tone'));
     expect(rows.map((r) => [r.textContent, r.getAttribute('data-tone')])).toEqual([

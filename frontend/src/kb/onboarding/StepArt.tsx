@@ -1,3 +1,4 @@
+import { usePageVisible } from '../chat/usePageVisible';
 import { useReducedMotion } from '../ui/motionLevel';
 import type { ReactNode } from 'react';
 import { m } from 'motion/react';
@@ -5,14 +6,13 @@ import type { Transition } from 'motion/react';
 
 /**
  * First-launch illustrations (decisions 32/33): 118px, "lines" style (outline), drawn with
- * SVG + Motion (`pathLength`), no Lottie. No bubble tails, no sound arcs. Step art loops calmly;
- * the summary plays once and stays still. With reduced motion every art is a still frame.
+ * SVG + Motion (`pathLength`), no Lottie. No bubble tails, no sound arcs. Each illustration plays through once. With reduced motion every art is a still frame.
  */
 export type ArtStep = 'lang' | 'agent' | 'speech' | 'library' | 'summary';
 export type SummaryTone = 'ok' | 'warn' | 'err';
 
-const LOOP = (duration: number, times: Array<number>, delay = 0): Transition => ({
-  duration, times, delay, repeat: Infinity, ease: 'easeInOut',
+const sequence = (duration: number, times: Array<number>, delay = 0): Transition => ({
+  duration: duration / 2, times, delay: delay / 2, ease: 'easeInOut',
 });
 
 function Frame({ step, still, children }: { step: ArtStep; still: boolean; children: ReactNode }) {
@@ -27,7 +27,7 @@ function LangArt({ still }: { still: boolean }) {
   const swap = (delay: number) => ({
     a: still ? { opacity: 1 } : { opacity: [1, 1, 0, 0, 1] },
     b: still ? { opacity: 0 } : { opacity: [0, 0, 1, 1, 0] },
-    t: LOOP(4, [0, 0.42, 0.5, 0.92, 1], delay),
+    t: sequence(4, [0, 0.42, 0.5, 0.92, 1], delay),
   });
   const one = swap(0);
   const two = swap(0.6);
@@ -46,13 +46,13 @@ function LangArt({ still }: { still: boolean }) {
 function AgentArt({ still }: { still: boolean }) {
   const draw = (delay: number) => (still ? { initial: false as const, animate: { pathLength: 1 } } : {
     initial: { pathLength: 0 },
-    animate: { pathLength: [0, 1, 1, 1], opacity: [1, 1, 1, 0] },
-    transition: LOOP(3.6, [0, 0.35, 0.85, 1], delay),
+    animate: { pathLength: [0, 1, 1, 1], opacity: [1, 1, 1, 1] },
+    transition: sequence(3.6, [0, 0.35, 0.85, 1], delay),
   });
   const pop = (delay: number) => (still ? { initial: false as const, animate: { scale: 1, opacity: 1 } } : {
     initial: { scale: 0, opacity: 0 },
-    animate: { scale: [0, 1, 1, 1], opacity: [0, 1, 1, 0] },
-    transition: LOOP(3.6, [0, 0.15, 0.88, 1], delay),
+    animate: { scale: [0, 1, 1, 1], opacity: [0, 1, 1, 1] },
+    transition: sequence(3.6, [0, 0.15, 0.88, 1], delay),
   });
   const pages: Array<[number, number, number]> = [[300, 14, 0.5], [300, 64, 0.8], [360, 39, 1.1]];
   return (
@@ -61,7 +61,7 @@ function AgentArt({ still }: { still: boolean }) {
       {[145, 165, 185].map((cx, i) => (
         <m.circle key={cx} className="kb-art__fill" cx={cx} cy="55" r="4"
           animate={still ? { y: 0, opacity: 1 } : { y: [0, -4, 0, 0], opacity: [0.5, 1, 0.5, 0.5] }}
-          transition={LOOP(1.2, [0, 0.3, 0.6, 1], i * 0.15)} />
+          transition={sequence(1.2, [0, 0.3, 0.6, 1], i * 0.15)} />
       ))}
       <m.path className="kb-art__line" d="M226 55 C 260 55, 270 30, 300 30" {...draw(0)} />
       <m.path className="kb-art__line" d="M226 55 C 260 55, 270 80, 300 80" {...draw(0.3)} />
@@ -86,20 +86,20 @@ function SpeechArt({ still }: { still: boolean }) {
         <m.rect key={i} className="kb-art__fill" x={110 + i * 12} y={60 - h / 2} width="6" height={h} rx="3"
           style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
           animate={still ? { scaleY: 1 } : { scaleY: [0.35, 1, 0.35] }}
-          transition={LOOP(1.1, [0, 0.5, 1], i * 0.09)} />
+          transition={sequence(1.1, [0, 0.5, 1], i * 0.09)} />
       ))}
       <path className="kb-art__line" d="M232 60h36M260 52l8 8-8 8" />
       {([[86, 1], [70, 0.4], [96, 0.8]] as const).map(([w, t], i) => (
         <m.rect key={i} className="kb-art__shape" x="290" y={38 + i * 16} width={w} height="8" rx="4"
           style={{ transformBox: 'fill-box', transformOrigin: 'left center' }}
           initial={still ? false : { scaleX: 0, opacity: 0 }}
-          animate={still ? { scaleX: 1, opacity: 1 } : { scaleX: [0, 1, 1, 1], opacity: [0, 1, 1, 0] }}
-          transition={LOOP(3.6, [0, 0.25, 0.88, 1], t)} />
+          animate={still ? { scaleX: 1, opacity: 1 } : { scaleX: [0, 1, 1, 1], opacity: [0, 1, 1, 1] }}
+          transition={sequence(3.6, [0, 0.25, 0.88, 1], t)} />
       ))}
       <m.text className="kb-art__text kb-art__text--small" x="290" y="104" textAnchor="start"
         initial={still ? false : { opacity: 0 }}
-        animate={still ? { opacity: 1 } : { opacity: [0, 1, 1, 0] }}
-        transition={LOOP(3.6, [0, 0.25, 0.88, 1], 1.2)}>08:12</m.text>
+        animate={still ? { opacity: 1 } : { opacity: [0, 1, 1, 1] }}
+        transition={sequence(3.6, [0, 0.25, 0.88, 1], 1.2)}>08:12</m.text>
     </>
   );
 }
@@ -107,7 +107,7 @@ function SpeechArt({ still }: { still: boolean }) {
 function LibraryArt({ still }: { still: boolean }) {
   return (
     <>
-      <m.g animate={still ? { opacity: 1 } : { opacity: [0.25, 0.25, 1, 1, 0.25] }} transition={LOOP(3, [0, 0.5, 0.65, 0.95, 1])}>
+      <m.g animate={still ? { opacity: 1 } : { opacity: [0.25, 0.25, 1, 1, 0.25] }} transition={sequence(3, [0, 0.5, 0.65, 0.95, 1])}>
         <circle className="kb-art__fill" cx="200" cy="22" r="4" />
         <circle className="kb-art__fill" cx="260" cy="12" r="4" />
         <circle className="kb-art__fill" cx="320" cy="22" r="4" />
@@ -117,7 +117,7 @@ function LibraryArt({ still }: { still: boolean }) {
         <m.g key={x}
           initial={still ? false : { y: -34, opacity: 0 }}
           animate={still ? { y: 0, opacity: 1 } : { y: [-34, -34, 22, 22, 22], opacity: [0, 1, 1, 0, 0] }}
-          transition={LOOP(3, [0, 0.2, 0.55, 0.7, 1], t)}>
+          transition={sequence(3, [0, 0.2, 0.55, 0.7, 1], t)}>
           <rect className="kb-art__shape kb-art__shape--page" x={x} y="40" width="22" height="28" rx="4" />
           <rect className="kb-art__fill kb-art__fill--soft" x={x + 5} y="48" width="12" height="2.5" rx="1" />
         </m.g>
@@ -165,7 +165,8 @@ function SummaryArt({ still, tones }: { still: boolean; tones: [SummaryTone, Sum
 }
 
 export function StepArt({ step, tones }: { step: ArtStep; tones?: [SummaryTone, SummaryTone, SummaryTone] }) {
-  const still = useReducedMotion() === true;
+  const visible = usePageVisible();
+  const still = useReducedMotion() === true || !visible;
   return (
     <Frame step={step} still={still}>
       {step === 'lang' && <LangArt still={still} />}

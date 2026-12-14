@@ -1,23 +1,32 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Button, Icon, Modal, PathText } from '../ui';
 import { EXIT, SPRING_LARGE } from '../ui/motion';
 import { useAgents, useLibrary, useServices, useSettings } from '../state/context';
 import type { KbAgents, KbKeys, KbSpeechSettings } from '../../api/kb/types.gen';
+import { NewCardsRow } from '../study/StudySettingsRow';
+import { DefaultAgentRow, WikiLanguageRow, WikiSwitchRow } from '../settings/LiveRows';
+import { ObsidianRow } from '../document/fileActions';
 import { AgentCards } from '../settings/AgentCard';
 import { AsrRow, KeyRow, LocalWhisperRow, SonioxConsentRow, SpeechLanguagesRow, TranslationRow } from '../settings/LiveRows';
 import { LibraryPlace, useLibraryChoice } from './LibraryStep';
 import { StepArt } from './StepArt';
 import type { SummaryTone } from './StepArt';
 
-export const STEPS = ['lang', 'agent', 'speech', 'library', 'summary'] as const;
+export const STEPS = ['lang', 'agent', 'library', 'speech', 'summary'] as const;
 export type Step = (typeof STEPS)[number];
-const PROGRESS_STEPS = STEPS.filter((step) => step !== 'summary');
-const LABELS: Record<Exclude<Step, 'summary'>, string> = {
-  lang: 'Languages', agent: 'Agent', speech: 'Speech', library: 'Library',
+const SHORT: ReadonlyArray<Step> = ['agent', 'summary'];
+const LABELS: Record<Step, string> = {
+  lang: 'Ask', agent: 'Who answers', library: 'Your sources', speech: 'Listen & remember', summary: 'Ready',
 };
-const SKIPPABLE: ReadonlySet<Step> = new Set(['agent', 'speech', 'library']);
+const TIPS: Record<Step, string> = {
+  lang: 'Type @ to give the agent a paper, a wiki page or a deck. Open the source numbers to check an answer.',
+  agent: 'Choose the agent, model and effort below the message field. You can switch in any chat.',
+  library: 'Drop papers, books, links or recordings. SKAZ reads them into a wiki of plain .md files.',
+  speech: 'Cards come from what you read. Start with a few new cards each day.',
+  summary: 'Everything here can be changed later in Settings.',
+};
 
 function Heading({ id, children }: { id: string; children: ReactNode }) {
   return <h2 id={id} className="kb-ob__title">{children}</h2>;
@@ -73,13 +82,14 @@ export function summaryLines(library: SummaryLibrary, agents: KbAgents | null = 
   return buildSummaryLines(library, agents, speech);
 }
 
-/**
- * First launch (decisions 32/33): steps one by one — Languages → Agent → Speech → Library → Summary.
- * Agent and Speech show the real state from the backend and fix it in place.
- */
 export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => void }) {
+  const stepView = useRef<HTMLDivElement>(null);
+  const [path, setPath] = useState<'welcome' | 'tour' | 'short'>('welcome');
   const [index, setIndex] = useState(0);
-  const step = STEPS[index] ?? 'summary';
+  useEffect(() => { stepView.current?.focus({ preventScroll: true }); }, [path, index]);
+  const steps: ReadonlyArray<Step> = path === 'short' ? SHORT : STEPS;
+  const step = steps[index] ?? 'summary';
+  const start = (route: 'tour' | 'short') => { setIndex(0); setPath(route); };
   const library = useLibrary((s) => s.library);
   const choice = useLibraryChoice();
   const titleId = useId();
@@ -92,11 +102,15 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
       return;
     }
     void settings.getState().loadSpeech();
+    void settings.getState().loadWiki();
     void settings.getState().loadKeys();
   }, [open, settings]);
 
-  const next = () => setIndex((i) => Math.min(STEPS.length - 1, i + 1));
-  const back = () => setIndex((i) => Math.max(0, i - 1));
+  const next = () => setIndex((i) => Math.min(steps.length - 1, i + 1));
+  const back = () => {
+    if (index === 0) { setPath('welcome'); }
+    else { setIndex(index - 1); }
+  };
   const lines = buildSummaryLines(library, agents, { settings: speechSettings, keys });
   const [recordingLine, agentLine, libraryLine] = lines;
   const tones: [SummaryTone, SummaryTone, SummaryTone] = [recordingLine.tone, agentLine.tone, libraryLine.tone];
@@ -115,33 +129,61 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
   const primaryLabel = step === 'summary' ? 'Open SKAZ' : step === 'library' && !libReady ? 'Create library' : 'Next';
 
   return (
-    <Modal open={open} onClose={() => undefined} title="Welcome to SKAZ" bare scrim="strong" dismissOnScrim={false}
-      dismissOnEscape={false} className="kb-ob" testId="onboarding" pane="onboarding" initialFocus="dialog">
-      <ol className="kb-ob__steps" aria-label="Setup steps">
-        {PROGRESS_STEPS.map((s, i) => {
-          const done = i < index;
-          const current = i === index;
-          return (
-            <li key={s} className={`kb-ob__step${current ? ' is-current' : ''}${done ? ' is-done' : ''}`}
-              aria-current={current ? 'step' : undefined} data-step={s}>
-              <span className="kb-ob__num" aria-hidden="true">{done ? <Icon name="check" size={11} /> : i + 1}</span>
-              <span>{LABELS[s]}</span>
-              {done && <span className="kb-visually-hidden"> (done)</span>}
+    <Modal open={open} onClose={onFinish} title="Welcome to SKAZ" bare scrim="strong" dismissOnScrim={false}
+      dismissOnEscape={!choice.busy} className="kb-ob kb-ob--tour" testId="onboarding" pane="onboarding">
+      {path === 'welcome' ? (
+        <div className="kb-ob__welcome">
+          <StepArt step="lang" />
+          <h1>Welcome to SKAZ</h1>
+          <p>A study notebook that reads your sources with you. A short tour sets it up as you go — about two minutes.</p>
+          <div>
+            <Button variant="fill" onClick={() => start('tour')}>Show me how</Button>
+            <Button variant="outline" onClick={() => start('short')}>Skip — just sign in</Button>
+          </div>
+        </div>
+      ) : (
+      <div ref={stepView} tabIndex={-1} className="kb-ob__tour" onKeyDown={(event) => {
+        if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || choice.busy ||
+          (event.target as HTMLElement).closest('input, textarea, select, [role="radio"], [contenteditable="true"]')) { return; }
+        if (event.key === 'ArrowLeft') { event.preventDefault(); back(); }
+        if (event.key === 'ArrowRight') { event.preventDefault(); next(); }
+      }}>
+      <header>
+        <strong>SKAZ</strong>
+        <ol className="kb-ob__steps" aria-label="Setup steps">
+          {steps.map((s, i) => (
+            <li key={s} className={`kb-ob__step${i === index ? ' is-current' : i < index ? ' is-done' : ''}`}
+              aria-current={i === index ? 'step' : undefined} data-step={s}>
+              <button type="button" disabled={choice.busy} onClick={() => setIndex(i)}>
+                <span className="kb-ob__num" aria-hidden="true">{i + 1}</span>
+                {path === 'short' && s === 'agent' ? 'Sign in' : LABELS[s]}
+              </button>
             </li>
-          );
-        })}
-      </ol>
+          ))}
+        </ol>
+        {path === 'tour'
+          ? <Button size="sm" variant="quiet" onClick={onFinish}>Skip the tour</Button>
+          : <Button size="sm" variant="quiet" onClick={() => start('tour')}>Take the tour</Button>}
+      </header>
       <div className="kb-ob__body" role="group" aria-labelledby={titleId} data-step={step}>
         <AnimatePresence mode="popLayout" initial={false}>
           <m.div key={step} className="kb-ob__pane"
             initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0, transition: SPRING_LARGE }}
             exit={{ opacity: 0, transition: EXIT }}>
-            <StepArt step={step} tones={tones} />
+            <div className="kb-ob__demo">
+              <StepArt step={step} tones={tones} />
+              <p>{TIPS[step]}</p>
+            </div>
+            <div className="kb-ob__setup">
             {step === 'lang' && (
               <>
                 <Heading id={titleId}>Which languages do you hear?</Heading>
                 <p className="kb-ob__lead">A hint for speech recognition. You can change it in Settings.</p>
                 <SpeechLanguagesRow labelledBy={titleId} />
+                <div className="kb-srow">
+                  <div className="kb-srow__text">Wiki language</div>
+                  <div className="kb-srow__control"><WikiLanguageRow /></div>
+                </div>
                 <div className="kb-srow">
                   <div className="kb-srow__text"><div className="kb-srow__label">Default translation</div></div>
                   <div className="kb-srow__control"><TranslationRow optionPrefix="into " /></div>
@@ -155,6 +197,14 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
                   The agent answers in chat and builds the wiki. It works through your own account; you can change it in Settings.
                 </p>
                 <AgentCards />
+                {agents && <div className="kb-srow">
+                  <div className="kb-srow__text">Who answers</div>
+                  <div className="kb-srow__control"><DefaultAgentRow label="Who answers" /></div>
+                </div>}
+                <div className="kb-srow">
+                  <div className="kb-srow__text">OpenRouter key</div>
+                  <div className="kb-srow__control"><KeyRow provider="openrouter" /></div>
+                </div>
                 <p className="kb-ob__small">Without an agent, recording and materials work; chat and wiki wait for one.</p>
               </>
             )}
@@ -162,6 +212,10 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
               <>
                 <Heading id={titleId}>How should speech be recognised?</Heading>
                 <p className="kb-ob__lead">Soniox: live recording with translation, needs a key, audio goes to Soniox. On this computer: no internet, slower, no live translation.</p>
+                <div className="kb-srow">
+                  <div className="kb-srow__text">New cards a day</div>
+                  <div className="kb-srow__control"><NewCardsRow label="New cards a day" /></div>
+                </div>
                 <div className="kb-srow">
                   <div className="kb-srow__text"><div className="kb-srow__label">Service</div></div>
                   <div className="kb-srow__control"><AsrRow label="Service" /></div>
@@ -191,6 +245,16 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
                 <Heading id={titleId}>Where should the library live?</Heading>
                 <p className="kb-ob__lead">Materials and wiki are plain .md files. The folder can be opened in Obsidian.</p>
                 <LibraryPlace base={choice.base} setBase={choice.setBase} error={choice.error} />
+                {libReady && <div className="kb-srow">
+                  <div className="kb-srow__text">Open it in Obsidian too</div>
+                  <div className="kb-srow__control"><ObsidianRow /></div>
+                </div>}
+                <div className="kb-srow">
+                  <div className="kb-srow__text">New files go into the wiki</div>
+                  <div className="kb-srow__control">
+                    <WikiSwitchRow field="auto_add_files_links" label="New files go into the wiki" />
+                  </div>
+                </div>
               </>
             )}
             {step === 'summary' && (
@@ -212,15 +276,19 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
                 <p className="kb-ob__small">What isn’t connected can be set up later in Settings.</p>
               </>
             )}
+            </div>
           </m.div>
         </AnimatePresence>
       </div>
       <footer className="kb-ob__foot">
-        {index > 0 && <Button onClick={back}>Back</Button>}
+        <Button variant="quiet" disabled={choice.busy} onClick={back}>Back</Button>
         <span className="kb-ob__spacer" />
-        {SKIPPABLE.has(step) && <Button variant="quiet" onClick={next}>Skip</Button>}
+        <small>← → move · Esc skips the tour</small>
+        <span className="kb-ob__spacer" />
+        {step !== 'lang' && step !== 'summary' && <Button variant="quiet" disabled={choice.busy} onClick={next}>Skip</Button>}
         <Button variant="fill" busy={choice.busy} onClick={() => void primary()}>{primaryLabel}</Button>
       </footer>
+      </div>)}
     </Modal>
   );
 }

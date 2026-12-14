@@ -2,7 +2,6 @@
   "stub-import": {},
   "stub-marker": {},
   "stub-handler": {
-    "frontend/src/kb/onboarding/Onboarding.tsx": 1,
     "frontend/src/kb/recording/LivePanel.tsx": 1
   },
   "icon-in-heading": {
