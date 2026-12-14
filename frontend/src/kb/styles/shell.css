@@ -27,7 +27,7 @@
 }
 /* Full screen: no traffic lights, so the toggle moves to the edge (M-1). */
 html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
-.kb-titlebar__group { display: flex; align-items: center; gap: var(--kb-sp-8); -webkit-app-region: no-drag; min-width: 0; }
+.kb-titlebar__group { display: flex; align-items: center; gap: var(--kb-sp-8); -webkit-app-region: no-drag; flex: none; }
 /* The flex slot reserves the final inset. Anchor the control to the window edge so its
    transform can move it smoothly while the rest of the title bar lays out once. */
 .kb-titlebar__group:first-child {
@@ -39,6 +39,17 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
   html[data-motion='full'] .kb-titlebar__group:first-child { transition: transform 200ms ease; }
 }
 .kb-titlebar__drag { flex: 1; min-width: 0; align-self: stretch; }
+@media (max-width: 635px) {
+  .kb-titlebar .kb-find { flex: 0 0 32px; padding: 0; justify-content: center; }
+  .kb-titlebar .kb-find span { display: none; }
+  .kb-titlebar .kb-capsule--folder .kb-capsule__folder { max-width: 16vw; }
+  .kb-titlebar .kb-cap__folder, .kb-titlebar .kb-capsule__div { display: none; }
+}
+@media (max-width: 420px) {
+  .kb-titlebar { gap: var(--kb-sp-4); }
+  .kb-titlebar .kb-pill { width: 28px; gap: 0; padding: var(--kb-sp-6); }
+  .kb-titlebar .kb-pill > span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+}
 .kb-titlebar__panel-toggle:focus-visible {
   background: var(--kb-accent-soft);
   color: var(--kb-text);

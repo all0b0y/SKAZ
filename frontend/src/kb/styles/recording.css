@@ -28,9 +28,9 @@
   font-size: var(--t-sm);
   transition: box-shadow 0.15s ease;
 }
-.kb-cap--paused { border-color: var(--kb-warn); color: var(--kb-warn); }
+.kb-cap--paused { border-color: var(--kb-line); color: var(--kb-text); }
 .kb-cap.is-open { box-shadow: 0 0 0 3px color-mix(in srgb, var(--kb-danger) 18%, transparent); }
-.kb-cap--paused.is-open { box-shadow: 0 0 0 3px color-mix(in srgb, var(--kb-warn) 22%, transparent); }
+.kb-cap--paused.is-open { box-shadow: 0 0 0 3px var(--kb-accent-soft); }
 .kb-cap__time { font-variant-numeric: tabular-nums; font-weight: 700; }
 .kb-cap__folder { color: var(--kb-muted); font-weight: 400; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .kb-cap__folder--warn { color: var(--kb-warn); font-weight: 600; }

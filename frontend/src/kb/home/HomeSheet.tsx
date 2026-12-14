@@ -82,7 +82,7 @@ export function HomeQuestions({ ask, disabled }: { ask: (q: string) => void; dis
   const focused = current?.sources_only ? current.sources[0]?.title : null;
   const title = mode === 'agent' || mode === 'wiki' ? null : materials.find((m) => m.status === 'ready')?.title;
   const topic = focused || title;
-  const prompts = topic ? ['What does “' + topic + '” cover?', 'Test me on “' + topic + '”', 'Summarise “' + topic + '”'] :
+  const prompts = topic ? ['Summarise “' + topic + '”', 'Test me on the main ideas', 'What should I read next?'] :
     mode === 'agent' ? ['Help me plan a study session', 'How can I practise active recall?'] :
       ['What have I studied recently?', 'Which ideas are connected?', 'Help me review'];
   return <div className="kb-home-questions">
