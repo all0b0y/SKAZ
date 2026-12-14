@@ -1,0 +1,37 @@
+kb-accounts.smoke.spec.ts › normal: four agents, Hermes chips without numbers, Add provider last — 1440-light
+kb-chat-text-size.smoke.spec.ts › chat-only scale and restart on a 772px chat pane
+kb-chat-text-size.smoke.spec.ts › chat-only scale and restart on a 340px chat pane
+kb-design.smoke.spec.ts › tokens reach WCAG AA: milk · light · every accent
+kb-emptygate.smoke.spec.ts › one usable composer in each empty chat — light-1440
+kb-f7.smoke.spec.ts › side materials and all materials
+kb-feedback.smoke.spec.ts › New chat applies draft source rules before its first question — light
+kb-me-graph.smoke.spec.ts › Settings Me uses the default graph over the Electron bridge
+kb-models.smoke.spec.ts › Models v2: groups, pickers on the label line, memory in the menu — 1440 light
+kb-quit.smoke.spec.ts › closing the window keeps SKAZ running in the tray, off the screen within 200 ms; a quit still exits
+kb-recording.smoke.spec.ts › quit during a recording (acknowledged): in-flight audio is saved, the material keeps its text after restart, recording continues
+kb-restored.smoke.spec.ts › Settings → Recording & speech deletes the downloaded speech model after a confirmation, and only that model
+kb-s.smoke.spec.ts › cards in the chat (P3-d): the pile, flip up, I know this, skip under the pile — 1440 light
+kb-selection.smoke.spec.ts › native material drag still moves a row after holding — dark 820 off
+kb-shell.smoke.spec.ts › first launch: every step at every width and theme
+kb-u2.smoke.spec.ts › chat with a connection, source number on the right — 1440-light
+kb-u3.smoke.spec.ts › wiki page: sections, statement labels, chips; expanded; citation opens the material on the quote
+kb-v1-native-intake.smoke.spec.ts › verifies context-isolated preload boundary, cancellation, stubbed OS pickup, drop path resolution, selection identity, HEIC preview, and MaterialView
+kb-v2-chat-attachments.smoke.spec.ts › V2 imports a disk-backed chat drop and a clipboard image through the native bridge
+kb-x3.smoke.spec.ts › reduced motion: the tree and roots stay completely still
+kb-x6.smoke.spec.ts › wiki page: numbers at the end of each claim, Sources at the end of the page — 1440 light
+tools-chat-install.smoke.spec.ts › Submit Add MCP sends the source in a separate chat
+tools-files-desktop.smoke.spec.ts › desktop persists skill settings after restart and keeps a dropped SKILL.md as an attachment
+tools-files-reference.smoke.spec.ts › V2 reference and shadow-removal control light 820
+tools-files-reference.smoke.spec.ts › V2 reference and shadow-removal control light 1440
+tools-files-reference.smoke.spec.ts › V2 reference and shadow-removal control dark 820
+tools-files-reference.smoke.spec.ts › V2 reference and shadow-removal control dark 1440
+tools-files-reference.smoke.spec.ts › V3 deterministic motion control on the approved HTML
+tools-files-ui.smoke.spec.ts › V1 Tools first launch, checks, correction and keyboard light 820
+tools-files-ui.smoke.spec.ts › V2 product raster against approved HTML light 820
+tools-files-ui.smoke.spec.ts › V1 Tools first launch, checks, correction and keyboard light 1440
+tools-files-ui.smoke.spec.ts › V2 product raster against approved HTML light 1440
+tools-files-ui.smoke.spec.ts › V1 Tools first launch, checks, correction and keyboard dark 820
+tools-files-ui.smoke.spec.ts › V1 Tools first launch, checks, correction and keyboard dark 1440
+tools-files-ui.smoke.spec.ts › V2 product raster against approved HTML dark 1440
+tools-files-ui.smoke.spec.ts › V3 both directions, mid-flight reversal and Reduce Motion
+tools-files-ui.smoke.spec.ts › V4 send, expand sources, preview and download answer file dark 1440

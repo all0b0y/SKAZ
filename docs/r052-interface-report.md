@@ -3,6 +3,35 @@
 The local branch `codex/052-interface` starts at `spec/052-ui-contracts` (`5b4ad244`). No changes were pushed.
 The 78 commits below cover implementation and verification through `aa2a7fe8`. They use the local identity `Codex <codex@localhost>`.
 
+## Targeted Playwright and Oxlint follow-up
+
+At `d76f9355` all **37 selected cases passed in one 4.9 minute run** on Linux under Xvfb, with one worker, no retries and reference recording off. The code matched the Git archive. `npm run lint` reported zero warnings and zero errors across 986 files in the clean checkout. TypeScript, the BB build and the application build passed. Vite still warned about large renderer chunks. The separate working directory containing the external mockup and Playwright cache also exposed generated JavaScript to Oxlint, so the clean run kept both outside the checkout.
+
+The [replay list](r052-playwright-recheck.txt) contains the 37 failures from the December run, across 24 files. Only the reduced-motion case changed its title. The 105 passing cases, two skips and 132 cases that never ran are outside this replay.
+
+| Cases | What changed | Commits |
+| ---: | --- | --- |
+| 6 | Milk now has the mockup’s continuous frame and sheet. The full tour has legible hints, the pane checks measure a 44 px title bar, and cited claims keep readable status and source columns. Vite warms the drag harness before pointer timing starts. | `89e09c7d`, `9ecfb2ce`, `87c539f9`, `995a525f` |
+| 9 | Chat cards keep their size and flip geometry. The checks follow the current chat scale, focus summary, account and model settings, catalog navigation and static loading tree under reduced motion. | `5d30b8d0`, `56a1c4d2` |
+| 6 | Electron tests follow the current onboarding sequence, ME Graph controls, recording catalog and native drop targets. The tray test checks both the persisted hint and the system case where notifications are unavailable. | `7b0d82da`, `ae61962e`, `d76f9355` |
+| 16 | Tools checks cover the required source check before adding a tool, cancellation, restart, chat fallback, previews, keyboard navigation, motion and the offline r052 visual reference. Linux verifies the BB process group with the system `lsof` and prepares its policy database with networking blocked. | `b573ab6b`, `78e01923`, `02869ee9`, `2b9ee2ae` |
+
+During an earlier combined replay, external npm lookups outlived Electron and the ME Graph and native intake cases timed out. The affected tests now isolate provider discovery in a temporary home with offline npm settings. The original deadlines remain in place.
+
+The visual samples come from the offline r052 HTML with Milk selected. The chat dialog reference uses Export, which shares the dialog frame with the file preview. The test checks the actual width, height bounds, colours, radius and shadow before sampling the edge. Both surfaces use a neutral background and a 310 px minimum height during that sample to avoid a Chromium tile boundary. The 64 × 38 sample, four-pixel tolerance and negative control with the shadow removed remain in place. The product checks still measure tab motion in both directions and mid-flight reversal.
+
+The 46 Oxlint errors affected ten files and were fixed in `bcccf70d`, `53170a74` and `f6cfa4cd`. Changes include runtime checks for browser commands and snapshots, typed permission callbacks, explicit grant serialization, awaited dispatch tests and validation of the product lint counts. The lint rules and zero baseline are unchanged.
+
+For a Linux replay, use a clean checkout with the locked dependencies, Playwright Chromium, Electron, Xvfb, `lsof`, Python 3 and `libseccomp.so.2` (libseccomp2, LGPL-2.1). Point `SKAZ_MOCKUP_SRC` at the external `r052-paper/src/js` directory. Keep the temporary directory outside hidden directories so the real file importer can read the test files.
+
+```sh
+export TMPDIR=/tmp
+(cd backend && uv sync --locked --extra local-asr)
+npm run build:bb
+npm run build
+xvfb-run -a node_modules/.bin/playwright test --test-list docs/r052-playwright-recheck.txt
+```
+
 ## December review follow-up
 
 The original checks below describe one run at `aa2a7fe8`. The December review reproduced two intermittent backend failures on both the reviewed revision and `5b4ad244`. It also found four differences from the mockup that the original tests missed. The follow-up uses the wiki audit fixes through `3e6f342f` and keeps the same route register.
@@ -50,7 +79,7 @@ Both full runs used `uv run --locked pytest -q -p no:cacheprovider`. The pause a
 
 The wider Playwright run covers older designs and platform integration. Failures included differences in text size, panel contrast, pane dimensions, onboarding and settings controls, the tray fixture, and five checks requiring the absent `.dev/docs/0.4.1/tools-skills-files/refs/tools/index.html`. Of the 37 failing scenarios, 36 also failed when replayed on the pre-review snapshot `3e6f342f`. This comparison matches test names. The reduced-motion test stopped at different assertions. The remaining material drag test timed out loading the harness before the drag and passed in isolation on the final renderer with the original timeout.
 
-The full Playwright suite remains red. The built development shell was tested on Linux. The installed macOS DMG and live model providers remain unverified.
+This was the last full Playwright run before the targeted follow-up above. The built development shell was tested on Linux. The installed macOS DMG and live model providers remain unverified.
 
 ## Original checks through `aa2a7fe8`
 
