@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useMotionLevel } from '../ui/motionLevel';
 
 export type ToolKind = 'mcp' | 'skill';
@@ -8,6 +8,26 @@ export function ToolTabs({ kind, select, counts, prefix }: {
 }) {
   const sheet = useRef<HTMLSpanElement>(null);
   const level = useMotionLevel();
+  // Measure real labels, including the current counts and the user's text size.
+  // Keep the highlight independent of both labels throughout a reversal.
+  useLayoutEffect(() => {
+    const pill = sheet.current;
+    const tabs = pill?.parentElement?.querySelectorAll('button');
+    const first = tabs?.[0], second = tabs?.[1];
+    if (!pill || !first || !second) { return undefined; }
+    const fit = () => {
+      const left = first.getBoundingClientRect(), right = second.getBoundingClientRect();
+      pill.style.setProperty('--kb-tools-first', left.width + 'px');
+      pill.style.setProperty('--kb-tools-second', right.width + 'px');
+      pill.style.setProperty('--kb-tools-travel', (right.x - left.x) + 'px');
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') { return undefined; }
+    const observer = new ResizeObserver(fit);
+    observer.observe(first);
+    observer.observe(second);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     const pill = sheet.current;
     const stop = () => pill?.getAnimations?.().forEach(animation => animation.cancel());
@@ -24,12 +44,16 @@ export function ToolTabs({ kind, select, counts, prefix }: {
     const pill = sheet.current;
     if (!document.hidden && pill?.animate && level === 'full' && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
       const pose = new DOMMatrixReadOnly(getComputedStyle(pill).transform);
+      const width = Number.parseFloat(getComputedStyle(pill).width);
       pill.getAnimations().forEach(animation => animation.cancel());
       pill.dataset.side = to;
       const travel = new DOMMatrixReadOnly(getComputedStyle(pill).transform).e - pose.e;
-      const strength = Math.min(1, Math.abs(travel) / Math.max(1, pill.offsetWidth));
+      const targetWidth = Number.parseFloat(getComputedStyle(pill).width);
+      const distance = Number.parseFloat(pill.style.getPropertyValue('--kb-tools-travel'));
+      const strength = Math.min(1, Math.abs(travel) / Math.max(1, distance));
       const frame = (offset: number, progress: number, x: number, y: number, easing: string) => ({
-        offset, easing, transform: 'translateX(' + (pose.e + travel * progress) + 'px) scale(' + x + ', ' + y + ')',
+        offset, easing, width: (width + (targetWidth - width) * progress) + 'px',
+        transform: 'translateX(' + (pose.e + travel * progress) + 'px) scale(' + x + ', ' + y + ')',
       });
       if (strength > .005) { pill.animate([
         frame(0, 0, pose.a, pose.d, 'cubic-bezier(.45,0,.72,.55)'),

@@ -16,7 +16,7 @@ async function sampleAt(target: Locator, time: number) {
 }
 
 export async function verifyMotion(page: Page, pill: Locator, tab: (page: Page, name: string) => Locator) {
-  for (const name of ['Skills', 'MCP']) {
+  for (const name of ['Skills', 'Connections']) {
     const button = tab(page, name);
     const geometry = await button.boundingBox();
     const textBounds = () => button.evaluate(el => {
@@ -41,7 +41,7 @@ export async function verifyMotion(page: Page, pill: Locator, tab: (page: Page, 
   await tab(page, 'Skills').click();
   const mid = await sampleAt(pill, 95);
   // Both operations in one browser task so a compositor tick cannot advance the new transition.
-  await tab(page, 'MCP').evaluate(el => {
+  await tab(page, 'Connections').evaluate(el => {
     if (!('click' in el)) { throw new Error('Expected a clickable tab'); }
     el.click();
     const tabList = el.closest('[role="tablist"]');
@@ -56,7 +56,52 @@ export async function verifyMotion(page: Page, pill: Locator, tab: (page: Page, 
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => pill.evaluate(el => el.getAnimations().length)).toBe(0);
-  await tab(page, 'MCP').focus(); await page.keyboard.press('ArrowRight');
+  await tab(page, 'Connections').focus(); await page.keyboard.press('ArrowRight');
   await expect(tab(page, 'Skills')).toBeFocused();
   expect(await pill.evaluate(el => el.getAnimations().length)).toBe(0);
+}
+
+// r052 replaces the tab list on every switch. Each row enters in sequence,
+// while the tab labels stay in place. Sample both directions in a single
+// browser task per switch so animation frames cannot race the measurements.
+export async function verifyReferenceMotion(page: Page, reduced = false) {
+  for (const name of ['Skills', 'Connections']) {
+    const button = page.getByRole('tab', { name: new RegExp('^' + name) });
+    await expect(button).toHaveAttribute('aria-selected', 'false');
+    const geometry = await button.boundingBox();
+    const samples = await button.evaluate((el, calm) => {
+      if (!('click' in el)) { throw new Error('Expected a tab button'); }
+      el.click();
+      return [...document.querySelectorAll('#set-body .s51-tool')].map(row => {
+        const animations = row.getAnimations();
+        if (calm) { return { count: animations.length }; }
+        const animation = animations[0];
+        if (!animation?.effect) { throw new Error('Missing reference row animation'); }
+        const { delay, duration } = animation.effect.getTiming();
+        animation.pause();
+        const at = (ms: number) => {
+          animation.currentTime = delay + ms;
+          const style = getComputedStyle(row);
+          return { opacity: Number(style.opacity), y: new DOMMatrixReadOnly(style.transform).f };
+        };
+        return { count: animations.length, delay, duration, begin: at(0), mid: at(190), end: at(380) };
+      });
+    }, reduced);
+    expect(samples.length).toBeGreaterThan(1);
+    for (const [index, sample] of samples.entries()) {
+      expect(sample.count).toBe(reduced ? 0 : 1);
+      if (!reduced) {
+        expect(sample.delay).toBeCloseTo(index * 30);
+        expect(sample.duration).toBe(380);
+        expect(sample.begin).toEqual({ opacity: 0, y: 6 });
+        expect(sample.mid?.opacity).toBeGreaterThan(0);
+        expect(sample.mid?.opacity).toBeLessThan(1);
+        expect(sample.mid?.y).toBeGreaterThan(0);
+        expect(sample.mid?.y).toBeLessThan(6);
+        expect(sample.end).toEqual({ opacity: 1, y: 0 });
+      }
+    }
+    await expect(button).toHaveAttribute('aria-selected', 'true');
+    expect(await button.boundingBox()).toEqual(geometry);
+  }
 }

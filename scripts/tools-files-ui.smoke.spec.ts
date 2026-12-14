@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import fs from 'node:fs';
+import { contrast, parseColor } from '../frontend/src/kb/ui/color';
 import { verifyMotion } from './tools-files041/motion';
 import { compare, dialogShadow, shadow, sizes, themes, visibleAndFits } from './tools-files041/shadows';
 import { openRenderer, rendererServer, tools } from './tools-files041/renderer';
@@ -32,22 +33,43 @@ const tab = (page: Page, name: string) => page.getByRole('tab', { name: new RegE
 const add = (page: Page) => page.getByRole('button', { name: 'Add MCP', exact: true });
 const sheet = (page: Page) => page.getByRole('tablist', { name: 'Tool type' }).locator('[aria-hidden="true"]').first();
 
+async function checkTabContrast(page: Page) {
+  const list = page.getByRole('tablist', { name: 'Tool type' });
+  const inactive = await list.evaluate(el => getComputedStyle(el).backgroundColor);
+  const active = await sheet(page).evaluate(el => getComputedStyle(el).backgroundColor);
+  for (const name of ['Connections', 'Skills']) {
+    const control = tab(page, name);
+    const selected = await control.getAttribute('aria-selected') === 'true';
+    const bg = parseColor(selected ? active : inactive);
+    if (!bg) { throw new Error('Missing tab ground'); }
+    const count = control.locator('span');
+    expect(await count.evaluate(el => Number.parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(12);
+    for (const label of [control, count]) {
+      const fg = parseColor(await label.evaluate(el => getComputedStyle(el).color));
+      if (!fg) { throw new Error('Missing tab foreground'); }
+      expect(contrast(fg, bg), name + ' tab legibility').toBeGreaterThanOrEqual(4.5);
+    }
+  }
+}
+
 for (const theme of themes) { for (const width of sizes) {
   test('V1 Tools first launch, checks, correction and keyboard ' + theme + ' ' + width, async ({ page }) => {
     await openRenderer(page, server.url, width, theme);
     const settings = await tools(page);
     await expect(page.getByRole('tabpanel')).toHaveCount(1);
     await expect(page.getByText('No connections yet')).toBeVisible();
-    await tab(page, 'MCP').focus();
+    await checkTabContrast(page);
+    await tab(page, 'Connections').focus();
     await page.keyboard.press('ArrowRight');
     await expect(tab(page, 'Skills')).toBeFocused();
+    await checkTabContrast(page);
     await expect(page.getByRole('switch', { name: 'Humanizer' })).toBeChecked();
     const install = page.getByRole('button', { name: 'Add skill' });
     await install.click();
     await expect(page.getByRole('dialog', { name: 'Add skill' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(install).toBeFocused();
-    await tab(page, 'MCP').click();
+    await tab(page, 'Connections').click();
     await add(page).click();
     const dialog = page.getByRole('dialog', { name: 'Add MCP' });
     const url = dialog.getByRole('textbox');
@@ -64,7 +86,7 @@ for (const theme of themes) { for (const width of sizes) {
     await expect(toggle).toHaveText(/Active/);
     await toggle.click();
     await tab(page, 'Skills').click();
-    await tab(page, 'MCP').click();
+    await tab(page, 'Connections').click();
     await expect(toggle).toHaveText(/Inactive/);
     await expect(toggle).not.toBeChecked();
     await expect(page.getByRole('tabpanel')).toHaveCount(1);
