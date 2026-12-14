@@ -3,8 +3,8 @@
 Candidates for one concept page are other concept pages that mention it
 (search) or share a source, other folders first, never ones already
 connected. Planning is code: each candidate pair is one unordered pair of pages
-with the first statements of *both* pages (``MAX_SIDE`` each, so the input of a
-pair is the same whichever page asked), fingerprinted together with the rules,
+with all statements of both pages. Long pairs are compared in windows of at
+most ``MAX_SIDE`` statements per page. Their full input is fingerprinted together with the rules,
 the wiki profile and the decision layer. A pair whose exact input was already
 checked without a connection is not asked again (``wiki_connection_checks``); a
 positive result is the connection block itself, so a connected pair is no
@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 from uuid import uuid4
@@ -85,7 +85,7 @@ MAX_BATCH_CHARS = 24_000
 ANSWER_CHARS_PER_PAIR = 400
 MAX_BATCH_ANSWER_CHARS = 6_000
 #: Bumped when checking a pair changes in a way the prompt and schema don't show.
-RULES_VERSION = 1
+RULES_VERSION = 2
 #: Answers not in the expected format for one input of a pair before it is skipped (until it changes).
 MAX_ATTEMPTS = 3
 #: Block ids of the connections SKAZ writes (``Connections._block``).
@@ -252,6 +252,20 @@ def _page_chars(side: Side) -> int:
 _FRAME_CHARS = len("Concept pages (statements are numbered across all pages):") + len(
     "Pairs to check (first page — second page):") + 8
 _PAIR_CHARS = len("Pair 9999: page 9999 — page 9999") + 1
+
+
+def _windows(side: Side) -> Iterator[Side]:
+    """Newest window first, keeping the earlier windows stable as statements are appended."""
+    budget = (MAX_BATCH_CHARS - _FRAME_CHARS - _PAIR_CHARS) // 2
+    for start in reversed(range(0, len(side.statements), MAX_SIDE)):
+        remaining = side.statements[start:start + MAX_SIDE]
+        while remaining:
+            # Include source names and the untrusted-data wrapper in each side's budget.
+            window = Side(side.page, remaining)
+            while len(window.statements) > 1 and _page_chars(window) > budget:
+                window = Side(side.page, window.statements[1:])
+            yield window
+            remaining = remaining[:-len(window.statements)]
 
 
 def _batch_pairs(attempts: int) -> int:
@@ -443,7 +457,7 @@ class Connections:
 
         def side(record: PageRecord) -> Side:
             if record.id not in sides:
-                sides[record.id] = Side(record, tuple(page_statements(kb, record.id, limit=MAX_SIDE)))
+                sides[record.id] = Side(record, tuple(page_statements(kb, record.id)))
             return sides[record.id]
 
         checks = self._checks()
@@ -525,48 +539,78 @@ class Connections:
                    outcome: Outcome) -> set[str]:
         """Screen, then check the batches one by one; returns the pages with pairs left unchecked."""
         to_ask: list[Pair] = []
+        unfinished: set[str] = set()
         for item in plan.todo:
-            first, second = item.first, item.second
-            verdict = await self.ctx.confirm(
-                "\n".join([
-                    untrusted_block("concept A", f"{first.page.title}: {first.statements[0].text[:300]}"),
-                    untrusted_block("concept B", f"{second.page.title}: {second.statements[0].text[:300]}"),
-                ]),
-                QUESTION,
-            )
-            if verdict.answer is False:
+            if max(len(item.first.statements), len(item.second.statements)) > MAX_SIDE:
+                unfinished |= await self._long_pair(item, caller, log, outcome)
+                await count(outcome.counters())
+            elif await self._screen(item):
+                to_ask.append(item)
+            else:
                 await disk_call(self._remember, [item], "declined")
                 outcome.declined += 1
-                continue
-            to_ask.append(item)
         await count(outcome.counters())
-        unfinished: set[str] = set()
         for batch in batches(to_ask):
-            outcome.batches += 1
-            answered = await self._ask(batch, caller)
-            if answered is None:
-                unfinished |= await self._not_answered(batch, log, outcome)
-                await count(outcome.counters())
-                continue
-            found, invalid = answered
-            if invalid:  # malformed entries count against their own pairs only
+            connected, invalid = await self._check_batch(batch, caller, log, outcome)
+            if invalid:
                 unfinished |= await self._not_answered(invalid, log, outcome)
-            connected: set[tuple[str, str]] = set()
-            by_page: dict[str, list[Found]] = {}
-            for item, text, mine, theirs in found:
-                by_page.setdefault(item.first.page.id, []).append((item.second.page, text, mine, theirs))
-            for page_id, items in by_page.items():
-                targets = await disk_call(self._write, page_id, items)
-                connected |= {(min(page_id, target), max(page_id, target)) for target in targets}
-                outcome.written += len(targets)
-                if targets:
-                    record = next(item.first.page for item in batch if item.first.page.id == page_id)
-                    await log(f"“{record.title}”: {len(targets)} connection(s) written.")
             settled = [item for item in batch if item not in invalid]
             await disk_call(self._remember, [item for item in settled if item.ids not in connected], "none")
             outcome.checked += len(settled)
             await count(outcome.counters())
         return unfinished
+
+    async def _screen(self, item: Pair) -> bool:
+        def describe(side: Side) -> str:
+            return side.page.title + ": " + "\n".join(s.text[:300] for s in side.statements)
+
+        verdict = await self.ctx.confirm(
+            "\n".join([untrusted_block("concept A", describe(item.first)),
+                       untrusted_block("concept B", describe(item.second))]), QUESTION,
+        )
+        return verdict.answer is not False
+
+    async def _long_pair(self, item: Pair, caller: AgentCaller, log: Log, outcome: Outcome) -> set[str]:
+        """Each window has its own statement numbers. Only the whole pair can be settled."""
+        asked = False
+        for first in _windows(item.first):
+            for second in _windows(item.second):
+                window = replace(item, first=first, second=second)
+                if not await self._screen(window):
+                    continue
+                asked = True
+                connected, invalid = await self._check_batch([window], caller, log, outcome)
+                if invalid:
+                    return await self._not_answered([item], log, outcome)
+                if connected:
+                    outcome.checked += 1
+                    return set()
+        await disk_call(self._remember, [item], "none" if asked else "declined")
+        if asked:
+            outcome.checked += 1
+        else:
+            outcome.declined += 1
+        return set()
+
+    async def _check_batch(self, batch: Sequence[Pair], caller: AgentCaller, log: Log,
+                           outcome: Outcome) -> tuple[set[PairIds], Sequence[Pair]]:
+        outcome.batches += 1
+        answered = await self._ask(batch, caller)
+        if answered is None:
+            return set(), batch
+        found, invalid = answered
+        connected: set[PairIds] = set()
+        by_page: dict[str, list[Found]] = {}
+        for item, text, mine, theirs in found:
+            by_page.setdefault(item.first.page.id, []).append((item.second.page, text, mine, theirs))
+        for page_id, items in by_page.items():
+            targets = await disk_call(self._write, page_id, items)
+            connected |= {unordered(page_id, target) for target in targets}
+            outcome.written += len(targets)
+            if targets:
+                record = next(item.first.page for item in batch if item.first.page.id == page_id)
+                await log(f"“{record.title}”: {len(targets)} connection(s) written.")
+        return connected, invalid
 
     async def _not_answered(self, pairs: Sequence[Pair], log: Log, outcome: Outcome) -> set[str]:
         """Pairs whose answer was not in the expected format: one more attempt each, given up at

@@ -316,6 +316,29 @@ async def test_deleting_a_source_takes_its_connections_down_and_its_checks_are_r
 # -- (6) batches are bounded by size; nothing is dropped -------------------------------------------
 
 
+async def test_long_pair_checks_every_window_once_and_reuses_the_whole_result(
+        ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(connections_module, "MAX_SIDE", 1)
+    left, right = ("Первое наблюдение.", "Второе наблюдение."), ("Первый вывод.", "Второй вывод.")
+    facts = concepts(
+        concept(ENTROPY, None, [block("from_source", t, cite(n, t)) for n, t in enumerate(left, 1)]),
+        concept(TEMPERATURE, None, [block("from_source", t, cite(n, t)) for n, t in enumerate(right, 3)]),
+    )
+    wiki = AuthoredWiki(concepts=[facts])
+    ingest, service = wired(ready, wiki)
+    ready.settings.set("write_notes_automatically", False)
+    fragments = [FragmentInput(text=t) for t in (*left, *right)]
+    await added(ingest, service, add_material(ready, "Физика", "Лекция", fragments))
+    batches = wiki.batches()
+    assert len(batches) == 4 and all(len(b.statements) == 2 for b in batches)
+    for a in left:
+        for b in right:
+            assert sum(a in batch.prompt and b in batch.prompt for batch in batches) == 1
+    record = await run(service, ingest, None)
+    assert record.counters["connection_pairs_reused"] == 1
+    assert len(wiki.batches()) == 4
+
+
 async def test_a_batch_over_the_size_bound_is_split_without_losing_a_pair(
         ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch) -> None:
     # A bound smaller than any single pair: every pair goes alone, none is dropped.

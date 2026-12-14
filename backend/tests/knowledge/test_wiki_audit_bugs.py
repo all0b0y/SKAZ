@@ -127,8 +127,6 @@ async def test_a_flagged_related_name_drops_only_that_name(ready: KnowledgeServi
 # -- checks on mature pages ------------------------------------------------------------------
 
 
-@bug("Connections compare only the first 10 statements of a page (MAX_SIDE) and reuse a checked "
-     "pair while those stay the same, so statements from the 11th on never reach a connection check.")
 async def test_a_statement_past_the_tenth_reaches_the_connection_check(ready: KnowledgeService) -> None:
     facts = [f"Опыт {n} показал рост энтропии газа." for n in range(1, 11)]
     lecture = fragments(*facts, "Температура показывает среднюю кинетическую энергию частиц.")
