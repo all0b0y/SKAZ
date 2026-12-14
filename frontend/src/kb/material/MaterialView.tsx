@@ -3,6 +3,7 @@ import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import { MaterialContent } from './MaterialContent';
 import { ReaderTools } from './ReaderTools';
+import { MediaReader } from '../media/MediaReader';
 import { MaterialSavedFrames } from './MaterialSavedFrames';
 import type { KbCorrection, KbCorrectionChange, KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { errorText, KbApiError } from '../api/client';
@@ -364,7 +365,13 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
               <Segmented label="Show" size="sm" value={view} options={viewOptions} onChange={setView} />
             )}
             {material.kind === 'video_link' && <MaterialSavedFrames materialId={material.id} title={material.title} />}
-            {isWithoutSpeech(material) ? (
+            {['audio', 'video', 'video_link'].includes(material.kind) && material.status === 'ready' ? (
+              <><MediaReader key={material.id} material={material} corrections={data.corrections}
+                view={hasTranslation ? view : 'original'} sideBySide={expanded}
+                target={{ seg: target.seg ?? null, quote: target.quote ?? null }}
+                excluded={guard.excludedSegs} onCorrectionChanged={onCorrection} />
+                {isWithoutSpeech(material) && <NoSpeech material={material} onDelete={() => setDialog('delete')} />}</>
+            ) : isWithoutSpeech(material) ? (
               <NoSpeech material={material} onDelete={() => setDialog('delete')} />
             ) : material.kind === 'image' && material.fragments.length === 0 ? (
               material.status === 'failed' ? null

@@ -103,7 +103,6 @@ async def test_moments_keep_only_the_record(kb_app: Any, kb_client: httpx.AsyncC
     assert (await kb_client.get(base)).json()["clips"] == []
 
 
-@gap("G03")
 async def test_playback_never_copies_the_video(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
     material_id, _ = await _video(kb_app, kb_client)
     _routes(kb_app, "GET /kb/materials/{material_id}/playback", "PUT /kb/materials/{material_id}/file")

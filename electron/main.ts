@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, session, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol, session, shell, systemPreferences } from 'electron';
 import type { Tray } from 'electron';
 import path from 'node:path';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { migrateLegacyProfile, resolveStorageProfile } from './storageProfile';
 import { BackendManager } from './backend';
+import { mediaFile, serveMedia } from './mediaProtocol';
 import { createBrowserDriver } from './browserDriver';
 import { BbRuntime } from './bbRuntime';
 import { BbBootstrap } from './bb/bootstrap';
@@ -29,6 +30,10 @@ import { trayStatus } from './trayStatus';
 import { BackgroundJobs } from './backgroundJobs';
 import type { BackendStatus } from '../frontend/src/api/bridge';
 
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'skaz-media', privileges: { standard: true, secure: true, stream: true },
+}]);
+
 // electron-vite injects ELECTRON_RENDERER_URL in dev.
 const RENDERER_DEV_URL = process.env.ELECTRON_RENDERER_URL;
 const isDev = Boolean(RENDERER_DEV_URL);
@@ -51,7 +56,7 @@ const EXPECTED_RENDERER_ORIGIN =
 const CSP =
   "default-src 'self'; script-src 'self' 'sha256-Z2/iFzh9VMlVkEOar1f/oSHWwQk3ve1qk/C2WdsC4Xk='; " +
   "style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; " +
+  "img-src 'self' data: blob:; media-src 'self' blob: skaz-media:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com https://vk.com https://vkvideo.ru https://rutube.ru; connect-src 'self'; " +
   "font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 let mainWindow: BrowserWindow | null = null;
@@ -208,7 +213,23 @@ function isFromMainWindow(wc: Electron.WebContents | null): boolean {
 }
 
 function hardenSession(): void {
+  protocol.handle('skaz-media', (request) => serveMedia(request, (id) => mediaFile(manager.getHandle(), id)));
+  // YouTube requires the desktop app's bundle identifier as referrer for a file:// parent.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ['https://www.youtube-nocookie.com/embed/*'] },
+    ({ resourceType, requestHeaders }, callback) => {
+      if (resourceType === 'subFrame' && !requestHeaders.Referer) {
+        requestHeaders.Referer = 'https://com.all0b0y.skaz/';
+      }
+      callback({ requestHeaders });
+    },
+  );
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    // Keep the source player's own CSP intact, including its frame-ancestors policy.
+    if (details.url.startsWith('https://') && details.resourceType !== 'mainFrame') {
+      callback({});
+      return;
+    }
     callback({
       responseHeaders: {
         ...details.responseHeaders,

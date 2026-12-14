@@ -175,6 +175,7 @@ class ImportService:
             # The provider is fixed now and recorded on the import; a later settings
             # change never silently moves this file to another provider.
             await disk_call(check_import, self._runtime, settings, translate=request.translate)
+        info: dict[str, Any] = {}
         duration = request.declared_duration_ms
         if request.url:
             # Any host of the video table (decision 40). The stored kind stays "youtube":
@@ -205,7 +206,7 @@ class ImportService:
             declared_duration_ms=duration,
         )
         self._spawn(record)
-        return record
+        return replace(record, chapters=tuple(info.get("chapters") or ()))
 
     def resume(self) -> None:
         """Mark unfinished jobs interrupted (only an explicit retry resumes them) and drop the

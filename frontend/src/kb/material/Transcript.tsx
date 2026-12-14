@@ -207,7 +207,7 @@ function FragmentText({ fragment, props }: { fragment: KbFragment; props: Transc
   return <Pieces pieces={segmentText(fragment.text, quote, fixes)} onChanged={props.onCorrectionChanged} />;
 }
 
-function FragmentSpan({ fragment, props, translation }: { fragment: KbFragment; props: TranscriptProps; translation: Map<number, string> | null }) {
+export function FragmentSpan({ fragment, props, translation }: { fragment: KbFragment; props: TranscriptProps; translation: Map<number, string> | null }) {
   const translated = translation?.get(fragment.seg);
   const showOriginal = props.view !== 'translation' || !translation;
   const showTranslation = props.view !== 'original' && translation !== null;

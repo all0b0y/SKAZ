@@ -425,6 +425,11 @@ export interface KbChainNode {
   text: string;
 }
 
+export interface KbChapter {
+  start_ms: number;
+  title: string;
+}
+
 export interface KbChartBar {
   id: string;
   src: Array<number>;
@@ -1865,6 +1870,10 @@ export interface KbModelChanges {
   changes: Array<KbModelChange>;
 }
 
+export interface KbMovedFile {
+  path: string;
+}
+
 export interface KbNotification {
   id: string;
   kind: string;
@@ -2104,6 +2113,16 @@ export interface KbPermissionSummary {
   changed: number;
   removed: number;
   user_notes_untouched: boolean;
+}
+
+export interface KbPlayback {
+  kind: "embed" | "file" | "none";
+  url: string | null;
+  file_state: "found" | "moved" | null;
+  path: string | null;
+  stills: "allowed" | "not_allowed";
+  duration_ms: number | null;
+  chapters: Array<KbChapter>;
 }
 
 export interface KbPoint {
@@ -4402,6 +4421,13 @@ export interface KbEndpoints {
     response: KbMaterialGuard;
     status: 200;
   };
+  "PUT /kb/materials/{material_id}/file": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: KbMovedFile;
+    response: KbPlayback;
+    status: 200;
+  };
   "GET /kb/materials/{material_id}/freshness": {
     path: { material_id: string };
     query: Record<string, never>;
@@ -4442,6 +4468,13 @@ export interface KbEndpoints {
     query: { seg: number };
     body: never;
     response: KbPassage;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/playback": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbPlayback;
     status: 200;
   };
   "GET /kb/materials/{material_id}/publication": {

@@ -199,6 +199,8 @@ export interface BridgeApi {
   chooseExportFolder?(): Promise<string | null>;
   /** Reveal a library target in Finder (the library, a wiki page's file, a folder chosen for an export). */
   showInFinder?(target: RevealTarget): Promise<boolean>;
+  chooseMovedFile(materialId: string): Promise<string | null>;
+  showMaterialFile(materialId: string): Promise<boolean>;
   /**
    * Open the library (as a vault) or one page in Obsidian; `not_installed` when Obsidian isn't on this
    * Mac; `obsidian_running` when Obsidian is open and doesn't know the library yet — `restart: true`

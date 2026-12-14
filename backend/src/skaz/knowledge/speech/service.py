@@ -611,7 +611,7 @@ class SpeechService:
             await disk_call(self._assert_free, folder, clean)
         session_id = await disk_call(self.legacy.create_import_session, clean)
         try:
-            await self.legacy.start_import(ImportRequest(
+            admitted = await self.legacy.start_import(ImportRequest(
                 session_id=session_id, path=path, translate=request.translate, declared_duration_ms=None,
                 url=url, prepare_media=kind != "audio", allow_duplicate=request.allow_duplicate,
                 used_languages=(request.language,) if request.language else None, metadata=metadata,
@@ -623,6 +623,8 @@ class SpeechService:
             await self.legacy.delete_session(session_id)
             raise SpeechInvalid(str(error)) from error
         try:
+            if kind in ("video", "video_link") and admitted.chapters:
+                origin = origin.model_copy(update={"chapters": list(admitted.chapters)})
             material_id = await disk_call(
                 self._new_material, folder, clean, kind, "processing",
                 origin.model_copy(update={"session_id": session_id}),

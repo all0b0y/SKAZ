@@ -35,6 +35,8 @@ type InvokeMethods = {
   [CHANNELS.restartBackend]: BridgeApi['restartBackend'];
   [CHANNELS.chooseExportFolder]: BridgeApi['chooseExportFolder'];
   [CHANNELS.showInFinder]: BridgeApi['showInFinder'];
+  [CHANNELS.showMaterialFile]: BridgeApi['showMaterialFile'];
+  [CHANNELS.chooseMovedFile]: BridgeApi['chooseMovedFile'];
   [CHANNELS.openInObsidian]: BridgeApi['openInObsidian'];
   [CHANNELS.updateGet]: BridgeApi['updateState'];
   [CHANNELS.updateCheck]: BridgeApi['checkForUpdates'];
@@ -118,6 +120,8 @@ const api: BridgeApi = {
   restartBackend: () => invoke(CHANNELS.restartBackend),
   chooseExportFolder: () => invoke(CHANNELS.chooseExportFolder),
   showInFinder: (target) => invoke(CHANNELS.showInFinder, target),
+  showMaterialFile: (id) => invoke(CHANNELS.showMaterialFile, id),
+  chooseMovedFile: (id) => invoke(CHANNELS.chooseMovedFile, id),
   openInObsidian: (target, options) => invoke(CHANNELS.openInObsidian, target, { restart: options?.restart === true }),
   updateState: () => invoke(CHANNELS.updateGet),
   checkForUpdates: () => invoke(CHANNELS.updateCheck),

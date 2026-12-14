@@ -85,6 +85,8 @@ class ImportRecord:
     created_at: str
     settled_at: str | None
     submission_pending: bool = False
+    # The admission call passes chapters on to the material manifest, their permanent home.
+    chapters: tuple[dict[str, Any], ...] = ()
 
 
 def _now() -> str:

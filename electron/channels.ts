@@ -39,6 +39,8 @@ export const CHANNELS = {
   // Library file actions (B20).
   chooseExportFolder: 'app:choose-export-folder',
   showInFinder: 'app:show-in-finder',
+  chooseMovedFile: 'app:choose-moved-file',
+  showMaterialFile: 'app:show-material-file',
   openInObsidian: 'app:open-in-obsidian',
   // Updates (B20).
   updateGet: 'app:update-get',

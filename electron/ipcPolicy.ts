@@ -59,6 +59,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/materials$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/display$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/playback$/ },
+  { method: 'PUT', pattern: /^\/kb\/materials\/[^/]+\/file$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/passage$/ },
   { method: 'GET', pattern: /^\/kb\/notifications$/ },
   // Package 2, U2 (chat, composer, ⌘K, notifications, settings, first launch). Ids are one segment;

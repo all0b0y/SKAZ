@@ -20,9 +20,10 @@ from ... import media_tools
 from ... import repository as repo
 from ...gateways import ProviderNotConfigured
 from ...import_service import ImportRejected, ImportRequest
-from ...import_store import UNSETTLED, ImportConflict, ImportRecord
+from ...import_store import UNSETTLED, ImportConflict, ImportRecord, ImportSource
 from ...languages import SUPPORTED_LANGUAGES
 from ...media_source import InvalidMediaSource
+from ..errors import ProtectedItem
 
 if TYPE_CHECKING:  # pragma: no cover
     from ...runtime import Runtime
@@ -120,6 +121,20 @@ class LegacySpeech:
 
     async def retry_import(self, session_id: str) -> ImportRecord:
         return await self._runtime.imports.retry(session_id)
+
+    def import_record(self, session_id: str) -> ImportRecord | None:
+        return self._runtime.imports.store.get(session_id)
+
+    def relocate_import(self, record: ImportRecord, source: ImportSource) -> None:
+        with self._runtime.db.write() as connection:
+            cursor = connection.execute(
+                "UPDATE native_imports SET source_path=?,source_name=?,source_mtime_ns=? "
+                "WHERE session_id=? AND source_kind='local' AND source_path=? AND source_sha256=?",
+                (source.path, source.name, source.mtime_ns, record.session_id,
+                 record.source.path, source.sha256),
+            )
+            if not cursor.rowcount:
+                raise ProtectedItem("The media file changed. Reopen the material.")
 
     def import_status(self, session_id: str) -> ImportStatus | None:
         record = self._runtime.imports.store.get(session_id)

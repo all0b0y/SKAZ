@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from '
 import { open, realpath, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { CHANNELS } from './channels';
+import { mediaFile } from './mediaProtocol';
 import { NativeLiveClient } from './nativeLive';
 import type { NativeAudioMeta, NativeFailure } from '../frontend/src/api/nativeLive';
 import type { BackendManager } from './backend';
@@ -119,6 +120,31 @@ export function registerIpc(
       return { path: chosen, name: basename(chosen) };
     } catch {
       throw new Error('The file dialog is unavailable.');
+    } finally {
+      choosingAudio = false;
+    }
+  });
+
+  ipcMain.handle(CHANNELS.showMaterialFile, async (event, id: unknown) => {
+    if (!senderTrusted(event)) { return false; }
+    const file = await mediaFile(manager.getHandle(), id);
+    if (!file?.path || file.file_state !== 'found') { return false; }
+    shell.showItemInFolder(file.path);
+    return true;
+  });
+  ipcMain.handle(CHANNELS.chooseMovedFile, async (event, id: unknown) => {
+    if (!senderTrusted(event) || choosingAudio) { return null; }
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) { return null; }
+    choosingAudio = true;
+    try {
+      const file = await mediaFile(manager.getHandle(), id);
+      if (!file || file.file_state !== 'moved') { return null; }
+      const result = await dialog.showOpenDialog(owner, {
+        title: 'Find the file', properties: ['openFile'],
+        filters: [{ name: 'Audio and video', extensions: [...SPEECH_EXTENSIONS] }],
+      });
+      return result.canceled ? null : result.filePaths[0] ?? null;
     } finally {
       choosingAudio = false;
     }

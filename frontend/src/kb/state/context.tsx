@@ -36,6 +36,7 @@ type OptionalBridge = 'chooseStorageRoot' | 'getBackendStatus' | 'onBackendStatu
   | 'dictate' | 'share' | 'saveTextFile' | 'chooseMaterialFiles' | 'nativeIntake' | 'droppedMediaFile' | 'openLogsFolder' | 'openSystemAudioSettings'
   | 'openNative' | 'sendNativeAudio' | 'endNative' | 'onNativeFailure' | 'reportCaptureState'
   | 'chooseAudioFile' | 'systemAudioSupported' | 'mediaAccess' | 'chooseExportFolder' | 'showInFinder' | 'openInObsidian'
+  | 'chooseMovedFile' | 'showMaterialFile'
   | 'updateState' | 'checkForUpdates' | 'prepareUpdate' | 'cancelUpdate' | 'installUpdate' | 'onUpdateState'
   | 'getCloseQuits' | 'setCloseQuits' | 'bbStatus' | 'bbChat' | 'bbProvider' | 'bbCapability' | 'bbWatch' | 'onBbChanged' | 'bbExportItems';
 

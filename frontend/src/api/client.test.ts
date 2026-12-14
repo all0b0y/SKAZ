@@ -15,6 +15,8 @@ function fakeBridge(handler: (req: BridgeRequest) => JsonResponse<unknown>) {
     endNative: unavailable,
     onNativeFailure: () => () => undefined,
     chooseAudioFile: async () => null,
+    chooseMovedFile: async () => null,
+    showMaterialFile: async () => false,
     getBackendStatus: vi.fn(async () => ({ phase: 'ready' as const })),
     onBackendStatus: vi.fn(() => () => undefined),
   };

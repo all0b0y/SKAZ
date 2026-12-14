@@ -17,6 +17,7 @@ import type {
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
   KbWebSearchPart, KbSearchSettings, KbJsonValue,
   KbBookmark, KbMaterialSavedFrame, KbRetainedAnswerFrame,
+  KbPlayback,
 } from '../../api/kb/types.gen';
 import type { ActivityEntry } from '../settings/ActivityLog';
 import { agentUpdateRoutes } from './fakeAgentUpdates';
@@ -52,6 +53,7 @@ export interface FakeWorld {
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
   bookmarks?: Array<KbBookmark>;
+  playback?: Record<string, KbPlayback>;
   savedFrames?: Record<string, Array<{ meta: KbMaterialSavedFrame; image: KbRetainedAnswerFrame }>>;
   publicationYears?: Record<string, number>;
   corrections: Array<KbCorrection>;
@@ -1289,6 +1291,21 @@ const ROUTES: FakeRoutes = {
     const rows = w.bookmarks ?? [];
     const i = rows.findIndex((b) => b.material_id === path.material_id && b.id === path.bookmark_id);
     return i < 0 ? fail(404, 'Bookmark not found.') : rows.splice(i, 1)[0]!;
+  }],
+  'GET /kb/materials/{material_id}/playback': [200, (w, { path }) => {
+    const material = findMaterial(w, path.material_id);
+    return w.playback?.[material.id] ?? {
+      kind: 'none', url: null, path: null, file_state: null, duration_ms: null, stills: 'not_allowed', chapters: [],
+    };
+  }],
+  'PUT /kb/materials/{material_id}/file': [200, (w, { path, body }) => {
+    const material = findMaterial(w, path.material_id);
+    const file = w.playback?.[material.id];
+    if (!file || file.kind !== 'file' || !body.path) { return fail(422, 'Choose the original media file.'); }
+    file.path = body.path;
+    file.file_state = 'found';
+    file.url = 'skaz-media://library/' + material.id;
+    return file;
   }],
   'GET /kb/materials/{material_id}/saved-frames': [200, (w, { path }) => {
     const material = findMaterial(w, path.material_id);

@@ -243,6 +243,24 @@ async def video_info(url: str, *, timeout: float = 120) -> dict[str, Any]:
     return info
 
 
+def _chapters(info: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the time and title from ffprobe or yt-dlp, never stream addresses."""
+    raw = info.get("chapters")
+    entries = []
+    for chapter in raw[:1000] if isinstance(raw, list) else []:
+        if not isinstance(chapter, dict):
+            continue
+        tags = chapter.get("tags")
+        title = chapter.get("title") or (tags.get("title") if isinstance(tags, dict) else None)
+        try:
+            start = float(chapter["start_time"])
+        except (TypeError, ValueError, OverflowError, KeyError):
+            continue
+        if isinstance(title, str) and title.strip() and 0 <= start <= MAX_DURATION_MS / 1000:
+            entries.append({"start_ms": round(start * 1000), "title": title.strip()[:200]})
+    return {"chapters": entries} if entries else {}
+
+
 async def _metadata(source: VideoSource) -> dict[str, Any]:
     info = await video_info(source.url)
     refusal = video_refusal(info)
@@ -254,7 +272,7 @@ async def _metadata(source: VideoSource) -> dict[str, Any]:
         raise MediaError("Only available, finished public videos can be imported.")
     return {"url": source.url, "video_id": source.video_id, "platform": source.platform,
             "title": str(info.get("title") or f"{PLATFORM_LABELS[source.platform]} video")[:200],
-            "duration_ms": _duration(info.get("duration"))}
+            "duration_ms": _duration(info.get("duration")), **_chapters(info)}
 
 
 async def youtube_metadata(url: str) -> dict[str, Any]:
@@ -277,12 +295,13 @@ async def local_metadata(path: Path) -> dict[str, Any]:
     if not path.is_absolute() or not path.is_file() or path.stat().st_size > MAX_MEDIA_BYTES:
         raise MediaError("Choose an existing media file no larger than 2 GiB.")
     raw = await run_tool([tool_path("ffprobe"), "-v", "error", "-show_format", "-show_streams",
-                          "-of", "json", "-protocol_whitelist", "file,pipe", str(path)])
+                          "-show_chapters", "-of", "json", "-protocol_whitelist", "file,pipe", str(path)])
     try:
         info = json.loads(raw)
         if not any(s.get("codec_type") == "audio" for s in info.get("streams", [])):
             raise MediaError("This file has no audio track.")
-        return {"title": path.stem[:200], "duration_ms": _duration(info["format"].get("duration"))}
+        return {"title": path.stem[:200], "duration_ms": _duration(info["format"].get("duration")),
+                **_chapters(info)}
     except (KeyError, TypeError, json.JSONDecodeError) as error:
         raise MediaError("The media information could not be read.") from error
 

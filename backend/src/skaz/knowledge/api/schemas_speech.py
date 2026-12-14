@@ -17,6 +17,10 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class KbMovedFile(_Request):
+    path: str = Field(min_length=1, max_length=4096)
+
+
 class KbRecordingCreate(_Request):
     #: ``null`` = the last used folder, else Inbox.
     folder_id: str | None = Field(default=None, max_length=64)

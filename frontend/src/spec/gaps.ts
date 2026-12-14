@@ -44,18 +44,6 @@ export interface SpecClip {
 export interface SpecClipCreate { target: SpecClipTarget; title: string; note?: string | null; keep_still?: boolean }
 export interface SpecClipPatch { title?: string; note?: string | null }
 
-// G03 · playback: nothing is copied; a link plays in the source's own player, a file from where it lies ----------
-export interface SpecPlayback {
-  kind: 'embed' | 'file' | 'none';
-  /** The source's embeddable player URL, or the main process's media URL for a local file. */
-  url: string | null;
-  file_state: 'found' | 'moved' | null;
-  path: string | null;
-  stills: 'allowed' | 'not_allowed';
-  duration_ms: number | null;
-  chapters: Array<{ start_ms: number; title: string }>;
-}
-
 // G04 · slides and page images ---------------------------------------------------------------------------------
 export interface SpecPageImage { page: number; width: number; height: number; image: string }
 export interface SpecSlide { n: number; title: string | null; text: string; notes: string | null; image: string }
@@ -100,9 +88,6 @@ export interface SpecGapEndpoints {
   'PATCH /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, SpecClipPatch, SpecClip>;
   'DELETE /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, never, SpecClip>;
 
-  'GET /kb/materials/{material_id}/playback': Endpoint<Mat, None, never, SpecPlayback>;
-  'PUT /kb/materials/{material_id}/file': Endpoint<Mat, None, { path: string }, SpecPlayback>;
-
   'GET /kb/materials/{material_id}/pages/{page}': Endpoint<Mat & { page: number }, { width?: number }, never, SpecPageImage>;
   'GET /kb/materials/{material_id}/slides': Endpoint<Mat, None, never, { slides: Array<SpecSlide>; source: 'pptx' | 'key' }>;
 
@@ -121,10 +106,6 @@ export type GapRoute = keyof SpecGapEndpoints;
 
 /** Main-process work the renderer calls through `window.skaz`. */
 export interface SpecGapBridge {
-  /** File dialog for a moved local file; returns the new path, which `PUT …/file` then records. */
-  chooseMovedFile(materialId: string): Promise<string | null>;
-  /** Reveal the material's original file in Finder or Explorer. */
-  showMaterialFile(materialId: string): Promise<boolean>;
 }
 export type GapBridge = keyof SpecGapBridge;
 
@@ -143,10 +124,6 @@ export const GAPS = {
   G02: { title: 'Saved clips: video moments, areas on pages, slides and pictures, figures', routes: [
     'GET /kb/materials/{material_id}/clips', 'POST /kb/materials/{material_id}/clips',
     'PATCH /kb/materials/{material_id}/clips/{clip_id}', 'DELETE /kb/materials/{material_id}/clips/{clip_id}'] },
-  G03: { title: 'Video plays in the window from its source; a moved file can be found again',
-    routes: ['GET /kb/materials/{material_id}/playback', 'PUT /kb/materials/{material_id}/file'],
-    bridge: ['chooseMovedFile', 'showMaterialFile'],
-    main: 'A media protocol that streams a local file with range requests, read-only, only for files the library knows.' },
   G04: { title: 'Pages and slides as pictures, with slide text and speaker notes',
     routes: ['GET /kb/materials/{material_id}/pages/{page}', 'GET /kb/materials/{material_id}/slides'] },
   G05: { title: 'Text found in pictures and scanned pages, with its place', routes: ['GET /kb/materials/{material_id}/text-regions'] },
