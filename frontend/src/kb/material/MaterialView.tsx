@@ -1,3 +1,4 @@
+import { PaperReader } from './PaperReader';
 import { ReaderNote } from './ReaderNote';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NewDeck } from '../study/NewDeck';
@@ -20,7 +21,7 @@ import { useReaderFocus } from '../document/readerSurface041/useReaderFocus';
 import { useInterval, useLoad } from '../document/useLoad';
 import { useScrollTarget } from '../document/useScrollTarget';
 import { PassageView } from './PassageView';
-import { useRecording, useServices, useUi } from '../state/context';
+import { useRecording, useServices, useUi, usePrefs } from '../state/context';
 import type { DocTarget } from '../state/document';
 import { ExcludedFragments, useMaterialGuard } from './ExcludedFragments';
 import { UnreadableText } from './UnreadableText';
@@ -196,10 +197,11 @@ export function MaterialView({ target, nonce }: { target: DocTarget; nonce: numb
 }
 
 function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number }) {
-  const { client, recording } = useServices();
+  const { client, recording, ui } = useServices();
   const askAbout = useAskAbout();
   const make = useMakeStudy();
   const [cards, setCards] = useState(false);
+  const readerView = usePrefs(s => s.readerView);
   const expanded = useUi((s) => s.docExpanded);
   const closeDoc = useUi((s) => s.closeDoc);
   const openDocument = useUi((s) => s.openDocument);
@@ -268,6 +270,91 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
   const checkable = originUrl !== null && freshness.asked && !freshness.couldNot;
   const notesPageId = material?.wiki?.state === 'in_wiki' ? material.wiki.note_page_id : null;
 
+  const dialogs = material && (
+        <>
+          <RenameDialog material={material} open={dialog === 'rename'} onClose={() => setDialog(null)} onDone={replace} />
+          <MoveDialog material={material} open={dialog === 'move'} onClose={() => setDialog(null)} onDone={replace} />
+          {dialog === 'topic' && <MoveTopicDialog key={material.id} materialId={material.id} onClose={() => setDialog(null)} onDone={(topic) => setNote(`Moved to ${topic.path}.`)} />}
+          <DeleteDialog material={material} open={dialog === 'delete'} onClose={() => setDialog(null)} />
+        </>
+      );
+  const menu = <>
+            <IconButton ref={moreRef} icon="more" label="Material actions" aria-haspopup="menu" aria-expanded={menuOpen}
+              disabled={!material} onClick={() => setMenuOpen((v) => !v)} />
+            <Menu open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={moreRef} label="Material actions" className="kb-reader-menu" items={[
+              { id: 'move', label: 'Move to folder', icon: 'folder', onSelect: () => setDialog('move') },
+              { id: 'topic', label: 'Topic ▸', icon: 'compass', onSelect: () => setDialog('topic') },
+              { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => setDialog('rename') },
+              ...(material ? [
+                { id: 'cards', label: 'Make cards from this', icon: 'deck' as const, onSelect: () => make('cards', [{ type: 'material', id: material.id, title: material.title }]) },
+                { id: 'test', label: 'Make a test from this', icon: 'test' as const, onSelect: () => make('test', [{ type: 'material', id: material.id, title: material.title }]) },
+              ] : []),
+              ...(recheck.item ? [recheck.item] : []),
+              {
+                id: 'delete', label: 'Delete…', icon: 'trash', danger: true,
+                disabled: material?.status === 'recording', note: material?.status === 'recording' ? 'Recording' : undefined,
+                onSelect: () => setDialog('delete'),
+              },
+            ]} />
+  </>;
+  const metadata = material && data && <>
+            <div className="kb-mat__head">
+              <h2 className="kb-doc__title">{material.title}</h2>
+              <p className="kb-doc__meta">{metaLine(material)}</p>
+              <Button size="sm" onClick={() => setCards(true)}>Make cards</Button>
+              {cards && <NewDeck initial={[material]} onClose={() => setCards(false)} />}
+              <StatusChips material={material} jobs={data.jobs} onAddToWiki={() => void addToWiki()} adding={adding} onJobChanged={reload} />
+              {(notesReady || checkable) && (
+                <div className="kb-mat__actions">
+                  {notesReady && (
+                    <Button size="sm" variant="quiet" icon="pencil" disabled={adding} onClick={() => void addToWiki(true)}>
+                      Write notes
+                    </Button>
+                  )}
+                  {checkable && (
+                    <Button size="sm" variant="quiet" busy={freshness.checking} disabled={freshness.checking}
+                      onClick={() => void freshness.check()}>Check links</Button>
+                  )}
+                  {notesReady && material.wiki.error && material.wiki.error_code !== CONTEXT_LIMIT
+                    && material.wiki.error_code !== HERMES_FALLBACK_POLICY_UNAVAILABLE
+                    && <p className="kb-inline-error" role="alert">{material.wiki.error}</p>}
+                </div>
+              )}
+              <OverlapLine overlap={material.overlap} />
+              {repeatMarks.foldable && <RepeatToggle hide={repeatMarks.hide} onChange={repeatMarks.setHide} />}
+              <ExcludedFragments materialId={material.id} count={material.excluded_count} guard={guard} onRestored={reload} />
+            </div>
+  </>;
+  if (expanded && reader && material && data && material.status === 'ready' && material.fragments.length
+      && material.kind !== 'image' && readerView !== 'original' && view === 'original') {
+    return <div className="paper-reader" ref={bodyRef}>
+      <PaperReader key={material.id + readerView} material={material} annotations={annotations} body={bodyRef}
+        target={target.seg ?? null} info={<>{metadata}<FreshnessNotice freshness={freshness} onDelete={() => setDialog('delete')} />
+          {addError && <p role="alert">{addError}</p>}{recheck.message}{note && <p role="status">{note}</p>}
+          <UnreadableText pages={material.unreadable_pages ?? []} />
+          <ReadMarks materialId={material.id} />
+        </>}
+        ask={() => askAbout({ type: 'material', id: material.id, title: material.title })}
+        actions={<>
+          <Button size="sm" onClick={() => ui.getState().toggleDocExpanded()}>Back to side panel</Button>
+          {hasTranslation && <Segmented label="Show" size="sm" value={view} options={viewOptions} onChange={setView} />}
+          {notesPageId && <Button size="sm" onClick={() => openDocument({type:'page', id:notesPageId})}>Notes</Button>}
+          <ShareButton label="Share material" target={{ kind: 'material', id: material.id }} text={() => [material.title, ...material.fragments.map(f => f.text)].join('\\n\\n')} />
+          {menu}
+        </>}>
+        <AnnotationContext.Provider value={annotations}>
+          {readerView === 'paper' && material.origin?.display_format === 'document' ?
+            <DocumentReader material={material} jobs={data.jobs} reload={reload} corrections={data.corrections}
+              view="original" sideBySide target={{ seg: target.seg ?? null, quote: target.quote ?? null }}
+              excluded={guard.excludedSegs} repeats={repeatMarks.view} onCorrectionChanged={onCorrection} /> :
+            <Transcript paper={readerView} material={material} corrections={data.corrections} view="original" sideBySide
+              target={{ seg: target.seg ?? null, quote: target.quote ?? null }}
+              excluded={guard.excludedSegs} repeats={repeatMarks.view} onCorrectionChanged={onCorrection} />}
+        </AnnotationContext.Provider>
+      </PaperReader>
+      {dialogs}
+    </div>;
+  }
   return (
     <>
       <ReaderPanelHeader
@@ -295,23 +382,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         )}
         more={(
           <>
-            <IconButton ref={moreRef} icon="more" label="Material actions" aria-haspopup="menu" aria-expanded={menuOpen}
-              disabled={!material} onClick={() => setMenuOpen((v) => !v)} />
-            <Menu open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={moreRef} label="Material actions" className="kb-reader-menu" items={[
-              { id: 'move', label: 'Move to folder', icon: 'folder', onSelect: () => setDialog('move') },
-              { id: 'topic', label: 'Topic ▸', icon: 'compass', onSelect: () => setDialog('topic') },
-              { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => setDialog('rename') },
-              ...(material ? [
-                { id: 'cards', label: 'Make cards from this', icon: 'deck' as const, onSelect: () => make('cards', [{ type: 'material', id: material.id, title: material.title }]) },
-                { id: 'test', label: 'Make a test from this', icon: 'test' as const, onSelect: () => make('test', [{ type: 'material', id: material.id, title: material.title }]) },
-              ] : []),
-              ...(recheck.item ? [recheck.item] : []),
-              {
-                id: 'delete', label: 'Delete…', icon: 'trash', danger: true,
-                disabled: material?.status === 'recording', note: material?.status === 'recording' ? 'Recording' : undefined,
-                onSelect: () => setDialog('delete'),
-              },
-            ]} />
+            {menu}
           </>
         )}
       />
@@ -325,32 +396,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         )}
         {material && data && (
           <article className={`kb-doc__article kb-mat${expanded ? ' is-wide' : ''}`} data-material-kind={material.kind}>
-            <div className="kb-mat__head">
-              <h2 className="kb-doc__title">{material.title}</h2>
-              <p className="kb-doc__meta">{metaLine(material)}</p>
-              <Button size="sm" onClick={() => setCards(true)}>Make cards</Button>
-              {cards && <NewDeck initial={[material]} onClose={() => setCards(false)} />}
-              <StatusChips material={material} jobs={data.jobs} onAddToWiki={() => void addToWiki()} adding={adding} onJobChanged={reload} />
-              {(notesReady || checkable) && (
-                <div className="kb-mat__actions">
-                  {notesReady && (
-                    <Button size="sm" variant="quiet" icon="pencil" disabled={adding} onClick={() => void addToWiki(true)}>
-                      Write notes
-                    </Button>
-                  )}
-                  {checkable && (
-                    <Button size="sm" variant="quiet" busy={freshness.checking} disabled={freshness.checking}
-                      onClick={() => void freshness.check()}>Check links</Button>
-                  )}
-                  {notesReady && material.wiki.error && material.wiki.error_code !== CONTEXT_LIMIT
-                    && material.wiki.error_code !== HERMES_FALLBACK_POLICY_UNAVAILABLE
-                    && <p className="kb-inline-error" role="alert">{material.wiki.error}</p>}
-                </div>
-              )}
-              <OverlapLine overlap={material.overlap} />
-              {repeatMarks.foldable && <RepeatToggle hide={repeatMarks.hide} onChange={repeatMarks.setHide} />}
-              <ExcludedFragments materialId={material.id} count={material.excluded_count} guard={guard} onRestored={reload} />
-            </div>
+            {metadata}
             <FreshnessNotice freshness={freshness} onDelete={() => setDialog('delete')} />
             {continuable && (
               <div className="kb-mat__actions">
@@ -418,14 +464,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
           </article>
         )}
       </div>
-      {material && (
-        <>
-          <RenameDialog material={material} open={dialog === 'rename'} onClose={() => setDialog(null)} onDone={replace} />
-          <MoveDialog material={material} open={dialog === 'move'} onClose={() => setDialog(null)} onDone={replace} />
-          {dialog === 'topic' && <MoveTopicDialog key={material.id} materialId={material.id} onClose={() => setDialog(null)} onDone={(topic) => setNote(`Moved to ${topic.path}.`)} />}
-          <DeleteDialog material={material} open={dialog === 'delete'} onClose={() => setDialog(null)} />
-        </>
-      )}
+      {dialogs}
     </>
   );
 }

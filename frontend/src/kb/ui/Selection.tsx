@@ -102,6 +102,15 @@ export function SelectionToolbar() {
     const range = selection.getRangeAt(0);
     const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : { left: 0, top: 0, width: 0, bottom: 0 };
     const mark = selectionAnchor(range);
+    const paper = mark?.region.closest<HTMLElement>('.r50b,.r50p');
+    if (mark && paper && paper.dataset.tool !== 'select') {
+      const { tool, colour } = paper.dataset;
+      const color = colour === 'green' || colour === 'violet' || colour === 'rose' || colour === 'grey' ? colour : 'blue';
+      mark.region.dispatchEvent(new CustomEvent('skaz-annotate', { bubbles: true,
+        detail: { anchor: mark.anchor, style: tool === 'ul' ? 'underline' : 'highlight', color } }));
+      setState(null);
+      return;
+    }
     const paragraph = selection.anchorNode?.parentElement?.closest('p,li');
     const source = paragraph?.querySelector<HTMLButtonElement>('button[data-source]') ?? null;
     const width = Math.min(window.innerWidth - 16, quote.source === 'chat' || mark ? 450 : 260);

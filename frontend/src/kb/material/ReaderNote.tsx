@@ -1,3 +1,5 @@
+import { PaperIcon } from '../paper/Icon';
+import { useReducedMotion } from '../ui/motionLevel';
 import { useEffect, useState } from 'react';
 import type { KbMaterial, KbNoteDraft } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
@@ -8,7 +10,7 @@ import './readerNote.css';
 export function ReaderNote({ material }: { material: KbMaterial }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button size="sm" onClick={() => setOpen(true)}>Create note</Button>
+    <button className="btn line sm r51-mk" onClick={() => setOpen(true)}>Create note</button>
     {open && <Draft material={material} close={() => setOpen(false)} />}
   </>;
 }
@@ -17,6 +19,8 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
   const { ui, client } = useServices();
   const [draft, edit] = useState<KbNoteDraft | null>(null);
   const [error, report] = useState('');
+  const still = useReducedMotion();
+  const [partial, reveal] = useState('');
   const [saving, setSaving] = useState(false);
   const [attempt, retry] = useState(0);
   useEffect(() => {
@@ -39,7 +43,20 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
         path = { material_id: material.id, draft_id: result.id };
         if (!live) { discard(); return; }
         if (result.state === 'running') { pending = window.setTimeout(() => void poll(), 250); }
-        else if (result.draft) { edit(result.draft); }
+        else if (result.draft) {
+          const d = result.draft;
+          if (still) { edit(d); return; }
+          const words = d.body.split(/(\s+)/);
+          let k = 0;
+          const step = () => {
+            if (!live) { return; }
+            k = Math.min(words.length, k + 6);
+            reveal(words.slice(0,k).join(''));
+            if (k >= words.length) { edit(d); }
+            else { pending = window.setTimeout(step, 45); }
+          };
+          pending = window.setTimeout(step, 45);
+        }
         else { report(result.error || 'Couldn’t write a draft.'); }
       } catch (error_) { if (live) { report(errorText(error_)); } }
     }
@@ -59,17 +76,18 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
       } });
     } catch (error_) { setSaving(false); report(errorText(error_)); }
   }
-  return <Modal title="New note from this material" open onClose={() => { if (!saving) { close(); } }}>
-    <div className="kb-reader-note">
-      <p>SKAZ drafts it from the whole text and your highlights. Nothing is saved until you press Save.</p>
-      <strong>{material.title}</strong>
-      <label>Title<input disabled={!draft || saving} value={draft?.title ?? material.title} maxLength={250}
+  return <Modal bare className="r51n" title="New note from this material" open onClose={() => { if (!saving) { close(); } }}>
+    <div className="r51n-body"><h3>New note</h3>
+      <p className="r51n__sub">SKAZ drafts it from the whole text and your highlights. Nothing is saved until you press Save.</p>
+      <div className="r51n__src"><PaperIcon name="file-text" /><span>{material.title}</span></div>
+      <label className="r51n__l"><span>Title</span><input className="r51n__t" disabled={!draft || saving} value={draft?.title ?? material.title} maxLength={250}
         onChange={(event) => draft && edit({ ...draft, title: event.target.value })} /></label>
-      <label>Note<textarea disabled={!draft || saving} aria-busy={!draft && !error} rows={9} maxLength={100_000}
-        value={draft?.body ?? ''} onChange={(event) => draft && edit({ ...draft, body: event.target.value })} /></label>
+      <label className="r51n__l"><span>Note</span><textarea className="r51n__b" ref={el => { if (el && !draft) { el.scrollTop = el.scrollHeight; } }} disabled={!draft || saving} aria-busy={!draft && !error} rows={9} maxLength={100_000}
+        value={draft?.body ?? partial} onChange={(event) => draft && edit({ ...draft, body: event.target.value })} /></label>
+      <footer className="dialog__foot">
       {error ? <p role="alert">{error} {!draft && <Button onClick={() => { report(''); retry(attempt + 1); }}>Try again</Button>}</p>
-        : <span role="status" className="kb-muted">{draft ? 'Draft ready — edit it as you like' : 'Writing the draft…'}</span>}
-      <footer>
+        : <span role="status" className="r51n__st">{draft ? 'Draft ready — edit it as you like' : 'Writing the draft…'}</span>}
+      <span className="sp" />
         <Button disabled={saving} onClick={close}>Discard</Button>
         <Button variant="fill" disabled={saving || !draft?.body.trim() || !draft.title.trim()} busy={saving}
           onClick={() => void save()}>Save note</Button>

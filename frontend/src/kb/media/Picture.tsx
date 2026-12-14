@@ -18,7 +18,7 @@ export function Picture({ material, src }: { material: { id: string; title: stri
     '--picture-width': 'min(' + zoom + '%, ' + zoom * .62 * aspect + 'vh)',
   };
   return <>
-    <div className="kb-area__tools">
+    <div className="r50p__tb m52__tb">
       <Button size="sm" aria-label="Zoom out" disabled={zoom <= 25} onClick={() => scale(zoom - 25)}>−</Button>
       <output>{zoom}%</output>
       <Button size="sm" aria-label="Zoom in" disabled={zoom >= 400} onClick={() => scale(zoom + 25)}>+</Button>
@@ -27,7 +27,7 @@ export function Picture({ material, src }: { material: { id: string; title: stri
       <Button size="sm" aria-pressed={text} onClick={() => showText(!text)}>Text</Button>
     </div>
     <div className="kb-picture">
-      <div className="kb-picture__canvas" style={canvas}>
+      <div className="kb-picture__canvas m52i__view" style={canvas}>
         <ClipArea material={material} rotation={angle} regions={state.value?.regions}>
           <div style={{ aspectRatio: String(aspect) }} className="kb-picture__frame"
             onPointerDown={(e) => {
@@ -52,7 +52,7 @@ export function Picture({ material, src }: { material: { id: string; title: stri
           </div>
         </ClipArea>
       </div>
-      {text && <section aria-label="Found in the picture"><h3>Found in the picture</h3>
+      {text && <section className="m52__side" aria-label="Found in the picture"><h3>Found in the picture</h3>
         {state.load === 'loading' && <p role="status">Reading the picture…</p>}
         {state.load === 'error' && <p role="alert">{state.error} <Button onClick={reload}>Try again</Button></p>}
         {state.value?.regions.length === 0 && <p>No text found.</p>}

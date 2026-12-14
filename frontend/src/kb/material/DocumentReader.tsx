@@ -20,19 +20,21 @@ declare global {
   }
 }
 
-function TextSettings() {
+export function TextSettings({ original = true }: { original?: boolean }) {
   const { prefs } = useServices();
   const font = usePrefs((s) => s.readerFont);
   const size = usePrefs((s) => s.readerSize);
   const measure = usePrefs((s) => s.readerMeasure);
   const set = prefs.getState().set;
-  return <details className="kb-text-settings"><summary aria-label="Text settings">Aa</summary>
+  return <details className="kb-text-settings"><summary className="r50-ib rdr-tb rdr-tb--aa" aria-label="Text settings">Aa</summary>
     <div>
       <div>Size
         <IconButton icon="minus" label="Smaller" disabled={size <= 13} onClick={() => set({ readerSize: size - 1 })} />
         {size}
         <IconButton icon="plus" label="Larger" disabled={size >= 30} onClick={() => set({ readerSize: size + 1 })} />
       </div>
+      <div>View <Segmented label="Reading view" value={usePrefs(s => s.readerView)} onChange={readerView => set({ readerView })}
+        options={[{value:'book',label:'Book'}, {value:'paper', label:'Article'}, ...(original ? [{value:'original' as const, label:'Original'}] : [])]} /></div>
       <div>Typeface <Segmented label="Typeface" value={font} onChange={(readerFont) => set({ readerFont })}
         options={[{ value: 'serif', label: 'Serif' }, { value: 'sans', label: 'Sans' }]} /></div>
       <div>Line <Segmented label="Line length" size="sm" value={measure} onChange={(readerMeasure) => set({ readerMeasure })}
@@ -180,13 +182,13 @@ export function SlideReader(props: TranscriptProps & { nonce: number }) {
   }
   if (!current) { return <p role="status">{state.value ? 'This presentation has no slides.' : 'Opening slides…'}</p>; }
   return <div className="kb-slides" ref={root}>
-    <nav aria-label="Slides">{slides.map((slide, i) => <button type="button" key={slide.n} aria-label={'Slide ' + slide.n}
+    <nav className="m52s__thumbs" aria-label="Slides">{slides.map((slide, i) => <button type="button" key={slide.n} aria-label={'Slide ' + slide.n}
       aria-current={i === index} onClick={() => setIndex(i)}>
       <img src={slide.image} alt="" loading="lazy" />{slide.n}</button>)}</nav>
-    <section>
+    <section className="m52s"><div className="m52s__wrap">
       <ClipArea material={material} slide={current.n}>
         <img src={current.image} alt={current.title || 'Slide ' + current.n} />
-      </ClipArea>
+      </ClipArea></div>
       <div className="kb-book-tools">
         <IconButton icon="chevronLeft" label="Previous slide" disabled={!index} onClick={() => setIndex(index - 1)} />
         <span>{current.n} / {slides.length}</span>
@@ -199,7 +201,7 @@ export function SlideReader(props: TranscriptProps & { nonce: number }) {
       {current.text && (fragments.map((f) => f.text).join('\n') === current.text
         ? fragments.map((f) => <p key={f.id}><FragmentSpan fragment={f} props={props} translation={null} /></p>)
         : <p>{current.text}</p>)}
-      {current.notes && <><h3>Speaker notes</h3><p>{current.notes}</p></>}
+      {current.notes && <details className="m52s__notes" open><summary>Speaker notes</summary><p>{current.notes}</p></details>}
     </section>
   </div>;
 }

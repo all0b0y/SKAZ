@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KbPlayback } from '../../api/kb/types.gen';
 import { isDom } from '../../lib/isDom';
@@ -9,7 +10,7 @@ import { translationBySeg } from '../material/segments';
 import { FragmentSpan, Transcript } from '../material/Transcript';
 import type { TranscriptProps } from '../material/Transcript';
 import { useServices } from '../state/context';
-import { Button, Icon, IconButton, Segmented } from '../ui';
+import { Button, Icon, IconButton } from '../ui';
 import { canSetRate, siteCommand, siteEvent } from './sitePlayer';
 import { useAskClip, useClips } from './useClips';
 import { MomentEditor, MomentList, momentsOf, newMoment, selectedSpeech } from './Moments';
@@ -164,7 +165,7 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
   const names = [{ label: 'Transcript', value: 'transcript' },
     { label: moments.length ? 'Moments ' + moments.length : 'Moments', value: 'moments' },
     { label: 'Chapters', value: 'chapters' }] as const;
-  return <div className="kb-player" ref={container} data-fill={fill} tabIndex={0} role="region" aria-label="Media player"
+  return <div className="m52" data-side={side} ref={container} data-fill={fill} tabIndex={0} role="region" aria-label="Media player"
     onKeyDown={(e) => {
       if (e.key === 'Escape' && fill) { setFill(false); e.stopPropagation(); return; }
       if (moved || e.altKey || e.ctrlKey || e.metaKey || !isDom(e.target, HTMLElement)
@@ -181,25 +182,26 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
       e.preventDefault();
       e.stopPropagation();
     }}>
-    <header>
-      {fill && <strong>{material.title}</strong>}
-      <span title={source.path ?? material.origin?.url ?? undefined}>
+    <div className="m52__in">
+    <header className="m52__tb r50p__tb">
+      <div className="m52__t"><b>{material.title}</b><span>{formatTime(duration * 1000)}</span></div>
+      <span className="sp" />
+      <span className="m52__src" title={source.path ?? material.origin?.url ?? undefined}>
         {embed ? 'Plays from the course page' : moved ? source.path : 'Plays from ' + source.path}
       </span>
       <IconButton icon="panelRight" label="Side panel" aria-pressed={side} onClick={() => setSide(!side)} />
     </header>
-    <div className="kb-player__body">
-      <div className="kb-player__stage">
-        {moved ? <div className="kb-player__moved">
+      <div className="m52__stage m52v">
+        {moved ? <div className="m52v__frame"><div className="m52v__gone">
           <strong>{source.path?.split(/[\\/]/).at(-1)} isn’t where it was</strong>
           <p>{source.path} was moved or deleted. The transcript and your moments are still here. Show SKAZ the file to play it again.</p>
           {bridge.chooseMovedFile && <Button size="sm" busy={busy} onClick={() => void findFile()}>Find the file…</Button>}
           <Button size="sm" variant="outline" onClick={showTranscript}>Read the transcript</Button>
-        </div> : <div className="kb-player__frame" data-embed={embed}>
-          {embed ? <iframe ref={frame} id={playerId} title={material.title} src={source.url ?? undefined}
+        </div></div> : <div className="m52v__frame" data-embed={embed}>
+          {embed ? <iframe className="m52v__cv" ref={frame} id={playerId} title={material.title} src={source.url ?? undefined}
             sandbox="allow-scripts allow-same-origin allow-presentation" allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             referrerPolicy="strict-origin-when-cross-origin" onLoad={() => frame.current && siteCommand(frame.current, 'init')} />
-            : <video ref={local} src={source.url ?? undefined} aria-label={material.title} playsInline preload="metadata"
+            : <video className="m52v__cv" ref={local} src={source.url ?? undefined} aria-label={material.title} playsInline preload="metadata"
               onClick={() => { container.current?.focus(); togglePlay(); }}
               onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) { setDuration(e.currentTarget.duration); } }}
               onTimeUpdate={(e) => updateTime(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)}
@@ -211,11 +213,12 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
               onClick={() => startQueue(replay.items, replay.index + 1)}>Next</button>
             <button type="button" onClick={() => startQueue([])}>Stop</button>
           </div>}
-          <div className="kb-player__overlay">
-            <div className="kb-player__caption" aria-live="off">
+            <div className="m52v__cc" aria-live="off">
               {captions && active && (active.end_ms === null || active.end_ms >= time * 1000) && <span>{active.text}</span>}
             </div>
-            <div className="kb-player__timeline"
+          {!embed && !playing && <button className="m52v__big" aria-label="Play video" onClick={play}><PaperIcon name="play" /></button>}
+          <div className="m52v__ctl">
+            <div className="m52v__bar"
               onPointerMove={(e) => {
                 const box = e.currentTarget.getBoundingClientRect();
                 if (box.width) { setHover(Math.round(duration * Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)))); }
@@ -226,40 +229,48 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
                 {!embed && material.kind === 'video' && source.url && <FramePreview url={source.url} position={hover} />}
                 {formatTime(hover * 1000)} {source.chapters.filter((c) => c.start_ms <= hover * 1000).at(-1)?.title}
               </div>}
-              {duration > 0 && source.chapters.map((chapter) =>
-                <i key={chapter.start_ms} style={{ left: chapter.start_ms / (duration * 10) + '%' }} />)}
+              <div className="m52v__segs">{(source.chapters.length ? source.chapters : [{start_ms:0}]).map((ch,i) => {
+                const end = source.chapters[i+1]?.start_ms ?? duration*1000;
+                const span = Math.max(1, end - ch.start_ms);
+                return <span className="m52v__seg" key={ch.start_ms} style={{flex: span}}>
+                  <b style={{width: Math.max(0, Math.min(100,(time*1000-ch.start_ms)*100/span))+'%'}} /></span>;
+              })}</div>
+              <i className="m52v__head" style={{left: (duration ? time*100/duration : 0)+'%'}} />
               {duration > 0 && moments.map(({ id, target }) => <span key={id} className="kb-player__mark" style={{
                 left: target.start_ms / (duration * 10) + '%', width: (target.end_ms - target.start_ms) / (duration * 10) + '%',
               }} />)}
               <input type="range" aria-label="Time" value={time} min={0} max={duration} step="0.1" disabled={!duration}
                 aria-valuetext={formatTime(time * 1000)} onChange={(e) => seek(e.currentTarget.valueAsNumber)} />
             </div>
-            <div className="kb-player__controls">
-              <button type="button" aria-label={label} onClick={playing ? pause : play}><Icon name={playing ? 'pause' : 'play'} /></button>
-              <button type="button" aria-label="Back 10 seconds" onClick={() => seek(time - 10)}><Icon name="flip" size={16} /></button>
-              <button type="button" aria-label="Forward 10 seconds" onClick={() => seek(time + 10)}><Icon name="flip" size={16} /></button>
-              <span>{formatTime(time * 1000)} / {formatTime(duration * 1000)}</span>
-              <span className="kb-player__chapter">{current?.title}</span>
+            <div className="m52v__row">
+              <button className="m52v__b" type="button" aria-label={label} onClick={playing ? pause : play}><Icon name={playing ? 'pause' : 'play'} /></button>
+              <button className="m52v__b" type="button" aria-label="Back 10 seconds" onClick={() => seek(time - 10)}><PaperIcon name="rotate-ccw" /></button>
+              <button className="m52v__b" type="button" aria-label="Forward 10 seconds" onClick={() => seek(time + 10)}><PaperIcon name="rotate-cw" /></button>
+              <span className="m52v__time tnum"><b>{formatTime(time * 1000)}</b> / {formatTime(duration * 1000)}</span>
+              <span className="m52v__ch">{current?.title}</span>
+              <span className="sp" />
               {canSetRate(origin) && <select aria-label="Speed" value={rate} onChange={(e) => speed(Number(e.target.value))}>
                 {[0.75, 1, 1.25, 1.5, 1.75, 2].map((value) => <option key={value} value={value}>{value}×</option>)}
               </select>}
-              <button type="button" aria-label="Captions" aria-pressed={captions} onClick={() => setCaptions(!captions)}>CC</button>
-              <button type="button" aria-label="Save a moment" className="kb-player__moment"
-                disabled={!duration} onClick={() => moment()}>Moment</button>
-              <button type="button" aria-label="Fill the window" aria-pressed={fill} onClick={() => setFill(!fill)}>
+              <button className="m52v__b" type="button" aria-label="Captions" aria-pressed={captions} onClick={() => setCaptions(!captions)}>CC</button>
+              <button type="button" aria-label="Save a moment" className="m52v__b m52v__mo"
+                disabled={!duration} onClick={() => moment()}><PaperIcon name="bookmark-plus" />Moment</button>
+              <button className="m52v__b" type="button" aria-label="Fill the window" aria-pressed={fill} onClick={() => setFill(!fill)}>
                 <Icon name={fill ? 'collapse' : 'expand'} size={16} /></button>
             </div>
           </div>
         </div>}
         {error && <p role="alert">{error}</p>}
-        {!moved && <p className="kb-player__keep">
+        {!moved && <p className="m52v__keep">
           {source.stills === 'allowed' ? 'SKAZ keeps the transcript, saved stills and your moments.' : 'SKAZ keeps only the transcript and your moments.'}{' '}
           {embed && material.origin?.url && <a href={material.origin.url} target="_blank" rel="noreferrer noopener">Open original</a>}
           {!embed && bridge.showMaterialFile && <button type="button" className="kb-link" disabled={busy} onClick={() => void findFile()}>Show in folder</button>}
         </p>}
       </div>
-      {side && <section className="kb-player__side">
-        <Segmented<Tab> size="sm" value={tab} onChange={setTab} label="Media panel" options={names} />
+      {side && <section className="m52__side">
+        <div className="r50-tabs" role="tablist" aria-label="Media panel">{names.map(n =>
+          <button key={n.value} role="tab" aria-selected={tab === n.value} onClick={() => setTab(n.value)}>{n.label}</button>)}</div>
+        <div className="m52__pane" role="tabpanel">
         {tab === 'transcript' ? <>
           {!moved && <label><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.currentTarget.checked)} /> Follow the video</label>}
           {selection && <div className="kb-area__tools">
@@ -289,6 +300,7 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
             <time>{formatTime(chapter.start_ms)}</time>{chapter.title}
           </button>)}
         </div>}
+        </div>
       </section>}
     </div>
     {draft && <MomentEditor draft={draft} clips={clips} duration={Math.round(duration * 1000)} stills={source.stills === 'allowed'}

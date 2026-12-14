@@ -392,7 +392,20 @@ export function hasSpeechTranscript(material: KbMaterial): boolean {
   return SPEECH.has(material.kind) && material.fragments.length > 0;
 }
 
-export function Transcript(props: TranscriptProps) {
+export function Transcript(props: TranscriptProps & { paper?: 'paper' | 'book' }) {
+  if (props.paper) {
+    return <>{byPage(props.material.fragments).map((page, i) => {
+      const text = <div className="rdr-b" data-mark={page.page === null ? undefined : 'p. ' + page.page}>
+        {page.page !== null && <span className="rdr-mark">p. {page.page}</span>}
+        <FragmentBlocks fragments={page.fragments} attrs={fragmentAttrs(props)}>{fragmentText(props)}</FragmentBlocks>
+      </div>;
+      return props.paper === 'book' ? <section key={i}>{text}</section> :
+        <section className="r50p__sheet" key={i} data-reader-page={page.page ?? undefined}>
+          <div className="r50p__txt">{i === 0 && <header className="rdr-head"><h1>{props.material.title}</h1></header>}{text}</div>
+          <footer>{page.page !== null && 'p. ' + page.page}</footer>
+        </section>;
+    })}</>;
+  }
   if (SPEECH.has(props.material.kind)) {
     return <SpeechText {...props} />;
   }

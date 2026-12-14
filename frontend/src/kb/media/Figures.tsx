@@ -4,7 +4,7 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { errorText } from '../api/client';
 import { useLoad } from '../document/useLoad';
 import { useServices } from '../state/context';
-import { Button, Modal, Segmented } from '../ui';
+import { Button, Modal } from '../ui';
 import { useRegions } from './ClipArea';
 import { useAskClip, useClips } from './useClips';
 import './figures.css';
@@ -86,10 +86,10 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
     finally { reading(false); }
   }
   const bounds = region?.rect;
-  return <Modal open title={title} onClose={close} className="kb-figure-dialog">
+  return <Modal open title={title} onClose={close} className="kb-figure-dialog f52--big">
     <div className="kb-figure__body"><div>
       <p className="kb-muted">{material.title} · p. {figure.page}</p>
-      <div className="kb-figure__crop" style={{ aspectRatio: String(width / height) }}>
+      <div className="kb-figure__crop f52" style={{ aspectRatio: String(width / height) }}>
         <img src={image.image} alt={title} style={{ width: 100 / area.w + '%', height: 100 / area.h + '%',
           left: -100 * area.x / area.w + '%', top: -100 * area.y / area.h + '%' }} />
         {hits && view === 'Original' && figure.regions.map(({ rect: r }, i) =>
@@ -98,12 +98,14 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
           style={{ clipPath: 'inset(0 0 0 ' + (view === 'Compare' ? position : 0) + '%)' }}>
           <Drawing data={data} width={width} height={height} />
         </div>}
+        {passed && view === 'Compare' && <div className="f52__wipe" style={{left:position+'%'}}><i /></div>}
+        {passed && view === 'Compare' && <input className="paper-wipe" aria-label="Compare position" type="range" value={position}
+          onChange={e => move(e.currentTarget.valueAsNumber)} />}
       </div>
-      {passed && view === 'Compare' && <input aria-label="Compare position" type="range" value={position}
-        onChange={(e) => move(e.currentTarget.valueAsNumber)} />}
-      {passed && <Segmented label="Figure view" value={view} onChange={setView} options={[
-        { value: 'Original', label: 'Original' }, { value: 'Redrawn', label: 'Redrawn' }, { value: 'Compare', label: 'Compare' },
-      ]} />}
+      {passed && <div className="seg f52__seg f52__seg--big" role="group" aria-label="Figure view">
+        {(['Original','Redrawn','Compare'] as const).map(label => <button key={label} aria-pressed={view === label}
+          onClick={() => setView(label)}>{label}</button>)}
+      </div>}
       {figure.source === 'page' && <label><input type="checkbox" checked={hits} onChange={() => toggle(!hits)} /> Show what was found</label>}
     </div><div>
       {check && (check.marks > 0
