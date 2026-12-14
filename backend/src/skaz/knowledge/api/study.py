@@ -407,11 +407,11 @@ async def check_open_answer(block_id: str, body: KbStudyAnswerIn, study: StudyDe
                             request: Request) -> KbStudyPart:
     observer = await _study_observer(study)
     try:
-        block = await study.check_open(block_id, body.item_id, body.text or "")
+        async with study.checking_open(block_id, body.item_id, body.text or "") as block:
+            await _observe_study(observer, block, item_id=body.item_id, kind="attempt")
+            return await _view(study, request, block)
     except KnowledgeError as error:
         raise _http(error) from error
-    await _observe_study(observer, block, item_id=body.item_id, kind="attempt")
-    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/recheck")
@@ -419,10 +419,10 @@ async def recheck_idea(block_id: str, body: KbStudyRecheckIn, study: StudyDep,
                        request: Request) -> KbStudyPart:
     """«I did say this» (P3-a 6a): the agent rechecks ONE key idea; its answer arrives as a block update."""
     try:
-        block = await study.recheck_idea(block_id, body.item_id, body.idea_id, body.words)
+        async with study.rechecking_idea(block_id, body.item_id, body.idea_id, body.words) as block:
+            return await _view(study, request, block)
     except KnowledgeError as error:
         raise _http(error) from error
-    return await _view(study, request, block)
 
 
 @router.post("/{block_id}/count")

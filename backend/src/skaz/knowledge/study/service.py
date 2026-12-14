@@ -17,7 +17,7 @@ import hashlib
 import logging
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -1068,6 +1068,12 @@ class StudyService:
         Returns at once with the answer marked "checking"; the review arrives as a block update, so
         neither the request nor the chat waits for the agent.
         """
+        async with self.checking_open(block_id, item_id, text) as block:
+            return block
+
+    @contextlib.asynccontextmanager
+    async def checking_open(self, block_id: str, item_id: str, text: str) -> AsyncIterator[StudyBlock]:
+        """Let the caller capture the pending response before a fast judge can replace it."""
         self.remember_loop()
         block = await disk_call(self.answer, block_id, item_id, text=text)
         question = await disk_call(self._question, block, item_id)
@@ -1081,7 +1087,8 @@ class StudyService:
         # Keyed by the attempt: a retake checks its own answer, the old check's result is dropped (M7).
         key = ("check", attempt.id, item_id)
         if key in self._judging:
-            return block
+            yield block
+            return
         self._judging.add(key)
         given = text.strip()
         try:
@@ -1095,8 +1102,10 @@ class StudyService:
         except BaseException:
             self._judging.discard(key)
             raise
-        self._spawn(self._judge(block, question, given, attempt.id), f"study-judge-{block_id}", key)
-        return block
+        try:
+            yield block
+        finally:
+            self._spawn(self._judge(block, question, given, attempt.id), f"study-judge-{block_id}", key)
 
     def running(self, attempt_id: str, item_id: str, idea_id: str | None = None) -> bool:
         """The agent checks this answer (or rechecks this key idea) of this attempt right now.
@@ -1213,6 +1222,13 @@ class StudyService:
         Agreed → the idea's status and the share change; not agreed → a short note, and the user may
         still count it themselves.
         """
+        async with self.rechecking_idea(block_id, item_id, idea_id, fragment) as block:
+            return block
+
+    @contextlib.asynccontextmanager
+    async def rechecking_idea(self, block_id: str, item_id: str, idea_id: str,
+                              fragment: str) -> AsyncIterator[StudyBlock]:
+        """Expose the pending idea before launching its background recheck."""
         self.remember_loop()
         if self.judge is None:
             raise StudyError("No agent can check answers right now.")
@@ -1230,7 +1246,8 @@ class StudyService:
         assert attempt is not None  # the review above is of this attempt
         key = ("recheck", attempt.id, item_id, idea_id)
         if key in self._judging:
-            return block
+            yield block
+            return
         self._judging.add(key)
         try:
             block = await disk_call(self._change_answer, block_id, item_id,
@@ -1239,11 +1256,13 @@ class StudyService:
         except BaseException:
             self._judging.discard(key)
             raise
-        self._spawn(
-            self._recheck(block, question, dict(idea), str(entry.get("text") or ""), words, attempt.id),
-            f"study-recheck-{block_id}", key,
-        )
-        return block
+        try:
+            yield block
+        finally:
+            self._spawn(
+                self._recheck(block, question, dict(idea), str(entry.get("text") or ""), words, attempt.id),
+                f"study-recheck-{block_id}", key,
+            )
 
     async def _recheck(self, block: StudyBlock, question: Question, idea: dict[str, Any], answer: str,
                        words: str, attempt_id: str) -> None:

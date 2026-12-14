@@ -392,6 +392,28 @@ async def test_an_open_answer_is_judged_without_blocking_and_shown_as_the_agents
         await study.check_open(block.id, study.questions(block)[2].id, "второго рода")
 
 
+async def test_agent_starts_after_the_checking_response_is_captured(world: Any) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    block = await _test(runtime, library)
+    item = study.questions(block)[3].id
+    calls = []
+
+    async def judge(call: Any) -> Mapping[str, Any]:
+        calls.append(call)
+        raise RuntimeError("engine down")
+
+    study.judge = judge
+    async with study.checking_open(block.id, item, "Entropy") as pending:
+        await study.settle()  # A synchronous judge could already have finished.
+        assert not calls
+        attempt = study.attempt(pending)
+        assert attempt.answers["items"][item]["checking"] and study.running(attempt.id, item)
+    await study.settle()
+    assert len(calls) == 1 and not study.running(attempt.id, item)
+    assert study.attempt(study.get(block.id)).answers["items"][item]["error"]
+
+
 async def test_finish_counts_the_result_and_retake_mistakes_asks_only_those(world: Any) -> None:
     runtime, library, _ref = world
     study = runtime.kb_study
