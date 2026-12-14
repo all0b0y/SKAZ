@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { rm } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -29,7 +29,13 @@ async function seedLegacyHistory(profile: string) {
 test('Settings Me uses the default graph over the Electron bridge', async () => {
   const testInfo = test.info();
   test.setTimeout(90_000);
-  const first = await launchIsolatedSmoke('skaz-me-graph-', { keepProfile: true });
+  // Both launches read local history. Provider discovery must neither read the
+  // operator's npm configuration nor wait on registry retries across the restart.
+  const home = testInfo.outputPath('home');
+  await mkdir(home, { recursive: true });
+  await writeFile(resolve(home, '.npmrc'), 'offline=true\n');
+  const env = { HOME: home, CFFIXED_USER_HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/usr/bin/false' };
+  const first = await launchIsolatedSmoke('skaz-me-graph-', { keepProfile: true, env });
   let close: (() => Promise<void>) | undefined = first.close;
   try {
     let page = await first.app.firstWindow();
@@ -38,7 +44,7 @@ test('Settings Me uses the default graph over the Electron bridge', async () => 
     await first.close();
     close = undefined;
     const chatId = await seedLegacyHistory(first.profile);
-    const reopened = await launchIsolatedSmoke('skaz-me-graph-', { profile: first.profile, keepProfile: true });
+    const reopened = await launchIsolatedSmoke('skaz-me-graph-', { profile: first.profile, keepProfile: true, env });
     close = reopened.close;
     page = await reopened.app.firstWindow();
     await expect.poll(async () => {
