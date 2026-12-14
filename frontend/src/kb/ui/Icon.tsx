@@ -25,7 +25,7 @@ import { Settings01Icon } from '@animateicons/react/huge/settings-0-1-icon';
 import { StopIcon } from '@animateicons/react/huge/stop-icon';
 import { Share01Icon } from '@animateicons/react/huge/share-0-1-icon';
 import {
-  ArrowUp, Check, SquarePen,
+  ArrowUp, Bookmark, Check, SquarePen,
   AtSign, AudioWaveform, BookOpenText, Bot, ChevronLeft, ChevronRight, CircleAlert,
   CircleDot, Command, Download, ExternalLink, FileImage, FileMusic, FileText, FileVideoCamera, Folder, FolderPlus,
   Inbox, Info, Languages, Link, Minimize2, Maximize2, Monitor, Moon,
@@ -83,6 +83,7 @@ const ICONS = {
   play: Play,
   concept: CircleDot,
   pin: Pin,
+  bookmark: Bookmark,
   folderPlus: FolderPlus,
   storage: HardDrive,
   privacy: ShieldCheck,

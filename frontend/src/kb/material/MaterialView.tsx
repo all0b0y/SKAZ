@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import { MaterialContent } from './MaterialContent';
+import { ReaderTools } from './ReaderTools';
 import { MaterialSavedFrames } from './MaterialSavedFrames';
 import type { KbCorrection, KbCorrectionChange, KbJob, KbMaterial } from '../../api/kb/types.gen';
 import { errorText, KbApiError } from '../api/client';
@@ -266,6 +267,9 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         typeIcon={material ? KIND_ICON[material.kind] : undefined}
         actions={(
           <>
+            {material && material.fragments.length > 0 && !SPEECH.has(material.kind) && (
+              <ReaderTools material={material} body={bodyRef} />
+            )}
             {notesPageId && (
               <Button size="sm" variant="quiet" aria-label="Open the notes" data-reader-action="notes"
                 onClick={() => openDocument({ type: 'page', id: notesPageId }, {

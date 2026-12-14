@@ -217,8 +217,8 @@ async def test_notification_rules_are_kept(kb_client: httpx.AsyncClient) -> None
     assert {r["kind"]: r["on"] for r in again["rules"]}["connections"] is False
 
 
-@gap("G12")
 async def test_bookmarks_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:reader.bookmark] [gap:G12]"""
     material_id, fragments = await _video(kb_app, kb_client)
     base = f"/kb/materials/{material_id}/bookmarks"
     created = await kb_client.post(base, json={"page": None, "fragment_id": fragments[1]["id"]})
@@ -228,3 +228,7 @@ async def test_bookmarks_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -
     assert (await kb_client.post(base, json={"page": None, "fragment_id": "frag-missing"})).status_code == 422
     assert (await kb_client.delete(f"{base}/{mark['id']}")).status_code == 200
     assert (await kb_client.get(base)).json()["bookmarks"] == []
+    assert (await kb_client.delete(f"{base}/{mark['id']}")).status_code == 404
+    for page in (None, -1, 1):
+        assert (await kb_client.post(base, json={"page": page, "fragment_id": None})).status_code == 422
+    assert (await kb_client.get("/kb/materials/missing/bookmarks")).status_code == 404

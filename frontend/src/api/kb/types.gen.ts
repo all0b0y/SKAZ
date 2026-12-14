@@ -390,6 +390,23 @@ export interface KbBlockWebSource {
   passage?: KbWebCitePart | null;
 }
 
+export interface KbBookmark {
+  page: number | null;
+  fragment_id: string | null;
+  id: string;
+  material_id: string;
+  created_at: string;
+}
+
+export interface KbBookmarkCreate {
+  page: number | null;
+  fragment_id: string | null;
+}
+
+export interface KbBookmarks {
+  bookmarks: Array<KbBookmark>;
+}
+
 export interface KbCauseChainBlock {
   kind: "cause_chain";
   title: string | null;
@@ -4278,6 +4295,27 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbDeletePreview;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/bookmarks": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbBookmarks;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/bookmarks": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: KbBookmarkCreate;
+    response: KbBookmark;
+    status: 201;
+  };
+  "DELETE /kb/materials/{material_id}/bookmarks/{bookmark_id}": {
+    path: { material_id: string; bookmark_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbBookmark;
     status: 200;
   };
   "GET /kb/materials/{material_id}/corrections": {

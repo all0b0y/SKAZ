@@ -16,7 +16,7 @@ import type {
   KbPageSummary, KbPrivacy, KbRef, KbRoute, KbSearchResults, KbSettingsHealth, KbSkillEngine, KbSkills, KbSpeechMaterial, KbSpeechSettings,
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
   KbWebSearchPart, KbSearchSettings, KbJsonValue,
-  KbMaterialSavedFrame, KbRetainedAnswerFrame,
+  KbBookmark, KbMaterialSavedFrame, KbRetainedAnswerFrame,
 } from '../../api/kb/types.gen';
 import type { ActivityEntry } from '../settings/ActivityLog';
 import { agentUpdateRoutes } from './fakeAgentUpdates';
@@ -50,6 +50,7 @@ export interface FakeWorld {
   library: KbLibrary;
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
+  bookmarks?: Array<KbBookmark>;
   savedFrames?: Record<string, Array<{ meta: KbMaterialSavedFrame; image: KbRetainedAnswerFrame }>>;
   publicationYears?: Record<string, number>;
   corrections: Array<KbCorrection>;
@@ -1255,6 +1256,29 @@ const ROUTES: FakeRoutes = {
     return matches.map((m) => summaryOf(w, m));
   }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
+  'GET /kb/materials/{material_id}/bookmarks': [200, (w, { path }) => {
+    const material = findMaterial(w, path.material_id);
+    return { bookmarks: (w.bookmarks ?? []).filter((b) => b.material_id === material.id) };
+  }],
+  'POST /kb/materials/{material_id}/bookmarks': [201, (w, { path, body }) => {
+    const m = findMaterial(w, path.material_id);
+    if (body.fragment_id === null
+      ? !body.page || (!m.fragments.some((f) => f.page === body.page) && !m.unreadable_pages?.includes(body.page))
+      : !m.fragments.some((f) => f.id === body.fragment_id && (body.page === null || f.page === body.page))) {
+      return fail(422, 'Choose a page or a passage to bookmark.');
+    }
+    const rows = w.bookmarks ??= [];
+    const saved = rows.find((b) => b.material_id === m.id && b.page === body.page && b.fragment_id === body.fragment_id);
+    if (saved) { return saved; }
+    const mark = { ...body, id: 'bm-' + ++w.seq, material_id: m.id, created_at: clock(w) };
+    rows.push(mark);
+    return mark;
+  }],
+  'DELETE /kb/materials/{material_id}/bookmarks/{bookmark_id}': [200, (w, { path }) => {
+    const rows = w.bookmarks ?? [];
+    const i = rows.findIndex((b) => b.material_id === path.material_id && b.id === path.bookmark_id);
+    return i < 0 ? fail(404, 'Bookmark not found.') : rows.splice(i, 1)[0]!;
+  }],
   'GET /kb/materials/{material_id}/saved-frames': [200, (w, { path }) => {
     const material = findMaterial(w, path.material_id);
     return material.kind === 'video_link' ? (w.savedFrames?.[material.id] ?? []).map(({ meta }) => meta) : [];

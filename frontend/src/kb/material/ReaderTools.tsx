@@ -1,0 +1,121 @@
+import { useEffect, useState } from 'react';
+import type { RefObject } from 'react';
+import type { KbBookmarkCreate, KbMaterial } from '../../api/kb/types.gen';
+import { useServices } from '../state/context';
+import { errorText } from '../api/client';
+import { useLoad } from '../document/useLoad';
+import { Button, IconButton } from '../ui';
+import './reader.css';
+
+interface Props {
+  material: KbMaterial;
+  body: RefObject<HTMLDivElement>;
+}
+
+function location(material: KbMaterial, node?: HTMLElement): KbBookmarkCreate {
+  const fragment = (node?.dataset.seg ? material.fragments.find((f) => f.seg === Number(node.dataset.seg)) : null)
+    ?? material.fragments[0];
+  const page = node?.dataset.readerPage ? Number(node.dataset.readerPage) : fragment?.page ?? null;
+  return { page, fragment_id: page === null ? fragment?.id ?? null : null };
+}
+
+export function ReaderTools({ material, body }: Props) {
+  const { client } = useServices();
+  const path = { material_id: material.id };
+  const { state, set, reload } = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/bookmarks', { path }));
+  const [current, setCurrent] = useState(() => location(material));
+  const [panel, setPanel] = useState<'Contents' | 'Bookmarks' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const rows = state.value?.bookmarks ?? [];
+  const selected = rows.find((b) => b.page === current.page && b.fragment_id === current.fragment_id);
+
+  useEffect(() => {
+    const pane = body.current;
+    if (!pane) { return; }
+    let targets: HTMLElement[] = [];
+    function readPosition() {
+      if (!pane?.clientHeight) { return; }
+      const edge = pane.getBoundingClientRect().top + 24;
+      let lo = 0;
+      let hi = targets.length - 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (targets[mid]!.getBoundingClientRect().bottom < edge) { lo = mid + 1; } else { hi = mid; }
+      }
+      const next = location(material, targets[lo]);
+      setCurrent((prev) => prev.page === next.page && prev.fragment_id === next.fragment_id ? prev : next);
+    }
+    function refresh() {
+      targets = Array.from(pane!.querySelectorAll<HTMLElement>('[data-reader-page],[data-seg]:not([data-excluded])'));
+      if (targets.length) { readPosition(); }
+    }
+    refresh();
+    const observer = new MutationObserver(refresh);
+    observer.observe(pane, { childList: true, subtree: true });
+    pane.addEventListener('scroll', readPosition, { passive: true });
+    return () => { observer.disconnect(); pane.removeEventListener('scroll', readPosition); };
+  }, [body, material]);
+
+  async function toggle() {
+    setError('');
+    setBusy(true);
+    try {
+      if (selected) {
+        await client.call('DELETE /kb/materials/{material_id}/bookmarks/{bookmark_id}',
+          { path: { ...path, bookmark_id: selected.id } });
+        set({ bookmarks: rows.filter((b) => b.id !== selected.id) });
+      } else {
+        const saved = await client.call('POST /kb/materials/{material_id}/bookmarks', { path, body: current });
+        set({ bookmarks: [...rows, saved] });
+      }
+    } catch (e) { setError(errorText(e)); reload(); }
+    finally { setBusy(false); }
+  }
+
+  function jump(to: KbBookmarkCreate) {
+    const fragment = material.fragments.find((f) => to.fragment_id ? f.id === to.fragment_id : f.page === to.page);
+    const element = body.current?.querySelector<HTMLElement>(
+      to.page === null ? '[data-seg="' + fragment?.seg + '"]' : '[data-reader-page="' + to.page + '"],[data-seg="' + fragment?.seg + '"]');
+    if (!element) { setError('This passage could not be found.'); return; }
+    element.scrollIntoView?.({ block: 'start' });
+    setCurrent(to.page === null ? to : { page: to.page, fragment_id: null });
+    setError('');
+    setPanel(null);
+  }
+  const order = (b: KbBookmarkCreate) => material.fragments.findIndex((f) =>
+    b.fragment_id ? f.id === b.fragment_id : f.page === b.page);
+  const contents = material.fragments.filter((f, i, all) =>
+    f.role === 'heading' || (f.page !== null ? f.page !== all[i - 1]?.page : i === 0));
+  return (
+    <div className="kb-reader-tools" onKeyDown={(e) => {
+      if (panel && e.key === 'Escape') { e.stopPropagation(); setPanel(null); }
+    }}>
+      <IconButton icon="table" label="Contents and bookmarks" aria-expanded={panel !== null}
+        onClick={() => setPanel(panel ? null : 'Contents')} />
+      <IconButton icon="bookmark" label="Bookmark this page" active={Boolean(selected)} aria-pressed={Boolean(selected)}
+        disabled={busy || !state.value || (!current.page && !current.fragment_id)} onClick={() => void toggle()} />
+      {(error || state.load === 'error') && <div role="alert" className="kb-reader-error">
+        {error || (state.load === 'error' && state.error)}
+        <Button size="sm" onClick={() => { setError(''); reload(); }}>Reload</Button>
+      </div>}
+      {panel && <aside className="kb-reader-index" aria-label="Reader navigation">
+        <div role="tablist" aria-label="Reader">
+          {(['Contents', 'Bookmarks'] as const).map((name) => <button key={name} type="button" role="tab"
+            aria-selected={panel === name} onClick={() => setPanel(name)}>{name}</button>)}
+        </div>
+        {panel === 'Contents' ? contents.map((f) => (
+          <button type="button" className="kb-reader-row" key={f.id} onClick={() => jump({ page: f.page, fragment_id: f.id })}>
+            <span>{f.text}</span><small>{f.page}</small>
+          </button>
+        )) : rows.length ? [...rows].sort((a, b) => order(a) - order(b)).map((mark) => (
+          <button type="button" key={mark.id} className="kb-reader-row" aria-current={mark.id === selected?.id}
+            onClick={() => jump(mark)}>
+            <span>{mark.page ? 'Page ' + mark.page : material.fragments[order(mark)]?.text ?? 'Missing passage'}</span>
+            <small>{Math.round(Math.max(0, order(mark)) * 100 / Math.max(1, material.fragments.length - 1))}%</small>
+          </button>
+        )) : <p className="kb-muted">The bookmark button in the bar keeps a page here.</p>}
+      </aside>}
+    </div>
+  );
+}

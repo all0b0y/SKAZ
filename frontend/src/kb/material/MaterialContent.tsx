@@ -9,7 +9,7 @@ function textOf(element: Element) { return element.textContent ?? ''; }
 function DocumentContent({ content }: { content: string }) {
   const doc = new DOMParser().parseFromString(content, 'text/html');
   return <div className="kb-document-content">{Array.from(doc.querySelectorAll('section[data-page]'), (page) =>
-    <section key={page.getAttribute('data-page')} aria-label={`Page ${page.getAttribute('data-page')}`}>
+    <section key={page.getAttribute('data-page')} data-reader-page={page.getAttribute('data-page')} aria-label={`Page ${page.getAttribute('data-page')}`}>
       {Array.from(page.children, (block, i) => {
         if (block.tagName === 'FIGURE') {
           const asset = doc.getElementById(`asset-${block.getAttribute('data-asset')}`)?.getAttribute('href');
