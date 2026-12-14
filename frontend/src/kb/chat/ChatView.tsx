@@ -31,6 +31,7 @@ import type { KbChat } from '../../api/kb/types.gen';
 import { backgroundActivity, chatWaits, isAnswering, isLocal } from '../state/chats';
 import type { ChatsData, ChatsStore } from '../state/chats';
 import { DitherStage } from '../fx/dither/DitherStage';
+import { Animals } from '../home/Animals';
 import { ChatBackdrop } from '../fx/backdrop/ChatBackdrop';
 import { SelectionProvider } from './select/context';
 import { useFollowSwitch } from './switchMotion';
@@ -498,7 +499,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
       <div className="kb-chat__workspace">
-      <DitherStage className="kb-chat__stage" show={showField} leaving={leavingHere} active={!hidden} reduced={fieldStill} calm={fieldCalm}>
+      <DitherStage className="kb-chat__stage" paper={!currentId} show={showField} leaving={leavingHere} active={!hidden} reduced={fieldStill} calm={fieldCalm}>
       {showBackdrop && <ChatBackdrop working={activeWorking} active={!hidden} reduced={reduced} />}
       <div className="kb-chat__scroll" ref={scrollRef} role="log" aria-label="Conversation" aria-live="off"
         data-anchors="true" tabIndex={currentId ? 0 : undefined}>
@@ -565,6 +566,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       <ReturnToLatest visible={!find.isOpen && anchors.state.showReturn} onReturn={anchors.returnToLatest} />
       <FindInChatPanel find={find} history={historySearch} />
       </DitherStage>
+      {!currentId && !hidden && <Animals />}
       {discussFinding && !discussFinding.material_id && (
         <DiscussPaperBar
           finding={discussFinding}

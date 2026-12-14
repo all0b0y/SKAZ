@@ -32,7 +32,14 @@ export type WikiOpen = Readonly<Record<WikiKind, boolean>>;
 /** Concepts open, the rest folded. */
 export const WIKI_OPEN_DEFAULT: WikiOpen = { concept: true, note: false, analysis: false, folder: false, deck: false, test: false };
 
+export const ANIMALS = ['Butterflies', 'Moths', 'Jellyfish', 'Dragonflies', 'Koi', 'Cranes'] as const;
+export type Species = typeof ANIMALS[number];
+
 export interface Prefs {
+  animals: boolean;
+  species: Species | 'All';
+  animalSize: 'S' | 'M' | 'L' | 'XL';
+  animalCount: 'Few' | 'Some' | 'Many';
   readerFont: 'serif' | 'sans';
   readerMeasure: 'narrow' | 'medium' | 'wide';
   readerView: 'book' | 'paper' | 'original';
@@ -61,6 +68,7 @@ export interface Prefs {
 export const PREFS_KEY = 'skaz.kb.prefs';
 
 export const DEFAULT_PREFS: Prefs = {
+  animals: true, species: 'All', animalSize: 'M', animalCount: 'Some',
   readerFont: 'serif', readerMeasure: 'medium', readerView: 'book', readerSize: 18, readerZoom: 100,
   theme: 'system',
   textSize: 'm',
@@ -110,6 +118,10 @@ export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
   const data = raw && typeof raw === 'object' ? raw : {};
   const sideOpen = 'sideOpen' in data ? data.sideOpen : undefined;
   return {
+    animals: !('animals' in data) || data.animals !== false,
+    species: oneOf('species' in data ? data.species : null, ['All', ...ANIMALS] as const, 'All'),
+    animalSize: oneOf('animalSize' in data ? data.animalSize : null, ['S', 'M', 'L', 'XL'] as const, 'M'),
+    animalCount: oneOf('animalCount' in data ? data.animalCount : null, ['Few', 'Some', 'Many'] as const, 'Some'),
     theme: oneOf(('theme' in data ? data.theme : undefined), ['system', 'light', 'dark'] as const, DEFAULT_PREFS.theme),
     textSize: oneOf(('textSize' in data ? data.textSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.textSize),
     chatTextSize: oneOf(('chatTextSize' in data ? data.chatTextSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.chatTextSize),
@@ -156,6 +168,7 @@ export function createPrefsStore(storage: Storage | null): PrefsStore {
   }));
   store.subscribe((state) => {
     const data: Prefs = {
+      animals: state.animals, species: state.species, animalSize: state.animalSize, animalCount: state.animalCount,
       readerFont: state.readerFont, readerMeasure: state.readerMeasure, readerView: state.readerView,
       readerSize: state.readerSize, readerZoom: state.readerZoom,
       materialView: state.materialView,

@@ -12,6 +12,7 @@ const displayFamily = (el: Element) => getComputedStyle(el).getPropertyValue('--
 export interface DitherStageProps {
   /** The field is there (an empty chat); false = a plain wrapper around the children. */
   show: boolean;
+  paper?: boolean;
   /** The first message was sent: the field burns out (§6) and takes no more clicks. */
   leaving: boolean;
   /** The view is on screen (the loop stops while its section is hidden). */
@@ -37,7 +38,7 @@ const CALM_REST_MS = 1000;
  * At rest only the slow drift moves, so the field redraws at ≤ 4 fps; it runs at ~30 fps while links
  * live or while it burns out (review Q3). Its canvas stops by itself when off-screen (FxCanvas).
  */
-export function DitherStage({ show, leaving, active, reduced, calm = false, className, children }: DitherStageProps) {
+export function DitherStage({ show, paper, leaving, active, reduced, calm = false, className, children }: DitherStageProps) {
   const [scene, setScene] = useState(() => show ? new DitherScene(MAIN_SCENE) : null);
   // Keep the wrapper mounted but give each new field its own links and clock.
   if (show !== Boolean(scene)) { setScene(show ? new DitherScene(MAIN_SCENE) : null); }
@@ -76,8 +77,14 @@ export function DitherStage({ show, leaving, active, reduced, calm = false, clas
       data-drift={show && !reduced && calm ? 'still' : undefined}
       onPointerDown={show ? onPointerDown : undefined}>
       {show && (
-        <FxCanvas className="kb-fx-field" active={active} reduced={reduced} stillT={FIELD_STILL_T} redrawKey={fontTick} frameMs={frameMs}
+        <FxCanvas className="kb-fx-field" active={active} reduced={reduced || !!paper} stillT={FIELD_STILL_T} redrawKey={String(paper) + fontTick} frameMs={frameMs}
           onFrame={(ctx, w, h, t, _dt, colors) => {
+            if (paper) {
+              ctx.fillStyle = 'rgba(' + colors.ink.join(',') + ',0.055)';
+              for (let x = 0; x < w; x += 12) { ctx.fillRect(x, 0, 1, h); }
+              for (let y = 0; y < h; y += 12) { ctx.fillRect(0, y, w, 1); }
+              return;
+            }
             familyRef.current ??= displayFamily(ctx.canvas);
             scene?.draw(ctx, w, h, t, colors, familyRef.current, leaving && !reduced, drifts ? t : FIELD_STILL_T);
           }} />

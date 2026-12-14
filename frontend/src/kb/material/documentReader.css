@@ -31,9 +31,9 @@
   display: flex; gap: var(--kb-sp-16); align-items: center; flex-wrap: wrap; padding: var(--kb-sp-16);
   border-radius: var(--kb-r-xl); background: var(--kb-bg); font: 400 var(--t-sm)/1.5 var(--kb-font);
 }
-.kb-scan-gap > div { display: grid; gap: 4px; grid-template-columns: repeat(2, max-content); }
+.kb-scan-gap > div { display: grid; gap: var(--kb-sp-4); grid-template-columns: repeat(2, max-content); }
 .kb-scan-gap > div > span {
-  padding: 24px 6px 4px; font-size: var(--t-xs); color: var(--kb-muted); border-radius: var(--kb-r-sm);
+  padding: var(--kb-sp-24) var(--kb-sp-6) var(--kb-sp-4); font-size: var(--t-xs); color: var(--kb-muted); border-radius: var(--kb-r-sm);
   background: radial-gradient(circle, var(--kb-accent-soft) 1px, transparent 1px) 0 0 / 4px 4px var(--kb-pane);
 }
 .kb-scan-gap section { flex: 1 1 220px; }
