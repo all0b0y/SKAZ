@@ -70,7 +70,7 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
     setSending(true);
     setError('');
     try { setJob(await studyApi.create(client, body)); }
-    catch (cause) { setError(errorText(cause)); }
+    catch (error_) { setError(errorText(error_)); }
     finally { setSending(false); }
   };
 
@@ -89,20 +89,21 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
             if (deck) { ui.getState().openDocument({ type: 'page', id: deck.page_id }); }
           }
         } else if (status.state === 'running' || status.state === 'queued') {
-          timer = window.setTimeout(async () => {
+          const poll = async () => {
             try {
               const next = await client.call('GET /kb/jobs/{job_id}', { path: { job_id: status.id } });
               if (live) { void follow(next); }
-            } catch (cause) {
-              if (live) { setError(errorText(cause)); setJob(undefined); }
+            } catch (error_) {
+              if (live) { setError(errorText(error_)); setJob(undefined); }
             }
-          }, 500);
+          };
+          timer = window.setTimeout(() => void poll(), 500);
         } else {
           setError(status.error ?? status.label);
           setJob(undefined);
         }
-      } catch (cause) {
-        if (live) { setError(errorText(cause)); setJob(undefined); }
+      } catch (error_) {
+        if (live) { setError(errorText(error_)); setJob(undefined); }
       }
     };
     void follow(job);

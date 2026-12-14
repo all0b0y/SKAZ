@@ -16,7 +16,7 @@ export function usePageCorrections(pageId: string) {
   const chats = useChats((s) => s.chats);
   const dismissed = useChats((s) => s.dismissedFixes);
   return useMemo(() => {
-    const byBlock = new Map<string, Proposal[]>();
+    const byBlock = new Map<string, Array<Proposal>>();
     for (const { chat } of Object.values(chats)) {
       if (!chat) { continue; }
       for (const message of chat.messages) {
@@ -52,8 +52,8 @@ export function PageCorrection({ proposal, onChange }: { proposal: Proposal; onC
         ? { text: 'Correction saved', tone: 'done' }
         : { text: 'The page changed since this was proposed. Nothing was written.', tone: 'problem' });
       onChange();
-    } catch (cause) {
-      setError(errorText(cause));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

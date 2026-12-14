@@ -49,8 +49,8 @@ export function PageHistory({ page, close, onRestore }: {
         { path: { page_id: page.id, version: target } });
       onRestore(next);
       close();
-    } catch (cause) {
-      setError(errorText(cause));
+    } catch (error_) {
+      setError(errorText(error_));
       setBusy(false);
     }
   };

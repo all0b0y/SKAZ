@@ -57,7 +57,6 @@ export function CardStack({ part, actions, onError, registerKeys }: {
 }) {
   const { client } = useServices();
   const openWith = useOpenChatWith();
-  const [hint, setHint] = useState(0);
   const stage = useRef<HTMLDivElement>(null);
   const focus = () => stage.current?.closest<HTMLElement>('[data-block-id]')?.focus({ preventScroll: true });
   const reduced = useReducedMotion() ?? false;
@@ -68,7 +67,9 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   const top = first ? byId.get(first) ?? null : null;
   const back = part.side === 'answer';
   const words = top?.answer.trim().split(/\s+/u) ?? [];
-  useLayoutEffect(() => setHint(0), [first]);
+  const [revealed, setRevealed] = useState({ card: first, count: 0 });
+  if (revealed.card !== first) { setRevealed({ card: first, count: 0 }); }
+  const hint = revealed.count;
   const [busy, setBusy] = useState(false);
   /** The card that just left the pile («I know this»): drawn until its drop ends. */
   const [leaving, setLeaving] = useState<KbStudyCard | null>(null);
@@ -96,7 +97,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
     void act(() => studyApi.grade(client, part.id, top.id, value));
   };
   const revealWord = () => {
-    if (!back && !busy) { setHint((n) => Math.min(n + 1, words.length)); }
+    if (!back && !busy) { setRevealed((prev) => ({ card: first, count: Math.min(prev.count + 1, words.length) })); }
   };
   const flip = () => {
     if (!top || busy) { return; }

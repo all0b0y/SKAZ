@@ -12,7 +12,7 @@ import { NewDeck } from './NewDeck';
 import { useShelfSection } from './StudyShelf';
 
 function Schedule({ deck }: { deck: KbDeckView }) {
-  const today = new Date();
+  const [today] = useState(() => new Date());
   const days = Array.from({ length: 14 }, (_, i) => {
     const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
     return { date, count: 0 };

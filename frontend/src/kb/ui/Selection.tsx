@@ -82,9 +82,10 @@ function selectionAnchor(range: Range) {
   prefix.selectNodeContents(region);
   prefix.setEnd(range.startContainer, range.startOffset);
   const quote = range.toString();
-  const start = [...prefix.toString()].length;
+  // Python indexes annotations by Unicode code point, including surrogate pairs as one.
+  const start = Array.from(prefix.toString()).length;
   const anchor: KbAnchor = { fragment_id: region.dataset.annotate, page: Number(region.dataset.page) || null,
-    quote, start, end: start + [...quote].length };
+    quote, start, end: start + Array.from(quote).length };
   return { region, anchor };
 }
 

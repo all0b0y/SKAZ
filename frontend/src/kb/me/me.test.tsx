@@ -9,6 +9,8 @@ import { ME_STORAGE_NOTE } from './MeSection';
 import type { KbGraphEntries, KbGraphMe } from '../../api/kb/types.gen';
 import { createFakeBridge } from '../test/fakeBridge';
 
+const ok = (data: unknown) => ({ ok: true as const, status: 200, data });
+
 const openMe = async (user: ReturnType<typeof userEvent.setup>, title: 'Me' | 'ME Graph' = 'Me') => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
@@ -65,7 +67,6 @@ it('[feature:settings.me] opens an entry from its text, saves a correction, read
   const original = fixture.requestMock.getMockImplementation();
   if (!original) { throw new Error('Missing fixture request handler'); }
   fixture.requestMock.mockImplementation(async (req) => {
-    const ok = (data: unknown) => ({ ok: true as const, status: 200, data });
     if (req.path === '/kb/me') { return ok({ ...view }); }
     if (req.path === '/kb/me/entries') { return ok({ entries: [versions[0]], next_offset: null }); }
     if (req.path === '/kb/me/entries/eg/history') { return ok({ versions }); }

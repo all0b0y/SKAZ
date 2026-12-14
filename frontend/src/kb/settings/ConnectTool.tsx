@@ -10,8 +10,8 @@ interface Props {
   kind: ToolKind;
   check: NonNullable<BridgeApi['checkToolSource']>;
   connect: NonNullable<BridgeApi['connectToolSource']>;
-  added(item: KbExternalItem): void;
-  close(): void;
+  added: (item: KbExternalItem) => void;
+  close: () => void;
 }
 
 /** Main validates and confirms each operation. A different source always needs a new check. */
@@ -35,8 +35,8 @@ export function ConnectTool({ kind, check, connect, added, close }: Props) {
         if (result.ok) { setTicket(result.data); }
         else { setError(result.detail); }
       }
-    } catch (reason) {
-      setError(errorText(reason));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

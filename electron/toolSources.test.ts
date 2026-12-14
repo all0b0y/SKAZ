@@ -8,7 +8,7 @@ const setup = (source = 'npx lessons-mcp', kind = 'mcp') => {
   const consent = { owner: 7, confirm, chooseSkill: async () => resolve('SKILL.md') };
   const post = vi.fn(async () => ({
     ok: true as const, status: 200,
-    data: { kind, name: 'Lessons', check_id: 'ticket', recipient: source, trust: 'unverified' },
+    data: { kind, name: 'Lessons', check_id: 'ticket', recipient: source, trust: 'unverified', id: 'lessons', active: true },
   }));
   return { consent, post, ...toolSources(post) };
 };
@@ -43,6 +43,15 @@ describe('Privileged tool setup', () => {
     });
     expect((await connect(consent, 'ticket')).ok).toBe(false);
     expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a ticket returned in place of the installed tool', async () => {
+    const { consent } = setup();
+    const { check, connect } = toolSources(async () => ({
+      ok: true, status: 200, data: { kind: 'mcp', name: 'Lessons', check_id: 'ticket', recipient: 'Lessons' },
+    }));
+    expect((await check(consent, 'mcp', 'npx lessons-mcp')).ok).toBe(true);
+    expect((await connect(consent, 'ticket')).ok).toBe(false);
   });
 
   it('checks only the skill selected in a native chooser', async () => {

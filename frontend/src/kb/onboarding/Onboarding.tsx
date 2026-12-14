@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { isElement } from '../../lib/isDom';
 import type { ReactNode } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import { Button, Icon, Modal, PathText } from '../ui';
@@ -144,7 +145,7 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
       ) : (
       <div ref={stepView} tabIndex={-1} className="kb-ob__tour" onKeyDown={(event) => {
         if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || choice.busy ||
-          (event.target as HTMLElement).closest('input, textarea, select, [role="radio"], [contenteditable="true"]')) { return; }
+          isElement(event.target) && event.target.closest('input, textarea, select, [role="radio"], [contenteditable="true"]')) { return; }
         if (event.key === 'ArrowLeft') { event.preventDefault(); back(); }
         if (event.key === 'ArrowRight') { event.preventDefault(); next(); }
       }}>

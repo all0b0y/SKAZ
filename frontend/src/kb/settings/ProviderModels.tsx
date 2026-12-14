@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isDom, isNode } from '../../lib/isDom';
 import type { KbModelChange } from '../../api/kb/types.gen';
 import { matchesModel, modelName, sectionsOf } from '../composer/modelCatalog';
 import { useAgents, useServices, useUi } from '../state/context';
@@ -32,9 +33,9 @@ export function ProviderModels() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const panel = input.current?.closest('[role="dialog"]');
-      if (!panel || !panel.contains(event.target as Node) || event.defaultPrevented || event.key !== '/'
+      if (!panel || !isNode(event.target) || !panel.contains(event.target) || event.defaultPrevented || event.key !== '/'
           || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-          || (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
+          || (isDom(event.target, HTMLElement) && event.target.closest('input, textarea, select, [contenteditable]'))) { return; }
       event.preventDefault();
       input.current?.focus();
     };

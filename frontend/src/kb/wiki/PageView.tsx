@@ -201,7 +201,7 @@ function DeleteConnectionDialog({ open, onClose, onDelete }: { open: boolean; on
 }
 
 function Block({ pageId, block, label, actions, proposals }: {
-  pageId: string; block: KbBlock; label: boolean; actions: BlockActions; proposals?: Proposal[];
+  pageId: string; block: KbBlock; label: boolean; actions: BlockActions; proposals?: Array<Proposal>;
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
