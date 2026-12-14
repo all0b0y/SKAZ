@@ -460,3 +460,12 @@ mark.fd.cur { background: var(--kb-accent); color: var(--kb-on-accent); }
 .ch-dock[data-compact=true] .cmp__bar { max-height: 0; padding-top: 0; opacity: 0; overflow: hidden; visibility: hidden; box-shadow: none; }
 .ch-dock[data-compact=true] .cmp__mentions, .ch-dock[data-compact=true] .hm-chips, .ch-dock[data-compact=true] .ch-dock__status { display: none; }
 [data-motion=calm] .ch-dock, [data-motion=calm] .ch-dock .cmp, [data-motion=calm] .ch-dock .cmp__field, [data-motion=calm] .ch-dock .cmp__bar { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-md.is-streaming::after, .th__mark--live i, .kb-md.flash,
+  [data-motion=full] .perm__globe i, [data-motion=full] .perm__live,
+  [data-motion=full] .perm__dots b { animation: none; }
+  .kb-md .w { opacity: 1; }
+  .shimmer { animation: none; background: none; color: var(--kb-muted); }
+  .cmp-go:active, .cmp:is([data-state=draft], [data-state=queue]) .cmp-go:hover { transform: none; }
+}

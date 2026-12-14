@@ -18,8 +18,16 @@ html[data-size=l] { --type-scale: 1.08; }
 [data-accent=cobalt].kb-swatch { background: #2340d8; }
 .kb-app *, html[data-kb-ui] * { scrollbar-width: none; }
 html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .kb-app *::after { animation-play-state: paused !important; }
-.kb-app:not([data-motion=full]) *, .kb-app:not([data-motion=full]) *::before, .kb-app:not([data-motion=full]) *::after {
-  transition-duration: 0s !important; animation: none !important;
+/* The window and its portalled menus share the motion setting. Cancel delays too. */
+:is(.kb-app, html[data-kb-ui]):is([data-motion=calm], [data-motion=off]) *,
+:is(.kb-app, html[data-kb-ui]):is([data-motion=calm], [data-motion=off]) *::before,
+:is(.kb-app, html[data-kb-ui]):is([data-motion=calm], [data-motion=off]) *::after {
+  transition: none !important; animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-kb-ui] *, html[data-kb-ui] *::before, html[data-kb-ui] *::after {
+    transition: none !important; animation: none !important;
+  }
 }
 @media (max-width: 820px) {
   .kb-titlebar__mid { padding-left: 0; }

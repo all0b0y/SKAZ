@@ -184,3 +184,8 @@ kbd, .kbd { font: 500 11px/1 var(--kb-font-mono); color: var(--kb-muted); paddin
 /* fx canvases fade in once */
 [data-motion=full] .has-canvas > canvas { animation: canvas-in 700ms var(--ease) both; }
 @keyframes canvas-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-motion=full] .i.spin, [data-motion=full] .has-canvas > canvas,
+  [data-tip]:is(:hover, :focus-visible)::after { animation: none; }
+  .ib:active, .btn:active, .chip:active { transform: none; }
+}

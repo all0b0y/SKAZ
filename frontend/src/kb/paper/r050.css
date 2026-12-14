@@ -559,6 +559,11 @@
 .o50d__card b { font: 650 17px/1.3 var(--kb-font-display); }
 .o50d__pets { display: flex; justify-content: center; align-items: flex-end; gap: 18px; min-height: 110px; }
 [data-motion=calm] .o50d__caret, [data-shot] .o50d__caret { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .m50b__bar i::after { content: none; animation: none; }
+  .a50__steps li[data-s=now] i::after, .x-grp.b50-wait::before,
+  .g50-on .g50, .o50d__caret { animation: none; }
+}
 /* r050 fix: long wiki titles in the item pane cut with an ellipsis instead of widening the pane */
 .m50p__refs { grid-template-columns: minmax(0, 1fr); }
 .m50p__refs .ref { min-width: 0; max-width: 100%; }

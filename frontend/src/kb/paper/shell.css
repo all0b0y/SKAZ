@@ -241,6 +241,15 @@ html[data-vt=swap]::view-transition-new(main), html[data-vt=launch]::view-transi
 @keyframes vt-fade-in { from { opacity: 0; } }
 @keyframes vt-swap-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes vt-side-in { from { opacity: 0; transform: translateX(-10px); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-motion=full] .kb-recdot, [data-motion=full] .rec-go:hover .rec-wave i,
+  [data-motion=full] .kb-rec[data-state=on] .rec-dot { animation: none; }
+  /* A preference change can interrupt a wipe while both snapshots are present. */
+  ::view-transition-group(*), ::view-transition-image-pair(*),
+  ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  ::view-transition-old(*) { opacity: 0; }
+  ::view-transition-new(main) { mask-image: none !important; }
+}
 
 /* r046 · where recordings go: the first thing in the recording popover */
 .recp__folders { display: grid; gap: 1px; margin-bottom: 4px; }

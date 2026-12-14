@@ -113,8 +113,10 @@ mark.fd { background: none; text-decoration: underline dotted var(--kb-muted); t
 /* ---------------------------------------------------------------- transitions: one screen at a time, never two on top of each other */
 ::view-transition-old(main), html[data-vt=swap]::view-transition-old(main), html[data-vt=launch]::view-transition-old(main),
 ::view-transition-old(side) { animation: none; opacity: 0; }
-html[data-vt=swap]::view-transition-new(main) { animation: vt-swap-in 260ms cubic-bezier(.16, 1, .3, 1) both; }
-::view-transition-new(side) { animation: vt-side-in 300ms cubic-bezier(.16, 1, .3, 1) both; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-vt=swap]::view-transition-new(main) { animation: vt-swap-in 260ms cubic-bezier(.16, 1, .3, 1) both; }
+  ::view-transition-new(side) { animation: vt-side-in 300ms cubic-bezier(.16, 1, .3, 1) both; }
+}
 
 /* ---------------------------------------------------------------- model picker: rows, a check, one scale */
 .pop.pk { min-width: 660px; max-width: 700px; padding: 8px 8px 6px; }
@@ -181,11 +183,13 @@ html[data-vt=swap]::view-transition-new(main) { animation: vt-swap-in 260ms cubi
 .hm-art--type { font-size: 12px; }
 .hm-art--type .tw-line { color: var(--kb-muted-strong); }
 .tw-caret { font-style: normal; }
-[data-motion=full] .tw-caret { animation: tw-blink 1.1s steps(1) infinite; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=full] .tw-caret { animation: tw-blink 1.1s steps(1) infinite; }
+  [data-motion=full] .hm-art [data-k].hit { animation: tw-hit 260ms var(--ease); }
+}
 @keyframes tw-blink { 50% { opacity: 0; } }
 .hm-art [data-k] { transition: color 380ms; }
 .hm-art [data-k].hit { color: var(--kb-text); transition: none; }
-[data-motion=full] .hm-art [data-k].hit { animation: tw-hit 260ms var(--ease); }
 @keyframes tw-hit { 0% { color: var(--kb-text); } 100% { color: var(--ink-faint); } }
 .hm-art--graph { font-size: 11.5px; line-height: 1.3; }
 .hm-art--graph b { color: var(--kb-accent); font-weight: 400; }

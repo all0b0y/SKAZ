@@ -116,10 +116,13 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 /* an area being drawn, and its menu */
 .m52-area { position: absolute; z-index: 6; border-radius: 4px; box-shadow: 0 0 0 1.5px var(--kb-accent), 0 0 0 9999px color-mix(in oklab, var(--kb-text) 8%, transparent);
   background: color-mix(in oklab, var(--kb-accent) 7%, transparent); pointer-events: none; }
-.m52-area.is-set { animation: m52-set 260ms var(--e50); }
-.m52-area.is-saved { animation: m52-saved 380ms var(--e50) forwards; }
+.m52-area.is-saved { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .m52-area.is-set { animation: m52-set 260ms var(--e50); }
+  .m52-area.is-saved { animation: m52-saved 380ms var(--e50) forwards; }
+}
 @keyframes m52-set { from { box-shadow: 0 0 0 1.5px var(--kb-accent), 0 0 0 9999px transparent; } }
-@keyframes m52-saved { to { opacity: 0; transform: scale(.96); } }
+@keyframes m52-saved { from { opacity: 1; } to { opacity: 0; transform: scale(.96); } }
 .m52-am { display: flex; align-items: center; gap: 6px; padding: 6px; --is: 15px; }
 .m52-am .btn svg { margin-right: 4px; }
 .m52-am__t { padding: 0 6px; font-size: 12px; color: var(--kb-muted); }

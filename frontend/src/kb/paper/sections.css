@@ -411,6 +411,10 @@
 .ps-dots i:nth-child(3n) { animation-delay: .3s; } .ps-dots i:nth-child(4n) { animation-delay: .6s; } .ps-dots i:nth-child(5n+1) { animation-delay: .9s; }
 @keyframes ps-dot { 0%, 100% { opacity: .18; } 50% { opacity: 1; } }
 [data-motion=calm] .ps-dots i, .kb-app[data-motion=calm] ~ * .ps-dots i { animation: none; opacity: .5; }
+@media (prefers-reduced-motion: reduce) {
+  .set-row.flash, .set-flow tr.flash { animation: none; }
+  .ps-dots i { animation: none; opacity: .5; }
+}
 .ps-foot { display: flex; align-items: center; gap: 14px; padding: 9px 16px; color: var(--kb-muted); border-top: 1px solid var(--kb-line); font-size: 12px; --is: 13px; }
 .ps-foot > span { display: inline-flex; align-items: center; gap: 4px; }
 
