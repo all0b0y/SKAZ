@@ -97,9 +97,9 @@ def _page(reader: MaterialReader, key: str) -> Iterator[Passage]:
     if page.kind in STUDY_KINDS:
         raise NotFound("A selected source is no longer in the library.")
     for number, entry in enumerate(page.entries, 1):
-        if entry.id in ("c-in-folders", "c-concepts", "c-related"):
+        if entry.retired or entry.id in ("c-in-folders", "c-concepts", "c-related"):
             continue
-        if entry.owner == "agent" and entry.citations:
+        if entry.owner == "agent":
             # A selected wiki page grants only its cited passages, never the whole material.
             for cite in entry.citations:
                 if not cite.available:
@@ -110,7 +110,7 @@ def _page(reader: MaterialReader, key: str) -> Iterator[Passage]:
                 quote = reader.checked_quote(cite.material_id, cite.seg, cite.quote or fragment.text)
                 if quote:
                     yield Passage(key, cite.material_id, cite.seg, quote)
-        elif entry.owner != "agent" or page.kind != "analysis":
+        elif entry.owner in ("user", "user_edited"):
             path = page.rel_path.removesuffix(".md")
             anchor = f"#^{entry.id}" if entry.marked else ""
             link = f"[[{path}{anchor}|{page.title}]]"

@@ -231,6 +231,30 @@ async def test_selected_page_grants_only_its_cited_words(kb_app: Any, kb_client:
     assert saved[0]["citations"][0]["quote"] == quote
 
 
+@pytest.mark.parametrize("retired", [True, False])
+async def test_deck_never_treats_retired_statements_or_agent_explanations_as_user_notes(
+    kb_app: Any, kb_client: httpx.AsyncClient, retired: bool,
+) -> None:
+    """[feature:wiki.deck] Keep rejected evidence and unsupported prose out of both routes."""
+    await kb_client.post("/kb/library", json={})
+    kb = kb_app.state.runtime.kb
+    wrong = "A week has eight days."
+    key = _material(kb, "Week", wrong)
+    item = (Block.create("c-old", "from_source", f"~~{wrong}~~ Set aside.", owner="user_edited",
+                         cites=(Cite(key, 1, wrong),), attrs=(("retired", "1"),))
+            if retired else Block.create("c-extra", "explanation", wrong))
+    kb.create_page(PageDocument(
+        meta=PageMeta(skaz_id="pg-time", kind="concept", title="Time", language="en", sources=(key,)),
+        parts=[item],
+    ))
+    engine = _agent(kb_app, [_card("Days in a week?", "Eight", "pg-time", wrong)])
+    body = {"sources": ["pg-time"], "count": None, "kind": "qa"}
+    assert (await kb_client.post(PREVIEW, json=body)).status_code == 422
+    assert (await kb_client.post(DECKS, json=body)).status_code == 422
+    assert not engine.turns
+    assert not kb.pages(kind="deck")
+
+
 async def test_preview_is_bound_to_source_version_across_windows(
     kb_app: Any, kb_client: httpx.AsyncClient,
 ) -> None:

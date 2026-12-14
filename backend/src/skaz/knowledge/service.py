@@ -104,6 +104,7 @@ class EntryView:
     text: str
     hash: str
     citations: tuple[CitationView, ...]
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -573,7 +574,7 @@ class KnowledgeService:
                 EntryView(block.block_id, block.kind, block.owner, block.marked, block.section, block.text,
                           block.hash,
                           tuple(citation(cite.material_id, cite.seg, cite.quote, block.text)
-                                for cite in block.citations))
+                                for cite in block.citations), retired=block.retired)
                 for block in blocks
             ),
         )
