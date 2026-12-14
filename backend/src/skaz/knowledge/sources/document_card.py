@@ -98,6 +98,7 @@ def _render_page(
         textpage = page.get_textpage()
         images: list[Box] = []
         paths: list[Box] = []
+        unread_paths: list[Box] = []
         strokes: list[drawing.Stroke] = []
         vertices = 0
         rotated = page.get_rotation() != 0
@@ -118,6 +119,8 @@ def _render_page(
                 paths.append(box)
                 if vertices < 24000 and len(paths) <= 600:
                     points = drawing.paths(obj, height)
+                    if not points:
+                        unread_paths.append(box)
                     strokes.extend(points)
                     vertices += sum(map(len, points))
             else:
@@ -158,8 +161,10 @@ def _render_page(
                     return result, None, []
         if not result.whole and vertices < 24000:
             for bounds in result.chart_boxes:
+                if any(_near(path, bounds, 0) for path in unread_paths):
+                    continue  # Curved or unreadable paths leave the original as the only verified view.
                 labels = [(b, t) for b, t in result.lines if _inside(b, bounds)]
-                lines = [s for s in strokes if s and _inside((*s[0], *s[0]), bounds)]
+                lines = [s for s in strokes if any(_inside((*p, *p), bounds) for p in s)]
                 if data := drawing.read_chart(bounds, labels, lines, "pt"):
                     result.charts[bounds] = data
         return result, rendered, [(full, result.scan)] if result.whole else regions
@@ -395,6 +400,7 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
             asset = hashlib.sha256(image).hexdigest()
             attributes = ' data-vector="1"' if pos in page.chart_boxes and not page.whole else ''
             if chart := page.charts.get(pos):
+                attributes += f' data-overlay="{drawing.OVERLAY_VERSION}"'
                 attributes += f' data-chart="{escape(chart.model_dump_json())}"'
             assets.setdefault(asset, image)
             with Image.open(io.BytesIO(image)) as decoded:

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from ..errors import NotFound
@@ -17,7 +17,7 @@ from ..keyed_locks import KeyedThreadLocks
 from .card_window import CardWindow, is_stored_card, open_card
 from .clips import KbClipRect
 from .document_card import _CAPTION, _page_visual_asset, card_pages, render_card_section
-from .drawing import KbChartData, Label, Stroke, read_chart
+from .drawing import OVERLAY_VERSION, KbChartData, Label, Stroke, read_chart
 from .regions import pdf_rect, recognize, rect
 from .service import SourceService
 
@@ -111,11 +111,20 @@ def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
     w, h = image.size
     labels: list[Label] = []
     rgb = np.asarray(image.convert("RGB"))
-    ink = np.ptp(rgb, axis=2) > 42
+    colour = np.ptp(rgb, axis=2) > 42
+    # A chart can mix grey and coloured bars. A 5-pixel opening keeps solid
+    # neutral fills without mistaking thin axis rules or type for another series.
+    neutral = Image.fromarray((~colour & (rgb.max(axis=2) < 205)).astype(np.uint8))
+    filled = neutral.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MaxFilter(5))
+    original_ink = colour | (np.asarray(filled) > 0)
+    ink = original_ink.copy()
     # Recognize numbers on a separate copy. A block of adjacent bars is often
     # mistaken for a single word, hiding the very marks we want to measure.
     paper = rgb.copy()
-    paper[ink] = 255
+    # Remove a light one-pixel compression fringe only from the OCR copy.
+    # Dark type and the source mask used for the overlay stay intact.
+    halo = np.asarray(Image.fromarray(ink.astype(np.uint8)).filter(ImageFilter.MaxFilter(3))) > 0
+    paper[ink | (halo & (rgb.min(axis=2) > 64))] = 255
     dark = paper[:, :, 0] < 110
     paper[dark.sum(axis=1) > w * 0.65, :] = 255
     paper[:, dark.sum(axis=0) > h * 0.65] = 255
@@ -137,6 +146,7 @@ def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
             ink[int(y) : int(b) + 1, int(x) : int(r) + 1] = False
         ink[ink.sum(axis=1) > w * 0.65, :] = False
         ink[:, ink.sum(axis=0) > h * 0.65] = False
+        original_ink = ink
     strokes: list[Stroke] = []
     columns = np.flatnonzero(ink.any(axis=0))
     for run in np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1):
@@ -151,7 +161,7 @@ def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
             strokes.append([(left, a), (right, a), (right, b), (left, b)])
         elif len(run) > w * 0.15 and np.max(bottom - top) < h * 0.08:
             strokes.append([(float(x), float((a + b) / 2)) for x, a, b in zip(run, top, bottom, strict=True)])
-    return read_chart((0, 0, w, h), labels, strokes, "px")
+    return read_chart((0, 0, w, h), labels, strokes, "px", ink=original_ink)
 
 
 def _inspect_image(card: CardWindow, n: int, box: KbClipRect, *, whole: bool,
@@ -195,6 +205,11 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
         regions: list[KbPageRegion] = []
         chart = figure.get("data-chart")
         data = KbChartData.model_validate_json(chart) if chart else None
+        if data and figure.get("data-overlay") != OVERLAY_VERSION:
+            # Older cards retain the values, but not the source paths for a fresh overlay.
+            data.check.passed = False
+            data.check.marks = 0
+            data.check.max_offset = 0
         if whole or (source == "raster" and requested and not data):
             regions, readout = _inspect_image(card, n, box, whole=whole, read=requested is not None)
             if requested:

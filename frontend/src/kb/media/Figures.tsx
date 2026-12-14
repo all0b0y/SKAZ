@@ -40,13 +40,22 @@ function Drawing({ data, width, height }: { data: KbChartData; width: number; he
 }
 
 type FigureProps = { material: KbMaterial; image: KbPageImage };
+
+function checked(source: KbFigure['source'], data: KbFigure['data']) {
+  const check = data?.check;
+  const vector = source === 'vector';
+  return check?.passed && check.marks > 0 && check.max_offset >= 0 &&
+    check.unit === (vector ? 'pt' : 'px') && check.max_offset <= (vector ? .5 : 2);
+}
+
 function FigureDialog({ material, image, figure, close }: FigureProps & { figure: KbFigure; close: () => void }) {
   const { client, ui } = useServices();
   const ask = useAskClip(material);
   const clips = useClips(material.id);
   const saved = clips.items.find((c) => c.target.kind === 'figure' && c.target.figure_id === figure.id);
   const [data, show] = useState(figure.data);
-  const [view, setView] = useState<'Original' | 'Redrawn' | 'Compare'>(data?.check.passed ? 'Compare' : 'Original');
+  const passed = checked(figure.source, data);
+  const [view, setView] = useState<'Original' | 'Redrawn' | 'Compare'>(passed ? 'Compare' : 'Original');
   const [position, move] = useState(50);
   const [busy, reading] = useState(false);
   const [message, report] = useState('');
@@ -59,8 +68,6 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
   const height = area.h * image.height;
   const check = data?.check;
   const vector = figure.source === 'vector';
-  const passed = check?.passed && check.marks > 0 && check.max_offset >= 0 &&
-    check.unit === (vector ? 'pt' : 'px') && check.max_offset <= (vector ? .5 : 2);
   const table = data?.series.flatMap(({ name, points }) => points.map((p) => [
     name, String(p.x), String(p.y), provenance[p.how] + (p.error === null || p.error === undefined ? '' : ' ± ' + Number(p.error.toPrecision(3))),
   ])) ?? [];
@@ -74,7 +81,7 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
         { path: { material_id: material.id, figure_id: figure.id } });
       show(result.data);
       if (!result.data) { report('Couldn’t match the marks to labelled axes. The original is still available.'); }
-      setView(result.data?.check.passed ? 'Compare' : 'Original');
+      setView(checked(figure.source, result.data) ? 'Compare' : 'Original');
     } catch (error) { report(errorText(error)); }
     finally { reading(false); }
   }
@@ -99,7 +106,9 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
       ]} />}
       {figure.source === 'page' && <label><input type="checkbox" checked={hits} onChange={() => toggle(!hits)} /> Show what was found</label>}
     </div><div>
-      {check && <p>{passed ? 'Checked' : 'Draft · check failed'} · {check.marks} marks · largest difference {Number(check.max_offset.toPrecision(3))} {check.unit}</p>}
+      {check && (check.marks > 0
+        ? <p>{passed ? 'Checked' : 'Draft · check failed'} · {check.marks} marks · largest difference {Number(check.max_offset.toPrecision(3))} {check.unit}</p>
+        : <p>Draft · overlay not verified</p>)}
       {data && <table><thead><tr>{headers.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
         <tbody>{table.map((row, index) => <tr key={index}>{row.map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>
       </table>}
