@@ -1,4 +1,4 @@
-// G1 audit regressions: only populated, document-level reply headings get the decorative mark.
+// G1 audit regressions: only populated, document-level reply headings are promoted.
 // These synthetic DOM fixtures use the production Markdown, quote and chat-find implementations.
 import { describe, expect, it, vi } from 'vitest';
 import { render, within } from '@testing-library/react';
@@ -7,7 +7,8 @@ import { MarkdownView } from '../../ui/markdown/Markdown';
 import { quoteAttrs, readSelectionQuote } from '../../ui/Selection';
 import { collectRenderedChatRuns } from '../../chat/findInChat041/renderedChat';
 import { findChatMatches } from '../../chat/findInChat041/findMatches';
-import { headingLineClass } from './headingAccents';
+
+const headingLineClass = 'kb-reply-heading';
 
 const noSlot = () => null;
 
@@ -37,10 +38,10 @@ describe('G1 audit finding 1: incomplete main headings', () => {
   it.each([
     ['# ![Diagram](https://example.invalid/diagram.png)', 'Diagram'],
     ['# `Query`', 'Query'],
-  ])('%j still decorates the visible inline heading text', (source, name) => {
+  ])('%j keeps visible inline text in a plain heading', (source, name) => {
     const { container } = render(<InlineMarkdown pieces={[source]} slot={noSlot} />);
     const title = within(container).getByRole('heading', { level: 3, name });
-    expect(title.querySelectorAll('[data-ham="slashes"]')).toHaveLength(1);
+    expect(title.querySelectorAll('[data-ham], [data-icon], svg')).toHaveLength(0);
     expect(title.textContent?.trim()).toBe(name);
   });
 
@@ -54,7 +55,7 @@ describe('G1 audit finding 1: incomplete main headings', () => {
       const title = within(container).getByRole('heading', {
         level: 3, name: source === '# W' ? 'W' : 'Words arrive',
       });
-      expect(title.querySelectorAll('[data-ham="slashes"]')).toHaveLength(1);
+      expect(title.querySelectorAll('[data-ham], [data-icon], svg')).toHaveLength(0);
       expect(title).toHaveClass(headingLineClass);
     }
 
@@ -63,7 +64,7 @@ describe('G1 audit finding 1: incomplete main headings', () => {
     expect(container.querySelector('h3')).toBeNull();
     rerender(<InlineMarkdown pieces={['# Words arrive']} slot={noSlot} />);
     expect(within(container).getByRole('heading', { name: 'Words arrive' })
-      .querySelectorAll('[data-ham="slashes"]')).toHaveLength(1);
+      .querySelectorAll('[data-ham], [data-icon], svg')).toHaveLength(0);
   });
 
   it('resolves heading content once, keeping each inline source slot at its original position', () => {
@@ -73,7 +74,7 @@ describe('G1 audit finding 1: incomplete main headings', () => {
     expect(slot).toHaveBeenCalledTimes(1);
     expect(title.querySelector('strong')?.nextSibling).toBe(title.querySelector('[data-source="0"]'));
     expect(title.querySelectorAll('[data-source]')).toHaveLength(1);
-    expect(title.querySelectorAll('[data-ham="slashes"]')).toHaveLength(1);
+    expect(title.querySelectorAll('[data-ham], [data-icon], svg')).toHaveLength(0);
   });
 
   it('keeps a source chip after a bare opener without turning it into a main heading', () => {
@@ -103,14 +104,15 @@ describe('G1 audit finding 2: main versus quote/list-local headings', () => {
     '## Smaller title',
   ].join('\n\n');
 
-  it('decorates top-level ATX and Setext titles only, even alongside headings in nested containers', () => {
+  it('promotes top-level ATX and Setext titles only, even alongside headings in nested containers', () => {
     const { container } = render(<InlineMarkdown pieces={[mixed]} slot={noSlot} />);
     const main = within(container).getByRole('heading', { name: 'Main title' });
     const setext = within(container).getByRole('heading', { name: 'Setext main' });
-    expect(container.querySelectorAll('[data-ham="slashes"]')).toHaveLength(2);
+    expect(container.querySelectorAll('h3.kb-reply-heading')).toHaveLength(2);
+    expect(container.querySelectorAll('h3 [data-ham], h3 svg')).toHaveLength(0);
     for (const title of [main, setext]) {
       expect(title).toHaveClass(headingLineClass);
-      expect(title.querySelectorAll('[data-ham="slashes"]')).toHaveLength(1);
+      expect(title.querySelectorAll('[data-ham], [data-icon], svg')).toHaveLength(0);
     }
     const nested = [...container.querySelectorAll('blockquote h3, li h3')];
     expect(nested).toHaveLength(7);
@@ -175,14 +177,15 @@ describe('G1 audit finding 2: main versus quote/list-local headings', () => {
     expect(within(container).getByRole('heading', { name: 'Main title' })).toBeInTheDocument();
   });
 
-  it('uses deterministic counts for repeated local fixtures, with one mark per real main heading', () => {
+  it('uses deterministic counts for repeated local fixtures, with one heading class per real main heading', () => {
     const count = 64;
     const source = Array.from({ length: count }, (_, i) => [
       `# Main ${i}`, `> # Quote ${i}`, `- # List ${i}`, '# ##',
     ].join('\n\n')).join('\n\n');
     const { container } = render(<InlineMarkdown pieces={[source]} slot={noSlot} />);
     expect(container.querySelectorAll('h3')).toHaveLength(count * 3);
-    expect(container.querySelectorAll('[data-ham="slashes"]')).toHaveLength(count);
+    expect(container.querySelectorAll('h3.kb-reply-heading')).toHaveLength(count);
+    expect(container.querySelectorAll('[data-ham], h3 svg')).toHaveLength(0);
     expect(container.querySelectorAll('blockquote [data-ham], li [data-ham]')).toHaveLength(0);
   });
 });

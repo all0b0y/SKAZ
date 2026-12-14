@@ -4,7 +4,6 @@ import { MathView } from './MathView';
 import { DiagramView, fenceCode, isMermaidFence } from './Diagram';
 import { markdownParser, mathSource } from './parser';
 import type { SyntaxNode } from './parser';
-import { headingLineClass } from '../../document/headingAccents041/headingAccents';
 
 /**
  * The one safe Markdown renderer of the app (H4): chat answers, wiki pages and notes. The GFM parser
@@ -25,12 +24,8 @@ export interface MarkdownOptions {
   inAppLink?: InAppLink;
   linkClassName?: string;
   theadClassName?: string;
-  /**
-   * Decorative mark for populated, document-level level-one headings. The chat answer opts in
-   * with `//`. The mark is aria-hidden and has no text, so names, selections and copies keep
-   * the heading's own words.
-   */
-  mainHeadingMark?: ReactNode;
+  /** Use only on populated, top-level headings. Streaming replies can end in a bare opener. */
+  mainHeadingClass?: string;
 }
 
 /** `index` is what the caller renders (one footnote number may stand in several places); `id` is unique. */
@@ -196,14 +191,14 @@ function render(node: SyntaxNode, ctx: Ctx): ReactNode {
     case 'Document': return inner();
     case 'Paragraph': return <p key={key}>{inner()}</p>;
     case 'ATXHeading1': case 'SetextHeading1': {
-      if (ctx.mainHeadingMark === null || ctx.mainHeadingMark === undefined || node.parent?.name !== 'Document') {
+      if (!ctx.mainHeadingClass || node.parent?.name !== 'Document') {
         return <h3 key={key}>{inner()}</h3>;
       }
       // Preserve source chips at a bare opener as a standalone block, like chips between paragraphs.
       if (!hasHeadingTitle(node, ctx.src)) {
         return between(ctx, node.from, node.to, key);
       }
-      return <h3 key={key} className={headingLineClass}>{ctx.mainHeadingMark}<span>{inner()}</span></h3>;
+      return <h3 key={key} className={ctx.mainHeadingClass}>{inner()}</h3>;
     }
     case 'ATXHeading2': case 'SetextHeading2': return <h4 key={key}>{inner()}</h4>;
     case 'ATXHeading3': return <h5 key={key}>{inner()}</h5>;

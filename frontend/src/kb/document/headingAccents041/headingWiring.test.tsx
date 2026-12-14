@@ -1,12 +1,4 @@
-// G1 (SKAZ 0.4.1, 09-HEADING-ACCENTS.md and the approved heading-accents-selected.html): where the
-// accepted marks land in production, and what stays plain. `@` before the open Material/Wiki
-// document title, `//` before the main headings of a chat answer, one star before the Notes title
-// and the main Wiki/Notes sections. The contract under test is the one the decisions demand: the
-// mark is ink, never text — accessible names, section toggles, quotes, the chat find walk and
-// copies keep exactly the heading's own words — and no surface outside these headings (menus,
-// side lists, small headings, transcript fragments, wiki blocks and files) is decorated.
-// DOM truth in jsdom; the painted look (baseline, sizes, accents, themes, widths) is the
-// native/live visual pass recorded with the coordinator.
+// r052 headings keep their own words for display, selection, search and copying.
 import { describe, expect, it } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -17,7 +9,6 @@ import { chatMessage } from '../../test/fakeKb';
 import { InlineMarkdown } from '../../chat/Markdown';
 import { plainText } from '../../chat/Message';
 import { AnswerMarkdown } from '../../ui/AnswerMarkdown';
-import { headingLineClass } from './headingAccents';
 
 /** Every text node under `root` — the words a selection, a copy or the chat find walk can reach. */
 function textNodes(root: Element): Array<string> {
@@ -100,7 +91,7 @@ describe('G1: the open document titles (Wiki, Notes, Material)', () => {
       const heading = toggle.closest('h3')!;
       expect(heading.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
       expect(textNodes(heading)).toEqual([toggle.textContent]);
-      expect(toggle).toHaveAccessibleName(toggle.textContent!);
+      expect(toggle).toHaveAccessibleName(toggle.textContent);
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await user.click(toggle);
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -130,15 +121,13 @@ describe('G1: the open document titles (Wiki, Notes, Material)', () => {
 });
 
 describe('G1: the main headings of a chat answer', () => {
-  it('`//` before each main heading, small headings plain, the words alone in names, selection and copy', async () => {
+  it('plain main and small headings, the words alone in names, selection and copy', async () => {
     const user = userEvent.setup();
     renderKb({ world: headingChatWorld() });
     await user.click(await screen.findByRole('button', { name: /Transaction steps/ }));
     const main = await screen.findByRole('heading', { level: 3, name: 'Atomicity and rollback' });
-    const mark = main.querySelector<HTMLElement>('.kb-ham');
-    expect(mark?.getAttribute('data-ham')).toBe('slashes');
-    expect(mark?.className).not.toContain('kb-ham--title');
-    expect(main).toHaveClass(headingLineClass);
+    expect(main.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(main).toHaveClass('kb-reply-heading');
     expect(textNodes(main)).toEqual(['Atomicity and rollback']);
     // The smaller heading of the answer stays plain.
     expect(screen.getByRole('heading', { level: 4, name: 'Example' }).querySelector('.kb-ham')).toBeNull();
@@ -147,10 +136,7 @@ describe('G1: the main headings of a chat answer', () => {
     expect(textNodes(answer).join('')).not.toMatch(/@|\*|\//);
     // Copy takes the source parts, which no mark ever touched.
     expect(plainText([{ type: 'text', text: REPLY }])).toBe(REPLY.trim());
-    // Marks never wander out of the answer's headings.
-    for (const el of document.querySelectorAll('.kb-ham')) {
-      expect(el.closest('article')?.getAttribute('aria-label')).toBe('Answer');
-    }
+    expect(answer.querySelectorAll('.kb-ham')).toHaveLength(0);
   });
 
   it.each(['#', '# ##'])('an answer stopped at %j keeps no empty heading or stand-alone `//`', async (opener) => {
@@ -162,18 +148,18 @@ describe('G1: the main headings of a chat answer', () => {
       .toBeInTheDocument();
     const answer = screen.getByRole('article', { name: 'Answer' });
     const main = within(answer).getByRole('heading', { level: 3, name: 'Atomicity and rollback' });
-    // The populated main heading before the stop keeps the accepted decoration and its own words.
-    expect(main.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('slashes');
+    // The populated main heading before the stop keeps its own words.
+    expect(main.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
     expect(main.textContent).toBe('Atomicity and rollback');
     // The bare opener the answer stopped at has no heading words (or empty heading to navigate to).
     expect(within(answer).queryAllByRole('heading')).toHaveLength(1);
-    expect(answer.querySelectorAll('.kb-ham')).toHaveLength(1);
+    expect(answer.querySelectorAll('.kb-ham')).toHaveLength(0);
     await user.click(within(answer).getByRole('button', { name: 'Copy answer' }));
     expect(await navigator.clipboard.readText()).toBe(STOPPED_REPLY.slice(0, -1) + opener);
   });
 });
 
-describe('G1: the shared Markdown renderer decorates only a host that opts in', () => {
+describe('G1: the shared Markdown renderer keeps headings text-only', () => {
   it('wiki text (blocks, index and log files) keeps its plain headings', () => {
     const content = '# Only words\n\nA block of a wiki page.';
     const { container } = render(
@@ -184,13 +170,13 @@ describe('G1: the shared Markdown renderer decorates only a host that opts in', 
     expect(container.querySelector('.kb-ham')).toBeNull();
   });
 
-  it('the chat reply host opts in: its main heading opens with `//`, deeper levels are untouched', () => {
+  it('the chat reply host renders plain main and secondary headings', () => {
     const pieces: Array<string | number> = ['# Only words\n\n## Small\n\nBody.'];
     const { container } = render(<InlineMarkdown pieces={pieces} slot={() => null} />);
     const heads = [...container.querySelectorAll('h3, h4')];
     const [main, small] = heads;
     if (!main || !small) { throw new Error("Expected both headings"); }
-    expect(main.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('slashes');
+    expect(main.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
     expect(main.textContent).toBe('Only words');
     expect(small.querySelector('.kb-ham')).toBeNull();
   });
