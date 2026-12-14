@@ -29,6 +29,8 @@ import { indexSources } from '../cite/sources';
 import { OutdatedFootnote, PageFreshnessProvider } from '../material/OutdatedFootnote';
 import { useOpenInObsidian } from '../document/fileActions';
 import { DeletePageDialog, RenamePageDialog } from './PageDialogs';
+import { PageCorrection, usePageCorrections } from './PageCorrection';
+import type { Proposal } from './PageCorrection';
 import { PageHistory } from './PageHistory';
 import type { PageDialog } from './PageDialogs';
 import { DiagramPreviews } from '../ui/markdown/Diagram';
@@ -86,6 +88,7 @@ export function recheckFailure(job: KbJob): RecheckFailure | null {
 }
 
 interface BlockActions {
+  reload: () => void;
   edit: (block: KbBlock, text: string) => Promise<string | null>;
   recheck: (block: KbBlock) => Promise<string | null>;
   remove: (block: KbBlock) => Promise<string | null>;
@@ -197,7 +200,9 @@ function DeleteConnectionDialog({ open, onClose, onDelete }: { open: boolean; on
   );
 }
 
-function Block({ pageId, block, label, actions }: { pageId: string; block: KbBlock; label: boolean; actions: BlockActions }) {
+function Block({ pageId, block, label, actions, proposals }: {
+  pageId: string; block: KbBlock; label: boolean; actions: BlockActions; proposals?: Proposal[];
+}) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -244,6 +249,9 @@ function Block({ pageId, block, label, actions }: { pageId: string; block: KbBlo
           )}
         </div>
       )}
+      {!editing && !busy && block.owner !== 'user' && proposals?.map((proposal) => (
+        <PageCorrection key={proposal.part.id} proposal={proposal} onChange={actions.reload} />
+      ))}
       {!editing && !busy && (canEdit(block) || block.owner === 'user' || connection) && (
         <div className="kb-block__icons">
           {canEdit(block) && <IconButton icon="pencil" size="sm" label="Edit block" className="kb-block__edit" onClick={() => setEditing(true)} />}
@@ -286,6 +294,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
   addNote: (text: string) => Promise<string | null>;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const corrections = usePageCorrections(page.id);
   const mine = page.blocks.filter((b) => b.kind === 'user_note' && b.owner === 'user');
   const latest = mine.at(-1);
   const editing = noteOpen === 'edit' ? latest : undefined;
@@ -325,7 +334,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
         {open && (
           <div className="kb-psec__body">
             {section.blocks.map((b) => (
-              <Block key={b.id} pageId={page.id} block={b} label={section.kind === null && b.kind !== 'from_source' && !isNavigation(b)} actions={actions} />
+              <Block key={b.id} pageId={page.id} block={b} proposals={corrections.get(b.id)} label={section.kind === null && b.kind !== 'from_source' && !isNavigation(b)} actions={actions} />
             ))}
           </div>
         )}
@@ -473,6 +482,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
 
   const pathOf = (block: KbBlock) => ({ page_id: target.id, block_id: block.id });
   const actions: BlockActions = {
+    reload,
     edit: async (block, text) => {
       agentChanged.current = false;
       try { set(await client.call('PUT /kb/wiki/pages/{page_id}/blocks/{block_id}', { path: pathOf(block), body: { text } })); return null; }

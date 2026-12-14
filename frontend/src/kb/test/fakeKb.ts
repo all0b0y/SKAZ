@@ -1937,7 +1937,16 @@ const ROUTES: FakeRoutes = {
       return fail(404, 'This fix is no longer in the answer.');
     }
     if (part.status === 'proposed') {
-      part.status = w.wikiFixStale ? 'stale' : 'applied';
+      const page = w.pages.find((p) => p.id === part.page.id);
+      const target = page?.blocks.find((b) => b.id === part.block_id);
+      const changed = target && (target.text !== part.before || target.owner === 'user');
+      part.status = w.wikiFixStale || changed ? 'stale' : 'applied';
+      if (page && target && part.status === 'applied') {
+        const rows = revisions(w, page);
+        target.text = part.after;
+        target.owner = 'user_edited';
+        rows.push(structuredClone(page));
+      }
       pushEvent(w, c.id, { type: 'part_update', message_id: path.message_id, part: structuredClone(part) });
     }
     return structuredClone(part);

@@ -50,3 +50,19 @@
   overflow-wrap: anywhere;
 }
 .kb-delprev .kb-delprev__list small { display: block; color: var(--kb-muted); margin-top: var(--kb-sp-4); }
+
+.kb-wcorrection { display: grid; gap: var(--kb-sp-8); padding-block: var(--kb-sp-4); }
+.kb-wcorrection > button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--kb-sp-8);
+  font-size: var(--t-sm);
+  text-align: start;
+  color: var(--kb-muted-strong);
+}
+.kb-wcorrection > button > span:last-child { font-weight: 600; text-decoration: underline; }
+.kb-wcorrection ins { text-decoration: none; overflow-wrap: anywhere; font-size: var(--reading-prose); }
+.kb-block:has(.kb-wcorrection [aria-expanded="true"]) .kb-block__body > .kb-md {
+  text-decoration: line-through;
+  color: var(--kb-muted);
+}
