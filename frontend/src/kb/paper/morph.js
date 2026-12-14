@@ -3,7 +3,17 @@
      of the time), settles with a hint of give, and the window is sharp from the first frame — no blur on the box. */
   const SPRING_FAST = 'linear(0, 0.25 6%, 0.52 13%, 0.74 21%, 0.88 29%, 0.97 38%, 1.015 48%, 1.022 58%, 1.01 72%, 1)';
   const EASE_OUT = 'cubic-bezier(.4,0,.8,.3)';
-  const stop = (el) => { el?.getAnimations?.().forEach((a) => a.cancel()); };
+// Motion's presence boundary also animates these elements. Cancelling its
+// exit prevents the portal from unmounting. Only interrupt our own morph.
+const morphs = new WeakMap();
+function play(el, frames, timing) {
+  const animation = el.animate(frames, timing);
+  morphs.set(el, animation);
+}
+function stop(el) {
+  morphs.get(el)?.cancel();
+  morphs.delete(el);
+}
 
   /* where the last press happened: dialogs grow out of it */
   let lastHit = null;
@@ -37,13 +47,13 @@ export function morphPopover(el, anchor, open) {
     const rad = radiusOf(el), a = anchor.getBoundingClientRect();
     const from = insetFrom(el, { left: a.left, right: a.right, top: a.top, bottom: a.bottom }, Math.min(a.height / 2, 14));
     const fromSide = el.getBoundingClientRect().top < a.top ? 'translateY(6px)' : 'translateY(-6px)';
-    el.animate([{ clipPath: from, opacity: 0.85, transform: fromSide }, { clipPath: FULL(rad), opacity: 1, transform: 'none' }],
+    play(el, [{ clipPath: from, opacity: 0.85, transform: fromSide }, { clipPath: FULL(rad), opacity: 1, transform: 'none' }],
       { duration: 300, easing: SPRING_FAST });
     for (const kid of el.children) kid.animate([{ opacity: 0, transform: fromSide }, { opacity: 1, transform: 'none' }], { duration: 180, delay: 40, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
   } else {
     stop(el);
     const a = anchor.getBoundingClientRect();
-    el.animate([{ clipPath: FULL(radiusOf(el)), opacity: 1, filter: 'blur(0)' },
+    play(el, [{ clipPath: FULL(radiusOf(el)), opacity: 1, filter: 'blur(0)' },
       { clipPath: insetFrom(el, { left: a.left, right: a.right, top: a.top, bottom: a.bottom }, Math.min(a.height / 2, 14)), opacity: 0, filter: 'blur(2px)' }], { duration: 170, easing: EASE_OUT, fill: 'forwards' });
   }
 }
@@ -53,16 +63,20 @@ export function morphDialog(box, open) {
   if (!box || !box.animate || document.hidden) return;
   const scrim = box.previousElementSibling;
   const r = open ? fresh() : origins.get(box);
-  if (open && !r) return;
+  if (open && !r) {
+    stop(box); stop(scrim);
+    origins.delete(box);
+    return;
+  }
   if (open) {
     origins.set(box, r);
     stop(box); stop(scrim);
-    scrim.animate([{ opacity: 0, backdropFilter: 'blur(0px)' }, { opacity: 1, backdropFilter: 'blur(2px)' }], { duration: 240, easing: 'ease-out' });
+    play(scrim, [{ opacity: 0, backdropFilter: 'blur(0px)' }, { opacity: 1, backdropFilter: 'blur(2px)' }], { duration: 240, easing: 'ease-out' });
     const b = box.getBoundingClientRect();
     const sx = r.width / b.width, sy = r.height / b.height;
     const dx = r.left + r.width / 2 - (b.left + b.width / 2), dy = r.top + r.height / 2 - (b.top + b.height / 2);
     box.style.transformOrigin = '50% 50%';
-    box.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${Math.max(0.08, sx)}, ${Math.max(0.05, sy)})`, opacity: 0.6, borderRadius: '999px' },
+    play(box, [{ transform: `translate(${dx}px, ${dy}px) scale(${Math.max(0.08, sx)}, ${Math.max(0.05, sy)})`, opacity: 0.6, borderRadius: '999px' },
       { transform: 'none', opacity: 1, borderRadius: getComputedStyle(box).borderRadius }], { duration: 360, easing: SPRING_FAST });
     for (const kid of box.children) kid.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 90, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
   } else {
@@ -70,8 +84,8 @@ export function morphDialog(box, open) {
     const b = box.getBoundingClientRect();
     const to = r ? `translate(${r.left + r.width / 2 - (b.left + b.width / 2)}px, ${r.top + r.height / 2 - (b.top + b.height / 2)}px) scale(${Math.max(0.08, r.width / b.width)}, ${Math.max(0.05, r.height / b.height)})`
       : 'translateY(8px) scale(0.97)';
-    scrim.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' });
-    box.animate([{ transform: 'none', opacity: 1 }, { transform: to, opacity: 0 }], { duration: 200, easing: EASE_OUT, fill: 'forwards' })
+    play(scrim, [{ opacity: 1 }, { opacity: 0 }], { duration: 240, easing: 'ease-in', fill: 'forwards' });
+    play(box, [{ transform: 'none', opacity: 1 }, { transform: to, opacity: 0 }], { duration: 200, easing: EASE_OUT, fill: 'forwards' })
   }
 }
   let gooReady = false;

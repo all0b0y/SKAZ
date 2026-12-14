@@ -266,6 +266,16 @@ export interface PopoverProps {
   followThrough?: boolean;
 }
 
+// A nested dropdown is portalled to body. Follow its trigger back to
+// the parent panel so a choice does not dismiss the whole form.
+const popupAnchors = new WeakMap<Node, HTMLElement>();
+function insidePanel(panel: HTMLElement | null, target: Node): boolean {
+  for (let node: Node | null = target; node; node = popupAnchors.get(node) ?? node.parentNode) {
+    if (node === panel) { return true; }
+  }
+  return false;
+}
+
 /** Floating panel anchored to a trigger. Stays inside the trigger's column; Escape/outside click close it. */
 export function Popover({
   open, onClose, anchorRef, placement = 'bottom-start', label, role = 'dialog', children, className,
@@ -294,6 +304,7 @@ export function Popover({
     if (!anchor || !pop) {
       return undefined;
     }
+    popupAnchors.set(pop, anchor);
     const fitAbove = fitAboveRef?.current;
     const pane = fitAbove?.closest('[data-pane]');
     const place = () => {
@@ -323,7 +334,7 @@ export function Popover({
     if (fitAbove) { ro?.observe(fitAbove); }
     if (pane) { ro?.observe(pane); }
     window.addEventListener('resize', place);
-    return () => { ro?.disconnect(); window.removeEventListener('resize', place); };
+    return () => { popupAnchors.delete(pop); ro?.disconnect(); window.removeEventListener('resize', place); };
   }, [open, placement, anchorRef, fitAboveRef, scope]);
 
   useEffect(() => {
@@ -332,7 +343,7 @@ export function Popover({
     }
     const onDown = (event: MouseEvent) => {
       const target = event.target;
-      if (isNode(target) && (ref.current?.contains(target) || anchorRef.current?.contains(target))) {
+      if (isNode(target) && (insidePanel(ref.current, target) || anchorRef.current?.contains(target))) {
         return;
       }
       onCloseRef.current();

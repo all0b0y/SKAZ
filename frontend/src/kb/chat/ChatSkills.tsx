@@ -116,7 +116,15 @@ export function ChatSkills({ chatId }: { chatId: string | null }) {
     setError('');
     setSelected(id);
   };
-  const manage = () => { close(); ui.getState().openSettings('skills'); };
+  const dismissTools = () => {
+    setOpen(false);
+    setQuery('');
+    setActive(0);
+    setSelected(undefined);
+    setInstructions(undefined);
+    setError('');
+  };
+  const manage = () => { dismissTools(); ui.getState().openSettings('skills'); };
 
   const toggle = async (item: Tool) => {
     if (saving || item.enabled === null) { return; }
@@ -162,10 +170,10 @@ export function ChatSkills({ chatId }: { chatId: string | null }) {
 
   return <>
     <button className="cmp-skills" ref={anchor} aria-haspopup="dialog" aria-expanded={open}
-      onClick={() => open ? close() : setOpen(true)}><PaperIcon name="wrench" /><span>Tools</span></button>
+      onClick={() => open ? dismissTools() : setOpen(true)}><PaperIcon name="wrench" /><span>Tools</span></button>
 
     <Popover open={open} anchorRef={anchor} placement="top-start" scope="window" width={448}
-      label={skill?.name ?? 'Tools'} className="s9w" onClose={close}>
+      label={skill?.name ?? 'Tools'} className="s9w" onClose={dismissTools}>
       <div className="s9" ref={box} data-view={view}>
         <div className="s9__track">
           <section className="s9__pane" data-pane="list" aria-label="Tools" ref={(node) => node?.toggleAttribute('inert', !!skill)}>
@@ -212,7 +220,7 @@ export function ChatSkills({ chatId }: { chatId: string | null }) {
               {!skill.external && !error && <div className="s9s__src"><span>SKILL.md</span><pre>{instructions ?? 'Reading skill…'}</pre></div>}
               <div className="s9s__foot"><button className="btn ghost sm" onClick={manage}>Edit in Settings</button>
                 {skill.command && skill.enabled !== false && <button className="btn fill sm" onClick={() => {
-                  close(); composer.getState().push([{ kind: 'text', text: skill.command + ' ' }]);
+                  dismissTools(); composer.getState().push([{ kind: 'text', text: skill.command + ' ' }]);
                 }}>Use {skill.command}</button>}
               </div>
             </div>}
