@@ -5,7 +5,8 @@ import { errorText } from '../api/client';
 import { FailureFeedback } from '../ui/FailureFeedback';
 import { Banner, Button, Icon, IconButton, Modal, Segmented, Switch, TextField } from '../ui';
 import { languageName } from '../material/MaterialView';
-import { useAgents, useLibrary, useServices, useSettings, useUi } from '../state/context';
+import { ImportTray, type ImportTask } from './ImportTray';
+import { useAgents, useLibrary, useRecording, useServices, useSettings, useUi } from '../state/context';
 import { agentOf } from '../state/agents';
 import type { EngineId } from '../api/names';
 import { addedNote, fileItem, isLocalVideo, isSpeech, itemMeta, itemTitle, LOCAL_VIDEO_AUDIO_ONLY_NOTICE, pasteItem, speechBlock, submitItem, wikiDefault } from './addItems';
@@ -20,7 +21,9 @@ const broken = (i: AddItem) => i.type === 'link' && i.error !== null;
 
 /** "+ Material" (v11): drop files, paste a link or any text, choose the folder, add. */
 export function AddMaterialModal() {
-  const { client, bridge, library, ui } = useServices();
+  const { client, bridge, library, ui, recording } = useServices();
+  const phase = useRecording((s) => s.phase);
+  const [documents, setDocuments] = useState<Array<ImportTask>>([]);
   const open = useUi((s) => s.addMaterialOpen);
   const setOpen = useUi((s) => s.setAddMaterialOpen);
   const folders = useLibrary((s) => s.folders);
@@ -253,6 +256,7 @@ export function AddMaterialModal() {
     const options: AddOptions = { folderId: target, language: language || null, translate, imageOcr, toWiki: wikiOn,
       importSelection: intake ? (selection) => intake.importSelection(selection) : undefined };
     if (background.length) {
+      setDocuments((prev) => [...prev, ...background.map((item) => ({ id: item.id, title: itemTitle(item), state: 'Reading' }))]);
       ui.getState().showToast({ text: 'Importing PDF in the background…' });
       void (async () => {
         const results: Array<string> = [];
@@ -261,11 +265,16 @@ export function AddMaterialModal() {
         for (const item of background) {
           try {
             const made = await submitItem(client, item, options);
-            openId = made[0]?.materialId;
+            const materialId = made[0]?.materialId;
+            openId = materialId;
+            setDocuments((prev) => prev.map((task) => task.id === item.id
+              ? { ...task, state: made[0]?.existing ? 'Already in your library' : 'Ready', materialId, done: true } : task));
             results.push(addedNote(made)?.text ?? `Added ${itemTitle(item)}`);
             void library.getState().loadContent();
           } catch (error) {
             problem = true;
+            setDocuments((prev) => prev.map((task) => task.id === item.id
+              ? { ...task, state: errorText(error), done: true, failed: true } : task));
             results.push(`${itemTitle(item)}: ${errorText(error)}`);
           }
         }
@@ -304,8 +313,15 @@ export function AddMaterialModal() {
   const spokenOptions = [...new Set([...languages, ...SPOKEN])];
 
   return (
-    <Modal open={open} onClose={() => setOpen(false)} title="Add material" className="kb-addmat" testId="add-material-dialog" pane="add-material"
+    <>
+    <ImportTray documents={documents} onDismiss={() => setDocuments([])} />
+    <Modal bare open={open} onClose={() => setOpen(false)} title="Add material" className="kb-addmat" testId="add-material-dialog" pane="add-material"
       initialFocusRef={pasteRef} followThrough>
+      <header className="kb-modal__head">
+        <span className="kb-modal__title" aria-hidden="true">Add material</span>
+        <Button size="sm" variant="outline" icon="mic" disabled={busy || phase !== 'idle'}
+          onClick={() => { setOpen(false); void recording.getState().start(); }}>Record instead</Button>
+      </header>
       <div className="kb-modal__body kb-addmat__body">
         <div
           className={`kb-drop${dragging ? ' is-over' : ''}`}
@@ -314,20 +330,20 @@ export function AddMaterialModal() {
           onDrop={onDrop}
           data-testid="drop-zone"
         >
-          <Icon name="upload" size={22} />
-          <b>Drop files here</b>
-          <span className="kb-muted">PDF, DOCX, Markdown, text, images, audio, video · or <button type="button" className="kb-linkbtn" onClick={() => void choose()}>choose on the computer</button></span>
-        </div>
-        {dropError && <p className="kb-inline-error" role="alert">{dropError}</p>}
         <div className="kb-paste">
-          <Icon name="link" size={15} />
           <label className="kb-visually-hidden" htmlFor="kb-add-paste">Link or any text</label>
           <textarea id="kb-add-paste" ref={pasteRef} className="kb-paste__input" rows={1} placeholder="Paste a link or any text…" value={paste}
             onChange={(e) => setPaste(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addPaste(); } }} />
           <Button size="sm" variant="quiet" disabled={!paste.trim()} onClick={addPaste}>Add to list</Button>
         </div>
-        <p className="kb-muted">Added materials are saved in your library on this computer.</p>
+        <div className="kb-drop__choices">
+          <span className="kb-muted">or drop files · PDF, books, DOCX, photos, audio, video, .md, .txt</span>
+          <Button aria-label="choose on the computer" variant="outline" size="sm" onClick={() => void choose()}>Choose files…</Button>
+        </div>
+        </div>
+        {dropError && <p className="kb-inline-error" role="alert">{dropError}</p>}
+        <p className="kb-muted kb-addmat__retention">SKAZ keeps transcripts and permitted stills. Audio and video play from the original source.</p>
         {items.length > 0 && (
           <ul className="kb-aq" aria-label="To add">
             {items.map((item) => {
@@ -463,6 +479,7 @@ export function AddMaterialModal() {
         </Button>
       </div>
     </Modal>
+    </>
   );
 }
 

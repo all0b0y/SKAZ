@@ -147,7 +147,9 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
           onMouseEnter={() => hold(toast.id, 'pointer', true)}
           onMouseLeave={() => hold(toast.id, 'pointer', false)}
           onFocus={() => hold(toast.id, 'focus', true)} onBlur={(event) => onBlur(toast.id, event)}
-          initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
+          initial={level === 'off' ? false : { opacity: .92, y: 3 }}
+          animate={{ opacity: 1, y: 0, transition: level === 'off' ? { duration: 0 } : SPRING_SMALL }}
+          exit={{ opacity: 0, transition: level === 'off' ? { duration: 0 } : EXIT }}>
           {/* A quiet shimmer left of the toast, once per toast (a new id remounts it); only for good news
               (tone 'done') — never a problem, nor a neutral note («Already pinned»). */}
           {toast.tone === 'done' && <ToastStipple />}

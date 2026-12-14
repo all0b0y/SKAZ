@@ -1551,6 +1551,15 @@ const ROUTES: FakeRoutes = {
     return structuredClone(newMaterial(w, info.domain, 'web', body.folder_id ?? 'inbox', 'ready', ['The whole page as text.']));
   }],
   'POST /kb/links/classify': [200, (_w, { body }) => classifyFake(body.url)],
+  'GET /kb/imports/active': [200, (w) => w.materials.filter((m) =>
+    m.status === 'processing' && (m.kind === 'video' || m.kind === 'audio' || m.kind === 'video_link'))
+    .map((m) => ({ ...speechView(m, 's-' + m.id, null), import_state: 'running', import_stage: 'transcribing' }))],
+  'GET /kb/imports/{material_id}': [200, (w, { path }) => {
+    const m = findMaterial(w, path.material_id);
+    return { ...speechView(m, 's-' + m.id, null), import_state: m.status === 'ready' ? 'completed'
+      : m.status === 'failed' ? 'failed' : 'running', error: m.failure_reason ?? null,
+      import_stage: m.status === 'processing' ? 'transcribing' : null };
+  }],
   'POST /kb/imports': [201, (w, { body }) => {
     const name = body.title ?? (body.url ? classifyFake(body.url).title ?? 'Video' : ((body.path ?? '').split('/').pop() ?? '').replace(/\.[^.]+$/, ''));
     const m = newMaterial(w, name, body.url ? 'video_link' : 'audio', body.folder_id ?? w.lastFolderId, 'processing', []);

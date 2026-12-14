@@ -145,6 +145,7 @@ const ROUTES: ReadonlyArray<Route> = [
   // H2: queue every material whose wiki job failed or was interrupted again, in one click.
   { method: 'POST', pattern: /^\/kb\/jobs\/retry-failed$/ },
   { method: 'POST', pattern: /^\/kb\/imports$/ },
+  { method: 'GET', pattern: /^\/kb\/imports\/(?:active|[a-zA-Z0-9_-]+)$/ },
   // QA E10: a failed or interrupted import says why on its material and starts again from there.
   { method: 'POST', pattern: /^\/kb\/imports\/[^/]+\/(?:retry|cancel)$/ },
   { method: 'POST', pattern: /^\/kb\/links\/classify$/ },
