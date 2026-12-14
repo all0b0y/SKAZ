@@ -64,6 +64,23 @@ it('sends the ordinary session update when stopping a paused native writer', asy
 });
 
 describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–28)', () => {
+  it('[feature:materials.record] records from Add, moves the running session and pauses and stops in the title bar', async () => {
+    const { user, bar, fake, eng } = await start();
+    await user.click(screen.getByTestId('add-material'));
+    const add = await screen.findByRole('dialog', { name: 'Add material' });
+    await user.click(within(add).getByRole('button', { name: 'Record instead' }));
+    const capsule = await within(bar).findByRole('button', { name: /^Recording/ });
+    await user.click(capsule);
+    const row = within(await screen.findByRole('dialog', { name: 'Recording controls' }));
+    await user.selectOptions(row.getByRole('combobox', { name: 'Move recording' }), 'ml');
+    await waitFor(() => expect(fake.calls.some((c) => c.path.startsWith('/kb/materials/') && c.method === 'PATCH'
+      && c.body && typeof c.body === 'object' && 'folder_id' in c.body && c.body.folder_id === 'ml')).toBe(true));
+    await user.click(within(bar).getByRole('button', { name: 'Pause recording' }));
+    await waitFor(() => expect(eng.e.pause).toHaveBeenCalled());
+    await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
+    expect(await within(bar).findByRole('button', { name: 'Record' })).toBeVisible();
+  });
+
   it('shows the last folder next to Record; the menu sets folder, microphone, mode and language', async () => {
     const { user, bar, fake } = await start();
     const folder = await within(bar).findByRole('button', { name: 'Recording folder and sound: Physics' });
