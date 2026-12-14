@@ -3,12 +3,20 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request
+from pydantic.json_schema import SkipJsonSchema
 
-from ..sources import pages, reader
+from ..sources import pages, reader, regions
 from .deps import KbDep, kb_call
 from .sources import get_sources
 
 router = APIRouter(prefix="/kb/materials/{material_id}", tags=["kb"])
+
+
+@router.get("/text-regions")
+async def text_regions(
+    request: Request, material_id: str, page: Annotated[int | SkipJsonSchema[None], Query(ge=1)] = None,
+) -> regions.KbTextRegions:
+    return await kb_call(regions.text_regions, get_sources(request), material_id, page)
 
 
 @router.get("/pages/{page}")

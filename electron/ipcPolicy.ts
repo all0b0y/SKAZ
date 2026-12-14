@@ -59,7 +59,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/materials$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/display$/ },
-  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/(?:pages\/[1-9]\d*|slides)$/ },
+  { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/(?:pages\/[1-9]\d*|slides|text-regions)$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/playback$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },

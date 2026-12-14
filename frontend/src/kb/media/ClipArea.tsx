@@ -2,6 +2,7 @@ import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import type { KbClipArea, KbClipRect, KbMaterial } from '../../api/kb/types.gen';
 import { copyToClipboard } from '../../lib/clipboard';
 import { useServices } from '../state/context';
+import { useLoad } from '../document/useLoad';
 import { Button, IconButton, Popover } from '../ui';
 import { useAskClip, useClips } from './useClips';
 import './clips.css';
@@ -39,7 +40,13 @@ export function ClipArea(props: ClipAreaProps) {
   return <AreaSurface key={[props.material.id, props.page, props.slide].join(':')} {...props} />;
 }
 
-function AreaSurface({ material, children, regions = [], page = null, slide = null, rotation = 0, onSaved }: ClipAreaProps) {
+export function useRegions(id: string, active: boolean, page?: number) {
+  const { client } = useServices();
+  return useLoad(active ? id + '/' + (page ?? '') : null, () =>
+    client.call('GET /kb/materials/{material_id}/text-regions', { path: { material_id: id }, query: page ? { page } : {} }));
+}
+
+function AreaSurface({ material, children, regions, page = null, slide = null, rotation = 0, onSaved }: ClipAreaProps) {
   const clips = useClips(material.id);
   const ask = useAskClip(material);
   const { ui } = useServices();
@@ -51,7 +58,8 @@ function AreaSurface({ material, children, regions = [], page = null, slide = nu
   const close = () => { select(null); setOpen(false); origin.current = null; };
   const visual = selection && rotate(selection, rotation);
   const location = page ? 'Page ' + page : slide ? 'Slide ' + slide : 'Picture';
-  const text = selection ? textIn(selection, regions) : '';
+  const loaded = useRegions(material.id, enabled && !regions, page ?? slide ?? undefined);
+  const text = selection ? textIn(selection, regions ?? loaded.state.value?.regions ?? []) : '';
   const saved = clips.items.filter((item): item is typeof item & { target: KbClipArea } =>
     item.target.kind === 'area' && item.target.page === page && item.target.slide === slide);
 
@@ -81,6 +89,7 @@ function AreaSurface({ material, children, regions = [], page = null, slide = nu
     <div className="kb-area__tools">
       <Button size="sm" aria-pressed={enabled} onClick={() => { close(); setEnabled(!enabled); }}>Select an area</Button>
       {enabled && <span className="kb-muted">Drag over the part you want to keep.</span>}
+      {enabled && !regions && loaded.state.load === 'error' && <span role="alert">{loaded.state.error}</span>}
     </div>
     <div className="kb-area__picture">
       {children}
@@ -107,7 +116,7 @@ function AreaSurface({ material, children, regions = [], page = null, slide = nu
           }
           close();
         }}>Ask</Button>
-        <IconButton size="sm" icon="copy" label="Copy the text in it" onClick={async () => {
+        <IconButton size="sm" icon="copy" label="Copy the text in it" disabled={!regions && loaded.state.load === 'loading'} onClick={async () => {
           const message = !text ? 'There is no text in this area' : await copyToClipboard(text) ? 'Copied' : 'Couldn’t copy the text.';
           ui.getState().showToast({ text: message });
         }} />

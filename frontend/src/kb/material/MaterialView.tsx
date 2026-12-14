@@ -100,7 +100,7 @@ function ImageDetails({ material }: { material: KbMaterial }) {
         <span>{o?.file_name ?? material.title}</span>
       </div>
       {specs && <p className="kb-muted">{specs}</p>}
-      <p className="kb-muted">Stored locally as an image without OCR or text extraction.</p>
+      <p className="kb-muted">{material.fragments.length ? 'Stored locally with text.' : 'Stored locally as an image without OCR or text extraction.'}</p>
     </div>
   );
 }
@@ -376,7 +376,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
                 {isWithoutSpeech(material) && <NoSpeech material={material} onDelete={() => setDialog('delete')} />}</>
             ) : isWithoutSpeech(material) ? (
               <NoSpeech material={material} onDelete={() => setDialog('delete')} />
-            ) : material.kind === 'image' && material.fragments.length === 0 ? (
+            ) : material.kind === 'image' && view === 'original' ? (
               material.status === 'failed' ? null
                 : material.status === 'ready' ? <><MaterialContent key={material.id} id={material.id} title={material.title} /><ImageDetails material={material} /></>
                 : <p className="kb-muted">This image is being prepared.</p>

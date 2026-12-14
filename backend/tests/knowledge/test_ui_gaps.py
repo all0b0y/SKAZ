@@ -126,11 +126,11 @@ async def test_pages_and_slides_only_for_documents_that_have_them(
     assert (await kb_client.get(f"/kb/materials/{material_id}/slides")).status_code in {404, 422}
 
 
-@gap("G05")
 async def test_text_regions_answer_for_any_material(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
     material_id, _ = await _video(kb_app, kb_client)
     found = (await kb_client.get(f"/kb/materials/{material_id}/text-regions")).json()
     assert found["regions"] == []
+    assert (await kb_client.get(f"/kb/materials/{material_id}/text-regions?page=0")).status_code == 422
 
 
 @gap("G06")

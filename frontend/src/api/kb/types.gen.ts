@@ -3117,6 +3117,18 @@ export interface KbTextPart {
   text: string;
 }
 
+export interface KbTextRegion {
+  text: string;
+  rect: KbClipRect;
+  page: number | null;
+  confidence: number | null;
+}
+
+export interface KbTextRegions {
+  engine: "pdf" | "vision" | "tesseract";
+  regions: Array<KbTextRegion>;
+}
+
 export interface KbThesis {
   text: string;
   label: "new" | "extends" | "contradicts" | "branch" | "covered";
@@ -4755,6 +4767,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbSlides;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/text-regions": {
+    path: { material_id: string };
+    query: { page?: number };
+    body: never;
+    response: KbTextRegions;
     status: 200;
   };
   "PUT /kb/materials/{material_id}/topic": {

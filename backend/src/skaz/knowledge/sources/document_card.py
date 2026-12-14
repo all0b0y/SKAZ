@@ -240,7 +240,14 @@ function run(argv) {
   const out = [];
   for (let i=0; i<found.count; i++) {
     const candidates = found.objectAtIndex(i).topCandidates(1);
-    if (candidates.count) out.push(ObjC.unwrap(candidates.firstObject.string));
+    if (!candidates.count) continue;
+    const first = candidates.firstObject;
+    const text = ObjC.unwrap(first.string);
+    const box = found.objectAtIndex(i).boundingBox;
+    out.push(argv[1] === 'boxes'
+      ? JSON.stringify([text, box.origin.x, 1-box.origin.y-box.size.height,
+                        box.size.width, box.size.height, first.confidence])
+      : text);
   }
   return out.join('\\n');
 }
@@ -367,7 +374,8 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
                 continue
             pos = _union(matched) if matched else (20, 20 + index * 14, page.width - 20, 33 + index * 14)
             tag = "h3" if p.role == "heading" else "p"
-            markup = f'<{tag} data-text="1" data-box="{_box(pos)}">{escape(p.text)}</{tag}>'
+            hint = '' if matched else ' data-flow="1"'
+            markup = f'<{tag} data-text="1" data-box="{_box(pos)}"{hint}>{escape(p.text)}</{tag}>'
             blocks.append(CardBlock(pos, markup, p))
         for pos, image in page.figures:
             asset = hashlib.sha256(image).hexdigest()

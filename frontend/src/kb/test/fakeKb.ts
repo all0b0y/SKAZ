@@ -55,6 +55,7 @@ export interface FakeWorld {
   bookmarks?: Array<KbBookmark>;
   paperPages?: Record<string, Array<KbEndpoints['GET /kb/materials/{material_id}/pages/{page}']['response']>>;
   presentations?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/slides']['response']>;
+  textRegions?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/text-regions']['response']>;
   displays?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/display']['response']>;
   annotations?: KbEndpoints['GET /kb/materials/{material_id}/annotations']['response']['annotations'];
   playback?: Record<string, KbPlayback>;
@@ -1327,6 +1328,11 @@ const ROUTES: FakeRoutes = {
     const m = findMaterial(w, path.material_id);
     const page = w.paperPages?.[m.id]?.find((p) => p.page === Number(path.page));
     return page ?? fail(404, 'No page image available.');
+  }],
+  'GET /kb/materials/{material_id}/text-regions': [200, (w, { path, query }) => {
+    const m = findMaterial(w, path.material_id);
+    const data = w.textRegions?.[m.id] ?? { engine: 'pdf', regions: [] };
+    return { ...data, regions: data.regions.filter((region) => !query?.page || query.page === region.page) };
   }],
   'GET /kb/materials/{material_id}/slides': [200, (w, { path }) => {
     const m = findMaterial(w, path.material_id);

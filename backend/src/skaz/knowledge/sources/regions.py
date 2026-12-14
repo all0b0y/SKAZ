@@ -1,0 +1,119 @@
+"""Local text recognition in the same coordinate system as saved areas."""
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Literal
+
+from PIL import Image
+from pydantic import BaseModel
+
+from ..errors import NotFound
+from .card_window import is_stored_card, open_card
+from .clips import KbClipRect
+from .document_card import _VISION, MAX_PAGE_EDGE, card_pages, render_card_section
+from .reader import ReaderInvalid
+from .service import SourceService
+
+
+class KbTextRegion(BaseModel):
+    text: str
+    rect: KbClipRect
+    page: int | None
+    confidence: float | None
+
+
+class KbTextRegions(BaseModel):
+    engine: Literal["pdf", "vision", "tesseract"]
+    regions: list[KbTextRegion]
+
+
+def rect(x: float, y: float, w: float, h: float) -> KbClipRect | None:
+    left, top = max(0, x), max(0, y)
+    right, bottom = min(1, x+w), min(1, y+h)
+    if right <= left or bottom <= top:
+        return None
+    return KbClipRect(x=left, y=top, w=right-left, h=bottom-top)
+
+
+def pdf_rect(box: str, width: float, height: float) -> KbClipRect | None:
+    x, y, right, bottom = map(float, box.split(","))
+    return rect(x/width, y/height, (right-x)/width, (bottom-y)/height)
+
+
+def recognize(image: Image.Image, page: int | None) -> KbTextRegions:
+    image.thumbnail((MAX_PAGE_EDGE, MAX_PAGE_EDGE), Image.Resampling.LANCZOS)
+    width, height = image.size
+    with tempfile.TemporaryDirectory(prefix="skaz-regions-") as folder:
+        path = Path(folder) / "page.png"
+        image.save(path, "PNG")
+        commands = []
+        if sys.platform == "darwin":
+            commands.append(["/usr/bin/osascript", "-l", "JavaScript", "-e", _VISION, str(path), "boxes"])
+        if binary := shutil.which("tesseract"):
+            commands.append([binary, str(path), "stdout", "-l", "rus+eng", "--psm", "11", "tsv"])
+        for command in commands:
+            try:
+                output = subprocess.run(command, capture_output=True, timeout=30, check=True).stdout.decode()
+                words = []
+                if command[-1] == "boxes":
+                    for line in output.splitlines():
+                        if not line.strip():
+                            continue
+                        text, x, y, w, h, score = json.loads(line)
+                        if text.strip() and (box := rect(x, y, w, h)):
+                            words.append(KbTextRegion(text=text, rect=box, page=page, confidence=score))
+                    return KbTextRegions(engine="vision", regions=words)
+                for row in csv.DictReader(io.StringIO(output), delimiter="\t", quoting=csv.QUOTE_NONE):
+                    if row["level"] != "5" or not (word := row["text"].strip()):
+                        continue
+                    box = rect(float(row["left"])/width, float(row["top"])/height,
+                               float(row["width"])/width, float(row["height"])/height)
+                    if box:
+                        words.append(KbTextRegion(text=word, rect=box, page=page,
+                                                  confidence=float(row["conf"])/100))
+                return KbTextRegions(engine="tesseract", regions=words)
+            except (subprocess.SubprocessError, OSError, KeyError, ValueError):
+                continue
+    raise ReaderInvalid("Couldn’t read this picture. Check local text recognition or install Tesseract.")
+
+
+def text_regions(sources: SourceService, material_id: str, page: int | None = None) -> KbTextRegions:
+    record = sources.kb.material_repo.get(material_id)
+    if not record:
+        raise NotFound("Material not found.")
+    result = KbTextRegions(engine="pdf", regions=[])
+    if record.kind == "image":
+        kind, payload = sources.display_content(material_id)
+        if kind == "image":
+            with Image.open(io.BytesIO(base64.b64decode(payload))) as image:
+                return recognize(image, None)
+    if not is_stored_card(record):
+        return result
+    with open_card(sources.kb, record) as card:
+        for n in ([page] if page else range(1, card.pages + 1)):
+            section = card_pages(card.html(n, visual=True))[0]
+            if section.get("data-blocked") == "1":
+                continue
+            width, height = float(section.attrib["data-width"]), float(section.attrib["data-height"])
+            found = []
+            for block in section.iter():
+                if block.get("data-text") and block.get("data-box") and not block.get("data-flow"):
+                    box = pdf_rect(block.attrib["data-box"], width, height)
+                    if box and block.text:
+                        found.append(KbTextRegion(text=block.text, rect=box, page=n, confidence=None))
+            if found:
+                result.regions.extend(found)
+            elif section.find("figure") is not None:
+                with Image.open(io.BytesIO(render_card_section(section, n))) as image:
+                    scan = recognize(image, n)
+                    result.regions.extend(scan.regions)
+                    result.engine = scan.engine
+    return result

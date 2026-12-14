@@ -16,9 +16,6 @@ type MatAnd<K extends string> = Mat & Record<K, string>;
 /** Fractions of the page, slide, image or video frame: 0 ≤ x, y, w, h ≤ 1. */
 export interface SpecRect { x: number; y: number; w: number; h: number }
 
-// G05 · text found in pictures, with where it is ---------------------------------------------------------------
-export interface SpecTextRegion { text: string; rect: SpecRect; page: number | null; confidence: number | null }
-
 // G06 · figures in documents ----------------------------------------------------------------------------------
 export interface SpecAxis {
   label: string | null; scale: 'linear' | 'log' | 'category'; min: number | null; max: number | null;
@@ -43,8 +40,6 @@ export interface SpecFigure {
 
 export interface SpecGapEndpoints {
 
-  'GET /kb/materials/{material_id}/text-regions': Endpoint<Mat, { page?: number }, never, { regions: Array<SpecTextRegion>; engine: 'pdf' | 'vision' | 'tesseract' }>;
-
   'GET /kb/materials/{material_id}/figures': Endpoint<Mat, None, never, { figures: Array<SpecFigure> }>;
   'POST /kb/materials/{material_id}/figures/{figure_id}/read': Endpoint<MatAnd<'figure_id'>, None, never, SpecFigure>;
 
@@ -65,7 +60,6 @@ export interface Gap {
 }
 
 export const GAPS = {
-  G05: { title: 'Text found in pictures and scanned pages, with its place', routes: ['GET /kb/materials/{material_id}/text-regions'] },
   G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },
 } as const satisfies Record<string, Gap>;
