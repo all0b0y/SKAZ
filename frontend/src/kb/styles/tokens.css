@@ -134,11 +134,11 @@ html[data-kb-ui] {
    .dev/ui-redesign/design-system/palette.mts (AA on every ground, ordered steps ≥ 0.019 OKLCH L).
    `[data-kb-scope]` lets a preview (the Appearance gallery) show another base inside the app. ---- */
 html[data-kb-ui], [data-kb-scope][data-base='milk'] {
-  /* Darkest → lightest in both themes: rail < side < bg < pane (F1). */
-  --kb-rail: light-dark(#e8e6df, #141517);
-  --kb-side: light-dark(#e7e3dc, #191a1c);
-  --kb-bg: light-dark(#f9f8f3, #1e1f21);
-  --kb-pane: light-dark(#f8f6f0, #2c2e31);
+  /* r052 Milk has one frame and one sheet. In dark mode the pane is slightly raised. */
+  --kb-rail: light-dark(#efeeea, #10100f);
+  --kb-side: var(--kb-rail);
+  --kb-bg: light-dark(#fbfaf6, #181816);
+  --kb-pane: light-dark(#fbfaf6, #1b1b19);
   --kb-line: light-dark(#dddedb, #555658);
   /* Hover/selected rows (F3: in dark it was the line colour and hid secondary text). */
   --kb-accent-soft: light-dark(#e6e6e3, #3c3d40);

@@ -78,9 +78,16 @@ for (const theme of THEMES) { for (const base of BASES) {
     }
     for (const [fg, bg] of PAIRS) { check(fg, bg, 4.5); }
 
-    // Surfaces are ordered darkest → lightest with a visible step (F1, principle 4).
-    const l = SURFACES.map((n) => oklch(c[n]).l);
-    for (let i = 1; i < l.length; i += 1) { expect(l[i] - l[i - 1], `${SURFACES[i - 1]} → ${SURFACES[i]}`).toBeGreaterThanOrEqual(0.019); }
+    // r052 Milk uses one continuous frame and sheet. Pin every surface and keep the
+    // minimum separation between the frame and sheet in addition to WCAG checks.
+    if (base === 'milk') {
+      const [frame, sheet, pane] = theme === 'light'
+        ? ['#efeeea', '#fbfaf6', '#fbfaf6'] : ['#10100f', '#181816', '#1b1b19'];
+      expect(SURFACES.map((name) => c[name])).toEqual([frame, frame, sheet, pane].map((hex) => parseColor(hex)));
+    }
+    const layers = base === 'milk' ? ['--kb-side', '--kb-bg'] : SURFACES;
+    const l = layers.map((n) => oklch(c[n]).l);
+    for (let i = 1; i < l.length; i += 1) { expect(l[i] - l[i - 1], `${layers[i - 1]} → ${layers[i]}`).toBeGreaterThanOrEqual(0.019); }
 
     // The accent never shares the hue of a folder or a state colour — unless it is muted (chroma
     // ≤ 0.07) next to a colour at least 1.4× as saturated (greys have no hue).
