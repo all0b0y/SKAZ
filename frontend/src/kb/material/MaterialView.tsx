@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { NewDeck } from '../study/NewDeck';
 import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import { MaterialContent } from './MaterialContent';
@@ -196,6 +197,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
   const { client, recording } = useServices();
   const askAbout = useAskAbout();
   const make = useMakeStudy();
+  const [cards, setCards] = useState(false);
   const expanded = useUi((s) => s.docExpanded);
   const closeDoc = useUi((s) => s.closeDoc);
   const openDocument = useUi((s) => s.openDocument);
@@ -325,6 +327,8 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
                 <span>{material.title}</span>
               </h2>
               <p className="kb-doc__meta">{metaLine(material)}</p>
+              <Button size="sm" onClick={() => setCards(true)}>Make cards</Button>
+              {cards && <NewDeck initial={[material]} onClose={() => setCards(false)} />}
               <StatusChips material={material} jobs={data.jobs} onAddToWiki={() => void addToWiki()} adding={adding} onJobChanged={reload} />
               {(notesReady || checkable) && (
                 <div className="kb-mat__actions">

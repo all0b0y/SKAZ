@@ -32,12 +32,13 @@ STEP_STARTED = "step_started_ms"
 JOB_KIND = "ingest"
 IngestScope = Literal["full", "notes"]
 JobKind = Literal["ingest", "refresh", "recheck", "connections", "folder_overview", "corrections", "export",
-                  "topics"]
+                  "topics", "deck"]
 #: Every kind run by ingest (W1) and the wiki (W2); ``refresh`` re-ingests after a correction changed.
 #: ``topics`` (EX2): the wiki agent sorts unsorted wiki materials into the user's topics, started by a click;
 #: it is shown on the Explore map (``KbTopicLabelling``), never in the wiki job list.
 JOB_KINDS: tuple[JobKind, ...] = (
     "ingest", "refresh", "recheck", "connections", "folder_overview", "corrections", "export", "topics",
+    "deck",
 )
 #: Kinds the wiki job list (``KbJobKind``) does not carry.
 UNLISTED_KINDS: tuple[JobKind, ...] = ("topics",)

@@ -165,7 +165,6 @@ async def test_page_history_records_who_changed_what(kb_app: Any, kb_client: htt
     assert all(block["kind"] != "user_note" for block in restored["blocks"])
 
 
-@gap("G08")
 async def test_deck_requests_are_checked_before_any_agent_runs(
     kb_app: Any, kb_client: httpx.AsyncClient
 ) -> None:
@@ -177,6 +176,15 @@ async def test_deck_requests_are_checked_before_any_agent_runs(
     assert (
         await kb_client.post("/kb/study/decks", json={"sources": [material_id], "count": 0, "kind": "qa"})
     ).status_code == 422
+    for url in ("/kb/study/decks/preview", "/kb/study/decks"):
+        for invalid in (0, -1, 61):
+            assert (await kb_client.post(
+                url, json={"sources": [material_id], "count": invalid, "kind": "qa"}
+            )).status_code == 422
+        assert (await kb_client.post(
+            url, json={"sources": [material_id], "count": None, "kind": "qa"}
+        )).status_code != 422
+    await kb_app.state.runtime.kb_wiki.jobs.idle("deck")
     assert (
         await kb_client.post("/kb/study/decks", json={"sources": ["mat-missing"], "count": 5, "kind": "qa"})
     ).status_code in {404, 422}

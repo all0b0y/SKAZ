@@ -282,6 +282,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/study-library\/[^/]+\/delete-warning$/ },
   { method: 'GET', pattern: /^\/kb\/study\/settings$/ },
   { method: 'PATCH', pattern: /^\/kb\/study\/settings$/ },
+  { method: 'POST', pattern: /^\/kb\/study\/decks(?:\/preview)?$/ },
   { method: 'GET', pattern: /^\/kb\/study\/decks\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/study\/unclear$/ },
   { method: 'POST', pattern: /^\/kb\/study\/unclear\/clear$/ },

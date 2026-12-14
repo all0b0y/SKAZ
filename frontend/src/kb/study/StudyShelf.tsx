@@ -5,6 +5,7 @@ import { PAGE_KIND_ICON } from '../document/parts';
 import { useLoad } from '../document/useLoad';
 import { useLibrary, useServices, useUi } from '../state/context';
 import { Button, EmptyState, Icon } from '../ui';
+import { NewDeck } from './NewDeck';
 import { studyApi } from './api';
 import { PageControls, useCursorPage } from '../ui/cursorPage';
 
@@ -49,7 +50,6 @@ function Fold({ id, label, count, open, onToggle, children }: {
     <div className="kb-wfold" data-kind={id}>
       <h3 className="kb-wfold__head">
         <button type="button" className="kb-row kb-wfold__toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-          <Icon name="chevronRight" size={14} className={`kb-wfold__chev${open ? ' is-open' : ''}`} />
           <span className="kb-row__text kb-wfold__label">{label}</span>
           <span className="kb-row__count">{count}</span>
         </button>
@@ -76,6 +76,7 @@ function useShelfSection(kind: 'decks' | 'tests' | 'archived', root: string, rev
 export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) {
   const { client } = useServices();
   const root = useLibrary((s) => s.library?.root) ?? '';
+  const [creating, setCreating] = useState(false);
   const [decksOpen, setDecksOpen] = useState(true);
   const [testsOpen, setTestsOpen] = useState(true);
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -97,6 +98,8 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
     : <ul className="kb-list" aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
   return (
     <div className="kb-side__scroll">
+      <Button size="sm" icon="plus" onClick={() => setCreating(true)}>New deck</Button>
+      {creating && <NewDeck onClose={() => setCreating(false)} />}
       <Fold id="deck" label="Decks" count={shelf?.decks ?? 0} open={decksOpen} onToggle={() => setDecksOpen(!decksOpen)}>
         {decksOpen && decks.loaded && list(decks.rows, 'deck', 'decks')}
         <PageControls label="Decks" page={decks} />

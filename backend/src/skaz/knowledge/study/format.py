@@ -117,6 +117,8 @@ class Question:
 
 
 def _basis_of(block: Block) -> StudyBasis:
+    if block.attr("role") == "page":
+        return "source"
     return "agent" if block.attr("role") == "agent" or not block.cites else "source"
 
 
@@ -255,6 +257,8 @@ def deck_parts(
     parts: list[Part] = [Heading(2, label("cards", language))]
     for block_id, draft in cards:
         attrs: tuple[tuple[str, str], ...] = (("role", "agent"),) if draft.basis == "agent" else ()
+        if draft.basis == "source" and draft.links and not draft.cites:
+            attrs = (("role", "page"),)
         parts.append(Block.create(block_id, "from_source", card_body(draft), cites=draft.cites, attrs=attrs))
         if draft.explanation:
             parts.append(

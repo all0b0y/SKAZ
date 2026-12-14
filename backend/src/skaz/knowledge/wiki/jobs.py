@@ -150,7 +150,8 @@ class WikiJobs:
                 scope = current_execution()
                 # Export is local; recognition chooses its own agent. AgentCaller gates the
                 # actual engine at dispatch for those checks instead of inheriting the wiki gate.
-                if kind not in ("export", "corrections") and scope is not None and scope.profile.engine:
+                if (kind not in ("export", "corrections", "deck")
+                        and scope is not None and scope.profile.engine):
                     pause = (await disk_call(self.jobs.engine_pauses)).get(scope.profile.engine)
                     if pause is not None:
                         raise EngineLimited(pause.engine, pause.retry_at)

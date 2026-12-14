@@ -11,7 +11,7 @@ import type { BridgeApi, BridgeRequest, JsonResponse } from '../../api/bridge';
 import type { NativeAudioMeta, NativeOpened, NativeSaved, NativeStopped } from '../../api/nativeLive';
 import type {
   KbAbout, KbAgents, KbAgentUpdates, KbBlock, KbChat, KbCitation, KbChatEvent, KbChatSummary, KbCorrection, KbDecisions, KbDeletePreview,
-  KbDictation, KbEndpoints, KbFolder, KbFragment, KbGraph, KbInstallTask, KbJob, KbKeys, KbLibrary, KbLinkInfo,
+  KbDeckPreview, KbDeckRequest, KbDictation, KbEndpoints, KbFolder, KbFragment, KbGraph, KbInstallTask, KbJob, KbKeys, KbLibrary, KbLinkInfo,
   KbMaterial, KbMaterialAdded, KbMaterialGuard, KbMaterialSummary, KbMessage, KbNotification, KbPage, KbPageRef,
   KbPageSummary, KbPrivacy, KbRef, KbRoute, KbSearchResults, KbSettingsHealth, KbSkillEngine, KbSkills, KbSpeechMaterial, KbSpeechSettings,
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
@@ -881,7 +881,53 @@ const WEB_ROUTES: FakeRoutes = {
   }],
 };
 
+function deckPreview(w: FakeWorld, request: KbDeckRequest): KbDeckPreview {
+  const { count, kind, sources } = request;
+  if (!sources.length || sources.length > 60 || (count !== null && (!Number.isInteger(count) || count < 1 || count > 60))) {
+    fail(422, 'Choose a source and a card count between 1 and 60, or automatic.');
+  }
+  const cards: KbDeckPreview['cards'] = [];
+  let title = request.title?.trim();
+  for (const id of new Set(sources)) {
+    const page = w.pages.find((p) => p.id === id && p.kind !== 'deck' && p.kind !== 'test');
+    const material = w.materials.find((m) => m.id === id);
+    const selected = page ?? material ?? fail(404, 'A selected source is no longer in the library.');
+    title ||= selected.title;
+    for (const row of page?.blocks ?? material?.fragments ?? []) {
+      const text = row.text.trim();
+      const term = text.match(/[\p{L}\d]+/u)?.[0];
+      if (!term || cards.length >= (count ?? 60)) { continue; }
+      const style = kind === 'mix' ? (cards.length % 2 ? 'cloze' : 'qa') : kind;
+      const front = style === 'cloze' ? text.replace(term, '____') : 'Which term completes “' + text.replace(term, '…') + '”?';
+      cards.push({ front, back: term, source: id, kind: style });
+    }
+  }
+  if (!cards.length || !title) { return fail(422, 'Choose a source with readable text.'); }
+  let suffix = 1;
+  let candidate = title;
+  while (w.pages.some((p) => p.kind === 'deck' && p.title === candidate)) { candidate = title + ' (' + ++suffix + ')'; }
+  return { title: candidate, cards };
+}
+
 const STUDY_ROUTES: FakeRoutes = {
+  'POST /kb/study/decks/preview': [200, (w, { body }) => deckPreview(w, body)],
+  'POST /kb/study/decks': [202, (w, { body }) => {
+    const preview = deckPreview(w, body);
+    const id = 'pg-' + ++w.seq;
+    const cards = preview.cards.map((c): KbStudyCard => ({
+      id: 'c-' + ++w.seq, page_id: id, question: c.front, answer: c.back, basis: 'source', citations: [], explanation: null,
+      group: 'new', state: 'new', suspended: false, marked_hard: false, graded: null, due: null,
+      intervals: { again: '1m', hard: '5m', good: '10m', easy: '1d' },
+    }));
+    w.pages.push({ id, title: preview.title, kind: 'deck', folders: [], aliases: [], sources: body.sources, language: 'en',
+      original: null, blocks: cards.map((c) => block(c.id, 'from_source', 'Cards', c.question + '::' + c.answer)),
+      related: [], mentioned_in: [], folder_names: [], updated_at: clock(w), is_analysis_source_forbidden: false });
+    (w.decks ??= {})[id] = { page_id: id, title: preview.title, cards, due: cards.length,
+      groups: { new: cards.length, learning: 0, known: 0, hard: 0 } };
+    const job = newJob(w, 'deck', null, 'done', 'Done');
+    job.progress.blocks_written = cards.length;
+    return job;
+  }],
   'GET /kb/study/settings': [200, (w) => ({ new_per_day: w.studyNewPerDay ?? 20 })],
   'PATCH /kb/study/settings': [200, (w, { body }) => {
     if (body.new_per_day < 0 || body.new_per_day > 9999) {

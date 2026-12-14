@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DeckPage, TestPage } from '../study/DeckPage';
+import { NewDeck } from '../study/NewDeck';
 import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import type { KbBlock, KbJob, KbPage } from '../../api/kb/types.gen';
@@ -375,6 +376,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const { client, chats, bridge } = useServices();
   const askAbout = useAskAbout();
   const make = useMakeStudy();
+  const [creatingDeck, setCreatingDeck] = useState(false);
   const expanded = useUi((s) => s.docExpanded);
   const openGraph = useUi((s) => s.openGraph);
   const openDocument = useUi((s) => s.openDocument);
@@ -484,7 +486,11 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                 })}>Transcript</Button>
             )}
             {page && page.kind !== 'deck' && page.kind !== 'test' && (
-              <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
+              <>
+                <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
+                <IconButton label="New deck" icon="deck" onClick={() => setCreatingDeck(true)} />
+                {creatingDeck && <NewDeck initial={[page]} onClose={() => setCreatingDeck(false)} />}
+              </>
             )}
             <WikiTermsButton />
             {page && <ShareButton label="Share page" target={{ kind: 'page', id: page.id }}

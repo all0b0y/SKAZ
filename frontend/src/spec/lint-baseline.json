@@ -9,7 +9,6 @@
   },
   "icon-in-heading": {
     "frontend/src/kb/library/LibraryPanel.tsx": 1,
-    "frontend/src/kb/study/StudyShelf.tsx": 1,
     "frontend/src/kb/wiki/PageView.tsx": 1,
     "frontend/src/kb/wiki/WikiSide.tsx": 1
   },

@@ -3,7 +3,7 @@
 // back into the chat in place (the chat's `part_update` events say the same everywhere else).
 
 import type {
-  KbDeckStudy, KbDeckStudyResult, KbDeckView, KbStudyAnswerIn, KbStudyCard, KbStudyLibrary, KbStudyMarkIn,
+  KbDeckRequest, KbDeckStudy, KbDeckStudyResult, KbDeckView, KbStudyAnswerIn, KbStudyCard, KbStudyLibrary, KbStudyMarkIn,
   KbStudyMove, KbStudyOption, KbStudyPart, KbStudyQuestion, KbStudySettings,
 } from '../../api/kb/types.gen';
 import type { KbClient } from '../api/client';
@@ -51,6 +51,8 @@ export const isStudyPart = (p: { type: string }): p is KbStudyPart => p.type ===
 interface UnclearQuery { chat_id?: string; page_id?: string }
 
 export const studyApi = {
+  preview: (c: KbClient, body: KbDeckRequest) => c.call('POST /kb/study/decks/preview', { body }),
+  create: (c: KbClient, body: KbDeckRequest) => c.call('POST /kb/study/decks', { body }),
   read: (c: KbClient, id: string) => c.call('GET /kb/study/{block_id}', { path: { block_id: id } }),
   move: (c: KbClient, id: string, body: KbStudyMove) => c.call('PATCH /kb/study/{block_id}', { path: { block_id: id }, body }),
   grade: (c: KbClient, id: string, itemId: string, grade: StudyGrade) =>

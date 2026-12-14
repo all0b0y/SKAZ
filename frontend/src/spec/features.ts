@@ -126,7 +126,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('POST /kb/jobs/retry-failed'), r('POST /kb/jobs/{job_id}/cancel'), r('POST /kb/jobs/{job_id}/continue'),
       r('GET /kb/materials/{material_id}/share-file')] },
   { id: 'materials.cards', screen: 'materials', does: 'Make cards from one material', acts: ['m50-ask', 'm50-cards', 'm50-kind', 'm50-pick'],
-    mockup: 's=materials&sel=m-ebb', needs: [g('G08')] },
+    mockup: 's=materials&sel=m-ebb', needs: [r('POST /kb/study/decks/preview'), r('POST /kb/study/decks'), r('GET /kb/jobs/{job_id}'), r('GET /kb/study-library')] },
   { id: 'materials.add', screen: 'materials', does: 'Add files, links, pages and text; see duplicates; choose what to keep',
     acts: ['add-material', 'ai-add', 'ai-files', 'ai-open-dup', 'ai-record', 'ai-rm', 'ai-take', 'ai-wiki', 'it-close', 'it-min', 'it-open'],
     mockup: 's=materials&add=1',
@@ -207,7 +207,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     acts: ['w51-hv', 'w51-hf', 'w51-restore', 'wk-history'], mockup: 's=wiki&p=w-forgetting&whist=1', needs: [r('GET /kb/wiki/pages/{page_id}/history'), r('POST /kb/wiki/pages/{page_id}/history/{version}/restore')] },
   { id: 'wiki.deck', screen: 'wiki', does: 'New deck: sources by @, how many and which kind of cards, preview',
     acts: ['w51-deck', 'w51-nd-add', 'w51-nd-go', 'w51-nd-k', 'w51-nd-n', 'w51-nd-rm'], mockup: 's=study&deck=1',
-    needs: [g('G08'), r('GET /kb/mentions')] },
+    needs: [r('POST /kb/study/decks/preview'), r('POST /kb/study/decks'), r('GET /kb/jobs/{job_id}'), r('GET /kb/study-library'), r('GET /kb/mentions')] },
 
   // study ------------------------------------------------------------------------------------------------------
   { id: 'study.cards', screen: 'study', does: 'Review cards: flip, grade, hint, just five, ask about a card',

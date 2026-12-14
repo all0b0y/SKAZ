@@ -10,16 +10,24 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ...native_io import disk_call
 from ..chats.service import ChatService
 from ..errors import KnowledgeError
+from ..ids import new_id
 from ..markdown.page import Cite
 from ..study.activity import StudyAction, StudyActivity, StudyObserver
 from ..study.service import StudyService
 from ..study.store import StudyBlock
 from ..study.unclear import unclear_items
+from ..wiki.jobs import JobContext
+from .deps import kb_call
+from .ingest import job_view
 from .schemas import KbCitation
+from .schemas_ingest import KbJob
 from .schemas_study import (
+    KbDeckPreview,
+    KbDeckRequest,
     KbDeckStudy,
     KbDeckStudyResult,
     KbDeckView,
+    KbPreviewCard,
     KbStudyAlsoRight,
     KbStudyAnswerIn,
     KbStudyCard,
@@ -52,6 +60,7 @@ from .schemas_study import (
     KbStudyUnclearItem,
     KbStudyUnclearList,
 )
+from .wiki import WikiDep
 
 router = APIRouter(prefix="/kb/study", tags=["kb"])
 CHECK_STOPPED = "The check stopped before the agent answered. Try again."
@@ -215,6 +224,30 @@ def _presenter(request: Request) -> CitationFn:
 async def _view(study: StudyService, request: Request, block: StudyBlock) -> KbStudyPart:
     citation = _presenter(request)
     return await disk_call(study_part, study, block, citation)
+
+
+@router.post("/decks/preview")
+async def preview_deck(body: KbDeckRequest, study: StudyDep) -> KbDeckPreview:
+    plan = await kb_call(study.preview_deck, body.sources, body.count, body.kind, body.title)
+    return KbDeckPreview(title=plan.title, cards=[
+        KbPreviewCard(front=c.draft.question, back=c.draft.answer, source=c.source, kind=c.kind)
+        for c in plan.cards
+    ])
+
+
+@router.post("/decks", status_code=202)
+async def create_deck(body: KbDeckRequest, study: StudyDep, wiki: WikiDep) -> KbJob:
+    plan = await kb_call(study.preview_deck, body.sources, body.count, body.kind, body.title)
+    page_id = new_id("pg")
+
+    async def save(job: JobContext) -> None:
+        await disk_call(study.publish_deck, plan, page_id)
+        await job.count(blocks_written=len(plan.cards))
+
+    try:
+        return job_view(await wiki.jobs.start("deck", page_id, "saving", save))
+    except KnowledgeError as error:
+        raise _http(error) from error
 
 
 @router.get("/settings")

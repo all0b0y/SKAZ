@@ -4,10 +4,11 @@ No defaults on responses.
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..study.checks import MAX_ITEMS
 from .schemas import KbCitation
 
 KbStudyGrade = Literal["again", "hard", "good", "easy"]
@@ -22,6 +23,25 @@ KbStudyMark = Literal["hard", "known", "hide", "unhide", "unhard", "unclear", "c
 
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class KbDeckRequest(_Request):
+    sources: list[str] = Field(min_length=1, max_length=MAX_ITEMS)
+    count: Annotated[int, Field(strict=True, ge=1, le=MAX_ITEMS)] | None
+    kind: Literal["qa", "cloze", "mix"]
+    title: str | None = Field(default=None, max_length=200)
+
+
+class KbPreviewCard(BaseModel):
+    front: str
+    back: str
+    kind: Literal["qa", "cloze"]
+    source: str
+
+
+class KbDeckPreview(BaseModel):
+    title: str
+    cards: list[KbPreviewCard]
 
 
 class KbStudyIntervals(BaseModel):

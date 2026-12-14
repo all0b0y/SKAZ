@@ -5,7 +5,7 @@
  * shape. Once it does, `closedGaps` stops compiling: point the features at `{ route }` and delete the gap.
  * Behaviour that types cannot show lives in tests tagged `[gap:Gnn]` (backend/tests/spec/test_ui_gaps.py and others).
  */
-import type { KbEndpoints, KbJob, KbRoute } from '../api/kb/types.gen';
+import type { KbEndpoints, KbRoute } from '../api/kb/types.gen';
 import type { BridgeApi } from '../api/bridge';
 
 type None = Record<string, never>;
@@ -73,10 +73,6 @@ export interface SpecFigure {
   data: SpecChartData | null;
 }
 
-// G08 · a deck from chosen sources -----------------------------------------------------------------------------
-export interface SpecDeckRequest { sources: Array<string>; count: number; kind: 'qa' | 'cloze' | 'mix'; title?: string | null }
-export interface SpecDeckPreview { title: string; cards: Array<{ front: string; back: string; kind: 'qa' | 'cloze'; source: string }> }
-
 export interface SpecGapEndpoints {
   'GET /kb/materials/{material_id}/annotations': Endpoint<Mat, None, never, { annotations: Array<SpecAnnotation> }>;
   'POST /kb/materials/{material_id}/annotations': Endpoint<Mat, None, SpecAnnotationCreate, SpecAnnotation, 201>;
@@ -95,9 +91,6 @@ export interface SpecGapEndpoints {
 
   'GET /kb/materials/{material_id}/figures': Endpoint<Mat, None, never, { figures: Array<SpecFigure> }>;
   'POST /kb/materials/{material_id}/figures/{figure_id}/read': Endpoint<MatAnd<'figure_id'>, None, never, SpecFigure>;
-
-  'POST /kb/study/decks/preview': Endpoint<None, None, SpecDeckRequest, SpecDeckPreview>;
-  'POST /kb/study/decks': Endpoint<None, None, SpecDeckRequest, KbJob, 202>;
 
 }
 export type GapRoute = keyof SpecGapEndpoints;
@@ -127,7 +120,6 @@ export const GAPS = {
   G05: { title: 'Text found in pictures and scanned pages, with its place', routes: ['GET /kb/materials/{material_id}/text-regions'] },
   G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },
-  G08: { title: 'New deck from chosen sources, with a preview', routes: ['POST /kb/study/decks/preview', 'POST /kb/study/decks'] },
 } as const satisfies Record<string, Gap>;
 export type GapId = keyof typeof GAPS;
 

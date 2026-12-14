@@ -68,6 +68,7 @@ from .format import (
     read_questions,
     test_parts,
 )
+from .generate import Preview, generate
 from .items import StudyItems
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
@@ -1488,6 +1489,30 @@ class StudyService:
         return meta.skaz_id
 
     # -- deck pages (S12) -------------------------------------------------------------------------------
+
+    def preview_deck(self, sources: list[str], count: int | None,
+                     kind: Literal["qa", "cloze", "mix"], title: str | None) -> Preview:
+        preview = generate(self._reader(), sources, count, kind, title)
+        return Preview(self._free_title("deck", preview.title), preview.cards)
+
+    def publish_deck(self, preview: Preview, page_id: str) -> None:
+        with self.kb.writing():
+            language = self._language()
+            sources = dict.fromkeys(c.material_id for card in preview.cards for c in card.draft.cites)
+            folders: dict[str, None] = {}
+            for source in sources:
+                material = self.kb.material_repo.get(source)
+                if not material:
+                    raise NotFound("A source was removed. Preview the cards again.")
+                folders[material.folder_id] = None
+            for key in dict.fromkeys(card.source for card in preview.cards):
+                page = self.kb.page_repo.get(key)
+                if page:
+                    folders.update(dict.fromkeys(page.folders))
+            meta = PageMeta(skaz_id=page_id, kind="deck", title=preview.title, language=language,
+                            sources=tuple(sources), folders=tuple(folders))
+            drafts = [(new_id("c"), card.draft) for card in preview.cards]
+            self.kb.create_page(PageDocument(meta, spaced(deck_parts(drafts, language, new_id))))
 
     def deck(self, page_id: str) -> dict[str, Any]:
         record = self.kb.page_repo.get(page_id)

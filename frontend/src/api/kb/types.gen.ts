@@ -764,6 +764,18 @@ export interface KbDecisions {
   stats: KbDecisionStats;
 }
 
+export interface KbDeckPreview {
+  title: string;
+  cards: Array<KbPreviewCard>;
+}
+
+export interface KbDeckRequest {
+  sources: Array<string>;
+  count: number | null;
+  kind: "qa" | "cloze" | "mix";
+  title?: string | null;
+}
+
 export interface KbDeckStudy {
   mode?: "due" | "new" | "hard" | "quick10" | "all";
   card_ids?: Array<string> | null;
@@ -1381,7 +1393,7 @@ export interface KbInstallTask {
 
 export interface KbJob {
   id: string;
-  kind: "ingest" | "refresh" | "recheck" | "connections" | "folder_overview" | "corrections" | "export";
+  kind: "ingest" | "refresh" | "recheck" | "connections" | "folder_overview" | "corrections" | "export" | "deck";
   material_id: string | null;
   state: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted" | "paused";
   step: "reading" | "checking_recognition" | "writing_notes" | "concepts" | "saving" | "done" | "checking_discrepancies" | "finding_connections" | "rechecking" | "writing_overview" | "exporting" | null;
@@ -2137,6 +2149,13 @@ export interface KbPoint {
   src: Array<number>;
   agent: boolean;
   text: string;
+}
+
+export interface KbPreviewCard {
+  front: string;
+  back: string;
+  kind: "qa" | "cloze";
+  source: string;
 }
 
 export interface KbPrivacy {
@@ -5119,6 +5138,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbStudyShelfEntry;
+    status: 200;
+  };
+  "POST /kb/study/decks": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbDeckRequest;
+    response: KbJob;
+    status: 202;
+  };
+  "POST /kb/study/decks/preview": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbDeckRequest;
+    response: KbDeckPreview;
     status: 200;
   };
   "GET /kb/study/decks/{page_id}": {

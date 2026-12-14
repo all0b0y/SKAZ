@@ -13,7 +13,8 @@ KbJobState = Literal["queued", "running", "done", "failed", "cancelled", "interr
 KbJobStep = Literal["reading", "checking_recognition", "writing_notes", "concepts", "saving", "done",
                     "checking_discrepancies", "finding_connections", "rechecking", "writing_overview",
                     "exporting"]
-KbJobKind = Literal["ingest", "refresh", "recheck", "connections", "folder_overview", "corrections", "export"]
+KbJobKind = Literal["ingest", "refresh", "recheck", "connections", "folder_overview", "corrections",
+                    "export", "deck"]
 KbEngineId = Literal["codex", "claude_code", "hermes", "opencode"]
 
 
