@@ -206,7 +206,7 @@
 .kb-me-graph {
   display: flex;
   flex-direction: column;
-  gap: var(--kb-sp-10);
+  gap: var(--kb-sp-22);
   min-width: 0;
 }
 .kb-me-graph__error {
@@ -228,8 +228,31 @@
 .kb-me-graph__head {
   flex-wrap: wrap;
   padding-bottom: var(--kb-sp-6);
-  border-bottom: 1px solid var(--kb-line);
 }
+.kb-me-graph__list, .kb-me-graph > .kb-me-graph__row {
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-r-xl);
+}
+.kb-me-graph__entry + .kb-me-graph__entry { border-top: 1px solid var(--kb-line); }
+.kb-me-graph > .kb-me-graph__row, .kb-me-graph__trigger {
+  padding: var(--kb-sp-12) var(--kb-sp-18);
+}
+.kb-me-graph__trigger {
+  background: transparent;
+  color: inherit;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-weight: 500;
+  border-radius: var(--kb-r-lg);
+}
+.kb-me-graph__trigger > span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb-me-graph__trigger span > * { display: block; }
+.kb-me-graph__trigger .kb-srow__hint { font-weight: 400; }
+.kb-me-graph__trigger small { color: var(--kb-muted); opacity: 0; flex: none; }
+.kb-me-graph__trigger:is(:hover, :focus-visible) { background: var(--kb-bg); }
+.kb-me-graph__trigger:is(:hover, :focus-visible) small { opacity: 1; }
+@media (hover: none) { .kb-me-graph__trigger small { opacity: 1; } }
 .kb-me-graph__row { flex-wrap: nowrap; }
 .kb-me-graph__row > div,
 .kb-me-graph__version > span {
@@ -239,12 +262,7 @@
 }
 .kb-me-graph__row > :is(.kb-btn, .kb-switch),
 .kb-me-graph__version > .kb-btn { flex: none; }
-.kb-me-graph__link {
-  color: var(--kb-accent);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.kb-me-graph__danger { color: var(--kb-danger); }
+.kb-me-graph__danger { color: var(--kb-text); }
 .kb-me-graph__detail,
 .kb-me-graph__confirm {
   padding: var(--kb-sp-10) var(--kb-sp-12);
@@ -252,8 +270,8 @@
   background: var(--kb-bg);
   overflow-wrap: anywhere;
 }
-.kb-me-graph__row + .kb-me-graph__detail { border-inline-start: 2px solid var(--kb-accent); }
-.kb-me-graph__confirm { margin-top: var(--kb-sp-8); background: var(--kb-warn-soft); }
+.kb-me-graph__entry > .kb-me-graph__detail { background: transparent; padding: 0 var(--kb-sp-18) var(--kb-sp-12); }
+.kb-me-graph__confirm { margin-top: var(--kb-sp-8); border: 1px solid var(--kb-line); }
 .kb-me-graph__detail p,
 .kb-me-graph__confirm p { margin: var(--kb-sp-4) 0 var(--kb-sp-8); }
 .kb-me-graph__actions { display: flex; flex-wrap: wrap; gap: var(--kb-sp-6); }

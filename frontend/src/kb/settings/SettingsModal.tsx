@@ -294,6 +294,7 @@ export function SettingsModal() {
   const close = useUi((s) => s.closeSettings);
   const setSection = useUi((s) => s.setSettingsSection);
   const problems = useProblems();
+  const graph = useSettings((s) => isGraphMe(s.me.value));
   const { settings, agents, client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
 
@@ -400,7 +401,10 @@ export function SettingsModal() {
             </>
           ) : (
             <>
-              <h3 className="kb-settings__title">{SECTION_LABEL[section]}</h3>
+              <h3 className="kb-settings__title">{section === 'me' && graph ? 'ME Graph' : SECTION_LABEL[section]}</h3>
+              {section === 'me' && graph && <p className="kb-settings__intro">
+                What SKAZ knows about you and how to work with you: what you told it, and what it noticed. You see why each entry is there.
+              </p>}
               <SectionBody section={section} />
             </>
           )}

@@ -205,15 +205,9 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
       setInline({ id: item.id, mode: inline?.mode === mode ? 'why' : mode });
     };
     return (
-      <div key={item.id}>
-        <div className="kb-srow kb-me-graph__row">
-          <div>
-            {item.title && <strong>{item.title}</strong>}
-            <div>{item.text}</div>
-            {item.description && <div className="kb-srow__hint">{item.description}</div>}
-            <div className="kb-srow__hint">{AREA[item.area]}{item.scoped && item.area === 'chat' && ' · One chat'} · {STATUS[item.status]}</div>
-          </div>
-          <Button size="sm" variant="quiet" className="kb-me-graph__link" aria-expanded={selected}
+      <div key={item.id} className="kb-me-graph__entry">
+        <button type="button" className="kb-me-graph__row kb-me-graph__trigger"
+          aria-label={selected ? 'Close' : 'Why this?'} aria-describedby={detailsId + '-summary'} aria-expanded={selected}
             aria-controls={selected ? detailsId : undefined} onClick={(event) => {
               if (selected) { closeWhy(); }
               else {
@@ -222,11 +216,17 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
                 setAdd(false);
                 setInline({ id: item.id, mode: 'why' });
               }
-            }}>{selected ? 'Close' : 'Why this?'}</Button>
-        </div>
+            }}>
+          <span id={detailsId + '-summary'}>
+            {item.title && <strong>{item.title}</strong>}
+            <span>{item.text}</span>
+            {item.description && <span className="kb-srow__hint">{item.description}</span>}
+            <span className="kb-srow__hint">{AREA[item.area]}{item.scoped && item.area === 'chat' && ' · One chat'} · {STATUS[item.status]}</span>
+          </span>
+          <small>{selected ? 'Close' : 'Why this?'}</small>
+        </button>
         {selected && (
           <div className="kb-me-graph__detail" id={detailsId} ref={detailPanel}>
-            <strong>Why this?</strong>
             <p>{item.why}</p>
             <p className="kb-srow__hint">{observed ? 'Observed by SKAZ' : item.origin === 'agent' ? 'Imported' : 'Declared by you'} · {AREA[item.area]} · {STATUS[item.status]}</p>
             <div className="kb-me-graph__actions">
@@ -301,7 +301,7 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
       <section className="kb-sgroup" aria-label="What you told me">
         <div className="kb-me-graph__head">
           <h4 className="kb-sgroup__title">What you told me</h4>
-          <Button ref={addTrigger} size="sm" onClick={() => { setInline(null); setAdd(true); }}>Add entry</Button>
+          <Button ref={addTrigger} size="sm" onClick={() => { setInline(null); setAdd(true); }}>Add</Button>
         </div>
         {add && <EntryForm busy={busy} onCancel={closeAdd} onSave={(text, area) => void run(() => client.call(
           'POST /kb/me/entries', { body: { text, area, expected_revision: view.revision } },
@@ -311,11 +311,11 @@ export function MeGraphSection({ view }: { view: KbGraphMe }) {
             {readError} <Button size="sm" variant="quiet" onClick={() => setRefresh((n) => n + 1)}>Try again</Button>
           </div>
         ) : !page ? <p role="status" className="kb-sintro">Reading…</p> : declared.length
-          ? declared.map(row) : <p className="kb-sintro">No entries here.</p>}
+          ? <div className="kb-me-graph__list">{declared.map(row)}</div> : <p className="kb-sintro">No entries here.</p>}
       </section>
       <section className="kb-sgroup" aria-label="Patterns">
         <div className="kb-me-graph__head"><h4 className="kb-sgroup__title">Patterns</h4></div>
-        {page && (patterns.length ? patterns.map(row) : (
+        {page && (patterns.length ? <div className="kb-me-graph__list">{patterns.map(row)}</div> : (
           <p className="kb-sintro">{learn ? 'No pattern yet. SKAZ needs separate sessions.' : 'No patterns here. Learning is off.'}</p>
         ))}
       </section>
