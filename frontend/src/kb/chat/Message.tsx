@@ -13,7 +13,7 @@ import { useAgentUpdates, useLibrary, useServices } from '../state/context';
 import { updateWait } from '../state/agentUpdates';
 import { InlineMarkdown } from './Markdown';
 import { ConnectionBlock, InlinePart } from './parts';
-import { FoldedSourcesRow, SourcesProvider } from '../cite/SourceMarks';
+import { ChatSources, SourcesProvider } from '../cite/SourceMarks';
 import { indexSources } from '../cite/sources';
 import type { AnyMessagePart, KbPermissionPart, KbQuestionPart } from '../api/permissions';
 import { PermissionCard } from './permission';
@@ -300,13 +300,13 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
   const refusal = hermesPolicyRefusal(message);
   if (refusal) {
     return (
-      <div className="kb-msg kb-msg--assistant" data-state={message.state} data-message-id={message.id}>
+      <div className="msg msg--asst kb-msg--assistant" data-state={message.state} data-message-id={message.id}>
         <p className="kb-msg__note">{refusal.message || HERMES_POLICY_UNAVAILABLE_TEXT}</p>
       </div>
     );
   }
   return (
-    <article className="kb-msg kb-msg--assistant" data-state={message.state} data-message-id={message.id} aria-label="Answer">
+    <article className="msg msg--asst kb-msg--assistant" data-state={message.state} data-message-id={message.id} aria-label="Answer">
       {/* Stage 6 B3: the agent's work (thinking line, live timer, a chip per tool call) folds into
           `N tool calls · M failed` after the answer. */}
       <ThoughtLine message={message} inlineTools={inlineTools}
@@ -314,7 +314,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
         head={empty && message.state === 'streaming' ? waitingFor ?? 'Writing an answer…' : null} />
       {textOnly && <TextOnlyDisclosure visible />}
       {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}
-      <div className="kb-msg__body" {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
+      <div className="kb-msg__body kb-md" {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
         <SourcesProvider index={sources}>
           <AnswerSelectScope messageId={message.id}>
             <DiagramFixProvider value={fixDiagram}>
@@ -325,7 +325,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
           </AnswerSelectScope>
         </SourcesProvider>
       </div>
-      <FoldedSourcesRow index={sources} foldKey={`sources:${chatId}/${message.id}`} />
+      <ChatSources index={sources} />
       {message.state === 'done' && <AnswerFrames chatId={chatId} frames={frames} readOnly={frameReadOnly} />}
       <NotFromSources chatId={chatId} message={message} />
       {/* P3-b: «Clear now» under the chat's last answer that read the «Unclear» marks. */}
@@ -345,7 +345,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
       )}
       {message.state === 'cancelled' && <p className="kb-msg__note">Stopped — the answer above is partial.</p>}
       {(message.state === 'done' || message.state === 'cancelled') && (
-        <div className="kb-msg__actions" role="group" aria-label="Answer actions">
+        <div className="msg__row" role="group" aria-label="Answer actions">
           <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy answer'} size="sm"
             onClick={() => { void copyAnswer(); }} />
           {actions.onRegenerate && <IconButton icon="retry" iconPlay={regenPlay} label="Retry" size="sm" disabled={!!actions.busy}
@@ -394,7 +394,7 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
   }, [editing]);
   const close = () => { refocus.current = true; setEditing(false); };
   return (
-    <article className={`kb-msg kb-msg--user${editing ? ' is-editing' : ''}`} aria-label="Your question" ref={articleRef} data-message-id={message.id}>
+    <article className={`msg msg--user kb-msg--user${editing ? ' is-editing' : ''}`} aria-label="Your question" ref={articleRef} data-message-id={message.id}>
       {input.selection && <SelectionChip selection={input.selection} />}
       {editing && actions ? (
         <QuestionEditor input={input} onCancel={close} onSend={async (next) => {
@@ -403,7 +403,7 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
           return failed;
         }} />
       ) : (
-        <div className="kb-msg__bubble">{renderInput(input)}</div>
+        <div className="q">{renderInput(input)}</div>
       )}
       {input.attachments.length > 0 && (
         <div className="kb-msg__attach" aria-label="Attachments">{input.attachments.slice(0, 2).map((id, index) => (

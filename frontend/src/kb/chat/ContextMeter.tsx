@@ -43,20 +43,28 @@ export function ContextMeter({ chatId, cursor, onBranch }: {
     : room ? 'Room for about ' + room + (room === 1 ? ' more answer' : ' more answers') : pct + '% full';
   const noCache = [usage?.total, usage?.last].every((row) => typeof row?.cacheReadInput !== 'number' && typeof row?.cacheWriteInput !== 'number');
   const close = () => { setOpen(false); setDetails(false); };
-  const track = <span className="kb-context-track" aria-hidden="true"><i style={{ width: (pct ?? 0) + '%' }} /></span>;
+  const level = (pct ?? 0) >= 95 ? 'full' : (pct ?? 0) >= 80 ? 'high' : 'ok';
+  // The bridge reports a single context total, without per-source attribution.
+  const track = (className: string) => <span className={className} aria-hidden="true">
+    <i data-k="chat" style={{ width: (total ? Math.min(used / total * 100, 100) : 0).toFixed(2) + '%' }} />
+  </span>;
   return <>
-    <button ref={anchor} type="button" className="kb-context-edge" aria-haspopup="dialog" aria-expanded={open}
+    <button ref={anchor} type="button" className="cx-edge" data-level={level} aria-haspopup="dialog" aria-expanded={open}
       aria-label={pct === null ? 'Context usage' : 'Context ' + pct + '% full'} onClick={() => open ? close() : setOpen(true)}>
-      {track}
+      {track("cx-edge__t")}
     </button>
     <Popover open={open} onClose={close} anchorRef={anchor} placement="top-end" width={364}
-      label="Context" className="kb-chat-context">
-      <div><b>Context</b><span>{status}</span></div>
+      label="Context" >
+      <div className="us cx-pop" data-style="edge" data-level={level}>
+      <div className="cx-pop__h"><b>Context</b><span>{status}</span></div>
       {pct !== null ? <>
-        {track}
-        <div><span>0</span><span>{count(total)} tokens</span></div>
-        <div><span>This chat</span><b>{count(used)}</b></div>
-        <div><span>Free</span><b>{count(free)}</b></div>
+        <div className="cx-big" role="img" aria-label={status}>{track('cx-big__t')}
+          <span className="cx-big__s"><span>0</span><span>{count(total)} tokens</span></span>
+        </div>
+        <ul className="cx-legend">
+          <li data-k="chat"><i /><span>This chat</span><b>{count(used)}</b></li>
+          <li data-k="free"><i /><span>Free</span><b>{count(free)}</b></li>
+        </ul>
         {pct >= 80 && onBranch && <p>A branch starts fresh and keeps this chat.{' '}
           <Button size="sm" onClick={() => { close(); onBranch(); }}>Branch</Button></p>}
       </> : <p>{usage === undefined ? 'Reading usage…' : 'Context usage is not reported by this agent.'}</p>}
@@ -73,6 +81,7 @@ export function ContextMeter({ chatId, cursor, onBranch }: {
           {noCache && <p>Cache reads and writes are not reported by this agent.</p>}
         </>}
       </>}
+      </div>
     </Popover>
   </>;
 }

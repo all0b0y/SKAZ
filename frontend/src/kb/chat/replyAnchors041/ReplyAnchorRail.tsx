@@ -20,14 +20,14 @@ export interface ReplyAnchorRailProps {
 export function ReplyAnchorRail({ ids, activeId, onGoToReply, label = 'Answers in this chat' }: ReplyAnchorRailProps) {
   if (ids.length === 0) { return null; }
   return (
-    <nav className="kb-anchor-rail" aria-label={label}>
+    <nav className="ch-rail" aria-label={label}>
       {ids.map((id, i) => (
-        <button key={id} type="button" className="kb-anchor-dot"
+        <button key={id} type="button" className="ch-dot"
           data-active={activeId === id ? 'true' : 'false'}
           aria-current={activeId === id ? 'true' : undefined}
           aria-label={`Go to model answer ${i + 1}`}
           title={`Model answer ${i + 1}${activeId === id ? ' · current' : ''}`}
-          onClick={() => onGoToReply(id)} />
+          onClick={() => onGoToReply(id)}><i /></button>
       ))}
     </nav>
   );

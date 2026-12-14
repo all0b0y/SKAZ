@@ -1,10 +1,10 @@
+import { PaperIcon } from '../paper/Icon';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KbMessage, KbMessagePart, KbToolPart, KbWebSearchPart } from '../../api/kb/types.gen';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/Icon';
 import { useMotionLevel } from '../ui/motionLevel';
 import { ConnectIndicator } from '../fx/indicators/ConnectIndicator';
-import { CallSweep } from '../fx/indicators/CallSweep';
 import './thoughtLine.css';
 
 /*
@@ -125,21 +125,19 @@ export function CallChip({ call, seenAt }: { call: ToolCall; seenAt?: number }) 
     : call.state === 'error' ? <Icon name="warning" size={14} label="Failed" />
       : <Icon name={toolIcon(call.name)} size={14} />;
   return (
-    <li className="kb-call" data-state={call.state} data-live={live ? 'true' : undefined}>
-      {call.state === 'run' && <CallSweep className="kb-call__fx" />}
-      <i className="kb-call__wipe" aria-hidden="true" />
-      <span className="kb-call__icon">{icon}</span>
-      <span className="kb-call__label">{call.label}</span>
+    <li className="call" data-state={call.state} data-live={live ? 'true' : undefined}>
+      <span className="call__ic">{icon}</span>
+      <span className="call__lb">{call.label}</span>
       {/* FIX2 C-L5: the sweep (run) and the dashed border (stopped) are visual only; done and error speak
           through the icon's label and the visible «failed». */}
       {(call.state === 'run' || call.state === 'stopped') && (
         <span className="kb-visually-hidden">{call.state === 'run' ? 'running' : 'stopped'}</span>
       )}
-      {call.state === 'error' && <span className="kb-call__err">failed</span>}
-      {call.state === 'unknown' && <span className="kb-call__unknown">result unknown</span>}
-      {call.state === 'run' && call.startedAt !== undefined && <Elapsed className="kb-call__time" from={call.startedAt} />}
+      {call.state === 'error' && <span className="call__tag">failed</span>}
+      {call.state === 'unknown' && <span className="call__note">result unknown</span>}
+      {call.state === 'run' && call.startedAt !== undefined && <Elapsed className="call__t" from={call.startedAt} />}
       {(call.state === 'done' || call.state === 'stopped') && call.durationMs !== undefined && (
-        <span className="kb-call__time">{formatSeconds(call.durationMs / 1000)}</span>
+        <span className="call__t">{formatSeconds(call.durationMs / 1000)}</span>
       )}
     </li>
   );
@@ -275,7 +273,7 @@ function EarlierCallsGroup({
         >
           {earlier.length} {earlier.length === 1 ? 'earlier call' : 'earlier calls'}
         </button>
-        <ul className="kb-thought__calls" aria-label="Tool calls">
+        <ul className="calls" aria-label="Tool calls">
           {latest.map(renderChip)}
         </ul>
       </div>
@@ -355,20 +353,22 @@ export function ThoughtLine({ message, head, inlineTools = false, cited = 0 }: {
     <CallChip key={c.index} call={c} seenAt={remounted || clock.initial.has(c.index) ? undefined : clock.firstSeen} />
   );
   return (
-    <div className="kb-tools kb-thought" data-level={level} data-working={working ? 'true' : undefined}
+    <div className="th" data-open={unfolded} data-state={working ? 'run' : 'done'} data-level={level} data-working={working ? 'true' : undefined}
       data-arrived={arrived ? 'true' : undefined}>
       {!working && (
-        <Summary type={calls.length ? 'button' : undefined} className="kb-tools__toggle kb-thought__sum"
+        <Summary type={calls.length ? 'button' : undefined} className="th__sum"
           aria-expanded={calls.length ? open : undefined} onClick={calls.length ? () => setOpen((v) => !v) : undefined}>
-          <Icon name="tool" size={13} /><b>{n} {n === 1 ? 'tool call' : 'tool calls'}{failed > 0 ? ` · ${failed} failed` : ''}</b>
-          {workedMs !== null && <span className="kb-thought__total"> · {formatSeconds(workedMs / 1000)}</span>}
-          {calls.length > 0 && <Icon name="chevronDown" size={12} className={`kb-thought__chev${open ? ' is-open' : ''}`} />}
+          <span className="th__mark"><PaperIcon name={message.state === 'cancelled' ? 'square' : 'check'} /></span>
+          <span>{message.state === 'cancelled' ? 'Stopped' : 'Worked'}{workedMs !== null && ' for ' + formatSeconds(workedMs / 1000)}</span>
+          <span className="dot-sep">·</span><span>{n} {n === 1 ? 'step' : 'steps'}</span>
+          {failed > 0 && <span className="th__err"> · {failed} failed</span>}
+          {calls.length > 0 && <PaperIcon name="chevron-down" className="chev" />}
         </Summary>
       )}
-      {progress}
-      <div className="kb-thought__fold" data-open={unfolded ? 'true' : 'false'} {...(unfolded ? {} : INERT)}
+      <div className="th__fold" data-open={unfolded ? 'true' : 'false'} {...(unfolded ? {} : INERT)}
         onTransitionEnd={(e) => { if (e.target === e.currentTarget && !unfolded) { foldAway(); } }}>
         <div className="kb-thought__inner">
+          {unfolded && progress}
           {working && (
             <div className="kb-thought__head">
               {/* FX §7: «Connecting nodes» beside the words; the canvas is decorative, the text is the status.
@@ -389,7 +389,7 @@ export function ThoughtLine({ message, head, inlineTools = false, cited = 0 }: {
               renderChip={renderChip}
             />
           ) : (
-            <ul className="kb-thought__calls" aria-label="Tool calls">
+            <ul className="calls" aria-label="Tool calls">
               {calls.map(renderChip)}
             </ul>
           ))}

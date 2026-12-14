@@ -1,17 +1,17 @@
+import { PaperIcon } from '../paper/Icon';
+import { usePaperScroll } from './usePaperScroll';
 import { useContext } from 'react';
 import { createPortal } from 'react-dom';
 import { TabsHost } from '../shell/TitleBar';
 import { transition } from '../paper/transition';
 import { isDom } from '../../lib/isDom';
 import { usePageVisible } from './usePageVisible';
-import { ShareButton } from '../ui/ShareButton';
-import { useMotionLevel, useReducedMotion, useStillIndicators } from '../ui/motionLevel';
+import { useReducedMotion } from '../ui/motionLevel';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useStore } from 'zustand';
-import { createStore } from 'zustand/vanilla';
 import type { KbMessage } from '../../api/kb/types.gen';
-import { Banner, Button, IconButton, Spinner } from '../ui';
+import { Banner, Button, Spinner } from '../ui';
 import { BbThreadActions } from './BbThreadActions';
 import { ChatOverviewButton } from '../overview/ChatOverviewButton';
 import { dayLabel } from '../ui/time';
@@ -33,13 +33,9 @@ import { WebSearchChip } from './webSearch';
 import { savedText } from './saved';
 import type { KbChat } from '../../api/kb/types.gen';
 import { backgroundActivity, chatWaits, isAnswering, isLocal } from '../state/chats';
-import type { ChatsData, ChatsStore } from '../state/chats';
-import { DitherStage } from '../fx/dither/DitherStage';
-import { ChatBackdrop } from '../fx/backdrop/ChatBackdrop';
 import { SelectionProvider } from './select/context';
 import { useFollowSwitch } from './switchMotion';
-import { ScrollEdges } from './ScrollEdges';
-import { ReplyAnchorRail, ReturnToLatest, useReplyAnchors } from './replyAnchors041';
+import { ReplyAnchorRail, useReplyAnchors } from './replyAnchors041';
 import { FindInChatPanel } from './findInChat041/FindInChatPanel';
 import { useFindInChat } from './findInChat041/useFindInChat';
 import { useBbFindHistory } from './findInChat041/useBbFindHistory';
@@ -77,51 +73,6 @@ const nearBottom = (el: HTMLElement, top = el.scrollTop) => el.scrollHeight - to
 export const LEAVE_MS = 700;
 /** Reduced motion: a plain fade, no longer than this. */
 export const LEAVE_REDUCED_MS = 200;
-
-/** The empty view on screen: '' = the new, not yet created chat; an id = an open chat with no messages; null = none. */
-function emptyViewOf(s: ChatsData): string | null {
-  if (!s.currentId) { return ''; }
-  const chat = s.chats[s.currentId]?.chat;
-  return chat && chat.messages.length === 0 ? s.currentId : null;
-}
-
-interface LeaveState {
-  /** The chat whose empty view is burning out, for LEAVE_MS. */
-  leaving: string | null;
-
-}
-
-/**
- * Watches the chats store change by change (not render by render, which may skip the in-between
- * states) for the moment the empty view gets its first message. Opening a chat that already has
- * messages never counts — the id must be the one the empty view showed — and only the user's own
- * question plays the transition: a system note (a model switch, Study) just ends the empty view.
- *
- * The result lives in a tiny external store set from the same chats listener, so it reaches React in
- * the same commit as the first message and starts the field transition immediately.
- */
-function useFirstMessageLeave(chats: ChatsStore, reduced: boolean): LeaveState {
-  const [store] = useState(() => createStore<LeaveState>(() => ({ leaving: null })));
-  const reducedRef = useRef(reduced);
-  useLayoutEffect(() => { reducedRef.current = reduced; }, [reduced]);
-  useEffect(() => {
-    let shown = emptyViewOf(chats.getState());
-    let timer: number | undefined;
-    const unsubscribe = chats.subscribe((s) => {
-      const next = emptyViewOf(s);
-      if (shown && next === null && s.currentId === shown && s.chats[shown]?.chat?.messages[0]?.role === 'user') {
-        const id = shown;
-        store.setState({ leaving: id });
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => { if (store.getState().leaving === id) { store.setState({ leaving: null }); } },
-          reducedRef.current ? LEAVE_REDUCED_MS : LEAVE_MS);
-      }
-      shown = next;
-    });
-    return () => { unsubscribe(); window.clearTimeout(timer); };
-  }, [chats, store]);
-  return useStore(store);
-}
 
 /**
  * Centre column: one chat (decision 13) — header with ⋯, the conversation, the message field.
@@ -198,13 +149,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   });
   const historySearch = useBbFindHistory(chats, find.isOpen && find.query.trim() ? currentId : null, Boolean(open?.bbOlder));
   const findingChat = useRef<string | null>(null);
-  // Decision 32: the main field is still only at «off» or the system's reduced motion; at «calm» it
-  // keeps answering clicks and only its background drift stops.
-  const fieldStill = useStillIndicators();
-  const fieldCalm = useMotionLevel() === 'calm';
-  const { leaving } = useFirstMessageLeave(chats, reduced);
-  const leavingHere = !!currentId && leaving === currentId;
-
+  usePaperScroll(scopeRef, scrollRef, hidden ? null : currentId);
   const chat = open?.chat ?? null;
   const lastCompletedId = chat?.messages.filter((message) => message.role === 'assistant' && message.state === 'done').at(-1)?.id;
   const answerFrames = useAnswerFrames(hidden ? null : chat?.id ?? null, lastCompletedId);
@@ -258,7 +203,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const readingAnchor = useScopedReadingAnchor({
     chatId: currentId,
     scrollRef,
-    ready: !!chat && chat.messages.length > 0 && !leavingHere,
+    ready: !!chat && chat.messages.length > 0,
     hidden,
     pauseCapture: find.isOpen,
     stickRef: stick,
@@ -359,7 +304,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     else if (stick.current && !el.querySelector('.kb-thought__earlier-trigger[aria-expanded="true"]')) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [chat?.messages, replyLayoutReady, viewportHeight, leavingHere, currentId, hidden, find.isOpen]);
+  }, [chat?.messages, replyLayoutReady, viewportHeight, currentId, hidden, find.isOpen]);
 
   const act = async (message: KbMessage, what: 'regenerate' | 'resume' | 'save') => {
     if (!currentId || busy[message.id]) { return; }
@@ -423,18 +368,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   const engine = chat?.engine ?? summary?.engine;
   const chatAgent = engine ? agentOf(agents, engine) : undefined;
   const fix = chatAgent && chatAgent.state !== 'ready' ? <AgentFix agent={chatAgent} /> : null;
-  // FX §1: the field only behind an empty chat — none selected, or open with no messages yet —
-  // and through the first message's burn-out. A chat that already has messages never shows it.
-  const emptyView = !currentId || (!!chat && chat.messages.length === 0);
-  const showField = emptyView || leavingHere;
-  // CHAT-BACKDROP-SPEC: a chat with messages has the backdrop instead — never both: it comes when the
-  // first message's burn-out has ended, and moves only while an answer is being written.
-  const showBackdrop = !showField && !!chat && chat.messages.length > 0;
-  const enter = leavingHere ? (reduced ? ' kb-chat__messages--fade' : ' kb-chat__messages--enter') : '';
-  // F3: no text over the burning field — only the rising question until the burn-out ends; the
-  // answer (and «Writing an answer…») appears once the thread is on its solid ground again.
-  const messages = chat ? (leavingHere ? chat.messages.slice(0, 1) : chat.messages) : [];
-
+  const messages = chat?.messages ?? [];
   const last = messages.at(-1);
   const lastQuestion = [...messages].reverse().find((message) => message.role === 'user');
   const branchLast = last && !readOnly && !activeWorking && !busy[last.id] ? () => void branchFrom(last) : undefined;
@@ -452,7 +386,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
       hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
         part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}>{(capabilities) => (
-    <section ref={scopeRef} className="kb-center" data-home={!currentId || undefined} data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
+    <section ref={scopeRef} className={currentId ? 'kb-center ch' : 'kb-center'} data-head="shown"  data-home={!currentId || undefined} data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
       hidden={hidden} {...attachments.paneHandlers}>
       <SelectionProvider chatId={currentId}>
       {tabsHost && tabItems.length > 0 && createPortal(
@@ -466,7 +400,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
               onClose={closeTab}
             />
         , tabsHost)}
-      <header className={!currentId ? 'kb-visually-hidden' : 'kb-head kb-head--chat'}>
+      <header className={!currentId ? 'kb-visually-hidden' : 'ch-head'}>
         {renaming && chat ? (
           <>
             <RenameForm title={chat.title} onCancel={() => setRenaming(false)} onSave={async (next) => {
@@ -479,37 +413,30 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           </>
         ) : (
           <>
-            <h1 className="kb-head__title" ref={titleRef} tabIndex={-1}>
+            <div className="ch-head__t"><h2 ref={titleRef} tabIndex={-1}>
               {currentId && (activeWorking || activeWaiting) && <i
                 className={`kb-chattabs__dot kb-chattabs__dot--${activeWaiting ? 'waiting' : 'working'}`}
                 aria-label={activeWaiting ? 'Waiting for you' : 'Working'} />}{title}
-            </h1>
-            {chat && messages.length > 0 && <span className="kb-chat-meta">
+            </h2>
+            {chat && messages.length > 0 && <span className="ch-meta">
               {dayLabel(chat.updated_at)}, {new Date(chat.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
               {' · '}{replyIds.length} {replyIds.length === 1 ? 'answer' : 'answers'}
             </span>}
-            <span className="kb-head__spacer" />
+            </div>
           </>
         )}
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
-        {last && <IconButton icon="search" label="Find in chat" active={find.isOpen} aria-pressed={find.isOpen}
-          onClick={find.isOpen ? find.close : find.open} />}
+        {last && <button className="ib" aria-label="Find in chat" title="Find in chat" aria-pressed={find.isOpen}
+          onClick={find.isOpen ? find.close : find.open}><PaperIcon name="search" /></button>}
         {chat && <ChatOverviewButton chatId={chat.id} />}
-        {branchLast && <IconButton icon="branch" label="Branch chat" onClick={branchLast} />}
-        {summary && <ShareButton label="Share chat" text={async () => {
-          const result = await chats.getState().exportChat(summary.id);
-          if (!result.ok) { throw new Error(result.error); }
-          return result.value.content;
-        }} />}
+        {branchLast && <button className="ib" aria-label="Branch chat" title="Branch chat" onClick={branchLast}><PaperIcon name="git-branch" /></button>}
         {summary && <ChatMenu onFind={last ? find.open : undefined} onBranch={branchLast} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
       <div className="kb-chat__workspace">
-      <DitherStage className="kb-chat__stage" paper={!currentId} show={showField} leaving={leavingHere} active={!hidden} reduced={fieldStill} calm={fieldCalm}>
-      {showBackdrop && <ChatBackdrop working={activeWorking} active={!hidden} reduced={reduced} />}
-      <div className="kb-chat__scroll" ref={scrollRef} role="log" aria-label="Conversation" aria-live="off"
-        data-anchors="true" tabIndex={currentId ? 0 : undefined}>
+      <div className="ch-scroll" ref={scrollRef} role="log" aria-label="Conversation" aria-live="off"
+        data-anchors="true" tabIndex={currentId ? 0 : undefined}><div className="ch-col">
         {currentId && open?.load === 'loading' && !chat && <div className="kb-chat__wait"><Spinner label="Opening the chat" /></div>}
         {currentId && open?.load === 'error' && !chat && (
           <Banner tone="error" title="Couldn’t open this chat."
@@ -517,21 +444,14 @@ export function ChatView({ hidden }: { hidden: boolean }) {
             {open.error}
           </Banner>
         )}
-        {chat && messages.length > 0 && (
-          <header className="kb-chat-hero">
-            <div aria-hidden="true">{chat.title}</div>
-            <span>{dayLabel(chat.updated_at)} · {replyIds.length} {replyIds.length === 1 ? 'answer' : 'answers'}
-              {chat.archived && ' · Archived'}</span>
-          </header>
-        )}
-        {parent && <p className="kb-chat-lineage">Branched from{' '}
+        {parent && <p className="ch-lineage">Branched from{' '}
           <button type="button" onClick={() => chats.getState().open(parent.id)}>{parent.title}</button>{' '}
           after message {parent.seq}. The original is untouched.</p>}
         {chat && open?.bbOlder && <Button size="sm" onClick={() => {
           void chats.getState().loadOlder?.(chat.id).then((reply) => { if (!reply.ok) { setNotice(reply.error); } });
         }}>Load earlier messages</Button>}
         {chat && chat.messages.length > 0 && (
-          <div className={`kb-chat__messages${enter}`}>
+          <div className="turn">
             {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={readOnly ? undefined : {
               ...questionActions(m), canEdit: !native, onBranch: native || lastQuestion !== m ? () => void branchFrom(m) : undefined,
               onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
@@ -561,18 +481,10 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           </div>
         )}
       </div>
-      {/* Stage 6 B2 GradualBlur: soft edges under the title bar and above the composer (only over a thread). */}
-      <ScrollEdges scrollRef={scrollRef} show={showBackdrop} />
-      {/* B1 (decision 04): the dot column — one dot per model answer, the active one a longer
-          dash; a click jumps to that answer and takes the thread off the streaming bottom. While
-          the find panel is open A4 owns the viewport, so the click does nothing until it closes. */}
+      </div>
       <ReplyAnchorRail ids={anchors.state.ids} activeId={anchors.state.activeId}
         onGoToReply={(id) => { if (!find.isOpen) { anchors.goToReply(id); } }} />
-      {/* B1 (decision 04 §4): back to the newest message — only once the user left the bottom;
-          its landing's scroll event re-sticks streaming (the explicit return, not a forced pull). */}
-      <ReturnToLatest visible={!find.isOpen && anchors.state.showReturn} onReturn={anchors.returnToLatest} />
       <FindInChatPanel find={find} history={historySearch} />
-      </DitherStage>
       {discussFinding && !discussFinding.material_id && (
         <DiscussPaperBar
           finding={discussFinding}
@@ -588,7 +500,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       {chat?.archived && open?.bbSource !== 'archive' ? <ChatMenu chat={chat} dock onNotice={setNotice} />
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
-      ) : <Composer onBranch={branchLast} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+      ) : <Composer onLatest={find.isOpen ? undefined : anchors.returnToLatest} onBranch={branchLast} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
         placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : undefined)} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>

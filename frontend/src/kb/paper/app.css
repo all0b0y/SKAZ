@@ -40,3 +40,14 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .sd-head[data-selection-active] h2 { display: none; }
 .sd-cell { min-width: 0; }
 .sd-row { --kb-sel-gap: 9px; }
+
+.kb-center.ch { position: absolute; display: grid; }
+.ch > .kb-chat__workspace { display: contents; }
+.ch .ch-scroll { min-width: 0; }
+.ch .ch-head:focus-within { transform: none; opacity: 1; pointer-events: auto; }
+.ch > .kb-notice { position: absolute; top: 56px; z-index: 6; }
+
+.turn > .msg--asst:last-child .msg__row { opacity: 1; }
+.src { max-width: 100%; }
+.src > span:first-of-type { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.src > .m { flex: none; }

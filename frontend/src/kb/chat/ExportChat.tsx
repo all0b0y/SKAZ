@@ -50,18 +50,18 @@ export function ExportChat({ chatId, onClose, onNotice }: {
     <Modal open onClose={() => { if (!busy) { onClose(); } }} title="Export chat" className="kb-confirm">
       <div className="kb-confirm__body">
         <p>Citations stay linked to the sources, so the export reads on its own.</p>
-        <div className="kb-chat-export" role="radiogroup" aria-label="Export format">
+        <div className="dlg-add" role="radiogroup" aria-label="Export format">
           {formats.map(([value, title, hint]) => (
-            <label key={value}>
+            <label className="dlg-add__row" key={value}>
               <input type="radio" name="format" checked={format === value} disabled={Boolean(busy)}
                 onChange={() => { setError(''); setFormat(value); }} />
-              <span><b>{title}</b><small>{hint}</small></span>
+              <span className="t"><b>{title}</b><small>{hint}</small></span>
             </label>
           ))}
         </div>
         {error && <p role="alert">{error}</p>}
       </div>
-      <footer className="kb-confirm__foot">
+      <footer className="dialog__foot">
         <Button variant="quiet" disabled={Boolean(busy)} onClick={onClose}>Cancel</Button>
         <Button icon="copy" busy={busy === 'copy'} disabled={Boolean(busy)} onClick={() => void run('copy')}>Copy</Button>
         <Button icon="export" variant="fill" busy={busy === 'download'} disabled={Boolean(busy)}

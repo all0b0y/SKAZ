@@ -172,7 +172,7 @@ export function CitationTrigger({ title, label, className, number, readerKey, sc
   );
 }
 
-function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean }) {
+function SourceTrigger({ entry, quotes, row = false, chat = false }: { entry: SourceEntry; quotes: Array<KbCitation>; row?: boolean; chat?: boolean }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   const open = useOpenDocument();
   const { chats } = useServices();
@@ -180,7 +180,7 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
   const label = `Source ${entry.n}: ${entry.title}${entry.available ? '' : ' (no longer available)'}`;
   return (
     <CitationTrigger title={entry.title} label={label} number={entry.n} readerKey={entry.key}
-      className={`${row ? 'kb-srcs__item' : 'kb-cn'}${entry.available ? '' : ' is-gone'}`}
+      className={`${chat ? 'src' : row ? 'kb-srcs__item' : 'kb-cite'}${entry.available ? '' : ' is-gone'}`}
       triggerRef={ref}
       preview={(
         <SourcePopup entry={entry} quotes={quotes} titleId={titleId} onOpen={(c) => {
@@ -198,7 +198,7 @@ function SourceTrigger({ entry, quotes, row = false }: { entry: SourceEntry; quo
           });
         }} />
       )}>
-      {row ? (
+      {chat ? <><b>{entry.n}</b><span>{entry.title}</span><span className="m">{quotes[0] && where(quotes[0])}</span></> : row ? (
         <>
           <b className="kb-srcs__n">{entry.n}</b>
           <Icon name={entry.recording ? 'play' : 'pdf'} size={12} />
@@ -261,4 +261,10 @@ export function FoldedSourcesRow({ index, foldKey }: { index: SourceIndex; foldK
       )}
     </div>
   );
+}
+
+export function ChatSources({ index }: { index: SourceIndex }) {
+  return index.list.length ? <div className="srcs" role="group" aria-label="Sources">
+    {index.list.map(entry => <SourceTrigger key={entry.key} entry={entry} quotes={entry.quotes} row chat />)}
+  </div> : null;
 }

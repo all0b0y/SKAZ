@@ -86,36 +86,6 @@
 .kb-chat-export small { display: block; color: var(--kb-muted); font-size: var(--t-sm); }
 
 /* ---- Centre: chat ---- */
-.kb-center[data-chat-text-size] { --kb-chat-measure: calc(32 * var(--kb-chat-text)); }
-.kb-chat-hero {
-  width: min(calc(100% - 44px), var(--kb-chat-measure));
-  margin: var(--kb-sp-24) auto 0;
-  color: var(--kb-muted);
-  font-size: var(--t-sm);
-}
-.kb-chat-hero > div {
-  color: var(--kb-text);
-  font: 700 clamp(30px, 2.6vw, 40px)/1.08 var(--kb-font-display);
-  letter-spacing: -.028em;
-  margin-bottom: var(--kb-sp-8);
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-.kb-chat-lineage {
-  width: min(var(--kb-chat-measure), calc(100% - 44px));
-  margin: var(--kb-sp-16) auto 0;
-  color: var(--kb-muted);
-  font-size: var(--t-sm);
-}
-.kb-chat-lineage button { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
-.kb-head--chat { gap: var(--kb-sp-8); }
-.kb-chat-meta {
-  min-width: 0; flex-shrink: 2; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
-  font-size: var(--t-xs); color: var(--kb-muted);
-}
-@container (max-width: 700px) { .kb-chat-meta { display: none; } }
-.kb-head--chat .kb-head__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-head__count { color: var(--kb-muted); font-weight: 400; font-family: var(--kb-font); font-size: var(--t-base); margin-left: var(--kb-sp-4); }
 .kb-tag--static { height: 20px; padding: 0 var(--kb-sp-8); font-size: var(--t-xs); gap: var(--kb-sp-4); color: var(--kb-text); flex: none; }
 .kb-notice {
@@ -126,90 +96,12 @@
   font-size: var(--t-sm);
   flex: none;
 }
-.kb-chat__scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
-.kb-chat__messages { display: flex; flex-direction: column; gap: var(--kb-sp-14); padding: var(--kb-sp-16) var(--kb-sp-22) var(--kb-sp-20); width: 100%; }
-/* Answers keep a readable line length; the question sits at the right edge (v39). The chat backdrop
-   keeps this column clear: change fx/backdrop CHAT_COLUMN with the 22 px padding or the 760 px. */
-.kb-msg--assistant > * { max-width: 760px; }
 .kb-chat__wait { display: flex; justify-content: center; padding: var(--kb-sp-32); }
-.kb-chat__scroll > .kb-banner { margin: var(--kb-sp-16) var(--kb-sp-22); }
-
-/*
- * FX (FX-EFFECTS-SPEC Batch A): the 1-bit dither field behind an empty chat. Decorative only — the
- * canvas is aria-hidden, carries no text, and every word sits on the solid plate below it.
- * The base `.kb-fx` rules live in fx/fx.css.
- */
-.kb-chat__stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
-/* The conversation is positioned so it paints above the canvas (DOM order, no z-index needed). */
-.kb-chat__stage > .kb-chat__scroll { position: relative; }
-/* While the first question rises, the thread is no scroll container: the bubble's 260 px offset
-   neither adds scroll height nor gets chased by the stick-to-bottom scroll; it emerges from the edge. */
-.kb-chat__stage[data-fx='leaving'] > .kb-chat__scroll { overflow: clip; }
-.kb-fx-field { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.kb-chat__stage[data-interactive='true'] { cursor: crosshair; }
-/* Reduced motion: the still frame just fades out with the first message (≤ 200 ms). */
-.kb-chat__stage[data-still='true'] .kb-fx-field { transition: opacity 200ms linear; }
-.kb-chat__stage[data-still='true'][data-fx='leaving'] .kb-fx-field { opacity: 0; }
-/*
- * CHAT-BACKDROP-SPEC: behind a chat with messages, three faint dither patches that move only while
- * the agent writes (fx/backdrop). It fills the stage (not the scroll content), so it stays put while
- * the thread scrolls; the thread paints above it. It fades in when the empty field has burnt out.
- * Its «keep text clear» column follows .kb-chat__messages / .kb-msg--assistant below (CHAT_COLUMN).
- */
-.kb-chat__backdrop { position: absolute; inset: 0; pointer-events: none; animation: kb-fx-fade 600ms ease both; }
-/* Keep motion at the margins and leave the reading column plain. */
-.kb-fx-backdrop {
-  width: 100%; height: 100%; opacity: .08;
-  mask-image: linear-gradient(to right, black, transparent 20%, transparent 80%, black);
-}
-.kb-chat__backdrop[data-working] .kb-fx-backdrop { opacity: .22; }
-.kb-center[data-chat-text-size] .kb-chat__messages {
-  width: min(100%, calc(var(--kb-chat-measure) + 2 * var(--kb-sp-22)));
-}
-/* The first question rises from the composer into the thread while the field burns out. */
-.kb-chat__messages--enter > .kb-msg--user:first-child { animation: kb-fx-up 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.kb-chat__messages--fade > .kb-msg--user:first-child { animation: kb-fx-fade 200ms linear both; }
-@keyframes kb-fx-up { from { transform: translateY(260px); opacity: 0; } 35% { opacity: 1; } to { transform: none; opacity: 1; } }
-@keyframes kb-fx-fade { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  .kb-chat__backdrop { animation-duration: 200ms; }
-  .kb-chat__messages--enter > .kb-msg--user:first-child { animation: kb-fx-fade 200ms linear both; }
-}
-/*
- * Stage 6 B2 — GradualBlur (decision 30, demo motion-v1 B2; chat/ScrollEdges.tsx): the thread fades and
- * softly blurs under the title bar and above the composer. Four stacked backdrop blurs (0.5/1/2/4 px),
- * each masked to a shorter band, plus a pane-tone fade; 44 px. Each edge hides at its scroll end with a
- * 0.16 s fade (instant at motion «off», where transitions are off). Never takes the pointer.
- */
-.kb-edge { position: absolute; left: 0; right: 0; height: 44px; pointer-events: none; z-index: 2; transition: opacity 0.16s ease; }
-.kb-edge[data-on='false'] { opacity: 0; }
-.kb-edge--top { top: 0; }
-.kb-edge--bottom { bottom: 0; }
-.kb-edge__blur { position: absolute; inset: 0; }
-.kb-edge__blur--1 { backdrop-filter: blur(0.5px); --kb-edge-from: 70%; --kb-edge-to: 100%; }
-.kb-edge__blur--2 { backdrop-filter: blur(1px); --kb-edge-from: 48%; --kb-edge-to: 78%; }
-.kb-edge__blur--3 { backdrop-filter: blur(2px); --kb-edge-from: 26%; --kb-edge-to: 56%; }
-.kb-edge__blur--4 { backdrop-filter: blur(4px); --kb-edge-from: 4%; --kb-edge-to: 34%; }
-.kb-edge--top .kb-edge__blur { -webkit-mask-image: linear-gradient(to bottom, black var(--kb-edge-from), transparent var(--kb-edge-to)); mask-image: linear-gradient(to bottom, black var(--kb-edge-from), transparent var(--kb-edge-to)); }
-.kb-edge--bottom .kb-edge__blur { -webkit-mask-image: linear-gradient(to top, black var(--kb-edge-from), transparent var(--kb-edge-to)); mask-image: linear-gradient(to top, black var(--kb-edge-from), transparent var(--kb-edge-to)); }
-.kb-edge::after { content: ''; position: absolute; inset: 0; opacity: 0.75; }
-.kb-edge--top::after { background: linear-gradient(to bottom, var(--kb-pane), color-mix(in srgb, var(--kb-pane) 0%, transparent)); }
-.kb-edge--bottom::after { background: linear-gradient(to top, var(--kb-pane), color-mix(in srgb, var(--kb-pane) 0%, transparent)); }
-
 /* «Connecting nodes» beside «Writing an answer…» (FX §7). */
 .kb-msg__think { width: 84px; height: 16px; flex: none; }
 
 .kb-msg { display: flex; flex-direction: column; min-width: 0; }
-.kb-msg--user { align-items: flex-end; }
-.kb-msg__bubble {
-  max-width: 88%;
-  padding: var(--kb-sp-8) var(--kb-sp-12);
-  border-radius: var(--kb-r-lg);
-  background: var(--kb-accent-soft);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+.q { overflow-wrap: anywhere; white-space: pre-wrap; }
 .kb-msg__attach { display: inline-flex; align-items: center; gap: var(--kb-sp-4); margin-top: var(--kb-sp-4); color: var(--kb-muted); font-size: var(--t-xs); }
 
 /* A local type scale, independent of the interface tokens. M matches the standard chat at rest. */

@@ -41,19 +41,19 @@ export function WikiFixCard({ chatId, part }: { chatId: string; part: KbWikiFixP
   if (dismissed && fix.status === 'proposed') { return null; }
   const openPage = fix.available ? () => open(pageRef(fix.page, fix.block_id)) : undefined;
   return (
-    <section className="kb-wikifix" aria-label={`Wiki fix: ${fix.page.title}`} data-status={fix.status}>
-      <div className="kb-wikifix__head">
-        <span>Wiki</span>
+    <section className="x-note" aria-label={`Wiki fix: ${fix.page.title}`} data-status={fix.status}>
+      <div className="x-note__l">
+        <span className="x-note__k">Wiki</span>
         {openPage ? (
           <button type="button" className="kb-wikifix__page" onClick={openPage} aria-label={`Wiki · ${fix.page.title}`}>A change to «{fix.page.title}»</button>
         ) : <span>A change to «{fix.page.title}»</span>}
       </div>
       {fix.reason && <p className="kb-wikifix__why">{fix.reason}</p>}
-      <div className="kb-wikifix__diff" role="group" aria-label="Before and after">
-        {fix.status !== 'applied' && <div className="kb-wikifix__was"><span className="kb-visually-hidden">Was</span><del>{fix.before}</del></div>}
-        <div className="kb-wikifix__now"><span className="kb-visually-hidden">Now</span><ins>{fix.after}</ins></div>
+      <div style={{ display: "contents" }} role="group" aria-label="Before and after">
+        {fix.status !== 'applied' && <div className="x-note__was"><span className="kb-visually-hidden">Was</span><del>{fix.before}</del></div>}
+        <div className="x-note__now"><span className="kb-visually-hidden">Now</span>{fix.after}</div>
       </div>
-      <div className="kb-wikifix__foot">
+      <div className="x-note__acts">
         {fix.status === 'proposed' && fix.available && (
           <>
             <Button size="sm" variant="fill" busy={busy} onClick={() => void apply()}>Apply</Button>

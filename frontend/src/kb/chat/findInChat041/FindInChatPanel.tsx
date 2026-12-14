@@ -14,11 +14,11 @@ export function FindInChatPanel({ find, history }: {
   const historyMessage = history?.incomplete ? (history.failed ? 'Search incomplete' : 'Searching earlier messages…') : '';
   const matchSummary = count ? `Match ${position} of ${count}` : find.query.trim() && !historyMessage ? 'No matches' : '';
   return (
-    <div className="kb-find-chat" role="search" aria-label="Find in this chat">
+    <div className="ch-find" role="search" aria-label="Find in this chat">
       <Icon name="search" size={14} className="kb-find-chat__icon" />
       <input
         ref={find.inputRef}
-        className="kb-find-chat__input"
+        type="text"
         aria-label="Text to find in this chat"
         placeholder="Find in this chat"
         value={find.query}
@@ -31,7 +31,7 @@ export function FindInChatPanel({ find, history }: {
           find.move(event.shiftKey ? -1 : 1);
         }}
       />
-      <span className="kb-find-chat__count" role="status" aria-atomic="true">
+      <span className="ch-find__n tnum" role="status" aria-atomic="true">
         <span aria-hidden="true" title={historyMessage || undefined}>{position} / {count}{history?.incomplete && (history.failed ? '?' : '+')}</span>
         <span className="kb-visually-hidden">
           {[matchSummary, historyMessage].filter(Boolean).join('. ')}

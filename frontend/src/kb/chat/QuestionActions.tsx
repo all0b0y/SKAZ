@@ -50,7 +50,7 @@ export function QuestionActionsRow({ text, actions, onEdit }: { text: string; ac
   const [copyPlay, replayCopy] = useIconPlay();
   const [resendPlay, replayResend] = useIconPlay();
   return (
-    <div className="kb-msg__actions kb-msg__actions--user" role="group" aria-label="Message actions">
+    <div className="msg__acts" role="group" aria-label="Message actions">
       <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy question'} size="sm"
         onClick={() => {
           void copyToClipboard(text).then((ok) => {

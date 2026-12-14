@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { useId, useRef, useState } from 'react';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { Button, IconButton, Menu, Modal } from '../ui';
@@ -52,14 +53,15 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
 
   return (
     <>
-      {dock ? <div className="kb-chat-archive">
-        <span><b>This chat is archived</b><small>It stays in search. Restore it to keep asking.</small></span>
+      {dock ? <div className="ch-dock"><div className="arch"><PaperIcon name="archive" />
+        <span className="t"><b>This chat is archived</b><small>It stays in search. Restore it to keep asking.</small></span>
         {!native && <Button size="sm" onClick={() => { setKeepExperience(true); setConfirm(true); }}>Delete</Button>}
         <Button size="sm" variant="fill" busy={busy} onClick={() => void toggleArchive()}>Restore</Button>
-      </div> : <>
+      </div></div> : <>
+      {onRename && size === 'md' && <button className="ib" title="Export" aria-label="Export" onClick={() => setExporting(true)}><PaperIcon name="share" /></button>}
       <IconButton ref={anchor} icon="more" label={`More for “${chat.title}”`} size={size} aria-haspopup="menu" aria-expanded={menu}
         onClick={() => setMenu((v) => !v)} />
-      <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Chat actions" className="kb-reader-menu" items={[
+      <Menu open={menu} onClose={() => setMenu(false)} anchorRef={anchor} label="Chat actions" items={[
         {
           id: 'pin', label: chat.pinned ? 'Unpin' : 'Pin', icon: chat.pinned ? 'unpin' : 'pin',
           onSelect: () => {

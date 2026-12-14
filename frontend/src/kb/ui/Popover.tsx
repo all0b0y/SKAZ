@@ -453,7 +453,7 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
             role="menuitem"
             tabIndex={-1}
             aria-disabled={item.disabled || undefined}
-            className={`kb-menu__item${item.danger ? ' is-danger' : ''}`}
+            className={`mi kb-menu__item${item.danger ? ' danger is-danger' : ''}`}
             onClick={() => {
               if (item.disabled) {
                 return;
@@ -464,8 +464,7 @@ export function Menu({ open, onClose, anchorRef, label, items, placement = 'bott
             }}
           >
             {item.icon && <Icon name={item.icon} size={14} />}
-            <span className="kb-menu__label">{item.label}</span>
-            {item.note && <span className="kb-menu__note">{item.note}</span>}
+            <span className="t">{item.label}{item.note && <small>{item.note}</small>}</span>
           </button>
         ))}
       </div>

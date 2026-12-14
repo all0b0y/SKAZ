@@ -18,7 +18,7 @@ function isElement(node: Node): node is Element {
 function readMessageRuns(message: HTMLElement): Array<RenderedChatTextRun> {
   const view = message.ownerDocument.defaultView;
   if (!view) { return []; }
-  const body = message.querySelector<HTMLElement>(':scope > :is(.kb-msg__bubble, .kb-msg__body)');
+  const body = message.querySelector<HTMLElement>(':scope > :is(.q, .kb-msg__body)');
   if (!body || message.closest('[hidden]') || view.getComputedStyle(message).display === 'none') { return []; }
   const messageId = message.dataset.messageId;
   if (messageId === undefined) { return []; }

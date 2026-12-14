@@ -148,7 +148,8 @@ export function useAgentChoice(chatId: string | null): AgentChoice | null {
  * Message field (v3/v4/v21/v39): text with @-mention and quote tokens, "+" attachments, agent +
  * model + effort, dictation, send/stop. Height grows like text up to five lines, then scrolls.
  */
-export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, onBranch }: {
+export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, onLatest, onBranch }: {
+  onLatest?: () => void;
   onBranch?: () => void;
   chatId: string | null;
   placeholder?: string;
@@ -975,7 +976,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       {!chatId && paneActive && <HomeSheet />}
       <div ref={composerRef} className={chatId ? 'cmp' : 'cmp cmp--home'}
         data-state={stopMessage ? 'running' : canSend ? queueWhileWorking ? 'queue' : 'draft' : 'idle'} data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
-        {nativeThread && paneActive && chatId &&
+        {chatId && onLatest && <button type="button" className="cmp-latest cmp-latest--pill" aria-label="Back to latest answer" onClick={onLatest}><PaperIcon name="arrow-down" /></button>}
+          {nativeThread && paneActive && chatId &&
           <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
         {canEdit && mentionDrop.overlay}
         {pinned && <div className="kb-pickbar" role="group" aria-label="Asking about a selection">
@@ -1071,6 +1073,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               services.composer.getState().push(items.map((ref) => ({ kind: 'mention', ref })));
             }} />
           <ChatSearchButton focus={focus} />
+          {chatId && onLatest && <button type="button" className="cmp-latest cmp-latest--bar" aria-label="Back to latest answer" onClick={onLatest}><PaperIcon name="arrow-down" /></button>}
           {paneActive && <ChatSkills key={chatId} chatId={nativeThread ? chatId : null} />}
           <span className="sp" />
           {dictation.phase === 'recording' && (
