@@ -381,10 +381,6 @@ button.kb-chip:active { background: var(--kb-accent-press); }
   flex-direction: column;
   max-width: calc(100vw - 48px);
   max-height: calc(100vh - 48px);
-  background: var(--kb-pane);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-xl);
-  box-shadow: var(--kb-shadow-pop);
   overflow: hidden;
   pointer-events: auto;
 }
@@ -407,17 +403,6 @@ button.kb-chip:active { background: var(--kb-accent-press); }
   letter-spacing: -0.01em;
 }
 
-.kb-popover {
-  position: fixed;
-  z-index: 60;
-  min-width: 180px;
-  max-width: 320px;
-  padding: var(--kb-sp-6);
-  background: var(--kb-pane);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-lg);
-  box-shadow: var(--kb-shadow-pop);
-}
 .kb-popover:focus-visible { outline: none; }
 .kb-menu__list { display: flex; flex-direction: column; gap: 1px; }
 .kb-menu__item {

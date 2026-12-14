@@ -1,3 +1,4 @@
+import { morphDialog } from '../paper/morph.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -73,13 +74,16 @@ function RememberModalOpener({ open, remember }: { open: boolean; remember: (tar
 
 function ModalLayer({
   onClose, title, bare = false, children, className, initialFocusRef, scrim = 'normal',
-  dismissOnScrim = true, dismissOnEscape = true, testId, pane, initialFocus = 'first', followThrough = false,
+  dismissOnScrim = true, dismissOnEscape = true, testId, pane, initialFocus = 'first',
 }: ModalProps) {
   const level = useMotionLevel();
   const titleId = useId();
   const present = useIsPresent();
   const layerRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (level === 'full') { morphDialog(dialogRef.current, present); }
+  }, [present, level]);
   const onCloseRef = useRef(onClose);
   useLayoutEffect(() => { onCloseRef.current = onClose; }, [onClose]);
 
@@ -199,14 +203,13 @@ function ModalLayer({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`kb-modal${className ? ` ${className}` : ''}`}
+        className={`dialog kb-modal${className ? ` ${className}` : ''}`}
         data-testid={testId}
         data-pane={pane}
         onKeyDown={onKeyDown}
-        initial={level === 'off' ? false : { opacity: 0, scale: level === 'full' ? 0.97 : 1, y: level === 'full' ? 8 : 0 }}
-        animate={{ opacity: 1, scale: 1, y: 0, transition: level === 'off' ? { duration: 0 }
-          : followThrough && level === 'full' ? { type: 'spring', visualDuration: 0.26, bounce: 0.22 } : SPRING_LARGE }}
-        exit={{ opacity: 0, scale: level === 'full' ? 0.98 : 1, transition: level === 'off' ? { duration: 0 } : EXIT }}
+        initial={level === 'calm' ? { opacity: 0 } : false}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0, transition: { duration: level === 'off' ? 0 : .2 } }}
       >
         {bare ? (
           <h2 id={titleId} className="kb-visually-hidden">{title}</h2>

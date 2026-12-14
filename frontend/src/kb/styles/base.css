@@ -46,7 +46,7 @@ html[data-kb-ui] *::after {
   padding: 0;
   margin: 0;
   cursor: pointer;
-  text-align: inherit;
+
 }
 
 :where(html[data-kb-ui]) :where(button[aria-disabled='true'], button:disabled) {

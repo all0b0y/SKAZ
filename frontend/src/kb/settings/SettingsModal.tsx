@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { ManageAgent } from './ManageAgent';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
+import { AnimalPicker } from '../home/Animals';
 import { Banner, Button, Icon, PathText, Segmented } from '../ui';
 import { useAgents, usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
@@ -130,6 +131,7 @@ function RowControl({ row }: { row: RowDef }) {
     case 'base': return <BaseRow />;
     case 'accent': return <AccentRow />;
     case 'density': return <DensityRow />;
+    case 'animals': return <AnimalPicker settings />;
     case 'motion': return <MotionRow />;
     case 'sounds': return <SoundsRow />;
     case 'log':

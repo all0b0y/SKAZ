@@ -9,7 +9,7 @@ let running: ViewTransition | undefined;
 
 export function transition(update: () => void, type = 'swap') {
   const root = document.documentElement;
-  if (root.dataset.motion !== 'full' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+  if (document.querySelector<HTMLElement>('.kb-app')?.dataset.motion !== 'full' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
       typeof document.startViewTransition !== 'function' || document.hidden || running) {
     update();
     return Promise.resolve();

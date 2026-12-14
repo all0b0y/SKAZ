@@ -171,7 +171,8 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
       pending.finish();
       if (!chatId) {
         options.onDraftChatCreated?.(sent.chatId);
-        if (activate) { store.getState().open(sent.chatId); }
+        if (activate && options.launch) { await options.launch(() => store.getState().open(sent.chatId)); }
+        else if (activate) { store.getState().open(sent.chatId); }
         else if (!options.deferOpen) {
           store.setState((next) => next.allTabsClosed || next.openTabIds.includes(sent.chatId) ? {} : { openTabIds: [...next.openTabIds, sent.chatId] });
         }

@@ -33,19 +33,8 @@
 .kb-sites__problem { margin: 0; font-size: var(--t-xs); color: var(--kb-danger); }
 
 /* ---- the message field's «Search & sources» button and panel ------------------------------- */
-.kb-sbtn {
-  display: inline-flex; align-items: center; gap: var(--kb-sp-6); height: 28px; padding: 0 var(--kb-sp-6); border-radius: var(--kb-r-sm);
-  color: var(--kb-muted); font-size: var(--t-sm); white-space: nowrap;
-}
 /* No highlight (N7 v2): the feedback is the globe turning once. */
-.kb-sbtn:hover { color: var(--kb-text); }
-.kb-sbtn[data-narrowed] { background: var(--kb-accent-soft); border-radius: var(--kb-r-pill); }
-.kb-sbtn[data-narrowed] .kb-sbtn__label { font-weight: 600; }
-.kb-sbtn:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 1px; }
-.kb-sbtn__label { color: var(--kb-text); overflow: hidden; text-overflow: ellipsis; }
-.kb-sbtn:has(.kb-sbtn__label) { min-width: 36px; }
 @media (max-width: 680px) {
-  .kb-sbtn:has(.kb-sbtn__label) { color: var(--kb-fx-accent); }
 }
 
 .kb-spanel {

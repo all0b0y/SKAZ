@@ -129,6 +129,7 @@ export const ROWS: ReadonlyArray<RowDef> = [
   { id: 'text-size', section: 'look', group: 'Look', label: 'Text size', keywords: 'font scale zoom' },
   { id: 'chat-text-size', section: 'look', group: 'Look', label: 'Chat text size', hint: 'Messages, replies and the message field', keywords: 'font scale zoom composer draft chat' },
   { id: 'density', section: 'look', group: 'Look', label: 'Density', hint: 'Spacing, row height and reading line height', keywords: 'compact spacious comfortable spacing padding rows appearance preset' },
+  { id: 'animals', section: 'look', group: 'Motion & sound', label: 'Animals', keywords: 'butterflies moths koi animals' },
   { id: 'motion', section: 'look', group: 'Motion & sound', label: 'Motion', hint: 'Off also stops transitions. The system’s Reduce motion always wins', keywords: 'animation animations reduce reduced calm transitions effects appearance preset' },
   { id: 'sounds', section: 'look', group: 'Motion & sound', label: 'Sounds', hint: 'Answer ready, import done, errors. Never while recording the computer’s sound', keywords: 'sound sounds audio notification chime appearance' },
   { id: 'ui-language', section: 'look', group: '', label: 'Interface language', hint: 'Answer and wiki language are set separately', keywords: 'english' },

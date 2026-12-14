@@ -212,25 +212,6 @@ tr[data-sel-id]:focus-within > td:first-child { box-shadow: inset 2px 0 0 var(--
 .kb-composer-drop.is-off { border-color: var(--kb-muted); color: var(--kb-muted); }
 
 /* Toast. */
-.kb-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 20px;
-  translate: -50% 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  gap: var(--kb-sp-10);
-  max-width: min(560px, calc(100vw - 32px));
-  padding: var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-14);
-  background: var(--kb-fill);
-  color: var(--kb-on-fill);
-  border-radius: var(--kb-r-md);
-  box-shadow: var(--kb-shadow-pop);
-  font-size: var(--t-sm);
-}
-/* FX «Stippling»: the arrival shimmer lives OUTSIDE the toast, left of its edge, so it never meets the text. */
-.kb-fx-stip--toast { position: absolute; right: 100%; top: -20px; width: 40px; height: calc(100% + 40px); pointer-events: none; }
 .kb-toast__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-toast__action, .kb-toast__close {
   border: 0;

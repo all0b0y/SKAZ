@@ -1,3 +1,4 @@
+import { Dropdown } from '../paper/Dropdown';
 import { PaperIcon } from '../paper/Icon';
 import { FolderSelect, useFolderDirectory, useFolderById } from '../library/folderDirectory';
 import { PageControls } from '../ui/cursorPage';
@@ -89,13 +90,9 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
       <label className="kb-recmenu__row">
         <Icon name="mic" size={14} />
         <span className="kb-recmenu__label">Microphone</span>
-        <span className="kb-select kb-select--grow">
-          <select value={options.deviceId} onChange={(e) => void set({ deviceId: e.target.value })} aria-label="Microphone">
-            <option value="">System default microphone</option>
-            {(devices ?? []).map((d, i) => <option key={d.deviceId || i} value={d.deviceId}>{d.label || `Microphone ${i + 1}`}</option>)}
-          </select>
-          <Icon name="chevronDown" size={12} className="kb-select__chev" />
-        </span>
+        <Dropdown label="Microphone" value={options.deviceId} onChange={(deviceId) => void set({ deviceId })}
+          options={[{ value: '', label: 'System default microphone' }, ...(devices ?? []).map((d, i) =>
+            ({ value: d.deviceId, label: d.label || `Microphone ${i + 1}` }))]} />
       </label>
       <div className="kb-recmenu__row">
         <Icon name="system" size={14} />

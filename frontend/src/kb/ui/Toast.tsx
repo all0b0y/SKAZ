@@ -1,3 +1,4 @@
+import { morphToast } from '../paper/morph.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -5,7 +6,6 @@ import { AnimatePresence, m } from 'motion/react';
 import { Icon } from './Icon';
 import { EXIT, SPRING_SMALL } from './motion';
 import { useMotionLevel } from './motionLevel';
-import { ToastStipple } from '../fx/stipple';
 
 export interface ToastData {
   /** A new id restarts the timer even with the same text. */
@@ -33,6 +33,10 @@ const COUNTDOWN_TICK_MS = 250;
  */
 export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: () => void }) {
   const level = useMotionLevel();
+  const toastBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (level === 'full' && toast) { morphToast(toastBox.current); }
+  }, [level, toast?.id]);
   const onCloseRef = useRef(onClose);
   useLayoutEffect(() => { onCloseRef.current = onClose; }, [onClose]);
   const toastId = toast?.id ?? null;
@@ -141,8 +145,8 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
   return createPortal(
     <AnimatePresence>
       {toast && (
-        <m.div key={toast.id} role="status" aria-live="polite"
-          className={`kb-toast${toast.tone === 'problem' ? ' kb-toast--problem' : ''}${held ? ' is-held' : ''}`}
+        <m.div ref={toastBox} key={toast.id} role="status" aria-live="polite"
+          className={`toast kb-toast${level === 'full' && typeof Element.prototype.animate === 'function' ? ' t49' : ''}${toast.tone === 'problem' ? ' kb-toast--problem' : ''}${held ? ' is-held' : ''}`}
           data-testid="toast"
           onMouseEnter={() => hold(toast.id, 'pointer', true)}
           onMouseLeave={() => hold(toast.id, 'pointer', false)}
@@ -150,10 +154,7 @@ export function Toast({ toast, onClose }: { toast: ToastData | null; onClose: ()
           initial={level === 'off' ? false : { opacity: .92, y: 3 }}
           animate={{ opacity: 1, y: 0, transition: level === 'off' ? { duration: 0 } : SPRING_SMALL }}
           exit={{ opacity: 0, transition: level === 'off' ? { duration: 0 } : EXIT }}>
-          {/* A quiet shimmer left of the toast, once per toast (a new id remounts it); only for good news
-              (tone 'done') — never a problem, nor a neutral note («Already pinned»). */}
-          {toast.tone === 'done' && <ToastStipple />}
-          <Icon name={toast.tone === 'problem' ? 'warning' : 'check'} size={14} />
+          {level === 'full' && <span className="t49-bg" aria-hidden="true"><i className="t49-a" />{toast.action && <i className="t49-b" />}</span>}
           <span className="kb-toast__text">{toast.text}</span>
           {/* Off: the time left in text; hidden from the live region so it is not read every second. */}
           {countdown && (

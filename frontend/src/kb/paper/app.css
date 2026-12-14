@@ -25,3 +25,18 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
   .kb-titlebar__mid { padding-left: 0; }
   .kb-find span, .kb-find kbd, .rec-opt { display: none; }
 }
+.dialog.kb-modal { padding: 0; overflow: hidden; }
+.pop.kb-popover { position: fixed; z-index: 100; }
+.toast.kb-toast { position: fixed; max-width: min(560px, calc(100vw - 32px)); }
+.cmp > .pop.m50w { left: 0; bottom: calc(100% + 8px); }
+.cmp-slot { display: contents; }
+
+.sd-items { padding: 0; margin: 0; }
+.sd-row.is-unread .t { font-weight: 640; }
+.sd-list section + section { margin-top: 16px; }
+.sd-head { position: relative; }
+.sd-head:not([data-selection-active]) .kb-selection-header__slot { position: absolute; right: 34px; }
+.sd-head:not(:hover,:focus-within) .kb-selection-entry, .sd-list:not(:hover,:focus-within) button.sd-foot { opacity: 0; }
+.sd-head[data-selection-active] h2 { display: none; }
+.sd-cell { min-width: 0; }
+.sd-row { --kb-sel-gap: 9px; }

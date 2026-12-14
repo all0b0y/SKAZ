@@ -1,97 +1,94 @@
-import { useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePrefs, useServices } from '../state/context';
 import { ANIMALS } from '../state/prefs';
-import type { Species } from '../state/prefs';
-import { Button, Popover, Segmented } from '../ui';
-import './animals.css';
+import { Popover } from '../ui';
+import { useMotionLevel } from '../ui/motionLevel';
+import { mount, ORDER, thumbs } from './zoo49.js';
+import { perch } from './perch50.js';
 
-// Each digit is an ink density. Combine cells of the same density into one path.
-const patterns: Record<Species, Array<string>> = {
-  Butterflies: [
-    '32...1.1...23', '242...3...242', '13342.4.24331', '.22443434422.', '..133444331..',
-    '...2344432...', '..341343143..', '..234.4.432..', '...12...21...',
-  ],
-  Moths: [
-    '....1...1....', '.....313.....', '...2234322...', '..233343332..', '.34224342243.',
-    '2431134311342', '1233344433321', '.1432.3.2341.', '...2..2..2...',
-  ],
-  Jellyfish: [
-    '....12221....', '...2312123...', '..312343212..', '.23133213332.', '.34344444443.',
-    '..2.313.23...', '.1..2.1..2.1.', '..1.3..1.2...', '...2.1.2..1..', '..1..2..1....', '.....1..1....',
-  ],
-  Dragonflies: [
-    '........211..', '...12..12....', '...123.3.....', '.....343..112', '....23433221.',
-    '..444.323....', '23....2123...', '......2..21..', '......1...1..',
-  ],
-  Koi: [
-    '.........11..', '..1221...132.', '.243322...231', '342312431232.', '2234422343...',
-    '.122322.1321.', '...21.....32.', '...........1.',
-  ],
-  Cranes: [
-    '...........12', '........1223.', '......12343..', '.....12243...', '...1.2332....',
-    '1343212433...', '.....12221231', '......13.1...', '......2...1..', '.....2.....1.',
-  ],
-};
-
-function path(rows: Array<string>, density: number) {
-  return rows.map((row, y) => Array.from(row).map((c, x) =>
-    Number(c) === density ? 'M' + x * 12 + ' ' + y * 12 + 'h10v10h-10z' : '').join('')).join('');
-}
-
-const shapes = new Map(ANIMALS.map((name) => [name, [1, 2, 3, 4].map((d) => path(patterns[name], d))]));
-
-function Animal({ kind }: { kind: Species }) {
-  return <svg aria-hidden="true" viewBox="0 0 156 132" fill="currentColor">
-    {shapes.get(kind)?.map((d, i) => <path key={i} d={d} opacity={(i + 1) * .18} />)}
-  </svg>;
-}
-
-const cycle = [ANIMALS[0], ANIMALS[5], ANIMALS[1], ANIMALS[3], ANIMALS[4], ANIMALS[2]];
-const places = [[22, 9], [84, 12], [12, 86], [69, 93], [4, 27], [97, 38], [58, 9], [44, 88], [92, 85], [2, 54],
-  [33, 97], [96, 5], [38, 7], [78, 77], [4, 72], [66, 24]];
-
-export function Animals() {
-  const { prefs } = useServices();
+function useZoo() {
   const enabled = usePrefs((s) => s.animals);
-  const species = usePrefs((s) => s.species);
+  const chosen = usePrefs((s) => s.species);
   const size = usePrefs((s) => s.animalSize);
   const count = usePrefs((s) => s.animalCount);
-  const set = prefs.getState().set;
+  const species = useMemo(() => ORDER.filter((_, i) => chosen === 'All' ||
+    (Array.isArray(chosen) ? chosen.includes(ANIMALS[i]!) : chosen === ANIMALS[i])), [chosen]);
+  return useMemo(() => ({ on: enabled, species, size: size.toLowerCase(), count: count.toLowerCase() }),
+    [enabled, species, size, count]);
+}
+
+export function Perches() {
+  const { species, on } = useZoo();
+  const motion = useMotionLevel();
+  const look = usePrefs((s) => s.theme + s.textSize);
+  useEffect(() => {
+    if (on && window.CanvasRenderingContext2D && window.Path2D) { return perch(document.body, species); }
+  }, [species, on, motion, look]);
+  return null;
+}
+
+export function AnimalPicker({ settings = false }: { settings?: boolean }) {
+  const { prefs } = useServices();
+  const cfg = useZoo();
   const [open, toggle] = useState(false);
+  const [warning, warn] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
+  const set = prefs.getState().set;
   return <>
-    {enabled && <div className="kb-animals" aria-hidden="true" data-size={size}>
-      {places.slice(0, { Few: 4, Some: 10, Many: 16 }[count]).map(([left, top], i) => {
-        const kind = species === 'All' ? cycle[i % cycle.length] ?? ANIMALS[0] : species;
-        return <span key={i} data-animal={kind} style={{ left: left + '%', top: top + '%' }}
-          onPointerDown={(e) => {
-            if (document.hidden || prefs.getState().motion === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { return; }
-            e.currentTarget.querySelectorAll('path').forEach((part, j) => {
-              const shift = (j - 1.5) * 12;
-              part.animate?.([{ transform: 'none' }, { transform: 'translate(' + shift + 'px, ' + (j % 2 ? 20 : -20) + 'px)', opacity: .1 },
-                { transform: 'none' }], { duration: 470, easing: 'ease-out' });
-            });
-          }}><Animal kind={kind} /></span>;
-      })}
-    </div>}
-    <button ref={anchor} type="button" className="kb-animals-button" onClick={() => toggle(!open)}
-      aria-expanded={open}>Animals</button>
-    <Popover open={open} onClose={() => toggle(false)} anchorRef={anchor} label="Animals on the home screen"
-      width={410} scope="window">
-      <div className="kb-animals-menu">
-        <label>Animals on the home screen<input type="checkbox" role="switch" checked={enabled}
-          onChange={() => set({ animals: !enabled })} /></label>
-        <div className="kb-animals-kinds">{ANIMALS.map((kind) =>
-          <Button key={kind} aria-pressed={species === 'All' || species === kind}
-            onClick={() => set({ animals: true, species: species === kind ? 'All' : kind })}>
-            <Animal kind={kind} />{kind}
-          </Button>)}</div>
-        <div>Size<Segmented label="Animal size" value={size} onChange={(animalSize) => set({ animalSize })}
-          options={(['S', 'M', 'L', 'XL'] as const).map((value) => ({ value, label: value }))} /></div>
-        <div>How many<Segmented label="How many" value={count} onChange={(animalCount) => set({ animalCount })}
-          options={(['Few', 'Some', 'Many'] as const).map((value) => ({ value, label: value }))} /></div>
-        <p className="kb-muted">Pick one kind. Choose it again to show them all.</p>
+    <button ref={anchor} className={settings ? 'btn sm' : 'z9-open'} aria-haspopup="dialog" aria-expanded={open}
+      onClick={() => toggle(!open)}>Animals</button>
+    <Popover open={open} onClose={() => toggle(false)} anchorRef={anchor} label="Animals" className="z9w" width={412} placement="top-end">
+      <div className="z9" ref={(el) => { if (el && window.Path2D) { thumbs(el); } }}>
+        <div className="z9__on"><span className="z9__h">Animals on the home screen</span>
+          <button className="switch" role="switch" aria-checked={cfg.on} aria-label="Animals on the home screen"
+            onClick={() => set({ animals: !cfg.on })} /></div>
+        <div className="z9__opts" data-off={!cfg.on ? '' : undefined} ref={(el) => el?.toggleAttribute('inert', !cfg.on)}>
+          <div className="z9-chips" role="group" aria-label="Which animals">
+            {ORDER.map((k, i) => <button key={k} className="z9-sp" aria-pressed={cfg.species.includes(k)} onClick={() => {
+              const next = ANIMALS.filter((_, j) => cfg.species.includes(ORDER[j]!) !== (j === i));
+              warn(!next.length);
+              if (next.length) { set({ species: next.length === ANIMALS.length ? 'All' : next.length === 1 ? next[0]! : next }); }
+            }}><canvas data-zoo-th={k} aria-hidden="true" /><span>{ANIMALS[i]}</span></button>)}
+          </div>
+          {warning && <p role="status">One kind of animal stays on the sheet</p>}
+          <div className="z9__row"><span>Size</span>
+            <div className="z9-seg" role="radiogroup" aria-label="Animal size">
+              {(['S', 'M', 'L', 'XL'] as const).map((animalSize) => <button key={animalSize} role="radio"
+                aria-checked={animalSize.toLowerCase() === cfg.size} onClick={() => set({ animalSize })}>{animalSize}</button>)}
+            </div>
+          </div>
+          <div className="z9__row"><span>How many</span>
+            <div className="z9-seg" role="radiogroup" aria-label="How many animals">
+              {(['Few', 'Some', 'Many'] as const).map((animalCount) => <button key={animalCount} role="radio"
+                aria-checked={animalCount.toLowerCase() === cfg.count} onClick={() => set({ animalCount })}>{animalCount}</button>)}
+            </div>
+          </div>
+          <p className="z9__hint">Click an animal and it falls apart into its cells. Hold the cursor still and a butterfly lands. Once in a while SKAZ itself flies by.</p>
+        </div>
       </div>
     </Popover>
+  </>;
+}
+
+export function Animals() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const cfg = useZoo();
+  const motion = useMotionLevel();
+  const size = usePrefs((s) => s.textSize);
+  const engine = useRef<ReturnType<typeof mount>>(undefined);
+  const latest = useRef(cfg);
+  useLayoutEffect(() => {
+    latest.current = cfg;
+    engine.current?.set(cfg);
+  }, [cfg]);
+  useLayoutEffect(() => {
+    const home = canvas.current?.closest<HTMLElement>('.hm');
+    if (!home) { return; }
+    engine.current = mount(home, latest.current);
+    return () => { engine.current?.stop(); engine.current = undefined; };
+  }, [motion, size]);
+  return <>
+    <div className="h8-stage h8-zoo" aria-hidden="true"><canvas ref={canvas} className="h8-cv" /></div>
+    <AnimalPicker />
   </>;
 }

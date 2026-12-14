@@ -2,7 +2,7 @@
 
 /* ---- ⌘K (decision 29, v16): modal at the top ---- */
 .kb-modal-layer:has(> .kb-search) { align-items: flex-start; padding-top: 12vh; }
-.kb-search { width: min(880px, calc(100vw - 48px)); height: min(560px, 74vh); max-height: 74vh; }
+.kb-modal.kb-search { width: min(880px, calc(100vw - 48px)); height: min(560px, 74vh); max-height: 74vh; }
 .kb-search__wrap { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .kb-search__field { display: flex; align-items: center; gap: var(--kb-sp-10); height: 52px; padding: 0 var(--kb-sp-14) 0 var(--kb-sp-16); border-bottom: 1px solid var(--kb-line); color: var(--kb-muted); flex: none; }
 .kb-search__input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--kb-text); font: inherit; font-size: var(--t-md); outline: none; }

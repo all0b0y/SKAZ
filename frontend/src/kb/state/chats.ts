@@ -100,6 +100,7 @@ export interface ChatsActions extends MessageQueue {
     deferOpen?: boolean;
     draftChatId?: string | null;
     recordingMaterialId?: string;
+    launch?: (update: () => void) => Promise<void>;
     onDraftChatCreated?: (chatId: string) => void;
     /** SKAZ recorded this turn; its outcome is not known yet. The next draft can be edited. */
     onAwaitingOutcome?: () => void;
@@ -724,7 +725,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
             // Creation commits before message admission. Move draft ownership even when its tab stays inactive.
             options.onDraftChatCreated?.(id);
             // A chat asked from ⌘K leaves New chat's own agent choice alone.
-            set((s) => {
+            const publish = () => set((s) => {
               if (options.deferOpen) { return s; }
               if (!activate) {
                 return s.allTabsClosed || s.openTabIds.includes(chat.id) ? s : { openTabIds: [...s.openTabIds, chat.id] };
@@ -741,6 +742,8 @@ export function createChatsStore(client: KbClient): ChatsStore {
                 draftSearchRules: options.newChat || s.draftSearchRules !== rules ? s.draftSearchRules : null,
               };
             });
+            if (activate && options.launch) { await options.launch(publish); }
+            else { publish(); }
           } catch (error) {
             return { ok: false, error: errorText(error) };
           } finally {

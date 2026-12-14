@@ -30,9 +30,6 @@
   background-color: var(--kb-pane);
 }
 
-.kb-reader-finish .kb-center .kb-composer {
-  box-shadow: inset 0 1px 3px var(--kb-reader-contact), 0 1px 0 var(--kb-reader-edge);
-}
 
 /* The opt-in classes belong on the portaled surfaces. */
 .kb-popover.kb-reader-menu[role='menu'],

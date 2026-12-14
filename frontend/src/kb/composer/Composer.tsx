@@ -7,13 +7,16 @@ import type { KbMessageInput, KbOpenContext, KbQuote, KbRef, KbVisualPreflightRe
 import { errorText } from '../api/client';
 import { Icon, IconButton, useIconPlay } from '../ui';
 import { Tooltip } from '../ui/Tooltip';
-import { agentOf, answeringModel, startingChoice } from '../state/agents';
+import { agentOf, startingChoice } from '../state/agents';
 import { disabledModelProvider, disabledModelReason } from '../state/modelAvailability';
 import { backgroundActivity, isLocal, latestStreamingAnswer } from '../state/chats';
 import type { AgentChoice, ChatsData } from '../state/chats';
 import { partsOf } from '../api/permissions';
 import { useAgents, useChats, useComposerBus, useLibrary, useRecording, useServices, useSettings, useUi } from '../state/context';
-import { AgentPicker, EffortPicker } from './AgentPicker';
+import { transition } from '../paper/transition';
+import { Animals } from '../home/Animals';
+import { PaperIcon } from '../paper/Icon';
+import { AgentPicker } from './AgentPicker';
 import { ChatSearchButton, useComposerFocus } from '../searchRules/ChatSearchPanel';
 import { addMaterial, attachmentKey, isSpeechFile } from './Attach';
 import { DICTATION_MAX_S, startCapture } from './dictation';
@@ -160,7 +163,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const [empty, setEmpty] = useState(true);
   const [mention, setMention] = useState<MentionMatch | null>(null);
   const [active, setActive] = useState(0);
-  const [sendPlay, replaySend] = useIconPlay();
+
   const [stopPlay, replayStop] = useIconPlay();
   const [dictation, setDictation] = useState<Dictation>({ phase: 'idle' });
   const [hover, setHover] = useState<{ text: string; left: number; top: number } | null>(null);
@@ -234,7 +237,6 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
 
   const agent = choice ? agentOf(agents, choice.engine) : undefined;
   // Bug 5: "as set in the agent" (no model) still offers effort — the levels of the model that answers.
-  const model = answeringModel(agent, choice?.model);
   const providerBlock = disabledModelReason(agent, choice?.model);
   const agentReady = agent?.state === 'ready';
   const unavailable = `${agent?.name ?? 'The agent'} can’t answer now${agent?.reason ? `: ${agent.reason}` : '.'}`;
@@ -499,6 +501,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       const context: KbOpenContext = bridge.bbChat ? { open_material_id: recId } : openContext();
       const result = await chats.getState().send({ text, mentions: [], quotes: [], attachments: [recId] }, context, {
         draftChatId: recordingChatId, recordingMaterialId: recId, initialAgent: choice,
+        launch: (update) => transition(update, 'launch'),
         onDraftChatCreated: (id) => {
           // The preset is a separate question; don't move unsubmitted text or files with it.
           draftState().setPosting(id, true);
@@ -673,7 +676,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       if (selection) { input.selection = { ...selection, intent: quick ?? 'ask' }; }
       if (textOnly) { input.text_only = true; }
 
-      if (activation.current === admittedFrom) { replaySend(); }
+
       const onDelivered = () => {
         // New materials are held out of the wiki until the successful send.
         for (const a of ready) {
@@ -693,6 +696,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         recordingMaterialId: recId && ready.some((item) => item.materialId === recId) ? recId : undefined,
         initialAgent: choice,
         expectedTarget: mayNeedVisual && choice ? choice : undefined,
+        launch: (update) => transition(update, 'launch'),
         onDraftChatCreated: (createdId) => {
           draftState().move(key, createdId);
           owner = createdId;
@@ -915,13 +919,24 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     void chooseFiles();
   };
   const canSend = !empty || attachments.some((a) => a.state === 'ready' || a.text !== undefined);
-  const showMic = dictation.phase !== 'idle' || (!answering && !canSend && !sending);
+  const showMic = dictation.phase !== 'idle';
   const stopMessage = nativeThread
     ? (answering && !canSend ? chatId : null)
     : (answering && streaming && !isLocal(streaming.id) && !canSend ? streaming.id : null);
   const sendLabel = queueWhileWorking ? 'Queue message' : 'Send';
   const focusEditor = useCallback(() => editorRef.current?.focus({ preventScroll: true }), []);
   const composerRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el || !paneActive || !canEdit) { return; }
+    const drop = (event: Event) => {
+      const files = (event as CustomEvent<File[]>).detail;
+      void draftState().addExternal(key, 'drop', files, nativeAttachmentIntake(bridge.nativeIntake, inboxId, materialSaved),
+        wiki?.auto_add_files_links ?? true);
+    };
+    el.addEventListener('paper-files', drop);
+    return () => el.removeEventListener('paper-files', drop);
+  });
   const toggleWiki = (itemKey: string) => {
     if (canChangeDraft()) {
       setAttachments((list) => list.map((a) => a.key === itemKey && canAddAttachmentToWiki(a)
@@ -939,7 +954,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   };
 
   return (
-    <>
+    <div className={chatId ? 'ch-dock' : 'hm hm48'} data-mode={focus.rules?.mode ?? 'library'} data-art={chatId ? undefined : 'creatures'}>
+      {!chatId && paneActive && <Animals />}
+      <div className={chatId ? 'cmp-slot' : 'hm-center'}>
       {recPhase === 'recording' && recId && (
         <QuickQuestions disabledReason={quickReason} onAsk={(q) => void askQuick(q)} onPrefill={prefillQuick} />
       )}
@@ -956,7 +973,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       {chatId && !nativeThread && <MessageQueue key={chatId} chatId={chatId} />}
       {canSend && queueWhileWorking && <p className="kb-queue-hint">Enter queues it — the agent reads it after this answer.</p>}
       {!chatId && paneActive && <HomeSheet />}
-      <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
+      <div ref={composerRef} className={chatId ? 'cmp' : 'cmp cmp--home'}
+        data-state={stopMessage ? 'running' : canSend ? queueWhileWorking ? 'queue' : 'draft' : 'idle'} data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {nativeThread && paneActive && chatId &&
           <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
         {canEdit && mentionDrop.overlay}
@@ -999,11 +1017,11 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           onResolveVideo={resolveVideo}
           renderName={(a) => (a.text !== undefined ? <PastedCard attachment={a} text={a.text} onPasteAsText={() => pasteAsText(a.key)}
             onToggleWiki={() => toggleWiki(a.key)} readOnly={posting} composerRef={composerRef} /> : null)} />
-        <div className="kb-editor-wrap">
-          {placeholderShown && <span className="kb-editor__placeholder" aria-hidden="true">{hint}</span>}
+        <div className="cmp-editor">
+          {placeholderShown && <span className="cmp__field cmp-hint" aria-hidden="true">{hint}</span>}
           <div
             ref={editorRef}
-            className="kb-editor"
+            className="cmp__field"
             contentEditable={canEdit}
             suppressContentEditableWarning
             role="textbox"
@@ -1042,8 +1060,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             {hover.text}
           </div>
         )}
-        <div className="kb-composer__bar">
-          <AddToMessage key={'add:' + key} disabled={!canEdit} folder={folders.find((item) => item.system)?.name ?? 'Inbox'}
+        <div className="cmp__bar">
+          <AddToMessage onDictate={bridge.dictate && !showMic ? () => void toggleDictation() : undefined} key={'add:' + key} disabled={!canEdit} folder={folders.find((item) => item.system)?.name ?? 'Inbox'}
             onChoose={bridge.nativeIntake || bridge.chooseMaterialFiles ? (stage) => void chooseFiles(undefined, stage) : undefined}
             onAttach={(files) => { void draftState().addFiles(key, files, wiki?.auto_add_files_links ?? true); }}
             onDropFiles={(files) => files.map((file) => ({
@@ -1053,14 +1071,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               services.composer.getState().push(items.map((ref) => ({ kind: 'mention', ref })));
             }} />
           <ChatSearchButton focus={focus} />
-          {nativeThread && paneActive && chatId && <ChatSkills key={chatId} chatId={chatId} />}
-          <span className="kb-composer__spacer" />
+          {paneActive && <ChatSkills key={chatId} chatId={nativeThread ? chatId : null} />}
+          <span className="sp" />
           {dictation.phase === 'recording' && (
             <span className="kb-dictating" role="status"><span className="kb-dictating__dot" aria-hidden="true" />Listening</span>
-          )}
-          {choice && model && !providerBlock && (
-            <EffortPicker efforts={model.efforts} value={choice.effort ?? model.default_effort}
-              onChange={(effort) => void chooseAgent({ ...choice, effort })} />
           )}
           <AgentPicker choice={choice} existingChat={chatId !== null} openRequest={pickerOpenSeq}
             onChoose={(agent) => void chooseAgent(agent)} />
@@ -1078,21 +1092,21 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             <IconButton icon="stop" label="Stop the answer" onClick={() => {
               void chats.getState().stop(chatId, streaming.id).then((result) => { if (!result.ok) { setError(result.error); } });
             }} />}
-          {!showMic && (stopMessage && chatId ? (
+          {stopMessage && chatId ? (
             <Tooltip text="Stop the answer" placement="top">
-              <button type="button" className="kb-send is-stop" aria-label="Stop the answer"
+              <button type="button" className="cmp-go" aria-label="Stop the answer"
                 onClick={() => { void (async () => { replayStop(); const r = await chats.getState().stop(chatId, stopMessage); if (!r.ok) { setError(r.error); } })(); }}>
                 <Icon name="stop" size={12} play={stopPlay} />
               </button>
             </Tooltip>
           ) : (
             <Tooltip text={providerBlock ? 'The selected provider is disabled' : `${sendLabel} (Enter)`} placement="top">
-              <button type="button" className="kb-send" aria-label={sendLabel} aria-disabled={!paneActive || !canSend || sending || !!blocker || !!providerBlock || undefined}
+              <button type="button" className="cmp-go" aria-label={sendLabel} aria-disabled={!paneActive || !canSend || sending || !!blocker || !!providerBlock || undefined}
                 onClick={() => void submit()} data-busy={sending || undefined}>
-                <Icon name="send" size={14} play={sendPlay} />
+                <PaperIcon name={queueWhileWorking && canSend ? 'list-plus' : 'arrow-up'} />
               </button>
             </Tooltip>
-          ))}
+          )}
         </div>
         {(providerBlock || error) && (
           <p className="kb-composer__error" role="alert">
@@ -1112,7 +1126,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         setEmpty(false);
         void submit();
       }} />}
-    </>
+      </div>
+    </div>
   );
 }
 

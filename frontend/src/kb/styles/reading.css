@@ -260,7 +260,6 @@ article[data-wiki-file] .md p {
   .kb-reader-finish .kb-center .kb-msg--user > .kb-msg__bubble { max-inline-size: calc(100% - 12px); }
   .kb-reader-finish .kb-msg--user .kb-msg__actions--user { position: static; align-self: flex-end; }
 }
-.kb-composer { width: min(calc(100% - 2 * var(--kb-sp-18)), 48rem); margin-inline: auto; }
 .kb-wiki-engines { border: 0; margin: 0; padding: 0; min-width: 0; }
 .kb-wiki-engines label { display: inline-flex; position: relative; cursor: pointer; margin: var(--kb-sp-4) var(--kb-sp-4) 0 0; }
 .kb-wiki-engines input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -281,7 +280,6 @@ article[data-wiki-file] .md p {
 .kb-recgo .kb-capsule--folder { border-left: 1px solid var(--kb-line); }
 .kb-chat__stage .kb-fx-field { height: calc(100% + var(--composer-space, 0px)); }
 .kb-chat__stage .kb-chat__backdrop { bottom: calc(-1 * var(--composer-space, 0px)); }
-.kb-center .kb-composer { position: relative; }
 
 .kb-src-pick, .kb-srcs > li:has(.kb-src-pick) { width: 100%; min-width: 0; }
 .kb-src-pick__list { position: static; min-width: 0; max-width: 100%; max-height: min(24dvh, 10rem); overflow: auto; }
@@ -300,35 +298,20 @@ article[data-wiki-file] .md p {
 @media (max-width: 680px) {
   .kb-panel-expand { display: none; }
   .kb-center { min-width: 0; }
-  .kb-composer { width: calc(100% - 12px); padding-inline: var(--kb-sp-6); }
-  .kb-composer__bar { gap: var(--kb-sp-2); }
   .kb-picker { padding-inline: var(--kb-sp-4); }
   .kb-titlebar { --kb-titlebar-inset: 8px; }
   .kb-rail { overflow-y: auto; }
   .kb-rail > * { flex-shrink: 0; }
   .kb-mentions { max-height: min(45dvh, 300px); }
-  .kb-sbtn__label { display: none; }
 }
 @container (max-width: 440px) {
   .kb-effort { display: inline-flex; }
   .kb-picker:not(.kb-effort) { max-width: 30%; }
 }
-.kb-reader-finish .kb-composer {
-  padding: var(--kb-sp-10) var(--kb-sp-12);
-  border-color: var(--kb-line);
-  background: var(--kb-pane);
-  box-shadow: none;
-}
-.kb-editor, .kb-editor__placeholder { font-size: calc(var(--t-base) + 3px); line-height: 1.54; }
-.kb-editor__placeholder { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kb-editor-wrap:has(.kb-editor__placeholder) { display: grid; }
-.kb-editor-wrap:has(.kb-editor__placeholder) > * { position: static; grid-area: 1 / 1; }
-.kb-editor__placeholder { padding: var(--kb-sp-2) var(--kb-sp-4); }
 .kb-mic { border-radius: 50%; color: var(--kb-on-fill); background: var(--kb-fill); }
 .kb-msg__bubble { font-size: calc(var(--t-base) + 4px); font-weight: 550; line-height: 1.5; }
 @media (max-width: 680px) {
   .kb-msg__bubble { font-size: calc(var(--t-base) + 3px); }
-  .kb-editor, .kb-editor__placeholder { font-size: calc(var(--t-base) + 2px); }
 }
 
 /* Let the selected row cover the sheet shadow at their shared edge. */

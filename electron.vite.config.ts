@@ -39,6 +39,10 @@ export default defineConfig({
           Declaration(decl) {
             if (!/[/\\]kb[/\\]paper[/\\]/.test(decl.source?.input.file ?? '')) { return; }
             if (decl.prop !== 'font-size' && decl.prop !== 'font') { return; }
+            if (decl.value.startsWith('clamp(')) {
+              decl.value = `calc(${decl.value} * var(--type-scale, 1))`;
+              return;
+            }
             decl.value = decl.value.replace(/^((?:(?:var\([^)]+\)|\d+|italic|bold) )?)(\d+(?:\.\d+)?)px/,
               '$1calc($2px * var(--type-scale, 1))');
           },

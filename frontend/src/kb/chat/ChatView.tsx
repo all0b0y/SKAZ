@@ -35,7 +35,6 @@ import type { KbChat } from '../../api/kb/types.gen';
 import { backgroundActivity, chatWaits, isAnswering, isLocal } from '../state/chats';
 import type { ChatsData, ChatsStore } from '../state/chats';
 import { DitherStage } from '../fx/dither/DitherStage';
-import { Animals } from '../home/Animals';
 import { ChatBackdrop } from '../fx/backdrop/ChatBackdrop';
 import { SelectionProvider } from './select/context';
 import { useFollowSwitch } from './switchMotion';
@@ -70,7 +69,7 @@ function useNotice(chatId: string | null): [string | null, (text: string | null,
 }
 
 const acceptsAttachmentDrop = (target: EventTarget | null) =>
-  isDom(target, Element) && !!target.closest('.kb-chat__workspace, .kb-composer');
+  isDom(target, Element) && !!target.closest('.kb-chat__workspace, .cmp');
 
 const nearBottom = (el: HTMLElement, top = el.scrollTop) => el.scrollHeight - top - el.clientHeight < 40;
 
@@ -574,7 +573,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       <ReturnToLatest visible={!find.isOpen && anchors.state.showReturn} onReturn={anchors.returnToLatest} />
       <FindInChatPanel find={find} history={historySearch} />
       </DitherStage>
-      {!currentId && !hidden && <Animals />}
       {discussFinding && !discussFinding.material_id && (
         <DiscussPaperBar
           finding={discussFinding}

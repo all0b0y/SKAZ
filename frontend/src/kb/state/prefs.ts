@@ -37,7 +37,7 @@ export type Species = typeof ANIMALS[number];
 
 export interface Prefs {
   animals: boolean;
-  species: Species | 'All';
+  species: Species | 'All' | Species[];
   animalSize: 'S' | 'M' | 'L' | 'XL';
   animalCount: 'Few' | 'Some' | 'Many';
   readerFont: 'serif' | 'sans';
@@ -119,7 +119,9 @@ export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
   const sideOpen = 'sideOpen' in data ? data.sideOpen : undefined;
   return {
     animals: !('animals' in data) || data.animals !== false,
-    species: oneOf('species' in data ? data.species : null, ['All', ...ANIMALS] as const, 'All'),
+    species: 'species' in data && Array.isArray(data.species) && ANIMALS.some((name) => data.species instanceof Array && data.species.includes(name))
+      ? ANIMALS.filter((name) => data.species instanceof Array && data.species.includes(name))
+      : oneOf('species' in data ? data.species : null, ['All', ...ANIMALS] as const, 'All'),
     animalSize: oneOf('animalSize' in data ? data.animalSize : null, ['S', 'M', 'L', 'XL'] as const, 'M'),
     animalCount: oneOf('animalCount' in data ? data.animalCount : null, ['Few', 'Some', 'Many'] as const, 'Some'),
     theme: oneOf(('theme' in data ? data.theme : undefined), ['system', 'light', 'dark'] as const, DEFAULT_PREFS.theme),

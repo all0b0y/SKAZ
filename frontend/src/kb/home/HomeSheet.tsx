@@ -1,11 +1,13 @@
-import { useRef, useState } from 'react';
+import { useReducedMotion } from '../ui/motionLevel';
+import { PaperIcon } from '../paper/Icon';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { KbChatSearchRules, KbSourceRef } from '../../api/kb/types.gen';
 import { useLoad } from '../document/useLoad';
 import { newChatRules } from '../searchRules/ChatSearchPanel';
 import { searchSettingsStore } from '../searchRules/sites';
 import { useChats, useLibrary, useServices } from '../state/context';
-import { Popover, Segmented } from '../ui';
+import { Popover } from '../ui';
 import './home.css';
 
 type Mode = NonNullable<KbChatSearchRules['mode']>;
@@ -23,6 +25,27 @@ function useHomeRules() {
   const settings = useStore(searchSettingsStore(client), (s) => s.rules);
   const draft = useChats((s) => s.draftSearchRules);
   return settings ? newChatRules(settings, draft) : null;
+}
+
+
+let introDone = false;
+
+function ModeWord({ word }: { word: string }) {
+  const reduced = useReducedMotion();
+  const [text, show] = useState(word);
+  useEffect(() => {
+    if (reduced || document.hidden) { show(word); return; }
+    const glyphs = '·•∙●○◦';
+    let k = 0;
+    const timer = window.setInterval(() => {
+      k += 1;
+      const fixed = Math.floor(k / 2);
+      if (fixed >= word.length || document.hidden) { clearInterval(timer); show(word); return; }
+      show(Array.from(word, (char, i) => i < fixed ? char : glyphs[(i + k) % glyphs.length]).join(''));
+    }, 26);
+    return () => clearInterval(timer);
+  }, [word, reduced]);
+  return <span className="hm-word">{text}</span>;
 }
 
 export function HomeSheet() {
@@ -52,12 +75,46 @@ export function HomeSheet() {
     toggle(false);
   }
   const label = selected.length ? selected.map((s) => s.title || s.id).join(', ') : modes.find((m) => m.value === mode)?.subject ?? modes[0].subject;
-  return <div className="kb-home">
-    <h1>Ask {mode === 'agent' ? label :
-      <button type="button" ref={anchor} onClick={() => toggle(!open)} disabled={!current}
-        aria-label={'Choose a folder or topic · ' + label} aria-expanded={open}>{label}</button>}</h1>
-    <Segmented label="Answer from" value={mode} options={modes.map(({ value, label }) => ({ value, label, disabled: !current }))}
-      onChange={(value) => change(value, selected)} />
+  const [preview, setPreview] = useState<Mode>();
+  const ink = useRef<HTMLSpanElement>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  useLayoutEffect(() => {
+    const selected = rail.current?.querySelector<HTMLButtonElement>('[aria-checked=true]');
+    const move = () => {
+      if (ink.current && selected) {
+        ink.current.style.width = `${selected.offsetWidth}px`;
+        ink.current.style.transform = `translateX(${selected.offsetLeft}px)`;
+      }
+    };
+    move();
+    if (!rail.current || !window.ResizeObserver) { return; }
+    const observer = new ResizeObserver(move);
+    observer.observe(rail.current);
+    return () => observer.disconnect();
+  }, [mode]);
+  useEffect(() => {
+    if (introDone || reduced || mode !== 'library') { return; }
+    const seq = ['materials', 'wiki', 'agent', 'library'] as const;
+    const timers = seq.map((word, i) => window.setTimeout(() => {
+      introDone = true;
+      if (!document.hidden && !rail.current?.matches(':hover')) { setPreview(word); }
+    }, 1300 + i * 620));
+    return () => timers.forEach(clearTimeout);
+  }, [reduced, mode]);
+  return <>
+    <h1 className="hm-title" aria-live="polite"><span className="hm-ask">Ask your</span>{' '}
+      <button type="button" ref={anchor} onClick={() => toggle(!open)} disabled={!current || mode === 'agent'}
+        aria-label={'Choose a folder or topic · ' + label} aria-expanded={open}>
+        <ModeWord word={preview ?? mode} />
+      </button>
+    </h1>
+    <div className="hm-modes" role="radiogroup" aria-label="Answer from" ref={rail} onPointerLeave={() => setPreview(undefined)}>
+      <span className="hm-modes__ink" aria-hidden="true" ref={ink} />
+      {modes.map(({ value, label }) => <button type="button" key={value} className="hm-mode" role="radio"
+        aria-checked={mode === value} disabled={!current} onPointerEnter={() => setPreview(value)}
+        onClick={() => { setPreview(undefined); change(value, selected); }}>{label}</button>)}
+    </div>
     <Popover anchorRef={anchor} scope="window" width={340} open={open} onClose={() => toggle(false)} label="Choose a folder or topic">
       <div className="kb-home-scope">
         <input autoFocus maxLength={200} aria-label="Find a folder or topic" value={query} onChange={(e) => search(e.target.value)}
@@ -72,7 +129,7 @@ export function HomeSheet() {
           {p.title}<small>Topic</small></button>)}
       </div>
     </Popover>
-  </div>;
+  </>;
 }
 
 export function HomeQuestions({ ask, disabled }: { ask: (q: string) => void; disabled: boolean }) {
@@ -85,7 +142,7 @@ export function HomeQuestions({ ask, disabled }: { ask: (q: string) => void; dis
   const prompts = topic ? ['Summarise “' + topic + '”', 'Test me on the main ideas', 'What should I read next?'] :
     mode === 'agent' ? ['Help me plan a study session', 'How can I practise active recall?'] :
       ['What have I studied recently?', 'Which ideas are connected?', 'Help me review'];
-  return <div className="kb-home-questions">
-    {prompts.map((q) => <button type="button" key={q} disabled={disabled} title={q} onClick={() => ask(q)}>{q}</button>)}
+  return <div className="hm-chips">
+    {prompts.map((q) => <button className="chip line" type="button" key={q} disabled={disabled} title={q} onClick={() => ask(q)}><PaperIcon name="sparkle" />{q}</button>)}
   </div>;
 }

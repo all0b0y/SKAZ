@@ -1,9 +1,9 @@
+import { morphPopover } from '../paper/morph.js';
 import { isElement, isNode } from '../../lib/isDom';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, m } from 'motion/react';
-import { EXIT, SPRING_SMALL } from './motion';
 import { boundaryFor, focusableIn, placePopup } from './geometry';
 import type { Placement } from './geometry';
 import { Icon } from './Icon';
@@ -269,12 +269,18 @@ export interface PopoverProps {
 /** Floating panel anchored to a trigger. Stays inside the trigger's column; Escape/outside click close it. */
 export function Popover({
   open, onClose, anchorRef, placement = 'bottom-start', label, role = 'dialog', children, className,
-  contentId, fitAboveRef, autoFocus = true, onKeyDown, width, scope = 'pane', glide = role === 'menu', followThrough = false,
+  contentId, fitAboveRef, autoFocus = true, onKeyDown, width, scope = 'pane', glide = role === 'menu',
 }: PopoverProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const level = useMotionLevel();
   const { glideRef, handlers: glideHandlers } = useGlide(glide, open);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const ready = open && pos !== null;
+  const entered = useRef(false);
+  useLayoutEffect(() => {
+    if (level === 'full' && (ready || entered.current)) { morphPopover(ref.current, anchorRef.current, ready); }
+    entered.current = ready;
+  }, [ready, anchorRef, level]);
   if (!open && pos !== null) {
     setPos(null);
   }
@@ -365,15 +371,14 @@ export function Popover({
           role={role}
           aria-label={label}
           tabIndex={-1}
-          className={`kb-popover${className ? ` ${className}` : ''}`}
+          className={`pop kb-popover${className ? ` ${className}` : ''}`}
           data-glide={glide || undefined}
           style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, width }}
           onKeyDown={handleKey}
           {...glideHandlers}
-          initial={level === 'off' ? false : { opacity: 0, scale: level === 'full' ? (followThrough ? 0.92 : 0.98) : 1 }}
-          animate={{ opacity: 1, scale: 1, pointerEvents: 'auto', transition: level === 'off' ? { duration: 0 } : followThrough && level === 'full'
-            ? { type: 'spring', visualDuration: 0.24, bounce: 0.22 } : SPRING_SMALL }}
-          exit={{ opacity: 0, pointerEvents: 'none', transition: level === 'off' ? { duration: 0 } : EXIT }}
+          initial={level === 'calm' ? { opacity: 0 } : false}
+          animate={{ opacity: 1, pointerEvents: 'auto' }}
+          exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: level === 'off' ? 0 : .17 } }}
         >
           {glide && <span ref={glideRef} className="kb-glide" aria-hidden="true" />}
           {children}

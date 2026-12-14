@@ -1,4 +1,6 @@
 import type { CSSProperties } from 'react';
+import { FileDrop } from '../paper/FileDrop';
+import { Perches } from '../home/Animals';
 import { PaperSymbols } from '../paper/Icon';
 import { SettingsModal } from '../settings/SettingsModal';
 import { useMotionLevel } from '../ui/motionLevel';
@@ -90,6 +92,8 @@ export function Shell() {
       style={{ '--side-w': mobileSide ? 'calc(100vw - 60px)' : `${(layout.side || sideWidth) + 8}px`,
         '--aside-w': `${(layout.right ?? 0) + 8}px` } as CSSProperties}>
       <PaperSymbols />
+      <Perches />
+      <FileDrop />
       <TitleBar tabRef={setTabHost} compactSide={compact ? { open: mobileSide, toggle: () => setNavigationOpen(!mobileSide) } : undefined} />
       <div className="kb-body">
         <Rail onSection={compact ? () => setNavigationOpen(true) : undefined} />

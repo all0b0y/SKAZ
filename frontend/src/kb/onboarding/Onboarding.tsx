@@ -134,7 +134,7 @@ export function Onboarding({ open, onFinish }: { open: boolean; onFinish: () => 
       dismissOnEscape={!choice.busy} className="kb-ob kb-ob--tour" testId="onboarding" pane="onboarding">
       {path === 'welcome' ? (
         <div className="kb-ob__welcome">
-          <StepArt step="lang" />
+          <div className="empty__art p50" data-perch="auto" data-size="15" data-cell="5" aria-hidden="true" />
           <h1>Welcome to SKAZ</h1>
           <p>A study notebook that reads your sources with you. A short tour sets it up as you go — about two minutes.</p>
           <div>

@@ -1,6 +1,6 @@
 // r052 fx50. Client rects are in CSS pixels because the product scales type only.
 const $ = (selector, root) => root.querySelector(selector);
-const still = () => document.hidden || document.documentElement.dataset.motion !== 'full' ||
+const still = () => document.hidden || document.querySelector('.kb-app')?.dataset.motion !== 'full' ||
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 const SPRING = 'linear(0, 0.25 6%, 0.52 13%, 0.74 21%, 0.88 29%, 0.97 38%, 1.015 48%, 1.022 58%, 1.01 72%, 1)';
 

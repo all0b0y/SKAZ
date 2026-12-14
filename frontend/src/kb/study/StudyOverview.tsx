@@ -56,6 +56,7 @@ function ReviewDeck({ id }: { id: string }) {
   };
   return <>
     <div className="kb-study-ready">
+      <span className="s50-now__pet" data-perch="auto" data-size="12" data-cell="3" data-seed="7" aria-hidden="true" />
       <div>
         <h2>{deck.title}</h2>
         <p><strong>{deck.due}</strong> {deck.due === 1 ? 'card is' : 'cards are'} ready for you</p>

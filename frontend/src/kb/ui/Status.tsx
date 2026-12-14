@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { MiniDither } from '../fx/dither/MiniDither';
 import { StippleRing } from '../fx/stipple/StippleWork';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
@@ -31,7 +30,7 @@ export function EmptyState({ icon, title, children, action, compact = false, fie
     <div className={`kb-empty${compact ? ' kb-empty--compact' : ''}`}>
       {art ?? (
         <>
-          {field && <MiniDither compact={compact} />}
+          {field && <div className="empty__art p50" data-perch="auto" data-size="15" data-cell="5" aria-hidden="true" />}
           <Icon name={icon} size={compact ? 18 : 22} className="kb-empty__icon" />
         </>
       )}
