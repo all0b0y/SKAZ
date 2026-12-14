@@ -57,7 +57,7 @@ for (const theme of ['light', 'dark']) {
     const response = await page.goto(origin + '/live-panel-fixture?theme=' + theme);
     assert.equal(response?.status(), 200);
     const bar = page.getByTestId('titlebar');
-    const record = bar.getByRole('button', { name: 'Record', exact: true });
+    const record = bar.getByRole('button', { name: 'Start recording', exact: true });
     await expect(record).toBeEnabled();
     await record.press('Enter');
     const capsule = bar.getByRole('button', { name: /^Recording/ });
@@ -113,7 +113,7 @@ void test('keeps final speech visible and retries a stopped recording read by ke
     else { errors.push('External request: ' + url.origin); await route.abort(); }
   });
   await page.goto(origin + '/live-panel-fixture?lateRead');
-  const record = page.getByTestId('titlebar').getByRole('button', { name: 'Record', exact: true });
+  const record = page.getByTestId('titlebar').getByRole('button', { name: 'Start recording', exact: true });
   await expect(record).toBeEnabled();
   await record.press('Enter');
   const panel = page.getByRole('complementary', { name: 'Live recording' });

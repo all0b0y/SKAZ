@@ -44,14 +44,14 @@ async function openRecording(rejectReads: () => boolean) {
     return answer(request);
   });
   const bar = within(screen.getByTestId('titlebar'));
-  const record = await bar.findByRole('button', { name: 'Record' });
+  const record = await bar.findByRole('button', { name: 'Start recording' });
   await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
   await user.click(record);
   await bar.findByRole('button', { name: /^Recording/ });
   const id = services.recording.getState().materialId!;
   const failRecognition = async () => {
     act(() => callbacks!.onFailure(recognitionError));
-    await bar.findByRole('button', { name: 'Record' });
+    await bar.findByRole('button', { name: 'Start recording' });
   };
   const recordingWrites = () => fake.requestMock.mock.calls.map(([request]) => request)
     .filter(({ method, path }) => method === 'POST' && (path === '/kb/recordings' || path.endsWith('/resume')))

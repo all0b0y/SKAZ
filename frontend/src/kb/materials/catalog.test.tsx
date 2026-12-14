@@ -47,7 +47,7 @@ it('[feature:materials.list] opens the catalog from the rail and filters by fold
   const catalog = within(await screen.findByRole('region', { name: 'All materials' }));
   const side = within(screen.getByRole('region', { name: 'Materials' }));
   const title = within(screen.getByTestId('titlebar'));
-  expect(title.getByRole('button', { name: 'Record' })).toBeVisible();
+  expect(title.getByRole('button', { name: 'Start recording' })).toBeVisible();
   expect(title.getByTestId('add-material')).toBeVisible();
   expect(side.queryByRole('grid', { name: 'Recent' })).toBeNull();
   const input = await side.findByRole('searchbox', { name: 'Search materials' });

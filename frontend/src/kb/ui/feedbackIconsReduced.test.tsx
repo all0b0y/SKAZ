@@ -90,11 +90,11 @@ describe('Feedback motion with reduced motion', () => {
       stop: vi.fn(async () => true), elapsedMs: () => 0, pending: () => ({ pending: 0, failed: 0 }),
     };
     renderKb({ world: docWorld(), capture: () => stuck });
-    const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+    const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
     await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
     await user.click(record);
     await waitFor(() => expect(record.querySelector('.kb-spinner')).toBeInTheDocument());
-    expect(record.querySelector('[data-icon="mic"]')).not.toBeInTheDocument();
+    expect(record.querySelector('.rec-wave')).not.toBeInTheDocument();
     expect(iconPlays).toEqual([]);
   });
 });

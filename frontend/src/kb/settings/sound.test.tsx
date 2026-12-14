@@ -92,7 +92,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     expect(engine.start).not.toHaveBeenCalled();
 
     // Record uses the default chosen in Settings.
-    const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+    const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
     await user.click(record);
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
     expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ deviceId: 'mic-usb', systemAudio: false });
@@ -136,7 +136,7 @@ describe('Settings → Microphone and Computer audio (B20)', () => {
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/settings', body: { capture_system_audio: true } })));
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Settings' })).not.toBeInTheDocument());
-    await user.click(await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' }));
+    await user.click(await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' }));
     await waitFor(() => expect(engine.start).toHaveBeenCalled());
     expect(engine.start.mock.calls[0]?.[0].sources).toEqual({ systemAudio: true });
   });

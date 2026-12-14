@@ -206,32 +206,34 @@ describe('Feedback motion of the six buttons', () => {
 
   describe('record', () => {
 
-    it('the mic plays once when a recording starts, not on hover', async () => {
+    it('the record wave has five dots on hover and becomes the live meter on start', async () => {
       const user = userEvent.setup();
       renderKb({ world: docWorld(), capture: () => engine() });
-      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
       await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
       await user.hover(record);
+      expect(record.querySelectorAll('.rec-wave i')).toHaveLength(5);
       expect(iconPlays).toEqual([]);
       await user.click(record);
-      await waitFor(() => expect(iconPlays).toEqual(['mic']));
+      const live = await screen.findByTestId('record-capsule');
+      await waitFor(() => expect(live.querySelector('canvas.rec-meter')).toBeInTheDocument());
+      expect(live.querySelector('.rec-wave')).not.toBeInTheDocument();
     });
 
-    it('the starting spinner takes the mic’s place only after it has moved', async () => {
+    it('the starting spinner takes the wave’s place after feedback', async () => {
       const user = userEvent.setup();
       const stuck = engine();
       stuck.start = vi.fn(() => new Promise<void>(() => { /* Intentionally remains pending. */ })); // the capture never comes up: stays «starting»
       renderKb({ world: docWorld(), capture: () => stuck });
-      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Record' });
+      const record = await within(screen.getByTestId('titlebar')).findByRole('button', { name: 'Start recording' });
       await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
       await user.click(record);
       await waitFor(() => expect(record).toHaveAttribute('aria-disabled', 'true')); // phase «starting»
-      expect(record.querySelector('[data-icon="mic"]')).toBeInTheDocument();
+      expect(record.querySelector('.rec-wave')).toBeInTheDocument();
       expect(record.querySelector('.kb-spinner')).not.toBeInTheDocument();
       await waitFor(() => expect(record.querySelector('.kb-spinner')).toBeInTheDocument(), { timeout: ICON_PLAY_MS + 1500 });
-      expect(record.querySelector('[data-icon="mic"]')).not.toBeInTheDocument();
-      expect(iconPlays).toEqual(['mic']);
+      expect(record.querySelector('.rec-wave')).not.toBeInTheDocument();
+      expect(iconPlays).toEqual([]);
     });
   });
 });
-

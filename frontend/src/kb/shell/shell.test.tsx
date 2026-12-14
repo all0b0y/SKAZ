@@ -26,7 +26,7 @@ describe('Window shell', () => {
     // U3: "Record | Folder ▾" and "+ Material" work once the library is ready.
     expect(screen.getByTestId('record-capsule')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId('add-material')).not.toHaveAttribute('aria-disabled'));
-    expect(within(screen.getByTestId('record-capsule')).getByRole('button', { name: 'Record' })).not.toHaveAttribute('aria-disabled');
+    expect(within(screen.getByTestId('record-capsule')).getByRole('button', { name: 'Start recording' })).not.toHaveAttribute('aria-disabled');
   });
 
   it('rail names slide out beside the icon (v43 B): after a short hover, then at once along the rail; focus at once', async () => {
