@@ -156,8 +156,6 @@ async def test_a_statement_past_the_tenth_reaches_the_connection_check(ready: Kn
     assert any("чёрной дыры" in prompt for prompt in prompts_of(wiki, CONNECTIONS, asked))
 
 
-@bug("A new statement is compared only with the first 24 statements of other sources "
-     "(MAX_EXISTING), so a contradiction with the 25th is never asked about.")
 async def test_a_contradiction_with_the_25th_statement_is_checked(ready: KnowledgeService) -> None:
     facts = [f"Запись {n} журнала лаборатории сделана вовремя." for n in range(1, 25)]
     facts.append("Энтропия изолированной системы никогда не убывает.")

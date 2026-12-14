@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from uuid import uuid4
 
@@ -53,7 +53,7 @@ LABELS = {
 _CITATION_LINK = re.compile(r"\s*\[\[[^\]|\n]*#\^seg-\d+(?:\|[^\]\n]*)?\]\]")
 MAX_NEW = 12
 MAX_EXISTING = 24
-#: Pages asked together in one call: at most this many, and about this much statement text.
+#: Bound the full prompt, including the source labels and untrusted data wrappers.
 MAX_BATCH_PAGES = 8
 MAX_BATCH_CHARS = 16_000
 
@@ -74,25 +74,61 @@ class _Check:
     new: list[Statement]
     existing: list[Statement]
 
-    def size(self) -> int:
-        return 200 + sum(len(item.line(0)) for item in (*self.new, *self.existing))
+    def fits(self) -> bool:
+        return (
+            len(self.new) <= MAX_NEW and len(self.existing) <= MAX_EXISTING
+            and len({item.material_id for item in self.new}) == 1
+            and len(_prompt([self])) <= MAX_BATCH_CHARS
+        )
+
+    def windows(self) -> Iterator[_Check]:
+        """Compare each pending source with checked statements and the pending sources before it."""
+        groups: dict[str | None, list[Statement]] = {}
+        for item in self.new:
+            groups.setdefault(item.material_id, []).append(item)
+        pending = {item.block_id for item in self.new}
+        for source, group in groups.items():
+            others = [item for item in self.existing
+                      if item.material_id != source and item.block_id not in pending]
+            pending.difference_update(item.block_id for item in group)
+            for i in range(0, len(group), MAX_NEW):
+                for j in range(0, len(others), MAX_EXISTING):
+                    yield from _fit(replace(self, new=group[i:i + MAX_NEW],
+                                            existing=others[j:j + MAX_EXISTING]))
+
+
+def _prompt(checks: Sequence[_Check]) -> str:
+    return discrepancy_prompt([(check.title, check.new, check.existing) for check in checks])
+
+
+def _fit(check: _Check) -> Iterator[_Check]:
+    """Long statements can exhaust the character budget before either count limit."""
+    if len(_prompt([check])) <= MAX_BATCH_CHARS:
+        yield check
+    elif len(check.existing) >= len(check.new) and len(check.existing) > 1:
+        mid = len(check.existing) // 2
+        yield from _fit(replace(check, existing=check.existing[:mid]))
+        yield from _fit(replace(check, existing=check.existing[mid:]))
+    elif len(check.new) > 1:
+        mid = len(check.new) // 2
+        yield from _fit(replace(check, new=check.new[:mid]))
+        yield from _fit(replace(check, new=check.new[mid:]))
+    else:
+        raise KnowledgeError("Two statements are too long to check for disagreement.")
 
 
 def _batches(checks: Sequence[_Check]) -> list[list[_Check]]:
     """Pages of one language together (the instructions name it), in order, within the batch limits."""
     batches: list[list[_Check]] = []
-    open_batch: dict[str, tuple[list[_Check], int]] = {}
+    open_batch: dict[str, list[_Check]] = {}
     for check in checks:
         current = open_batch.get(check.language)
-        fits = current is not None and len(current[0]) < MAX_BATCH_PAGES and (
-            current[1] + check.size() <= MAX_BATCH_CHARS)
-        if current is not None and fits:
-            current[0].append(check)
-            open_batch[check.language] = (current[0], current[1] + check.size())
+        if current and len(current) < MAX_BATCH_PAGES and len(_prompt([*current, check])) <= MAX_BATCH_CHARS:
+            current.append(check)
             continue
         batch = [check]
         batches.append(batch)
-        open_batch[check.language] = (batch, check.size())
+        open_batch[check.language] = batch
     return batches
 
 
@@ -155,13 +191,17 @@ class Discrepancies:
         ``done`` is awaited once per requested page when it is finished.
         """
         checks: list[_Check] = []
+        found = 0
         for page_id, new_block_ids in requests:
             check = await self._prepare(page_id, new_block_ids)
-            if check is not None:
+            if check is not None and check.fits():
                 checks.append(check)
-            elif done is not None:
+                continue
+            if check is not None:
+                answer = await self._ask_windows(check, caller)
+                found += await self._apply(check, answer, 1, log)
+            if done is not None:
                 await done()
-        found = 0
         for batch in _batches(checks):
             answer = await self._ask(batch, caller)
             if answer is None and len(batch) > 1:
@@ -183,16 +223,11 @@ class Discrepancies:
             return None
         statements = await disk_call(page_statements, self.ctx.kb, page_id)
         checked = await disk_call(self._checked, page_id)
-        wanted = set(new_block_ids) if new_block_ids is not None else None
-        new = [
-            item
-            for item in statements
-            if (item.block_id in wanted if wanted is not None else item.block_id not in checked)
-        ][:MAX_NEW]
-        new_materials = {item.material_id for item in new}
-        existing = [item for item in statements if item not in new and item.material_id not in new_materials][
-            :MAX_EXISTING
-        ]
+        wanted = set(new_block_ids or ())
+        new = [item for item in statements if item.block_id in wanted or item.block_id not in checked]
+        sources = {item.material_id for item in new}
+        # With several unfinished sources, one new statement can be another's comparison target.
+        existing = [item for item in statements if len(sources) > 1 or item.material_id not in sources]
         if not new or not existing:
             await disk_call(self._mark_checked, page_id, [item.block_id for item in new])
             return None
@@ -201,10 +236,30 @@ class Discrepancies:
     async def _ask(self, batch: Sequence[_Check], caller: AgentCaller) -> DiscrepanciesOut | None:
         return await caller.ask_json(
             instructions_for(DISCREPANCY_INSTRUCTIONS, batch[0].language),
-            discrepancy_prompt([(check.title, check.new, check.existing) for check in batch]),
+            _prompt(batch),
             DISCREPANCY_SCHEMA,
             DiscrepanciesOut,
         )
+
+    async def _ask_windows(self, check: _Check, caller: AgentCaller) -> DiscrepanciesOut | None:
+        """Restore page numbering before applying any result. A later conflict can veto a repeat."""
+        new = {item.block_id: n for n, item in enumerate(check.new, 1)}
+        existing = {item.block_id: n for n, item in enumerate(check.existing, len(check.new) + 1)}
+        combined = DiscrepanciesOut(conflicts=[])
+        for window in check.windows():
+            answer = await self._ask([window], caller)
+            if answer is None:
+                return None  # leave the whole page pending, including repeats in earlier windows
+            count = len(window.new)
+            for item in (*answer.conflicts, *answer.repeats):
+                if (item.page != 1 or not 1 <= item.new <= count
+                        or not count < item.existing <= count + len(window.existing)):
+                    return None  # an out-of-window number must never pick a different statement
+                item.new = new[window.new[item.new - 1].block_id]
+                item.existing = existing[window.existing[item.existing - count - 1].block_id]
+            combined.conflicts.extend(answer.conflicts)
+            combined.repeats.extend(answer.repeats)
+        return combined
 
     async def _apply(self, check: _Check, answer: DiscrepanciesOut | None, number: int, log: Log) -> int:
         """The conflicts of page ``number`` of the answer; an unusable answer leaves the page unchecked."""
@@ -214,6 +269,7 @@ class Discrepancies:
             return 0
         found = 0
         named = {conflict.new for conflict in answer.conflicts if conflict.page == number}
+        new_numbers = {item.block_id: n for n, item in enumerate(new, 1)}
         for conflict in answer.conflicts:
             if conflict.page != number:
                 continue
@@ -224,6 +280,8 @@ class Discrepancies:
             side_new, side_old = new[conflict.new - 1], existing[conflict.existing - len(new) - 1]
             if side_new.material_id == side_old.material_id:
                 continue
+            if side_old.block_id in new_numbers:
+                named.add(new_numbers[side_old.block_id])
             if await disk_call(self._known, page_id, side_new.block_id, side_old.block_id):
                 continue
             verdict = await self.ctx.confirm(
