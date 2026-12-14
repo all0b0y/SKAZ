@@ -5,14 +5,14 @@ import { createServices, KbServicesProvider } from '../state/context';
 import { createFakeBridge } from '../test/fakeBridge';
 import { Figures } from './Figures';
 
-async function open(passed: boolean) {
+async function open(passed: boolean, unit: 'px' | 'pt' = 'pt') {
   const { world, bridge } = createFakeBridge();
   const material = world.materials[0]!;
   const axis = { scale: 'linear' as const, label: null, min: 0, max: 10, ticks: [{ label: '0', value: 0 }, { label: '10', value: 10 }] };
   world.figures = { [material.id]: [{ id: 'fig-1-1', page: 1, rect: { x: .2, y: .4, w: .6, h: .4 },
     source: 'vector', caption: 'Figure 1 · Savings', regions: [], data: {
       chart: 'line', x: axis, y: axis, series: [{ name: 'A', points: [{ x: 2, y: 3, how: 'drawing', error: null }] }],
-      check: { passed, unit: 'pt', max_offset: passed ? .2 : .6, marks: 1 },
+      check: { passed, unit, max_offset: passed ? .2 : .6, marks: 1 },
     } }] };
   const user = userEvent.setup();
   render(<KbServicesProvider services={createServices(bridge)}>
@@ -40,4 +40,11 @@ it('[feature:media.figures] keeps a failed overlay in draft with no redraw contr
   expect(dialog.getByText(/Draft · check failed/)).toBeInTheDocument();
   expect(dialog.queryByText('Redrawn')).toBeNull();
   expect(dialog.queryByText('Compare')).toBeNull();
+});
+
+it('[feature:media.figures] never approves a vector figure using a pixel-based check', async () => {
+  const { dialog } = await open(true, 'px');
+  expect(dialog.getByText(/Draft · check failed/)).toBeInTheDocument();
+  expect(dialog.queryByText('Redrawn')).toBeNull();
+  expect(dialog.queryByRole('img', { name: 'Redrawn chart' })).toBeNull();
 });

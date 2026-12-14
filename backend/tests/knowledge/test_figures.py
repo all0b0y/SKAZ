@@ -3,10 +3,12 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI
+from PIL import Image, ImageDraw
 
 from skaz.knowledge.library.library import INBOX_ID
 from skaz.knowledge.sources import figures
 from skaz.knowledge.sources.drawing import read_chart
+from skaz.knowledge.sources.regions import KbTextRegion, KbTextRegions, rect
 from tests.knowledge.chat_support import connect
 from tests.knowledge.pdf_fixtures import line, make_pdf
 
@@ -64,3 +66,29 @@ async def test_scan_layout(kb_app: FastAPI, kb_client: httpx.AsyncClient, tmp_pa
     assert item["source"] == "page" and item["data"] is None
     assert item["rect"] == {"x": 0, "y": 0, "w": 1, "h": 1}
     assert figures._model.cache_info().currsize == 1
+
+
+def test_raster_bars_with_separate_numeric_recognition(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[feature:media.figures] Measure actual pixels, using OCR only to locate the tick labels."""
+    scan = Image.new("RGB", (680, 500), "white")
+    draw = ImageDraw.Draw(scan)
+    words = []
+    for i, value in enumerate([20, 15, 26, 10]):
+        cx, cy = 160 + 140 * i, 410 - 120 * i
+        draw.rectangle((cx - 30, 410 - 12 * value, cx + 30, 409), fill="#616eb0")
+        for x, y, number in [(cx - 1, 435, 2010 + i), (80, cy, 10 * i)]:
+            box = rect((x - 10) / 680, (y - 8) / 500, 20 / 680, 16 / 500)
+            assert box
+            words.append(KbTextRegion(rect=box, text=str(number), page=1, confidence=0.99))
+
+    def ticks(image: Image.Image, page: int, *, numbers: bool) -> KbTextRegions:
+        assert numbers and image.getpixel((320, 600)) == (255, 255, 255)
+        return KbTextRegions(engine="tesseract", regions=words)
+
+    monkeypatch.setattr(figures, "recognize", ticks)
+    data = figures._raster_data(scan, 1)
+    assert data and data.chart == "bar" and data.check.passed and data.check.unit == "px"
+    assert data.check.max_offset == pytest.approx(1)
+    assert [p.x for p in data.series[0].points] == [2010, 2011, 2012, 2013]
+    assert [p.y for p in data.series[0].points] == [20, 15, 26, 10]
+    assert all(p.error and p.how == "measured" for p in data.series[0].points)

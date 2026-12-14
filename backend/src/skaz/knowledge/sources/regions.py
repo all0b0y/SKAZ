@@ -48,7 +48,7 @@ def pdf_rect(box: str, width: float, height: float) -> KbClipRect | None:
     return rect(x/width, y/height, (right-x)/width, (bottom-y)/height)
 
 
-def recognize(image: Image.Image, page: int | None) -> KbTextRegions:
+def recognize(image: Image.Image, page: int | None, *, numbers: bool = False) -> KbTextRegions:
     image.thumbnail((MAX_PAGE_EDGE, MAX_PAGE_EDGE), Image.Resampling.LANCZOS)
     width, height = image.size
     with tempfile.TemporaryDirectory(prefix="skaz-regions-") as folder:
@@ -58,7 +58,10 @@ def recognize(image: Image.Image, page: int | None) -> KbTextRegions:
         if sys.platform == "darwin":
             commands.append(["/usr/bin/osascript", "-l", "JavaScript", "-e", _VISION, str(path), "boxes"])
         if binary := shutil.which("tesseract"):
-            commands.append([binary, str(path), "stdout", "-l", "rus+eng", "--psm", "11", "tsv"])
+            # Sparse text mode drops isolated one-digit tick labels.
+            options = (["-l", "eng", "--psm", "6", "-c", "tessedit_char_whitelist=0123456789.,-+"]
+                       if numbers else ["-l", "rus+eng", "--psm", "11"])
+            commands.append([binary, str(path), "stdout", *options, "tsv"])
         for command in commands:
             try:
                 output = subprocess.run(command, capture_output=True, timeout=30, check=True).stdout.decode()

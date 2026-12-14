@@ -58,7 +58,9 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
   const width = area.w * image.width;
   const height = area.h * image.height;
   const check = data?.check;
-  const passed = check?.passed && check.marks > 0 && check.max_offset <= (check.unit === 'pt' ? .5 : 2);
+  const vector = figure.source === 'vector';
+  const passed = check?.passed && check.marks > 0 && check.max_offset >= 0 &&
+    check.unit === (vector ? 'pt' : 'px') && check.max_offset <= (vector ? .5 : 2);
   const table = data?.series.flatMap(({ name, points }) => points.map((p) => [
     name, String(p.x), String(p.y), provenance[p.how] + (p.error == null ? '' : ' ± ' + Number(p.error.toPrecision(3))),
   ])) ?? [];
@@ -101,7 +103,8 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
       {data && <table><thead><tr>{headers.map((h, i) => <th key={i}>{h}</th>)}</tr></thead>
         <tbody>{table.map((row, index) => <tr key={index}>{row.map((cell, i) => <td key={i}>{cell}</td>)}</tr>)}</tbody>
       </table>}
-      {!data && <Button busy={busy} disabled={busy} onClick={() => void read()}>Redraw chart</Button>}
+      {!data && (vector ? <p>Couldn’t match the drawing to labelled axes.</p> :
+        <Button busy={busy} disabled={busy} onClick={() => void read()}>Redraw chart</Button>)}
       {message && <p role="status">{message}</p>}
       {hits && figure.regions.map((hit, i) => <div key={i} className="kb-area__tools">{hit.label || hit.kind}
         {hit.kind === 'text' ? <Button size="sm" onClick={() => select(hit)}>Read</Button> :

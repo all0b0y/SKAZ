@@ -77,13 +77,25 @@ def _layout(image: Image.Image) -> list[KbPageRegion]:
 
 def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
     """Measure separated bars or a continuous coloured trace, ignoring text and neutral grid lines."""
-    words = recognize(image, page)
     w, h = image.size
     labels: list[Label] = []
     rgb = np.asarray(image.convert("RGB"))
     ink = np.ptp(rgb, axis=2) > 42
+    # Recognize numbers on a separate copy. A block of adjacent bars is often
+    # mistaken for a single word, hiding the very marks we want to measure.
+    paper = rgb.copy()
+    paper[ink] = 255
+    dark = paper[:, :, 0] < 110
+    paper[dark.sum(axis=1) > w * 0.65, :] = 255
+    paper[:, dark.sum(axis=0) > h * 0.65] = 255
+    ticks = Image.fromarray(paper)
+    if max(w, h) < 1200:
+        ticks = ticks.resize((2 * w, 2 * h), Image.Resampling.BICUBIC)
+    words = recognize(ticks, page, numbers=True)
     for word in words.regions:
         box = word.rect
+        if not any(c.isdigit() for c in word.text) or box.h > 0.18:
+            continue
         x, y = box.x * w, box.y * h
         r, b = x + box.w * w, y + box.h * h
         labels.append(((x, y, r, b), word.text))
@@ -133,7 +145,7 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
         regions = []
         chart = figure.get("data-chart")
         data = KbChartData.model_validate_json(chart) if chart else None
-        if whole or (requested and not data):
+        if whole or (source == "raster" and requested and not data):
             section = card_pages(card.html(n, visual=True))[0]
             with Image.open(io.BytesIO(render_card_section(section, n))) as picture:
                 if whole:

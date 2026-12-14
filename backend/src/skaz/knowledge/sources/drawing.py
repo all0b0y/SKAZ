@@ -237,6 +237,12 @@ def read_chart(
             points = []
             for px, py in group:
                 vx, vy = round(x.value(px), 8), round(y.value(py), 8)
+                if chart == "bar":
+                    # Category-sized steps (e.g. years) should read as their
+                    # exact tick when the bar centre agrees within tolerance.
+                    tick = min((float(t.value) for t in x.ticks), key=lambda v: abs(x.position(v) - px))
+                    if abs(x.position(tick) - px) <= (0.5 if unit == "pt" else 2):
+                        vx = tick
                 error = None if unit == "pt" else abs(y.value(py + 2) - y.value(py))
                 how = "drawing" if unit == "pt" else "measured"
                 for (a, _b, c, d), label in labels:
