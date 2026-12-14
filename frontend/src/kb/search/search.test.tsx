@@ -96,7 +96,7 @@ describe('⌘K', () => {
     expect(within(list).getByRole('option', { name: /Ask the agent: “entrop”/ })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(screen.getByRole('button', { name: 'Search or ask' }));
     expect(await screen.findByRole('dialog', { name: 'Search' })).toBeInTheDocument();
   });
 
@@ -107,8 +107,12 @@ describe('⌘K', () => {
     await user.type(within(dialog).getByRole('combobox'), 'entropy');
     await waitFor(() => expect(within(dialog).getAllByRole('option').length).toBeGreaterThan(2));
     await user.keyboard('{Tab}');
+    expect(within(dialog).getByRole('tab',{name:/Materials/})).toHaveAttribute('aria-selected','true');
+    await user.keyboard('{Tab}');
     expect(within(dialog).getByRole('tab', { name: /Wiki/ })).toHaveAttribute('aria-selected', 'true');
-    const first = within(dialog).getAllByRole('option')[0]!;
+    expect(within(dialog).getAllByRole('option')[0]).toHaveAccessibleName(/Ask the agent/);
+    await user.keyboard('{ArrowDown}');
+    const first = within(dialog).getAllByRole('option')[1]!;
     expect(first).toHaveAttribute('aria-selected', 'true');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).not.toBeInTheDocument());
@@ -276,10 +280,10 @@ it('[feature:shell.palette] opens from the title bar, previews library suggestio
   await user.click(await screen.findByRole('button', { name: 'Search or ask' }));
   const palette = within(await screen.findByRole('dialog', { name: 'Search' }));
   const first = fake.world.pages[0]!;
-  const row = (await palette.findByText(first.title, { selector: '.kb-search__title' })).closest('[role=option]')!;
+  const row = (await palette.findByText(first.title, { selector: '.ps-row .t > span' })).closest('[role=option]')!;
   await user.hover(row);
   expect(row).toHaveAttribute('aria-selected', 'true');
-  expect(document.querySelector('.kb-search__preview')).toHaveTextContent(first.title);
+  expect(document.querySelector('.ps-pv')).toHaveTextContent(first.title);
   await user.click(row);
   expect(openTarget(services.ui.getState())).toMatchObject({ type: 'page', id: first.id });
 });

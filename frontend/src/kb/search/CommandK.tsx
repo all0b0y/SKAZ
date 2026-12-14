@@ -18,12 +18,16 @@ import { AgentPicker } from '../composer/AgentPicker';
 import { useAgentChoice } from '../composer/Composer';
 import { AgentFix } from '../chat/AgentFix';
 import { useLoad } from '../document/useLoad';
-import type { SettingsSection } from '../state/ui';
+import { NAV, searchRows, SECTION_LABEL as SETTINGS_LABEL } from '../settings/schema';
+import { PaperIcon } from '../paper/Icon';
+import { readProgress } from '../materials/MaterialStats';
+import { studyApi } from '../study/api';
 
 export type Tab = 'all' | 'wiki' | 'materials' | 'chats' | 'study' | 'settings';
 
 export interface Hit {
   key: string;
+  hint?:string;
   section: Exclude<Tab, 'all'>;
   icon: IconName;
   title: string;
@@ -85,18 +89,51 @@ export function toHits(res: KbSearchResults | null, chats: Array<KbChatSummary> 
 const SECTION_LABEL: Record<Exclude<Tab, 'all'>, string> = {
   wiki: 'Wiki', materials: 'Materials', chats: 'Chats', study: 'Study', settings: 'Settings',
 };
-const SETTINGS: Array<[SettingsSection, string]> = [
-  ['conn', 'Agents and providers'], ['rec', 'Recording and speech'], ['skills', 'Tools and skills'],
-  ['look', 'Appearance'], ['privacy', 'Privacy'], ['me', 'ME Graph'], ['wiki', 'Wiki'],
-];
-const TABS: Array<Tab> = ['all', 'wiki', 'materials', 'study', 'chats', 'settings'];
+const TABS: Array<Tab> = ['all', 'materials', 'wiki', 'study', 'chats', 'settings'];
 const PER_SECTION = 3;
 
-/**
- * ⌘K (decision 29, v16): modal at the top; All / Wiki / Materials / Chats with counts, three per
- * section in "All"; matches highlighted; Enter opens, ⌘Enter asks the agent; "Ask agent" is the
- * last row. Searches `/kb/search` and `/kb/chats?q=` together.
- */
+function Preview({hit,query}:{hit:Hit|undefined;query:string}){
+  const {client,library}=useServices();
+  const doc=hit&&'doc' in hit.open?hit.open.doc:null;
+  const id=doc?.id;
+  // Avoid loading a book for each row passed over while moving to another result.
+  const [settled,settle]=useState<string>();
+  useEffect(()=>{
+    const timer=setTimeout(()=>settle(id),150);
+    return ()=>clearTimeout(timer);
+  },[id]);
+  const ready=!!id&&id===settled;
+  const material=useLoad(ready&&doc?.type==='material'?id:null,()=>client.call('GET /kb/materials/{material_id}',{path:{material_id:id!}})).state.value;
+  const page=useLoad(ready&&doc?.type==='page'&&hit?.meta!=='deck'?id:null,()=>client.call('GET /kb/wiki/pages/{page_id}',{path:{page_id:id!}})).state.value;
+  const deck=useLoad(ready&&hit?.meta==='deck'?id:null,()=>studyApi.deck(client,id!)).state.value;
+  if(!hit){
+    return query?<><div className="ps-pv__k">New chat</div><h3>{query}</h3>
+      <p>Asks your library and opens a new chat. The answer cites its sources.</p>
+      <div className="ps-dots" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i}/>)}</div></>:<div className="ps-pv__empty">Nothing to preview</div>;
+  }
+  const read=id?readProgress(library.getState().library?.root,id):null;
+  const pages=material?new Set(material.fragments.flatMap(f=>f.page===null?[]:[f.page])).size:0;
+  const duration=material?.fragments.at(-1)?.end_ms;
+  const recent=hit.meta==='Recent search';
+  const label=hit.section==='settings'?'Settings · '+hit.meta:recent?hit.meta:'run' in hit.open?'Go to':
+    material?material.kind+' · '+material.folder_name:page?.updated_at?page.kind+' · updated '+shortTime(page.updated_at):hit.meta;
+  return <>
+    <div className="ps-pv__k">{label}</div><h3><Highlight text={hit.title} query={query}/></h3>
+    {hit.snippet&&<p className={hit.section==='chats'?'ps-pv__q':undefined}><Snippet parts={hit.snippet}/></p>}
+    {hit.section==='settings'?<>
+      {hit.hint&&<p><Highlight text={hit.hint} query={query}/></p>}
+      <div className="ps-pv__go"><PaperIcon name="corner-down-left"/>Opens Settings at this row</div>
+    </>:'run' in hit.open&&<p>{recent?'Runs the search again.':hit.meta}</p>}
+    {material&&<><p className="ps-pv__by">{material.origin?.file_name||material.origin?.url}</p>
+      <dl className="ps-kv"><dt>Size</dt><dd>{pages?pages+' pages':duration?clock(duration):material.fragment_count+' fragments'}</dd>
+        <dt>Read</dt><dd>{read===null?'Not opened':<><span className="ps-bar"><i style={{width:read+'%'}}/></span>{read}%</>}</dd>
+        <dt>Cited in</dt><dd>{material.wiki.concept_count+Number(!!material.wiki.note_page_id)} wiki pages</dd></dl></>}
+    {page&&<><div className="ps-src"><span>{page.sources.length} sources</span><span className="ps-dotn" aria-hidden="true">{page.sources.map(s=><i key={s}/>)}</span></div>
+      <div className="ps-refs">{page.related.slice(0,4).map(p=><span className="ps-ref" key={p.id}><PaperIcon name="route"/>{p.title}</span>)}</div></>}
+    {deck&&<dl className="ps-kv"><dt>Cards</dt><dd>{deck.cards.length}</dd><dt>Due</dt><dd>{deck.due||'Nothing today'}</dd></dl>}
+  </>;
+}
+
 export function CommandK() {
   const { client, ui, chats, bridge, prefs, recording } = useServices();
   const defaultChoice = useAgentChoice(null);
@@ -177,7 +214,7 @@ export function CommandK() {
     command('New chat', 'chats', 'Start with your focus', () => {
       chats.getState().open(null); prefs.getState().set({ section: 'chats' }); ui.getState().showCenter('chat');
     }, 'newChat');
-    command('Due cards', 'study', 'Study', () => prefs.getState().set({ section: 'study', sideOpen: true }), 'deck');
+    command('Due cards', 'study', 'Study', ()=>{prefs.getState().set({section:'study',sideOpen:true});ui.getState().showCenter('study');}, 'deck');
     command('Decisions waiting', 'chats', 'Inbox', () => prefs.getState().set({ section: 'notifications', sideOpen: true }), 'bell');
     command('Record a lecture', 'materials', 'Save to Materials', () => void recording.getState().start(), 'mic');
     for (const p of suggestions.state.value?.pages ?? []) {
@@ -190,9 +227,20 @@ export function CommandK() {
     }
   }
   if (tab === 'settings' || searchText) {
-    for (const [section, title] of SETTINGS) {
-      if (title.toLowerCase().includes(searchText.toLowerCase())) {
-        command(title, 'settings', 'Settings', () => ui.getState().openSettings(section), 'settings');
+    if(searchText){
+      for(const row of searchRows(searchText)){
+        shortcuts.push({key:'setting-'+row.id,title:row.label,meta:SETTINGS_LABEL[row.section],section:'settings',icon:'settings',snippet:null,
+          ...(row.hint?{hint:row.hint}:{}),open:{run:()=>{
+            ui.getState().openSettings(row.section);
+            requestAnimationFrame(()=>{
+              const el=document.querySelector<HTMLElement>('.set-pg [data-row="'+row.id+'"]');
+              el?.scrollIntoView?.({block:'center'});el?.classList.add('flash');
+            });
+          }}});
+      }
+    }else{
+      for(const {id,label} of NAV.flatMap(g=>g.items)){
+        command(label,'settings','Settings',()=>ui.getState().openSettings(id),'settings');
       }
     }
   }
@@ -211,25 +259,29 @@ export function CommandK() {
     ? counts.wiki >= 1000 || counts.materials >= 1000
     : tabName !== 'chats' && counts[tabName] >= 1000;
   const shown = tab === 'all'
-    ? searchText ? TABS.slice(1).flatMap((s) => results.filter((h) => h.section === s).slice(0, PER_SECTION)) : shortcuts
+    ? searchText ? TABS.slice(1).flatMap((s) => results.filter((h) => h.section === s).slice(0, s==='settings'?12:PER_SECTION)).slice(0,12) : shortcuts
     : results.filter((h) => h.section === tab);
   const query = q.trim();
   const rows = shown.length + Number(Boolean(query));
   // Late-arriving sections may insert rows ahead of the current keyboard selection.
-  const active = activeKey === 'ask' ? shown.length : Math.max(0, shown.findIndex((h) => h.key === activeKey));
-  const preview = shown[active];
-  const setActive = (index: number) => setActiveKey(shown[index]?.key ?? 'ask');
+  const offset = Number(Boolean(query));
+  const active = Math.max(0,shown.findIndex(h=>h.key===activeKey)+offset);
+  const preview = shown[active-offset];
+  const setActive = (index: number) => setActiveKey(shown[index-offset]?.key ?? 'ask');
+  const group = (h?:Hit)=>!h?'':h.meta==='Recent search'?'Recent':!query&&h.key.startsWith('jump-')?'Jump to':SECTION_LABEL[h.section];
 
   const close = () => { askGeneration.current++; ui.getState().setSearchOpen(false); };
   const openHit = (hit: Hit) => {
+    if(query){remember(items=>[query,...items.filter(v=>v!==query)].slice(0,3));}
     if ('run' in hit.open) {
       if (hit.meta !== 'Recent search') { close(); }
       hit.open.run();
       return;
     }
-    if (query) { remember((items) => [query, ...items.filter((v) => v !== query)].slice(0, 3)); }
+
     close();
     if ('chat' in hit.open) {
+      prefs.getState().set({section:'chats'});
       chats.getState().open(hit.open.chat);
       ui.getState().showCenter('chat');
     } else {
@@ -262,6 +314,8 @@ export function CommandK() {
       return;
     }
     close();
+    prefs.getState().set({section:'chats'});
+    remember(items=>[query,...items.filter(v=>v!==query)].slice(0,3));
     chats.getState().open(res.value);
     ui.getState().showCenter('chat');
   };
@@ -282,7 +336,7 @@ export function CommandK() {
     else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void ask(); }
     else if (event.key === 'Enter' && rows) {
       event.preventDefault();
-      const hit = shown[active];
+      const hit = preview;
       if (hit) {
         openHit(hit);
       } else {
@@ -299,27 +353,26 @@ export function CommandK() {
   };
 
   return (
-    <Modal open={open} onClose={close} title="Search" bare className="kb-search" testId="search" pane="search" initialFocusRef={inputRef}>
-      <div className="kb-search__wrap" onKeyDown={onKeyDown}>
-        <div className="kb-search__field">
-          <Icon name="search" size={16} />
-          <input ref={inputRef} className="kb-search__input" type="text" maxLength={500} role="combobox" aria-expanded={rows > 0} aria-controls={listId}
+    <Modal open={open} onClose={close} title="Search" bare className="dlg-palette" testId="search" pane="search" initialFocusRef={inputRef}>
+      <div className="ps" onKeyDown={onKeyDown}>
+        <div className="ps-top">
+          <PaperIcon name="search"/>
+          <input ref={inputRef} autoComplete="off" spellCheck={false} type="text" maxLength={500} role="combobox" aria-expanded={rows > 0} aria-controls={listId}
             aria-activedescendant={rows ? `${listId}-${active}` : undefined} aria-label="Search the wiki, materials and chats"
             placeholder="Search the library — or ask it" readOnly={asking} value={q}
             onChange={(e) => { setQ(e.target.value); setAskError(null); }} />
-          <kbd className="kb-kbd">esc</kbd>
+          <kbd >esc</kbd>
         </div>
-        <div className="kb-search__tabs" role="tablist" aria-label="Sections">
+        <div className="ps-scopes" role="tablist" aria-label="Sections">
           {TABS.map((t) => (
-            <button key={t} type="button" role="tab" aria-selected={tab === t} tabIndex={-1} className={`kb-search__tab${tab === t ? ' is-on' : ''}`}
+            <button key={t} type="button" role="tab" aria-selected={tab === t} tabIndex={-1} data-s={t}
               onClick={() => { setTab(t); setActiveKey(null); inputRef.current?.focus(); }}>
-              {t === 'all' ? 'All' : SECTION_LABEL[t]}{query && <span className="kb-search__count">{counts[t]}{capped(t) && '+'}</span>}
+              {t === 'all' ? 'All' : SECTION_LABEL[t]}{query && <span className="n">{counts[t]}{capped(t) && '+'}</span>}
             </button>
           ))}
         </div>
-        <div className="kb-search__panes">
-        <div className="kb-search__results">
-          {!query && <p className="kb-search__hint">{recent.length && tab === 'all' ? 'Recent' : 'Jump to'}</p>}
+        <div className="ps-body">
+        <div className="ps-list">
           {query && error && <p className="kb-inline-error kb-inline-error--flat" role="alert">Search: {error}</p>}
           {/* L1: a failing full-text index is not "nothing found": say so, the titles still match. */}
           {query && res?.degraded && !error && (
@@ -327,51 +380,37 @@ export function CommandK() {
               Searching inside texts isn’t available right now; only titles were searched. Open the logs if this keeps happening.
             </p>
           )}
-          {query && !loading && answered === query && shown.length === 0 && !error && !res?.degraded && <p className="kb-search__hint">Nothing found for “{query}”.</p>}
-          <ul id={listId} role="listbox" aria-label="Results" className="kb-search__list">
-            {shown.map((h, i) => {
-              const head = query && tab === 'all' && h.section !== shown[i - 1]?.section ? h.section : null;
-              return (
-                <li key={h.key} role="presentation">
-                  {head && (
-                    <div className="kb-search__section" role="presentation">
-                      <span>{SECTION_LABEL[head]}</span>
-                      <button type="button" tabIndex={-1} className="kb-search__all" onClick={() => { setTab(head); setActiveKey(null); inputRef.current?.focus(); }}>
-                        all <Icon name="chevronRight" size={12} />
-                      </button>
-                    </div>
-                  )}
-                  <div id={`${listId}-${i}`} role="option" aria-selected={i === active} className={`kb-search__row${i === active ? ' is-active' : ''}`}
-                    onMouseEnter={() => setActive(i)} onClick={() => openHit(h)}>
-                    <span className="kb-search__icon" aria-hidden="true"><Icon name={h.icon} size={14} /></span>
-                    <span className="kb-search__main">
-                      <span className="kb-search__title">{h.titleParts?.length
-                        ? <Snippet parts={h.titleParts} /> : <Highlight text={h.title} query={query} />}</span>
-                      {h.snippet && <span className="kb-search__snippet"><Snippet parts={h.snippet} /></span>}
-                    </span>
-                    <span className="kb-search__meta">{h.meta}</span>
-                  </div>
-                </li>
-              );
-            })}
-            {query && (
-              <li role="presentation">
-                <div id={`${listId}-${shown.length}`} role="option" aria-selected={active === shown.length}
-                  className={`kb-search__row kb-search__row--ask${active === shown.length ? ' is-active' : ''}`}
-                  onMouseEnter={() => setActive(shown.length)} onClick={() => void ask()} aria-busy={asking || undefined}>
-                  <span className="kb-search__icon" aria-hidden="true"><Icon name="askAgent" size={14} /></span>
-                  <span className="kb-search__main"><span className="kb-search__title">Ask the agent: “{query}”</span></span>
-                  <span className="kb-search__meta">in a new chat</span>
-                  <kbd className="kb-kbd">⌘↵</kbd>
-                </div>
+          <div id={listId} role="listbox" aria-label="Results">
+            {query&&<>
+              <div className="ps-sec">Ask</div>
+              <button id={listId+'-0'} type="button" role="option" tabIndex={-1} aria-selected={active===0} aria-busy={asking||undefined}
+                aria-label={'Ask the agent: “'+query+'” in a new chat'} className={'ps-row ps-row--ask'+(!active?' is-hl':'')}
+                onPointerMove={()=>setActive(0)} onClick={()=>void ask()}>
+                <span className="ps-row__ic"><PaperIcon name="sparkles"/></span><span className="t">Ask <b>«{query}»</b></span>{!active&&<kbd>↵</kbd>}
+              </button>
                 {askError && (
                   <p className="kb-inline-error kb-inline-error--flat kb-search__askerror" role="alert">
                     {askError.text}{askError.text === unavailable && <> <AgentFix agent={agent} onOpen={close} /></>}
                   </p>
                 )}
-              </li>
-            )}
-          </ul>
+            </>}
+            {shown.map((h,i)=>{
+              const selected=i+offset===active;
+              const head=group(h);
+              return <div key={h.key} role="presentation">
+                {head!==group(shown[i-1])&&<div className="ps-sec">{head}</div>}
+                <button id={listId+'-'+(i+offset)} type="button" role="option" tabIndex={-1} aria-selected={selected} className={'ps-row'+(selected?' is-hl':'')}
+                  onPointerMove={()=>setActive(i+offset)} onClick={()=>openHit(h)}>
+                  <span className="ps-row__ic">{h.meta==='Recent search'?<PaperIcon name="history"/>:<Icon name={h.icon} size={14}/>}</span>
+                  <span className="t"><span>{h.titleParts?.length?<Snippet parts={h.titleParts}/>:<Highlight text={h.title} query={query}/>}</span>
+                    {h.meta!=='Recent search'&&<small>{h.meta}</small>}</span>
+                  {selected&&<kbd aria-hidden="true">↵</kbd>}
+                </button>
+              </div>;
+            })}
+            {query&&!loading&&answered===query&&shown.length===0&&!error&&!res?.degraded&&<div className="ps-none">Nothing in {tab==='all'?'the library':SECTION_LABEL[tab].toLowerCase()} matches — the first row can still ask.</div>}
+          </div>
+
           {(askError?.choose || askChoice) && (
             <AgentPicker choice={choice} existingChat={false} onChoose={(selected) => {
               setAskChoice(selected); setAskError(null); inputRef.current?.focus();
@@ -380,17 +419,11 @@ export function CommandK() {
                 : 'Choose another agent', buttonEngine: askChoice?.engine ?? null, testId: 'search-agent-picker' }} />
           )}
         </div>
-        <div className="kb-search__preview" aria-hidden="true">
-          <p>{preview?.meta || 'Ask your library'}</p>
-          <strong>{preview?.title ?? query}</strong>
-          {preview?.snippet && <p><Snippet parts={preview.snippet} /></p>}
+        <div className="ps-pv" aria-live="polite"><Preview hit={preview} query={query}/></div>
         </div>
-        </div>
-        <footer className="kb-search__keys" aria-hidden="true">
-          <span><kbd className="kb-kbd">↑↓</kbd>choose</span>
-          <span><kbd className="kb-kbd">↵</kbd>open</span>
-          <span><kbd className="kb-kbd">⌘↵</kbd>ask the agent</span>
-          <span><kbd className="kb-kbd">⇥</kbd>section</span>
+        <footer className="ps-foot" aria-hidden="true">
+          <span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>↵</kbd> open</span><span><kbd>⇥</kbd> next scope</span><span className="sp"/>
+          <span><PaperIcon name="sparkles"/>First row asks your library</span>
         </footer>
       </div>
     </Modal>

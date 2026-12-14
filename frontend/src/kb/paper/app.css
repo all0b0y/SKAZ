@@ -134,3 +134,5 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .set-step input::-webkit-inner-spin-button {appearance:none;}
 .o50-r .set-row:has([role=alert]) { grid-template-columns:minmax(0,1fr); }
 .o50-r .set-row:has([role=alert]) .set-row__c {justify-content:flex-start;}
+
+.kb-modal-layer:has(.dlg-palette) {align-items:flex-start;padding-top:max(48px,9vh);}
