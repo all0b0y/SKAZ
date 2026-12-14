@@ -6,7 +6,7 @@ import type { BbCapabilityRequest, BbCapabilityResponse } from '../../api/bbCapa
 import { chatWorld } from '../test/fixtures';
 import { renderKb } from '../test/renderKb';
 
-it('[feature:chat.skills] filters tools, toggles a managed skill, reads it and inserts its command in the draft', async () => {
+it('[feature:chat.skills] [feature:chat.send] filters tools, toggles a managed skill, reads it and inserts its command in the draft', async () => {
   const world = chatWorld();
   const chat = world.chats.find((row) => row.id === 'c1')!;
   const user = userEvent.setup();
@@ -46,5 +46,13 @@ it('[feature:chat.skills] filters tools, toggles a managed skill, reads it and i
   await user.click(screen.getByRole('button', { name: 'Back to skills' }));
   await user.click(screen.getByRole('button', { name: 'View Humanizer' }));
   await user.click(screen.getByRole('button', { name: 'Use /humanizer' }));
-  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveTextContent('/humanizer');
+  const editor = screen.getByRole('textbox', { name: 'Message' });
+  expect(editor).toHaveTextContent('/humanizer');
+  await user.clear(editor);
+  await user.type(editor, '/rev');
+  const options = within(await screen.findByRole('listbox', { name: 'Skill commands' }));
+  expect(await options.findByRole('option', { name: /Review/ })).toBeVisible();
+  await user.keyboard('{Enter}');
+  expect(editor).toHaveTextContent('/review');
+  expect(screen.queryByRole('listbox', { name: 'Skill commands' })).toBeNull();
 });

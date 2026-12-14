@@ -246,7 +246,41 @@ describe('Message field', () => {
     expect(services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
   });
 
-  it('"+" → File: saved to Materials (Inbox) at once and held; "In wiki" on from Settings, sent at send; the message carries its id', async () => {
+  it('[feature:chat.send] collects several references before inserting them into one sent message', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    const editor = await ready();
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(await dialog.findByRole('option', { name: /^Entropy concept/ }));
+    await user.click(dialog.getByRole('option', { name: /^Lecture 8 — entropy/ }));
+    expect(dialog.getByText('2 selected')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Reference' }));
+    expect(editor.querySelectorAll('.kb-token--mention')).toHaveLength(2);
+    await user.click(editor);
+    await user.keyboard('Compare{Enter}');
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ mentions: [
+      { type: 'page', id: 'p-entropy' }, { type: 'material', id: 'm1' },
+    ] }));
+  });
+
+  it('[feature:chat.send] lets a staged file be removed before Add and reference saves it', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Add files or reference' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add to the message' }));
+    await user.click(dialog.getByRole('tab', { name: 'New material' }));
+    const choose = dialog.getByRole('button', { name: /Drop files here/ });
+    await user.click(choose);
+    await user.click(await dialog.findByRole('button', { name: 'Remove paper.pdf' }));
+    expect(fake.calls.some((call) => call.path === '/kb/materials/file')).toBe(false);
+    await user.click(choose);
+    await user.click(dialog.getByRole('button', { name: 'Add and reference' }));
+    expect(await screen.findByRole('list', { name: 'Draft attachments' })).toHaveTextContent('paper.pdf');
+  });
+
+  it('[feature:chat.send] "+" → File: saved to Materials (Inbox) at once and held; "In wiki" on from Settings, sent at send; the message carries its id', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();

@@ -648,6 +648,22 @@
   box-shadow: var(--kb-shadow-pop);
   z-index: 20;
 }
+.kb-popover.kb-add-message { display: grid; gap: var(--kb-sp-10); padding: var(--kb-sp-14); font-size: var(--t-sm); }
+.kb-add-message input { min-width: 0; background: var(--kb-bg); border-radius: var(--kb-r-md); padding: var(--kb-sp-10); }
+.kb-add-message :is(footer, li, [role=option]) { display: flex; align-items: center; gap: var(--kb-sp-12); justify-content: space-between; }
+.kb-add-message [role=option], .kb-mentions button[role=option] {
+  width: 100%;
+  padding: var(--kb-sp-6) var(--kb-sp-8);
+  border-radius: var(--kb-r-md);
+  cursor: pointer;
+  text-align: left;
+  justify-content: start;
+}
+.kb-add-message [role=option]:is([aria-selected=true], :hover) { background: var(--kb-accent-soft); }
+.kb-add-message small { display: block; color: var(--kb-muted); font-size: var(--t-sm); }
+.kb-add-message ol { max-height: 150px; overflow: auto; padding: 0; overflow-wrap: anywhere; }
+.kb-add-message__drop { border: 1px dashed var(--kb-line); border-radius: var(--kb-r-xl); padding: var(--kb-sp-30) var(--kb-sp-12); cursor: pointer; }
+.kb-add-message__drop:hover { background: var(--kb-accent-soft); }
 .kb-mention-scopes { display: flex; gap: var(--kb-sp-4); flex-wrap: wrap; margin-bottom: var(--kb-sp-8); }
 .kb-mention-scopes button { padding: var(--kb-sp-6) var(--kb-sp-10); border-radius: var(--kb-r-md); color: var(--kb-muted); cursor: pointer; }
 .kb-mention-scopes button:is(:hover, [aria-selected='true']) { background: var(--kb-accent-soft); color: var(--kb-text); }

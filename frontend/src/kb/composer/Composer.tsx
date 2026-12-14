@@ -28,7 +28,8 @@ import { openTarget } from '../state/document';
 import { extensionOf } from '../materials/addItems';
 import { ingestWhenReady } from '../materials/ingestWhenReady';
 import { MessageQueue } from '../chat/MessageQueue';
-import { ChatSkills } from '../chat/ChatSkills';
+import { AddToMessage } from './AddToMessage';
+import { ChatSkills, useChatSkills } from '../chat/ChatSkills';
 import { ContextMeter } from '../chat/ContextMeter';
 import { AgentFix } from '../chat/AgentFix';
 import { useOpenStudy } from '../study/useStudy';
@@ -40,7 +41,7 @@ import { SelectionPanel } from '../chat/select/WhereFrom';
 import { AttachmentDraftStrip } from './attachmentDrafts041/AttachmentDraftStrip';
 import { attachmentSendBlocker, canAddAttachmentToWiki, NEW_CHAT_DRAFT, useAttachmentDraft } from './attachmentDrafts041/draft';
 import type { DraftAttachment, DraftFile } from './attachmentDrafts041/draft';
-import { prepareDraftSelection, prepareSpeechFile } from './attachmentDrafts041/nativeIntake';
+import { nativeAttachmentIntake, prepareDraftSelection, prepareSpeechFile } from './attachmentDrafts041/nativeIntake';
 import { VisualFallbackCard } from './visualFallback041/VisualFallbackCard';
 import { clearDraftFallback, createFallbackSeam, getDraftFallback, resolveComposerSubmitGate, setDraftFallback } from './visualFallback041/state';
 import type { DraftFallbackMap } from './visualFallback041/state';
@@ -154,7 +155,6 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const { bridge, client, chats } = services;
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [editingLink, setEditingLink] = useState<HTMLButtonElement | null>(null);
-  const plusTrigger = useRef<Text | undefined>(undefined);
   const listId = useId();
   const [empty, setEmpty] = useState(true);
   const [mention, setMention] = useState<MentionMatch | null>(null);
@@ -318,7 +318,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       return added;
     });
 
-  const chooseFiles = async (replaceKey?: string) => {
+  const chooseFiles = async (replaceKey?: string, stage?: (files: Array<DraftFile>) => void) => {
     if (!canChangeDraft() || choosingFiles.current.has(key)) { return; }
     choosingFiles.current.add(key);
     let files: Array<DraftFile>;
@@ -352,6 +352,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     } finally {
       choosingFiles.current.delete(key);
     }
+    if (stage) { stage(files); return; }
     await draftState().addFiles(key, files, wiki?.auto_add_files_links ?? true, replaceKey);
   };
 
@@ -738,12 +739,41 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     refresh();
   };
 
+  const [dismissedCommand, setDismissedCommand] = useState('');
+  const slash = nativeThread && bridge.bbCapability && paneActive && /^\/[\w.:-]*$/u.test(draftSnapshot.text)
+    && !draftSnapshot.mentions.length && !draftSnapshot.quotes.length && dismissedCommand !== draftSnapshot.text;
+  const suggestionsForCommand = useChatSkills(chatId, !!slash);
+  const commands = suggestionsForCommand.skills?.filter((skill) => skill.enabled !== false
+    && skill.command?.toLowerCase().startsWith(draftSnapshot.text.toLowerCase())) ?? [];
+  const pickCommand = (command: string | null) => {
+    const root = editorRef.current;
+    if (!command || !root || !canChangeDraft()) { return; }
+    clearEditor(root);
+    root.focus();
+    insertText(root, command + ' ');
+    setActive(0);
+    refresh();
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== editorRef.current || event.nativeEvent.isComposing) { return; }
     if (lastPaste.current && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
       event.preventDefault();
       pasteAsText(lastPaste.current);
       return;
+    }
+    if (slash) {
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation(); setDismissedCommand(draftSnapshot.text); return;
+      }
+      if (commands.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault();
+        setActive((value) => (value + (event.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length);
+        return;
+      }
+      if (commands[active] && (event.key === 'Enter' || event.key === 'Tab')) {
+        event.preventDefault(); pickCommand(commands[active].command); return;
+      }
     }
     if (popupOpen) {
       const count = mentions.options.length + (filesAvailable ? 1 : 0);
@@ -858,21 +888,11 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     && (mention?.query.toLowerCase().trim().split(/\s+/).every((word) => 'add files upload'.includes(word)) ?? false);
   // A query of several words stays a mention only while something matches; otherwise it is just text.
   const popupOpen = mention !== null && (!mention.query.includes(' ') || filesAvailable || mentions.loading || suggestions.options.length > 0);
-  const clearTrigger = () => {
-    if (!mention) { return; }
-    const start = plusTrigger.current === mention.node && mention.start === 1 && mention.node.data.startsWith(' @')
-      ? 0 : mention.start;
-    mention.node.deleteData(start, mention.end - start);
-    plusTrigger.current = undefined;
-    refresh();
-  };
-  const dismissMention = () => {
-    if (mention && !mention.query && plusTrigger.current === mention.node) { clearTrigger(); }
-    setMention(null);
-  };
+  const dismissMention = () => setMention(null);
   const pickFiles = () => {
     if (!mention || !canChangeDraft()) { return; }
-    clearTrigger();
+    mention.node.deleteData(mention.start, mention.end - mention.start);
+    refresh();
     void chooseFiles();
   };
   const canSend = !empty || attachments.some((a) => a.state === 'ready' || a.text !== undefined);
@@ -924,6 +944,19 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           <SelectionPanel selection={selection} onClear={clearSelection} onQuick={(ask) => void submit(ask)}
             disabledReason={quickReason ?? (sending ? 'Sending…' : null)} />
         )}
+        {slash && <div className="kb-mentions" role="listbox" aria-label="Skill commands">
+          <div className="kb-mentions__group">Skills</div>
+          {!commands.length && <p className="kb-mentions__note">{suggestionsForCommand.error ||
+            (suggestionsForCommand.skills ? 'No skill starts with that' : 'Reading skills…')}</p>}
+          {commands.map((skill, index) => (
+            <button type="button" key={skill.id} role="option" aria-selected={index === active}
+              className={'kb-mentions__item' + (index === active ? ' is-active' : '')}
+              onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActive(index)}
+              onClick={() => pickCommand(skill.command)}>
+              <b>{skill.command}</b> <span className="kb-mentions__title">{skill.name} · {skill.description}</span>
+            </button>
+          ))}
+        </div>}
         {popupOpen && (
           <MentionPopup scope={scope} onScope={selectScope} id={listId} options={mentions.options} active={active} loading={mentions.loading} error={mentions.error}
             onPick={pickMention} onHover={setActive} onFiles={filesAvailable ? pickFiles : undefined} />
@@ -955,7 +988,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               const link = isElement(event.target) ? event.target.closest<HTMLButtonElement>('button[data-url]') : null;
               if (link && canEdit) { setEditingLink(link); }
             }}
-            onInput={() => { lastPaste.current = null; setActive(0); refresh(); }}
+            onInput={() => { lastPaste.current = null; setActive(0); setDismissedCommand(''); refresh(); }}
             onKeyUp={(e) => { if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') { refresh(); } }}
             onMouseUp={refresh}
             onKeyDown={onKeyDown}
@@ -979,18 +1012,14 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           </div>
         )}
         <div className="kb-composer__bar">
-          <IconButton icon="plus" label="Add files or reference" aria-haspopup="listbox" aria-expanded={popupOpen}
-            disabled={!canEdit} onMouseDown={(event) => event.preventDefault()} onClick={() => {
-              const root = editorRef.current;
-              if (!root) { return; }
-              root.focus();
-              if (popupOpen) { dismissMention(); return; }
-              if (!mentionAtCaret(root)) {
-                const selection = root.ownerDocument.getSelection();
-                if (selection?.rangeCount && root.contains(selection.focusNode)) { selection.collapseToEnd(); }
-                plusTrigger.current = insertText(root, '@');
-              }
-              refresh();
+          <AddToMessage key={'add:' + key} disabled={!canEdit} folder={folders.find((item) => item.system)?.name ?? 'Inbox'}
+            onChoose={bridge.nativeIntake || bridge.chooseMaterialFiles ? (stage) => void chooseFiles(undefined, stage) : undefined}
+            onAttach={(files) => { void draftState().addFiles(key, files, wiki?.auto_add_files_links ?? true); }}
+            onDropFiles={(files) => files.map((file) => ({
+              name: file.name, load: () => nativeAttachmentIntake(bridge.nativeIntake, inboxId, materialSaved)({ source: 'drop', file }),
+            }))}
+            onReference={(items) => {
+              services.composer.getState().push(items.map((ref) => ({ kind: 'mention', ref })));
             }} />
           <ChatSearchButton chatId={chatId} />
           {nativeThread && paneActive && chatId && <ChatSkills key={chatId} chatId={chatId} />}
