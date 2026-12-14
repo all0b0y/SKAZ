@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
@@ -98,9 +98,10 @@ def _published(work: KbScienceWork) -> str | None:
 def _results(
     works: Sequence[KbScienceWork], args: ScienceSearchArgs, term: str,
     checks: Sequence[ActiveRules | None],
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[list[dict[str, Any]], list[KbScienceWork], int]:
     """Project a safe subset, never a raw work, its abstract, access details or evidence URLs."""
     rows: list[dict[str, Any]] = []
+    accepted: list[KbScienceWork] = []
     seen: set[str] = set()
     hidden = 0
     for work in works:
@@ -148,9 +149,10 @@ def _results(
         if oa and args.action == "work":
             row["referenced_ids"] = [i for i in work.referenced_ids if is_openalex_work(i)][:30]
         rows.append(row)
+        accepted.append(work)
         if len(rows) == args.limit:
             break
-    return rows, hidden
+    return rows, accepted, hidden
 
 
 async def _lookup(
@@ -167,6 +169,7 @@ async def _lookup(
 def science_search_tool(
     science: ScienceGateway, broker: WebSearchBroker, rules: SearchRulesStore,
     runs: Callable[[str], RunRef | None], *, approval_timeout_s: float | None = None,
+    on_results: Callable[[str, str, str, Sequence[KbScienceWork]], Awaitable[None]] | None = None,
 ) -> SkazTool:
     policy = BrowserPolicy(broker, rules, runs)
 
@@ -203,7 +206,7 @@ def science_search_tool(
             if not await disk_call(science.store.enabled):
                 raise ScienceConsentRequired()
             checks = await disk_call(policy._running, ref, record, site, intermediary=True)
-            rows, hidden = _results(results.works, args, term, checks)
+            rows, accepted, hidden = _results(results.works, args, term, checks)
             answer = {"status": "ok", "query": term, "provider": args.provider, "action": args.action,
                       "searched_with": host, "hidden_by_rules": hidden}
             rows, cut = _fit(SCIENCE_TOOL, answer, "links", rows, TEXT_MAX_OUTPUT_BYTES)
@@ -221,6 +224,9 @@ def science_search_tool(
             raise ToolInputError(ENDED)
         if saved.links != tuple(links):
             raise ToolInputError(OUTSIDE)
+        if on_results is not None and rows:
+            # _fit keeps a prefix. Never hand over excluded, duplicate, or truncated results.
+            await on_results(ref.chat_id, record.id, term, accepted[:len(rows)])
         return {**answer, "links": rows, "truncated": cut}
 
     return SkazTool(

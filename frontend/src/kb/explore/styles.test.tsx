@@ -11,7 +11,7 @@ const dir = __dirname;
 const read = (name: string) => readFileSync(resolve(dir, name), 'utf8');
 const v2 = read('explore-v2.css');
 const shared = read('explore.css');
-const tokens = readFileSync(resolve(dir, '../styles/tokens.css'), 'utf8');
+const tokens = [read('../styles/tokens.css'), read('../paper/tokens.css')].join('\n');
 const sources = readdirSync(dir)
   .filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f))
   .map((f) => ({ name: f, text: read(f) }));

@@ -1,11 +1,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BridgeRequest } from '../../api/bridge';
 import { renderKb } from '../test/renderKb';
-import { exploreWorld, findingFixture, searchFixture, serveExplore } from './test/fixtures';
+import { exploreWorld, findingFixture, isExplore, searchFixture, serveExplore } from './test/fixtures';
 import type { ExploreWorld } from './test/fixtures';
-
-const isExplore = (req: BridgeRequest) => req.path.startsWith('/kb/explore/') || req.path === '/kb/settings/weekly-check' || req.path.startsWith('/kb/freshness/weekly-checks/');
 
 /** The whole interface on its fake bridge, with the Explore routes answered from `world`. */
 function app(world: ExploreWorld) {
@@ -38,10 +35,13 @@ describe('EX3 Explore in the shell', () => {
     await waitFor(() => expect(document.querySelector('[data-pane="explore"]')).toBeTruthy());
     const side = document.querySelector<HTMLElement>('[data-pane="side"]')!;
     const nav = await within(side).findByRole('navigation', { name: 'Explore' });
-    expect(within(nav).getByRole('button', { name: 'Map of your wiki' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('button', { name: /^All\b/ })).toHaveAttribute('aria-pressed', 'true');
     expect(await within(nav).findByRole('button', { name: /Model architectures/ })).toHaveTextContent('+47');
-    // the page is the map of the wiki, with its find bar
     const pane = document.querySelector<HTMLElement>('[data-pane="explore"]')!;
+    expect(await within(pane).findByRole('region', { name: 'Explore results' })).toBeInTheDocument();
+    const map = within(nav).getByRole('button', { name: 'Map of your wiki' });
+    fireEvent.click(map);
+    expect(map).toHaveAttribute('aria-current', 'true');
     expect(within(pane).getByRole('search')).toBeInTheDocument();
     expect(await within(pane).findByText('Your wiki by topic')).toBeInTheDocument();
   });

@@ -81,6 +81,7 @@ export const contractFixtures = {
     "id": "run-1",
     "name": "MoE routing",
     "owner": "explore",
+    "origin": { "kind": "search" },
     "area_id": "topic-rag",
     "query": "mixture of experts routing",
     "state": "running",
@@ -102,6 +103,7 @@ export const contractFixtures = {
         "id": "run-1",
         "name": "MoE routing",
         "owner": "explore",
+        "origin": { "kind": "search" },
         "area_id": "topic-rag",
         "query": "mixture of experts routing",
         "state": "running",
@@ -322,6 +324,8 @@ export const contractFixtures = {
           {
             "id": "finding-1",
             "run_id": "run-1",
+            "origin": { "kind": "search" },
+            "relevance": 0.75,
             "task_id": "task-1",
             "area_id": "topic-rag",
             "channel": "search",
@@ -409,6 +413,8 @@ export const contractFixtures = {
   "KbFinding": {
     "id": "finding-1",
     "run_id": "run-1",
+    "origin": { "kind": "search" },
+    "relevance": 0.75,
     "task_id": "task-1",
     "area_id": "topic-rag",
     "channel": "search",
@@ -647,6 +653,7 @@ export const contractFixtures = {
         ]
       }
     ],
+    "unknown_count": 0,
     "unknown_date": [],
     "next_cursor": null
   },

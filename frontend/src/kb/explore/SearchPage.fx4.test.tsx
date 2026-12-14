@@ -17,7 +17,7 @@ import { ExploreSection } from './ExploreSection';
 import { exploreState } from './exploreState';
 import { SearchPage, importNote, liveSteps, splitTerms } from './SearchPage';
 import type { SearchPageProps } from './SearchPage';
-import { exploreClients, exploreHarness, exploreWorld, findingFixture, searchFixture, sent, serveExplore } from './test/fixtures';
+import { exploreClients, exploreHarness, exploreWorld, findingFixture, isExplore, searchFixture, sent, serveExplore } from './test/fixtures';
 import type { ExploreWorld } from './test/fixtures';
 
 // jsdom has no layout: give every element a box, so the treemap has room to place its tiles.
@@ -70,12 +70,13 @@ function section(world: ExploreWorld = exploreWorld({
   findings: [findingFixture('f1', 'RailS: Load Balancing', { run_id: 'run-1' })],
 })) {
   const h = exploreHarness(world);
+  const store = exploreState(h.services.client, h.clients.explore.searches);
+  store.getState().showMap();
   const view = render(<KbServicesProvider services={h.services}><ExploreSection /></KbServicesProvider>);
-  const store = exploreState(h.services.client, async () => ({ items: [], parallel_limit: 3 }));
   return { ...h, world, view, store };
 }
 
-/** Open run-1 as the page's search, from the map the section starts on. */
+/** Open run-1 from the map. */
 async function openSearch(h: ReturnType<typeof section>) {
   await screen.findByRole('button', { name: /Machine learning/ });
   await act(async () => { await h.store.getState().refresh(); h.store.getState().showSearch('run-1'); });
@@ -168,15 +169,16 @@ describe('FX-4 — the search page splits only when a paper is open', () => {
     const r = renderKb();
     const original = r.fake.requestMock.getMockImplementation()!;
     r.fake.requestMock.mockImplementation(async (req) => (
-      (req.path.startsWith('/kb/explore/') || req.path === '/kb/settings/weekly-check') ? serveExplore(world, req) : original(req)
+      isExplore(req) ? serveExplore(world, req) : original(req)
     ));
     fireEvent.click(within(await screen.findByRole('navigation', { name: 'Sections' })).getByRole('button', { name: /^Explore/ }));
     await waitFor(() => expect(document.querySelector('[data-pane="explore"]')).toBeTruthy());
     const side = screen.getByRole('separator', { name: 'Resize side panel' });
-    expect(side).toHaveAttribute('aria-valuenow', '248');
+    // The 268px paper sidebar includes an 8px gutter outside the resizable portion.
+    expect(side).toHaveAttribute('aria-valuenow', '260');
     fireEvent.keyDown(side, { key: 'ArrowRight' });
-    expect(storedPrefs().sideWidth).toBe(264);
-    expect(screen.getByRole('separator', { name: 'Resize side panel' })).toHaveAttribute('aria-valuenow', '264');
+    expect(storedPrefs().sideWidth).toBe(276);
+    expect(screen.getByRole('separator', { name: 'Resize side panel' })).toHaveAttribute('aria-valuenow', '276');
   });
 });
 

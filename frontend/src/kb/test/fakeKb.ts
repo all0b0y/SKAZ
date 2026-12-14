@@ -1327,6 +1327,27 @@ const ROUTES: FakeRoutes = {
   }],
 
   // -- materials --
+  'POST /kb/materials/by-publication': [200, (w, { body }) => {
+    const records = scopedMaterials(w, body).map(m => {
+      const year = w.publicationYears?.[m.id] ?? null;
+      return {
+        material_id: m.id, title: m.title, kind: m.kind, wiki_pages: w.pages.filter(p => p.sources.includes(m.id)).length,
+        publication: { year, date: null, precision: year ? 'year' as const : 'unknown' as const,
+          origin: year ? 'page' as const : 'unknown' as const, evidence_url: null },
+        read_mark: null, repeat_status: 'not_checked' as const, repeated_percent: null,
+        repeats_source_titles: [], freshness_mark_ids: [],
+      };
+    });
+    const missing = records.filter(m => m.publication.year === null);
+    const from = body.dates.from_date, to = body.dates.to_date;
+    const dated = records.filter(({ publication: { year } }) => year !== null &&
+      (!from || year + '-01-01' >= from) && (!to || year + '-12-31' <= to))
+      .sort((a,b) => (b.publication.year ?? 0) - (a.publication.year ?? 0));
+    const offset = Number(body.cursor ?? 0), end = offset + (body.limit ?? 50);
+    return { materials: dated.slice(offset, end), unknown_count: missing.length,
+      unknown_date: body.dates.unknown === 'separate' ? missing.slice(0, 200) : [],
+      next_cursor: end < dated.length ? String(end) : null };
+  }],
   'POST /kb/materials/publication-index': [200, () => ({ checked: 0, next_id: null })],
   'GET /kb/materials/publication-counts': [200, (w, { query }) => {
     const result = { known: 0, unknown: 0 };

@@ -265,8 +265,7 @@ class FreshnessService:
         for record in records:
             pub = pubs_by_id[record.id]
             if pub.precision == "unknown":
-                if body.dates.unknown == "separate":
-                    unknown_matches.append((record, pub))
+                unknown_matches.append((record, pub))
             elif publication_in_window(pub, body.dates):
                 dated_matches.append((record, pub))
 
@@ -286,6 +285,7 @@ class FreshnessService:
         enrichment = await disk_call(self._load_material_enrichment, all_ids)
 
         return KbDatedMaterials(
+            unknown_count=len(unknown_matches),
             materials=[
                 self._to_area_material(record, pub, enrichment) for record, pub in page_slice
             ],

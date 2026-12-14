@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it } from 'vitest';
 import { KbServicesProvider } from '../state/context';
 import { ExploreSide } from './ExploreSide';
+import { ExploreSection } from './ExploreSection';
 import { exploreState } from './exploreState';
 import { exploreHarness, exploreWorld, searchFixture, sent } from './test/fixtures';
 import type { ExploreWorld } from './test/fixtures';
@@ -13,7 +14,7 @@ const searches = () => [
   searchFixture('run-wait', 'Business communication', { state: 'queued', found: 0, area_id: 'biz', unseen: 0 }),
   searchFixture('run-done', 'Model architectures', { area_id: 'arch', unseen: 47 }),
   searchFixture('run-seen', 'Everything', { area_id: null, unseen: 0 }),
-  searchFixture('run-week', 'LLM systems', { owner: 'weekly', area_id: 'llm', unseen: 0 }),
+  searchFixture('run-week', 'LLM systems', { owner: 'weekly', origin: { kind: 'library' }, area_id: 'llm', unseen: 0 }),
   searchFixture('run-stop', 'Self-correction', { state: 'paused', stop_reason: 'user_pause' }),
   searchFixture('run-bad', 'Broken one', { state: 'error' }),
 ];
@@ -40,12 +41,19 @@ const openMenu = async (name: RegExp | string) => {
 
 const status = async (name: string) => within(await rowOf(new RegExp(name))).getByText(/found…|Waiting|^\+\d+$|0 new|Paused|Failed|Stopped/);
 
-describe('EX3 side list — the map, then the searches with their live status (UX-12)', () => {
-  it('starts with «Map of your wiki», current while the map is shown, then the Searches', async () => {
+describe('Explore side list — result sources, map and recent searches', () => {
+  it('starts with All selected and marks the map current when opened', async () => {
     setup();
     const nav = await screen.findByRole('navigation', { name: 'Explore' });
+    const all = within(nav).getByRole('button', { name: 'All' });
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    for (const name of ['Your search', 'From chats', 'Wiki gaps']) {
+      expect(within(nav).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'false');
+    }
     const map = within(nav).getByRole('button', { name: 'Map of your wiki' });
-    expect(map).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(map);
+    expect(map).toHaveAttribute('aria-current', 'true');
+    expect(all).toHaveAttribute('aria-pressed', 'false');
     expect(within(nav).getByRole('heading', { name: 'Recent searches' })).toBeInTheDocument();
     await rowOf(/Model architectures/);
   });
@@ -62,8 +70,17 @@ describe('EX3 side list — the map, then the searches with their live status (U
     expect(await status('Self-correction')).toHaveClass('is-stop');
   });
 
-  it('marks a weekly search with «Weekly ·» in front of its name', async () => {
-    setup();
+  it('reserves Recent searches for user searches, keeping the Weekly label on the map', async () => {
+    const h = setup(exploreWorld({ searches: [
+      ...searches(),
+      searchFixture('run-chat', 'A paused chat search', { state: 'paused', origin: { kind: 'chat', chat_id: 'chat-1' } }),
+      searchFixture('run-gap', 'One source', { origin: { kind: 'wiki_gap', page_id: 'p-one' } }),
+    ] }));
+    await rowOf(/Model architectures/);
+    const nav = screen.getByRole('navigation', { name: 'Explore' });
+    expect(within(nav).queryByText(/LLM systems|A paused chat search|One source/)).not.toBeInTheDocument();
+    fireEvent.click(within(nav).getByRole('button', { name: 'Map of your wiki' }));
+    render(<KbServicesProvider services={h.services}><ExploreSection /></KbServicesProvider>);
     expect(await screen.findByText('Weekly · LLM systems')).toBeInTheDocument();
   });
 
@@ -246,8 +263,11 @@ describe('EX3 side list — Run again (UX-12)', () => {
 
   it('a weekly search is run again as a search of its own', async () => {
     const h = setup();
-    await openMenu(/Weekly · LLM systems/);
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Run again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Map of your wiki' }));
+    render(<KbServicesProvider services={h.services}><ExploreSection /></KbServicesProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /Weekly · LLM systems/ }));
+    await screen.findByRole('heading', { name: 'LLM systems' });
+    fireEvent.click(within(screen.getByRole('search')).getByRole('button', { name: "Find what's new" }));
     await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/runs')[0]!.body).toEqual({ area_id: 'llm', query: '', all_topics: false }));
   });
 

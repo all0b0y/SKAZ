@@ -8,11 +8,11 @@ import type { KbSearch, KbSearches } from '../../api/kb/types.gen';
 
 export type ExplorePage = { kind: 'map' } | { kind: 'search'; id: string };
 
-export interface ResultCounts { all: number; search: number; wiki: number; more: boolean }
+export interface ResultCounts { all: number; search: number; chat: number; wiki_gap: number }
 
 export interface ExploreState {
   page: ExplorePage;
-  resultsFilter: 'all' | 'search' | 'wiki';
+  resultsFilter: 'all' | 'search' | 'chat' | 'wiki_gap';
   counts: ResultCounts | null;
   mapOnly: boolean;
   /** The map level: null = the top; a topic id = its subtopics, or its materials when it has none. */

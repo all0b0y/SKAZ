@@ -36,6 +36,7 @@ class KbLibraryDateQuery(KbContractRequest):
 class KbDatedMaterials(BaseModel):
     materials: list[KbAreaMaterial]
     unknown_date: list[KbAreaMaterial]
+    unknown_count: int
     next_cursor: str | None
 
 

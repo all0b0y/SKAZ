@@ -280,11 +280,6 @@ class Runtime:
         from .knowledge.permissions.science_tools import science_search_tool
         from .knowledge.science import build_science
         self.kb_science = build_science(self)
-        self.kb_tools.add((science_search_tool(
-            self.kb_science, self.kb_web, self.kb_search_rules, self.kb_chats.run_ref),))
-        self.kb_bb_mcp.register_science_tool(science_search_tool(
-            self.kb_science, self.kb_web, self.kb_search_rules, self.kb_bb_mcp.product_ref,
-            approval_timeout_s=150))
 
         #: Funnel runs, novelty, findings (0.4.0 B2) and the one JobStore of every 0.4.0 job. Jobs left
         #: running by the last process pause with ``app_exit``; ``kb_explore.science`` is B1's client.
@@ -292,6 +287,12 @@ class Runtime:
         self.kb_jobs, self.kb_explore = build_explore(self)
         self.kb_explore.science = self.kb_science
         self.kb_jobs.recover()
+        self.kb_tools.add((science_search_tool(
+            self.kb_science, self.kb_web, self.kb_search_rules, self.kb_chats.run_ref,
+            on_results=self.kb_explore.from_chat),))
+        self.kb_bb_mcp.register_science_tool(science_search_tool(
+            self.kb_science, self.kb_web, self.kb_search_rules, self.kb_bb_mcp.product_ref,
+            approval_timeout_s=150, on_results=self.kb_explore.from_chat))
 
         #: N3 repeats: what a material repeats, and "Check older materials" (0.4.0 B7), on B2's JobStore.
         from .knowledge.repeats.service import RepeatsService

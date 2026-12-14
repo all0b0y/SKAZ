@@ -196,13 +196,14 @@ export function ExploreSection({
     try { await action(); } catch (error) { setIssue(exploreIssue(error).message); } finally { setBusy(false); }
   };
 
-  const find = (event?: FormEvent, requested = query) => {
+  const find = (event?: FormEvent, requested = query, gapPageId?: string) => {
     event?.preventDefault();
     const q = requested.trim();
     void run(async () => {
       const started = [];
       for (const area of scopeIds) {
-        started.push(await clients.explore.start({ area_id: area ?? null, query: q, all_topics: !area && !q }));
+        started.push(await clients.explore.start({ area_id: area ?? null, query: q, all_topics: !area && !q,
+          ...(gapPageId && { origin: { kind: 'wiki_gap' as const, page_id: gapPageId } }) }));
       }
       setQuery('');
       await store.getState().refresh();
@@ -277,7 +278,7 @@ export function ExploreSection({
       <div className={overview ? 'pg-in x-pg' : undefined} style={overview ? undefined : {display:'contents'}}>
       {overview && <>
         <header className="pg-head"><h1 className="pg-title">Explore</h1>
-          <div className="pg-meta"><span>Papers you don’t have yet</span>{nav.counts && <span><b><NumberTicker value={nav.counts.all} />{nav.counts.more && '+'}</b> waiting</span>}</div>
+          <div className="pg-meta"><span>Papers you don’t have yet</span>{nav.counts && <span><b><NumberTicker value={nav.counts.all} /></b> waiting</span>}</div>
         </header>
         <ExploreSearch query={query} change={setQuery} find={find} busy={busy} />
       </>}
@@ -313,7 +314,7 @@ export function ExploreSection({
         {/settings/i.test(issue) && <button type="button" className="kb-ex-link" onClick={() => openSettings('search')}>Open Settings</button>}
       </div>}
       {overview && <ExploreResults api={clients.explore} reportCounts={reportCounts}
-        hidden={hidden} filter={nav.resultsFilter} searches={nav.searches} run={(words) => find(undefined, words)}
+        hidden={hidden} filter={nav.resultsFilter} searches={nav.searches} run={(words, gapPageId) => find(undefined, words, gapPageId)}
         busy={busy} discuss={discuss} openMaterial={(id) => openDocument({ type: 'material', id })}
         changed={() => { void store.getState().refresh(); void services?.library.getState().loadContent(); }} />}
       {!overview && (!search ? (

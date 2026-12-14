@@ -22,8 +22,11 @@ afterAll(() => {
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as { skaz?: unknown }).skaz; });
 
-function setup(world: ExploreWorld = exploreWorld(), opts: { side?: boolean; hidden?: boolean } = {}) {
+function setup(world: ExploreWorld = exploreWorld(), opts: { side?: boolean; hidden?: boolean; overview?: boolean } = {}) {
   const h = exploreHarness(world);
+  const store = exploreState(h.services.client, h.clients.explore.searches);
+  // Map scenarios start on the explicit map page. All opens the results overview in r052.
+  if (!opts.overview) { store.getState().showMap(); }
   const tree = (hidden?: boolean) => (
     <KbServicesProvider services={h.services}>
       {opts.side && <ExploreSide />}
@@ -31,8 +34,6 @@ function setup(world: ExploreWorld = exploreWorld(), opts: { side?: boolean; hid
     </KbServicesProvider>
   );
   const view = render(tree(opts.hidden));
-  // The section made the store of this library; asking again for the same client returns that one.
-  const store = exploreState(h.services.client, async () => ({ items: [], parallel_limit: 3 }));
   return { ...h, store, view, rerender: (hidden?: boolean) => view.rerender(tree(hidden)) };
 }
 
@@ -157,7 +158,8 @@ describe('F6 folder state from the library', () => {
       findings: [findingFixture('f1', 'Saved paper', { run_id: 'run-1', state: 'seen', material_id: 'material-added' })],
     }));
     const material = baseWorld().materials[0]!;
-    act(() => h.services.library.setState({ contentLoad: 'ready',
+    await waitFor(() => expect(h.services.library.getState().contentLoad).toBe('ready'));
+    act(() => h.services.library.setState({
       folders: [{ id: 'fld-sec', name: 'Agent Security', system: false, material_count: 1, created_at: material.created_at }],
       materials: [{ ...material, id: 'material-added', folder_id: 'fld-sec' }],
     }));
@@ -409,20 +411,33 @@ describe('EX3 explore page — hidden by the shell (a document opened full width
 });
 
 it('[feature:explore.search] opens the selected finding, discusses it, dismisses one and adds another', async () => {
-  const world = exploreWorld({ searches: [searchFixture('run-1', 'Recall')],
-    findings: [findingFixture('f1', 'Spacing and recall'), findingFixture('f2', 'Practice and performance')] });
-  const h = setup(world);
+  const world = exploreWorld({ searches: [
+      searchFixture('run-1', 'Recall', { query: 'Recall', origin: { kind: 'search' } }),
+      searchFixture('run-week', 'Weekly', { owner: 'weekly', origin: { kind: 'library' } }),
+    ],
+    findings: [
+      findingFixture('f1', 'Spacing and recall', { origin: { kind: 'search' }, relevance: 0.75 }),
+      findingFixture('f2', 'Practice and performance', { run_id: 'run-week', origin: { kind: 'library' }, relevance: null }),
+    ] });
+  const h = setup(world, { overview: true });
   const results = within(await screen.findByRole('region', { name: 'Explore results' }));
   expect(await screen.findByRole('button', { name: 'Search' })).toBeEnabled();
-  expect(screen.getByRole('textbox', { name: 'Find new sources about' })).toBeVisible();
+  expect(screen.getByRole('searchbox', { name: 'Find new sources about' })).toBeVisible();
   expect(screen.getByText('waiting', { exact: false })).toHaveTextContent('2 waiting');
   const first = await results.findByRole('button', { name: /Spacing and recall/ });
+  expect(await results.findByRole('heading', { name: /Because you searched «Recall»/ })).toBeVisible();
+  const rating = within(first).getByRole('img', { name: 'Relevance 4 of 5' });
+  expect(rating.querySelectorAll('.on')).toHaveLength(4);
+  expect(results.getByRole('heading', { name: /Follows your library/ })).toBeVisible();
+  expect(results.getByLabelText('Relevance unknown')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Locate Practice and performance' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Locate Spacing and recall/ }));
   expect(first).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(first);
   expect(first).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(first);
-  expect(results.getByRole('link', { name: 'Open original' })).toHaveAttribute('href', 'https://arxiv.org/html/f1');
+  const selected = within(results.getByRole('row', { selected: true }));
+  expect(selected.getByRole('link', { name: 'Open original' })).toHaveAttribute('href', 'https://arxiv.org/html/f1');
   fireEvent.keyDown(first, { key: 'x' });
   await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/findings/f1/dismiss')).toHaveLength(1));
   await waitFor(() => expect(results.queryByText('Spacing and recall')).toBeNull());

@@ -15,6 +15,7 @@ import { agentControlsWorld, ago, chatWorld, docWorld, page, permissionPart, que
 function chatWithStudy(): FakeWorld {
   const w = chatWorld();
   const today = new Date();
+  w.publicationYears = { m1: 2025, m2: 1998, m3: 2017, m4: 2020, m6: 2014 };
   w.studyExamDate = studyDay(today, 37);
   type Prompt = [material: string, segment: number, daysUntilDue: number | null, question: string, answer: string];
   function deck(id: string, title: string, prompts: Array<Prompt>) {

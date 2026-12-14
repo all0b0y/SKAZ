@@ -1,7 +1,7 @@
 // Explore routes shared by the browser harness and component tests. No test-runner imports.
 import type { BridgeRequest, JsonResponse } from '../../api/bridge';
 import type {
-  KbArea, KbAreaMap, KbAreaMaterial, KbFinding, KbSearch, KbTopicLabelling, KbWeeklyCheck, KbWeeklySettings,
+  KbArea, KbAreaMap, KbAreaMaterial, KbFinding, KbFindingOrigin, KbPage, KbSearch, KbTopicLabelling, KbWeeklyCheck, KbWeeklySettings,
 } from '../../api/kb/types.gen';
 import { contractFixtures as f } from '../api/fake/fixtures';
 
@@ -17,6 +17,7 @@ export const wikiArea = (id: string, name: string, concepts: number, materials: 
 
 export const searchFixture = (id: string, name: string, extra: Partial<KbSearch> = {}): KbSearch => ({
   ...f.KbSearch, id, name, owner: 'explore', area_id: null, query: '', state: 'done', stage: 'ready', stop_reason: null,
+  origin: { kind: extra.owner === 'weekly' ? 'library' : 'search' },
   checkpoint_id: null, checkpoint_revision: null, found: 50, fit: 12, new: 4, no_text: 2, unseen: 3, ...extra,
 });
 
@@ -30,6 +31,7 @@ export const findingFixture = (id: string, title: string, extra: Partial<KbFindi
 });
 
 export interface ExploreWorld {
+  pages: Array<Pick<KbPage, 'id' | 'title' | 'kind' | 'sources'>>;
   areas: Array<KbArea>;
   materials: Record<string, Array<KbAreaMaterial>>;
   searches: Array<KbSearch>;
@@ -63,7 +65,7 @@ export function exploreWorld(over: Partial<ExploreWorld> = {}): ExploreWorld {
       wikiArea('inf', 'Inference optimization', 60, 9, { parent_id: 'llm' }),
     ],
     materials: { arch: [material('m-gpt', 'Transformer и GPT', 16), material('m-moe', 'MoE — смесь экспертов', 8), material('m-dense', 'Dense models', 6)] },
-    searches: [], findings: [], unsorted: 0, parallelLimit: 3, failing: {},
+    searches: [], findings: [], pages: [], unsorted: 0, parallelLimit: 3, failing: {},
     labelling: { ...f.KbTopicLabelling, state: 'idle', job_id: null, done: 93, total: 93, reason_code: null, engine: null },
     weekly: { ...f.KbWeeklySettings, enabled: true, latest_check_id: null, candidates_waiting: 0, next_due_at: '2026-11-16T12:00:00Z' },
     weeklyCheck: { ...f.KbWeeklyCheck, id: 'check-1', candidate_ids: [] },
@@ -73,6 +75,31 @@ export function exploreWorld(over: Partial<ExploreWorld> = {}): ExploreWorld {
 
 const ok = <T,>(data: T): JsonResponse<T> => ({ ok: true, status: 200, data: clone(data) });
 const unseenOf = (world: ExploreWorld, runId: string): number => world.findings.filter((x) => x.run_id === runId && x.state === 'new').length;
+
+export function gapOrigin(page: ExploreWorld['pages'][number]): KbFindingOrigin | null {
+  if (page.kind !== 'concept' || page.sources.length > 1) { return null; }
+  return {
+    kind: 'wiki_gap', page_id: page.id, page_title: page.title,
+    note: `«${page.title}» has ${page.sources.length ? 'only one source' : 'no sources'}`,
+  };
+}
+
+function originCounts(findings: Array<KbFinding>) {
+  const counts = { search: 0, chat: 0, wiki_gap: 0, library: 0, all: 0 };
+  for (const item of findings) {
+    if (item.material_id || item.importing || item.state === 'importing' || item.state === 'dismissed' || item.state === 'materials') {
+      continue;
+    }
+    counts[item.origin.kind]++;
+    counts.all++;
+  }
+  return counts;
+}
+
+const rank = { new: 0, contradicts: 1, branch: 1, extends: 2, covered: 3 };
+const newPoints = (item: KbFinding) => item.theses.filter(thesis => thesis.label === 'new').length;
+const forYou = (a: KbFinding, b: KbFinding) => rank[a.label] - rank[b.label] || newPoints(b) - newPoints(a)
+  || (b.relevance ?? -1) - (a.relevance ?? -1);
 
 /** Answers the Explore routes from the world; any other route is refused like the IPC policy refuses it. */
 export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonResponse<unknown> {
@@ -131,7 +158,9 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
     const show = query.show ?? 'active';
     const wanted = (x: KbFinding) => (show === 'active' ? x.state === 'new' || x.state === 'seen' || x.state === 'importing' : x.state === show);
     const list = world.findings.filter((x) => (!query.run_id || x.run_id === query.run_id) && wanted(x) && !(query.free_only && x.access === 'paid'));
-    return ok({ groups: [{ task_id: null, task_title: null, task_state: null, updated_at: null, findings: list }], covered_count: 0, next_cursor: null, checked_at: null, full_text_key_hint_count: 0 });
+    if (query.run_id && (!query.sort || query.sort === 'for_you')) { list.sort(forYou); }
+    return ok({ groups: [{ task_id: null, task_title: null, task_state: null, updated_at: null, findings: list }],
+      origin_counts: query.run_id ? null : originCounts(list), covered_count: 0, next_cursor: null, checked_at: null, full_text_key_hint_count: 0 });
   }
   m = /^\/kb\/explore\/findings\/([^/]+)\/(seen|dismiss|restore|materials|discuss)$/.exec(path);
   if (method === 'POST' && m) {
@@ -170,13 +199,26 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
     return ok(f.KbAcknowledged);
   }
   if (method === 'POST' && path === '/kb/explore/runs') {
+    const supplied = 'origin' in body ? body.origin : null;
+    let origin: KbFindingOrigin = { kind: 'search' };
+    if (supplied !== null && supplied !== undefined) {
+      if (typeof supplied !== 'object' || !('kind' in supplied) || supplied.kind !== 'wiki_gap'
+        || !('page_id' in supplied) || typeof supplied.page_id !== 'string' || Object.keys(supplied).length !== 2) {
+        return { ok: false, status: 422, detail: 'Only a wiki gap can be supplied as a search origin.' };
+      }
+      const page = world.pages.find(p => p.id === supplied.page_id);
+      if (!page) { return { ok: false, status: 404, detail: 'No such wiki page.' }; }
+      const gap = gapOrigin(page);
+      if (!gap) { return { ok: false, status: 422, detail: 'This page has no gap to fill.' }; }
+      origin = gap;
+    }
     const areaId = 'area_id' in body && typeof body.area_id === 'string' ? body.area_id : null;
     const text = 'query' in body ? body.query : undefined;
     const area = world.areas.find((a) => a.id === areaId);
     let suffix = world.searches.length + 1;
     while (world.searches.some((s) => s.id === 'run-' + suffix)) { suffix++; }
     const search = searchFixture('run-' + suffix, String(text || area?.name || 'All your topics'), {
-      area_id: areaId, query: String(text ?? ''), state: 'running', stage: 'collect',
+      area_id: areaId, query: String(text ?? ''), state: 'running', stage: 'collect', origin,
       found: 0, fit: 0, new: 0, no_text: 0, unseen: 0,
     });
     world.searches = [search, ...world.searches];
@@ -187,11 +229,24 @@ export function serveExplore(world: ExploreWorld, req: BridgeRequest): JsonRespo
     const search = world.searches.find((s) => s.id === m[1]);
     if (!search) { return { ok: false, status: 404, detail: 'No such search.' }; }
     if (m[2]) {
+      if (m[2] === 'continue' && (search.state !== 'paused' || !search.checkpoint_id
+        || !('checkpoint_id' in body) || body.checkpoint_id !== search.checkpoint_id
+        || !('revision' in body) || body.revision !== search.checkpoint_revision)) {
+        return { ok: false, status: 409, detail: 'The saved search has changed.' };
+      }
       search.state = m[2] === 'pause' ? 'paused' : m[2] === 'cancel' ? 'cancelled' : 'running';
       search.stop_reason = m[2] === 'pause' ? 'user_pause' : m[2] === 'cancel' ? 'cancelled' : null;
+      search.checkpoint_id = m[2] === 'pause' ? 'cp-' + search.id : null;
+      search.checkpoint_revision = m[2] === 'pause' ? (search.checkpoint_revision ?? 0) + 1 : null;
     }
     return ok({ ...f.KbFunnelRun, id: search.id, query: search.query, area_id: search.area_id, state: search.state,
-      stage: search.stage, stop_reason: search.stop_reason });
+      owner: search.owner, task_id: null, stage: search.stage, stop_reason: search.stop_reason,
+      counters: { checked: search.found, after_rules: search.after_rules ?? search.found, decided: search.decided ?? search.fit,
+        on_topic: search.fit, novelty_checked: search.novelty_checked ?? search.new, new: search.new, covered: 0 },
+      checkpoint: search.checkpoint_id && search.checkpoint_revision !== null ? {
+        id: search.checkpoint_id, revision: search.checkpoint_revision, stage: search.stage, saved_at: search.updated_at,
+        cursor: null, completed_ids: [], pending_ids: [],
+      } : null });
   }
   return { ok: false, status: 0, detail: `method/path not allowed: ${method} ${path}` };
 }

@@ -25,7 +25,7 @@ export function ExploreSide() {
   const filter = useStore(store, (s) => s.resultsFilter);
   const counts = useStore(store, (s) => s.counts);
   const map = useStore(store, (s) => s.mapOnly || !!s.level || !!s.selected || s.multi.length > 0);
-  const searches = useStore(store, (s) => s.searches);
+  const searches = useStore(store, (s) => s.searches).filter(s => s.origin.kind === 'search');
   const failed = useStore(store, (s) => s.searchesFailed);
   useEffect(() => watchSearches(store), [store]);
   const [renaming, setRenaming] = useState<KbSearch | null>(null);
@@ -61,14 +61,14 @@ export function ExploreSide() {
     <nav aria-label="Explore" style={{ display: "contents" }}>
       <div className="sd-list">
       <h3 className="sd-group">Results</h3>
-      {([['all', 'All'], ['search', 'From searches'], ['wiki', 'With wiki links']] as const).map(([key, title]) => (
+      {([['all', 'All'], ['search', 'Your search'], ['chat', 'From chats'], ['wiki_gap', 'Wiki gaps']] as const).map(([key, title]) => (
         <button key={key} type="button" className={'sd-row' + (page.kind === 'map' && !map && filter === key ? ' is-on' : '')}
           aria-current={page.kind === "map" && !map && filter === key} aria-pressed={page.kind === 'map' && !map && filter === key} onClick={() => {
             store.setState({ mapOnly: false, resultsFilter: key, page: { kind: 'map' }, level: null, selected: null, multi: [] });
           }}>
-          <Icon name={key === 'all' ? 'compass' : key === 'wiki' ? 'wiki' : 'search'} size={15} />
+          <Icon name={key === 'all' ? 'compass' : key === 'wiki_gap' ? 'wiki' : key === 'chat' ? 'chats' : 'search'} size={15} />
           <span className="t">{title}</span>
-          {counts && counts[key] > 0 && <small className="n">{counts[key]}{counts.more && '+'}</small>}
+          {counts && counts[key] > 0 && <small className="n">{counts[key]}</small>}
         </button>
       ))}
       <button type="button" className={`sd-row${page.kind === 'map' && map ? ' is-on' : ''}`} aria-current={page.kind === 'map' && map ? 'true' : undefined}
@@ -110,7 +110,7 @@ function SearchRow({ search, on, onOpen, onRename, onRunAgain, onDelete }: {
     <li className={`kb-ex-side__item${on ? ' is-on' : ''}`}>
       <button type="button" className={'sd-row'+(on ? ' is-on' : '')} aria-current={on ? 'page' : undefined} onClick={onOpen} title={search.name}>
         <PaperIcon name="history" />
-        <span className="t">{search.owner === 'weekly' ? 'Weekly · ' : ''}{search.name}</span>
+        <span className="t">{search.name}</span>
         <span className={`kb-ex-side__status is-${status.tone}`}>{status.text}</span>
       </button>
       <IconButton ref={more} icon="more" label="Search actions" size="sm" className="kb-ex-side__more" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} />

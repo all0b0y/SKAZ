@@ -80,9 +80,14 @@ export function ex2Kb() {
   return { ...kb, areas: { ...kb.areas, map: vi.mocked(kb.areas.map) }, topics, discovery };
 }
 
+export const isExplore = (req: BridgeRequest) => req.path.startsWith('/kb/explore/')
+  || req.path === '/kb/settings/weekly-check' || req.path.startsWith('/kb/freshness/weekly-checks/');
+
 function exploreBridge(world: ExploreWorld) {
   const fake = createFakeBridge();
-  fake.requestMock.mockImplementation(async (req) => serveExplore(world, req));
+  const original = fake.requestMock.getMockImplementation();
+  if (!original) { throw new Error('Expected the fake request handler'); }
+  fake.requestMock.mockImplementation(async (req) => isExplore(req) ? serveExplore(world, req) : original(req));
   return fake;
 }
 

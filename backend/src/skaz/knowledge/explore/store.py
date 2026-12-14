@@ -8,8 +8,23 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from ..api.schemas_explore import KbFindingOrigin
 from ..ids import new_id, utc_now_ms
 from ..store.database import KnowledgeDatabase
+
+_ORIGIN_KIND = """
+    CASE WHEN j.owner = 'weekly' THEN 'library'
+         ELSE coalesce(json_extract(r.request_json, '$.origin.kind'), 'search') END
+"""
+
+# "For you" ranks gaps in the wiki before relevance. Order *before* taking the page, keeping
+# the existing chronological tie-breakers. SQLite puts a missing score last under DESC.
+_FOR_YOU = """
+    CASE label WHEN 'new' THEN 0 WHEN 'contradicts' THEN 1 WHEN 'branch' THEN 1
+               WHEN 'extends' THEN 2 ELSE 3 END,
+    (SELECT count(*) FROM json_each(theses_json) WHERE json_extract(value, '$.label') = 'new') DESC,
+    json_extract(details_json, '$.relevance') DESC,
+"""
 
 
 def _marks(values: Sequence[str]) -> str:
@@ -74,6 +89,47 @@ class ExploreStore:
         self.db = db
 
     # -- runs ---------------------------------------------------------------------------------------
+
+    def wiki_scope(self, page_id: str) -> tuple[str, int] | None:
+        with self.db.read() as db:
+            row = db.execute(
+                "SELECT p.kind, count(s.material_id) FROM pages p"
+                " LEFT JOIN page_sources s ON p.id = s.page_id WHERE p.id = ? GROUP BY p.id",
+                (page_id,),
+            ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def origins(self, run_ids: Sequence[str]) -> dict[str, KbFindingOrigin]:
+        """The reason belongs to the run, but titles follow renames and disappear on deletion."""
+        if not run_ids:
+            return {}
+        with self.db.read() as db:
+            rows = db.execute(
+                f"SELECT r.id, {_ORIGIN_KIND} AS kind, json_extract(r.request_json, '$.origin') AS origin,"
+                " c.title AS chat_title, p.title AS page_title FROM explore_runs r"
+                " JOIN explore_jobs j ON j.id = r.id"
+                " LEFT JOIN chat_threads c ON c.id = json_extract(r.request_json, '$.origin.chat_id')"
+                " LEFT JOIN pages p ON p.id = json_extract(r.request_json, '$.origin.page_id')"
+                f" WHERE r.id IN ({_marks(run_ids)})",
+                tuple(run_ids),
+            ).fetchall()
+        result: dict[str, KbFindingOrigin] = {}
+        for row in rows:
+            origin = json.loads(row["origin"] or "{}")
+            kind = row["kind"]
+            if kind == "wiki_gap":
+                title = row["page_title"]
+                reason = "only one source" if origin["gap"] == "one_source" else "no sources"
+                value = KbFindingOrigin(
+                    kind="wiki_gap", page_id=origin["page_id"], page_title=title,
+                    note=f"«{title}» has {reason}" if title else None,
+                )
+            elif kind == "chat":
+                value = KbFindingOrigin(kind="chat", chat_id=origin["chat_id"], chat_title=row["chat_title"])
+            else:
+                value = KbFindingOrigin(kind=kind)
+            result[row["id"]] = value
+        return result
 
     def create_run(
         self, job_id: str, *, area_id: str | None, task_id: str | None, request: Mapping[str, Any]
@@ -177,8 +233,9 @@ class ExploreStore:
         """A Check novelty click carries the source plan and explicit override, never unrelated verdicts."""
         with self.db.read() as db:
             row = db.execute(
-                "SELECT w.result_json,r.request_json,o.result_json AS override_json"
+                "SELECT w.result_json,r.request_json,o.result_json AS override_json,j.owner"
                 " FROM explore_completed_work w JOIN explore_runs r ON r.id=w.job_id"
+                " JOIN explore_jobs j ON j.id=r.id"
                 " LEFT JOIN explore_completed_work o ON o.job_id=w.job_id AND o.candidate_id=w.candidate_id"
                 " AND o.stage='fit_override' WHERE w.candidate_id=? AND w.stage='collect'"
                 " AND w.job_id IS NOT ?"
@@ -188,6 +245,7 @@ class ExploreStore:
         if row is None:
             return None
         return {
+            "owner": row["owner"],
             "collected": json.loads(row["result_json"]),
             "plan": json.loads(row["request_json"]).get("plan") or [],
             "override": json.loads(row["override_json"]) if row["override_json"] else None,
@@ -251,10 +309,12 @@ class ExploreStore:
             ).fetchall()
         return {str(row[0]) for row in rows}
 
-    def run_findings(self, run_id: str) -> list[FindingRow]:
+    def run_findings(self, run_id: str, *, for_you: bool = False) -> list[FindingRow]:
+        rank = _FOR_YOU if for_you else ""
         with self.db.read() as connection:
             rows = connection.execute(
-                "SELECT * FROM explore_findings WHERE run_id = ? ORDER BY created_at, rowid", (run_id,)
+                f"SELECT * FROM explore_findings WHERE run_id = ? ORDER BY {rank} created_at, rowid",
+                (run_id,),
             ).fetchall()
         return [_finding(row) for row in rows]
 
@@ -266,23 +326,38 @@ class ExploreStore:
         include_covered: bool,
         offset: int,
         limit: int,
-    ) -> tuple[list[FindingRow], bool, int]:
-        """A page of findings (newest first), whether more follow, and the covered ones in scope.
+        for_you: bool,
+    ) -> tuple[list[FindingRow], bool, int, dict[str, int]]:
+        """A page of findings, whether more follow, covered count and active totals by origin.
 
         ``area_ids`` is the whole scope of an area (itself and below, or what a custom area collects), the
         same set its tile counts (review R1-06)."""
         where, params = self._scope(area_ids, task_id)
         shown = where + ("" if include_covered else " AND label != 'covered'")
+        rank = _FOR_YOU if for_you else ""
         with self.db.read() as connection:
             rows = connection.execute(
-                f"SELECT * FROM explore_findings WHERE {shown} ORDER BY created_at DESC, rowid DESC"
+                f"SELECT * FROM explore_findings WHERE {shown} ORDER BY {rank} created_at DESC, rowid DESC"
                 " LIMIT ? OFFSET ?",
                 (*params, limit + 1, offset),
             ).fetchall()
             covered = connection.execute(
                 f"SELECT count(*) FROM explore_findings WHERE {where} AND label = 'covered'", params
             ).fetchone()[0]
-        return [_finding(row) for row in rows[:limit]], len(rows) > limit, int(covered)
+            counts = connection.execute(
+                f"SELECT {_ORIGIN_KIND} AS kind, count(*) FROM"
+                f" (SELECT * FROM explore_findings WHERE {shown}) f"
+                " JOIN explore_runs r ON r.id=f.run_id JOIN explore_jobs j ON j.id=r.id"
+                " LEFT JOIN explore_work_states s ON s.work_id=f.work_id"
+                " WHERE s.dismissed_at IS NULL AND coalesce(json_extract(f.details_json,'$.importing'),0)=0"
+                " AND f.work_id NOT IN (SELECT work_id FROM explore_findings WHERE material_id IS NOT NULL)"
+                " GROUP BY kind",
+                params,
+            ).fetchall()
+        origins = dict.fromkeys(("search", "wiki_gap", "chat", "library"), 0)
+        origins.update({row[0]: row[1] for row in counts})
+        origins["all"] = sum(origins.values())
+        return [_finding(row) for row in rows[:limit]], len(rows) > limit, int(covered), origins
 
     def new_by_area(self) -> dict[str, int]:
         """Findings not yet in the library, per area (B4's "new findings" on a tile)."""

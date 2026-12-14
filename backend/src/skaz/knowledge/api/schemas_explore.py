@@ -43,7 +43,22 @@ class KbSearchPlanItem(BaseModel):
     terms: list[Annotated[str, Field(min_length=1, max_length=72)]] = Field(max_length=6)
 
 
+class KbWikiGapOrigin(KbContractRequest):
+    kind: Literal["wiki_gap"]
+    page_id: KbEntityId
+
+
+class KbFindingOrigin(BaseModel):
+    kind: Literal["search", "chat", "wiki_gap", "library"]
+    chat_id: str | None = None
+    chat_title: str | None = None
+    page_id: str | None = None
+    page_title: str | None = None
+    note: str | None = None
+
+
 class KbFunnelStart(KbContractRequest):
+    origin: KbWikiGapOrigin | None = None
     area_id: KbEntityId | None = None
     #: The search line leaves as one science topic (C0-1): the same limit, checked before a run exists
     #: (review R1-12).
@@ -114,6 +129,8 @@ class KbThesis(BaseModel):
 class KbFinding(BaseModel):
     id: KbEntityId
     run_id: KbEntityId
+    origin: KbFindingOrigin
+    relevance: float | None = Field(ge=0, le=1)
     task_id: KbEntityId | None
     area_id: KbEntityId | None
     channel: KbFindingChannel
@@ -163,6 +180,7 @@ class KbFindingGroup(BaseModel):
 
 class KbFindings(BaseModel):
     groups: list[KbFindingGroup]
+    origin_counts: dict[str, int] | None = None
     covered_count: int
     next_cursor: str | None
     checked_at: datetime | None
@@ -184,6 +202,7 @@ class KbSearch(BaseModel):
     id: KbEntityId
     name: str
     owner: Literal["explore", "weekly"]
+    origin: KbFindingOrigin
     area_id: KbEntityId | None
     query: str
     #: FX-1 / FX-5: the English search terms sent to OpenAlex (shown in header and empty state).

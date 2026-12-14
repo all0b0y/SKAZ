@@ -242,7 +242,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
   // explore ----------------------------------------------------------------------------------------------------
   { id: 'explore.search', screen: 'explore', does: 'Search beyond the library, keep what fits, skip, ask about a finding',
     acts: ['x-run', 'x-try', 'x-sel', 'x-show', 'x-add', 'x-skip', 'x-ask', 'x-external'], mockup: 's=explore',
-    needs: [r('POST /kb/explore/runs'), r('GET /kb/explore/runs/{run_id}'), r('GET /kb/explore/runs/{run_id}/candidates'),
+    needs: [r('POST /kb/materials/by-publication'), r('GET /kb/explore/searches'), r('POST /kb/explore/runs'), r('GET /kb/explore/runs/{run_id}'), r('GET /kb/explore/runs/{run_id}/candidates'),
       r('POST /kb/explore/runs/{run_id}/candidates/{candidate_id}/fits'), r('GET /kb/explore/findings'),
       r('POST /kb/explore/findings/{finding_id}/materials'), r('POST /kb/explore/findings/{finding_id}/dismiss'),
       r('POST /kb/explore/findings/{finding_id}/discuss'),

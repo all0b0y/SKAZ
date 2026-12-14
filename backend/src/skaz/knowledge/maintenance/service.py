@@ -83,7 +83,7 @@ STARTED = "weekly_check_started"
 FINISHED = "weekly_check_finished"
 _NOT_IN_WIKI = frozenset({"not_in_wiki", "failed"})
 _ACTIVE = ("queued", "running", "paused")
-_NOVELTY_OWNERS: tuple[Literal["explore", "research"], ...] = ("explore", "research")
+_NOVELTY_OWNERS: tuple[Literal["explore", "research", "weekly"], ...] = ("explore", "research", "weekly")
 
 
 class _Conflict(KnowledgeError):
@@ -357,7 +357,10 @@ class Maintenance:
         ]
 
     def _active_ids(self) -> list[str]:
-        return [job.id for job in self.jobs.active() if job.owner == "weekly"]
+        # The weekly check's child searches have the same owner but are driven by Explore.
+        return [
+            job.id for job in self.jobs.active() if job.owner == "weekly" and self.store.check(job.id)
+        ]
 
     # -- the check (routes) -----------------------------------------------------------------------------
 
@@ -422,6 +425,7 @@ class Maintenance:
                     and job.stop_reason == "app_exit"
                     and job.checkpoint is not None
                     and not self._running(job.id)
+                    and await disk_call(self.store.check, job.id) is not None
                 ):
                     try:
                         await disk_call(

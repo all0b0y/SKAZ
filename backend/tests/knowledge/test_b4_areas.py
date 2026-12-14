@@ -224,7 +224,7 @@ async def test_edge_cases_science_stop_hidden_undecided_and_pagination(
 ) -> None:
     from collections.abc import Sequence
 
-    from skaz.knowledge.api.schemas_explore import KbFinding
+    from skaz.knowledge.api.schemas_explore import KbFinding, KbFindingOrigin
     from skaz.knowledge.api.schemas_explore_common import KbPublicationDate
     from skaz.knowledge.api.schemas_science import KbPaidAccess, KbScienceWork
     from skaz.knowledge.decisions.protocol import Answer, Question, Undecided
@@ -320,6 +320,8 @@ async def test_edge_cases_science_stop_hidden_undecided_and_pagination(
             return KbFinding(
                 id="finding-imported",
                 run_id="run-1",
+                origin=KbFindingOrigin(kind="search"),
+                relevance=None,
                 task_id=None,
                 area_id="T-1",
                 channel="search",

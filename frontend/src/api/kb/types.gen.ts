@@ -863,6 +863,7 @@ export interface KbDateWindow {
 export interface KbDatedMaterials {
   materials: Array<KbAreaMaterial>;
   unknown_date: Array<KbAreaMaterial>;
+  unknown_count: number;
   next_cursor: string | null;
 }
 
@@ -1133,6 +1134,8 @@ export interface KbFilePart {
 export interface KbFinding {
   id: string;
   run_id: string;
+  origin: KbFindingOrigin;
+  relevance: number | null;
   task_id: string | null;
   area_id: string | null;
   channel: "continues" | "branches" | "search";
@@ -1175,8 +1178,18 @@ export interface KbFindingImported {
   to_wiki?: boolean;
 }
 
+export interface KbFindingOrigin {
+  kind: "search" | "chat" | "wiki_gap" | "library";
+  chat_id?: string | null;
+  chat_title?: string | null;
+  page_id?: string | null;
+  page_title?: string | null;
+  note?: string | null;
+}
+
 export interface KbFindings {
   groups: Array<KbFindingGroup>;
+  origin_counts?: Record<string, number> | null;
   covered_count: number;
   next_cursor: string | null;
   checked_at: string | null;
@@ -1309,6 +1322,7 @@ export interface KbFunnelRun {
 }
 
 export interface KbFunnelStart {
+  origin?: KbWikiGapOrigin | null;
   area_id?: string | null;
   query?: string;
   dates?: KbDateWindow | null;
@@ -2673,6 +2687,7 @@ export interface KbSearch {
   id: string;
   name: string;
   owner: "explore" | "weekly";
+  origin: KbFindingOrigin;
   area_id: string | null;
   query: string;
   terms?: Array<string>;
@@ -3512,6 +3527,11 @@ export interface KbWikiFixPart {
   reason: string;
   status: "proposed" | "applied" | "stale";
   available: boolean;
+}
+
+export interface KbWikiGapOrigin {
+  kind: "wiki_gap";
+  page_id: string;
 }
 
 export interface KbWikiProcessingProfile {

@@ -3,6 +3,8 @@ import { stagger } from '../paper/stagger';
 import { useReducedMotion } from '../ui/motionLevel';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KbFinding, KbFindings, KbSearch } from '../../api/kb/types.gen';
+import { freshnessFilterDates } from '../api/freshness';
+import type { KbClient } from '../api/client';
 import type { ExploreClient } from '../api/explore';
 import { useInterval, useLoad } from '../document/useLoad';
 import { Button } from '../ui';
@@ -11,7 +13,7 @@ import { openDiscussion } from './discussChat';
 import type { ResultCounts } from './exploreState';
 import { FINDING_LABEL_TEXT } from './types';
 
-export type ResultsFilter = 'all' | 'search' | 'wiki';
+export type ResultsFilter = 'all' | 'search' | 'chat' | 'wiki_gap';
 
 interface Props {
   api: ExploreClient;
@@ -19,7 +21,7 @@ interface Props {
   filter: ResultsFilter;
   hidden: boolean;
   searches: Array<KbSearch>;
-  run: (query: string) => void;
+  run: (query: string, gapPageId?: string) => void;
   busy: boolean;
   discuss: (chatId: string, material?: { id: string; title: string } | null) => void;
   changed: () => void;
@@ -70,17 +72,36 @@ function Beam({ path, order, gradient }: { path: string; order: number; gradient
   </>;
 }
 
-function ResultsChart({ rows, current, select, library }: {
+interface LibraryDot { id: string; title: string; year: number | null; links: number }
+
+async function libraryDots(client: KbClient) {
+  const dots: Array<LibraryDot> = [];
+  let cursor: string | null = null;
+  let unknown: number;
+  do {
+    const page = await freshnessFilterDates(client, { dates: { unknown: 'separate' }, cursor, limit: 100 });
+    // The cursor only pages dated materials. The same undated sample accompanies every page.
+    for (const m of cursor === null ? [...page.materials, ...page.unknown_date] : page.materials) {
+      dots.push({ id: m.material_id, title: m.title, year: m.publication.year, links: m.wiki_pages });
+    }
+    unknown = page.unknown_count;
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  return { dots, unknown };
+}
+
+function ResultsChart({ rows, current, select, library, unknown }: {
   rows: Array<KbFinding>; current: string | null; select: (id: string) => void;
-  library: Array<{id:string; title:string; year:number | null; links:number}>;
+  library: Array<LibraryDot>; unknown: number;
 }) {
-  const max = Math.max(1, ...library.map(m => m.links), ...rows.map(f => f.wiki_refs.length));
-  const undated = library.some(m => !m.year) || rows.some(f => !f.work.publication.year);
+  const max = library.reduce((peak, m) => Math.max(peak, m.links), 1);
+  const rings = rows.filter((item): item is KbFinding & { relevance: number } => item.relevance !== null && !item.material_id);
+  const undated = unknown > 0 || rings.some(f => !f.work.publication.year);
   const x = (year:number | null) => year ? Math.max(P,Math.min(W-P,xOf(year))) : P;
   const gradient = useId();
-  const selected = rows.find(item => item.id === current);
+  const selected = rings.find(item => item.id === current);
   const cx = x(selected?.work.publication.year ?? null);
-  const cy = H-P-(selected?.wiki_refs.length ?? 0)/max*(H-2*P);
+  const cy = H-P-(selected?.relevance ?? 0)*(H-2*P);
   // Undated items share a lane. Keep their link count on the y axis,
   // but separate coincident dots without assigning a publication year.
   const lanes = new Map<number, number>();
@@ -111,15 +132,15 @@ function ResultsChart({ rows, current, select, library }: {
           {near.map((p,k) => <Beam key={p.id} gradient={gradient} order={k}
             path={`M${cx},${cy} Q${(cx+p.x)/2},${Math.min(cy,p.y)-26-k*8} ${p.x},${p.y}`} />)}
         </g>}
-        {rows.map(item => {
+        {rings.map(item => {
           const year = item.work.publication.year;
-          const cx = x(year), cy = H-P-item.wiki_refs.length/max*(H-2*P);
-          return <g key={item.id} className={'rd-find'+(item.channel==='search'?' is-search':'')+(item.material_id?' is-added':'')+(current===item.id?' is-sel':'')}
+          const cx = x(year), cy = H-P-item.relevance*(H-2*P);
+          return <g key={item.id} className={'rd-find'+(item.origin.kind==='search'?' is-search':'')+(item.material_id?' is-added':'')+(current===item.id?' is-sel':'')}
             role="button" tabIndex={0} aria-label={'Locate '+item.work.title} aria-pressed={current===item.id}
             onClick={() => select(item.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(item.id);}}}>
             <circle cx={cx} cy={cy} r="7"/><circle cx={cx} cy={cy} r="2.2" className="core"/><title>{item.work.title} · {year ?? 'Undated'}</title></g>;
         })}
-        {[1885,1990,2006,2016,2026].map(year => <text key={year} x={xOf(year)} y={H-2} textAnchor="middle">{year===1885 && undated ? 'No year' : year}</text>)}
+        {[1885,1990,2006,2016,2026].map(year => <text key={year} x={xOf(year)} y={H-2} textAnchor="middle">{year===1885 && undated ? (unknown ? 'No year · ' + unknown : 'No year') : year}</text>)}
       </svg>
       <p className="x-chart__how">Each dot is a material in your library, placed by its year. The higher it sits, the more of your wiki it touches. Rings are papers you don’t have: a ring far from the dots is new ground, a ring among them fills in what you know. Click one to open it below.</p>
     </div>
@@ -129,52 +150,60 @@ function ResultsChart({ rows, current, select, library }: {
 export function ExploreResults({ api, reportCounts, hidden, searches, run, busy, filter, changed, discuss, openMaterial }: Props) {
   const { state, set, reload } = useLoad(hidden ? null : 'papers', () => api.findings({ limit: 30 }));
   useEffect(() => {
-    if (!state.value) { reportCounts(null); return; }
-    const active = state.value.groups.flatMap((group) => group.findings).filter((item) =>
-      !item.material_id && item.state !== 'dismissed' && !item.importing && item.state !== 'importing');
-    reportCounts({
-      all: active.length, search: active.filter((item) => item.channel === 'search').length,
-      wiki: active.filter((item) => item.wiki_refs.length > 0).length, more: !!state.value.next_cursor,
-    });
+    const counts = state.value?.origin_counts;
+    if (!counts || counts.all === undefined || counts.search === undefined ||
+        counts.chat === undefined || counts.wiki_gap === undefined) { reportCounts(null); return; }
+    reportCounts({ all: counts.all, search: counts.search, chat: counts.chat, wiki_gap: counts.wiki_gap });
   }, [state.value, reportCounts]);
   const [selection, select] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const host = useRef<HTMLDivElement>(null);
   const all = state.value?.groups.flatMap((group) => group.findings) ?? [];
-  const rows = all.filter((item) => item.state !== 'dismissed' && (filter === 'all'
-    || (filter === 'search' ? item.channel === 'search' : item.wiki_refs.length > 0)));
-  const services = useOptionalServices();
-  const materials = services?.library.getState().materials ?? [];
-  const { state: pages } = useLoad(hidden || !services ? null : 'concepts', async () =>
-    services!.client.call('GET /kb/wiki/pages', {query:{kind:'concept'}}));
-  const [years, setYears] = useState(new Map<string,number>());
-  useEffect(() => {
-    if (!services || hidden) { return; }
-    let live = true;
-    const queue = [...materials];
-    const dates = new Map<string,number>();
-    async function readDates() {
-      while (live && queue.length) {
-        const m = queue.shift()!;
-        const publication = await services!.client.call('GET /kb/materials/{material_id}/publication', {path:{material_id:m.id}}).catch(() => null);
-        const year = publication?.publication.year;
-        if (year) { dates.set(m.id,year); }
+  const groups = new Map<string, Array<KbFinding>>();
+  for (const item of all) {
+    const { kind, chat_id } = item.origin;
+    if (item.state === 'dismissed' || (filter !== 'all' && kind !== filter)) { continue; }
+    const key = kind === 'search' ? 'search-' + item.run_id : kind === 'chat' ? 'chat-' + (chat_id ?? item.run_id) : kind;
+    const group = groups.get(key);
+    if (group) { group.push(item); } else { groups.set(key, [item]); }
+  }
+  const rows = [...groups.values()].flat();
+  const names = new Map(searches.map(s => [s.id, s.query.trim() || s.name]));
+  const heading = (item: KbFinding) => {
+    const origin = item.origin;
+    switch (origin.kind) {
+      case 'search': {
+        const query = names.get(item.run_id);
+        return query ? <>Because you searched <b>«{query}»</b></> : 'Your search';
       }
+      case 'chat': {
+        const id = origin.chat_id;
+        return <>Because a chat searched the web{id && origin.chat_title && <> · <button type="button"
+          className="x-a" onClick={() => discuss(id)}>«{origin.chat_title}»</button></>}</>;
+      }
+      case 'wiki_gap': return 'Fills a gap in your wiki';
+      case 'library': return 'Follows your library';
     }
-    void Promise.all(Array.from({length:4}, readDates)).then(()=>{ if(live){setYears(dates);} });
-    return () => {live=false;};
-  },[services, hidden, materials]);
-  const links = new Map<string,number>();
-  for (const p of pages.value ?? []) { for (const id of p.sources) {links.set(id, (links.get(id) ?? 0)+1);} }
-  const library = materials.map(m=>({id:m.id,title:m.title,year:years.get(m.id) ?? null,links:links.get(m.id) ?? 0}));
-  const suggestions = (pages.value ?? []).filter(p=>p.sources.length>0).sort((a,b)=>a.sources.length-b.sources.length)
-    .slice(0,Math.max(1,3-searches.length)).map(p=>({query:p.title,from:p.sources.length===1?'One source in «'+p.title+'»':'From your wiki'}));
-  const queries = [...new Set(searches.map((s) => s.query.trim()).filter(Boolean))].slice(0, 3-suggestions.length);
+  };
+  const services = useOptionalServices();
+  const revision = services?.library.getState().revision;
+  const { state: chart, reload: reloadChart } = useLoad(hidden || !services ? null : 'library-' + revision,
+    () => services ? libraryDots(services.client) : Promise.resolve(null));
+  const { state: pages } = useLoad(hidden || !services ? null : 'concepts', async () =>
+    services?.client.call('GET /kb/wiki/pages', {query:{kind:'concept'}}));
+  const suggestions: Array<{ query: string; from: string; pageId?: string }> = (pages.value ?? [])
+    .filter(p => p.kind === 'concept' && p.sources.length <= 1)
+    .sort((a,b) => a.sources.length - b.sources.length).slice(0,3)
+    .map(p => ({ query: p.title, pageId: p.id, from: (p.sources.length ? 'One source in «' : 'No sources in «') + p.title + '»' }));
+  const recent = searches.filter(s => s.origin.kind === 'search').map(s => s.query.trim()).filter(Boolean);
+  const queries = [...new Set(recent)].filter(q => !suggestions.some(s => s.query === q)).slice(0, 3-suggestions.length);
   suggestions.push(...queries.map(query=>({query,from:'Recent search'})));
   const still = useReducedMotion();
   const trials = suggestions.map(s => s.query).join('\n');
-  const running = searches.filter(s => s.state === 'running' || s.state === 'queued');
+  const visible = searches.filter(s => filter === 'all' || s.origin.kind === filter);
+  const paused = visible.filter(s => s.state === 'paused' && s.origin.kind !== 'search');
+  const running = visible.filter(s => s.state === 'running' || s.state === 'queued');
   const wasRunning = useRef(false);
   useLayoutEffect(() => {
     if (host.current && !hidden && !still && !document.hidden) {
@@ -206,15 +235,18 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
     catch (error_) { setError(exploreIssue(error_).message); }
     finally { setSending(false); }
   }
-  function update(data: KbFindings, patches: Array<KbFinding>) {
+  async function update(data: KbFindings, patches: Array<KbFinding>) {
     const byId = new Map(patches.map((f) => [f.id, f]));
-    set({ ...data, groups: data.groups.map((g) => ({ ...g, findings: g.findings.map((f) => byId.get(f.id) ?? f) })) });
+    const groups = data.groups.map((g) => ({ ...g, findings: g.findings.map((f) => byId.get(f.id) ?? f) }));
+    set({ ...data, groups, origin_counts: null });
+    const { origin_counts } = await api.findings({ limit: 1 });
+    set({ ...data, groups, origin_counts });
   }
   useInterval(!hidden && pending.length > 0 && !disabled && !error, 3000, () => {
     if (document.hidden) { return; }
     void action(async (data) => {
       const patches = await Promise.all(pending.map((f) => api.finding(f.id)));
-      update(data, patches);
+      await update(data, patches);
       if (patches.some((f) => f.material_id)) { changed(); }
     });
   });
@@ -227,13 +259,13 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
   };
   const add = (f: KbFinding) => void action(async (data) => {
     const added = await api.add_to_materials(f.id);
-    update(data, [{ ...f, state: added.importing ? 'importing' : 'materials',
+    await update(data, [{ ...f, state: added.importing ? 'importing' : 'materials',
       importing: added.importing, material_id: added.material_id ?? null, imported_content: added.content }]);
     changed();
   });
   const skip = (f: KbFinding) => void action(async (data) => {
     const next = await api.dismiss(f.id);
-    update(data, [next]);
+    await update(data, [next]);
     if (selection === f.id) { select(null); }
     changed();
   });
@@ -254,13 +286,16 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
   }}>
     {suggestions.length > 0 && <div className="x-try">
       <span className="x-try__k">Try</span>
-      {suggestions.map(({query,from}) => <button className="x-try__b" type="button" key={from+query} disabled={busy} onClick={() => run(query)}>
+      {suggestions.map(({query,from,pageId}) => <button className="x-try__b" type="button" key={pageId ?? query} disabled={busy} onClick={() => run(query, pageId)}>
         <b>{query}</b><small>{from}</small>
       </button>)}
     </div>}
     {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
     {error && <p role="alert">{error} <Button size="sm" onClick={() => { setError(''); reload(); }}>Reload</Button></p>}
-    <ResultsChart library={library} rows={rows} current={selection} select={focus} />
+    {chart.load === 'error' ? <section className="x-chart"><h2>Where the results sit</h2>
+      <p role="alert">{chart.error} <Button onClick={reloadChart}>Try again</Button></p>
+    </section> : chart.value && <ResultsChart library={chart.value.dots} unknown={chart.value.unknown}
+      rows={rows} current={selection} select={focus} />}
     {state.value && <section className="x-tri" aria-label="Explore results">
       <div className="x-tri__bar">
         <h2>Results</h2>
@@ -272,16 +307,22 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
         <h3 className="x-grp__h">Searching for <b>«{search.query || search.name}»</b>…</h3>
         <span className="strip x-strip" data-fx="strip" />
       </section>)}
-      {!running.length && rows.length === 0 && <p className="kb-ex-muted">Nothing waiting. Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p>}
+      {paused.map(search => <section key={search.id} className="x-grp">
+        <h3 className="x-grp__h">{search.origin.kind === 'library' ? 'Follows your library' : 'Paused'} · <b>«{search.query || search.name}»</b>
+          {search.checkpoint_id && search.checkpoint_revision !== null &&
+            <Button size="sm" disabled={disabled} onClick={() => void action(async () => {
+              if (!search.checkpoint_id || search.checkpoint_revision === null) { return; }
+              await api.resume(search.id, { checkpoint_id: search.checkpoint_id, revision: search.checkpoint_revision });
+              changed();
+            })}>Continue</Button>}
+        </h3>
+      </section>)}
+      {!running.length && !paused.length && !state.value.next_cursor && rows.length === 0 && <p className="kb-ex-muted">Nothing waiting. Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p>}
       <div className="x-list" role="grid" aria-label="Papers to add">
-      {state.value.groups.map((group,index)=>{
-        return ['search','wiki'].map(kind=>{
-        const list = group.findings.filter(f=>rows.includes(f) && (kind==='search')===(f.channel==='search'));
-        if (!list.length) {return null;}
-        return <section className="x-grp" key={index+kind}>
-          <h3 className="x-grp__h">{group.task_title ? <>Because you searched <b>«{group.task_title}»</b></> : kind==='search'?'From searches':'Fills a gap in your wiki'}<span className="tnum">{list.length}</span></h3>
+      {[...groups].map(([key, list]) => <section className="x-grp" key={key}>
+          <h3 className="x-grp__h">{list[0] && heading(list[0])}<span className="tnum">{list.length}</span></h3>
           {list.map((item) => {
-        const { work } = item;
+        const { work, relevance } = item;
         const active = selection === item.id;
         const address = item.read_url || (work.doi && 'https://doi.org/' + work.doi);
         const meta = [work.authors.slice(0, 3).join(', '), work.publication.year, work.venue].filter(Boolean).join(' · ');
@@ -289,9 +330,11 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
 
             <button type="button" data-finding={item.id} className="x-row__main" aria-expanded={active}
               onClick={() => select(active ? null : item.id)}>
-              <span className="x-rel" aria-label={item.wiki_refs.length+' wiki links'}>{Array.from({length:5},(_,i)=><i key={i} className={i<item.wiki_refs.length?'on':''}/>)}</span>
+              <span className="x-rel" role="img" aria-label={relevance === null ? 'Relevance unknown' : 'Relevance ' + Math.round(relevance * 5) + ' of 5'}>
+                {relevance !== null && Array.from({length:5},(_,i)=><i key={i} className={i<Math.round(relevance*5)?'on':''}/>)}
+              </span>
               <span className="x-row__t"><b>{work.title}</b>
-              <small>{meta}</small></span><span className="x-row__why">{item.reason}</span>
+              <small>{meta}</small></span><span className="x-row__why">{item.origin.kind === 'wiki_gap' ? item.origin.note : item.reason}</span>
             </button>
             <span className="x-row__acts">{item.material_id ? <Button size="sm" onClick={() => item.material_id && openMaterial(item.material_id)}>In Materials</Button>
               : item.importing || item.state === 'importing' ? <span role="status">Importing…</span> : <>
@@ -314,7 +357,7 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
           </div></div></div></div>
         </article>;
       })}
-      </section>;});})}</div>
+      </section>)}</div>
       {state.value.next_cursor && <Button size="sm" disabled={disabled} onClick={() => void action(async (data) => {
         if (data.next_cursor) { set(merge(data, await api.findings({ cursor: data.next_cursor, limit: 30 }))); }
       })}>More results</Button>}
