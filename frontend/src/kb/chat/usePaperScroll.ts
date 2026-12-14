@@ -1,4 +1,5 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import type { RefObject } from 'react';
+import { useLayoutEffect } from 'react';
 
 // chat.js onScroll / markRail, with the editable message field in place of the textarea.
 export function usePaperScroll(scope: RefObject<HTMLElement | null>, scroll: RefObject<HTMLElement | null>, id: string | null) {
@@ -22,11 +23,12 @@ export function usePaperScroll(scope: RefObject<HTMLElement | null>, scroll: Ref
         else if (dist < 48) { dock.dataset.compact = 'false'; }
         dock.dataset.away = String(dist >= 220);
       }
-      if (top < 60 || (user && dy < -3)) { ch.dataset.head = 'shown'; }
-      else if (user && dy > 3 && top > 140) { ch.dataset.head = 'hidden'; }
+      if (top < 60 || (user && dy < -3)) { ch.setAttribute('data-head', 'shown'); }
+      else if (user && dy > 3 && top > 140) { ch.setAttribute('data-head', 'hidden'); }
     };
     const expand = (e: Event) => {
-      if (dock && !(e.target as Element).closest('.cmp-latest')) { dock.dataset.compact = 'false'; }
+      const latest = dock?.querySelector('.cmp-latest');
+      if (dock && (!latest || !e.composedPath().includes(latest))) { dock.dataset.compact = 'false'; }
     };
     const events = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
     events.forEach(name => sc.addEventListener(name, input, { passive: true }));

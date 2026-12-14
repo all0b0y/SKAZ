@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KbStudyDay, KbStudyDeckStats, KbStudyOverview, KbStudyShelfEntry } from '../../api/kb/types.gen';
 import { PaperIcon } from '../paper/Icon';
 import { plural } from '../document/text';
@@ -14,12 +14,12 @@ import { useShelfSection } from './StudyShelf';
 function ExamDate({ date, today }: { date?: string | null; today?: string }) {
   if (!date || !today || date < today) { return null; }
   // ISO calendar days have no UTC offset. Compare dates without crossing a DST boundary.
-  const days = (Date.parse(date) - Date.parse(today)) / 86400000;
+  const days = (Date.parse(date) - Date.parse(today)) / 86_400_000;
   const label = new Date(date).toLocaleDateString('en', { month: 'long', day: 'numeric', timeZone: 'UTC' });
   return <span>Exam on <b>{label}</b> · {days ? plural(days, 'day') + ' away' : 'today'}</span>;
 }
 
-function Schedule({ days }: { days: KbStudyDay[] }) {
+function Schedule({ days }: { days: Array<KbStudyDay> }) {
   const peak = Math.max(1,...days.map(d=>d.count));
   return <section className="sm-card sm-wide">
     <div className="sm-card__h"><h2>What is coming</h2><span className="t-meta">{plural(days.reduce((n,d)=>n+d.count,0),'card')} over two weeks · SKAZ spreads them out</span></div>
@@ -65,10 +65,10 @@ function DeckRow({deck, stats, review, busy}:{
   return <tr className="row" tabIndex={0} onClick={show} onKeyDown={e=>{if(e.key==='Enter'&&e.target===e.currentTarget){show();}}}>
     <td><div className="sm-deck"><b role="heading" aria-level={3}>{deck.title}</b></div></td><td className="num">{stats?.cards ?? '—'}</td>
     <td className="num">{stats?.due?<b className="sm-duen">{stats.due}</b>:'—'}</td>
-    <td>{recall!=null?<span className="sm-rec"><span className="sm-meter">{Array.from({length:10},(_,i)=><i key={i} className={i<Math.round(recall*10)?'on':''}/>)}</span><span className="tnum">{Math.round(recall*100)}%</span></span>:'—'}</td>
+    <td>{recall!==null&&recall!==undefined?<span className="sm-rec"><span className="sm-meter">{Array.from({length:10},(_,i)=><i key={i} className={i<Math.round(recall*10)?'on':''}/>)}</span><span className="tnum">{Math.round(recall*100)}%</span></span>:'—'}</td>
     <td className="t-meta">{stats?.due?'Today':next?new Date(next).toLocaleDateString():'—'}</td>
     <td><span className="sm-from">{sources.length>0&&<PaperIcon name="file-text"/>}<span className="t">{sources[0]?.title??'—'}</span>{sources.length>1&&<small>+{sources.length-1}</small>}</span></td>
-    <td><button className="btn line sm" disabled={busy||!stats?.cards} onClick={e=>{e.stopPropagation();review();}}>Review</button></td>
+    <td><button type="button" className="btn line sm" disabled={busy||!stats?.cards} onClick={e=>{e.stopPropagation();review();}}>Review</button></td>
   </tr>;
 }
 
@@ -96,30 +96,30 @@ export function StudyOverview() {
     if (wasReviewing.current && !reviewing) { reload(); }
     wasReviewing.current = reviewing;
   }, [reviewing, reload]);
-  const start = async (deck?: KbStudyDeckStats, short = false) => {
+  const start = useCallback(async (deck?: KbStudyDeckStats, short = false) => {
     if (busy || ready === undefined || (short && !ready)) { return; }
     setBusy(true);
     setError(await study(deck?.page_id ?? null, (deck ? deck.due : ready) ? 'due' : 'all', short ? 5 : undefined));
     setBusy(false);
-  };
+  }, [busy, ready, study]);
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
       if(e.key==='Enter'&&e.target===document.body&&!document.querySelector('[role=dialog]')&&overview?.decks.some(d=>d.cards)&&!creating&&!reviewing){void start();}
     };
     window.addEventListener('keydown',key);
     return ()=>window.removeEventListener('keydown',key);
-  });
+  }, [start, overview, creating, reviewing]);
   return <section className="pg" aria-label="Study overview" data-pane="center"><div className="pg-in sm-pg">
     <header className="pg-head"><div><h1 className="pg-title">Study</h1><div className="pg-meta"><ExamDate date={settings.value?.exam_date} today={overview?.forecast[0]?.day}/><span>{animals?'Your animals keep you company':'A little every day keeps the curve flat'}</span></div></div>
-      <button className="btn line sm" onClick={()=>setCreating(true)}><PaperIcon name="plus"/>New deck</button></header>
+      <button type="button" className="btn line sm" onClick={()=>setCreating(true)}><PaperIcon name="plus"/>New deck</button></header>
     {creating&&<NewDeck onClose={()=>setCreating(false)}/>}
     {state.load==='error'&&<p role="alert">{state.error} <Button onClick={reload}>Try again</Button></p>}
     {error&&<p role="alert">{error}</p>}
     <div className="sm-bento s50b">
       <section className="sm-card s50-now">
         {ready!==undefined&&overview?.decks.some(d=>d.cards)?<><div className="s50-now__t"><span className="s50-now__n tnum">{ready}</span><div><b>{ready===1?'card is':'cards are'} ready for you</b>{ready>0&&<small>about {plural(Math.ceil(ready/2),'minute')} · a few minutes is enough</small>}</div></div>
-          <div className="s50-now__acts"><button className="btn accent lg" disabled={busy} onClick={()=>void start()}><PaperIcon name="play"/>{ready?'Start':'Review all'}<kbd>↵</kbd></button><button className="btn line lg" disabled={busy||!ready} onClick={()=>void start(undefined,true)}>Just 5 cards</button></div></>
-          :decks.loaded&&!decks.rows.length?<><h2>Make your first deck</h2><p className="t-meta">Choose pages or materials and preview the cards before saving them here.</p><div className="s50-now__acts"><button className="btn accent lg" onClick={()=>setCreating(true)}>New deck</button></div></>
+          <div className="s50-now__acts"><button type="button" className="btn accent lg" disabled={busy} onClick={()=>void start()}><PaperIcon name="play"/>{ready?'Start':'Review all'}<kbd>↵</kbd></button><button type="button" className="btn line lg" disabled={busy||!ready} onClick={()=>void start(undefined,true)}>Just 5 cards</button></div></>
+          :decks.loaded&&!decks.rows.length?<><h2>Make your first deck</h2><p className="t-meta">Choose pages or materials and preview the cards before saving them here.</p><div className="s50-now__acts"><button type="button" className="btn accent lg" onClick={()=>setCreating(true)}>New deck</button></div></>
           :state.load==='loading'||decks.loading?<Spinner label="Reading the deck"/>:<p>Nothing to review now.</p>}
         {animals&&<div className="s50-now__pet" data-perch="auto" data-size="12" data-cell="3" data-seed="7" aria-hidden="true"/>}
       </section>
@@ -135,7 +135,7 @@ export function StudyOverview() {
     <PageControls label="Decks" page={decks}/>
     <div className="pg-sec"><h2>Tests</h2><span className="t-meta">Questions written from your wiki</span></div>
     {tests.error&&<p role="alert">{tests.error} <Button onClick={tests.reload}>Try again</Button></p>}
-    <div className="sm-tests">{tests.rows.map(t=><button key={t.page_id} className="sm-test" onClick={()=>open({type:'page',id:t.page_id})}><span className="t"><b>{t.title}</b></span></button>)}</div>
+    <div className="sm-tests">{tests.rows.map(t=><button type="button" key={t.page_id} className="sm-test" onClick={()=>open({type:'page',id:t.page_id})}><span className="t"><b>{t.title}</b></span></button>)}</div>
     {tests.loaded&&!tests.rows.length&&<p className="t-meta">Ask an agent for a test from your materials, then save it to Study.</p>}
     <PageControls label="Tests" page={tests}/>
   </div></section>;

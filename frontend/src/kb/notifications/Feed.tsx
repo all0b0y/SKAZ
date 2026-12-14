@@ -53,13 +53,12 @@ function Digest({ updates, decisions }: { updates: Array<KbNotification>; decisi
   const recent = updates.filter((n) => Date.parse(n.created_at) >= monday);
   const open = useOpenNotification();
   const latest = recent.find((n) => n.subject && !n.resolved_at);
-  let index=0;
   const still = useReducedMotion();
-  const words=(text:string)=>still?text:text.split(/(\s+)/).map((part,i)=>part.trim()?
-    <span key={i} className="g50" style={{animationDelay:Math.min(1800,index++*45)+'ms'}}>{part}</span>:part);
-  return <p className="nb-digest g50-on"><span className="nb-digest__k">{words("Since Monday")}</span> {words(recent.length === 1 ? '1 update.' : recent.length + ' updates.')}
-    {latest && <> <button type="button" aria-label={'Latest update · ' + latest.title} onClick={() => open(latest)}>{words("Open latest update")}</button>.</>}
-    {decisions > 0 && <> {words((decisions === 1 ? 'One thing needs' : decisions + ' things need')+' your decision.')}</>}
+  const words=(text:string, offset = 0)=>still?text:text.split(/(\s+)/).map((part,i)=>part.trim()?
+    <span key={i} className="g50" style={{animationDelay:Math.min(1800,(offset+Math.floor(i/2))*45)+'ms'}}>{part}</span>:part);
+  return <p className="nb-digest g50-on"><span className="nb-digest__k">{words("Since Monday")}</span> {words(recent.length === 1 ? '1 update.' : recent.length + ' updates.',2)}
+    {latest && <> <button type="button" aria-label={'Latest update · ' + latest.title} onClick={() => open(latest)}>{words("Open latest update",4)}</button>.</>}
+    {decisions > 0 && <> {words((decisions === 1 ? 'One thing needs' : decisions + ' things need')+' your decision.',latest ? 7 : 4)}</>}
   </p>;
 }
 export function NotificationsFeed() {
@@ -96,14 +95,15 @@ export function NotificationsFeed() {
       if (document.hidden || timers.has(row)) { return; }
       timers.set(row, window.setTimeout(() => {
         row.classList.add('is-fading');
-        timers.set(row, window.setTimeout(async () => {
+        timers.set(row, window.setTimeout(() => {
           const id = row.getAttribute('data-unread-update');
           if (!id || document.hidden || !row.isConnected) { return; }
-          const result = await notifications.getState().readUpdate(id);
-          if (!result.ok) {
-            stop(row);
-            setRowError({ id, text: result.error });
-          }
+          void notifications.getState().readUpdate(id).then(result => {
+            if (!result.ok) {
+              stop(row);
+              setRowError({ id, text: result.error });
+            }
+          });
         }, 900));
       }, 2400));
     };
@@ -166,7 +166,7 @@ export function NotificationsFeed() {
     <div className="pg-in nb-pg">
       <header className="pg-head"><h1 className="pg-title">Notifications</h1>
         <div className="pg-meta"><span>{unread ? <><b><NumberTicker value={unread} duration={600} /></b> unread</> : 'All read'}</span></div>
-        <div className="pg-actions"><button className="btn ghost sm" disabled={!unread} onClick={() => void notifications.getState().markRead()}><PaperIcon name="check"/>Mark all read</button></div>
+        <div className="pg-actions"><button type="button" className="btn ghost sm" disabled={!unread} onClick={() => void notifications.getState().markRead()}><PaperIcon name="check"/>Mark all read</button></div>
       </header>
       {items.length > 0 && <Digest decisions={pending.length} updates={updates} />}
       <div className="nb-tabs"><div className="tabs" role="tablist" aria-label="Show">
