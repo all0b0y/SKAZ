@@ -49,6 +49,7 @@ from . import (
     wiki2,
     wiki_connections,
     wiki_execution,
+    wiki_history,
 )
 
 
@@ -88,6 +89,7 @@ MODULES: tuple[SchemaModule, ...] = (
     lookup,
     graph_delta,
     chat_archive,
+    wiki_history,
 )
 
 _VERSIONS_SQL = """

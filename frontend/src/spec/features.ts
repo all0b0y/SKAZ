@@ -201,7 +201,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     mockup: 's=wiki&p=w-forgetting&wdel=1', needs: [r('GET /kb/wiki/pages/{page_id}/delete-preview'), r('DELETE /kb/wiki/pages/{page_id}'),
       r('GET /kb/study-library/{page_id}/delete-warning')] },
   { id: 'wiki.history', screen: 'wiki', does: 'See who changed a page or note and what; restore a version',
-    acts: ['w51-hv', 'w51-hf', 'w51-restore', 'wk-history'], mockup: 's=wiki&p=w-forgetting&whist=1', needs: [g('G07')] },
+    acts: ['w51-hv', 'w51-hf', 'w51-restore', 'wk-history'], mockup: 's=wiki&p=w-forgetting&whist=1', needs: [r('GET /kb/wiki/pages/{page_id}/history'), r('POST /kb/wiki/pages/{page_id}/history/{version}/restore')] },
   { id: 'wiki.deck', screen: 'wiki', does: 'New deck: sources by @, how many and which kind of cards, preview',
     acts: ['w51-deck', 'w51-nd-add', 'w51-nd-go', 'w51-nd-k', 'w51-nd-n', 'w51-nd-rm'], mockup: 's=study&deck=1',
     needs: [g('G08'), r('GET /kb/mentions')] },

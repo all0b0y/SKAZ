@@ -57,6 +57,7 @@ export interface FakeWorld {
   /** Fragments left out as instructions to an AI, by material. */
   excluded: Record<string, Array<FakeExcluded>>;
   pages: Array<KbPage>;
+  revisions?: Record<string, Array<KbPage>>;
   graph: KbGraph;
   jobs: Array<KbJob>;
   recordings: Record<string, KbSpeechMaterial>;
@@ -1460,6 +1461,30 @@ const ROUTES: FakeRoutes = {
   'GET /kb/wiki/pages': [200, (w, { query }) => w.pages.filter((p) => (query.kind ? p.kind === query.kind : p.kind !== 'deck' && p.kind !== 'test')
     && (!query.folder_id || p.folders.includes(query.folder_id))).map(pageSummary)],
   'GET /kb/wiki/pages/{page_id}': [200, (w, { path }) => findPage(w, path.page_id)],
+  'GET /kb/wiki/pages/{page_id}/history': [200, (w, { path }) => {
+    const rows = revisions(w, findPage(w, path.page_id));
+    return { versions: rows.map((page, i) => {
+      const previous = rows[i - 1]?.blocks ?? [];
+      const changes = (a: Array<KbBlock>, b: Array<KbBlock>) => a
+        .filter((x) => !b.some((y) => x.id === y.id && x.text === y.text)).map((x) => x.text);
+      return { version: i + 1, at: page.updated_at ?? new Date().toISOString(),
+        by: i ? 'user' as const : 'agent' as const, summary: i ? 'Edited your note' : 'Page created',
+        added: changes(page.blocks, previous), removed: changes(previous, page.blocks) };
+    }).reverse() };
+  }],
+  'POST /kb/wiki/pages/{page_id}/history/{version}/restore': [200, (w, { path }) => {
+    const page = findPage(w, path.page_id);
+    const rows = revisions(w, page);
+    const before = rows[path.version - 1] ?? fail(404, 'Page version not found.');
+    const after = rows[path.version];
+    if (after) {
+      const changed = (row: KbBlock, against: KbPage) => !against.blocks.some((b) => b.id === row.id && b.text === row.text);
+      page.blocks = page.blocks.filter((b) => !after.blocks.some((a) => a.id === b.id && changed(a, before)));
+      before.blocks.forEach((b, i) => { if (changed(b, after)) { page.blocks.splice(i, 0, structuredClone(b)); } });
+      rows.push(structuredClone(page));
+    }
+    return page;
+  }],
   // B20: rename (links follow), delete with a preview (links unlinked, sources kept).
   'PATCH /kb/wiki/pages/{page_id}': [200, (w, { path, body }) => {
     const page = findPage(w, path.page_id);
@@ -1486,6 +1511,7 @@ const ROUTES: FakeRoutes = {
     const page = findPage(w, path.page_id);
     const preview = pageDeletePreview(w, page);
     w.pages = w.pages.filter((p) => p.id !== page.id);
+    delete w.revisions?.[page.id];
     for (const other of w.pages) {
       other.related = other.related.filter((r) => r.id !== page.id);
       other.mentioned_in = other.mentioned_in.filter((r) => r.id !== page.id);
@@ -1497,16 +1523,20 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/wiki/pages/{page_id}/blocks': [201, (w, { path, body }) => {
     const page = findPage(w, path.page_id);
+    const rows = revisions(w, page);
     page.blocks.push(block(`u${++w.seq}`, 'user_note', body.section ?? 'My notes', body.text));
+    rows.push(structuredClone(page));
     return page;
   }],
   'PUT /kb/wiki/pages/{page_id}/blocks/{block_id}': [200, (w, { path, body }) => {
     const page = findPage(w, path.page_id);
     const b = page.blocks.find((x) => x.id === path.block_id) ?? fail(404, 'Block not found.');
+    const rows = revisions(w, page);
     b.text = body.text;
     if (b.owner === 'agent') {
       b.owner = 'user_edited';
     }
+    rows.push(structuredClone(page));
     return page;
   }],
   'DELETE /kb/wiki/pages/{page_id}/blocks/{block_id}': [200, (w, { path }) => {
@@ -1516,7 +1546,9 @@ const ROUTES: FakeRoutes = {
     if (b.owner !== 'user' && !(b.kind === 'connection' && b.id.startsWith('c-link-'))) {
       fail(409, 'Only your own notes and connections can be deleted. Edit the statement or ask the agent to recheck it.');
     }
+    const rows = revisions(w, page);
     page.blocks = page.blocks.filter((x) => x !== b);
+    rows.push(structuredClone(page));
     return page;
   }],
   'POST /kb/wiki/pages/{page_id}/blocks/{block_id}/recheck': [202, (w, { path }) => {
@@ -2213,6 +2245,11 @@ function pageDeletePreview(w: FakeWorld, page: KbPage) {
 
 function findPage(w: FakeWorld, id: string): KbPage {
   return w.pages.find((p) => p.id === id) ?? fail(404, 'Page not found.');
+}
+
+function revisions(w: FakeWorld, page: KbPage): Array<KbPage> {
+  w.revisions ??= {};
+  return w.revisions[page.id] ??= [structuredClone(page)];
 }
 
 function findMessage(c: KbChat, id: string): KbMessage {

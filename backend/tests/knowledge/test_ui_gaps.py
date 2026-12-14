@@ -140,7 +140,6 @@ async def test_figures_answer_for_any_material(kb_app: Any, kb_client: httpx.Asy
     assert (await kb_client.post(f"/kb/materials/{material_id}/figures/fig-missing/read")).status_code == 404
 
 
-@gap("G07")
 async def test_page_history_records_who_changed_what(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
     material_id, _ = await _video(kb_app, kb_client)
     kb = kb_app.state.runtime.kb

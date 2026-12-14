@@ -108,6 +108,7 @@ describe('Electron IPC policy — U3 screens (wiki page, material, all materials
   it('allows the package-2 routes the U3 screens call', () => {
     const allowed: Array<[string, string]> = [
       ['GET', '/kb/wiki/pages/p1'],
+      ['GET', '/kb/wiki/pages/p1/history'], ['POST', '/kb/wiki/pages/p1/history/1/restore'],
       ['POST', '/kb/wiki/pages/p1/blocks'], ['PUT', '/kb/wiki/pages/p1/blocks/c-1'],
       ['DELETE', '/kb/wiki/pages/p1/blocks/c-1'], ['POST', '/kb/wiki/pages/p1/blocks/c-1/recheck'],
       ['PATCH', '/kb/materials/mat_1'], ['DELETE', '/kb/materials/mat_1'],

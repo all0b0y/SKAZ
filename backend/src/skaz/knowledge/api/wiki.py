@@ -11,6 +11,7 @@ from ..errors import KnowledgeError
 from ..library.layout import STUDY_KINDS
 from ..markdown.page import PageKind
 from ..store.records import PageRecord
+from ..wiki.history import history
 from ..wiki.links import LinkView
 from ..wiki.page_ops import PageDeletePlan
 from ..wiki.service import PageDetail, WikiService
@@ -28,6 +29,7 @@ from .schemas_wiki2 import (
     KbNodeKind,
     KbPageDeletePreview,
     KbPageFile,
+    KbPageHistory,
     KbPageLinking,
     KbPageRename,
     KbRecognitionSettings,
@@ -158,6 +160,16 @@ async def list_pages(
 async def read_page(page_id: str, wiki: WikiDep) -> KbPage:
     """Re-reads the page file first: an external edit is detected when the page is opened."""
     return page_view(await kb_call(wiki.page, page_id))
+
+
+@router.get("/pages/{page_id}/history")
+async def page_history(page_id: str, kb: KbDep) -> KbPageHistory:
+    return KbPageHistory.model_validate({"versions": await kb_call(history, kb, page_id)})
+
+
+@router.post("/pages/{page_id}/history/{version}/restore")
+async def restore_page(page_id: str, version: int, wiki: WikiDep) -> KbPage:
+    return page_view(await kb_call(wiki.restore_page, page_id, version))
 
 
 @router.get("/files/{name}")

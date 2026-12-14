@@ -61,6 +61,7 @@ def reindex(kb: KnowledgeService, library: Library, path: Path) -> None:
 def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
     with db.write() as connection:
         connection.execute("DELETE FROM pages WHERE id = ?", (page_id,))
+        connection.execute("DELETE FROM wiki_history WHERE page_id = ?", (page_id,))
         connection.execute("DELETE FROM wiki_checked WHERE page_id = ?", (page_id,))
         # C1-a: what was checked about a page that is gone is never reused (rows of a page whose
         # index row is removed otherwise are pruned before the next connection run).

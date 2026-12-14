@@ -1961,6 +1961,10 @@ export interface KbPageFile {
   path: string;
 }
 
+export interface KbPageHistory {
+  versions: Array<KbPageVersion>;
+}
+
 export interface KbPageHit {
   id: string;
   title: string;
@@ -2000,6 +2004,15 @@ export interface KbPageSummary {
   folders: Array<string>;
   sources: Array<string>;
   language: string;
+}
+
+export interface KbPageVersion {
+  version: number;
+  at: string;
+  by: "user" | "agent";
+  summary: string;
+  added: Array<string>;
+  removed: Array<string>;
 }
 
 export interface KbPaidAccess {
@@ -5288,6 +5301,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbFreshnessMarks;
+    status: 200;
+  };
+  "GET /kb/wiki/pages/{page_id}/history": {
+    path: { page_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbPageHistory;
+    status: 200;
+  };
+  "POST /kb/wiki/pages/{page_id}/history/{version}/restore": {
+    path: { page_id: string; version: number };
+    query: Record<string, never>;
+    body: never;
+    response: KbPage;
     status: 200;
   };
 }

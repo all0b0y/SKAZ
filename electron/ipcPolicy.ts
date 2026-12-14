@@ -95,6 +95,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/excluded\/\d+\/restore$/ },
   { method: 'GET', pattern: /^\/kb\/search$/ },
   { method: 'GET', pattern: /^\/kb\/wiki\/pages\/[^/]+$/ },
+  { method: 'GET', pattern: /^\/kb\/wiki\/pages\/[^/]+\/history$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/pages\/[^/]+\/history\/[1-9]\d*\/restore$/ },
   { method: 'GET', pattern: /^\/kb\/settings\/(?:health|keys|speech|privacy|about|wiki|recognition)$/ },
   { method: 'PUT', pattern: /^\/kb\/settings\/(?:speech|wiki|recognition)$/ },
   { method: 'POST', pattern: /^\/kb\/settings\/health\/[^/]+\/[^/]+$/ },

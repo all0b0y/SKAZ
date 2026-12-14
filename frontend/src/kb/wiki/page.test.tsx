@@ -240,6 +240,27 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     expect(folderChip.querySelector('[data-icon="folder"]')).not.toBeNull();
   });
 
+  it('[feature:wiki.history] filters revisions by author and undoes the note without changing the page', async () => {
+    const user = userEvent.setup();
+    const { doc, fake } = await openPage('p-entropy');
+    await user.click(await within(doc).findByRole('button', { name: 'My note' }));
+    await user.type(within(doc).getByRole('textbox', { name: 'Block text' }), 'Look up the replication');
+    await user.click(within(doc).getByRole('button', { name: 'Save' }));
+    expect(await within(doc).findByText('Look up the replication')).toBeVisible();
+    await user.click(within(doc).getByRole('button', { name: 'History' }));
+    const modal = within(await screen.findByRole('dialog', { name: 'History of Entropy' }));
+    expect(await modal.findAllByRole('option')).toHaveLength(2);
+    await user.click(modal.getByRole('radio', { name: 'Agent' }));
+    expect(modal.getAllByRole('option')).toHaveLength(1);
+    expect(modal.getByRole('option')).toHaveTextContent('Page created');
+    await user.click(modal.getByRole('radio', { name: 'You' }));
+    expect(modal.getByText('Look up the replication').tagName).toBe('INS');
+    await user.click(modal.getByRole('button', { name: 'Restore the version before this' }));
+    await waitFor(() => expect(within(doc).queryByText('Look up the replication')).toBeNull());
+    expect(within(doc).getByText(/A measure of disorder/)).toBeVisible();
+    expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/wiki/pages/p-entropy/history/1/restore')).toBe(true);
+  });
+
   it('“My note” adds your own note; your note can be deleted', async () => {
     const user = userEvent.setup();
     const { doc, fake } = await openPage('p-entropy');

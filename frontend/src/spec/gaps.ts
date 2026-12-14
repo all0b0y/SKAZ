@@ -5,7 +5,7 @@
  * shape. Once it does, `closedGaps` stops compiling: point the features at `{ route }` and delete the gap.
  * Behaviour that types cannot show lives in tests tagged `[gap:Gnn]` (backend/tests/spec/test_ui_gaps.py and others).
  */
-import type { KbChat, KbEndpoints, KbJob, KbPage, KbRoute } from '../api/kb/types.gen';
+import type { KbChat, KbEndpoints, KbJob, KbRoute } from '../api/kb/types.gen';
 import type { BridgeApi } from '../api/bridge';
 
 type None = Record<string, never>;
@@ -85,9 +85,6 @@ export interface SpecFigure {
   data: SpecChartData | null;
 }
 
-// G07 · history of wiki pages and notes ------------------------------------------------------------------------
-export interface SpecPageVersion { version: number; at: string; by: 'agent' | 'user'; summary: string; added: Array<string>; removed: Array<string> }
-
 // G08 · a deck from chosen sources -----------------------------------------------------------------------------
 export interface SpecDeckRequest { sources: Array<string>; count: number; kind: 'qa' | 'cloze' | 'mix'; title?: string | null }
 export interface SpecDeckPreview { title: string; cards: Array<{ front: string; back: string; kind: 'qa' | 'cloze'; source: string }> }
@@ -117,9 +114,6 @@ export interface SpecGapEndpoints {
 
   'GET /kb/materials/{material_id}/figures': Endpoint<Mat, None, never, { figures: Array<SpecFigure> }>;
   'POST /kb/materials/{material_id}/figures/{figure_id}/read': Endpoint<MatAnd<'figure_id'>, None, never, SpecFigure>;
-
-  'GET /kb/wiki/pages/{page_id}/history': Endpoint<{ page_id: string }, None, never, { versions: Array<SpecPageVersion> }>;
-  'POST /kb/wiki/pages/{page_id}/history/{version}/restore': Endpoint<{ page_id: string; version: number }, None, never, KbPage>;
 
   'POST /kb/study/decks/preview': Endpoint<None, None, SpecDeckRequest, SpecDeckPreview>;
   'POST /kb/study/decks': Endpoint<None, None, SpecDeckRequest, KbJob, 202>;
@@ -164,8 +158,6 @@ export const GAPS = {
   G05: { title: 'Text found in pictures and scanned pages, with its place', routes: ['GET /kb/materials/{material_id}/text-regions'] },
   G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },
-  G07: { title: 'History of wiki pages and notes, restore a version',
-    routes: ['GET /kb/wiki/pages/{page_id}/history', 'POST /kb/wiki/pages/{page_id}/history/{version}/restore'] },
   G08: { title: 'New deck from chosen sources, with a preview', routes: ['POST /kb/study/decks/preview', 'POST /kb/study/decks'] },
   G10: { title: 'Branch a chat from a message', routes: ['POST /kb/chats/{chat_id}/messages/{message_id}/branch'] },
   G11: { title: 'Choose which events notify', routes: ['GET /kb/settings/notifications', 'PUT /kb/settings/notifications'] },

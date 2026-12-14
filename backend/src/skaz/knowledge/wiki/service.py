@@ -39,6 +39,8 @@ from ..logsafe import error_note
 from ..markdown.page import PageDocument
 from ..notifications.feed import NotificationFeed, register_material_kinds
 from ..service import KnowledgeService, MaterialDetail, PageView
+from ..store.wiki_history import manual_change
+from . import history
 from .agent import AgentCaller, WikiJobFailed
 from .connections import Connections, after_user_edit, linked_pages
 from .context import NO_DETECTOR, WikiContext
@@ -783,11 +785,14 @@ class WikiService:
     def _user_edit(self, page_id: str, edit: Callable[[], object]) -> PageDetail:
         """A manual edit (C1-a, user decisions 2026-10-21, 4–5): a connection it takes away is never
         suggested again, and the page waits for the next connection run at once."""
-        with self.ctx.write_lock:
+        with self.ctx.write_lock, manual_change():
             before = linked_pages(self.kb.db, page_id)
             edit()
             after_user_edit(self.kb.db, page_id, before)
         return self._edited(page_id)
+
+    def restore_page(self, page_id: str, version: int) -> PageDetail:
+        return self._user_edit(page_id, lambda: history.restore(self.kb, page_id, version))
 
     def update_block(self, page_id: str, block_id: str, text: str, *,
                      expected: str | None = None) -> PageDetail:

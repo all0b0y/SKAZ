@@ -28,6 +28,7 @@ import { indexSources } from '../cite/sources';
 import { OutdatedFootnote, PageFreshnessProvider } from '../material/OutdatedFootnote';
 import { useOpenInObsidian } from '../document/fileActions';
 import { DeletePageDialog, RenamePageDialog } from './PageDialogs';
+import { PageHistory } from './PageHistory';
 import type { PageDialog } from './PageDialogs';
 import { DiagramPreviews } from '../ui/markdown/Diagram';
 import { WikiTermsButton } from './WikiTermsButton';
@@ -387,6 +388,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const closeDoc = useUi((s) => s.closeDoc);
   const obsidian = useOpenInObsidian();
   const [dialog, setDialog] = useState<PageDialog>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
   const [finderError, setFinderError] = useState<string | null>(null);
   const { state, reload, set } = useLoad(target.id, async () => await client.call('GET /kb/wiki/pages/{page_id}', { path: { page_id: target.id } })
     .catch((error: unknown) => {
@@ -481,6 +483,9 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                   preserveCloseFocus: true,
                 })}>Transcript</Button>
             )}
+            {page && page.kind !== 'deck' && page.kind !== 'test' && (
+              <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
+            )}
             <WikiTermsButton />
             {page && <ShareButton label="Share page" target={{ kind: 'page', id: page.id }}
               text={() => [page.title, ...page.blocks.map((b) => b.text)].join('\n\n')} />}
@@ -555,6 +560,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                 : <PageBody page={shown} actions={actions} noteOpen={noteOpen} setNoteOpen={setNoteOpen} addNote={addNote} />}
           </article>
         )}
+        {page && historyId === page.id && <PageHistory page={page} close={() => setHistoryId(null)} onRestore={set} />}
         {page && <RenamePageDialog page={page} open={dialog === 'rename'} onClose={() => setDialog(null)} onDone={set} />}
         {page && <DeletePageDialog page={page} open={dialog === 'delete'} onClose={() => setDialog(null)} />}
       </div>

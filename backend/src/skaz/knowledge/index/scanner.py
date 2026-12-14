@@ -67,6 +67,7 @@ class ScannedPage:
     file_sha256: str
     blocks: tuple[IndexedBlock, ...]
     edited_blocks: tuple[str, ...] = ()
+    source: bytes = field(default=b"", repr=False, compare=False)
 
 
 @dataclass
@@ -157,6 +158,7 @@ def read_page(library: Library, path: Path) -> ScannedPage:
     return ScannedPage(
         meta=document.meta, title=path.name.removesuffix(".md"), rel_path=library.relative(path),
         file_sha256=hashlib.sha256(data).hexdigest(), blocks=tuple(blocks), edited_blocks=tuple(edited),
+        source=data,
     )
 
 

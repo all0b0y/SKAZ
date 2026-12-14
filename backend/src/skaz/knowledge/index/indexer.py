@@ -11,6 +11,7 @@ from ..markdown.source import Fragment
 from ..markdown.text import name_key
 from ..store.database import KnowledgeDatabase
 from ..store.schema import lookup
+from ..store.wiki_history import record_version
 from .scanner import KnownPaths, ScannedMaterial, ScannedPage, ScanResult, ScanStopped, StopCheck
 
 #: Tables rebuilt from files, children first (the FTS tables before their rows, so the delete
@@ -82,6 +83,7 @@ def _prune_checkpoints(connection: sqlite3.Connection) -> None:
     They don't cascade from ``materials`` (the rebuild above deletes every row); after a partial scan
     an unread material may come back, so nothing is pruned then. The answers go with their head.
     """
+    connection.execute("DELETE FROM wiki_history WHERE page_id NOT IN (SELECT id FROM pages)")
     connection.execute("DELETE FROM wiki_checkpoints WHERE material_id NOT IN (SELECT id FROM materials)")
     connection.execute("DELETE FROM wiki_partial_results WHERE material_id NOT IN (SELECT id FROM materials)")
 
@@ -108,6 +110,9 @@ def _merge_scan(conn: sqlite3.Connection, result: ScanResult, stop: StopCheck | 
         ).fetchone()
         if existing is None or tuple(existing) != (page.rel_path, page.file_sha256):
             _put_page(conn, page)
+        elif page.source:
+            # A database upgraded with a populated index still needs a first snapshot.
+            record_version(conn, page)
     seen = result.reused | {m.files.manifest.id for m in result.materials}
     for table, path, keep in [
         ("materials", "rel_dir", seen),
@@ -131,7 +136,8 @@ def clear_index(db: KnowledgeDatabase) -> None:
     were the new one's while the new one can't be read (QA E15).
     """
     with db.write() as connection:
-        for table in (*_REBUILT, "edges", "graph_names", "graph_refs", "graph_dirty", "corrections"):
+        for table in (*_REBUILT, "wiki_history",
+                      "edges", "graph_names", "graph_refs", "graph_dirty", "corrections"):
             connection.execute(f"DELETE FROM {table}")
 
 
@@ -254,6 +260,7 @@ def _insert_fragment(connection: sqlite3.Connection, material_id: str, ordinal: 
 
 def _put_page(connection: sqlite3.Connection, page: ScannedPage) -> None:
     meta = page.meta
+    record_version(connection, page)
     # Blocks go by cascade, their FTS rows with them (trigger ``blocks_fts_forget``, by rowid).
     connection.execute("DELETE FROM pages WHERE rel_path = ? AND id != ?", (page.rel_path, meta.skaz_id))
     connection.execute("DELETE FROM pages WHERE id = ?", (meta.skaz_id,))

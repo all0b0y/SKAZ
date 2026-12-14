@@ -213,6 +213,19 @@ class KbPageRename(_Request):
     title: str = Field(min_length=1, max_length=200)
 
 
+class KbPageVersion(BaseModel):
+    version: int
+    at: str
+    by: Literal["user", "agent"]
+    summary: str
+    added: list[str]
+    removed: list[str]
+
+
+class KbPageHistory(BaseModel):
+    versions: list[KbPageVersion]
+
+
 class KbPageLinking(BaseModel):
     page: KbPageRef
     #: Links to the deleted page that get unlinked on this page.
