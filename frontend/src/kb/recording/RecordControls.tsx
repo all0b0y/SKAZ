@@ -1,6 +1,6 @@
 import { Dropdown } from '../paper/Dropdown';
 import { PaperIcon } from '../paper/Icon';
-import { FolderSelect, useFolderDirectory, useFolderById } from '../library/folderDirectory';
+import { useFolderDirectory, useFolderById } from '../library/folderDirectory';
 import { PageControls } from '../ui/cursorPage';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
@@ -14,7 +14,7 @@ import { useLibrary, useRecording, useServices, useSettings, useUi } from '../st
 import { isLive } from './recordingStore';
 import type { LiveView, RecErrorWhen, RecOptions } from './recordingStore';
 import { speechServiceName } from './connection';
-import { SpeechBars } from '../fx/indicators/SpeechBars';
+import { PaperControls } from '../ui/Controls';
 import { StippleRing } from '../fx/stipple/StippleWork';
 import { useMotionLevel } from '../ui/motionLevel';
 import { useVoicePill } from './voicePill';
@@ -27,15 +27,56 @@ const VIEW_OPTIONS: ReadonlyArray<{ value: LiveView; label: string }> = [
   { value: 'both', label: 'Both' },
 ];
 
-function Bars() {
+const COLS = 13, ROWS = 4;
+
+function Meter({ paused }: { paused: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
   const bars = useRecording((s) => s.bars);
-  // Heights follow the real signal only; silence = short, still bars. Drawn on change, no loop, no CSS animation.
-  return <SpeechBars levels={bars} />;
+  const motion = useMotionLevel();
+  const history = useRef(new Float32Array(COLS));
+  const levels = useRef(new Float32Array(COLS));
+  const last = useRef(-Infinity);
+  useLayoutEffect(() => {
+    const cv = canvas.current;
+    const now = performance.now();
+    if (!cv || document.hidden) { return; }
+    if (!paused && bars[2] && now - last.current <= (motion === 'full' ? 60 : 400)) { return; }
+    last.current = bars[2] ? now : -Infinity;
+    const ctx = cv.getContext('2d');
+    if (!ctx) { return; }
+    // Use the last thirteen microphone samples in place of the demo oscillator.
+    const samples = history.current;
+    if (paused || !bars[2]) {
+      samples.fill(0);
+      levels.current.fill(0);
+    } else {
+      samples.copyWithin(0, 1);
+      samples[COLS - 1] = bars[2];
+    }
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = getComputedStyle(cv).color;
+    for (let c = 0; c < COLS; c++) {
+      levels.current[c] = (levels.current[c] ?? 0) * 0.7 + (samples[c] ?? 0) * 0.3;
+      const lit = Math.round(levels.current[c]! * ROWS);
+      for (let r = 0; r < ROWS; r++) {
+        ctx.globalAlpha = ROWS - 1 - r < lit ? 1 : 0.22;
+        ctx.beginPath();
+        ctx.arc(c * 5 + 2.5, r * 5 + 2.5, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }, [bars, motion, paused]);
+  return <canvas ref={canvas} className="rec-meter" width={COLS * 5} height={ROWS * 5}
+    data-levels={bars.join(',')} aria-hidden="true" />;
 }
 
-/** "Record | Folder ▾" menu: folder, microphone, computer sound, mode, language (v12, v15). */
-function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void }) {
-  const { recording, library, bridge } = useServices();
+function RecordMenu({ onStart, close, children }: {
+  onStart?: () => void; close: () => void; children?: React.ReactNode;
+}) {
+  const { recording, library, bridge, ui } = useServices();
+  const [moving, setMoving] = useState(false);
+  const active = !onStart;
   const directory = useFolderDirectory();
   const folders = directory.rows;
   const options = useRecording((s) => s.options);
@@ -47,28 +88,39 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
   const languages = useSettings((s) => s.speech.value?.languages);
 
   useEffect(() => {
+    if (active) { return; }
     let live = true;
     const devices = typeof navigator.mediaDevices?.enumerateDevices === 'function'
       ? listInputDevices(browserDiscovery) : Promise.resolve([]);
     devices.then((list) => { if (live) { setDevices(list); } }, () => { if (live) { setDevices([]); } });
     return () => { live = false; };
-  }, []);
+  }, [active]);
 
   const set = async (patch: Partial<RecOptions>) => {
-    setError(await recording.getState().setOptions(patch));
+    setMoving(true);
+    try {
+      const message = await recording.getState().setOptions(patch);
+      setError(message);
+      const folder = folders.find((f) => f.id === patch.folderId);
+      if (active && !message && folder) {
+        close();
+        ui.getState().showToast({ text: `This recording now goes to «${folder.name}»` });
+      }
+    } finally { setMoving(false); }
   };
 
   return (
-    <div className="kb-recmenu">
-      <p className="kb-recmenu__head">Save recordings to</p>
-      <div role="radiogroup" aria-label="Folder for the recording" className="kb-recmenu__list">
+    <PaperControls.Provider value={true}>
+    <div className="recp">
+      <div className="pop__sec">{active ? 'This recording goes to' : 'Save recordings to'}</div>
+      <div role="radiogroup" aria-label="Folder for the recording" className="recp__folders">
         {folders.map((f) => (
           <button key={f.id} type="button" role="radio" aria-checked={options.folderId === f.id}
-            className={`kb-menu__item${options.folderId === f.id ? ' is-on' : ''}`}
+            className="recp__f" disabled={moving}
             onClick={() => void set({ folderId: f.id })}>
-            <span className="kb-recmenu__radio" aria-hidden="true" />
-            <span className="kb-menu__label">{f.name}</span>
-            <span className="kb-muted" aria-hidden="true">{f.material_count}</span>
+            <i className="recp__radio" aria-hidden="true" />
+            <span className="t">{f.name}</span>
+            <small className="tnum" aria-hidden="true">{f.material_count}</small>
           </button>
         ))}
         {creating ? (
@@ -80,57 +132,58 @@ function RecordMenu({ onStart, close }: { onStart: () => void; close: () => void
             }}
             onDone={() => setCreating(false)} />
         ) : (
-          <button type="button" className="kb-menu__item" onClick={() => setCreating(true)}>
-            <Icon name="folderPlus" size={14} /><span className="kb-menu__label">New folder…</span>
+          <button type="button" className="recp__f recp__new" onClick={() => setCreating(true)}>
+            <PaperIcon name="plus" /><span className="t">New folder…</span>
           </button>
         )}
       </div>
       <PageControls label="Recording folders" page={directory} />
-      <p className="kb-recmenu__head">Sound</p>
-      <label className="kb-recmenu__row">
-        <Icon name="mic" size={14} />
-        <span className="kb-recmenu__label">Microphone</span>
-        <Dropdown label="Microphone" value={options.deviceId} onChange={(deviceId) => void set({ deviceId })}
-          options={[{ value: '', label: 'System default microphone' }, ...(devices ?? []).map((d, i) =>
-            ({ value: d.deviceId, label: d.label || `Microphone ${i + 1}` }))]} />
-      </label>
-      <div className="kb-recmenu__row">
-        <Icon name="system" size={14} />
-        <span className="kb-recmenu__label">Computer audio
-          {supported && <small>Zoom, videos, lectures in the browser</small>}
-        </span>
-        {supported ? (
-          <Switch label="Computer sound" checked={options.systemAudio} onChange={(v) => void set({ systemAudio: v })} />
-        ) : (
-          <span className="kb-recmenu__note">Not available on this Mac</span>
-        )}
-      </div>
-      <p className="kb-recmenu__head">Live translation</p>
-      <div className="kb-recmenu__seg">
-        <Segmented label="Recording mode" size="sm" value={options.mode}
-          options={[{ value: 'transcription', label: 'Transcription' }, { value: 'translation', label: '+ translation' }]}
-          onChange={(mode) => void set({ mode })} />
-      </div>
-      {options.mode === 'translation' && (
-        <label className="kb-recmenu__row">
-          <span className="kb-recmenu__label">Translate into</span>
-          <span className="kb-select">
-            <select value={options.target} onChange={(e) => void set({ target: e.target.value })} aria-label="Translate into">
-              {TARGETS.map((t) => <option key={t} value={t}>{languageName(t)}</option>)}
-            </select>
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
-          </span>
-        </label>
-      )}
       {error && <p className="kb-inline-error" role="alert">{error}</p>}
-      {languages?.length ? <div className="kb-recmenu__row">
-        <span className="kb-recmenu__label">Speech language<small>Auto · {languages.map(languageName).join(', ')}</small></span>
-      </div> : null}
-      <div className="kb-recmenu__go">
-        {savedFolder && <span>Into <b>{savedFolder.name}</b></span>}
-        <Button size="sm" variant="fill" icon="mic" aria-label="Start recording" onClick={() => { close(); onStart(); }}>Record</Button>
-      </div>
+      {children}
+      {onStart && <>
+        <div className="pop__sec">Sound</div>
+        <div className="recp__row">
+          <PaperIcon name="mic" />
+          <span className="t">Microphone
+            <Dropdown label="Microphone" value={options.deviceId} onChange={(deviceId) => void set({ deviceId })}
+              options={[{ value: '', label: 'System default microphone' }, ...(devices ?? []).map((d, i) =>
+                ({ value: d.deviceId, label: d.label || `Microphone ${i + 1}` }))]} />
+          </span>
+        </div>
+        <div className="recp__row">
+          <PaperIcon name="volume-2" />
+          <span className="t">Computer audio
+            <small>{supported ? 'Zoom, videos, lectures in the browser' : 'Not available on this device'}</small>
+          </span>
+          {supported && <Switch label="Computer sound" checked={options.systemAudio} onChange={(v) => void set({ systemAudio: v })} />}
+        </div>
+        <div className="recp__row">
+          <PaperIcon name="globe" />
+          <span className="t">Live translation
+            {options.mode === 'transcription' && <small>Off — the transcript stays in the spoken language</small>}
+          </span>
+          <Switch label="Live translation" checked={options.mode === 'translation'}
+            onChange={(v) => void set({ mode: v ? 'translation' : 'transcription' })} />
+        </div>
+        {options.mode === 'translation' && (
+          <div className="recp__row">
+            <span className="t">Translate into</span>
+            <Dropdown label="Translate into" value={options.target} onChange={(target) => void set({ target })}
+              options={TARGETS.map((value) => ({ value, label: languageName(value) }))} />
+          </div>
+        )}
+        <div className="recp__row">
+          <PaperIcon name="audio-lines" />
+          <span className="t">Speech language<small>Auto{languages?.length ? ' · ' + languages.map(languageName).join(', ') : ''}</small></span>
+        </div>
+        <div className="recp__foot">
+          {savedFolder && <span>Into <b className="recp__into">{savedFolder.name}</b></span>}
+          <button className="btn fill sm" type="button" aria-label="Start recording" disabled={moving}
+            onClick={() => { close(); onStart(); }}><PaperIcon name="mic" />Record</button>
+        </div>
+      </>}
     </div>
+    </PaperControls.Provider>
   );
 }
 
@@ -211,8 +264,6 @@ function RecordBody() {
   const openLive = useUi((s) => s.openLive);
   const right = useUi((s) => s.right);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [moveError, setMoveError] = useState<string | null>(null);
-  const [moving, setMoving] = useState(false);
   const [row, setRowState] = useState({ open: false, autoFocus: false });
   const rowOpen = row.open;
   // Feedback motion (animated-icons spec): the mic moves when a recording starts; the spinner waits for it.
@@ -263,11 +314,12 @@ function RecordBody() {
       if (rowByHover.current) { hoverTimer.current = window.setTimeout(() => { if (rowByHover.current) { setRow(false); } }, 350); }
     };
     return (
-      <span className="kb-capwrap" onMouseEnter={hoverOpen} onMouseLeave={hoverClose} data-testid="record-capsule">
-        <button
-          ref={capsuleRef}
-          type="button"
-          className={`kb-cap${paused ? ' kb-cap--paused' : ' kb-cap--rec'}${rowOpen ? ' is-open' : ''}`}
+      <span className="kb-rec" id="kb-rec" data-state={paused ? 'paused' : 'on'} data-testid="record-capsule">
+        <span className="rec-live" role="group" aria-label="Recording">
+          <i className="rec-dot" aria-hidden="true" />
+          <Meter paused={paused} />
+          <span className="rec-clock tnum" role="timer" aria-live="off">{formatTime(elapsed)}</span>
+          <button ref={capsuleRef} type="button" className="rec-to" onMouseEnter={hoverOpen} onMouseLeave={hoverClose}
           aria-haspopup="dialog"
           aria-expanded={rowOpen}
           aria-label={`${paused ? 'Paused' : 'Recording'} ${formatTime(elapsed)}, folder ${folderName}${reconnecting ? `, reconnecting to ${speechServiceName(provider)}` : ''}. Recording controls`}
@@ -278,48 +330,35 @@ function RecordBody() {
             setRow(!rowOpenNow.current);
           }}
         >
-          {paused ? <span className="kb-pzd" aria-hidden="true" /> : <><span className="kb-live-dot" aria-hidden="true" /><Bars /></>}
-          <b className="kb-cap__time">{formatTime(elapsed)}</b>
-          <span className="kb-capsule__div" aria-hidden="true" />
-          <span className={`kb-cap__folder${reconnecting ? ' kb-cap__folder--warn' : ''}`}>{paused ? 'Paused' : reconnecting ? 'Reconnecting…' : folderName}</span>
-          <Icon name="chevronDown" size={12} className={rowOpen ? 'kb-rot' : undefined} />
-        </button>
-        {paused ? <Button size="sm" variant="outline" icon="play" className="kb-cap__resume" disabled={phase !== 'paused'}
-          onClick={() => void recording.getState().resume()}>Resume</Button>
-          : <button type="button" aria-label="Pause recording" className="kb-cap__quick" disabled={phase !== 'recording'}
-            onClick={() => void recording.getState().pause()}><Icon name="pause" size={14} /></button>}
-        <button type="button" aria-label="Stop recording" className="kb-cap__quick"
-          onClick={() => { setRow(false); void recording.getState().stop(); }}><Icon name="stop" size={14} /></button>
+          <span className="t">{reconnecting ? 'Reconnecting…' : folderName}</span>
+          <PaperIcon name="chevron-down" />
+          </button>
+          <Tooltip text={paused ? 'Resume' : 'Pause'}>
+            <button type="button" className="rec-ib" aria-label={paused ? 'Resume' : 'Pause recording'}
+              disabled={paused ? phase !== 'paused' : phase !== 'recording'}
+              onClick={() => void (paused ? recording.getState().resume() : recording.getState().pause())}>
+              <PaperIcon name={paused ? 'play' : 'pause'} />
+            </button>
+          </Tooltip>
+          <Tooltip text="Stop and save">
+            <button type="button" className="rec-ib rec-stop" aria-label="Stop recording"
+              onClick={() => { setRow(false); void recording.getState().stop(); }}><PaperIcon name="square" /></button>
+          </Tooltip>
+        </span>
         <StartErrorPopover anchorRef={capsuleRef} />
         <Popover open={rowOpen} onClose={() => setRow(false)} anchorRef={capsuleRef} label="Recording controls"
-          placement="bottom-end" className="kb-capctl" autoFocus={row.autoFocus}>
+          placement="bottom-end" className="recw" width={330} autoFocus={row.autoFocus}>
           <div onMouseEnter={hoverOpen} onMouseLeave={hoverClose}>
-          <label className="kb-recmenu__row">Save recording to
-            <FolderSelect aria-label="Move recording" value={options.folderId ?? ''} disabled={moving}
-              onValue={(folderId) => {
-                setMoving(true);
-                void recording.getState().setOptions({ folderId }).then(setMoveError).finally(() => setMoving(false));
-              }} />
-          </label>
-          {moveError && <p role="alert" className="kb-inline-error">{moveError}</p>}
-          <div className="kb-capctl__row">
-            {paused ? (
-              <button type="button" className="kb-cbtn" aria-label="Resume" disabled={phase !== 'paused'}
-                onClick={() => void recording.getState().resume()}><Icon name="play" size={14} /></button>
-            ) : (
-              <button type="button" className="kb-cbtn" aria-label="Pause" disabled={phase !== 'recording'}
-                onClick={() => void recording.getState().pause()}><Icon name="pause" size={14} /></button>
-            )}
-            <button type="button" className="kb-cbtn kb-cbtn--stop" aria-label="Stop"
-              onClick={() => { setRow(false); void recording.getState().stop(); }}><Icon name="stop" size={14} /></button>
-            <span className="kb-capctl__sep" aria-hidden="true" />
-            <Segmented label="Show" size="sm" value={view} options={VIEW_OPTIONS} onChange={(v) => recording.getState().setView(v)} />
-            {materialId && right?.kind !== 'live' && (
-              <button type="button" className="kb-cbtn" aria-label="Show live transcript" onClick={() => openLive(materialId)}>
-                <Icon name="text" size={14} />
-              </button>
-            )}
-          </div>
+            <RecordMenu close={() => setRow(false)}>
+              <div className="recp__row">
+                <Segmented label="Show" size="sm" value={view} options={VIEW_OPTIONS} onChange={(v) => recording.getState().setView(v)} />
+                {materialId && right?.kind !== 'live' && (
+                  <button className="rec-ib" type="button" aria-label="Show live transcript" onClick={() => openLive(materialId)}>
+                    <PaperIcon name="file-text" />
+                  </button>
+                )}
+              </div>
+            </RecordMenu>
           </div>
         </Popover>
       </span>
@@ -328,7 +367,7 @@ function RecordBody() {
 
   const disabledReason = !ready ? 'Connect the library first' : null;
   return (
-    <span className="kb-rec" id="kb-rec" data-testid="record-capsule">
+    <span className="kb-rec" id="kb-rec" data-state="idle" data-testid="record-capsule">
       <Tooltip text={disabledReason ?? `Record into ${folderName}`} describes>
         <button ref={recordRef} type="button" className="rec-go" aria-label="Start recording" aria-disabled={!ready || phase === 'starting' || undefined}
           onClick={() => { if (ready && phase === 'idle') { startFromButton(); } }}>
@@ -345,7 +384,7 @@ function RecordBody() {
         <PaperIcon name="chevron-down" />
       </button>
       <Popover open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={folderRef} label="Recording settings"
-        placement="bottom-end" className="kb-recmenu-pop" width={334}>
+        placement="bottom-end" className="recw" width={330}>
         <RecordMenu onStart={start} close={() => setMenuOpen(false)} />
       </Popover>
       <StartErrorPopover anchorRef={recordRef} />

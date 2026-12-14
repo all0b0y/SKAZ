@@ -38,7 +38,7 @@ describe('swellPlan', () => {
 interface Played { el: Element; frames: Array<Keyframe>; opts: KeyframeAnimationOptions }
 
 /** Width of each shape the slot can hold (css px) — what Chromium measures, roughly. */
-const WIDTH = { 'kb-recgo': 150, 'kb-capwrap': 172, 'kb-pill': 196 };
+const WIDTH = { '.rec-go': 150, '.rec-live': 172, '.kb-pill': 196 };
 
 let played: Array<Played> = [];
 beforeEach(() => {
@@ -54,7 +54,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.classList.contains('kb-voicepill')) {
       const inner = this.firstElementChild;
-      const w = Object.entries(WIDTH).find(([cls]) => inner?.classList.contains(cls))?.[1] ?? 0;
+      const w = Object.entries(WIDTH).find(([cls]) => inner?.matches(cls) || inner?.querySelector(cls))?.[1] ?? 0;
       return { width: w, height: 28, top: 0, left: 0, right: w, bottom: 28, x: 0, y: 0, toJSON: () => ({}) };
     }
     return real.call(this);
@@ -83,7 +83,7 @@ async function start(motion: MotionPref) {
   const user = userEvent.setup();
   const r = renderKb({ world: docWorld(), capture: () => eng.e, prefs: { motion } });
   const bar = screen.getByTestId('titlebar');
-  const record = await within(bar).findByRole('button', { name: 'Record' });
+  const record = await within(bar).findByRole('button', { name: 'Start recording' });
   await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
   const slot = bar.querySelector<HTMLElement>('.kb-voicepill');
   if (!slot) { throw new Error('Missing voice pill'); }
@@ -103,7 +103,7 @@ describe('VoicePill in the title bar', () => {
     const swell = onSlot(slot).find((p) => 'width' in (p.frames[0] ?? {}));
     expect(swell?.frames).toEqual([{ width: '150px' }, { width: '172px' }]);
     expect(swell?.opts).toMatchObject({ duration: SWELL.duration, easing: SWELL.easing });
-    const fade = onContent(slot).find((p) => p.el.classList.contains('kb-capwrap'));
+    const fade = onContent(slot).find((p) => p.el.querySelector('.rec-live'));
     expect(fade?.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
     expect(fade?.opts).toMatchObject({ duration: CONTENT_FADE_MS, delay: CONTENT_DELAY_MS, fill: 'backwards' });
   });
@@ -114,8 +114,8 @@ describe('VoicePill in the title bar', () => {
     const capsule = await within(bar).findByRole('button', { name: /^Recording 00:00/ });
     played = [];
     await user.click(capsule);
-    await user.click(within(await screen.findByRole('dialog', { name: 'Recording controls' })).getByRole('button', { name: 'Stop' }));
-    await within(bar).findByRole('button', { name: 'Record' });
+    await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
+    await within(bar).findByRole('button', { name: 'Start recording' });
     const widths = onSlot(slot).filter((p) => 'width' in (p.frames[0] ?? {})).map((p) => p.frames.map((f) => f.width));
     // Back to Record's width (through «Finishing transcript…» when that phase gets painted).
     expect(widths.at(-1)?.[1]).toBe('150px');
@@ -127,7 +127,7 @@ describe('VoicePill in the title bar', () => {
     const { user, bar, record, eng } = await start('full');
     await user.click(record);
     const capsule = await within(bar).findByRole('button', { name: /^Recording 00:00/ });
-    const lvl = capsule.querySelector('.kb-lvl')!;
+    const lvl = capsule.closest('.rec-live')!.querySelector('canvas.rec-meter')!;
     expect(lvl).toHaveAttribute('data-levels', '0,0,0');
     eng.level(-8);
     expect((lvl.getAttribute('data-levels') ?? '').split(',').some((h) => h !== '0')).toBe(true);

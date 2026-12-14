@@ -136,3 +136,10 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .o50-r .set-row:has([role=alert]) .set-row__c {justify-content:flex-start;}
 
 .kb-modal-layer:has(.dlg-palette) {align-items:flex-start;padding-top:max(48px,9vh);}
+
+.recp__folders { max-height: 32vh; overflow-y: auto; }
+.recp__row .t > .dd50 {
+  display: flex; height: auto; padding: 0; width: 100%; border: 0; border-radius: 0; box-shadow: none;
+  color: var(--kb-muted); font-size: 12px; font-weight: 450; background: none;
+}
+.recp__row .t > .dd50 svg { margin-left: auto; transform: translateY(-8px); }

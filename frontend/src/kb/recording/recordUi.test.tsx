@@ -8,7 +8,6 @@ import { ApiClient } from '../../api/client';
 import type { BridgeApi, BridgeRequest } from '../../api/bridge';
 import { NativeAudioWriter } from '../../audio/nativeWriter';
 import { SystemAudioUnavailable } from '../../audio/recorder';
-import { SPEECH_BAR_W } from '../fx/indicators/speech';
 
 function engine() {
   let cb: CaptureCallbacks | null = null;
@@ -29,12 +28,12 @@ async function start() {
   const user = userEvent.setup();
   const r = renderKb({ world: docWorld(), capture: () => eng.e });
   const bar = screen.getByTestId('titlebar');
-  const record = await within(bar).findByRole('button', { name: 'Record' });
+  const record = await within(bar).findByRole('button', { name: 'Start recording' });
   await waitFor(() => expect(record).not.toHaveAttribute('aria-disabled'));
   return { ...r, eng, user, bar, record };
 }
 
-const speech = (el: HTMLCanvasElement) => el.classList.contains('kb-fx-speech');
+const speech = (el: HTMLCanvasElement) => el.classList.contains('rec-meter');
 
 it('sends the ordinary session update when stopping a paused native writer', async () => {
   const requests: Array<BridgeRequest> = [];
@@ -72,13 +71,13 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     const capsule = await within(bar).findByRole('button', { name: /^Recording/ });
     await user.click(capsule);
     const row = within(await screen.findByRole('dialog', { name: 'Recording controls' }));
-    await user.selectOptions(row.getByRole('combobox', { name: 'Move recording' }), 'ml');
+    await user.click(row.getByRole('radio', { name: /Machine learning/ }));
     await waitFor(() => expect(fake.calls.some((c) => c.path.startsWith('/kb/materials/') && c.method === 'PATCH'
       && c.body && typeof c.body === 'object' && 'folder_id' in c.body && c.body.folder_id === 'ml')).toBe(true));
     await user.click(within(bar).getByRole('button', { name: 'Pause recording' }));
     await waitFor(() => expect(eng.e.pause).toHaveBeenCalled());
     await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
-    expect(await within(bar).findByRole('button', { name: 'Record' })).toBeVisible();
+    expect(await within(bar).findByRole('button', { name: 'Start recording' })).toBeVisible();
   });
 
   it('shows the last folder next to Record; the menu sets folder, microphone, mode and language', async () => {
@@ -88,14 +87,14 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     const menu = await screen.findByRole('dialog', { name: 'Recording settings' });
     await user.click(within(menu).getByRole('radio', { name: /Mathematics/ }));
     expect(within(bar).getByRole('button', { name: 'Recording folder and sound: Mathematics' })).toBeInTheDocument();
-    expect(within(menu).getByRole('combobox', { name: 'Microphone' })).toHaveValue('');
-    expect(within(menu).getByText('Not available on this Mac')).toBeInTheDocument();
-    expect(within(menu).getByRole('combobox', { name: 'Translate into' })).toHaveValue('ru');
-    await user.click(within(menu).getByRole('radio', { name: 'Transcription' }));
+    expect(within(menu).getByRole('button', { name: 'Microphone' })).toHaveTextContent('System default microphone');
+    expect(within(menu).getByText('Not available on this device')).toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'Translate into' })).toHaveTextContent('Russian');
+    await user.click(within(menu).getByRole('switch', { name: 'Live translation' }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'PUT' && c.path === '/settings'
       && typeof c.body === 'object' && c.body !== null && 'native_recording_mode' in c.body
       && c.body.native_recording_mode === 'transcription')).toBe(true));
-    expect(within(menu).queryByRole('combobox', { name: 'Translate into' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('button', { name: 'Translate into' })).not.toBeInTheDocument();
   });
 
   it('Record turns into the red-timer capsule, opens the live panel without creating a chat', async () => {
@@ -104,14 +103,14 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     window.addEventListener('kb:open-chat', asked as EventListener);
     await user.click(record);
     const capsule = await within(bar).findByRole('button', { name: /^Recording 00:00, folder Physics/ });
-    expect(capsule).toHaveClass('kb-cap--rec');
+    expect(capsule.closest('.kb-rec')).toHaveAttribute('data-state', 'on');
     expect(fake.calls.find((c) => c.method === 'POST' && c.path === '/kb/chats')).toBeUndefined();
     const live = await screen.findByRole('complementary', { name: 'Live recording' });
     expect(within(live).getByRole('heading', { level: 2, name: 'Recording 15 Oct, 09:00' })).toBeInTheDocument();
     // Bars: still in silence, the real level when there is sound — never animated by CSS.
-    const lvl = capsule.querySelector('.kb-lvl')!;
+    const lvl = capsule.closest('.rec-live')!.querySelector('canvas.rec-meter')!;
     expect(lvl).toHaveAttribute('aria-hidden', 'true');
-    expect(lvl.querySelector('canvas.kb-fx')).toHaveAttribute('aria-hidden', 'true');
+    expect(lvl).toHaveAttribute('width', '65');
     const bars = () => (lvl.getAttribute('data-levels') ?? '').split(',');
     expect(bars()).toEqual(['0', '0', '0']);
     eng.level(-8);
@@ -121,10 +120,11 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     window.removeEventListener('kb:open-chat', asked as EventListener);
   });
 
-  it('the level bars are REDRAWN from the real level: taller bars with sound, 2-px bars in silence', async () => {
-    // A recording 2D context for the speech canvas only (36×14 css px); every other canvas keeps jsdom's null.
+  it('the meter paints the real level with lit dots and returns to dim dots in silence', async () => {
+    // A recording 2D context for the speech canvas only (65×20 css px); every other canvas keeps jsdom's null.
     const bars: Array<Array<number>> = [];
-    const ctx = { setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn((...a: Array<number>) => { if (a[2] === SPEECH_BAR_W) { bars.at(-1)?.push(a[3]!); } }), fillStyle: '' };
+    const ctx = { clearRect: vi.fn(), beginPath: vi.fn(), arc: vi.fn(), globalAlpha: 1,
+      fill() { bars.at(-1)?.push(this.globalAlpha); }, fillStyle: '' };
     const realGet: (this: HTMLCanvasElement, context: string, options?: unknown) => RenderingContext | null = HTMLCanvasElement.prototype.getContext;
     const realRect = HTMLCanvasElement.prototype.getBoundingClientRect;
     Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
@@ -135,7 +135,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
       },
     });
     const rect = vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLCanvasElement) {
-      return speech(this) ? ({ width: 36, height: 14, left: 0, top: 0, right: 36, bottom: 14, x: 0, y: 0, toJSON: () => ({}) }) : realRect.apply(this);
+      return speech(this) ? ({ width: 65, height: 20, left: 0, top: 0, right: 65, bottom: 20, x: 0, y: 0, toJSON: () => ({}) }) : realRect.apply(this);
     });
     ctx.clearRect.mockImplementation(() => { bars.push([]); }); // one clear per drawn frame
     try {
@@ -143,14 +143,14 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
       await user.click(record);
       await within(bar).findByRole('button', { name: /^Recording/ });
       const frame = () => bars.at(-1) ?? [];
-      await waitFor(() => expect(frame()).toHaveLength(7));
-      expect(frame().every((h) => h === 2)).toBe(true); // silence: still, short bars
+      await waitFor(() => expect(frame()).toHaveLength(13 * 4));
+      expect(frame().every((h) => h === 0.22)).toBe(true);
       const before = bars.length;
       eng.level(-8);
       expect(bars.length).toBeGreaterThan(before); // a new frame was painted for the new level
-      expect(Math.max(...frame())).toBeGreaterThan(2);
+      expect(Math.max(...frame())).toBe(1);
       eng.level(-70);
-      expect(frame().every((h) => h === 2)).toBe(true);
+      expect(frame().every((h) => h === 0.22)).toBe(true);
     } finally {
       Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, writable: true, value: realGet });
       rect.mockRestore();
@@ -166,14 +166,14 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     const row = await screen.findByRole('dialog', { name: 'Recording controls' });
     await user.click(within(row).getByRole('radio', { name: 'Both' }));
     expect(services.recording.getState().view).toBe('both');
-    await user.click(within(row).getByRole('button', { name: 'Pause' }));
-    expect(await within(bar).findByRole('button', { name: /^Paused/ })).toHaveClass('kb-cap--paused');
+    await user.click(within(bar).getByRole('button', { name: 'Pause recording' }));
+    expect((await within(bar).findByRole('button', { name: /^Paused/ })).closest('.kb-rec')).toHaveAttribute('data-state', 'paused');
     expect(within(bar).getByRole('button', { name: 'Resume' })).toBeInTheDocument();
     await user.click(within(bar).getByRole('button', { name: 'Resume' }));
     const again = await within(bar).findByRole('button', { name: /^Recording/ });
     await user.click(again);
-    await user.click(within(await screen.findByRole('dialog', { name: 'Recording controls' })).getByRole('button', { name: 'Stop' }));
-    expect(await within(bar).findByRole('button', { name: 'Record' })).toBeInTheDocument();
+    await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
+    expect(await within(bar).findByRole('button', { name: 'Start recording' })).toBeInTheDocument();
     expect(eng.e.stop).toHaveBeenCalledTimes(1);
   });
 
@@ -298,7 +298,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     const alert = await within(live).findByRole('alert');
     expect(alert).toHaveTextContent('Recognition stopped at 12:41.');
     expect(alert).toHaveTextContent('Recording won’t continue by itself.');
-    expect(await within(bar).findByRole('button', { name: 'Record' })).toBeInTheDocument();
+    expect(await within(bar).findByRole('button', { name: 'Start recording' })).toBeInTheDocument();
     await user.click(within(alert).getByRole('button', { name: 'Continue recording' }));
     expect(await within(bar).findByRole('button', { name: /^Recording/ })).toBeInTheDocument();
   });
@@ -321,7 +321,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     Object.assign(fake.bridge, { openSystemAudioSettings: open });
     await user.click(record);
     await user.click(await within(bar).findByRole('button', { name: /^Recording/ }));
-    await user.click(within(await screen.findByRole('dialog', { name: 'Recording controls' })).getByRole('button', { name: 'Pause' }));
+    await user.click(within(bar).getByRole('button', { name: 'Pause recording' }));
     await user.keyboard('{Escape}');
     vi.mocked(eng.e.resume).mockRejectedValueOnce(new SystemAudioUnavailable('denied'));
     await user.click(await within(bar).findByRole('button', { name: 'Resume' }));
@@ -349,7 +349,7 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     Object.assign(eng.e, { incomplete: () => true });
     await user.click(record);
     await user.click(await within(bar).findByRole('button', { name: /^Recording/ }));
-    await user.click(within(await screen.findByRole('dialog', { name: 'Recording controls' })).getByRole('button', { name: 'Stop' }));
+    await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
     const popover = await screen.findByRole('dialog', { name: 'The end of the recording isn’t confirmed' });
     expect(popover).toHaveTextContent('Everything received is saved.');
     expect(screen.queryByRole('dialog', { name: 'Recording didn’t start' })).not.toBeInTheDocument();
@@ -360,8 +360,8 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     await user.click(record);
     const materialId = services.recording.getState().materialId!;
     await user.click(await within(bar).findByRole('button', { name: /^Recording/ }));
-    await user.click(within(await screen.findByRole('dialog', { name: 'Recording controls' })).getByRole('button', { name: 'Stop' }));
-    await within(bar).findByRole('button', { name: 'Record' });
+    await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
+    await within(bar).findByRole('button', { name: 'Start recording' });
     vi.mocked(eng.e.start).mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
     await act(async () => { await services.recording.getState().continueRecording(materialId); });
     const popover = await screen.findByRole('dialog', { name: 'Recording didn’t continue' });
@@ -373,8 +373,8 @@ describe('Recording: "Record | Folder ▾", capsule, live panel (decisions 26–
     await user.click(record);
     const materialId = services.recording.getState().materialId!;
     await user.click(await within(bar).findByRole('button', { name: /^Recording/ }));
-    await user.click(within(await screen.findByRole('dialog', { name: 'Recording controls' })).getByRole('button', { name: 'Stop' }));
-    await within(bar).findByRole('button', { name: 'Record' });
+    await user.click(within(bar).getByRole('button', { name: 'Stop recording' }));
+    await within(bar).findByRole('button', { name: 'Start recording' });
     // A recording made by SKAZ: its material asks the backend whether it may continue.
     act(() => services.ui.getState().openDocument({ type: 'material', id: materialId }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
