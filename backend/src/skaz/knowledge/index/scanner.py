@@ -56,6 +56,7 @@ class IndexedBlock:
     marked: bool
     #: (material id, seg, exact quote or None)
     cites: tuple[tuple[str, int, str | None], ...] = ()
+    retired: bool = False
 
 
 @dataclass(frozen=True)
@@ -148,6 +149,7 @@ def read_page(library: Library, path: Path) -> ScannedPage:
                 block_id=item.id, ordinal=ordinal, section=entry.section, kind=item.kind, owner=item.owner,
                 hash=item.hash, text=item.body, marked=True,
                 cites=tuple((cite.material_id, cite.seg, cite.quote) for cite in item.cites),
+                retired=item.retired,
             ))
         else:
             assert isinstance(item, UserParagraph)

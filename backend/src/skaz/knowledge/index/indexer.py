@@ -292,10 +292,11 @@ def _put_page(connection: sqlite3.Connection, page: ScannedPage) -> None:
             continue  # a duplicated block id (copy-paste in an editor): the first one is indexed
         seen_blocks.add(block.block_id)
         cursor = connection.execute(
-            "INSERT INTO blocks(page_id, block_id, ordinal, section, kind, owner, hash, text, marked) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO blocks(page_id, block_id, ordinal, section, kind, owner, hash, text, "
+            "marked, retired) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (meta.skaz_id, block.block_id, block.ordinal, block.section, block.kind, block.owner, block.hash,
-             block.text, int(block.marked)),
+             block.text, int(block.marked), int(block.retired)),
         )
         connection.execute("INSERT INTO blocks_fts(rowid, text, page_id, block_id) VALUES (?, ?, ?, ?)",
                            (cursor.lastrowid, plain_text(block.text), meta.skaz_id, block.block_id))

@@ -21,6 +21,7 @@ import pytest
 from skaz.knowledge.agents.engine import AgentTurn, Completed, Failed, TextDelta
 from skaz.knowledge.agents.fake import Gate, ScriptItem
 from skaz.knowledge.decisions.protocol import Answer, Question, YesNoAnswer
+from skaz.knowledge.index import indexer
 from skaz.knowledge.ingest import prompts
 from skaz.knowledge.markdown.page import Block, parse_page, render_page
 from skaz.knowledge.markdown.source import FragmentInput
@@ -30,6 +31,7 @@ from skaz.knowledge.store.schema import MODULES
 from skaz.knowledge.wiki import connections as connections_module
 
 from .ingest_support import ScriptedWiki, add_material, block, cite, concept, concepts, match_answer, notes
+from .test_index_scale import synthetic_scan
 from .wiki_support import CONNECTIONS, LECTURE_NOTES, Batch, ingest_done, settle_wiki, wired
 
 ENTROPY, TEMPERATURE, PARTICLES, GAS = "Энтропия", "Температура", "Частицы", "Газ"
@@ -148,6 +150,22 @@ async def run(service: Any, ingest: Any, titles: list[str] | None) -> Any:
     job = await service.find_connections(scope)
     await service.jobs.wait(job.id)
     return ingest.job(job.id)
+
+
+def test_retired_mentions_do_not_crowd_out_active_concepts(ready: KnowledgeService) -> None:
+    _, service = wired(ready, ScriptedWiki())
+    scan = synthetic_scan(3, 1, 3, blocks=20)
+    own, stale, active = scan.pages
+    scan.pages[0] = replace(own, title="Entropy")
+    scan.pages[1] = replace(stale, blocks=tuple(
+        replace(b, text="Entropy", kind="from_source", retired=True, owner="user_edited")
+        for b in stale.blocks
+    ))
+    scan.pages[2] = replace(active, blocks=(replace(active.blocks[0], text="A longer mention of entropy."),))
+    indexer.replace_index(ready.db, scan)
+    page = ready.page_repo.get("pg-0")
+    assert page is not None
+    assert [p.id for p in service.connections.candidates(page)] == ["pg-2"]
 
 
 # -- (1) one material: its pairs in one batch, not one call per page ----------------------------------

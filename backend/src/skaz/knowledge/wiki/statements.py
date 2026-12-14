@@ -9,6 +9,7 @@ recognition corrections included) before they are written.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -29,6 +30,29 @@ MAX_STATEMENT_CHARS = 600
 def statement_text(body: str) -> str:
     """The statement without its links (they are presentation added by SKAZ)."""
     return normalize_text(_LINK.sub("", body))
+
+
+def _legacy_retirements(kb: KnowledgeService, page_id: str) -> set[tuple[str, str]]:
+    """Before the marker existed, require both a recorded decision and its exact rendered text.
+
+    A restore keeps the resolved notification, so its block ID alone is insufficient.
+    """
+    with kb.db.read() as connection:
+        rows = connection.execute(
+            "SELECT n.payload, n.resolution FROM wiki_discrepancies d "
+            "JOIN notifications n ON n.id=d.notification_id "
+            "WHERE d.page_id=? AND n.resolution IN ('prefer_0','prefer_1')", (page_id,)
+        ).fetchall()
+    retired = set()
+    for payload, action in rows:
+        sides = json.loads(payload)["sides"]
+        index = int(action[-1])
+        loser = sides[1 - index]
+        title = sides[index]["material_title"] or "the other source"
+        for note in (f"— superseded by “{title}” (your choice).",
+                     f"— заменено версией из «{title}» (ваш выбор)."):
+            retired.add((loser["block_id"], normalize_text(f"~~{loser['text']}~~ {note}")))
+    return retired
 
 
 @dataclass(frozen=True)
@@ -59,9 +83,16 @@ def page_statements(
     """Cited statements of a page in page order (the user's edited ones included: they are statements too)."""
     wanted = set(kinds)
     result = []
+    legacy = None
     for block in kb.page_repo.blocks(page_id):
-        if not block.marked or block.kind not in wanted or not block.citations:
+        if block.retired or not block.marked or block.kind not in wanted or not block.citations:
             continue
+        text = statement_text(block.text)
+        if block.owner == "user_edited" and text.startswith("~~"):
+            if legacy is None:
+                legacy = _legacy_retirements(kb, page_id)
+            if (block.block_id, text) in legacy:
+                continue
         material = kb.material_repo.get(block.citations[0].material_id)
         folder = kb.folder_repo.get(material.folder_id) if material else None
         result.append(
@@ -70,7 +101,7 @@ def page_statements(
                 block.block_id,
                 block.kind,
                 block.owner,
-                statement_text(block.text),
+                text,
                 block.citations,
                 material.title if material else "a deleted material",
                 folder.name if folder else "",

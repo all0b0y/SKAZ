@@ -14,6 +14,9 @@ from skaz.knowledge.agents.fake import FakeEngine
 from skaz.knowledge.decisions.protocol import Answer, Question, YesNoAnswer
 from skaz.knowledge.markdown.page import parse_page
 from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.wiki.history import history, restore
+from skaz.knowledge.wiki.pages_io import page_path, reindex
+from skaz.knowledge.wiki.statements import page_statements
 
 from .ingest_support import PatternDetector, ScriptedWiki, add_material, settle
 from .wiki_support import (
@@ -131,6 +134,26 @@ async def test_every_discrepancy_action_works(ready: KnowledgeService, action: s
         assert ids == [block.id for block in parse_page(before).blocks()]
     with pytest.raises(Exception, match="already resolved"):
         await case.service.feed.resolve(notice.id, "keep_both", None)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_retirement_survives_reindex_and_undo_restores_the_evidence(
+    ready: KnowledgeService, legacy: bool
+) -> None:
+    case = await two_sources(ready)
+    page_id = case.concept_id(ENTROPY)
+    notice = discrepancy(ready)
+    loser = notice.payload["sides"][0]["block_id"]
+    version = history(ready, page_id)[0]["version"]
+    await case.service.feed.resolve(notice.id, "prefer_1", None)
+    library, path = page_path(ready, page_id)
+    if legacy:
+        path.write_bytes(path.read_bytes().replace(b" retired=1", b""))
+    reindex(ready, library, path)
+    assert [b.block_id for b in ready.page_repo.blocks(page_id) if b.retired] == ([] if legacy else [loser])
+    assert loser not in {s.block_id for s in page_statements(ready, page_id)}
+    restore(ready, page_id, version)
+    assert loser in {s.block_id for s in page_statements(ready, page_id)}
 
 
 async def test_own_note_needs_text_and_resolve_over_http(kb_app: Any, kb_client: httpx.AsyncClient) -> None:

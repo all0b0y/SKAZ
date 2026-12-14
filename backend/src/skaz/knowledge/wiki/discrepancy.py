@@ -398,13 +398,14 @@ class Discrepancies:
                 language = document.meta.language or "en"
                 links = "".join(match.group(0) for match in _CITATION_LINK.finditer(loser.body))
                 text = _CITATION_LINK.sub("", loser.body).strip()
-                if text.startswith("~~"):
-                    return document  # already retired
+                if loser.retired:
+                    return document
                 note = _labels(language)["superseded"].format(winner=winner_title)
                 body = f"~~{text}~~ {note}{links}"
-                retired = replace(loser, body=body, raw=None).remarked(owner="user_edited")
+                attrs = tuple(item for item in loser.attrs if item[0] != "retired")
+                retired = replace(loser, body=body, raw=None, attrs=(*attrs, ("retired", "1")))
                 parts = list(document.parts)
-                parts[index] = retired
+                parts[index] = retired.remarked(owner="user_edited")
                 return replace(document, parts=spaced(parts))
 
             rewrite(library, path, build)

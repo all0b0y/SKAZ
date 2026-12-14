@@ -36,9 +36,10 @@ def manual_change(summary: str = "") -> Iterator[None]:
         _manual.reset(token)
 
 
-def _entries(doc: PageDocument) -> dict[str, tuple[str, str]]:
+def _entries(doc: PageDocument) -> dict[str, tuple[str, str, bool]]:
     return {
-        item.id: (item.body, item.owner) if isinstance(item, Block) else (item.text, "user")
+        item.id: (item.body, item.owner, item.retired)
+        if isinstance(item, Block) else (item.text, "user", False)
         for item in (entry.item for entry in doc.entries())
     }
 
@@ -62,9 +63,9 @@ def record_version(conn: sqlite3.Connection, page: ScannedPage) -> None:
             "SELECT snapshot FROM wiki_history WHERE page_id=? AND version=?", (key, last[0])
         ).fetchone()
         previous = _entries(_read(data[0]))
-    current = {b.block_id: (b.text, b.owner) for b in page.blocks}
-    added = [v for k, v in current.items() if previous.get(k) != v]
-    removed = [v for k, v in previous.items() if current.get(k) != v]
+    current = {b.block_id: (b.text, b.owner, b.retired) for b in page.blocks}
+    added = [v[:2] for k, v in current.items() if previous.get(k) != v]
+    removed = [v[:2] for k, v in previous.items() if current.get(k) != v]
     if last and not added and not removed:
         return  # Metadata and whitespace changes alone have no text to restore.
     notes_only = bool(added or removed) and all(owner == "user" for _, owner in added + removed)

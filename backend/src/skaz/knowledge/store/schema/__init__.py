@@ -51,6 +51,7 @@ from . import (
     wiki_connections,
     wiki_execution,
     wiki_history,
+    wiki_retirement,
 )
 
 
@@ -92,6 +93,7 @@ MODULES: tuple[SchemaModule, ...] = (
     chat_archive,
     wiki_history,
     chat_branches,
+    wiki_retirement,
 )
 
 _VERSIONS_SQL = """

@@ -58,7 +58,7 @@ _BLOCK_ID = re.compile(r"c-[A-Za-z0-9-]+")
 #: Marker keys a block keeps besides its own (0.3.1 S: ``for`` an explanation's card, ``q`` a test
 #: question's type, ``role`` of an explanation, ``accept`` a short answer's spellings; N2 ``merged``:
 #: the repeats merged into a statement, ``ingest.merged``); values are plain tokens without spaces.
-EXTRA_KEYS: tuple[str, ...] = ("for", "q", "role", "accept", "merged")
+EXTRA_KEYS: tuple[str, ...] = ("for", "q", "role", "accept", "merged", "retired")
 _EXTRA_VALUE = re.compile(r"[A-Za-z0-9_.:=-]+")
 _CITE = re.compile(r"(mat-[A-Za-z0-9-]+):seg-([1-9]\d*)(?:~([A-Za-z0-9_-]+))?")
 _BLANK_SPLIT = re.compile(r"\n[ \t]*\n")
@@ -181,6 +181,10 @@ class Block:
 
     def attr(self, key: str) -> str | None:
         return next((value for name, value in self.attrs if name == key), None)
+
+    @property
+    def retired(self) -> bool:
+        return self.attr("retired") == "1"
 
     def hash_matches(self) -> bool:
         return self.hash == block_hash(self.body)

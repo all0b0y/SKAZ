@@ -198,7 +198,6 @@ async def test_a_concept_that_mentions_a_page_stays_a_connection_candidate(ready
     assert temperature.id in [record.id for record in service.connections.candidates(page)]
 
 
-@bug("A statement the user retired in a disagreement stays a plain statement for later checks.")
 async def test_a_retired_statement_is_not_offered_to_connection_checks(ready: KnowledgeService) -> None:
     case = await two_sources(ready)
     [notice] = [item for item in ready.notifications() if item.kind == "discrepancy"]

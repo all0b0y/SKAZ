@@ -402,7 +402,7 @@ class PageRepository:
         return [
             BlockRecord(row["page_id"], row["block_id"], row["ordinal"], row["section"], row["kind"],
                         row["owner"], row["hash"], row["text"], bool(row["marked"]),
-                        tuple(cites[row["block_id"]]))
+                        tuple(cites[row["block_id"]]), retired=bool(row["retired"]))
             for row in rows
         ]
 

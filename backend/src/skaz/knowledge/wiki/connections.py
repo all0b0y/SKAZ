@@ -316,7 +316,7 @@ class Connections:
         }
         scored: dict[str, int] = {}
         with kb.db.read() as connection:
-            # Rank only mentions on other concepts, so self-mentions never consume the limit.
+            # Only active mentions on other concepts should consume the limit.
             # The agent doesn't need snippets, material results or title hits for this step.
             for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
                 expression = fts_query(name)
@@ -324,8 +324,9 @@ class Connections:
                     continue
                 try:
                     hits = connection.execute(
-                        "SELECT p.id FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
-                        "WHERE blocks_fts MATCH ? AND p.kind='concept' AND p.id<>? ORDER BY rank LIMIT 20",
+                        "SELECT p.id FROM blocks_fts JOIN blocks b ON b.rowid=blocks_fts.rowid "
+                        "JOIN pages p ON p.id=b.page_id WHERE blocks_fts MATCH ? "
+                        "AND b.retired=0 AND p.kind='concept' AND p.id<>? ORDER BY rank LIMIT 20",
                         (expression, page.id),
                     ).fetchall()
                 except sqlite3.OperationalError as error:
