@@ -3,7 +3,56 @@
 The local branch `codex/052-interface` starts at `spec/052-ui-contracts` (`5b4ad244`). No changes were pushed.
 The 78 commits below cover implementation and verification through `aa2a7fe8`. They use the local identity `Codex <codex@localhost>`.
 
-## Checks
+## December review follow-up
+
+The original checks below describe one run at `aa2a7fe8`. The December review reproduced two intermittent backend failures on both the reviewed revision and `5b4ad244`. It also found four differences from the mockup that the original tests missed. The follow-up uses the wiki audit fixes through `3e6f342f` and keeps the same route register.
+
+| Commit | Change |
+| --- | --- |
+| `a7e95549` | Share the figures request across reader pages and cache page layouts by verified document digest and model version |
+| `d3047283` | Check the exported chart against original paths or scan pixels and independent printed values |
+| `10c1cda7` | Signal a pause before waiting for a potentially slow status read |
+| `ae9020b9` | Use the configured Notes agent for editable reader drafts and prevent duplicate starts under React StrictMode |
+| `a94b7386` | Rebuild derived page layouts with the file index and hold the shared request in a React ref |
+| `375fac49` | Verify fresh Markdown by digest when file size and timestamps could hide an edit |
+| `f88e3da9` | Generate structured cards with the configured agent and bind creation to the reviewed preview |
+| `b9e3551d` | Enable the five [review regressions](../backend/tests/knowledge/test_r052_review_bugs.py) as ordinary tests |
+| `3169b704` | Verify the preview tag and created page ID through the Electron request handler |
+| `b0f4ed8f` | Keep retired claims and uncited agent explanations out of the card evidence |
+| `75f97e85` | Enforce the model budget while a structured deck response streams |
+
+### Behaviour and limits
+
+- **Reader notes.** The initial specification contained G01–G12. In a later instruction the owner named the draft and save workflow G13, asked to preserve the immediate publishing job and put it on the owner list if unused. The implementation used the G13 label in `39977fe0`. No committed revision of `gaps.ts` recorded G13. The draft now uses the Notes writer over all readable, corrected, allowed fragments, including highlights and comments. Long materials are split into parts. The material can be outside the wiki. Discard cancels outstanding work and drops the temporary draft. Each Save creates a separate user-authored note.
+- **Decks.** The agent receives the allowed passages and returns `skaz_study_deck`. With `count: null` it chooses the number of useful cards up to 60. Explicit counts must be 1–60. The preview shows the accepted cards after citation and kind checks. A valid quote demonstrates that the passage exists. These checks cannot prove that every phrasing or inference is correct. Review remains important. Missed questions use the finished test's checked answers.
+- **Saving a preview.** Renaming preserves the cards. The UI returns the preview's ETag as If-Match. A mismatch, an evicted preview or a server restart requires review again. The job's Location identifies the new page even if the title was taken. Direct API creation without a previous preview remains supported. The JSON contracts are unchanged.
+- **Scan cost.** A synthetic 300-page PDF with a repeated full-page image took 47.945 s for the first listing, 0.027 s for the next and 0.016 s after closing and reopening the library in the same process. Counters across the three calls showed 300 renders and 300 layout runs in total. These are single WSL measurements with the bundled model. The first request still processes the entire document.
+- **Redrawn.** The [overlay check](../backend/tests/knowledge/test_figures_overlay.py) projects the exported table using the renderer's axis mapping and compares it with original PDF paths or scan ink. Unmatched geometry or conflicting printed values block the redraw. The tolerances remain 0.5 pt and 2 px respectively. Older stored charts without a verified overlay retain their table as a draft. In a Tesseract check on the original image, WebP and greyscale variants, a printed 30 over a bar measuring 20 failed in all three.
+- **Intermittent failures.** The reviewer saw the pause failure in 4 of 8 runs and the interrupted rescan failure in 10 of 12. Both tests passed 24 times each here before the fixes. A delayed status read and identical file timestamps reproduced the two causes in controlled tests. The updated scanner keeps a temporary digest for fresh files and releases it after a stable verification. Later scans can reuse the file identity alone.
+
+### Follow-up verification
+
+The final implementation is `75f97e85`. The frontend and Electron files are identical to the tested snapshot `3169b704`. The last two changes cover Python evidence selection and the streaming budget. Tests used isolated Git snapshots under Linux in WSL. No real provider credentials or paid model calls were used. The API tests exercise the actual jobs, source readers, prompts, validation and persistence with scripted model responses.
+
+| Check | Result |
+| --- | --- |
+| TypeScript, Ruff, generated API type check | Passed |
+| Full pytest with the locked local speech dependencies and TypeScript installed | 4,271 passed, 5 skipped because the macOS PDF rasterizer `sips` was unavailable, 2 deprecation warnings |
+| Full pytest on disk without optional `faster-whisper` | 4,270 passed, 6 skipped including the silence detector, 2 deprecation warnings |
+| Standard Vitest, four workers | 2,509 passed and 4 skipped across 323 files |
+| Full Vitest with `SPEC_GATE=1`, four workers | 2,511 passed, 1 platform skip and 1 expected failure for the [59 unplaced routes](#routes-awaiting-the-owner) |
+| Build | Passed with Vite's renderer chunk-size warning |
+| Electron shell under Xvfb | Both tests in [smoke.spec.ts](../scripts/smoke.spec.ts) passed against the real backend with an isolated user profile |
+| Oxlint | 46 errors. The count per file and rule exactly matched the `5b4ad244` log. All changed TypeScript files passed |
+| Additional full Playwright suite | 105 passed, 37 failed, 2 skipped, 132 did not run after earlier failures in the suites |
+
+Both full runs used `uv run --locked pytest -q -p no:cacheprovider`. The pause and rescan tests passed in both. The warnings concern Starlette's HTTPX test client and the AnyIO BlockingPortal alias. No skip or expected-failure marker was added.
+
+The wider Playwright run covers older designs and platform integration. Failures included differences in text size, panel contrast, pane dimensions, onboarding and settings controls, the tray fixture, and five checks requiring the absent `.dev/docs/0.4.1/tools-skills-files/refs/tools/index.html`. Of the 37 failing scenarios, 36 also failed when replayed on the pre-review snapshot `3e6f342f`. This comparison matches test names. The reduced-motion test stopped at different assertions. The remaining material drag test timed out loading the harness before the drag and passed in isolation on the final renderer with the original timeout.
+
+The full Playwright suite remains red. The built development shell was tested on Linux. The installed macOS DMG and live model providers remain unverified.
+
+## Original checks through `aa2a7fe8`
 
 The checks ran against Git snapshots in Linux under WSL. The mockup action test used a byte-checked local copy of `r052-paper/src/js` via `SKAZ_MOCKUP_SRC`.
 
@@ -22,15 +71,15 @@ All 56 features have tagged tests. The [gap register](../frontend/src/spec/gaps.
 
 I used four Vitest workers for the standard run. The original Windows checkout had platform-sensitive test failures, including timing and filesystem issues. The table reports Linux results. Windows also passed typecheck and reproduced just the expected failure in the spec suite. No time limits or test exclusions were added.
 
-## Decisions and verification limits
+## Original decisions and verification limits
 
-- A deck request with `count: null` derives its size from suitable facts. Explicit requests are capped at 60 and can yield fewer cards when evidence runs out. Preview and creation use the same generation rules. Editing the sources between calls can change the result.
+- At this revision, the deck dialog generated cards with local rules. The December follow-up replaced these rules and tied creation to the preview.
 - Imports still accept DOCX and report importer errors. Speech and OCR remain local or use the previously configured service under its existing consent settings.
 - Branching takes no request body. Export renders linked Markdown, text or linked quotes on the backend. New chat focus settings are saved with the first question. Web time windows are included in the search query and checked against known publication dates. Undated web results depend on provider filtering.
-- Reader notes use local extractive drafts with corrected text and highlights. Discard removes the draft. Every Save creates a separate user-authored wiki note. The original publishing job remains available.
+- At this revision, the reader selected sentences locally. The December follow-up connected the draft to the configured Notes agent.
 - Local audio and video stay at their original paths. Linked media plays through the source. The default provider policy denies linked stills. Frame retention requires an authorized provider with permissions for both retrieval and storage. Local stills stay disabled. Live third-party playback and provider sign-in were not verified.
 - Native tool setup uses explicit validation and consent. The custom OpenAI-compatible provider uses provider-owned setup. No direct renderer installation requests were enabled.
-- The chart reader fits numeric axes and compares marks in source coordinates. Unsupported charts keep their originals. A vector redraw requires an error of at most 0.5 pt. Raster measurements require at most 2 px. A generative vision fallback is not included.
+- The original chart check fitted the axes and converted measured marks to values and back. It could miss lost or contradictory marks. The December follow-up added an independent comparison with the original geometry. Generative vision remains outside this implementation.
 - The bundled [PP-DocLayout-S](https://huggingface.co/PaddlePaddle/PP-DocLayout-S) model and its [ONNX export](https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX/tree/7e851b9e5ad66613d7318a3213ab3336ebe0a514) are Apache-2.0. See the [notice and checksum](../backend/src/skaz/knowledge/sources/layout/NOTICE). No npm or Python dependency was added.
 - Visual checks used the real renderer in the browser test harness with test data, including widths from 380 to 1,360 pixels. Local OCR checks used Tesseract on images, a mixed text and image PDF, and a four-bar chart. This did not cover every mockup state or a packaged desktop session.
 
@@ -144,14 +193,14 @@ I used four Vitest workers for the standard run. The original Windows checkout h
 | `chat.picker` | [modelPicker.test.tsx](../frontend/src/kb/composer/modelPicker.test.tsx) |
 | `materials.list` | [catalog.test.tsx](../frontend/src/kb/materials/catalog.test.tsx) |
 | `materials.actions` | [catalogActions.test.tsx](../frontend/src/kb/materials/catalogActions.test.tsx) |
-| `materials.cards` | [test_deck_builder.py](../backend/tests/knowledge/test_deck_builder.py), [catalogActions.test.tsx](../frontend/src/kb/materials/catalogActions.test.tsx), [newDeck.test.tsx](../frontend/src/kb/study/newDeck.test.tsx) |
+| `materials.cards` | [test_deck_builder.py](../backend/tests/knowledge/test_deck_builder.py), [catalogActions.test.tsx](../frontend/src/kb/materials/catalogActions.test.tsx), [newDeck.test.tsx](../frontend/src/kb/study/newDeck.test.tsx), [test_deck_budget.py](../backend/tests/knowledge/test_deck_budget.py), [test_r052_review_bugs.py](../backend/tests/knowledge/test_r052_review_bugs.py) |
 | `materials.add` | [intake.test.tsx](../frontend/src/kb/materials/intake.test.tsx) |
 | `materials.record` | [recordUi.test.tsx](../frontend/src/kb/recording/recordUi.test.tsx) |
 | `reader.view` | [test_reader_pages.py](../backend/tests/knowledge/test_reader_pages.py), [DocumentReader.test.tsx](../frontend/src/kb/material/DocumentReader.test.tsx) |
 | `reader.annotate` | [test_ui_gaps.py](../backend/tests/knowledge/test_ui_gaps.py), [ReaderTools.test.tsx](../frontend/src/kb/material/ReaderTools.test.tsx) |
 | `reader.bookmark` | [test_ui_gaps.py](../backend/tests/knowledge/test_ui_gaps.py), [ReaderTools.test.tsx](../frontend/src/kb/material/ReaderTools.test.tsx) |
 | `reader.ask` | [ReaderTools.test.tsx](../frontend/src/kb/material/ReaderTools.test.tsx) |
-| `reader.note` | [test_ui_gaps.py](../backend/tests/knowledge/test_ui_gaps.py), [ReaderNote.test.tsx](../frontend/src/kb/material/ReaderNote.test.tsx) |
+| `reader.note` | [test_ui_gaps.py](../backend/tests/knowledge/test_ui_gaps.py), [ReaderNote.test.tsx](../frontend/src/kb/material/ReaderNote.test.tsx), [test_reader_note_drafts.py](../backend/tests/knowledge/test_reader_note_drafts.py), [test_r052_review_bugs.py](../backend/tests/knowledge/test_r052_review_bugs.py) |
 | `reader.ocr` | [test_read_scans.py](../backend/tests/knowledge/test_read_scans.py), [DocumentReader.test.tsx](../frontend/src/kb/material/DocumentReader.test.tsx) |
 | `media.video` | [mediaProtocol.test.ts](../electron/mediaProtocol.test.ts), [MediaReader.test.tsx](../frontend/src/kb/media/MediaReader.test.tsx) |
 | `media.moments` | [test_clips.py](../backend/tests/knowledge/test_clips.py), [MediaReader.test.tsx](../frontend/src/kb/media/MediaReader.test.tsx) |
@@ -159,13 +208,13 @@ I used four Vitest workers for the standard run. The original Windows checkout h
 | `media.slides` | [test_reader_pages.py](../backend/tests/knowledge/test_reader_pages.py), [DocumentReader.test.tsx](../frontend/src/kb/material/DocumentReader.test.tsx) |
 | `media.area` | [test_clips.py](../backend/tests/knowledge/test_clips.py), [test_mixed_regions.py](../backend/tests/knowledge/test_mixed_regions.py), [ClipArea.test.tsx](../frontend/src/kb/media/ClipArea.test.tsx) |
 | `media.image` | [Picture.test.tsx](../frontend/src/kb/media/Picture.test.tsx) |
-| `media.figures` | [test_figures.py](../backend/tests/knowledge/test_figures.py), [Figures.test.tsx](../frontend/src/kb/media/Figures.test.tsx) |
+| `media.figures` | [test_figures.py](../backend/tests/knowledge/test_figures.py), [Figures.test.tsx](../frontend/src/kb/media/Figures.test.tsx), [test_figure_layout_cache.py](../backend/tests/knowledge/test_figure_layout_cache.py), [test_r052_review_bugs.py](../backend/tests/knowledge/test_r052_review_bugs.py), [readerFigures.test.tsx](../frontend/src/kb/material/readerFigures.test.tsx) |
 | `wiki.page` | [wikiPanel.test.tsx](../frontend/src/kb/wiki/wikiPanel.test.tsx) |
 | `wiki.fix` | [pageCorrection.test.tsx](../frontend/src/kb/wiki/pageCorrection.test.tsx) |
 | `wiki.note` | [page.test.tsx](../frontend/src/kb/wiki/page.test.tsx) |
 | `wiki.delete` | [pageActions.test.tsx](../frontend/src/kb/wiki/pageActions.test.tsx) |
 | `wiki.history` | [test_page_history.py](../backend/tests/knowledge/test_page_history.py), [page.test.tsx](../frontend/src/kb/wiki/page.test.tsx) |
-| `wiki.deck` | [test_deck_builder.py](../backend/tests/knowledge/test_deck_builder.py), [newDeck.test.tsx](../frontend/src/kb/study/newDeck.test.tsx) |
+| `wiki.deck` | [test_deck_builder.py](../backend/tests/knowledge/test_deck_builder.py), [newDeck.test.tsx](../frontend/src/kb/study/newDeck.test.tsx), [test_r052_review_bugs.py](../backend/tests/knowledge/test_r052_review_bugs.py), [frontend/src/security/deckPreview.test.ts](../frontend/src/security/deckPreview.test.ts), [electron/deckPreview.test.ts](../electron/deckPreview.test.ts) |
 | `study.cards` | [study.test.tsx](../frontend/src/kb/study/study.test.tsx), [studyShelf.test.tsx](../frontend/src/kb/study/studyShelf.test.tsx) |
 | `study.test` | [study.test.tsx](../frontend/src/kb/study/study.test.tsx) |
 | `explore.search` | [ExploreSection.test.tsx](../frontend/src/kb/explore/ExploreSection.test.tsx), [browserExplore.test.ts](../frontend/src/kb/test/browserExplore.test.ts) |
