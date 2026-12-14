@@ -648,6 +648,13 @@
   box-shadow: var(--kb-shadow-pop);
   z-index: 20;
 }
+.kb-mention-scopes { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 8px; }
+.kb-mention-scopes button { padding: 5px 10px; border-radius: 9px; color: var(--kb-muted); cursor: pointer; }
+.kb-mention-scopes button:is(:hover, [aria-selected='true']) { background: var(--kb-accent-soft); color: var(--kb-text); }
+.kb-mentions__list { max-height: 190px; overflow: auto; }
+.kb-mentions__help { margin: 8px 4px 0; color: var(--kb-muted); font-size: var(--t-xs); }
+.kb-token__remove { margin-left: 3px; color: var(--kb-muted); cursor: pointer; }
+.kb-token__remove::before { content: '×'; padding-inline: 3px; }
 .kb-mentions__group { font-size: var(--t-xs); color: var(--kb-muted); margin: var(--kb-sp-6) var(--kb-sp-6) var(--kb-sp-4); }
 .kb-mentions__item { display: flex; align-items: center; gap: var(--kb-sp-8); height: 30px; padding: 0 var(--kb-sp-8); border-radius: var(--kb-r-sm); cursor: pointer; }
 .kb-mentions__item.is-active { background: var(--kb-accent-soft); font-weight: 600; }

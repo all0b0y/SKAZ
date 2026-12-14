@@ -68,7 +68,7 @@ describe('Message field', () => {
     }
   });
 
-  it('@ suggests Wiki · Materials · Chats; the choice becomes a token and is sent as a mention', async () => {
+  it('[feature:chat.mention] @ suggests Wiki · Materials · Chats; the choice becomes a token and is sent as a mention', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const input = await ready();
@@ -77,7 +77,7 @@ describe('Message field', () => {
     const popup = await screen.findByTestId('mention-popup');
     const list = within(popup).getByRole('listbox', { name: 'References' });
     await waitFor(() => expect(within(list).getAllByRole('option').length).toBeGreaterThan(0));
-    expect(within(popup).getByText('Wiki')).toBeInTheDocument();
+    expect(within(list).getByText('Wiki')).toBeInTheDocument();
     expect(input).toHaveAttribute('aria-activedescendant');
     await user.keyboard('{Enter}');
     expect(screen.queryByTestId('mention-popup')).not.toBeInTheDocument();
@@ -90,6 +90,25 @@ describe('Message field', () => {
       text: 'Explain Entropy please',
       mentions: [{ type: 'page', id: 'p-entropy', title: 'Entropy' }],
     });
+  });
+
+  it('[feature:chat.mention] filters @ references by type and removes the picked token from the sent message', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    const input = await ready();
+    await user.click(input);
+    await user.keyboard('Please explain @entr');
+    const popup = within(await screen.findByTestId('mention-popup'));
+    await popup.findByRole('option', { name: /^Lecture 8 — entropy/ });
+    await user.keyboard('{Tab}');
+    expect(popup.getByRole('tab', { name: 'Materials' })).toHaveAttribute('aria-selected', 'true');
+    expect(popup.queryByRole('option', { name: /Entropy concept/ })).toBeNull();
+    await user.click(popup.getByRole('tab', { name: 'Wiki' }));
+    await user.keyboard('{Enter}');
+    await user.click(within(input).getByRole('button', { name: 'Remove Entropy' }));
+    expect(input.querySelector('.kb-token--mention')).toBeNull();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({ mentions: [], text: 'Please explain ' }));
   });
 
   it('agent picker lists only connected agents as choosable; switching in a chat leaves a record', async () => {

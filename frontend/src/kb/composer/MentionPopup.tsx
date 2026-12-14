@@ -5,6 +5,15 @@ import type { IconName } from '../ui';
 import { useLibrary, useServices } from '../state/context';
 import { KIND_ICON } from '../library/materialMeta';
 
+export const scopes = ['All', 'Materials', 'Wiki', 'Study', 'Folders', 'Chats'] as const;
+export type MentionScope = typeof scopes[number];
+export function inScope(item: MentionOption, scope: MentionScope) {
+  if (scope === 'All') { return true; }
+  if (scope === 'Study') { return item.group === 'Decks' || item.group === 'Tests'; }
+  if (item.meta === 'folder overview') { return scope === 'Folders'; }
+  return item.group === scope;
+}
+
 export interface MentionOption {
   ref: KbRef;
   icon: IconName;
@@ -65,7 +74,7 @@ export function useMentions(query: string | null): { options: Array<MentionOptio
     if (query === null) { return undefined; }
     let live = true;
     const timer = window.setTimeout(() => {
-      client.call('GET /kb/mentions', { query: { q: query, limit: 8 } }).then(
+      client.call('GET /kb/mentions', { query: { q: query, limit: 50 } }).then(
         (res) => { if (live) { setState({ options: mentionOptions(res, lookup.current), loading: false, error: null }); } },
         () => { if (live) { setState({ options: [], loading: false, error: 'Suggestions couldn’t be loaded.' }); } },
       );
@@ -75,7 +84,9 @@ export function useMentions(query: string | null): { options: Array<MentionOptio
   return lastQuery === query && state ? state : { options: [], loading: query !== null, error: null };
 }
 
-export function MentionPopup({ id, options, active, loading, error, onPick, onHover, onFiles }: {
+export function MentionPopup({ id, options, active, loading, error, onPick, onHover, onFiles, scope, onScope }: {
+  scope: MentionScope;
+  onScope: (scope: MentionScope) => void;
   id: string;
   options: Array<MentionOption>;
   active: number;
@@ -90,10 +101,14 @@ export function MentionPopup({ id, options, active, loading, error, onPick, onHo
     document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [id, active, options]);
   return (
-    <div className="kb-mentions" data-testid="mention-popup">
+    <div className="kb-mentions" role="dialog" aria-label="Reference" data-testid="mention-popup">
+      <div className="kb-mention-scopes" role="tablist" aria-label="Look in">
+        {scopes.map((value) => <button key={value} type="button" role="tab" tabIndex={-1} aria-selected={value === scope}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => onScope(value)}>{value}</button>)}
+      </div>
       {error && <p className="kb-mentions__note" role="status">{error}</p>}
       {!error && !onFiles && options.length === 0 && (
-        <p className="kb-mentions__note" role="status">{loading ? 'Looking…' : 'Nothing found. Keep typing or press Escape.'}</p>
+        <p className="kb-mentions__note" role="status">{loading ? 'Looking…' : 'Nothing found. Try fewer letters, or Tab to another kind.'}</p>
       )}
       <ul id={id} role="listbox" aria-label="References" className="kb-mentions__list">
         {onFiles && <li id={`${id}-0`} role="option" aria-selected={active === 0}
@@ -117,6 +132,7 @@ export function MentionPopup({ id, options, active, loading, error, onPick, onHo
           );
         })}
       </ul>
+      <div className="kb-mentions__help">↑ ↓ choose · Enter add to the message · Tab change kind · Esc close</div>
     </div>
   );
 }

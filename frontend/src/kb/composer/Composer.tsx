@@ -20,8 +20,8 @@ import { DICTATION_MAX_S, startCapture } from './dictation';
 import type { Capture } from './dictation';
 import { clearEditor, insertText, insertToken, isEmpty, markGone, pasteLink, mentionAtCaret, serialize } from './editor';
 import type { MentionMatch } from './editor';
-import { MentionPopup, useMentions } from './MentionPopup';
-import type { MentionOption } from './MentionPopup';
+import { inScope, MentionPopup, scopes, useMentions } from './MentionPopup';
+import type { MentionOption, MentionScope } from './MentionPopup';
 import { isLongPaste, PastedCard, pastedName } from './PastedText';
 import { QuickQuestions } from './QuickQuestions';
 import { openTarget } from '../state/document';
@@ -217,7 +217,12 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const doc = useUi(openTarget);
   const focusTick = useComposerBus((s) => s.focusTick);
   const queued = useComposerBus((s) => s.queue.length);
-  const mentions = useMentions(mention ? mention.query : null);
+  const [scope, setScope] = useState<MentionScope>('All');
+  const suggestions = useMentions(mention ? mention.query : null);
+  const mentions = { ...suggestions, options: useMemo(() => suggestions.options.filter((item) => inScope(item, scope)),
+    [suggestions.options, scope]) };
+  const selectScope = (value: MentionScope) => { setScope(value); setActive(0); editorRef.current?.focus(); };
+  useEffect(() => { if (!mention) { setScope('All'); } }, [mention]);
   const recPhase = useRecording((s) => s.phase);
   const recId = useRecording((s) => s.materialId);
   const recTitle = useRecording((s) => s.title);
@@ -744,8 +749,13 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       const count = mentions.options.length + (filesAvailable ? 1 : 0);
       if (count && event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => (i + 1) % count); return; }
       if (count && event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => (i - 1 + count) % count); return; }
-      if (event.key === 'Tab' && !count) { dismissMention(); return; }
-      if (event.key === 'Enter' || event.key === 'Tab') {
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        const next = (scopes.indexOf(scope) + (event.shiftKey ? -1 : 1) + scopes.length) % scopes.length;
+        selectScope(scopes[next] ?? 'All');
+        return;
+      }
+      if (event.key === 'Enter') {
         event.preventDefault();
         if (filesAvailable && active === 0) { pickFiles(); }
         else {
@@ -844,10 +854,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const placeholderShown = empty && dictation.phase === 'idle';
   const folderName = draftGroup && (folders.find(({ id }) => id === draftGroup.id)?.name ?? draftGroup.name);
   const hint = selection ? 'Ask about the selection…' : folderName ? `Ask about ${folderName}…` : placeholder;
-  const filesAvailable = !!(bridge.nativeIntake || bridge.chooseMaterialFiles)
+  const filesAvailable = scope === 'All' && !!(bridge.nativeIntake || bridge.chooseMaterialFiles)
     && (mention?.query.toLowerCase().trim().split(/\s+/).every((word) => 'add files upload'.includes(word)) ?? false);
   // A query of several words stays a mention only while something matches; otherwise it is just text.
-  const popupOpen = mention !== null && (!mention.query.includes(' ') || filesAvailable || mentions.loading || mentions.options.length > 0);
+  const popupOpen = mention !== null && (!mention.query.includes(' ') || filesAvailable || mentions.loading || suggestions.options.length > 0);
   const clearTrigger = () => {
     if (!mention) { return; }
     const start = plusTrigger.current === mention.node && mention.start === 1 && mention.node.data.startsWith(' @')
@@ -915,7 +925,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
             disabledReason={quickReason ?? (sending ? 'Sending…' : null)} />
         )}
         {popupOpen && (
-          <MentionPopup id={listId} options={mentions.options} active={active} loading={mentions.loading} error={mentions.error}
+          <MentionPopup scope={scope} onScope={selectScope} id={listId} options={mentions.options} active={active} loading={mentions.loading} error={mentions.error}
             onPick={pickMention} onHover={setActive} onFiles={filesAvailable ? pickFiles : undefined} />
         )}
         <AttachmentDraftStrip key={key} items={paneActive ? attachments : []} readOnly={posting} focusEditor={focusEditor}

@@ -53,6 +53,23 @@ export function tokenElement(token: Token, doc: Document = document): HTMLSpanEl
   } else {
     span.setAttribute('aria-label', `Reference: ${token.ref.title}`);
     span.textContent = token.ref.title;
+    const remove = doc.createElement('button');
+    remove.type = 'button';
+    remove.className = 'kb-token__remove';
+    remove.setAttribute('aria-label', 'Remove ' + token.ref.title);
+    remove.onmousedown = (event) => event.preventDefault();
+    remove.onclick = (event) => {
+      event.stopPropagation();
+      const root = span.closest<HTMLElement>('[contenteditable="true"]');
+      if (!root) { return; }
+      let space = span.nextSibling;
+      while (space && isTextNode(space) && !space.length) { space = space.nextSibling; }
+      if (space && isTextNode(space) && space.data.startsWith('\u00a0')) { space.deleteData(0, 1); }
+      span.remove();
+      root.focus();
+      root.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    span.append(remove);
   }
   return span;
 }
