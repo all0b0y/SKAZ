@@ -111,3 +111,5 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 
 .pg[aria-label="Study overview"] { container-type:inline-size; }
 @container (width < 840px) { .sm-bento.s50b { grid-template-columns: minmax(0,1fr); } }
+
+.kb-side__body[data-section=notifications] {display:contents;}

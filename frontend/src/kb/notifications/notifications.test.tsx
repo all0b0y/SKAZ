@@ -74,7 +74,7 @@ describe('Notification feed', () => {
     expect(await within(feed).findByRole('region', { name: 'Today' })).toBeInTheDocument();
     expect(within(feed).getByRole('region', { name: 'Yesterday' })).toHaveTextContent('Textbook added to the wiki');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(within(feed).getByRole('radio', { name: 'Decide, 4' }));
+    await user.click(within(feed).getByRole('tab', { name: 'Decisions 4' }));
     await waitFor(() => expect(within(feed).queryByText('Notes ready')).not.toBeInTheDocument());
     expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeInTheDocument();
   });

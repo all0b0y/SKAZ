@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { useState } from 'react';
 import type { KbNotification, KbPlayback } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
@@ -62,22 +63,22 @@ export function CorrectionReview({ item }: { item: KbNotification }) {
     } catch (error_) { report(errorText(error_)); reload(); }
     finally { saving(false); }
   };
-  return <div className="kb-inbox__review" role="group" aria-label="Corrections">
-    {changes.map((c) => <div key={c.id}>
-      <label>
+  return <div className="nb-corr" role="group" aria-label="Corrections">
+    {changes.map((c) => <div className="nb-corr__r" key={c.id}>
+      <label style={{display:"contents"}}>
         <input type="checkbox" checked={!original.has(c.id)} disabled={busy} onChange={(e) => {
           const next = new Set(original);
           if (e.target.checked) { next.delete(c.id); } else { next.add(c.id); }
           keep(next);
         }} />
-        <del>{c.before}</del> → <ins>{c.after}</ins>
+        <span className="box" aria-hidden="true"><PaperIcon name="check"/></span><del>{c.before}</del><span className="nb-arw" aria-hidden="true">→</span><ins>{c.after}</ins>
       </label>
-      {typeof c.time === 'number' && <button type="button" aria-label={'Play at ' + formatTime(c.time)} onClick={() => play(c.time ?? null)}>
-        {formatTime(c.time)}</button>}
+      {typeof c.time === 'number' && <button type="button" className="nb-ts" aria-label={'Play at ' + formatTime(c.time)} onClick={() => play(c.time ?? null)}>
+        <PaperIcon name="play"/>{formatTime(c.time)}</button>}
     </div>)}
     {start !== null && (source.state.load === 'error' ? <p role="alert">{source.state.error}</p> :
       source.state.value && <Listen key={start} start={start} source={source.state.value} />)}
-    <p>Unticked words stay as heard.</p>
+    <p className="nb-why">Unticked words stay as heard.</p>
     {error && <p role="alert">{error}</p>}
     <footer>
       <Button size="sm" variant="quiet" onClick={() => ui.getState().openDocument({ type: 'material', id: materialId,

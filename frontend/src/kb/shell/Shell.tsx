@@ -121,7 +121,7 @@ export function Shell() {
           <div className="view">
           <TabsHost.Provider value={tabHost}>
         <ChatCenter hidden={settings || mobileSide || !layout.centerVisible || center === 'materials' || isExplore || inbox} />
-        {inbox && !mobileSide && layout.centerVisible && <section className="kb-center kb-inbox" aria-label="Notifications">
+        {inbox && !mobileSide && layout.centerVisible && <section className="pg kb-inbox" aria-label="Notifications">
           <NotificationsFeed />
         </section>}
         {!isExplore && !inbox && center === 'materials' && <AllMaterials hidden={mobileSide || !layout.centerVisible} />}

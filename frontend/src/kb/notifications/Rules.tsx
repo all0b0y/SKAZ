@@ -1,9 +1,10 @@
+import { PaperIcon } from '../paper/Icon';
 import { useState } from 'react';
 import type { KbNotifyRule } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
 import { useLoad } from '../document/useLoad';
 import { useNotifications, useServices } from '../state/context';
-import { Button, Switch } from '../ui';
+import { Button } from '../ui';
 import './inbox.css';
 
 const descriptions = {
@@ -28,24 +29,25 @@ export function NotificationRules({ onNavigate }: { onNavigate?: () => void }) {
     catch (error_) { setError(errorText(error_)); }
     finally { setBusy(false); }
   }
-  return <div className="kb-side__scroll kb-notify-rules">
+  return <div className="sd-list">
     {(['all', 'decide', 'updates'] as const).map((key, i) => (
-      <button type="button" key={key} className="kb-notify-filter" aria-pressed={filter === key}
+      <button type="button" key={key} className="sd-row" aria-current={filter===key} aria-pressed={filter === key}
         onClick={() => { notifications.getState().setFilter(key); onNavigate?.(); }}>
-        {['All', 'Decisions', 'Updates'][i]}<span>{[unread, decisions, null][i]}</span>
+        <PaperIcon name={['bell','hand','bell-ring'][i]!}/><span className="t">{['All', 'Decisions', 'Updates'][i]}</span><span className="n">{[unread, decisions, null][i]||null}</span>
       </button>
     ))}
-    <h3>Notify me about</h3>
+    <h3 className="sd-group">Notify me about</h3><div className="nb-rules">
     {state.value?.rules.map(({ kind, on }) => {
       const [title, detail] = descriptions[kind];
-      return <div className="kb-notify-option" key={kind}>
-        <div><b>{title}</b><p id={'notify-' + kind}>{detail}</p></div>
-        <Switch checked={on} label={title} describedBy={'notify-' + kind} disabled={busy}
-          onChange={(next) => void change({ kind, on: next })} />
+      return <div className="nb-rule" key={kind}>
+        <span><b>{title}</b><small id={'notify-' + kind}>{detail}</small></span>
+        <button className="switch" role="switch" aria-checked={on} aria-label={title} aria-describedby={'notify-' + kind} disabled={busy}
+          onClick={() => void change({ kind, on: !on })} />
       </div>;
     })}
+    </div>
     {state.load === 'error' && <p role="alert">{state.error} <Button onClick={reload}>Try again</Button></p>}
     {error && <p role="alert">{error}</p>}
-    <p>Quiet while recording. Decisions wait, nothing pops up.</p>
+    <p className="nb-quiet">Quiet while recording. Decisions wait, nothing pops up.</p>
   </div>;
 }
