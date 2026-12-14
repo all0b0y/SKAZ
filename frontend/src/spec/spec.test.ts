@@ -23,6 +23,13 @@ function files(dir: string, keep: (path: string) => boolean): string[] {
   });
 }
 
+// Every API route either serves a feature or is listed with a reason: 'internal: …' (no screen needs it) or
+// 'dropped: …' (the owner decided to remove it). 'unplaced: …' marks a route still waiting for a decision.
+const ROUTES = [...readFileSync(join(ROOT, 'frontend/src/api/kb/types.gen.ts'), 'utf8')
+  .matchAll(/^ {2}"([A-Z]+ \/kb\/[^"]+)": \{/gm)].map((m) => m[1] ?? '');
+const UNPLACED = JSON.parse(readFileSync(join(__dirname, 'unplaced-routes.json'), 'utf8')) as Record<string, string>;
+const routesUsed = new Set<string>(FEATURES.flatMap((f) => f.needs.flatMap((n) => ('route' in n ? [n.route] : []))));
+
 const gapsUsed = (): Set<GapId> => new Set(FEATURES.flatMap((f) => f.needs.flatMap((n) => ('gap' in n ? [n.gap] : []))));
 
 describe('interface spec', () => {
@@ -46,6 +53,18 @@ describe('interface spec', () => {
     const inSpec = new Set(FEATURES.flatMap((f) => f.acts));
     expect([...inMockup].filter((a) => !inSpec.has(a)).sort()).toEqual([]);
     expect([...inSpec].filter((a) => !inMockup.has(a)).sort()).toEqual([]);
+  });
+
+  it('places every API route in a feature or lists it in unplaced-routes.json', () => {
+    expect(ROUTES.length).toBeGreaterThan(200);
+    expect(ROUTES.filter((r) => !routesUsed.has(r) && !(r in UNPLACED))).toEqual([]);
+    const stale = Object.keys(UNPLACED).filter((r) => routesUsed.has(r) || !ROUTES.includes(r));
+    expect({ removeFromUnplaced: stale }).toEqual({ removeFromUnplaced: [] });
+    expect(Object.entries(UNPLACED).filter(([, why]) => !/^(unplaced|internal|dropped): \S/.test(why))).toEqual([]);
+  });
+
+  it.runIf(GATE)('gate: no route waits for a place in the interface', () => {
+    expect(Object.keys(UNPLACED).filter((r) => UNPLACED[r]?.startsWith('unplaced:'))).toEqual([]);
   });
 
   it.runIf(GATE)('gate: no feature waits on a gap', () => {
