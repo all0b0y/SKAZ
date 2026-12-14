@@ -54,6 +54,9 @@ for _dir, _subdirs, _files in _os.walk(_os.path.join(_skills_src, "skaz", "knowl
             datas.append((_os.path.join(_dir, _name), _os.path.relpath(_dir, _skills_src)))
 
 _me_encoder = _os.path.join("skaz", "knowledge", "me", "encoder")
+_layout = _os.path.join("skaz", "knowledge", "sources", "layout")
+for _name in ("pp_doclayout_s.onnx", "LICENSE", "NOTICE"):
+    datas.append((_os.path.join(_skills_src, _layout, _name), _layout))
 for _name in ("encoder.onnx", "tokenizer.json", "NOTICE"):
     datas.append((_os.path.join(_skills_src, _me_encoder, _name), _me_encoder))
 

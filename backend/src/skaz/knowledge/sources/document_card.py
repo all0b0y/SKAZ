@@ -24,6 +24,7 @@ import pypdfium2.raw as raw  # type: ignore[import-untyped]
 from lxml import etree  # type: ignore[import-untyped]
 from PIL import Image
 
+from . import drawing
 from .fragments import Paragraph
 from .guard import clean_invisible
 from .pdf import PdfExtraction, PdfRejected, extract_pdf, open_pdf, pdf_raster_inputs
@@ -43,6 +44,7 @@ class VisualPage:
     lines: list[tuple[Box, str]] = field(default_factory=list)
     figures: list[tuple[Box, bytes]] = field(default_factory=list)
     chart_boxes: list[Box] = field(default_factory=list)
+    charts: dict[Box, drawing.KbChartData] = field(default_factory=dict)
     scan: bool = False
     whole: bool = False
     blocked: bool = False
@@ -96,6 +98,8 @@ def _render_page(
         textpage = page.get_textpage()
         images: list[Box] = []
         paths: list[Box] = []
+        strokes: list[drawing.Stroke] = []
+        vertices = 0
         rotated = page.get_rotation() != 0
         complex_page = rotated or tuple(page.get_bbox()) != (0, 0, width, height)
         for obj in page.get_objects(max_depth=1, textpage=textpage):
@@ -112,6 +116,10 @@ def _render_page(
                 images.append(box)
             elif obj.type == raw.FPDF_PAGEOBJ_PATH:
                 paths.append(box)
+                if vertices < 24000 and len(paths) <= 600:
+                    points = drawing.paths(obj, height)
+                    strokes.extend(points)
+                    vertices += sum(map(len, points))
             else:
                 complex_page = True
         result.scan = (
@@ -148,6 +156,12 @@ def _render_page(
                 if _bitmap(filtered[0]).tobytes() != rendered.tobytes():
                     result.blocked = True
                     return result, None, []
+        if not result.whole and vertices < 24000:
+            for bounds in result.chart_boxes:
+                labels = [(b, t) for b, t in result.lines if _inside(b, bounds)]
+                lines = [s for s in strokes if s and _inside((*s[0], *s[0]), bounds)]
+                if data := drawing.read_chart(bounds, labels, lines, "pt"):
+                    result.charts[bounds] = data
         return result, rendered, [(full, result.scan)] if result.whole else regions
 
 
@@ -379,13 +393,16 @@ def build_card(data: bytes, fallback: str) -> tuple[PdfExtraction, bytes]:
             blocks.append(CardBlock(pos, markup, p))
         for pos, image in page.figures:
             asset = hashlib.sha256(image).hexdigest()
+            attributes = ' data-vector="1"' if pos in page.chart_boxes and not page.whole else ''
+            if chart := page.charts.get(pos):
+                attributes += f' data-chart="{escape(chart.model_dump_json())}"'
             assets.setdefault(asset, image)
             with Image.open(io.BytesIO(image)) as decoded:
                 w, h = decoded.size
             blocks.append(
                 CardBlock(
                     pos,
-                    f'<figure data-asset="{asset}" data-box="{_box(pos)}">'
+                    f'<figure data-asset="{asset}" data-box="{_box(pos)}"{attributes}>'
                     f'<svg role="img" aria-label="Page {number} illustration" width="{w}" height="{h}" '
                     f'viewBox="0 0 {w} {h}"><use href="#asset-{asset}"/></svg></figure>',
                     None,

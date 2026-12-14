@@ -6,6 +6,7 @@ import { usePrefs, useServices } from '../state/context';
 import { Button, IconButton, Segmented } from '../ui';
 import { MaterialContent } from './MaterialContent';
 import { ClipArea } from '../media/ClipArea';
+import { Figures } from '../media/Figures';
 import { useClips } from '../media/useClips';
 import { Transcript } from './Transcript';
 import type { TranscriptProps } from './Transcript';
@@ -43,6 +44,7 @@ function PaperPage({ material, page, children }: { material: KbMaterial; page: n
         <img src={state.value.image} alt={'Page ' + page} width={state.value.width} height={state.value.height} />
       </ClipArea>
     </div></div>}
+    {state.value && <Figures material={material} image={state.value} />}
     {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
     {state.load === 'loading' && <p role="status">Opening page…</p>}
     {children}

@@ -1,0 +1,43 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it } from 'vitest';
+import { createServices, KbServicesProvider } from '../state/context';
+import { createFakeBridge } from '../test/fakeBridge';
+import { Figures } from './Figures';
+
+async function open(passed: boolean) {
+  const { world, bridge } = createFakeBridge();
+  const material = world.materials[0]!;
+  const axis = { scale: 'linear' as const, label: null, min: 0, max: 10, ticks: [{ label: '0', value: 0 }, { label: '10', value: 10 }] };
+  world.figures = { [material.id]: [{ id: 'fig-1-1', page: 1, rect: { x: .2, y: .4, w: .6, h: .4 },
+    source: 'vector', caption: 'Figure 1 · Savings', regions: [], data: {
+      chart: 'line', x: axis, y: axis, series: [{ name: 'A', points: [{ x: 2, y: 3, how: 'drawing', error: null }] }],
+      check: { passed, unit: 'pt', max_offset: passed ? .2 : .6, marks: 1 },
+    } }] };
+  const user = userEvent.setup();
+  render(<KbServicesProvider services={createServices(bridge)}>
+    <Figures material={material} image={{ page: 1, width: 600, height: 800, image: 'data:image/webp;base64,UklGRg==' }} />
+  </KbServicesProvider>);
+  await user.click(await screen.findByText('Figure 1 · Savings'));
+  return { user, dialog: within(await screen.findByRole('dialog')) };
+}
+
+it('[feature:media.figures] compares checked marks, copies provenance and keeps a figure', async () => {
+  const { user, dialog } = await open(true);
+  expect(dialog.getByRole('slider')).toBeInTheDocument();
+  await user.click(dialog.getByText('Original'));
+  expect(dialog.queryByRole('slider')).toBeNull();
+  await user.click(dialog.getByText('Redrawn'));
+  expect(dialog.getByRole('img', { name: 'Redrawn chart' })).toBeInTheDocument();
+  await user.click(dialog.getByText('Copy as table'));
+  expect(await navigator.clipboard.readText()).toContain('A\t2\t3\tFrom the drawing');
+  await user.click(dialog.getByText('Save figure'));
+  expect(await dialog.findByText('Remove saved figure')).toBeInTheDocument();
+});
+
+it('[feature:media.figures] keeps a failed overlay in draft with no redraw controls', async () => {
+  const { dialog } = await open(false);
+  expect(dialog.getByText(/Draft · check failed/)).toBeInTheDocument();
+  expect(dialog.queryByText('Redrawn')).toBeNull();
+  expect(dialog.queryByText('Compare')).toBeNull();
+});

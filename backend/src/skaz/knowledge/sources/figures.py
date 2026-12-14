@@ -1,0 +1,176 @@
+"""Look up figures on verified pages and read raster marks only on an explicit request."""
+
+from __future__ import annotations
+
+import io
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+from PIL import Image
+from pydantic import BaseModel
+
+from ..errors import NotFound
+from .card_window import CardWindow, is_stored_card, open_card
+from .clips import KbClipRect
+from .document_card import _CAPTION, _page_visual_asset, card_pages, render_card_section
+from .drawing import KbChartData, Label, Stroke, read_chart
+from .regions import pdf_rect, recognize, rect
+from .service import SourceService
+
+
+class KbPageRegion(BaseModel):
+    kind: Literal["chart", "table", "picture", "text"]
+    rect: KbClipRect
+    label: str | None
+
+
+class KbFigure(BaseModel):
+    id: str
+    page: int
+    rect: KbClipRect
+    caption: str | None
+    source: Literal["vector", "raster", "page"]
+    regions: list[KbPageRegion]
+    data: KbChartData | None
+
+
+class KbFigures(BaseModel):
+    figures: list[KbFigure]
+
+
+@lru_cache(maxsize=1)
+def _model() -> Any:
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.log_severity_level = 3
+    model = Path(__file__).with_name("layout") / "pp_doclayout_s.onnx"
+    return ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+
+
+def _layout(image: Image.Image) -> list[KbPageRegion]:
+    small = image.convert("RGB").resize((480, 480), Image.Resampling.BILINEAR)
+    pixels = np.asarray(small, dtype=np.float32) / 255
+    pixels -= [0.485, 0.456, 0.406]
+    pixels /= [0.229, 0.224, 0.225]
+    w, h = image.size
+    boxes, count = _model().run(
+        None,
+        {
+            "image": pixels.transpose(2, 0, 1)[None, ...],
+            "scale_factor": np.array([[480 / h, 480 / w]], dtype=np.float32),
+        },
+    )
+    output = []
+    for cls, score, x, y, r, b in boxes[: int(count.item())].tolist():
+        area = rect(x / w, y / h, (r - x) / w, (b - y) / h)
+        if score >= 0.3 and area:
+            kind = {1: "picture", 8: "table", 18: "chart"}.get(int(cls), "text")
+            output.append(KbPageRegion(kind=kind, rect=area, label=None))
+    return sorted(output, key=lambda hit: (hit.rect.y, hit.rect.x))
+
+
+def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
+    """Measure separated bars or a continuous coloured trace, ignoring text and neutral grid lines."""
+    words = recognize(image, page)
+    w, h = image.size
+    labels: list[Label] = []
+    rgb = np.asarray(image.convert("RGB"))
+    ink = np.ptp(rgb, axis=2) > 42
+    for word in words.regions:
+        box = word.rect
+        x, y = box.x * w, box.y * h
+        r, b = x + box.w * w, y + box.h * h
+        labels.append(((x, y, r, b), word.text))
+        ink[int(y) : int(b) + 1, int(x) : int(r) + 1] = False
+    if not ink.any():
+        ink = np.asarray(image.convert("L")) < 110
+        for (x, y, r, b), _ in labels:
+            ink[int(y) : int(b) + 1, int(x) : int(r) + 1] = False
+        ink[ink.sum(axis=1) > w * 0.65, :] = False
+        ink[:, ink.sum(axis=0) > h * 0.65] = False
+    strokes: list[Stroke] = []
+    columns = np.flatnonzero(ink.any(axis=0))
+    for run in np.split(columns, np.flatnonzero(np.diff(columns) > 1) + 1):
+        if len(run) < 4:
+            continue
+        left, right = int(run[0]), int(run[-1])
+        part = ink[:, run]
+        top = part.argmax(axis=0)
+        bottom = h - 1 - part[::-1].argmax(axis=0)
+        if np.ptp(top) <= 2 and np.ptp(bottom) <= 2 and np.median(bottom - top) >= 4:
+            a, b = float(np.median(top)), float(np.median(bottom))
+            strokes.append([(left, a), (right, a), (right, b), (left, b)])
+        elif len(run) > w * 0.15 and np.max(bottom - top) < h * 0.08:
+            strokes.append([(float(x), float((a + b) / 2)) for x, a, b in zip(run, top, bottom, strict=True)])
+    return read_chart((0, 0, w, h), labels, strokes, "px")
+
+
+def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbFigure]:
+    raw = card.part(f"p{n}")
+    if not raw or b"<figure " not in raw:
+        return []
+    page = card_pages(raw)[0]
+    if page.get("data-blocked") == "1":
+        return []
+    width, height = float(page.attrib["data-width"]), float(page.attrib["data-height"])
+    whole = _page_visual_asset(page) is not None
+    captions = [e.text for e in page.iter() if e.get("data-text") and e.text and _CAPTION.match(e.text)]
+    results = []
+    for i, figure in enumerate(page.findall("figure"), 1):
+        fid = f"fig-{n}-{i}"
+        if requested and requested != fid:
+            continue
+        box = pdf_rect(figure.attrib["data-box"], width, height)
+        if not box:
+            continue
+        source = "page" if whole else "vector" if figure.get("data-vector") else "raster"
+        regions = []
+        chart = figure.get("data-chart")
+        data = KbChartData.model_validate_json(chart) if chart else None
+        if whole or (requested and not data):
+            section = card_pages(card.html(n, visual=True))[0]
+            with Image.open(io.BytesIO(render_card_section(section, n))) as picture:
+                if whole:
+                    regions = _layout(picture)
+                if requested:
+                    w, h = picture.size
+                    crop = picture.crop((box.x * w, box.y * h, (box.x + box.w) * w, (box.y + box.h) * h))
+                    data = _raster_data(crop, n)
+        results.append(
+            KbFigure(
+                id=fid,
+                page=n,
+                rect=box,
+                caption=captions[i - 1] if i <= len(captions) else None,
+                source=source,
+                regions=regions,
+                data=data,
+            )
+        )
+    return results
+
+
+def list_figures(sources: SourceService, material_id: str) -> KbFigures:
+    record = sources.kb.material_repo.get(material_id)
+    if not record:
+        raise NotFound("Material not found.")
+    if not is_stored_card(record):
+        return KbFigures(figures=[])
+    with open_card(sources.kb, record) as card:
+        return KbFigures(figures=[f for n in range(1, card.pages + 1) for f in _on_page(card, n)])
+
+
+def read_figure(sources: SourceService, material_id: str, figure_id: str) -> KbFigure:
+    record = sources.kb.material_repo.get(material_id)
+    match = re.fullmatch(r"fig-([1-9]\d{0,7})-([1-9]\d{0,3})", figure_id)
+    if record and is_stored_card(record) and match:
+        with open_card(sources.kb, record) as card:
+            if found := _on_page(card, int(match[1]), figure_id):
+                return found[0]
+    raise NotFound("Figure not found.")

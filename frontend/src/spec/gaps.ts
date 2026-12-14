@@ -8,42 +8,7 @@
 import type { KbEndpoints, KbRoute } from '../api/kb/types.gen';
 import type { BridgeApi } from '../api/bridge';
 
-type None = Record<string, never>;
-type Endpoint<P, Q, B, R, S extends number = 200> = { path: P; query: Q; body: B; response: R; status: S };
-type Mat = { material_id: string };
-type MatAnd<K extends string> = Mat & Record<K, string>;
-
-/** Fractions of the page, slide, image or video frame: 0 ≤ x, y, w, h ≤ 1. */
-export interface SpecRect { x: number; y: number; w: number; h: number }
-
-// G06 · figures in documents ----------------------------------------------------------------------------------
-export interface SpecAxis {
-  label: string | null; scale: 'linear' | 'log' | 'category'; min: number | null; max: number | null;
-  ticks: Array<{ value: number | string; label: string }>;
-}
-/** How a value is known: read from the PDF's own drawing, printed on the chart, or measured from pixels (± error). */
-export interface SpecPoint { x: number | string; y: number; how: 'drawing' | 'printed' | 'measured'; error: number | null }
-/** Redrawn marks laid over the original; the interface draws "Redrawn" only when `passed`. */
-export interface SpecCheck { passed: boolean; max_offset: number; unit: 'pt' | 'px'; marks: number }
-export interface SpecChartData {
-  chart: 'line' | 'bar' | 'scatter'; x: SpecAxis; y: SpecAxis;
-  series: Array<{ name: string; points: Array<SpecPoint> }>; check: SpecCheck;
-}
-export interface SpecPageRegion { kind: 'chart' | 'table' | 'picture' | 'text'; rect: SpecRect; label: string | null }
-export interface SpecFigure {
-  id: string; page: number; rect: SpecRect; caption: string | null;
-  /** `page`: the whole page was kept as one picture; `regions` then says what was found on it. */
-  source: 'vector' | 'raster' | 'page';
-  regions: Array<SpecPageRegion>;
-  data: SpecChartData | null;
-}
-
-export interface SpecGapEndpoints {
-
-  'GET /kb/materials/{material_id}/figures': Endpoint<Mat, None, never, { figures: Array<SpecFigure> }>;
-  'POST /kb/materials/{material_id}/figures/{figure_id}/read': Endpoint<MatAnd<'figure_id'>, None, never, SpecFigure>;
-
-}
+export interface SpecGapEndpoints {}
 export type GapRoute = keyof SpecGapEndpoints;
 
 /** Main-process work the renderer calls through `window.skaz`. */
@@ -59,10 +24,7 @@ export interface Gap {
   main?: string;
 }
 
-export const GAPS = {
-  G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
-    routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },
-} as const satisfies Record<string, Gap>;
+export const GAPS = {} as const satisfies Record<string, Gap>;
 export type GapId = keyof typeof GAPS;
 
 // Every contract route belongs to exactly one gap.

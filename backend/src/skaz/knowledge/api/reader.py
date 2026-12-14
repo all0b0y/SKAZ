@@ -5,11 +5,21 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request
 from pydantic.json_schema import SkipJsonSchema
 
-from ..sources import pages, reader, regions
+from ..sources import figures, pages, reader, regions
 from .deps import KbDep, kb_call
 from .sources import get_sources
 
 router = APIRouter(prefix="/kb/materials/{material_id}", tags=["kb"])
+
+
+@router.get("/figures")
+async def list_figures(request: Request, material_id: str) -> figures.KbFigures:
+    return await kb_call(figures.list_figures, get_sources(request), material_id)
+
+
+@router.post("/figures/{figure_id}/read")
+async def read_figure(request: Request, material_id: str, figure_id: str) -> figures.KbFigure:
+    return await kb_call(figures.read_figure, get_sources(request), material_id, figure_id)
 
 
 @router.get("/text-regions")

@@ -55,6 +55,7 @@ export interface FakeWorld {
   bookmarks?: Array<KbBookmark>;
   paperPages?: Record<string, Array<KbEndpoints['GET /kb/materials/{material_id}/pages/{page}']['response']>>;
   presentations?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/slides']['response']>;
+  figures?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/figures']['response']['figures']>;
   textRegions?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/text-regions']['response']>;
   displays?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/display']['response']>;
   annotations?: KbEndpoints['GET /kb/materials/{material_id}/annotations']['response']['annotations'];
@@ -1341,6 +1342,12 @@ const ROUTES: FakeRoutes = {
     const page = w.paperPages?.[m.id]?.find((p) => p.page === Number(path.page));
     return page ?? fail(404, 'No page image available.');
   }],
+  'GET /kb/materials/{material_id}/figures': [200, (w, { path }) => ({
+    figures: w.figures?.[findMaterial(w, path.material_id).id] ?? [],
+  })],
+  'POST /kb/materials/{material_id}/figures/{figure_id}/read': [200, (w, { path }) =>
+    w.figures?.[findMaterial(w, path.material_id).id]?.find((item) => item.id === path.figure_id)
+      ?? fail(404, 'Figure not found.')],
   'GET /kb/materials/{material_id}/text-regions': [200, (w, { path, query }) => {
     const m = findMaterial(w, path.material_id);
     const data = w.textRegions?.[m.id] ?? { engine: 'pdf', regions: [] };

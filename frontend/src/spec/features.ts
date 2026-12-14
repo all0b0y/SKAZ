@@ -30,7 +30,6 @@ export interface Feature {
 }
 
 const r = (route: KbRoute): Need => ({ route });
-const g = (gap: GapId): Need => ({ gap });
 const VIEW: Need = { local: 'view' };
 const PREF: Need = { local: 'pref' };
 const CLIP: Need = { local: 'clipboard' };
@@ -193,7 +192,8 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [r('GET /kb/materials/{material_id}/display'), r('GET /kb/materials/{material_id}/text-regions')] },
   { id: 'media.figures', screen: 'media', does: 'Figures: original, redrawn or compared; data with provenance; save; whole-page regions',
     acts: ['f52-view', 'f52-data', 'f52-csv', 'f52-save', 'f52-ask', 'f52-hits', 'f52-wsave', 'f52-wtext'],
-    mockup: 's=materials&m=m-murre&rd=paper&fig=fig2&fdata=1', needs: [g('G06'), ...SAVED_CLIPS, r('GET /kb/materials/{material_id}/pages/{page}'), CLIP] },
+    mockup: 's=materials&m=m-murre&rd=paper&fig=fig2&fdata=1', needs: [r('GET /kb/materials/{material_id}/figures'), r('POST /kb/materials/{material_id}/figures/{figure_id}/read'),
+      r('GET /kb/materials/{material_id}/text-regions'), ...SAVED_CLIPS, r('GET /kb/materials/{material_id}/pages/{page}'), CLIP] },
 
   // wiki -------------------------------------------------------------------------------------------------------
   { id: 'wiki.page', screen: 'wiki', does: 'Browse the wiki catalogue and read a page with its sources',

@@ -355,6 +355,14 @@ export interface KbAreaUpdate {
   pinned?: boolean | null;
 }
 
+export interface KbAxis {
+  label: string | null;
+  scale: "linear" | "log" | "category";
+  min: number | null;
+  max: number | null;
+  ticks: Array<KbTick>;
+}
+
 export interface KbBbPickerChanges {
   changes: Array<KbModelChange>;
   catalog?: Record<string, Array<string>>;
@@ -488,6 +496,28 @@ export interface KbChartBlock {
   unit: string | null;
   alt_label: string | null;
   bars: Array<KbChartBar>;
+}
+
+export interface KbChartCheck {
+  passed: boolean;
+  max_offset: number;
+  unit: "pt" | "px";
+  marks: number;
+}
+
+export interface KbChartData {
+  chart: "line" | "bar" | "scatter";
+  x: KbAxis;
+  y: KbAxis;
+  series: Array<KbSeries>;
+  check: KbChartCheck;
+}
+
+export interface KbChartPoint {
+  x: number | string;
+  y: number;
+  how: "drawing" | "printed" | "measured";
+  error: number | null;
 }
 
 export interface KbChat {
@@ -1059,6 +1089,20 @@ export interface KbFailure {
 export interface KbFavoriteModel {
   engine: "codex" | "claude_code" | "hermes" | "opencode";
   model: string;
+}
+
+export interface KbFigure {
+  id: string;
+  page: number;
+  rect: KbClipRect;
+  caption: string | null;
+  source: "vector" | "raster" | "page";
+  regions: Array<KbPageRegion>;
+  data: KbChartData | null;
+}
+
+export interface KbFigures {
+  figures: Array<KbFigure>;
 }
 
 export interface KbFilePart {
@@ -2129,6 +2173,12 @@ export interface KbPageRef {
   title: string;
 }
 
+export interface KbPageRegion {
+  kind: "chart" | "table" | "picture" | "text";
+  rect: KbClipRect;
+  label: string | null;
+}
+
 export interface KbPageRename {
   title: string;
 }
@@ -2695,6 +2745,11 @@ export interface KbSendTarget {
   effort?: string | null;
 }
 
+export interface KbSeries {
+  name: string;
+  points: Array<KbChartPoint>;
+}
+
 export interface KbSetToolActive {
   active: boolean;
 }
@@ -3133,6 +3188,11 @@ export interface KbThesis {
   text: string;
   label: "new" | "extends" | "contradicts" | "branch" | "covered";
   wiki_refs: Array<KbExplorePageRef>;
+}
+
+export interface KbTick {
+  value: number | string;
+  label: string;
 }
 
 export interface KbTimelineBlock {
@@ -4634,6 +4694,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbMaterialGuard;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/figures": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbFigures;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/figures/{figure_id}/read": {
+    path: { material_id: string; figure_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbFigure;
     status: 200;
   };
   "PUT /kb/materials/{material_id}/file": {

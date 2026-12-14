@@ -1,25 +1,13 @@
-"""Backend work the r052 interface needs (frontend/src/spec/gaps.ts), as tests that fail until it exists.
-
-Each test is strict-xfail: once its routes work it passes, strict mode turns that into a failure,
-and the gap has to be removed from gaps.ts together with the mark below. Shapes are checked by the
-TypeScript contract; these check behaviour the types cannot show.
-"""
+"""Browser-facing behaviour of the twelve r052 contracts."""
 
 from __future__ import annotations
 
 from typing import Any
 
 import httpx
-import pytest
 
 from skaz.knowledge.markdown.page import Block, Cite, PageDocument, PageMeta
 from skaz.knowledge.markdown.source import FragmentInput
-
-
-def gap(gid: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(
-        strict=True, reason=f"[gap:{gid}] not implemented yet; see frontend/src/spec/gaps.ts"
-    )
 
 
 def _routes(kb_app: Any, *routes: str) -> None:
@@ -133,7 +121,6 @@ async def test_text_regions_answer_for_any_material(kb_app: Any, kb_client: http
     assert (await kb_client.get(f"/kb/materials/{material_id}/text-regions?page=0")).status_code == 422
 
 
-@gap("G06")
 async def test_figures_answer_for_any_material(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
     material_id, _ = await _video(kb_app, kb_client)
     assert (await kb_client.get(f"/kb/materials/{material_id}/figures")).json() == {"figures": []}
