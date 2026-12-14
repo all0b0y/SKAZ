@@ -81,7 +81,7 @@
 .kb-recmenu__go { padding: var(--kb-sp-8) var(--kb-sp-8) var(--kb-sp-4); display: flex; }
 .kb-recmenu__go {
   border-top: 1px solid var(--kb-line);
-  gap: 12px;
+  gap: var(--kb-sp-12);
   align-items: center;
   justify-content: space-between;
 }
@@ -99,7 +99,7 @@
 .kb-capctl select {
   min-width: 0;
   max-width: 60%;
-  padding: 3px;
+  padding: var(--kb-sp-4);
   border: 1px solid var(--kb-line);
   border-radius: var(--kb-r-sm);
 }
@@ -107,8 +107,8 @@
   border-radius: var(--kb-r-pill);
   background: var(--kb-fill);
   color: var(--kb-on-fill);
-  gap: 2px;
-  padding-right: 6px;
+  gap: var(--kb-sp-2);
+  padding-right: var(--kb-sp-6);
 }
 .kb-capwrap .kb-cap {
   color: inherit;

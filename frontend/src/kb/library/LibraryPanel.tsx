@@ -339,7 +339,6 @@ function FolderView({ folderId }: { folderId: string }) {
         <span className="kb-row__text">All folders</span>
       </button>
       <h3 className="kb-subhead kb-subhead--folder" id="kb-folder-title">
-        <Icon name={folder?.system ? 'inbox' : 'folder'} size={14} />
         <span className="kb-subhead__text">{folder?.name ?? 'Folder'}</span>
       </h3>
       {folderId === 'fld-explore' && <>

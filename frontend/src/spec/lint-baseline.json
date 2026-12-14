@@ -1,12 +1,8 @@
 {
   "stub-import": {},
   "stub-marker": {},
-  "stub-handler": {
-    "frontend/src/kb/recording/LivePanel.tsx": 1
-  },
-  "icon-in-heading": {
-    "frontend/src/kb/library/LibraryPanel.tsx": 1
-  },
+  "stub-handler": {},
+  "icon-in-heading": {},
   "side-bar": {},
   "motion-unguarded": {
     "frontend/src/brand/LoadingTree.css": 1

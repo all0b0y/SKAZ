@@ -189,7 +189,7 @@ function LiveTranscript({ materialId, sessionId }: { materialId: string; session
             )}
             {material && (count > 0 || growth > 0) && (
               <Transcript material={material} corrections={[]} view={material.translation ? view : 'original'} sideBySide={false}
-                target={{ seg: null, quote: null }} onCorrectionChanged={() => undefined} live={extra} />
+                target={{ seg: null, quote: null }} onCorrectionChanged={reload} live={extra} />
             )}
           </article>
         )}
