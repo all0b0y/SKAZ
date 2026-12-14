@@ -328,3 +328,26 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     expect(within(side).getByRole('heading', { name: 'Recently opened' })).toBeInTheDocument();
   });
 });
+
+it('[feature:wiki.note] edits my note below the sources, cancelling or saving without touching the page', async () => {
+  const user = userEvent.setup();
+  const { doc, fake } = await openPage('p-entropy');
+  const edit = await within(doc).findByRole('button', { name: 'Edit my note' });
+  await user.click(edit);
+  const box = within(doc).getByRole('textbox', { name: 'My note' });
+  expect(box).toHaveFocus();
+  expect(box).toHaveValue('The physics exam asks for the derivation through microstates — revise lecture 7.');
+  const sources = within(doc).getByRole('group', { name: 'Sources' });
+  expect(sources.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await user.clear(box);
+  await user.keyboard('Different{Escape}');
+  expect(within(doc).getByText(/The physics exam asks/)).toBeVisible();
+  expect(fake.calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+  await user.click(edit);
+  const next = within(doc).getByRole('textbox', { name: 'My note' });
+  await user.clear(next);
+  await user.keyboard('Ask in the seminar.{Control>}{Enter}{/Control}');
+  expect(await within(doc).findByText('Ask in the seminar.')).toBeVisible();
+  expect(within(doc).getByText(/A measure of disorder/)).toBeVisible();
+  expect(fake.calls.filter((c) => c.method === 'PUT').map((c) => c.path)).toEqual(['/kb/wiki/pages/p-entropy/blocks/b7']);
+});

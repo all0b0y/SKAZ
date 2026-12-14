@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DeckPage, TestPage } from '../study/DeckPage';
 import { NewDeck } from '../study/NewDeck';
 import { useMakeStudy } from '../study/makeFrom';
@@ -112,17 +112,26 @@ function RecheckFailed({ failure, onRetry, onDismiss }: { failure: RecheckFailur
   );
 }
 
-function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck }: {
+function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck, noteLabel }: {
+  noteLabel?: string;
   initial: string;
   agentBlock: boolean;
   onSave: (text: string) => Promise<string | null>;
   onCancel: () => void;
   onRecheck?: () => void;
 }) {
+  const inputId = useId();
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!noteLabel || !input.current) { return; }
+    input.current.setSelectionRange(initial.length, initial.length);
+    input.current.scrollIntoView?.({ block: 'center' });
+  }, [initial, noteLabel]);
   const [text, setText] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const save = async () => {
+    if (busy) { return; }
     if (!text.trim()) { setError('Write something or cancel.'); return; }
     setBusy(true);
     const result = await onSave(text.trim());
@@ -133,15 +142,18 @@ function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck }: {
   };
   return (
     <div className="kb-edbox">
-      <label className="kb-visually-hidden" htmlFor="kb-block-editor">Block text</label>
+      <label className="kb-visually-hidden" htmlFor={inputId}>{noteLabel ?? 'Block text'}</label>
       <textarea
-        id="kb-block-editor"
+        id={inputId}
+        ref={input}
+        disabled={busy}
+        placeholder={noteLabel ? 'What you want to remember about this page, in your words' : undefined}
         className="kb-edbox__text"
         value={text}
-        rows={Math.min(10, Math.max(3, Math.ceil(text.length / 60)))}
+        rows={Math.min(10, Math.max(noteLabel ? 5 : 3, Math.ceil(text.length / 60)))}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); }
         }}
         autoFocus
@@ -153,7 +165,7 @@ function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck }: {
           {agentBlock ? 'The edited block becomes yours — the agent won’t rewrite it.' : 'Your note is never changed by the agent.'}
         </span>
         <span className="kb-head__spacer" />
-        <Button size="sm" variant="quiet" onClick={onCancel}>Cancel</Button>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button size="sm" variant="fill" busy={busy} onClick={() => void save()}>Save</Button>
       </div>
       {error && <p className="kb-inline-error" role="alert">{error}</p>}
@@ -269,12 +281,16 @@ function Block({ pageId, block, label, actions }: { pageId: string; block: KbBlo
 function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
   page: KbPage;
   actions: BlockActions;
-  noteOpen: boolean;
-  setNoteOpen: (open: boolean) => void;
+  noteOpen: 'new' | 'edit' | null;
+  setNoteOpen: (open: 'new' | 'edit' | null) => void;
   addNote: (text: string) => Promise<string | null>;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const sections = groupSections(page.blocks);
+  const mine = page.blocks.filter((b) => b.kind === 'user_note' && b.owner === 'user');
+  const latest = mine.at(-1);
+  const editing = noteOpen === 'edit' ? latest : undefined;
+  const noteTitle = page.kind === 'note' ? 'Your note' : 'My note';
+  const sections = groupSections(page.blocks.filter((b) => b !== editing));
   // Numbers follow the reading order of the whole page, collapsed sections included.
   const sources = useMemo(() => indexSources(groupSections(page.blocks).flatMap((s) => s.blocks.flatMap((b) => b.citations))), [page.blocks]);
   const toggle = (key: string) => setCollapsed((s) => {
@@ -286,6 +302,36 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
     }
     return next;
   });
+  const sectionView = (section: (typeof sections)[number]) => {
+    const open = !collapsed.has(section.key);
+    const title = section.title ?? (section.kind ? CLAIM_LABEL[section.kind] : 'Summary');
+    const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
+    return (
+      <section key={section.key} className={`kb-psec${section.kind ? ` kb-psec--${section.kind}` : ''}`} aria-labelledby={headId}>
+        <div className="kb-psec__head">
+          <h3 id={headId}>
+            <button type="button" className="kb-psec__toggle" aria-expanded={open} onClick={() => toggle(section.key)}>
+              <span className="kb-psec__title">{title}</span>
+            </button>
+          </h3>
+          {section.kind && (namesItsKind(section)
+            ? <Icon name={CLAIM_ICON[section.kind]} size={13} className="kb-psec__kind" />
+            : <ClaimLabel kind={section.kind} />)}
+          {!noteOpen && latest && section.blocks.includes(latest) && (
+            <Button size="sm" variant="outline" onClick={() => setNoteOpen('edit')}>Edit</Button>
+          )}
+          <Icon name="chevronDown" size={13} className={`kb-psec__chev${open ? '' : ' is-closed'}`} />
+        </div>
+        {open && (
+          <div className="kb-psec__body">
+            {section.blocks.map((b) => (
+              <Block key={b.id} pageId={page.id} block={b} label={section.kind === null && b.kind !== 'from_source' && !isNavigation(b)} actions={actions} />
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
   return (
     <>
       {page.is_analysis_source_forbidden && (
@@ -300,49 +346,38 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
       <SourcesProvider index={sources}>
         {page.kind === 'concept' && <PageClaims blocks={page.blocks} />}
         <PageFreshnessProvider pageId={page.id}>
-        {sections.map((section) => {
-          const open = !collapsed.has(section.key);
-          const title = section.title ?? (section.kind ? CLAIM_LABEL[section.kind] : 'Summary');
-          const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
-          return (
-            <section key={section.key} className={`kb-psec${section.kind ? ` kb-psec--${section.kind}` : ''}`} aria-labelledby={headId}>
-              <div className="kb-psec__head">
-                <h3 id={headId}>
-                  <button type="button" className="kb-psec__toggle" aria-expanded={open} onClick={() => toggle(section.key)}>
-                    <span className="kb-psec__title">{title}</span>
-                  </button>
-                </h3>
-                {section.kind && (namesItsKind(section)
-                  ? <Icon name={CLAIM_ICON[section.kind]} size={13} className="kb-psec__kind" />
-                  : <ClaimLabel kind={section.kind} />)}
-                <Icon name="chevronDown" size={13} className={`kb-psec__chev${open ? '' : ' is-closed'}`} />
-              </div>
-              {open && (
-                <div className="kb-psec__body">
-                  {section.blocks.map((b) => (
-                    <Block key={b.id} pageId={page.id} block={b} label={section.kind === null && b.kind !== 'from_source' && !isNavigation(b)} actions={actions} />
-                  ))}
-                </div>
-              )}
-            </section>
-          );
-        })}
+          {sections.filter((section) => section.kind !== 'user_note').map(sectionView)}
+          <SourcesRow index={sources} />
+          {sections.filter((section) => section.kind === 'user_note').map(sectionView)}
         </PageFreshnessProvider>
       </SourcesProvider>
+      {!latest && !noteOpen && (
+        <section className="kb-psec kb-psec--user_note" aria-label={noteTitle}>
+          <div className="kb-psec__head">
+            <h3>{noteTitle}</h3>
+            <Button size="sm" variant="outline" onClick={() => setNoteOpen('edit')}>Write</Button>
+          </div>
+          <p className="kb-doc__meta">No note yet. A note here is yours and stays as you wrote it.</p>
+        </section>
+      )}
       {noteOpen && (
-        <section className="kb-psec kb-psec--user_note" aria-label="New note">
-          <h3 className="kb-psec__head"><span className="kb-psec__title">My note</span></h3>
-          <BlockEditor initial="" agentBlock={false} onCancel={() => setNoteOpen(false)}
+        <section className="kb-psec kb-psec--user_note" aria-label={editing ? noteTitle : 'New note'}>
+          <h3 className="kb-psec__head"><span className="kb-psec__title">{noteTitle}</span></h3>
+          <BlockEditor key={editing?.id ?? noteOpen} initial={editing?.text ?? ''} noteLabel={noteOpen === 'edit' ? noteTitle : undefined}
+            agentBlock={false} onCancel={() => setNoteOpen(null)}
             onSave={async (text) => {
-              const result = await addNote(text);
+              const result = editing ? await actions.edit(editing, text) : await addNote(text);
               if (!result) {
-                setNoteOpen(false);
+                setCollapsed((previous) => {
+                  const notes = groupSections(page.blocks).filter((section) => section.kind === 'user_note');
+                  return new Set([...previous].filter((key) => !notes.some((section) => section.key === key)));
+                });
+                setNoteOpen(null);
               }
               return result;
             }} />
         </section>
       )}
-      <SourcesRow index={sources} />
       {(page.related.length > 0 || page.mentioned_in.length > 0) && (
         <footer className="kb-pfoot">
           {page.related.length > 0 && (
@@ -384,7 +419,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteOpen, setNoteOpen] = useState<'new' | 'edit' | null>(null);
   const [jobs, setJobs] = useState<Record<string, string>>({});
   const [failures, setFailures] = useState<Record<string, RecheckFailure>>({});
   const closeDoc = useUi((s) => s.closeDoc);
@@ -491,8 +526,8 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
             <IconButton icon="chats" label="Ask about page" disabled={!page}
               onClick={() => page && askAbout({ type: 'page', id: page.id, title: page.title })} />
             {page?.kind !== 'deck' && page?.kind !== 'test' && (
-              <IconButton icon="newChat" label="My note" disabled={!page} aria-pressed={noteOpen}
-                onClick={() => setNoteOpen(true)} />
+              <IconButton icon="newChat" label="My note" disabled={!page} aria-pressed={!!noteOpen}
+                onClick={() => setNoteOpen('new')} />
             )}
           </>
         )}
@@ -553,6 +588,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                 <div className="kb-wpage-actions">
                   <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
                   <IconButton label="New deck" icon="deck" onClick={() => setCreatingDeck(true)} />
+                  <Button size="sm" variant="outline" icon="pencil" onClick={() => setNoteOpen('edit')}>Edit my note</Button>
                   {creatingDeck && <NewDeck initial={[page]} onClose={() => setCreatingDeck(false)} />}
                 </div>
               )}

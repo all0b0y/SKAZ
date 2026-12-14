@@ -29,3 +29,13 @@
   .kb-wglance :is(th, td) { padding: var(--kb-sp-4) 0; }
   .kb-wglance :is(th, td:first-of-type) { grid-column: 1 / -1; }
 }
+
+.kb-page .kb-psec--user_note { border-top: 1px solid var(--kb-line); padding-top: var(--kb-sp-16); }
+.kb-page .kb-psec--user_note .kb-psec__head > button { margin-inline-start: auto; }
+.kb-psec--user_note .kb-edbox__text {
+  background: var(--kb-pane);
+  border-color: var(--kb-muted);
+  padding: var(--kb-sp-12);
+  font-size: var(--reading-prose);
+  line-height: 1.55;
+}
