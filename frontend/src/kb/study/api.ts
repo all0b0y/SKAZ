@@ -3,7 +3,7 @@
 // back into the chat in place (the chat's `part_update` events say the same everywhere else).
 
 import type {
-  KbDeckRequest, KbDeckStudy, KbDeckStudyResult, KbDeckView, KbStudyAnswerIn, KbStudyCard, KbStudyLibrary, KbStudyMarkIn,
+  KbStudyReviewStart, KbDeckRequest, KbDeckStudy, KbDeckStudyResult, KbDeckView, KbStudyAnswerIn, KbStudyCard, KbStudyLibrary, KbStudyMarkIn,
   KbStudyMove, KbStudyOption, KbStudyPart, KbStudyQuestion, KbStudySettings,
 } from '../../api/kb/types.gen';
 import type { KbClient } from '../api/client';
@@ -97,6 +97,8 @@ export const studyApi = {
   deck: (c: KbClient, pageId: string): Promise<KbDeckView> => c.call('GET /kb/study/decks/{page_id}', { path: { page_id: pageId } }),
   markDeck: (c: KbClient, pageId: string, itemIds: Array<string>, mark: StudyMark): Promise<KbDeckView> =>
     c.call('POST /kb/study/decks/{page_id}/marks', { path: { page_id: pageId }, body: { item_ids: itemIds, mark } }),
+  overview: (c: KbClient) => c.call('GET /kb/study/overview'),
+  review: (c: KbClient, body: KbStudyReviewStart) => c.call('POST /kb/study/review', { body }),
   studyDeck: (c: KbClient, pageId: string, body: KbDeckStudy): Promise<KbDeckStudyResult> =>
     c.call('POST /kb/study/decks/{page_id}/study', { path: { page_id: pageId }, body }),
   /** N4-7, N4-8: saved decks and tests apart from the wiki's pages, with what is archived. */
@@ -109,8 +111,8 @@ export const studyApi = {
   keep: (c: KbClient, pageId: string) => c.call('POST /kb/study-library/{page_id}/keep', { path: { page_id: pageId } }),
   deleteWarning: (c: KbClient, pageId: string) => c.call('GET /kb/study-library/{page_id}/delete-warning', { path: { page_id: pageId } }),
   settings: (c: KbClient): Promise<KbStudySettings> => c.call('GET /kb/study/settings'),
-  setSettings: (c: KbClient, newPerDay: number): Promise<KbStudySettings> =>
-    c.call('PATCH /kb/study/settings', { body: { new_per_day: newPerDay } }),
+  setSettings: (c: KbClient, newPerDay: number, examDate?: string | null): Promise<KbStudySettings> =>
+    c.call('PATCH /kb/study/settings', { body: { new_per_day: newPerDay, ...(examDate !== undefined && { exam_date: examDate }) } }),
 };
 
 /** "Flashcards" / "Test": what the block is, in words. */

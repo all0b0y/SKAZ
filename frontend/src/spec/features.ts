@@ -222,7 +222,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
   { id: 'study.cards', screen: 'study', does: 'Review cards: flip, grade, hint, just five, ask about a card',
     acts: ['sm-show', 'sm-grade', 'sm-deck', 'sm-review', 'sm-src', 'sm-close', 'sm-ask', 'sm-ask-card', 's50-flip', 's50-grade', 's50-hint', 's50-five'],
     mockup: 's=study&rvflip=1',
-    needs: [r('GET /kb/study-library'), r('GET /kb/study/decks/{page_id}'), r('POST /kb/study/decks/{page_id}/study'),
+    needs: [r('GET /kb/study/overview'), r('POST /kb/study/review'), r('GET /kb/study-library'), r('GET /kb/study/decks/{page_id}'), r('POST /kb/study/decks/{page_id}/study'),
       r('POST /kb/study/{block_id}/grade'), r('POST /kb/chats'),
       r('GET /kb/study-library/counts'), r('GET /kb/study-library/section'),
       r('POST /kb/study-library/{page_id}/archive'), r('POST /kb/study-library/{page_id}/unarchive'),

@@ -5,6 +5,7 @@
 
 import type { KbChat, KbMessage, KbStudyPart, KbStudyQuestion, KbStudyResponse, KbStudyReview } from '../../api/kb/types.gen';
 import type { FakeRoutes, FakeWorld } from './fakeKb';
+import { recordStudyGrade } from './fakeStudyOverview';
 
 type Status = NonNullable<KbStudyResponse['status']>;
 interface StudyScore {
@@ -129,11 +130,7 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
       const pass = passes.get(part) ?? { again: [], known: [], thrown: [] };
       const grade = (id: string, g: 'good' | 'again') => {
         const card = part.cards.find((c) => c.id === id) ?? fail(404, 'This card is not in the deck.');
-        card.graded = g;
-        if (!card.marked_hard) {
-          card.group = 'learning';
-        }
-        card.state = 'learning';
+        recordStudyGrade(w, card, part.mode, g);
       };
       let next = queue;
       if (body.action === 'restart') {

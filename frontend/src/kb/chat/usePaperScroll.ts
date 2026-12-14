@@ -33,16 +33,16 @@ export function usePaperScroll(scope: RefObject<HTMLElement | null>, scroll: Ref
     sc.addEventListener('scroll', update);
     dock?.addEventListener('pointerdown', expand);
     dock?.addEventListener('focusin', expand);
-    const observer = new ResizeObserver(() => {
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (dock) { ch.style.setProperty('--dock-h', dock.offsetHeight + 'px'); }
       update();
     });
-    if (dock) { observer.observe(dock); }
-    observer.observe(sc);
-    if (sc.firstElementChild) { observer.observe(sc.firstElementChild); }
+    if (dock) { observer?.observe(dock); }
+    observer?.observe(sc);
+    if (sc.firstElementChild) { observer?.observe(sc.firstElementChild); }
     update();
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       sc.removeEventListener('scroll', update);
       events.forEach(name => sc.removeEventListener(name, input));
       dock?.removeEventListener('pointerdown', expand);

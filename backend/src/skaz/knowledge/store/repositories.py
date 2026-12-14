@@ -226,6 +226,12 @@ class MaterialRepository:
             row = connection.execute(f"{self._SELECT} WHERE m.id = ?", (material_id,)).fetchone()
         return _material(row) if row else None
 
+    def titles(self, ids: list[str]) -> dict[str, str]:
+        with self.db.read() as connection:
+            return {row["id"]: row["title"] for marks, batch in _id_batches(connection, ids)
+                    for row in connection.execute(f"SELECT id, title FROM materials WHERE id IN ({marks})",
+                                                  batch)}
+
     def fragments(self, material_id: str) -> list[FragmentRecord]:
         with self.db.read() as connection:
             rows = connection.execute(

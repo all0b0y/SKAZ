@@ -2960,6 +2960,20 @@ export interface KbStudyCountIn {
   counted?: boolean;
 }
 
+export interface KbStudyDay {
+  day: string;
+  count: number;
+}
+
+export interface KbStudyDeckStats {
+  page_id: string;
+  cards: number;
+  due: number;
+  retention: KbStudyRetention;
+  next_due: string | null;
+  sources: Array<KbMaterialRef>;
+}
+
 /** What the manual delete's confirmation says goes along with the page. */
 export interface KbStudyDeleteWarning {
   text: string;
@@ -3038,6 +3052,17 @@ export interface KbStudyOption {
   text: string;
   origin: "source" | "agent";
   right?: boolean;
+}
+
+export interface KbStudyOverview {
+  ready: number;
+  due: number;
+  new: number;
+  week: Array<KbStudyDay>;
+  retention: KbStudyRetention;
+  weeks: Array<KbStudyWeek>;
+  forecast: Array<KbStudyDay>;
+  decks: Array<KbStudyDeckStats>;
 }
 
 /** A deck or test block in a chat (S5, W2): lives in one place — the chat, beside it, or its window. */
@@ -3137,12 +3162,24 @@ export interface KbStudyRetake {
   mistakes_only?: boolean;
 }
 
+export interface KbStudyRetention {
+  value: number | null;
+  reviews: number;
+}
+
 /** The review of an open answer, kept in the attempt: shown again without asking the agent again. */
 export interface KbStudyReview {
   ideas: Array<KbStudyIdeaReview>;
   model_answer: Array<KbStudyModelPiece>;
   also_right: Array<KbStudyAlsoRight>;
   comment: string | null;
+}
+
+export interface KbStudyReviewStart {
+  page_ids?: Array<string> | null;
+  mode?: "due" | "new" | "hard" | "quick10" | "all";
+  limit?: number | null;
+  chat_id?: string | null;
 }
 
 /** The block's last row (S6): "<Agent> wants to create <path> · Deny · Save to wiki" and what happened. */
@@ -3158,10 +3195,12 @@ export interface KbStudySaveIn {
 
 export interface KbStudySettings {
   new_per_day: number;
+  exam_date: string | null;
 }
 
 export interface KbStudySettingsPatch {
   new_per_day: number;
+  exam_date?: string | null;
 }
 
 export interface KbStudyShelfEntry {
@@ -3192,6 +3231,12 @@ export interface KbStudyUnclearItem {
 export interface KbStudyUnclearList {
   items: Array<KbStudyUnclearItem>;
   scope: "folders" | "library" | "page";
+}
+
+export interface KbStudyWeek {
+  start: string;
+  value: number | null;
+  reviews: number;
 }
 
 /** What a click on a notification opens. */
@@ -5511,6 +5556,20 @@ export interface KbEndpoints {
     path: { page_id: string };
     query: Record<string, never>;
     body: KbDeckStudy;
+    response: KbDeckStudyResult;
+    status: 200;
+  };
+  "GET /kb/study/overview": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbStudyOverview;
+    status: 200;
+  };
+  "POST /kb/study/review": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbStudyReviewStart;
     response: KbDeckStudyResult;
     status: 200;
   };

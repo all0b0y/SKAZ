@@ -79,7 +79,9 @@ describe('Study section in the rail and side panel', () => {
     await user.click(home.getByRole('button', { name: 'Just 5 cards' }));
     await waitFor(() => expect(services.ui.getState().right?.kind).toBe('study'));
     expect(services.ui.getState().docExpanded).toBe(true);
-    expect(fake.calls.some(req => req.path === '/kb/study/decks/p-deck/study' && req.method === 'POST')).toBe(true);
+    expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/study/review', method: 'POST', body: { mode: 'due', limit: 5 },
+    }));
     await user.click(rail.getByRole('button', { name: /^Chats/ }));
     expect(services.ui.getState().center).toBe('chat');
     expect(services.ui.getState().docExpanded).toBe(false);

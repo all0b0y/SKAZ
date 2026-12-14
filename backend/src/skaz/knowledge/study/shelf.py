@@ -15,7 +15,7 @@ archives on its day even in a session that never rescans.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -232,8 +232,18 @@ class StudyShelf:
     def opened(self, page_id: str) -> ShelfEntry:
         """The user opened it: the days start again, and an archived one is back in the lists."""
         self._page(page_id)
-        self._set(page_id, opened_at=_stamp(self._clock()), archived_at=None, archived_by=None)
+        self.opened_many([page_id])
         return self.entry(page_id)
+
+    def opened_many(self, page_ids: Sequence[str]) -> None:
+        """Record one pass through known pages without sweeping the shelf once per deck."""
+        stamp = _stamp(self._clock())
+        with self.db.write() as connection:
+            connection.executemany(
+                "INSERT INTO study_shelf(page_id,opened_at) VALUES (?,?) ON CONFLICT(page_id) DO UPDATE "
+                "SET opened_at=excluded.opened_at, archived_at=NULL, archived_by=NULL",
+                [(page_id, stamp) for page_id in page_ids],
+            )
 
     def archive(self, page_id: str) -> ShelfEntry:
         self._page(page_id)

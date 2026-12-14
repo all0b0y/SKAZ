@@ -27,6 +27,8 @@ import { isAgentBasis, isRightOption } from '../study/api';
 import { meRoutes } from './fakeMe';
 import type { FakeMe } from './fakeMe';
 import { defaultReview, finishRatedCard, p3StudyRoutes, scoreOf } from './fakeStudyP3';
+import { activeDecks, recordStudyGrade, studyOverview, studyPick } from './fakeStudyOverview';
+import type { FakeStudyReview } from './fakeStudyOverview';
 import { studyShelfRoutes } from './fakeStudyShelf';
 import type { FakeShelfRow } from './fakeStudyShelf';
 import { applyFakeChatRules, searchRulesRoutes } from './fakeSearchRules';
@@ -154,6 +156,8 @@ export interface FakeWorld {
   studyShelf?: Record<string, FakeShelfRow>;
   /** 0.3.1 S: new cards per day and folder (absent = 20, the backend's default). */
   studyNewPerDay?: number;
+  studyExamDate?: string | null;
+  studyReviews?: Array<FakeStudyReview>;
   /** 0.3.1 S: what the agent says of an open answer (absent = "partly"); `hold` keeps it checking. */
   judge?: { verdict: 'right' | 'partly' | 'wrong'; missing: string; comment: string; hold?: boolean; checked_by?: string };
   /** P3-a: the agent's review of an open answer (absent with `judge` absent = `defaultReview`). */
@@ -752,13 +756,11 @@ function studyChanged(w: FakeWorld, found: FakeStudy): KbStudyPart {
   return structuredClone(found.part);
 }
 
-const GRADE_GROUP = { again: 'learning', hard: 'learning', good: 'learning', easy: 'known' } as const;
-
 function studyCardsOf(w: FakeWorld, pageId: string): Array<KbStudyCard> {
   return w.decks?.[pageId]?.cards ?? fail(404, 'This page is not a deck.');
 }
 
-function markCards(cards: Array<KbStudyCard>, ids: Array<string>, mark: string): void {
+function markCards(w: FakeWorld, cards: Array<KbStudyCard>, ids: Array<string>, mark: string): void {
   for (const c of cards) {
     if (!ids.includes(c.id)) {
       continue;
@@ -769,7 +771,7 @@ function markCards(cards: Array<KbStudyCard>, ids: Array<string>, mark: string):
     }
     if (mark === 'hard') { c.marked_hard = true; c.group = 'hard'; }
     if (mark === 'unhard') { c.marked_hard = false; c.group = c.state === 'new' ? 'new' : 'learning'; }
-    if (mark === 'known') { c.marked_hard = false; c.group = 'known'; c.state = 'review'; }
+    if (mark === 'known') { recordStudyGrade(w, c, 'mark', 'easy'); }
     if (mark === 'unclear' || mark === 'clear') { c.unclear = mark === 'unclear'; } // P3-b: never FSRS
   }
 }
@@ -782,6 +784,7 @@ function deckView(w: FakeWorld, pageId: string): KbDeckView {
     counts[c.group] += 1;
   }
   deck.groups = counts;
+  deck.due = deck.cards.filter(c => !c.suspended && c.due && Date.parse(c.due) <= Date.parse(stamp(w))).length;
   deck.unclear = deck.cards.filter((c) => c.unclear).length;
   return structuredClone(deck);
 }
@@ -929,6 +932,63 @@ function deckPreview(w: FakeWorld, request: KbDeckRequest): KbDeckPreview {
   return { title: candidate, cards };
 }
 
+// A limited review is a fresh pass. Opening a saved deck may resume only a regular pass.
+const shortPasses = new WeakSet<KbStudyPart>();
+
+function openSavedStudy(w: FakeWorld, ids: Array<string>, mode: KbStudyPart['mode'],
+  options: { review?: boolean; limit?: number | null; cardIds?: Array<string> | null }) {
+  const pageId = ids.length === 1 ? ids[0] ?? null : null;
+  const testPage = w.pages.find(p => p.id === pageId && p.kind === 'test');
+  const deck = pageId ? w.decks?.[pageId] : undefined;
+  if (!testPage && !deck && pageId) { return fail(404, 'Deck or test not found.'); }
+  // Blocks live in SKAZ's own hidden thread and never in the open chat.
+  let chat = w.chats.find(c => c.id === WIKI_STUDY_CHAT);
+  if (!chat) {
+    chat = {
+      id: WIKI_STUDY_CHAT, title: 'Studied from the wiki', pinned: false, engine: 'codex', model: null, effort: null,
+      created_at: clock(w), updated_at: clock(w), last_preview: '', recording_material_id: null, folder_ids: [], state: 'idle', unread: false,
+      messages: [], cursor: 0,
+    };
+    w.chats.push(chat);
+    w.chatEvents[chat.id] = [];
+  }
+  for (const other of w.chats.flatMap(c => c.messages.flatMap(m => partsOf(m).filter(p => p.type === 'study')))) {
+    other.place = 'chat';
+  }
+  if (!options.review) {
+    const again = chat.messages.flatMap(m => partsOf(m)).reverse()
+      .find(p => p.type === 'study' && p.save.page_id === pageId && p.origin === 'show');
+    if (again?.type === 'study' && (testPage || (again.mode === mode && !options.cardIds
+      && !shortPasses.has(again) && again.position < again.total))) {
+      again.place = 'panel';
+      return { chat_id: chat.id, study: structuredClone(normalizeStudyPart(again)) };
+    }
+  }
+  const id = `st-${++w.seq}`;
+  const messageId = `${chat.id}-s${w.seq}`;
+  const title = testPage?.title ?? deck?.title ?? `${ids.length} decks`;
+  const questions = testPage ? savedTestQuestions(w, testPage) : [];
+  const picked = testPage ? { cards: [], held_back: 0 } : studyPick(w, ids, mode, options.cardIds);
+  const cards = structuredClone(picked.cards.slice(0, options.limit ?? undefined));
+  const groups = { new: 0, learning: 0, known: 0, hard: 0 };
+  for (const card of cards) {
+    groups[card.group]++;
+    card.graded = null;
+  }
+  const part = normalizeStudyPart({
+    type: 'study', id, kind: testPage ? 'test' : 'deck', title, engine: chat.engine, origin: 'show',
+    mode: testPage ? 'all' : mode, place: 'panel', position: 0, side: 'question',
+    total: cards.length + questions.length, cards, questions, groups, held_back: picked.held_back,
+    save: { status: 'saved', path: `Study/${testPage ? 'Tests' : 'Decks'}/${title}.md`, page_id: pageId },
+    result: null, chat_id: chat.id, message_id: messageId, unclear: [...cards, ...questions].filter(q => q.unclear).length,
+  });
+  if (options.limit !== undefined && options.limit !== null) { shortPasses.add(part); }
+  const message = chatMessage(messageId, (chat.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [part]);
+  chat.messages.push(message);
+  pushEvent(w, chat.id, { type: 'message', message_id: message.id, message: structuredClone(message) });
+  return { chat_id: chat.id, study: structuredClone(part) };
+}
+
 const STUDY_ROUTES: FakeRoutes = {
   'POST /kb/study/decks/preview': [200, (w, { body }) => deckPreview(w, body)],
   'POST /kb/study/decks': [202, (w, { body }) => {
@@ -942,82 +1002,45 @@ const STUDY_ROUTES: FakeRoutes = {
     w.pages.push({ id, title: preview.title, kind: 'deck', folders: [], aliases: [], sources: body.sources, language: 'en',
       original: null, blocks: cards.map((c) => block(c.id, 'from_source', 'Cards', c.question + '::' + c.answer)),
       related: [], mentioned_in: [], folder_names: [], updated_at: clock(w), is_analysis_source_forbidden: false });
-    (w.decks ??= {})[id] = { page_id: id, title: preview.title, cards, due: cards.length,
+    (w.decks ??= {})[id] = { page_id: id, title: preview.title, cards, due: 0,
       groups: { new: cards.length, learning: 0, known: 0, hard: 0 } };
     const job = newJob(w, 'deck', null, 'done', 'Done');
     job.progress.blocks_written = cards.length;
     return job;
   }],
-  'GET /kb/study/settings': [200, (w) => ({ new_per_day: w.studyNewPerDay ?? 20 })],
+  'GET /kb/study/settings': [200, (w) => ({ new_per_day: w.studyNewPerDay ?? 20, exam_date: w.studyExamDate ?? null })],
   'PATCH /kb/study/settings': [200, (w, { body }) => {
-    if (body.new_per_day < 0 || body.new_per_day > 9999) {
+    if (!Number.isInteger(body.new_per_day) || body.new_per_day < 0 || body.new_per_day > 9999) {
       fail(422, 'New cards per day is a number from 0 to 9999.');
     }
+    const exam = body.exam_date;
+    if (exam !== undefined) {
+      if (exam !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(exam) || !Number.isFinite(Date.parse(exam))
+        || new Date(exam).toISOString().slice(0, 10) !== exam)) {
+        fail(422, 'Choose a valid exam date.');
+      }
+      w.studyExamDate = exam;
+    }
     w.studyNewPerDay = body.new_per_day;
-    return { new_per_day: body.new_per_day };
+    return { new_per_day: body.new_per_day, exam_date: w.studyExamDate ?? null };
+  }],
+  'GET /kb/study/overview': [200, studyOverview],
+  'POST /kb/study/review': [200, (w, { body }) => {
+    const limit = body.limit;
+    if (limit !== undefined && limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 500)) {
+      fail(422, 'Choose between 1 and 500 cards.');
+    }
+    const ids = body.page_ids ? [...new Set(body.page_ids)] : activeDecks(w).map(d => d.page_id);
+    if (!ids.length || ids.some(id => !w.decks?.[id])) { return fail(404, 'Deck not found.'); }
+    return openSavedStudy(w, ids, body.mode ?? 'due', { limit, review: true });
   }],
   'GET /kb/study/decks/{page_id}': [200, (w, { path }) => deckView(w, path.page_id)],
   'POST /kb/study/decks/{page_id}/marks': [200, (w, { path, body }) => {
-    markCards(studyCardsOf(w, path.page_id), body.item_ids, body.mark);
+    markCards(w, studyCardsOf(w, path.page_id), body.item_ids, body.mark);
     return deckView(w, path.page_id);
   }],
-  'POST /kb/study/decks/{page_id}/study': [200, (w, { path, body }) => {
-    // Bug 1 (2026-10-26), as the backend: the block belongs to SKAZ's own wiki-study thread (never
-    // listed), not to the open chat; opened again, an unfinished one goes on where it stopped.
-    const testPage = !w.decks?.[path.page_id]
-      ? w.pages.find((p) => p.id === path.page_id && p.kind === 'test')
-      : undefined;
-    const deck = testPage ? null : deckView(w, path.page_id);
-    const mode = testPage ? 'all' : (body.mode ?? 'due');
-    let chat = w.chats.find((c) => c.id === WIKI_STUDY_CHAT);
-    if (!chat) {
-      chat = {
-        id: WIKI_STUDY_CHAT, title: 'Studied from the wiki', pinned: false, engine: 'codex', model: null, effort: null,
-        created_at: clock(w), updated_at: clock(w), last_preview: '', recording_material_id: null, folder_ids: [], state: 'idle', unread: false,
-        messages: [], cursor: 0,
-      };
-      w.chats.push(chat);
-      w.chatEvents[chat.id] = [];
-    }
-    for (const other of w.chats.flatMap((c) => c.messages.flatMap((m) => partsOf(m).filter((p) => p.type === 'study')))) {
-      if ((other).place !== 'chat') {
-        (other).place = 'chat';
-      }
-    }
-    const again = chat.messages.flatMap((m) => partsOf(m))
-      .find((p) => p.type === 'study' && p.save.page_id === path.page_id && p.origin === 'show'
-        && (testPage ? p.kind === 'test' : p.mode === mode && !body.card_ids && p.position < p.total));
-    if (again?.type === 'study') {
-      again.place = 'panel';
-      return { chat_id: chat.id, study: structuredClone(normalizeStudyPart(again)) };
-    }
-    const id = `st-${++w.seq}`;
-    const messageId = `${chat.id}-s${w.seq}`;
-    let part: KbStudyPart;
-    if (testPage) {
-      const questions = savedTestQuestions(w, testPage);
-      part = normalizeStudyPart({
-        type: 'study', id, kind: 'test', title: testPage.title, engine: chat.engine, origin: 'show', mode: 'all', place: 'panel',
-        position: 0, side: 'question', total: questions.length, cards: [], questions,
-        groups: { new: 0, learning: 0, known: 0, hard: 0 }, held_back: 0,
-        save: { status: 'saved', path: `Study/Tests/${testPage.title}.md`, page_id: path.page_id },
-        result: null, chat_id: chat.id, message_id: messageId, unclear: questions.filter((q) => q.unclear).length,
-      });
-    } else {
-      if (!deck) { return fail(404, 'Deck or test not found.'); }
-      const live = deck.cards.filter((c) => !c.suspended && (!body.card_ids || body.card_ids.includes(c.id)));
-      const cards = mode === 'hard' ? live.filter((c) => c.group === 'hard') : mode === 'new' ? live.filter((c) => c.group === 'new') : live;
-      part = normalizeStudyPart({
-        type: 'study', id, kind: 'deck', title: deck.title, engine: chat.engine, origin: 'show', mode, place: 'panel', position: 0, side: 'question',
-        total: cards.length, cards: structuredClone(cards), questions: [], groups: deck.groups, held_back: 0,
-        save: { status: 'saved', path: `Study/Decks/${deck.title}.md`, page_id: path.page_id }, result: null, chat_id: chat.id, message_id: messageId,
-      });
-    }
-    const message = chatMessage(messageId, (chat.messages.at(-1)?.seq ?? 0) + 1, 'system', clock(w), [part]);
-    chat.messages.push(message);
-    pushEvent(w, chat.id, { type: 'message', message_id: message.id, message: structuredClone(message) });
-    return { chat_id: chat.id, study: structuredClone(part) };
-  }],
+  'POST /kb/study/decks/{page_id}/study': [200, (w, { path, body }) =>
+    openSavedStudy(w, [path.page_id], body.mode ?? 'due', { cardIds: body.card_ids })],
   'GET /kb/study/{block_id}': [200, (w, { path }) => structuredClone(findStudy(w, path.block_id).part)],
   'PATCH /kb/study/{block_id}': [200, (w, { path, body }) => {
     const found = findStudy(w, path.block_id);
@@ -1050,17 +1073,13 @@ const STUDY_ROUTES: FakeRoutes = {
     const i = found.part.cards.findIndex((c) => c.id === body.item_id);
     const card = found.part.cards[i];
     if (!card) { return fail(404, 'This card is not in the block.'); }
-    card.graded = body.grade;
-    if (!card.marked_hard) {
-      card.group = GRADE_GROUP[body.grade];
-    }
-    card.state = body.grade === 'easy' ? 'review' : 'learning';
+    recordStudyGrade(w, card, found.part.mode, body.grade);
     finishRatedCard(found.part, card.id, body.grade === 'again');
     return studyChanged(w, found);
   }],
   'POST /kb/study/{block_id}/mark': [200, (w, { path, body }) => {
     const found = findStudy(w, path.block_id);
-    markCards(found.part.cards, body.item_ids, body.mark);
+    markCards(w, found.part.cards, body.item_ids, body.mark);
     if (body.mark === 'unclear' || body.mark === 'clear') {
       for (const q of found.part.questions) {
         if (body.item_ids.includes(q.id)) { q.unclear = body.mark === 'unclear';

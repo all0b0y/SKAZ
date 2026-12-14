@@ -1,4 +1,3 @@
-import { reviewed } from './reviews';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useReducedMotion } from 'motion/react';
@@ -56,7 +55,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   /** The block's key handler slot: keys reach the focused block, not this inner element. */
   registerKeys: (handler: (event: React.KeyboardEvent) => void) => () => void;
 }) {
-  const { client, library } = useServices();
+  const { client } = useServices();
   const openWith = useOpenChatWith();
   const stage = useRef<HTMLDivElement>(null);
   const focus = () => stage.current?.closest<HTMLElement>('[data-block-id]')?.focus({ preventScroll: true });
@@ -102,10 +101,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
         {transform:`translate(${dx*620}px, ${dy*420+30}px) rotate(${dx*16}deg) rotateY(180deg)`,opacity:0}],
         {duration:380,easing:'cubic-bezier(.4,0,.8,.4)'});
     }
-    const root = library.getState().library?.root;
-    void act(() => studyApi.grade(client, part.id, top.id, value)).then(ok=>{
-      if(ok && root){ reviewed(root, value!=='again'); }
-    });
+    void act(() => studyApi.grade(client, part.id, top.id, value));
   };
   const revealWord = () => {
     if (!back && !busy) { setRevealed((prev) => ({ card: first, count: Math.min(prev.count + 1, words.length) })); }

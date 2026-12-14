@@ -600,9 +600,9 @@ async def test_study_api_reads_grades_saves_and_settings(world: Any, kb_client: 
     assert moved["place"] == "window"
     saved = (await kb_client.post(f"/kb/study/{block.id}/save", json={"decision": "allow"})).json()
     assert saved["save"]["status"] == "saved" and saved["cards"][0]["page_id"] == saved["save"]["page_id"]
-    assert (await kb_client.get("/kb/study/settings")).json() == {"new_per_day": 20}
+    assert (await kb_client.get("/kb/study/settings")).json() == {"new_per_day": 20, "exam_date": None}
     changed = await kb_client.patch("/kb/study/settings", json={"new_per_day": 5})
-    assert changed.json() == {"new_per_day": 5}
+    assert changed.json() == {"new_per_day": 5, "exam_date": None}
     assert (await kb_client.patch("/kb/study/settings", json={"new_per_day": -2})).status_code == 422
     assert (await kb_client.get("/kb/study/st-missing")).status_code == 404
 

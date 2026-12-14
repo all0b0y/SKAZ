@@ -160,7 +160,7 @@ function material(id: string, title: string, kind: KbMaterial['kind'], folder: K
   };
 }
 
-function page(id: string, kind: KbPage['kind'], title: string, folders: Array<KbFolder>, blocks: KbPage['blocks'], extra: Partial<KbPage> = {}): KbPage {
+export function page(id: string, kind: KbPage['kind'], title: string, folders: Array<KbFolder>, blocks: KbPage['blocks'], extra: Partial<KbPage> = {}): KbPage {
   return {
     id, kind, title, original: null, aliases: [], folders: folders.map((f) => f.id),
     sources: [...new Set(blocks.flatMap((b) => b.citations.map((c) => c.material_id)))], language: 'en', blocks,
@@ -697,7 +697,7 @@ export function studyWorld(): FakeWorld {
   const phys = w.folders.find((f) => f.id === 'phys');
   if (!phys) { throw new Error('Missing Physics fixture folder'); }
   const deckCards = [
-    studyCard('d-1', 'How did Boltzmann write entropy?', 'S = k·ln W', { page_id: 'p-deck', group: 'hard', state: 'relearning', marked_hard: true, due: ago(-60) }),
+    studyCard('d-1', 'How did Boltzmann write entropy?', 'S = k·ln W', { page_id: 'p-deck', group: 'hard', state: 'relearning', marked_hard: true, due: ago(60) }),
     studyCard('d-2', 'Why a logarithm?', 'So that entropies add up.', { page_id: 'p-deck', group: 'learning', state: 'learning', due: ago(-10) }),
     studyCard('d-3', 'Second law?', 'Entropy of an isolated system does not decrease.', { page_id: 'p-deck', group: 'known', state: 'review', due: ago(-60 * 24 * 3) }),
     studyCard('d-4', 'What is a microstate?', 'One arrangement of the particles.', { page_id: 'p-deck', group: 'new' }),

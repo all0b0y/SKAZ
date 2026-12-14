@@ -466,9 +466,21 @@ class ChatService:
             if block.page_id != page_id or block.origin != "show":
                 continue
             if record.kind == "test" or (block.mode == mode and card_ids is None
+                                         and "review_limit" not in block.payload
                                          and block.position < len(block.payload.get("order") or ())):
                 return chat.id, block
             break
+        return await self._show_saved(study, chat, [page_id], mode, card_ids)
+
+    async def study_review(self, study: StudyService, page_ids: Sequence[str] | None, mode: Mode,
+                           limit: int | None) -> tuple[str, StudyBlock]:
+        """Start from today's selection even if a previous pass is unfinished."""
+        return await self._show_saved(study, await self._wiki_study_chat(), page_ids, mode,
+                                      None, decks_only=True, limit=limit)
+
+    async def _show_saved(self, study: StudyService, chat: Chat, page_ids: Sequence[str] | None,
+                          mode: Mode, card_ids: Sequence[str] | None, *, decks_only: bool = False,
+                          limit: int | None = None) -> tuple[str, StudyBlock]:
         engine = await disk_call(self.registry.default)
         last = await disk_call(LastChoice(self.registry.settings).get, engine)
         model, effort = last if last is not None else (None, None)
@@ -478,7 +490,8 @@ class ChatService:
             model, effort = None, None  # a remembered model the agent no longer offers: its own default
         message_id = new_id("msg")
         ref = RunRef(run_id="", chat_id=chat.id, message_id=message_id, engine=engine)
-        block = await disk_call(study.show_saved, ref, [page_id], mode, card_ids, notify=False)
+        block = await disk_call(study.show_saved, ref, page_ids, mode, card_ids, notify=False,
+                                decks_only=decks_only, limit=limit)
         payload = {**block.payload, "agent": {"engine": engine, "model": model, "effort": effort}}
         fixed = await disk_call(study.store.update_block, block.id, payload=payload)
         block = fixed if fixed is not None else block

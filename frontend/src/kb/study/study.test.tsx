@@ -921,6 +921,7 @@ it('[feature:study.cards] starts five active cards and asks about one without se
   const user = userEvent.setup();
   const world = studyWorld();
   const cards = world.decks!['p-deck']!.cards;
+  cards[0]!.due = '2020-01-01T00:00:00Z';
   cards.push(...['d-5', 'd-6', 'd-7'].map((id) => ({ ...cards[0]!, id })));
   cards[1]!.suspended = true;
   const { fake, services } = renderKb({ world });
@@ -929,8 +930,8 @@ it('[feature:study.cards] starts five active cards and asks about one without se
   await user.click(await screen.findByRole('button', { name: 'Just 5 cards' }));
   const deck = within(await screen.findByRole('region', { name: 'Flashcards: Thermodynamics' }));
   expect(deck.getByText('5 left')).toBeVisible();
-  expect(fake.calls.find((c) => c.path.endsWith('/p-deck/study'))?.body).toEqual({
-    mode: 'all', card_ids: ['d-1', 'd-3', 'd-4', 'd-5', 'd-6'],
+  expect(fake.calls.find((c) => c.path.endsWith('/study/review'))?.body).toEqual({
+    mode: 'due', limit: 5, page_ids: ['p-deck'],
   });
   await user.click(deck.getByRole('button', { name: 'Unclear? Ask about this card' }));
   const chat = screen.getByRole('region', { name: 'Chat' });

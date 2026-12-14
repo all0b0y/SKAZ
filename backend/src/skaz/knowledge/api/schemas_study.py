@@ -4,12 +4,14 @@ No defaults on responses.
 """
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..study.checks import MAX_ITEMS
 from .schemas import KbCitation
+from .schemas_explore_common import KbMaterialRef
 
 KbStudyGrade = Literal["again", "hard", "good", "easy"]
 KbStudyGroup = Literal["new", "learning", "known", "hard"]
@@ -338,13 +340,58 @@ class KbDeckStudyResult(BaseModel):
     study: KbStudyPart
 
 
+class KbStudyReviewStart(_Request):
+    page_ids: list[str] | None = None
+    mode: KbStudyMode = "due"
+    limit: int | None = Field(default=None, ge=1, le=500)
+    chat_id: str | None = Field(default=None, max_length=200)
+
+
+class KbStudyDay(BaseModel):
+    day: date
+    count: int
+
+
+class KbStudyRetention(BaseModel):
+    value: float | None
+    reviews: int
+
+
+class KbStudyWeek(BaseModel):
+    start: date
+    value: float | None
+    reviews: int
+
+
+class KbStudyDeckStats(BaseModel):
+    page_id: str
+    cards: int
+    due: int
+    retention: KbStudyRetention
+    next_due: datetime | None
+    sources: list[KbMaterialRef]
+
+
+class KbStudyOverview(BaseModel):
+    ready: int
+    due: int
+    new: int
+    week: list[KbStudyDay]
+    retention: KbStudyRetention
+    weeks: list[KbStudyWeek]
+    forecast: list[KbStudyDay]
+    decks: list[KbStudyDeckStats]
+
+
 class KbStudySettings(BaseModel):
     #: New cards per day, per folder (S8, Q14); 20 by default.
     new_per_day: int
+    exam_date: date | None
 
 
 class KbStudySettingsPatch(_Request):
     new_per_day: int = Field(ge=0, le=9999)
+    exam_date: date | None = None
 
 
 class KbStudyUnclearItem(BaseModel):

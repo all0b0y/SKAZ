@@ -19,7 +19,7 @@ import unicodedata
 from collections import Counter, OrderedDict
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Concatenate, Literal, ParamSpec, TypeVar
 from weakref import WeakValueDictionary
@@ -41,6 +41,7 @@ from ..markdown.page import Cite, PageDocument, PageMeta, parse_page
 from ..markdown.text import name_key
 from ..permissions.store import RunRef
 from ..service import KnowledgeService
+from ..store.records import PageRecord
 from ..wiki.pages_io import page_path
 from ..wiki.service import WikiService
 from .activity import CaptureStudyActivity
@@ -83,6 +84,7 @@ from .generate import (
     selection,
 )
 from .items import StudyItems
+from .overview import Deck, overview
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
 from .review import (
@@ -109,6 +111,7 @@ from .scheduling import (
     Grade,
     Mode,
     NewBudget,
+    Pick,
     group_of,
     now_utc,
     pick,
@@ -121,6 +124,7 @@ from .store import Attempt, BlockKind, Place, Review, Side, StudyBlock, StudySto
 log = logging.getLogger(__name__)
 
 NEW_PER_DAY_KEY = "study.new_per_day"
+EXAM_DATE_KEY = "study.exam_date"
 Mark = Literal["hard", "known", "hide", "unhide", "unhard", "unclear", "clear"]
 #: P3-b: the «Unclear» mark and its removal — on the item, never FSRS.
 UNCLEAR_MARKS = ("unclear", "clear")
@@ -296,6 +300,13 @@ class StudyService:
         self.kb.settings.set(NEW_PER_DAY_KEY, value)
         return value
 
+    def exam_date(self) -> date | None:
+        value = self.kb.settings.get(EXAM_DATE_KEY)
+        return date.fromisoformat(value) if isinstance(value, str) else None
+
+    def set_exam_date(self, value: date | None) -> None:
+        self.kb.settings.set(EXAM_DATE_KEY, value.isoformat() if value else None)
+
     def _majority_folder(self, cites: Sequence[Cite]) -> str | None:
         folders: Counter[str] = Counter()
         for cite in cites:
@@ -465,27 +476,36 @@ class StudyService:
     def show_saved(
         self,
         ref: RunRef,
-        page_ids: Sequence[str],
+        page_ids: Sequence[str] | None,
         mode: Mode,
         card_ids: Sequence[str] | None = None,
         title: str | None = None,
         *,
         notify: bool = True,
+        decks_only: bool = False,
+        limit: int | None = None,
     ) -> StudyBlock:
         """Saved decks (or one test) shown again in the chat in a mode (S12): the same block.
 
         ``notify=False``: the caller puts the block's message in the chat itself (the deck page's "Study").
         """
-        pages = [self.kb.page_repo.get(page_id) for page_id in dict.fromkeys(page_ids)]
-        if not pages or any(page is None for page in pages):
-            raise NotFound("Page not found. Use skaz_study_past_questions or the deck's id from the context.")
-        kinds = {page.kind for page in pages if page is not None}
-        for page in pages:  # shown to the user: it counts as opened (N4-8)
-            if page is not None and page.kind in ("deck", "test"):
-                self.shelf.opened(page.id)
+        if page_ids is None:
+            pages = self._active_decks()
+            if not pages:
+                raise NotFound("There are no decks to review.")
+        else:
+            requested = list(dict.fromkeys(page_ids))
+            pages = self.kb.page_repo.get_many(requested)
+            if len(pages) != len(requested) or not pages:
+                raise NotFound(
+                    "Page not found. Use skaz_study_past_questions or the deck's id from the context."
+                )
+        kinds = {page.kind for page in pages}
+        if decks_only and kinds != {"deck"}:
+            raise NotFound(NOT_A_DECK)
         if kinds == {"test"} and len(pages) == 1:
             page = pages[0]
-            assert page is not None
+            self.shelf.opened(page.id)
             questions = read_questions(self._document(page.id))
             order = [q.id for q in questions]
             block = self._new_block(
@@ -506,35 +526,63 @@ class StudyService:
             raise StudyError("Show decks together, or one test on its own.")
         if mode not in MODES:
             raise StudyError(f"Unknown mode. Use one of: {', '.join(MODES)}.")
-        order = self._pick(list(page_ids), mode, card_ids)
-        names = [page.title for page in pages if page is not None]
-        label = title or (names[0] if len(names) == 1 else f"{len(names)} decks")
+        decks = self._decks(pages, card_ids)
+        picked = self._pick(decks, mode, self._clock())
+        selected = picked.card_ids[:limit]
+        opened = [page.id for page in pages]
+        if decks_only:
+            active = set(selected)
+            opened = [deck.page_id for deck in decks if any(s.card_id in active for s in deck.states)]
+        self.shelf.opened_many(opened)
+        label = title or (pages[0].title if len(pages) == 1 else f"{len(pages)} decks")
+        payload: dict[str, Any] = {"order": selected, "source_pages": opened, "held_back": picked.held_back}
+        if limit is not None:
+            payload["review_limit"] = limit
         return self._new_block(
             ref,
             "deck",
             label,
-            {"order": order.card_ids, "source_pages": list(page_ids), "held_back": order.held_back},
+            payload,
             folder=None,
             mode=mode,
             save="saved",
-            page_id=page_ids[0] if len(page_ids) == 1 else None,
+            page_id=pages[0].id if len(pages) == 1 else None,
             origin="show",
             notify=notify,
         )
 
-    def _pick(self, page_ids: Sequence[str], mode: Mode, card_ids: Sequence[str] | None) -> Any:
-        pairs: list[tuple[CardState, str]] = []
-        for page_id in page_ids:
-            cards = read_cards(self._document(page_id))
-            states = self.store.cards([card.id for card in cards])
-            folder = self._page_folder(page_id)
-            for card in cards:
-                if card_ids is not None and card.id not in card_ids:
-                    continue
-                pairs.append((states.get(card.id) or CardState(card.id, page_id), folder))
-        moment = self._clock()
+    def _active_decks(self) -> list[PageRecord]:
+        archived = self.shelf.stored_archived_ids()
+        return [page for page in self.kb.page_repo.list_all(kind="deck") if page.id not in archived]
+
+    def _decks(self, pages: Sequence[PageRecord], card_ids: Sequence[str] | None = None) -> list[Deck]:
+        allowed = set(card_ids) if card_ids is not None else None
+        by_page = {}
+        sources = {}
+        for page in pages:
+            cards = read_cards(self._document(page.id))
+            by_page[page.id] = [c.id for c in cards if allowed is None or c.id in allowed]
+            sources[page.id] = tuple(dict.fromkeys(cite.material_id for c in cards for cite in c.cites))
+        states = self.store.cards([key for keys in by_page.values() for key in keys])
+        return [
+            Deck(page.id, page.folders[0] if page.folders else "",
+                 [states.get(key) or CardState(key, page.id) for key in by_page[page.id]], sources[page.id])
+            for page in pages
+        ]
+
+    def _pick(self, decks: Sequence[Deck], mode: Mode, moment: datetime) -> Pick:
+        pairs = [(state, deck.folder) for deck in decks for state in deck.states]
         budget = NewBudget(self.new_per_day(), dict(self.store.new_today(self._local_day(moment))))
         return pick(pairs, mode, budget, moment)
+
+    def overview(self) -> dict[str, Any]:
+        decks = self._decks(self._active_decks())
+        moment = self._clock()
+        today = date.fromisoformat(self._local_day(moment))
+        order = self._pick(decks, "due", moment)
+        history = self.store.review_days(today - timedelta(days=83), today)
+        titles = self.kb.material_repo.titles(list({key for deck in decks for key in deck.sources}))
+        return overview(decks, order, today, self._local_day, history, titles)
 
     def _new_block(
         self,
@@ -604,7 +652,7 @@ class StudyService:
                     found[card.id] = (card, page_id)
             except (NotFound, OSError, ValueError, UnicodeDecodeError):
                 continue
-        order = list(block.payload.get("order") or found)
+        order = list(block.payload.get("order", found))
         return [found[card_id] for card_id in order if card_id in found]
 
     def questions(self, block: StudyBlock) -> list[Question]:
@@ -663,7 +711,7 @@ class StudyService:
         by_id = {str(option["id"]): option for option in options}
         return [by_id[key] for key in _order(question.id, list(by_id))]
 
-    def states(self, block: StudyBlock, card_ids: Sequence[str]) -> dict[str, CardState]:
+    def states(self, block: StudyBlock, pages: Mapping[str, str | None]) -> dict[str, CardState]:
         """FSRS state per card: saved cards from the database, unsaved ones from the block."""
         if block.page_id is None and block.origin == "agent":
             pending = block.state.get("pending") or {}
@@ -677,16 +725,17 @@ class StudyService:
                     bool(pending.get(card_id, {}).get("suspended", False)),
                     bool(pending.get(card_id, {}).get("marked_hard", False)),
                 )
-                for card_id in card_ids
+                for card_id in pages
             }
-        stored = self.store.cards(list(card_ids))
+        stored = self.store.cards(list(pages))
         return {
-            card_id: stored.get(card_id) or CardState(card_id, block.page_id or "") for card_id in card_ids
+            card_id: stored.get(card_id) or CardState(card_id, page_id or "")
+            for card_id, page_id in pages.items()
         }
 
     def card_view(self, block: StudyBlock) -> list[dict[str, Any]]:
         cards = self.cards(block)
-        states = self.states(block, [card.id for card, _page in cards])
+        states = self.states(block, {card.id: page for card, page in cards})
         mode: Mode = block.mode if block.mode in MODES else "due"
         moment = self._clock()
         grades = block.state.get("grades") or {}
@@ -758,10 +807,11 @@ class StudyService:
             raise StudyError("Only cards are graded.")
         if grade not in RATING:
             raise StudyError("Grade with again, hard, good or easy.")
-        ids = [card.id for card, _page in self.cards(block)]
-        if card_id not in ids:
+        pages = {card.id: page for card, page in self.cards(block)}
+        ids = list(pages)
+        if card_id not in pages:
             raise NotFound("This card is not in the block.")
-        new_state = self._record(block, card_id, grade)
+        new_state = self._record(block, card_id, pages[card_id], grade)
         # Manual ratings finish the card in this pass, including after a skip or a restart.
         # A rating of Again schedules the next review. A swipe still means revisit this pass.
         current = read_pass(block.state, ids, block.position)
@@ -783,11 +833,11 @@ class StudyService:
         self._notify(updated)
         return updated
 
-    def _record(self, block: StudyBlock, card_id: str, grade: Grade) -> dict[str, Any]:
+    def _record(self, block: StudyBlock, card_id: str, page_id: str | None, grade: Grade) -> dict[str, Any]:
         """A grade into FSRS (a saved deck) or into the block until it is saved (S6); the new state."""
         mode: Mode = block.mode if block.mode in MODES else "due"
         moment = self._clock()
-        state = self.states(block, [card_id])[card_id]
+        state = self.states(block, {card_id: page_id})[card_id]
         after, scheduled = review(state, grade, mode=mode, at=moment)
         grades = {**(block.state.get("grades") or {}), card_id: grade}
         new_state: dict[str, Any] = {**block.state, "grades": grades}
@@ -834,16 +884,17 @@ class StudyService:
         block = self.get(block_id)
         if block.kind != "deck":
             raise StudyError("Only cards are studied in a pass.")
-        ids = [card.id for card, _page in self.cards(block)]
+        pages = {card.id: page for card, page in self.cards(block)}
+        ids = list(pages)
         try:
             after, again = apply_pass(read_pass(block.state, ids, block.position), action, card_id, ids)
         except ValueError as error:
             raise NotFound(str(error)) from error
         state: dict[str, Any] = dict(block.state)
         if action == "know" and card_id is not None:
-            state = self._record(block, card_id, "good")
+            state = self._record(block, card_id, pages[card_id], "good")
         elif again and card_id is not None:
-            state = self._record(block, card_id, "again")
+            state = self._record(block, card_id, pages[card_id], "again")
         if action == "restart":
             state["grades"] = {}
         state["pass"] = after.to_json()
@@ -916,7 +967,7 @@ class StudyService:
                             state.page_id,
                             self._page_folder(state.page_id),
                             4,
-                            "due",
+                            "mark",
                             True,
                             state.reps <= 1,
                             moment.isoformat(timespec="seconds"),

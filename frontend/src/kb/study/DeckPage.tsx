@@ -27,11 +27,13 @@ function useNoteOpened(pageId: string) {
  * SKAZ's own wiki-study thread, which is loaded (not opened) so the panel can show it; opened again,
  * it goes on where it stopped.
  */
-export function useStudyFromPage(): (pageId: string, mode: StudyMode, cardIds?: Array<string>) => Promise<string | null> {
+export function useStudyFromPage(): (pageId: string | null, mode: StudyMode, limit?: number) => Promise<string | null> {
   const { client, chats, ui } = useServices();
-  return useCallback(async (pageId, mode, cardIds) => {
+  return useCallback(async (pageId, mode, limit) => {
     try {
-      const started = await studyApi.studyDeck(client, pageId, { mode, card_ids: cardIds ?? null });
+      const started = pageId && !limit
+        ? await studyApi.studyDeck(client, pageId, { mode, card_ids: null })
+        : await studyApi.review(client, { mode, ...(limit && { limit }), ...(pageId && { page_ids: [pageId] }) });
       await chats.getState().load(started.chat_id);
       ui.getState().openStudy(started.chat_id, started.study.id);
       return null;
@@ -66,8 +68,7 @@ export function DeckPage({ page }: { page: KbPage }) {
   };
   const start = async (what: string, mode: StudyMode) => {
     setBusy(what);
-    const selected = what === 'five' ? deck?.cards.filter((c) => !c.suspended).slice(0, 5).map((c) => c.id) : undefined;
-    setError(await study(page.id, mode, selected));
+    setError(await study(page.id, mode, what === 'five' ? 5 : undefined));
     setBusy(null);
   };
   const ids = deck?.cards.map((c) => c.id) ?? [];
@@ -100,7 +101,7 @@ export function DeckPage({ page }: { page: KbPage }) {
       <div className="kb-deck__actions">
         <Button size="sm" variant="fill" icon="deck" busy={busy === 'study'} disabled={!!busy} onClick={() => void start('study', 'due')}>Study</Button>
         <Button size="sm" variant="outline" busy={busy === 'five'} disabled={!!busy || !deck.cards.some((c) => !c.suspended)}
-          onClick={() => void start('five', 'all')}>Just 5 cards</Button>
+          onClick={() => void start('five', 'due')}>Just 5 cards</Button>
         <Button size="sm" icon="hard" busy={busy === 'hard'} disabled={!!busy || deck.groups.hard === 0} onClick={() => void start('hard', 'hard')}>Hard first</Button>
         <Button size="sm" icon="chats" onClick={() => askAbout({ type: 'page', id: page.id, title: page.title })}>Ask in chat</Button>
         <DiscussUnclear count={deck.unclear ?? 0} chatId={null} page={{ id: page.id, title: page.title }} />

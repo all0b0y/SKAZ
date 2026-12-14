@@ -1,4 +1,4 @@
-"""Study blocks, card states, reviews and test attempts in ``knowledge.sqlite3`` (schema ``study`` v1).
+"""Study blocks, card states, reviews and test attempts in ``knowledge.sqlite3``.
 
 A plain repository; callers run it off the event loop (``disk_call``).
 """
@@ -9,6 +9,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Any, Literal, cast
 
 from ..store.database import KnowledgeDatabase
@@ -108,6 +109,15 @@ class Review:
     was_new: bool
     reviewed_at: str
     local_day: str
+
+
+@dataclass(frozen=True)
+class ReviewDay:
+    page_id: str
+    day: date
+    total: int
+    reviews: int
+    recalled: int
 
 
 @dataclass(frozen=True)
@@ -298,6 +308,21 @@ class StudyStore:
                     for r in reviews
                 ],
             )
+
+    def review_days(self, start: date, end: date) -> list[ReviewDay]:
+        """All activity counts for the calendar. Only scheduled repeat grades measure recall."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "WITH grades AS ("
+                " SELECT page_id, local_day, rating,"
+                " mode IN ('due','new') AND scheduled = 1 AND was_new = 0 AS repeated"
+                " FROM study_reviews WHERE local_day BETWEEN ? AND ?"
+                ") SELECT page_id, local_day, COUNT(*), SUM(repeated), SUM(repeated AND rating > 1)"
+                " FROM grades GROUP BY page_id, local_day",
+                (start.isoformat(), end.isoformat()),
+            )
+            return [ReviewDay(page, date.fromisoformat(day), total, reviews, recalled)
+                    for page, day, total, reviews, recalled in rows]
 
     def again_counts(self) -> dict[str, int]:
         """How many times each card was graded Again (N4-7: the mistake history)."""

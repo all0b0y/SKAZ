@@ -40,6 +40,7 @@ from .schemas_study import (
     KbStudyModelPiece,
     KbStudyMove,
     KbStudyOption,
+    KbStudyOverview,
     KbStudyPart,
     KbStudyPassIn,
     KbStudyPile,
@@ -51,6 +52,7 @@ from .schemas_study import (
     KbStudyResultRow,
     KbStudyRetake,
     KbStudyReview,
+    KbStudyReviewStart,
     KbStudySave,
     KbStudySaveIn,
     KbStudySettings,
@@ -265,13 +267,17 @@ async def create_deck(
 
 @router.get("/settings")
 async def read_study_settings(study: StudyDep) -> KbStudySettings:
-    return KbStudySettings(new_per_day=await disk_call(study.new_per_day))
+    return KbStudySettings(new_per_day=await disk_call(study.new_per_day),
+                           exam_date=await disk_call(study.exam_date))
 
 
 @router.patch("/settings")
 async def change_study_settings(body: KbStudySettingsPatch, study: StudyDep) -> KbStudySettings:
     try:
-        return KbStudySettings(new_per_day=await disk_call(study.set_new_per_day, body.new_per_day))
+        await disk_call(study.set_new_per_day, body.new_per_day)
+        if "exam_date" in body.model_fields_set:
+            await disk_call(study.set_exam_date, body.exam_date)
+        return await read_study_settings(study)
     except KnowledgeError as error:
         raise _http(error) from error
 
@@ -330,6 +336,26 @@ async def study_deck(page_id: str, body: KbDeckStudy, study: StudyDep, chats: Ch
     open chat's thread; opened again, it goes on where it stopped (bug 1, 2026-10-26)."""
     try:
         chat_id, block = await chats.study_from_deck(study, page_id, body.mode, body.card_ids, body.chat_id)
+        block = await disk_call(study.move, block.id, place="panel")
+    except KnowledgeError as error:
+        raise _http(error) from error
+    return KbDeckStudyResult(chat_id=chat_id, study=await _view(study, request, block))
+
+
+@router.get("/overview")
+async def study_overview(study: StudyDep) -> KbStudyOverview:
+    try:
+        return KbStudyOverview.model_validate(await disk_call(study.overview))
+    except KnowledgeError as error:
+        raise _http(error) from error
+
+
+@router.post("/review")
+async def start_study_review(body: KbStudyReviewStart, study: StudyDep, chats: ChatsDep,
+                             request: Request) -> KbDeckStudyResult:
+    """Start a fresh pass from the same queue as the overview, beside the current chat."""
+    try:
+        chat_id, block = await chats.study_review(study, body.page_ids, body.mode, body.limit)
         block = await disk_call(study.move, block.id, place="panel")
     except KnowledgeError as error:
         raise _http(error) from error
