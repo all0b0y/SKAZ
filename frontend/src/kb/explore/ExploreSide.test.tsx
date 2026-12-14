@@ -46,7 +46,7 @@ describe('EX3 side list — the map, then the searches with their live status (U
     const nav = await screen.findByRole('navigation', { name: 'Explore' });
     const map = within(nav).getByRole('button', { name: 'Map of your wiki' });
     expect(map).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('heading', { name: 'Searches' })).toBeInTheDocument();
+    expect(within(nav).getByRole('heading', { name: 'Recent searches' })).toBeInTheDocument();
     await rowOf(/Model architectures/);
   });
 

@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useStore } from 'zustand';
@@ -57,7 +58,8 @@ export function ExploreSide() {
   };
 
   return (
-    <nav className="sd-list" aria-label="Explore">
+    <nav aria-label="Explore" style={{ display: "contents" }}>
+      <div className="sd-list">
       <h3 className="sd-group">Results</h3>
       {([['all', 'All'], ['search', 'From searches'], ['wiki', 'With wiki links']] as const).map(([key, title]) => (
         <button key={key} type="button" className={'sd-row' + (page.kind === 'map' && !map && filter === key ? ' is-on' : '')}
@@ -73,7 +75,7 @@ export function ExploreSide() {
         onClick={() => store.getState().showMap()}>
         <Icon name="graph" size={15} /><span className="t">Map of your wiki</span>
       </button>
-      <h3 className="sd-group">{counts?.all ? 'Recent searches' : 'Searches'}</h3>
+      <h3 className="sd-group">Recent searches</h3>
       {failed && <p className="kb-ex-muted kb-ex-side__note" role="alert">Searches could not be read. <button type="button" className="kb-ex-link" onClick={() => void store.getState().refresh()}>Try again</button></p>}
       {searches.length === 0 && !failed && <p className="kb-ex-muted kb-ex-side__note">None yet. Pick a topic on the map and press “Find what&apos;s new”.</p>}
       <ul className="kb-ex-side__list">
@@ -81,6 +83,8 @@ export function ExploreSide() {
           onOpen={() => store.getState().showSearch(s.id)} onRename={() => setRenaming(s)} onRunAgain={() => void runAgain(s)}
           onDelete={() => setDeleting(s)} />)}
       </ul>
+      </div>
+      <div className="sd-foot">SKAZ looks for papers only when you search here, a chat searches the web, or a wiki page has an open question.</div>
       {renaming && <RenameDialog search={renaming} onClose={() => setRenaming(null)} onSave={async (name) => {
         await api.rename_search(renaming.id, name);
         await store.getState().refresh();
@@ -102,11 +106,10 @@ function SearchRow({ search, on, onOpen, onRename, onRunAgain, onDelete }: {
   const more = useRef<HTMLButtonElement | null>(null);
   const [menu, setMenu] = useState(false);
   const status = searchStatus(search);
-  const mark = search.owner === 'weekly' ? '↻' : search.state === 'running' ? '◌' : search.unseen > 0 ? '●' : '○';
   return (
     <li className={`kb-ex-side__item${on ? ' is-on' : ''}`}>
-      <button type="button" className="sd-row" aria-current={on ? 'page' : undefined} onClick={onOpen} title={search.name}>
-        <span className="kb-ex-side__mark" aria-hidden="true">{mark}</span>
+      <button type="button" className={'sd-row'+(on ? ' is-on' : '')} aria-current={on ? 'page' : undefined} onClick={onOpen} title={search.name}>
+        <PaperIcon name="history" />
         <span className="t">{search.owner === 'weekly' ? 'Weekly · ' : ''}{search.name}</span>
         <span className={`kb-ex-side__status is-${status.tone}`}>{status.text}</span>
       </button>

@@ -1058,61 +1058,11 @@ button.kb-ex-chip:active {
   gap: 1px;
 }
 
-.kb-ex-side__row {
-  flex: none;
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--kb-sp-8);
-  height: var(--kb-sp-34);
-  padding: 0 var(--kb-sp-10);
-  border-radius: var(--kb-r-md);
-  color: var(--kb-muted-strong);
-  text-align: left;
-}
-
-.kb-ex-side__row small {
-  font-size: var(--t-xs);
-  color: var(--kb-muted);
-  margin-left: auto;
-}
-.kb-ex-side__row:hover {
-  background: color-mix(in srgb, var(--kb-accent-soft) 70%, transparent);
-}
-
-.kb-ex-side__row.is-on,
-.kb-ex-side__item.is-on .kb-ex-side__row {
-  background: var(--kb-pane);
-  font-weight: 600;
-  color: var(--kb-text);
-}
-
 .kb-ex-side__item {
   display: flex;
   align-items: center;
   gap: var(--kb-sp-2);
   min-width: 0;
-}
-
-.kb-ex-side__item .kb-ex-side__row {
-  flex: 1;
-}
-
-.kb-ex-side__mark {
-  flex: none;
-  width: var(--kb-sp-14);
-  text-align: center;
-  font-size: var(--t-xs);
-  color: var(--kb-muted);
-}
-
-.kb-ex-side__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .kb-ex-side__status {
@@ -1121,19 +1071,6 @@ button.kb-ex-chip:active {
   color: var(--kb-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.kb-ex-side__status.is-new {
-  padding: 0 var(--kb-sp-6);
-  border-radius: var(--kb-r-pill);
-  background: var(--kb-fill);
-  color: var(--kb-on-fill);
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.kb-ex-side__status.is-stop {
-  color: var(--kb-warn);
 }
 
 /* The actions button takes the status's place while you point at the row (or use the menu), so the name

@@ -100,6 +100,7 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .sd-list .kb-wfold .sd-group { margin-top: 15px; }
 
 .kb-side__body[data-section=explore] { display: contents; }
+.x-search:has(+ .x-chart) { margin-bottom: 40px; }
 
 .kb-side__body[data-section=study] {display: contents;}
 
