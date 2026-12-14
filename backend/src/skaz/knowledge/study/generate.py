@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Literal
 
+from pydantic import ValidationError
+
 from ..chats.resolve import MaterialReader
 from ..errors import KnowledgeError, NotFound
 from ..ingest.checks import clean_text
@@ -15,7 +17,7 @@ from ..library.layout import STUDY_KINDS
 from ..sources.guard.detector import detect_instruction
 from ..wiki.edit import readable_text
 from .checks import MAX_ITEMS, CardIn, CitationIn, Refused, check_card, clean_study_title
-from .format import DraftCard
+from .format import DraftCard, Question
 
 
 class InvalidDeck(KnowledgeError):
@@ -154,4 +156,28 @@ def generate(reader: MaterialReader, sources: Sequence[str], count: int | None,
                 return Preview(name, cards)
     if not cards:
         raise InvalidDeck("No readable statements here. Choose another source or add some text.")
+    return Preview(name, cards)
+
+
+def missed_cards(reader: MaterialReader, source: str, title: str, questions: Sequence[Question],
+                 count: int | None) -> Preview:
+    """Use the test's checked answers, never the user's wrong picks or the distractors."""
+    try:
+        name = clean_study_title(title)
+        cards: list[GeneratedCard] = []
+        for item in questions[:count]:
+            candidate = CardIn(
+                question=item.question, answer=", ".join(item.answers), basis=item.basis,
+                citations=[CitationIn(material_id=c.material_id, seg=c.seg, quote=c.quote)
+                           for c in item.cites if c.quote],
+                explanation=item.explanation,
+            )
+            checked = check_card(reader, candidate, allow_agent=item.basis == "agent")
+            draft = DraftCard(checked.question, checked.answer, checked.cites, checked.links,
+                              checked.explanation, checked.basis)
+            cards.append(GeneratedCard(source, "qa", draft))
+    except (Refused, ValidationError) as error:
+        raise InvalidDeck("A test answer could not be checked against its sources.") from error
+    if not cards:
+        raise InvalidDeck("No missed questions in the finished attempt.")
     return Preview(name, cards)

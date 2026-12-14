@@ -20,12 +20,14 @@ function useSettled(value: string) {
   return settled;
 }
 
-export function NewDeck({ initial = [], onClose }: { initial?: Array<Source>; onClose: () => void }) {
+export function NewDeck({ initial = [], onClose, misses = false }: {
+  initial?: Array<Source>; onClose: () => void; misses?: boolean;
+}) {
   const { client, library, ui } = useServices();
   const [sources, setSources] = useState(initial);
   const [name, setName] = useState(initial[0]?.title ?? '');
   const [query, setQuery] = useState('');
-  const [amount, setAmount] = useState<Amount>('20');
+  const [amount, setAmount] = useState<Amount>(misses ? 'auto' : '20');
   const [kind, setKind] = useState<KbDeckRequest['kind']>('qa');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
@@ -35,7 +37,7 @@ export function NewDeck({ initial = [], onClose }: { initial?: Array<Source>; on
   useLayoutEffect(() => { close.current = onClose; }, [onClose]);
   const search = query.trim().replace(/^@/, '');
   const q = useSettled(search);
-  const mentions = useLoad(q, () => client.call('GET /kb/mentions', { query: { q, limit: 12 } }));
+  const mentions = useLoad(misses ? null : q, () => client.call('GET /kb/mentions', { query: { q, limit: 12 } }));
   const data = mentions.state.value;
   const suggestions = data && q === search ? [
     ...data.pages.filter((p) => p.kind !== 'deck' && p.kind !== 'test'),
@@ -111,6 +113,7 @@ export function NewDeck({ initial = [], onClose }: { initial?: Array<Source>; on
     onClose={onClose} dismissOnScrim={!busy} dismissOnEscape={!busy}>
     <div className="kb-newdeck__body">
       <fieldset disabled={busy} className="kb-newdeck__fields">
+        {misses ? <p>Missed questions from {initial[0]?.title}</p> : <>
         <label htmlFor="deck-source">Make it from</label>
         <div className="kb-newdeck__sources">
           {sources.map((s) => <span key={s.id}>{s.title}
@@ -132,9 +135,11 @@ export function NewDeck({ initial = [], onClose }: { initial?: Array<Source>; on
           {mentions.state.load === 'error' && <p role="alert">{mentions.state.error}</p>}
           {suggestions.length === 0 && data && search === q && <p>Nothing matches.</p>}
         </div>
+        </>}
         <label htmlFor="deck-name">Name</label>
         <input id="deck-name" aria-label="Deck name" maxLength={200} placeholder="Named after the first source"
           value={name} onChange={(e) => setName(e.target.value)} />
+        {!misses && <>
         <b>Cards</b>
         <Segmented<Amount> label="How many" value={amount} onChange={setAmount} options={[
           { value: '10', label: '10' }, { value: '20', label: '20' }, { value: 'auto', label: 'As many as it needs' },
@@ -143,6 +148,7 @@ export function NewDeck({ initial = [], onClose }: { initial?: Array<Source>; on
         <Segmented<KbDeckRequest['kind']> label="Kind" value={kind} onChange={setKind} options={[
           { value: 'qa', label: 'Question' }, { value: 'cloze', label: 'Fill the gap' }, { value: 'mix', label: 'Both' },
         ]} />
+        </>}
       </fieldset>
       <aside aria-label="Preview">
         <header><b>Preview</b><span>{plan ? plural(plan.cards.length, 'card') : sources.length ? 'Reading sources' : 'Choose a source'}</span></header>

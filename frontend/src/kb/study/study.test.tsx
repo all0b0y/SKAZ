@@ -937,3 +937,26 @@ it('[feature:study.cards] starts five active cards and asks about one without se
   await waitFor(() => expect(within(chat).getByRole('textbox', { name: 'Message' })).toHaveTextContent('Explain this card: How did Boltzmann write entropy?'));
   expect(fake.calls.some((c) => c.method === 'POST' && c.path.endsWith('/messages'))).toBe(false);
 });
+
+it('[feature:study.test] checks a response, skips two, and creates a deck from exactly those misses', async () => {
+  const { user, fake } = await openChat(/Lecture 8 — test/);
+  const test = within(await screen.findByRole('region', { name: 'Test: Lecture 8 check' }));
+  await user.click(test.getByRole('radio', { name: 'S = k·ln W' }));
+  await user.click(test.getByRole('button', { name: 'Check' }));
+  await test.findByText('Got it.');
+  await user.click(test.getByRole('button', { name: 'Next question' }));
+  await test.findByText('What letter stands for the number of microstates?');
+  await user.click(test.getByRole('button', { name: 'Skip' }));
+  await test.findByText('Explain why entropy uses a logarithm.');
+  await user.click(test.getByRole('button', { name: 'Skip' }));
+  await user.click(await test.findByRole('button', { name: 'Make cards from the misses' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'New deck' }));
+  expect(await dialog.findByText('What letter stands for the number of microstates?')).toBeVisible();
+  expect(dialog.getByText('Explain why entropy uses a logarithm.')).toBeVisible();
+  expect(dialog.queryByText('How did Boltzmann write entropy?')).toBeNull();
+  await user.click(dialog.getByRole('button', { name: 'Make 2 cards' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New deck' })).toBeNull());
+  expect(fake.calls.find((c) => c.path === '/kb/study/decks')?.body).toMatchObject({ sources: ['st-test'], kind: 'qa', count: null });
+  expect(Object.values(fake.world.decks ?? {}).find((d) => d.title === 'Lecture 8 check')?.cards.map((c) => c.answer))
+    .toEqual(['W', 'So that the entropies of independent systems add up.']);
+});

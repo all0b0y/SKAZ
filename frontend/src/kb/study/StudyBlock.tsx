@@ -159,7 +159,12 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
           <SourcesProvider index={sources}>
             {deck
             ? <CardStack part={part} actions={actions} onError={setError} registerKeys={registerKeys} />
-            : <TestRunner part={part} actions={actions} onError={setError} registerKeys={registerKeys} />}
+            : <TestRunner part={part} actions={actions} onError={setError} registerKeys={registerKeys}
+              onDone={() => {
+                if (where === 'chat') { setFolded(true); }
+                else if (where === 'panel') { ui.getState().closeDoc(); }
+                else { void move('chat'); }
+              }} />}
           </SourcesProvider>
           {error && <p className="kb-inline-error kb-st-error" role="alert">{error}</p>}
           {part.origin === 'agent' && <SaveRow chatId={chatId} part={part} />}

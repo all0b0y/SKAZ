@@ -2061,3 +2061,24 @@ async def test_study_instructions_and_source_only_sets_preserve_source_basis_acr
         )
     ).json()
     assert re_answered["questions"][0]["response"]["score"] == 1.0
+
+
+async def test_cards_from_finished_test_use_only_the_missed_questions(world: Any, kb_client: Any) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    block = await _test(runtime, library)
+    questions = study.questions(block)
+    body = {"sources": [block.id], "kind": "qa", "count": None, "title": "Revision"}
+    url = "/kb/study/decks/preview"
+    assert (await kb_client.post(url, json=body)).status_code == 422
+    right = next(o["id"] for o in _options(runtime, block, 0) if o["origin"] == "source")
+    await asyncio.to_thread(study.answer, block.id, questions[0].id, choices=[right])
+    await asyncio.to_thread(study.answer, block.id, questions[2].id, text="wrong")
+    await asyncio.to_thread(study.finish, block.id)
+    response = await kb_client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    cards = response.json()["cards"]
+    assert [c["front"] for c in cards] == [q.question for q in questions[1:]]
+    assert [c["back"] for c in cards] == [", ".join(q.answers) for q in questions[1:]]
+    await asyncio.to_thread(study.retake, block.id, mistakes_only=False)
+    assert (await kb_client.post("/kb/study/decks", json=body)).status_code == 422

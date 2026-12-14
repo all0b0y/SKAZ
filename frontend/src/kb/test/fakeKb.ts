@@ -894,6 +894,18 @@ function deckPreview(w: FakeWorld, request: KbDeckRequest): KbDeckPreview {
   }
   const cards: KbDeckPreview['cards'] = [];
   let title = request.title?.trim();
+  const test = w.chats.flatMap((c) => c.messages.flatMap(partsOf))
+    .find((p) => p.type === 'study' && p.kind === 'test' && p.id === sources[0]);
+  if (test?.type === 'study' && sources.length === 1) {
+    if (!test.result || kind !== 'qa') { return fail(422, 'Finish the test first.'); }
+    for (const row of test.result.rows) {
+      if (row.status ? row.status === 'got' : row.score === 1) { continue; }
+      const q = test.questions.find((item) => item.id === row.id);
+      if (q) { cards.push({ source: test.id, front: q.question, back: q.answers.join(', '), kind: 'qa' }); }
+    }
+    if (!cards.length) { return fail(422, 'No missed questions in the finished attempt.'); }
+    return { cards: cards.slice(0, count ?? 60), title: title || test.title };
+  }
   for (const id of new Set(sources)) {
     const page = w.pages.find((p) => p.id === id && p.kind !== 'deck' && p.kind !== 'test');
     const material = w.materials.find((m) => m.id === id);

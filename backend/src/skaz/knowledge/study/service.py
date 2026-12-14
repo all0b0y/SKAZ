@@ -68,7 +68,7 @@ from .format import (
     read_questions,
     test_parts,
 )
-from .generate import Preview, generate
+from .generate import InvalidDeck, Preview, generate, missed_cards
 from .items import StudyItems
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
@@ -1505,7 +1505,19 @@ class StudyService:
 
     def preview_deck(self, sources: list[str], count: int | None,
                      kind: Literal["qa", "cloze", "mix"], title: str | None) -> Preview:
-        preview = generate(self._reader(), sources, count, kind, title)
+        # A completed test block is a source in its own right. Resolve it again at
+        # creation so retaking a test invalidates an open preview.
+        block = self.store.block(sources[0]) if len(sources) == 1 else None
+        if block and block.kind == "test":
+            result = self.result(block)
+            if not result or kind != "qa":
+                raise InvalidDeck("Finish the test before making question cards from the misses.")
+            missed = [row["id"] for row in result["rows"] if is_mistake(row)]
+            questions = {q.id: q for q in self.questions(block)}
+            preview = missed_cards(self._reader(), block.id, title or block.title,
+                                   [questions[key] for key in missed if key in questions], count)
+        else:
+            preview = generate(self._reader(), sources, count, kind, title)
         return Preview(self._free_title("deck", preview.title), preview.cards)
 
     def publish_deck(self, preview: Preview, page_id: str) -> None:
