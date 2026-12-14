@@ -46,7 +46,7 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
 
   const refresh = useCallback(async () => {
     const result = await request({ action: 'statuses', providerId });
-    if (result.ok && result.action === 'statuses') {
+    if (result.ok && result.action === 'statuses' && result.providers[0]) {
       setStatus(result.providers[0]);
       return true;
     }
@@ -166,7 +166,7 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
   };
 
   const close = () => { setActive(false); setSetup(false); setInput(''); setNativeOutput(''); };
-  const healthLabel = status ? HEALTH[status.health] : 'Checking…';
+  const healthLabel = status ? HEALTH[status.health] : message?.error ? 'Unavailable' : 'Checking…';
   const providerStatus = installing ? 'Installing…' : status && !status.enabled && status.health !== 'unknown' ? 'Disabled' : healthLabel;
   const link = signInLink(nativeOutput);
   const missing = status?.health === 'not_detected' || status?.health === 'not_installed';

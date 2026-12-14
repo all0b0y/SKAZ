@@ -36,7 +36,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 const centre = () => screen.getByRole('region', { name: 'Chat' });
 
 describe('Agent updates (U1)', () => {
-  it('a dot on Settings until the offer is seen; Settings opens on Accounts & keys, which clears it', async () => {
+  it('a dot on Settings until the offer is seen; Settings opens on Agents & models, which clears it', async () => {
     const { fake } = renderKb({ world: withUpdate(OFFER) });
     const settings = await screen.findByRole('button', { name: 'Settings, agent update available' });
     expect(within(settings).getByTestId('settings-update-dot')).toBeInTheDocument();

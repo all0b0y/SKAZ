@@ -155,7 +155,7 @@ describe('Settings → Wiki → Help → Wiki terms', () => {
     // Its footer moves Settings to Models.
     await user.click(show);
     await user.click(within(await screen.findByRole('dialog', { name: 'What the wiki labels mean' })).getByRole('button', { name: 'Models' }));
-    await waitFor(() => expect(within(dialog).getByRole('heading', { level: 3, name: 'Models' })).toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).getByRole('heading', { level: 1, name: 'Defaults' })).toBeInTheDocument());
   });
 
   it('the settings search finds the row by any term’s name or a word of its meaning', async () => {

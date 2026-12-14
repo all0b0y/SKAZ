@@ -98,7 +98,7 @@ describe('Model picker (K4)', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
     const dialog = within(await screen.findByRole('region', { name: 'Settings' }));
-    await user.click(dialog.getByRole('button', { name: 'Models' }));
+    await user.click(dialog.getByRole('button', { name: 'Defaults' }));
     const wiki = within(dialog.getByRole('group', { name: 'Wiki model' }));
     await user.click(await wiki.findByRole('button', { name: /Wiki model: Hermes, DeepSeek V4/i }));
     const menu = within(await screen.findByRole('menu', { name: 'Wiki model' }));
@@ -253,7 +253,7 @@ describe('Edit models (K4)', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
     const settings = await screen.findByRole('region', { name: 'Settings' });
-    await user.click(within(settings).getByRole('button', { name: /^Models$/ }));
+    await user.click(within(settings).getByRole('button', { name: /^Defaults$/ }));
     const row = within(settings).getByRole('group', { name: 'Models in the picker' });
     expect(row).not.toHaveTextContent(/ shown/); // models screen v2: just the button, no count
     await user.click(within(row).getByRole('button', { name: 'Edit models…' }));

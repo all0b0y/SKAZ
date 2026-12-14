@@ -149,7 +149,7 @@ export function EditModelsModal() {
               <ul className="kb-editmodels__models">{section.models.map((m) => row(agent, m, false))}</ul>
             </>
           ) : (
-            <p className="kb-muted">No agent has models to choose from yet. Connect one in Accounts & keys.</p>
+            <p className="kb-muted">No agent has models to choose from yet. Connect one in Agents & models.</p>
           )}
           {error && <p className="kb-inline-error kb-inline-error--flat" role="alert">{error}</p>}
         </div>

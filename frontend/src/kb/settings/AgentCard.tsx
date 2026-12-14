@@ -164,7 +164,7 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
       {action !== 'check' && action !== 'first_check' && (
         <Button size="sm" variant="quiet" busy={busy === 'check'} onClick={() => void act('check')}>Check</Button>
       )}
-      {/* Accounts & keys v3: Sign out… (or why not) and Check again live in ⋯ next to Check. */}
+      {/* Agents & models v3: Sign out… (or why not) and Check again live in ⋯ next to Check. */}
       {agent.signed_in && (
         <>
           <IconButton ref={moreRef} icon="more" size="sm" label={`More for ${agent.name}`} aria-haspopup="menu"

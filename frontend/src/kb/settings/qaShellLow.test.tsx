@@ -25,7 +25,7 @@ describe('QA area A — Low', () => {
     renderKb({ world: chatWorld() });
     await screen.findByTestId('settings-dot');
     const dialog = await openSettingsByKey();
-    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 1 })).toBeInTheDocument();
   });
 
   it('A5: after Check finds no Hermes, “Nothing starts until you press Check” is gone', async () => {
@@ -52,7 +52,7 @@ describe('QA area A — Low', () => {
     expect(screen.getByRole('region', { name: 'Settings' })).toBeInTheDocument();
   });
 
-  it('A31: the “No Soniox key” plate offers Add key…, which leads to Accounts & keys', async () => {
+  it('A31: the “No Soniox key” plate offers Add key…, which leads to Agents & models', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     world.keys.providers = world.keys.providers.map((p) => (p.id === 'soniox' ? { ...p, configured: false, valid: null } : p));
@@ -64,7 +64,7 @@ describe('QA area A — Low', () => {
     const dialog = await openSettingsByKey();
     await user.click(within(dialog).getByRole('button', { name: /Recording & speech/ }));
     await user.click(await within(dialog).findByRole('button', { name: 'Add key…' }));
-    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 1 })).toBeInTheDocument();
   });
 
   it('A24: the search field takes at most what search accepts', async () => {

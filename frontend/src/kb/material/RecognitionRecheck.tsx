@@ -75,7 +75,7 @@ export function useRecognitionRecheck(material: KbMaterial | null, jobs: Array<K
     result.kind === 'done' ? <p className="kb-mat__note" role="status">{result.text}</p> : (
       <div className="kb-inline-error" role="alert">
         <b>Couldn’t check recognition again.</b> {result.text}
-        {result.agent && <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('conn')}>Open Accounts &amp; keys</Button>}
+        {result.agent && <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('conn')}>Open Agents &amp; models</Button>}
       </div>
     )
   ) : null;

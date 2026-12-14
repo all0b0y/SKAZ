@@ -39,7 +39,7 @@ function useResult(): [ReactNode, (r: { ok: boolean; error?: string }, okText?: 
 
 /** Problem plates of one settings section: what happened, what still works, what stopped. */
 export function HealthPlates({ section }: { section: SettingsSection }) {
-  const { settings } = useServices();
+  const { settings, library } = useServices();
   const toSection = useUi((s) => s.setSettingsSection);
   const health = useSettings((s) => s.health);
   const [busy, setBusy] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
           progress={p.progress !== null ? p.progress * 100 : undefined} progressLabel={p.title}
           actions={p.actions.length || p.id === 'speech-soniox-key' ? (
             <>
-              {/* No key: the fix is in Accounts & keys — one click there (QA A31). */}
+              {/* No key: the fix is in Agents & models — one click there (QA A31). */}
               {p.id === 'speech-soniox-key' && (
                 <Button size="sm" variant="fill" onClick={() => toSection('conn')}>Add key…</Button>
               )}
@@ -65,6 +65,7 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
                       const r = await settings.getState().healthAction(p.id, a.id);
                       setBusy(null);
                       setError(r.ok ? null : r.error);
+                      if (r.ok && section === 'storage') { await library.getState().loadLibrary(); }
                       // A speech fix changes the service or the Soniox consent: the rows and Privacy follow.
                       if (r.ok && section === 'rec') { await Promise.all([settings.getState().loadSpeech(), settings.getState().loadPrivacy()]); }
                     })();
@@ -72,11 +73,11 @@ export function HealthPlates({ section }: { section: SettingsSection }) {
               ))}
             </>
           ) : undefined}>
-          {p.reason}
+          {p.reason.replace(/Accounts (?:and|&) keys/g, 'Agents & models')}
           {(p.still_works || p.stopped) && (
             <span className="kb-plate__works">
-              {p.still_works && <span><Icon name="check" size={12} />Still works: {p.still_works}</span>}
-              {p.stopped && <span><Icon name="close" size={12} />Stopped: {p.stopped}</span>}
+              {p.still_works && <span>Still works: {p.still_works}</span>}
+              {p.stopped && <span>Stopped: {p.stopped}</span>}
             </span>
           )}
         </Banner>
@@ -345,7 +346,7 @@ export function DefaultAgentRow({ label }: { label: string }) {
       <Segmented<EngineId> label={label} size="sm" value={data.default}
         onChange={(v) => {
           void (async () => {
-            if (!ready.has(v)) { show({ ok: false, error: `${ENGINE_NAME[v]} isn’t connected — set it up in Accounts & keys.` }); return; }
+            if (!ready.has(v)) { show({ ok: false, error: `${ENGINE_NAME[v]} isn’t connected — set it up in Agents & models.` }); return; }
             show(await agents.getState().setDefault(v));
           })();
         }}
@@ -389,10 +390,10 @@ export function DecisionsRow({ label }: { label: string }) {
   if (!decisions.value) { return decisions.error ? <Failed error={decisions.error} retry={() => void settings.getState().loadDecisions()} /> : <Reading />; }
   const d = decisions.value;
   const choose = async (provider: Provider, cloudConsent?: boolean) => {
-    if (provider === 'openrouter_jev' && !d.openrouter_key) { show({ ok: false, error: 'Add an OpenRouter key in Accounts & keys first.' }); return; }
+    if (provider === 'openrouter_jev' && !d.openrouter_key) { show({ ok: false, error: 'Add an OpenRouter key in Agents & models first.' }); return; }
     if (provider === 'openrouter_jev' && !d.cloud_consent && !cloudConsent) { setConsent(true); return; }
     if (provider === 'local' && d.local.state !== 'ready' && d.local.state !== 'running') {
-      show({ ok: false, error: 'Download the model first (Accounts & keys → On this computer).' });
+      show({ ok: false, error: 'Download the model first (Settings → On this computer).' });
       return;
     }
     const update: Parameters<ReturnType<typeof settings.getState>['setDecisionProvider']>[0] = { provider };
@@ -664,7 +665,7 @@ export function FindLinksNowRow() {
         })();
       }}>Find now</Button>
       {msg && <span className={msg.error ? 'kb-inline-error kb-inline-error--flat' : 'kb-muted'} role={msg.error ? 'alert' : 'status'}>{msg.text}</span>}
-      {msg?.agent && <Button size="sm" variant="outline" onClick={() => toSection('conn')}>Open Accounts &amp; keys</Button>}
+      {msg?.agent && <Button size="sm" variant="outline" onClick={() => toSection('conn')}>Open Agents &amp; models</Button>}
     </>
   );
 }

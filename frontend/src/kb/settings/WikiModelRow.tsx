@@ -65,7 +65,7 @@ export function WikiModelRow({ label }: { label: string }) {
         lastOf={(id) => value.wiki_remembered[id]}
         onChoose={(next) => {
           if (agentOf(agents, next.engine)?.state !== 'ready') {
-            setError(`${ENGINE_NAME[next.engine]} isn’t connected — set it up in Accounts & keys.`);
+            setError(`${ENGINE_NAME[next.engine]} isn’t connected — set it up in Agents & models.`);
             return;
           }
           void save({ wiki_engine: next.engine, wiki_model: next.model, wiki_effort: next.model ? next.effort : null });
@@ -109,7 +109,7 @@ export function WikiModelNote() {
     );
   }
   if (chosen && chosen.models.length === 0 && chosen.id !== 'hermes') {
-    return <div className="kb-srow__hint">Model list unavailable. Check the agent in Accounts & keys.</div>;
+    return <div className="kb-srow__hint">Model list unavailable. Check the agent in Agents & models.</div>;
   }
   if (!wiki.wiki_model) {
     return <div className="kb-srow__hint">Usage isn’t tracked until you choose a model.</div>;

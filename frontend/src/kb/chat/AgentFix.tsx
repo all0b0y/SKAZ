@@ -7,7 +7,7 @@ export function agentFixLabel(agent: KbAgent | undefined): string {
     case 'install': return 'Install in Settings';
     case 'update': return 'Update in Settings';
     case 'login': return 'Sign in in Settings';
-    default: return 'Open Accounts & keys';
+    default: return 'Open Agents & models';
   }
 }
 

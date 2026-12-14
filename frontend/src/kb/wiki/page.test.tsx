@@ -191,7 +191,7 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     await user.click(within(block).getByRole('button', { name: /Ask the agent to re-check/ }));
     const alert = await within(block).findByRole('alert', {}, { timeout: 4000 });
     expect(alert).toHaveTextContent('Couldn’t re-check against sources. The agent couldn’t start: Codex is not installed.');
-    await user.click(within(alert).getByRole('button', { name: 'Open Accounts & keys' }));
+    await user.click(within(alert).getByRole('button', { name: 'Open Agents & models' }));
     expect(services.ui.getState().settingsOpen).toBe(true);
     expect(services.ui.getState().settingsSection).toBe('conn');
   });

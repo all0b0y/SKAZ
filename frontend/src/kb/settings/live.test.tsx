@@ -22,7 +22,7 @@ describe('Live settings (package 2)', () => {
     await user.click(screen.getByRole('button', { name: /^Settings/ }));
     const dialog = await screen.findByRole('region', { name: 'Settings' });
     // The gear opens the section with the problem.
-    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 1 })).toBeInTheDocument();
     const titles = await within(dialog).findAllByText('Hermes Agent isn’t installed.');
     const banner = titles.map((t) => t.closest<HTMLElement>('.kb-banner')).find(Boolean);
     if (!banner) { throw new Error('Health banner missing'); }
@@ -33,7 +33,7 @@ describe('Live settings (package 2)', () => {
     await waitFor(() => expect(screen.queryByTestId('settings-dot')).not.toBeInTheDocument());
   });
 
-  it('Accounts & keys: real agent states; installing shows the log; a key is sent once and never shown', async () => {
+  it('Agents & models: real agent states; installing shows the log; a key is sent once and never shown', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const dialog = await openSettings();
@@ -96,7 +96,7 @@ describe('Live settings (package 2)', () => {
     expect(dialog).toHaveTextContent('never switches to another on its own');
   });
 
-  it('a key saved in Accounts & keys counts at once in Models — no reopening Settings (0.3.1 fix)', async () => {
+  it('a key saved in Agents & models counts at once in Models — no reopening Settings (0.3.1 fix)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     world.keys.providers = world.keys.providers.map((p) => (p.id === 'openrouter' ? { ...p, configured: false, valid: null, checked_at: null } : p));
@@ -143,7 +143,7 @@ describe('Live settings (package 2)', () => {
     expect(await within(dialog).findByText(/Found connections arrive as notifications/)).toBeInTheDocument();
   });
 
-  it('"Find now" without a ready agent says so next to the button, starts nothing and leads to Accounts & keys (QA A13)', async () => {
+  it('"Find now" without a ready agent says so next to the button, starts nothing and leads to Agents & models (QA A13)', async () => {
     const user = userEvent.setup();
     const world = chatWorld();
     for (const a of world.agents.agents) { a.state = 'not_installed'; }
@@ -155,8 +155,8 @@ describe('Live settings (package 2)', () => {
     expect(await within(findRow).findByRole('alert')).toHaveTextContent('Finding connections needs a connected agent.');
     expect(within(dialog).queryByText(/Started/)).not.toBeInTheDocument();
     expect(fake.world.jobs.some((j) => j.kind === 'connections')).toBe(false);
-    await user.click(within(findRow).getByRole('button', { name: 'Open Accounts & keys' }));
-    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 3 })).toBeInTheDocument();
+    await user.click(within(findRow).getByRole('button', { name: 'Open Agents & models' }));
+    expect(within(dialog).getByRole('heading', { name: 'Agents & models', level: 1 })).toBeInTheDocument();
   });
 
   it('sending audio to Soniox: allowed only by the user (plate or switch), shown with what goes where, revocable', async () => {

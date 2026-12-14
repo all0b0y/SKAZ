@@ -109,7 +109,7 @@ function RecheckFailed({ failure, onRetry, onDismiss }: { failure: RecheckFailur
         {/* The agent can't work (none connected, signed out, outdated): the fix is in Settings, a
             retry alone would fail the same way, so it comes first. */}
         {failure.agentUnavailable && (
-          <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('conn')}>Open Accounts &amp; keys</Button>
+          <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('conn')}>Open Agents &amp; models</Button>
         )}
         <Button size="sm" variant="quiet" icon="retry" onClick={onRetry}>Try again</Button>
         <Button size="sm" variant="quiet" onClick={onDismiss}>Dismiss</Button>

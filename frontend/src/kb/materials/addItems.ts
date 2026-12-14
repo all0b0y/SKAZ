@@ -161,7 +161,7 @@ export interface SpeechBlock {
 }
 
 const REC = { section: 'rec', action: 'Open Recording & speech' } as const;
-const KEYS = { section: 'conn', action: 'Open Accounts & keys' } as const;
+const KEYS = { section: 'conn', action: 'Open Agents & models' } as const;
 
 /**
  * The import's own checks (`import_service._admit`, `asr_providers.check_import`), asked before Add:
@@ -181,7 +181,7 @@ export function speechBlock(speech: KbSpeechSettings | null, keys: KbKeys | null
     return { reason: `Importing sends the audio to ${name}. Turn on “Send audio to Soniox” in Settings → Recording & speech.`, ...REC };
   }
   if (key(speech.provider === 'openai' ? 'openai' : 'soniox') === false) {
-    return { reason: `${name} has no API key. Add one in Settings → Accounts & keys.`, ...KEYS };
+    return { reason: `${name} has no API key. Add one in Settings → Agents & models.`, ...KEYS };
   }
   return null;
 }

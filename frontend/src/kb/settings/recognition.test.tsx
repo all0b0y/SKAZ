@@ -8,7 +8,7 @@ const openModels = async () => {
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
   const dialog = await screen.findByRole('region', { name: 'Settings' });
-  fireEvent.click(within(dialog).getByRole('button', { name: /^Models/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Defaults/ }));
   return within(dialog).getByRole('group', { name: 'Recognition check' });
 };
 

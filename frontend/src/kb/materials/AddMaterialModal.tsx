@@ -450,8 +450,8 @@ export function AddMaterialModal() {
             </div>}
             {wikiEligible && noAgent && (
               <p className="kb-arow__hint kb-muted" data-testid="add-wiki-no-agent">
-                Connect an agent in Settings → Accounts &amp; keys to add materials to the wiki.{' '}
-                <button type="button" className="kb-linkbtn" onClick={() => { setOpen(false); openSettings('conn'); }}>Open Accounts &amp; keys</button>
+                Connect an agent in Settings → Agents &amp; models to add materials to the wiki.{' '}
+                <button type="button" className="kb-linkbtn" onClick={() => { setOpen(false); openSettings('conn'); }}>Open Agents &amp; models</button>
               </p>
             )}
             {speech && (

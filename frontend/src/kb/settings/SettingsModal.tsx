@@ -339,16 +339,22 @@ export function SettingsModal() {
   const setSection = useUi((s) => s.setSettingsSection);
   const problems = useProblems();
   const graph = useSettings((s) => isGraphMe(s.me.value));
+  const libraryState = useLibrary((s) => s.library?.state);
+  const libraryRoot = useLibrary((s) => s.library?.root);
   const sectionName = (id: SettingsSection) => SECTION_LABEL[id];
   const icons:Record<SettingsSection,string>={conn:'bot',local:'link',models:'cpu',rec:'mic',wiki:'book-open',skills:'wrench',me:'user-round',storage:'hard-drive',privacy:'shield-check',look:'palette',lang:'languages',window:'panel-left',about:'info',search:'globe'};
   const { settings, agents, client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
 
+  // Library setup can complete while Storage stays open.
+  useEffect(() => {
+    if (open) { void settings.getState().loadHealth(); }
+  }, [open, settings, libraryState, libraryRoot]);
+
   // Fresh live data each time the window opens (cheap reads; the backend owns the truth).
   useEffect(() => {
     if (!open) { return; }
     const s = settings.getState();
-    void s.loadHealth();
     void s.loadKeys();
     void s.loadSpeech();
     void s.loadWiki();

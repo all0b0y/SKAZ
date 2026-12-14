@@ -97,9 +97,9 @@ describe('No placeholder rows are left (B20)', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     fireEvent.keyDown(window, { key: ',', metaKey: true });
     const dialog = await screen.findByRole('region', { name: 'Settings' });
-    for (const section of ['Accounts & keys', 'Models', 'Recording & speech', 'Wiki', 'Me', 'Storage', 'Privacy', 'Appearance', 'About']) {
+    for (const section of ['Agents & models', 'On this computer', 'Defaults', 'Recording & speech', 'Wiki', 'Tools', 'ME Graph', 'Storage', 'Privacy', 'Appearance', 'Language', 'Window', 'About', 'Search']) {
       fireEvent.click(within(dialog).getByRole('button', { name: new RegExp(`^${section}`) }));
-      await within(dialog).findByRole('heading', { level: 3, name: section });
+      await within(dialog).findByRole('heading', { level: 1, name: section });
       expect(within(dialog).queryAllByText('Not connected yet'), section).toHaveLength(0);
     }
   });

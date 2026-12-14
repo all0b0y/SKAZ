@@ -320,7 +320,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     // The reason wraps instead of being cut mid-word.
     const chip = await within(doc).findByText(`Wiki: ${reason}`);
     expect(chip.closest('.kb-pst')).toHaveClass('kb-pst--wrap');
-    await user.click(within(doc).getByRole('button', { name: 'Open Accounts & keys' }));
+    await user.click(within(doc).getByRole('button', { name: 'Open Agents & models' }));
     expect(r.services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
     // Retrying stays possible once signed in.
     expect(within(doc).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
@@ -334,7 +334,7 @@ describe('Material (v9, v16–v18): statuses, fixes, translation, excluded fragm
     act(() => r.services.ui.getState().openDocument({ type: 'material', id: 'm-txt' }));
     const doc = await screen.findByRole('complementary', { name: 'Document' });
     expect(await within(doc).findByRole('button', { name: 'Try again' })).toBeInTheDocument();
-    expect(within(doc).queryByRole('button', { name: 'Open Accounts & keys' })).not.toBeInTheDocument();
+    expect(within(doc).queryByRole('button', { name: 'Open Agents & models' })).not.toBeInTheDocument();
   });
 
   it('pasted text not in the wiki offers "Add to wiki"; it starts ingest and shows the steps', async () => {

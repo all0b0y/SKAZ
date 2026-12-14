@@ -51,7 +51,7 @@ export function RecognitionCheckRow({ label }: { label: string }) {
         choice={chosen ? { engine: chosen.id, model: value.model, effort: value.effort } : null}
         onChoose={(next) => {
           if (agentOf(agents, next.engine)?.state !== 'ready') {
-            setError(`${ENGINE_NAME[next.engine]} isn’t connected — set it up in Accounts & keys.`);
+            setError(`${ENGINE_NAME[next.engine]} isn’t connected — set it up in Agents & models.`);
             return;
           }
           void save({ engine: next.engine, model: next.model, effort: next.model ? next.effort : null });

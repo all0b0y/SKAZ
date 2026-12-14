@@ -71,7 +71,7 @@ describe('Settings → Tools → Skills', () => {
     await user.click(within(nav).getByRole('button', { name: 'Tools' }));
     expect(within(dialog).getByRole('region', { name: 'Skills' })).toBeVisible();
     await user.click(await within(dialog).findByRole('button', { name: 'Details' }));
-    expect(within(dialog).getByRole('heading', { name: 'Tools', level: 3 })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Tools', level: 1 })).toBeInTheDocument();
     expect(dialog).toHaveTextContent(
       'One setup for Codex, Claude Code, Hermes and OpenCode.',
     );

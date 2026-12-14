@@ -470,8 +470,8 @@ describe('+ Material (v11, decisions 15–16)', () => {
     await user.type(within(dialog).getByRole('textbox', { name: 'Link or any text' }), 'https://www.youtube.com/watch?v=abc{Enter}');
     expect(await within(dialog).findByText('Seminar on entropy')).toBeInTheDocument();
     expect(within(dialog).getByRole('switch', { name: 'Add to wiki after processing' })).not.toBeChecked();
-    expect(within(dialog).getByTestId('add-wiki-no-agent')).toHaveTextContent('Connect an agent in Settings → Accounts & keys to add materials to the wiki.');
-    await user.click(within(dialog).getByRole('button', { name: 'Open Accounts & keys' }));
+    expect(within(dialog).getByTestId('add-wiki-no-agent')).toHaveTextContent('Connect an agent in Settings → Agents & models to add materials to the wiki.');
+    await user.click(within(dialog).getByRole('button', { name: 'Open Agents & models' }));
     expect(r.services.ui.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'conn' });
   });
 
@@ -498,7 +498,7 @@ describe('+ Material (v11, decisions 15–16)', () => {
 
   it('names the setting each provider needs: key, consent, the model on this computer', () => {
     expect(speechBlock(speech({}), keys(true))).toBeNull();
-    expect(speechBlock(speech({}), keys(false))).toMatchObject({ section: 'conn', action: 'Open Accounts & keys', reason: 'Soniox has no API key. Add one in Settings → Accounts & keys.' });
+    expect(speechBlock(speech({}), keys(false))).toMatchObject({ section: 'conn', action: 'Open Agents & models', reason: 'Soniox has no API key. Add one in Settings → Agents & models.' });
     expect(speechBlock(speech({ cloud_consent: false }), keys(true))?.section).toBe('rec');
     const local = speech({ provider: 'local_whisper', cloud_consent: false, local_model: { model: 'small', state: 'missing', progress: null, reason: null, size_bytes: 1 } });
     expect(speechBlock(local, keys(false))).toMatchObject({ section: 'rec', reason: expect.stringMatching(/isn’t downloaded yet\. Download it in Settings → Recording & speech/) });

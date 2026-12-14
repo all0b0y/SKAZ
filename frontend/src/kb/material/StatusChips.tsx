@@ -261,7 +261,7 @@ export function StatusChips({ material, jobs, onAddToWiki, adding, onJobChanged 
           {/* The agent can't work (signed out, outdated, none connected): the fix is in Settings;
               a retry alone would fail the same way, so it comes second. */}
           {wiki.error_code === AGENT_UNAVAILABLE && (
-            <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('conn')}>Open Accounts &amp; keys</Button>
+            <Button size="sm" variant="outline" icon="settings" onClick={() => openSettings('conn')}>Open Agents &amp; models</Button>
           )}
           <Button size="sm" variant="quiet" icon="retry" busy={adding} onClick={onAddToWiki}>Try again</Button>
         </>
