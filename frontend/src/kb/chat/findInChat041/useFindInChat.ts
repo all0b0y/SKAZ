@@ -22,6 +22,7 @@ export interface FindInChatController extends ChatFindResult {
   inputRef: RefObject<HTMLInputElement>;
   setQuery: (query: string) => void;
   move: (direction: 1 | -1) => void;
+  open: () => void;
   close: () => void;
 }
 
@@ -193,6 +194,19 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
     setPanel(null);
   }, []);
 
+  const open = useCallback(() => {
+    const scope = scopeRef.current;
+    const scroll = scrollRef.current;
+    if (!scope || !scroll || !chatId) { return; }
+    if (session.current) {
+      inputRef.current?.focus({ preventScroll: true });
+      inputRef.current?.select();
+    } else {
+      session.current = startFindSession(scope, scroll,
+        (query, result) => setPanel({ chatId, query, result }), () => reduce.current, beforeOpen);
+    }
+  }, [chatId, scopeRef, scrollRef, beforeOpen]);
+
   useLayoutEffect(() => {
     const scope = scopeRef.current;
     const scroll = scrollRef.current;
@@ -215,13 +229,7 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
         && (event.key.toLowerCase() === 'f' || event.code === 'KeyF');
       if (find) {
         event.preventDefault();
-        if (session.current) {
-          inputRef.current?.focus({ preventScroll: true });
-          inputRef.current?.select();
-        } else {
-          session.current = startFindSession(scope, scroll,
-            (query, result) => setPanel({ chatId, query, result }), () => reduce.current, beforeOpen);
-        }
+        open();
       }
     };
     doc.addEventListener('keydown', onKey);
@@ -231,7 +239,7 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
       session.current = null;
       restoreOnClose.current = undefined;
     };
-  }, [chatId, scopeRef, scrollRef, beforeOpen, close]);
+  }, [chatId, scopeRef, scrollRef, open, close]);
 
   useLayoutEffect(() => {
     if (isOpen) {
@@ -248,6 +256,7 @@ export function useFindInChat({ chatId, scopeRef, scrollRef, reducedMotion, befo
     query: isOpen ? panel.query : '',
     ...(isOpen ? panel.result : EMPTY),
     inputRef,
+    open,
     close,
     setQuery: (query) => session.current?.setQuery(query),
     move: (direction) => session.current?.move(direction),

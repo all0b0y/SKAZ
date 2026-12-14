@@ -50,6 +50,30 @@ const globalInput = () => screen.findByRole('combobox', { name: 'Search the wiki
 const globalDialog = () => screen.queryByRole('dialog', { name: 'Search' });
 
 describe('find in the open ChatView', () => {
+  it('[feature:chat.find] opens from the header or menu and cycles through matches', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    const chat = world.chats.find(({ id }) => id === 'c1')!;
+    chat.messages = [chatMessage('q', 1, 'user', chat.created_at, [{ type: 'text', text: 'Apple and apple' }])];
+    renderKb({ world, prefs: { motion: 'off' } });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const opener = await screen.findByRole('button', { name: 'Find in chat' });
+    conversationBounds(screen.getByRole('log'));
+    await user.click(opener);
+    const input = within(panel()).getByPlaceholderText('Find in this chat');
+    await user.type(input, 'apple');
+    await waitFor(() => expect(status()).toHaveTextContent('Match 1 of 2'));
+    await user.click(within(panel()).getByRole('button', { name: 'Next match' }));
+    expect(status()).toHaveTextContent('Match 2 of 2');
+    await user.click(within(panel()).getByRole('button', { name: 'Previous match' }));
+    expect(status()).toHaveTextContent('Match 1 of 2');
+    await user.click(opener);
+    expect(input).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /More for/ }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Find in chat' }));
+    expect(within(panel()).getByRole('textbox')).toHaveFocus();
+  });
+
   it('searches an earlier SDK page without a manual Load earlier click', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld(), prefs: { motion: 'off' } });

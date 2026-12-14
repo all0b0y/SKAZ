@@ -10,7 +10,7 @@ import { savedText } from './saved';
  * Chat ⋯ menu (v3): pin, rename, export .md, save to wiki as an analysis, delete. Every action
  * reports its real outcome through `onNotice` (a status line), never silently.
  */
-export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, dock = false, size = 'md' }: {
+export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFind, dock = false, size = 'md' }: {
   chat: KbChatSummary;
   onNotice: (text: string, ms?: number) => void;
   /** Inline rename (chat header); without it a small rename field opens here. */
@@ -18,6 +18,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, dock 
   onCloseTab?: () => void;
   dock?: boolean;
   onBranch?: () => void;
+  onFind?: () => void;
   size?: 'sm' | 'md';
 }) {
   const { chats, bridge, ui } = useServices();
@@ -72,6 +73,7 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, dock 
           onSelect: () => overview ? ui.getState().closeDoc() : ui.getState().openOverview(chat.id) }] : []),
         { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => (onRename ? onRename() : setRenaming(true)) },
         ...(onBranch ? [{ id: 'branch', label: 'Branch chat', icon: 'branch' as const, onSelect: onBranch }] : []),
+        ...(onFind ? [{ id: 'find', label: 'Find in chat', icon: 'search' as const, onSelect: onFind }] : []),
         { id: 'export', label: 'Export as .md', icon: 'export', onSelect: () => void exportChat() },
         { id: 'save', label: 'Save to wiki as analysis', icon: 'saveWiki', onSelect: () => void saveToWiki() },
         ...(onCloseTab ? [{ id: 'close-tab', label: 'Close tab', icon: 'close' as const, onSelect: onCloseTab }] : []),

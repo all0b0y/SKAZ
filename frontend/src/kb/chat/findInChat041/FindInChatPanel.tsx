@@ -20,7 +20,7 @@ export function FindInChatPanel({ find, history }: {
         ref={find.inputRef}
         className="kb-find-chat__input"
         aria-label="Text to find in this chat"
-        placeholder="Find in chat"
+        placeholder="Find in this chat"
         value={find.query}
         autoComplete="off"
         spellCheck={false}

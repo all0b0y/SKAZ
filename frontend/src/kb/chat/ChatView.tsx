@@ -483,13 +483,15 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           </>
         )}
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
+        {last && <IconButton icon="search" label="Find in chat" active={find.isOpen} aria-pressed={find.isOpen}
+          onClick={find.isOpen ? find.close : find.open} />}
         {branchLast && <IconButton icon="branch" label="Branch chat" onClick={branchLast} />}
         {summary && <ShareButton label="Share chat" text={async () => {
           const result = await chats.getState().exportChat(summary.id);
           if (!result.ok) { throw new Error(result.error); }
           return result.value.markdown;
         }} />}
-        {summary && <ChatMenu onBranch={branchLast} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
+        {summary && <ChatMenu onFind={last ? find.open : undefined} onBranch={branchLast} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
