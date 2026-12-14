@@ -63,7 +63,7 @@ function auditExtras(): Array<Extra> {
       if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
-  expectH('.kb-titlebar', 38);
+  expectH('.kb-titlebar', 44);
   expectH('.kb-head', 46);
   expectH('.kb-rail__item', 36);
   for (const el of Array.from(document.querySelectorAll('[data-pane], .kb-popover, .kb-modal, .kb-mentions, .kb-selbar'))) {

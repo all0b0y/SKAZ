@@ -166,11 +166,13 @@
 .kb-ob__tour .kb-ob__title { font-size: clamp(1.6rem, 2.5vw, 2rem); letter-spacing: -.035em; }
 .kb-ob__demo { border: 1px solid var(--kb-line); border-radius: var(--kb-r-xl); padding: 2rem; }
 .kb-ob__demo .kb-art { background: transparent; margin-bottom: var(--kb-sp-16); }
+/* The tour scales the 520-unit illustration down to fit one column. */
+.kb-ob__demo .kb-art__text--small { font-size: 18px; }
 .kb-ob__demo p { line-height: 1.6; font-size: var(--t-sm); }
 .kb-ob__setup { display: grid; gap: var(--kb-sp-10); }
 .kb-ob__setup .kb-srow { flex-wrap: wrap; }
 .kb-ob__tour .kb-ob__foot { width: min(100%, 64rem); align-self: center; }
-.kb-ob__tour .kb-ob__foot small { color: var(--kb-muted); }
+.kb-ob__tour .kb-ob__foot small { color: var(--kb-muted); font-size: var(--t-xs); }
 @media (max-width: 820px) {
   .kb-ob__tour .kb-ob__pane { grid-template-columns: minmax(0, 1fr); max-width: 32rem; }
   .kb-ob__demo { padding: var(--kb-sp-12); }

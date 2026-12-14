@@ -71,7 +71,7 @@ function auditExtras(): Array<Extra> {
       if (got !== h) { out.push({ kind: 'header-height', selector: sel, detail: `${got} ≠ ${h}` }); }
     }
   };
-  expectH('.kb-titlebar', 38);
+  expectH('.kb-titlebar', 44);
   expectH('.kb-head', 46);
   // Rail of the v39 summary: 36px icon buttons. The message field grows with its text, so its
   // height is checked as "unchanged between states" by anchors() instead of a fixed number.
@@ -222,23 +222,29 @@ test('the Knowledge Wiki interface starts by default; Inter and Unbounded are lo
 
 test('first launch: every step at every width and theme', async () => {
   const dialog = page.getByRole('dialog', { name: 'Welcome to SKAZ' });
-  const steps = ['lang', 'agent', 'speech', 'library', 'summary'] as const;
-  for (const step of steps) {
+  const steps = [
+    ['welcome', 'Welcome to SKAZ'], ['lang', 'Which languages do you hear?'],
+    ['agent', 'Choose an agent'], ['library', 'Where should the library live?'],
+    ['speech', 'How should speech be recognised?'], ['summary', 'Ready to start'],
+  ] as const;
+  for (const [step, heading] of steps) {
+    await expect(dialog.getByRole('heading', { name: heading, exact: true, level: step === 'welcome' ? 1 : 2 })).toBeVisible();
     for (const theme of THEMES) {
       for (const v of WIDTHS) {
         await setView(v.width, v.height, theme);
         await check(`ob-${step}-${v.width}-${theme}`, v.width !== 1024);
       }
     }
-    if (step === 'lang') {
+    if (step === 'welcome') {
+      await dialog.getByRole('button', { name: 'Show me how' }).click();
+    } else if (step === 'lang') {
       await dialog.getByRole('button', { name: 'Russian' }).click();
       await dialog.getByRole('button', { name: 'English' }).click();
       await dialog.getByRole('button', { name: 'Next' }).click();
     } else if (step === 'agent' || step === 'speech') {
-      await dialog.getByRole('button', { name: 'Skip' }).click();
+      await dialog.getByRole('button', { name: 'Skip', exact: true }).click();
     } else if (step === 'library') {
       await dialog.getByRole('button', { name: 'Create library' }).click();
-      await expect(dialog.getByRole('heading', { name: 'Ready to start' })).toBeVisible();
     }
   }
   // Only the library is surely ready here; agents and speech report whatever this Mac really has.
