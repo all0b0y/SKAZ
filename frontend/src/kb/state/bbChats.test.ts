@@ -37,6 +37,30 @@ describe('SDK-backed chat entry points', () => {
     expect(fake.requestMock.mock.calls.some(([q]) => q.method === 'POST')).toBe(false);
   });
 
+  it('reuses an unchanged plan across snapshots but publishes status, text, revision and removal changes', async () => {
+    const chat = chatWorld().chats[0]!;
+    const plan = { agent: chat.engine, updated_at: 12, sourceSeq: 3, steps: [{ text: 'Read', status: 'pending' as const }] };
+    let next: import('../../api/bbPlan').AgentPlan | undefined = plan;
+    const { store } = setup(async () => ({
+      kind: 'snapshot', chat: { ...chat, plan: structuredClone(next) }, archived: false, source: 'bb', older: null,
+    }));
+    async function read() {
+      await store.getState().load(chat.id);
+      return store.getState().chats[chat.id]?.chat?.plan;
+    }
+    const original = await read();
+    expect(original).toEqual(plan);
+    expect(await read()).toBe(original);
+    next = { ...plan, steps: [{ text: 'Read', status: 'in_progress' }] };
+    expect(await read()).toEqual(next);
+    next = { ...next, steps: [{ text: 'Write', status: 'in_progress' }] };
+    expect(await read()).toEqual(next);
+    next = { ...next, sourceSeq: 4 };
+    expect(await read()).toEqual(next);
+    next = undefined;
+    expect(await read()).toBeUndefined();
+  });
+
   it('streams text and tool updates into one answer across overlapping history pages', async () => {
     const chat = chatWorld().chats[0]!;
     const question: BbChatMessage = { id: 'question-a', seq: 1, role: 'user', created_at: chat.created_at,

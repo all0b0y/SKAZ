@@ -1,5 +1,6 @@
 import { draftFocus } from '../api/searchRules';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend, BbLiveAssistantText } from '../../api/bbChat';
+import type { AgentPlan } from '../../api/bbPlan';
 import type { BridgeApi } from '../../api/bridge';
 import type { KbChatSummary } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
@@ -16,6 +17,16 @@ const archiveMessage = 'This conversation is read-only. Start a new chat to cont
 function provider(choice?: AgentChoice | null): BbChatProvider | undefined {
   if (choice?.engine === 'claude_code') { throw new Error('Choose Codex, Hermes or OpenCode.'); }
   return choice ? providers[choice.engine] : undefined;
+}
+
+// IPC clones the plan on every snapshot, including ordinary answer text updates.
+function reusePlan(previous: AgentPlan | undefined, next: AgentPlan | undefined) {
+  if (previous && next && previous.sourceSeq === next.sourceSeq && previous.updated_at === next.updated_at
+      && previous.agent === next.agent && previous.steps.length === next.steps.length
+      && previous.steps.every(({ text, status }, i) => text === next.steps[i]?.text && status === next.steps[i]?.status)) {
+    return previous;
+  }
+  return next;
 }
 
 const unsupported = (message: string) => Promise.resolve({ ok: false as const, error: message });
@@ -75,7 +86,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
         const messages = nativeHistory && previousChat && latest.length
           ? refreshBbChatMessages(previousChat.messages, latest) : latest;
         const retainedEarlier = !!latest[0] && !!messages[0] && messages[0].seq < latest[0].seq;
-        const chat = { ...snapshot.chat, messages };
+        const chat = { ...snapshot.chat, messages, plan: reusePlan(previousChat?.plan, snapshot.chat.plan) };
         const projected = liveText?.id === id && !snapshot.archived ? showBbLiveText(chat, liveText.update) : chat;
         entry = { chat: projected, bbSource: snapshot.archived ? 'archive' : 'bb', bbAdoptionChoice: undefined,
           bbRetryMessageId: snapshot.retryMessageId,

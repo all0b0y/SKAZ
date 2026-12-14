@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { DragEvent, PointerEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { AgentPlan } from '../../api/bbPlan';
@@ -17,7 +17,7 @@ interface Props {
   working: boolean;
 }
 
-export function AgentPlanSheet({ composer, chatId, plan, waiting, working }: Props) {
+export const AgentPlanSheet = memo(function AgentPlanSheet({ composer, chatId, plan, waiting, working }: Props) {
   const { chats, composer: bus } = useServices();
   const { planDrafts } = bus.getState();
   const [draft, setDraft] = useState(() => planDrafts.get(chatId));
@@ -253,4 +253,4 @@ export function AgentPlanSheet({ composer, chatId, plan, waiting, working }: Pro
     {error && <p role="alert" className="pl53-ft m">{error}</p>}
   </div>;
   return <>{where === 'bar' && btn}{composer.current && createPortal(<>{where === 'side' && btn}{dialog}</>, composer.current)}</>;
-}
+});
