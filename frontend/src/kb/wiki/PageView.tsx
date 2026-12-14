@@ -5,7 +5,7 @@ import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import type { KbBlock, KbJob, KbPage } from '../../api/kb/types.gen';
 import { errorText, KbApiError } from '../api/client';
-import { AnswerMarkdown } from '../ui/AnswerMarkdown';
+import { MarkdownView } from '../ui/markdown/Markdown';
 import type { InAppLink } from '../ui/AnswerMarkdown';
 import { Banner, Button, EmptyState, Icon, IconButton, Menu, Modal, Spinner } from '../ui';
 import { useServices, useUi } from '../state/context';
@@ -34,12 +34,11 @@ import type { PageDialog } from './PageDialogs';
 import { DiagramPreviews } from '../ui/markdown/Diagram';
 import { WikiTermsButton } from './WikiTermsButton';
 import { ClaimLabel } from './ClaimLabel';
-import { documentTitleMark, HeadingMark, headingLineClass } from '../document/headingAccents041/headingAccents';
+import { Catalogue, KIND_LABEL, PageClaims } from './WikiCatalogue';
 import { useMotionLevel } from '../ui/motionLevel';
 import { usePixelSwap } from '../fx/pixel/usePixelSwap';
 import { PixelCover } from '../fx/pixel/PixelCover';
 
-const NO_CITES: Array<never> = [];
 const PAGE_GONE = 'Page was removed from the wiki.';
 
 /**
@@ -61,8 +60,7 @@ function BlockMarkdown({ block, quote }: { block: KbBlock; quote: QuoteSource })
   // Quotable: a selection here becomes a quote token of this block (ui/Selection.tsx).
   return (
     <div className="kb-md" {...quoteAttrs(quote)}>
-      <AnswerMarkdown content={blockMarkdown(block.text, block.links, block.owner !== 'user')} citations={NO_CITES}
-        activeSessionId={null} onCite={() => undefined} inAppLink={inAppLink} />
+      <MarkdownView className="md" pieces={[blockMarkdown(block.text, block.links, block.owner !== 'user')]} inAppLink={inAppLink} theadClassName="md__thead" />
     </div>
   );
 }
@@ -300,6 +298,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
         <EmptyState icon="wiki" title="This page has no statements yet" compact />
       )}
       <SourcesProvider index={sources}>
+        {page.kind === 'concept' && <PageClaims blocks={page.blocks} />}
         <PageFreshnessProvider pageId={page.id}>
         {sections.map((section) => {
           const open = !collapsed.has(section.key);
@@ -307,17 +306,17 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
           const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
           return (
             <section key={section.key} className={`kb-psec${section.kind ? ` kb-psec--${section.kind}` : ''}`} aria-labelledby={headId}>
-              <h3 className="kb-psec__head" id={headId}>
-                <button type="button" className="kb-psec__toggle" aria-expanded={open} onClick={() => toggle(section.key)}>
-                  <Icon name="chevronDown" size={13} className={`kb-psec__chev${open ? '' : ' is-closed'}`} />
-                  {section.kind && namesItsKind(section) && <Icon name={CLAIM_ICON[section.kind]} size={13} className="kb-psec__kind" />}
-                  {/* G1: one star before each main section — decorative ink beside the chevron,
-                      never part of the toggle's name, the collapse state or a selection. */}
-                  <HeadingMark kind="star" />
-                  <span className="kb-psec__title">{title}</span>
-                </button>
-                {section.kind && !namesItsKind(section) && <ClaimLabel kind={section.kind} />}
-              </h3>
+              <div className="kb-psec__head">
+                <h3 id={headId}>
+                  <button type="button" className="kb-psec__toggle" aria-expanded={open} onClick={() => toggle(section.key)}>
+                    <span className="kb-psec__title">{title}</span>
+                  </button>
+                </h3>
+                {section.kind && (namesItsKind(section)
+                  ? <Icon name={CLAIM_ICON[section.kind]} size={13} className="kb-psec__kind" />
+                  : <ClaimLabel kind={section.kind} />)}
+                <Icon name="chevronDown" size={13} className={`kb-psec__chev${open ? '' : ' is-closed'}`} />
+              </div>
               {open && (
                 <div className="kb-psec__body">
                   {section.blocks.map((b) => (
@@ -332,7 +331,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
       </SourcesProvider>
       {noteOpen && (
         <section className="kb-psec kb-psec--user_note" aria-label="New note">
-          <h3 className="kb-psec__head"><span className="kb-psec__title">My note</span><ClaimLabel kind="user_note" /></h3>
+          <h3 className="kb-psec__head"><span className="kb-psec__title">My note</span></h3>
           <BlockEditor initial="" agentBlock={false} onCancel={() => setNoteOpen(false)}
             onSave={async (text) => {
               const result = await addNote(text);
@@ -376,6 +375,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const { client, chats, bridge } = useServices();
   const askAbout = useAskAbout();
   const make = useMakeStudy();
+  const [catalogue, setCatalogue] = useState(false);
   const [creatingDeck, setCreatingDeck] = useState(false);
   const expanded = useUi((s) => s.docExpanded);
   const openGraph = useUi((s) => s.openGraph);
@@ -485,13 +485,6 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                   preserveCloseFocus: true,
                 })}>Transcript</Button>
             )}
-            {page && page.kind !== 'deck' && page.kind !== 'test' && (
-              <>
-                <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
-                <IconButton label="New deck" icon="deck" onClick={() => setCreatingDeck(true)} />
-                {creatingDeck && <NewDeck initial={[page]} onClose={() => setCreatingDeck(false)} />}
-              </>
-            )}
             <WikiTermsButton />
             {page && <ShareButton label="Share page" target={{ kind: 'page', id: page.id }}
               text={() => [page.title, ...page.blocks.map((b) => b.text)].join('\n\n')} />}
@@ -541,18 +534,28 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
         {finderError && <p className="kb-page__notice" role="alert">{finderError}</p>}
         {shown && (
           <article className={`kb-doc__article kb-page${expanded ? ' is-wide' : ''}`} data-page-kind={shown.kind}>
-            {/* G1: the open document's decorative mark — `@` for a wiki page, a star for Notes —
-                ink, never text: the accessible name, copies and exports keep the title's words. */}
-            <h2 className={`kb-doc__title ${headingLineClass}`}>
-              <HeadingMark kind={documentTitleMark(shown.kind)} size="title" />
-              <span>{shown.title}</span>
-            </h2>
+            {shown.kind !== 'deck' && shown.kind !== 'test' && (
+              <div className="kb-wpage-path">
+                <button type="button" onClick={() => setCatalogue(true)}>Wiki</button>
+                <Icon name="chevronRight" size={12} />
+                <span>{KIND_LABEL[shown.kind]}</span>
+                {catalogue && <Catalogue onClose={() => setCatalogue(false)} initial={shown.kind} />}
+              </div>
+            )}
+            <h2 className="kb-doc__title">{shown.title}</h2>
             <div className="kb-page__meta">
               {shown.folder_names.map((name, i) => <FolderTag key={name} name={name} tone={tone(shown.folders[i])} />)}
               <span className="kb-doc__meta">
                 {[plural(shown.folder_names.length, 'folder'), plural(shown.sources.length, 'source'),
                   shown.updated_at ? `updated ${relativeTime(shown.updated_at)}` : ''].filter(Boolean).join(' · ')}
               </span>
+              {page && page.kind !== 'deck' && page.kind !== 'test' && (
+                <div className="kb-wpage-actions">
+                  <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
+                  <IconButton label="New deck" icon="deck" onClick={() => setCreatingDeck(true)} />
+                  {creatingDeck && <NewDeck initial={[page]} onClose={() => setCreatingDeck(false)} />}
+                </div>
+              )}
               {swap.played > 0 && (
                 // B6: after the agent's change, said in words (the only cue at motion «off»). In the meta
                 // row, beside «updated …», where a narrow panel has room (the header has its buttons).

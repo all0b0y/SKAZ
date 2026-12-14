@@ -261,3 +261,21 @@ describe('Wiki kind sections fold in place (decisions 24 «Wiki», 27)', () => {
     expect(tab).toHaveAttribute('data-tab-for', second!.dataset.tabKey);
   });
 });
+
+it('[feature:wiki.page] filters the catalogue, inspects a page, and reads a cited passage', async () => {
+  const user = userEvent.setup();
+  await wikiPanel();
+  await user.click(within(side()).getByRole('button', { name: /^All pages/ }));
+  const catalogue = within(await screen.findByRole('dialog', { name: 'All pages' }));
+  await user.click(catalogue.getByRole('button', { name: 'Notes' }));
+  expect(await catalogue.findByRole('button', { name: 'Notes: Lecture 8 — entropy' })).toBeVisible();
+  expect(catalogue.queryByRole('button', { name: 'Entropy' })).toBeNull();
+  await user.click(catalogue.getByRole('button', { name: 'Concepts' }));
+  await user.click(await catalogue.findByRole('button', { name: 'Details for Entropy' }));
+  expect(await catalogue.findByText('3 sources')).toBeVisible();
+  await user.click(catalogue.getByRole('button', { name: 'Entropy' }));
+  const claims = await screen.findByRole('table', { name: 'Cited claims' });
+  await user.click(within(claims).getByRole('button', { name: 'Source 1: Lecture 8 — entropy' }));
+  const popup = await screen.findByRole('dialog', { name: 'Lecture 8 — entropy' });
+  expect(within(popup).getByText('S equals k times the log of W')).toBeVisible();
+});

@@ -85,54 +85,37 @@ async function openDocument(id: string, type: 'page' | 'material' = 'page') {
 }
 
 describe('G1: the open document titles (Wiki, Notes, Material)', () => {
-  it('a wiki page opens with `@` before its title, one star before each main section, only the words', async () => {
+  it.each([
+    ['p-entropy', 'Entropy'],
+    ['p-note8', 'Notes: Lecture 8 — entropy'],
+  ] as const)('%s has text-only headings that remain readable when sections fold', async (id, name) => {
     const user = userEvent.setup();
-    const { doc } = await openDocument('p-entropy');
-    // The title keeps exactly its own words — in the accessible name and in the DOM's text nodes.
-    const title = await within(doc).findByRole('heading', { level: 2, name: 'Entropy' });
-    const titleMark = title.querySelector<HTMLElement>('.kb-ham');
-    expect(titleMark?.getAttribute('data-ham')).toBe('at');
-    expect(titleMark?.className).toContain('kb-ham--title');
-    expect(titleMark?.getAttribute('aria-hidden')).toBe('true');
-    expect(title).toHaveClass(headingLineClass);
-    expect(textNodes(title)).toEqual(['Entropy']);
-
-    // Every main section toggle carries one star before its title.
+    const { doc } = await openDocument(id);
+    const title = await within(doc).findByRole('heading', { level: 2, name });
+    expect(textNodes(title)).toEqual([name]);
+    expect(title.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
     const sections = doc.querySelectorAll('.kb-psec__toggle');
     expect(sections.length).toBeGreaterThan(1);
-    for (const section of sections) {
-      const mark = section.querySelector<HTMLElement>('.kb-ham');
-      expect(mark?.getAttribute('data-ham')).toBe('star');
-      expect(mark?.className).not.toContain('kb-ham--title');
-      expect(textNodes(mark!)).toEqual([]);
+    for (const toggle of sections) {
+      const heading = toggle.closest('h3')!;
+      expect(heading.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+      expect(textNodes(heading)).toEqual([toggle.textContent]);
+      expect(toggle).toHaveAccessibleName(toggle.textContent!);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle.closest('section')!.querySelector('.kb-psec__body')).toBeNull();
+      expect(heading.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+      await user.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(toggle.closest('section')!.querySelector('.kb-psec__body')).toBeVisible();
     }
-    // Collapsing a section is unchanged: the star stays, the body hides.
-    const toggle = within(doc).getByRole('button', { name: 'In brief' });
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(toggle.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('star');
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-    // Small footer headings stay plain, and no mark lives outside the document panel
-    // (menus, the side list, the rail, chips and buttons are not decorated).
-    for (const name of ['Related', 'Mentioned in']) {
-      expect(within(doc).getByRole('heading', { name }).querySelector('.kb-ham')).toBeNull();
+    if (id === 'p-entropy') {
+      for (const label of ['Related', 'Mentioned in']) {
+        expect(within(doc).getByRole('heading', { name: label }).querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+      }
     }
     for (const mark of document.querySelectorAll('.kb-ham')) { expect(doc.contains(mark)).toBe(true); }
-  });
-
-  it('a Notes page keeps the star: its title and its main sections', async () => {
-    const { doc } = await openDocument('p-note8');
-    const title = await within(doc).findByRole('heading', { level: 2, name: 'Notes: Lecture 8 — entropy' });
-    expect(title.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('star');
-    expect(title.querySelector('.kb-ham')?.className).toContain('kb-ham--title');
-    expect(textNodes(title)).toEqual(['Notes: Lecture 8 — entropy']);
-    const sections = doc.querySelectorAll('.kb-psec__toggle');
-    expect(sections.length).toBeGreaterThan(1);
-    for (const section of sections) {
-      expect(section.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('star');
-    }
   });
 
   it('an open material carries exactly one `@` at its title; fragments, chips and controls stay plain', async () => {

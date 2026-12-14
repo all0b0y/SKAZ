@@ -3,14 +3,10 @@
   "stub-marker": {},
   "stub-handler": {
     "frontend/src/kb/onboarding/Onboarding.tsx": 1,
-    "frontend/src/kb/recording/LivePanel.tsx": 1,
-    "frontend/src/kb/wiki/PageView.tsx": 1,
-    "frontend/src/kb/wiki/WikiFileView.tsx": 1
+    "frontend/src/kb/recording/LivePanel.tsx": 1
   },
   "icon-in-heading": {
-    "frontend/src/kb/library/LibraryPanel.tsx": 1,
-    "frontend/src/kb/wiki/PageView.tsx": 1,
-    "frontend/src/kb/wiki/WikiSide.tsx": 1
+    "frontend/src/kb/library/LibraryPanel.tsx": 1
   },
   "side-bar": {},
   "motion-unguarded": {

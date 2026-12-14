@@ -86,9 +86,10 @@ describe('Wiki page (v7–v8, decisions 20–22)', () => {
     for (const label of ['From sources', 'Connection — agent inference', 'Edited by you']) {
       expect(within(doc).getAllByText(label).length).toBeGreaterThan(0);
     }
-    // A heading that already names the kind carries the kind's icon, not a second label (QA C10).
+    // Keep the marker beside the heading and avoid repeating a kind the title already names.
     const notes = within(doc).getByRole('button', { name: 'My notes' });
-    expect(notes.querySelector('[data-icon="pencil"]')).not.toBeNull();
+    expect(notes.closest('h3')!.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(notes.closest('.kb-psec__head')!.querySelector('[data-icon="pencil"]')).not.toBeNull();
     expect(notes.closest('section')!.querySelector('[data-claim="user_note"]')).toBeNull();
     // Labels are not colour only: each carries its own marker for its kind.
     expect(doc.querySelector('[data-claim="connection"] [data-icon="graph"]')).not.toBeNull();

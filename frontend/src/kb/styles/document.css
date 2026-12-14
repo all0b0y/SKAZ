@@ -82,8 +82,8 @@
   flex: none;
 }
 .kb-claim--from_source { border: 1px solid var(--kb-line); color: var(--kb-muted-strong); background: transparent; }
-.kb-claim--connection { background: color-mix(in srgb, var(--kb-folder-1) 14%, var(--kb-pane)); color: var(--kb-text); border: 1px solid color-mix(in srgb, var(--kb-folder-1) 40%, transparent); }
-.kb-claim--explanation { background: var(--kb-warn-soft); color: var(--kb-warn); border: 1px dashed color-mix(in srgb, var(--kb-warn) 55%, transparent); }
+.kb-claim--connection { background: var(--kb-bg); color: var(--kb-text); border: 1px solid var(--kb-line); }
+.kb-claim--explanation { background: var(--kb-pane); color: var(--kb-muted-strong); border: 1px dashed var(--kb-muted); }
 .kb-claim--user_note { background: var(--kb-rail); color: var(--kb-text); border-radius: var(--kb-r-pill); }
 .kb-claim--edited { background: var(--kb-rail); color: var(--kb-text); border: 1px solid var(--kb-text); }
 

@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react';
-import { AnswerMarkdown } from '../ui/AnswerMarkdown';
+import { MarkdownView } from '../ui/markdown/Markdown';
 import type { InAppLink } from '../ui/AnswerMarkdown';
 import { Banner, Button, EmptyState, Spinner } from '../ui';
 import { useServices, useUi } from '../state/context';
@@ -9,7 +9,6 @@ import { useReaderFocus, wikiLinkFocus } from '../document/readerSurface041/useR
 import { blockMarkdown, inAppTarget } from '../document/text';
 import { useLoad } from '../document/useLoad';
 
-const NO_CITES: Array<never> = [];
 const TITLE: Record<WikiFileName, string> = { index: 'Index', log: 'Log' };
 const NOTE: Record<WikiFileName, string> = {
   index: 'Every wiki page with a line about it. SKAZ keeps it up to date.',
@@ -56,8 +55,7 @@ export function WikiFileView({ name, nonce }: { name: WikiFileName; nonce: numbe
             <p className="kb-doc__meta">Read-only · {NOTE[name]}</p>
             {text.trim() ? (
               <div className="kb-md">
-                <AnswerMarkdown content={blockMarkdown(text, file.links)} citations={NO_CITES} activeSessionId={null}
-                  onCite={() => undefined} inAppLink={inAppLink} />
+                <MarkdownView className="md" pieces={[blockMarkdown(text, file.links)]} inAppLink={inAppLink} theadClassName="md__thead" />
               </div>
             ) : (
               <EmptyState icon="wiki" title={name === 'index' ? 'No pages yet' : 'Nothing happened yet'} compact>

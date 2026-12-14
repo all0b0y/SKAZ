@@ -1,13 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { KbPageRef, KbSnippetPart } from '../../api/kb/types.gen';
-import { PageControls, useCursorPage } from '../ui/cursorPage';
+import { PageControls } from '../ui/cursorPage';
 import type { PageKind } from '../api/names';
 import { Banner, Button, EmptyState, Icon, Spinner } from '../ui';
 import { PAGE_KIND_ICON } from '../document/parts';
 import { useLoad } from '../document/useLoad';
 import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
-import { WIKI_KINDS } from '../state/prefs';
-import type { WikiKind } from '../state/prefs';
+import { Catalogue, KIND_LABEL as LABEL, PAGE_SECTIONS, useCatalogue } from './WikiCatalogue';
+import type { PageSection } from './WikiCatalogue';
 import { ActiveTab } from '../ui/ActiveTab';
 import type { TabVariant } from '../ui/ActiveTab';
 import type { WikiFileName } from '../state/document';
@@ -134,17 +134,6 @@ const FILES: ReadonlyArray<{ name: WikiFileName; label: string }> = [
   { name: 'log', label: 'Log' },
 ];
 
-/** Decks and tests are not wiki pages (N4-7): `StudyShelf` lists them. */
-type PageSection = Exclude<WikiKind, 'deck' | 'test'>;
-const PAGE_SECTIONS = WIKI_KINDS.filter((kind): kind is PageSection => kind !== 'deck' && kind !== 'test');
-
-const LABEL: Record<PageSection, string> = {
-  concept: 'Concepts',
-  note: 'Notes',
-  analysis: 'Analyses',
-  folder: 'Folder overviews',
-};
-
 /**
  * How the page open in the document panel is marked in the lists: a soft tile moved by a plain
  * crossfade (DESIGN-SYSTEM.md decision 28: the bridge is for chats only — it runs toward the centre
@@ -208,12 +197,8 @@ function PageList({ pages, labelledBy, sel, dragProps }: {
  * panel's one «The wiki is empty» says it (FIX1 R6).
  */
 function useSection(kind: PageSection, revision: number) {
-  const { client } = useServices();
   const open = usePrefs((s) => s.wikiOpen[kind]);
-  const root = useLibrary((s) => s.library?.root);
-  return useCursorPage(JSON.stringify([root, kind]), revision, open,
-    (cursor, limit) => client.call('GET /kb/wiki/catalog', { query: { kind, limit, ...cursor } }),
-    (row) => ({ after_key: row.title, after_id: row.id }));
+  return useCatalogue(kind, revision, open);
 }
 
 function KindSection({ kind, window, count, wikiEmpty, sel, dragProps }: {
@@ -228,14 +213,14 @@ function KindSection({ kind, window, count, wikiEmpty, sel, dragProps }: {
     // A plain group, not a <section aria-labelledby>: six region landmarks inside the Wiki region would
     // be noise (FIX1 R8); the header button and the grid (aria-labelledby) carry the kind's name.
     <div className="kb-wfold" data-kind={kind}>
-      <h3 className="kb-wfold__head" data-entrance="">
+      <div className="kb-wfold__head" data-entrance="">
         <button type="button" className="kb-row kb-wfold__toggle" data-sel-keep="" aria-expanded={open} aria-controls={bodyId}
           onClick={() => prefs.getState().setWikiOpen(kind, !open)}>
           <Icon name="chevronRight" size={14} className={`kb-wfold__chev${open ? ' is-open' : ''}`} />
           <span className="kb-row__text kb-wfold__label" id={labelId}>{label}</span>
           <span className="kb-row__count">{count}</span>
         </button>
-      </h3>
+      </div>
       <div className={`kb-fold${open ? ' is-open' : ''}`} id={bodyId} data-open={open ? 'true' : 'false'}>
         <div className="kb-fold__in" {...(open ? {} : { inert: '' })}>
           {open && window.loading && !window.loaded && <Spinner size="sm" label={`Loading ${label}`} />}
@@ -254,6 +239,7 @@ function KindSection({ kind, window, count, wikiEmpty, sel, dragProps }: {
 export function WikiSide() {
   const { client } = useServices();
   const openDocument = useUi((s) => s.openDocument);
+  const [catalogue, setCatalogue] = useState(false);
   const openKinds = usePrefs((s) => s.wikiOpen);
   const openGraph = useUi((s) => s.openGraph);
   const graphOpen = useUi((s) => s.right?.kind === 'graph');
@@ -300,6 +286,12 @@ export function WikiSide() {
   return (
     <div className="kb-side__scroll" {...sel.listProps}>
       <WikiSearch />
+      <button type="button" className="kb-row" onClick={() => setCatalogue(true)}>
+        <Icon name="wiki" size={16} className="kb-row__icon" />
+        <span className="kb-row__text">All pages</span>
+        <span className="kb-row__count">{PAGE_SECTIONS.reduce((sum, kind) => sum + (state.value?.[kind] ?? 0), 0)}</span>
+      </button>
+      {catalogue && <Catalogue onClose={() => setCatalogue(false)} />}
       <div className="kb-subhead kb-subhead--row" data-entrance="">
         <h3 className="kb-subhead__text" id="kb-wiki-sections">Sections</h3>
         <WikiTermsButton size="sm" placement="bottom-start" />
