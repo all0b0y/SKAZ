@@ -32,6 +32,7 @@ from ..store.records import PageRecord
 from .checks import CheckedBlock, connection_complete
 from .drafts import ConceptDraft, DraftSection, file_name
 from .jobs import IngestScope
+from .matching import ConceptNames
 from .pages import (
     ConceptUpdate,
     NoteSection,
@@ -71,6 +72,17 @@ class ConceptTarget:
     draft: ConceptDraft
     #: Existing page chosen by matching; ``None`` = a new page.
     page_id: str | None
+    #: A decision to make a new page already considered these possible homonyms.
+    candidate_ids: frozenset[str]
+    match_note: str | None
+
+
+@dataclass(frozen=True)
+class Rematch:
+    """New candidates appeared before saving. Nothing in the plan has been applied yet."""
+
+    names: ConceptNames
+    indices: tuple[int, ...]
 
 
 @dataclass
@@ -189,8 +201,19 @@ class WikiWriter:
         self.kb = kb
         self.lock = lock
 
-    def write(self, plan: WritePlan) -> WriteResult:
+    def write(self, plan: WritePlan) -> WriteResult | Rematch:
         with self.lock:
+            # Check every new target before _write can combine drafts or touch files.
+            # The same lock covers the check, the writes and indexing the new pages.
+            if plan.scope != "notes" and any(t.page_id is None for t in plan.concepts):
+                names = ConceptNames(self.kb)
+                changed = tuple(
+                    i for i, target in enumerate(plan.concepts)
+                    if target.page_id is None
+                    and not target.candidate_ids.issuperset(names.candidates(target.draft))
+                )
+                if changed:
+                    return Rematch(names, changed)
             return self._write(plan)
 
     # -- helpers ------------------------------------------------------------

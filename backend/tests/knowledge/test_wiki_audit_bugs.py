@@ -76,8 +76,6 @@ def prompts_of(wiki: ScriptedWiki, title: str, since: int = 0) -> list[str]:
 # -- concept creation ------------------------------------------------------------------------
 
 
-@bug("Matching runs before the write lock and the writer only re-checks this material's pages, "
-     "so two materials adding one new concept at once write “Энтропия (entropy) (2)”.")
 async def test_parallel_ingest_of_one_new_concept_writes_one_page(
     ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch
 ) -> None:

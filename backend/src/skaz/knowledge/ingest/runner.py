@@ -74,7 +74,7 @@ from .protocols import (
 from .repetition import AnswerRun, LoopDetector, Looping
 from .sources import DEFAULT_PART_BUDGET, ExclusionsUnreadable, IngestSource, load_source, split_parts
 from .stream import ItemStream
-from .writer import ConceptTarget, WikiWriter, WritePlan, WriteResult
+from .writer import MAX_WRITE_ATTEMPTS, ConceptTarget, PageConflict, WikiWriter, WritePlan, WriteResult
 
 BLOCKED_KIND = "blocked_output"
 # STOP_KINDS: a break the answer doesn't continue past by itself (C1-f): the next call would fail the
@@ -741,11 +741,12 @@ class IngestRun:
                 choices.setdefault(entry.item, entry.choice)
         return choices
 
-    async def _match(self, drafts: Sequence[ConceptDraft]) -> list[ConceptTarget]:
+    async def _match(self, drafts: Sequence[ConceptDraft],
+                     names: ConceptNames | None = None) -> list[ConceptTarget]:
         """The decision layer per concept first; the undecided ones go to the agent together."""
         decided: list[tuple[ConceptDraft, MatchDecision | None]] = []
         waiting: list[tuple[int, list[Candidate], str]] = []
-        names = None
+        offered: list[frozenset[str]] = []
         for draft in drafts:
             if not any(block.kind == "from_source" for block in draft.blocks):
                 self.report.stats.dropped["concept_without_source"] += 1
@@ -753,6 +754,7 @@ class IngestRun:
             if names is None:
                 names = await disk_call(ConceptNames, self.kb)
             candidates = await disk_call(find_candidates, self.kb, draft, names)
+            offered.append(frozenset(candidate.page_id for candidate in candidates))
             decision = await decide_locally(draft, candidates, self.decisions)
             if isinstance(decision, AgentNeeded):
                 waiting.append((len(decided), candidates, decision.reason))
@@ -767,12 +769,33 @@ class IngestRun:
                 draft = decided[index][0]
                 decided[index] = (draft, agent_decision(draft, candidates, reason, choice))
         targets = []
-        for draft, made in decided:
+        for (draft, made), candidate_ids in zip(decided, offered, strict=True):
             assert made is not None
-            if made.note:
-                await self._log(f"Concept match: {made.note}")
-            targets.append(ConceptTarget(draft, made.page_id))
+            targets.append(ConceptTarget(draft, made.page_id, candidate_ids, made.note))
         return targets
+
+    async def _save(self, plan: WritePlan) -> WriteResult:
+        attempts = 0
+        while True:
+            if self.cancel_requested:
+                raise IngestCancelled()
+            await self._step("saving")
+            self.writing = True
+            attempts += 1
+            result = await disk_call(self.writer.write, plan)
+            if isinstance(result, WriteResult):
+                return result
+
+            # The writer released the lock without starting a write. Matching can
+            # call the model, so allow Stop again and reuse the checked drafts.
+            self.writing = False
+            if attempts >= MAX_WRITE_ATTEMPTS:
+                raise PageConflict("Concept names kept changing during import. Retry the material.")
+            await self._step("concepts")
+            drafts = [plan.concepts[i].draft for i in result.indices]
+            replacements = await self._match(drafts, result.names)
+            for i, target in zip(result.indices, replacements, strict=True):
+                plan.concepts[i] = target
 
     # -- the job ------------------------------------------------------------
 
@@ -846,17 +869,16 @@ class IngestRun:
                 raise IngestFailed("No concept statement passed the source check, so nothing was saved. "
                                    "Retry.")
             targets = await self._match(drafts)
-        if self.cancel_requested:
-            raise IngestCancelled()
 
-        await self._step("saving")
-        self.writing = True
         plan = WritePlan(self.material_id, record.rel_dir, self.language, sections, targets,
                          write_notes=self.write_notes, scope=self.scope)
-        result = await disk_call(self.writer.write, plan)
+        result = await self._save(plan)
         self.report.result = result
         if self.checkpoints is not None:
             await disk_call(self.checkpoints.finished)
+        for target in plan.concepts:
+            if target.match_note:
+                await self._log(f"Concept match: {target.match_note}")
         for message in result.journal:
             await self._log(message)
         for reason, count in result.dropped.items():
