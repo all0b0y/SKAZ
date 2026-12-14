@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from skaz.knowledge.corrections.model import CorrectionEntry, CorrectionsFile
 from skaz.knowledge.markdown.page import Block, Cite, PageDocument, PageMeta
 from skaz.knowledge.markdown.source import FragmentInput
 
@@ -319,3 +320,45 @@ async def test_save_separate_note(kb_app: Any, kb_client: httpx.AsyncClient) -> 
         assert page["blocks"][0]["owner"] == "user" and page["blocks"][0]["text"] == "My edited text"
         ids.add(page["id"])
     assert len(ids) == 2
+
+
+async def test_reader_draft_saves_corrected_allowed_text(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:reader.note] A generated draft can be saved unchanged, even with source Markdown."""
+    mid, fragments = await _video(kb_app, kb_client)
+    runtime = kb_app.state.runtime
+    base = f"/kb/materials/{mid}"
+    comments = ("%% skaz: example ^abc", "private")
+    for f, word, comment in zip(fragments, ("recall", "night"), comments, strict=True):
+        start = f["text"].index(word)
+        mark = {"fragment_id": f["id"], "start": start, "end": start + len(word), "quote": word, "page": None}
+        result = await kb_client.post(base + "/annotations", json={
+            "anchor": mark, "style": "highlight", "color": "green", "comment": comment,
+        })
+        assert result.status_code == 201
+    correction = CorrectionEntry(
+        id="cor-1", seg=1, before="Here: recall", after="# Corrected memory", state="applied",
+        start=0, created_at="2026-10-15T10:00:00Z",
+    )
+    runtime.kb_wiki.store.write(mid, CorrectionsFile(material_id=mid, corrections=[correction]))
+    directory = runtime.kb.require().locate_material(mid)
+    excluded = directory / ".skaz" / "excluded.json"
+    excluded.write_text("[2]", encoding="utf-8")
+
+    job = await kb_client.post(base + "/note-drafts")
+    assert job.status_code == 202, job.text
+    url = base + "/note-drafts/" + job.json()["id"]
+    async with asyncio.timeout(5):
+        while (result := (await kb_client.get(url)).json())["state"] == "running":
+            await asyncio.sleep(.01)
+    draft = result["draft"]
+    assert "Corrected" in draft["body"] and "example" in draft["body"]
+    assert all(text not in draft["body"] for text in ("Here:", "recall", "night", "private"))
+    saved = await kb_client.post("/kb/wiki/notes", json={**draft, "sources": [mid]})
+    assert saved.status_code == 201, saved.text
+    page = saved.json()
+    assert all(b["kind"] == "user_note" and b["owner"] == "user" for b in page["blocks"])
+    assert "\n\n".join(b["text"] for b in page["blocks"]) == draft["body"]
+    history = await kb_client.get(f"/kb/wiki/pages/{page['id']}/history")
+    assert history.json()["versions"][0]["by"] == "user"
+    excluded.write_text("[1, 2]", encoding="utf-8")
+    assert (await kb_client.post(base + "/note-drafts")).status_code == 422

@@ -9,9 +9,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..chats.resolve import MaterialReader
 from ..errors import NameRejected, NameTaken, NotFound
 from ..ids import new_id
+from ..ingest.checks import clean_text
 from ..ingest.pages import spaced
+from ..ingest.protocols import TextLayer
 from ..library.names import numbered_name, validate_name
 from ..markdown.page import Block, PageDocument, PageMeta
 from ..service import KnowledgeService
@@ -42,15 +45,25 @@ class KbDiscarded(BaseModel):
     discarded: bool
 
 
-def _sentences(kb: KnowledgeService, mid: str) -> tuple[str, list[str], list[str], str]:
+def _sentences(kb: KnowledgeService, mid: str, layer: TextLayer) -> tuple[str, list[str], list[str], str]:
     material = kb.material_repo.get(mid)
     if not material:
         raise NotFound("Material not found.")
-    texts = [f.text for f in kb.material_repo.fragments(mid) if f.text.strip()]
+    # Use the same exclusions and corrections as the wiki, including for highlighted passages.
+    source = MaterialReader(kb, layer).source(mid)
+    if source is None:
+        raise ReaderInvalid("This material cannot be read safely. Check the source and try again.")
+    allowed = {f.block_id: f.text for f in source.fragments if f.text.strip()}
+    texts = list(allowed.values())
     if not texts:
         raise ReaderInvalid("This material has no readable text.")
-    kept = [a.anchor.quote + (f" — {a.comment}" if a.comment else "")
-            for a in annotations(kb, mid).annotations]
+    kept = []
+    for mark in annotations(kb, mid).annotations:
+        text = allowed.get(mark.anchor.fragment_id)
+        if text:
+            # A correction can replace the selected words. Keep its current context and comment.
+            quote = mark.anchor.quote if mark.anchor.quote in text else text
+            kept.append(quote + (f" — {mark.comment}" if mark.comment else ""))
     return material.title, texts, kept, str(kb.require().root)
 
 
@@ -71,20 +84,35 @@ def _summarize(title: str, texts: list[str], kept: list[str]) -> KbNoteDraft:
     spans = min(len(sentences), 8)
     selected = [max(sentences[i*len(sentences)//spans:(i+1)*len(sentences)//spans], key=score)
                 for i in range(spans)]
-    body = "\n\n".join(s[:1200] for s in selected)
+    paragraphs = [s[:1200] for s in selected]
     if kept:
-        body += "\n\nHighlights\n\n" + "\n\n".join(kept)
-    return KbNoteDraft(title=title, body=body[:100000])
+        paragraphs.extend(["Highlights", *kept])
+    # Source Markdown can include headings and block marks. Make the generated text safe
+    # to save verbatim without rewriting the user's later edits or relaxing note validation.
+    safe: list[str] = []
+    remaining = 100000
+    for paragraph in paragraphs:
+        if remaining <= 0:
+            break
+        line = clean_text(paragraph[:remaining])
+        # Escaping a heading may add a character, and a cut can expose a trailing block id.
+        if len(line) > remaining:
+            line = clean_text(line[:remaining])
+        if line:
+            safe.append(re.sub(r"%{2,}", "%", line))
+            remaining -= len(line) + 2
+    return KbNoteDraft(title=title, body="\n\n".join(safe))
 
 
 class DraftJobs:
     """A draft lives in this session, scoped to the library and source. No draft text on disk."""
-    def __init__(self, kb: KnowledgeService) -> None:
+    def __init__(self, kb: KnowledgeService, layer: TextLayer) -> None:
         self.kb = kb
+        self.layer = layer
         self.jobs: dict[str, tuple[str, str, asyncio.Task[KbNoteDraft]]] = {}
 
     async def start(self, material_id: str) -> KbDraftJob:
-        title, parts, kept, root = await asyncio.to_thread(_sentences, self.kb, material_id)
+        title, parts, kept, root = await asyncio.to_thread(_sentences, self.kb, material_id, self.layer)
         if len(self.jobs) >= 32:
             raise ReaderInvalid("Close an open draft before starting another.")
         key = new_id("draft")

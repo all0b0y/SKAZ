@@ -129,9 +129,9 @@ def _log_failure(task: asyncio.Task[None]) -> None:
 class WikiService:
     def __init__(self, kb: KnowledgeService, ingest: IngestService) -> None:
         self.kb = kb
-        self.note_drafts = DraftJobs(kb)
         self.ingest = ingest
         self.store = CorrectionStore(kb)
+        self.note_drafts = DraftJobs(kb, CorrectionsLayer(self.store))
         self.corrections = CorrectionService(kb, self.store)
         self.corrections.on_text_changed = self._text_changed
         self.graph = GraphIndex(kb.db)
