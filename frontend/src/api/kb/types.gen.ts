@@ -214,6 +214,42 @@ export interface KbAgents {
   favorites: Array<KbFavoriteModel>;
 }
 
+export interface KbAnchor {
+  fragment_id: string;
+  start: number;
+  end: number;
+  quote: string;
+  page: number | null;
+}
+
+export interface KbAnnotation {
+  id: string;
+  material_id: string;
+  created_at: string;
+  anchor: KbAnchor;
+  style: "highlight" | "underline";
+  color: "blue" | "green" | "violet" | "rose" | "grey";
+  comment: string | null;
+  updated_at: string;
+}
+
+export interface KbAnnotationCreate {
+  anchor: KbAnchor;
+  style: "highlight" | "underline";
+  color: "blue" | "green" | "violet" | "rose" | "grey";
+  comment?: string | null;
+}
+
+export interface KbAnnotationPatch {
+  style?: "highlight" | "underline";
+  color?: "blue" | "green" | "violet" | "rose" | "grey";
+  comment?: string | null;
+}
+
+export interface KbAnnotations {
+  annotations: Array<KbAnnotation>;
+}
+
 /** A ready-made block of an answer, drawn by SKAZ from the agent's checked data (never HTML). ``drawing``: its data is still streaming (a placeholder); ``ready``: ``block`` is set, its items point at ``sources`` by index; ``broken``: it couldn't be drawn — ``error`` says why and ``raw`` holds the agent's data (for "Show the data" and "Ask the agent to fix"). */
 export interface KbAnswerBlockPart {
   type: "answer_block";
@@ -4396,6 +4432,34 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbDeletePreview;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/annotations": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAnnotations;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/annotations": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: KbAnnotationCreate;
+    response: KbAnnotation;
+    status: 201;
+  };
+  "PATCH /kb/materials/{material_id}/annotations/{annotation_id}": {
+    path: { material_id: string; annotation_id: string };
+    query: Record<string, never>;
+    body: KbAnnotationPatch;
+    response: KbAnnotation;
+    status: 200;
+  };
+  "DELETE /kb/materials/{material_id}/annotations/{annotation_id}": {
+    path: { material_id: string; annotation_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAnnotation;
     status: 200;
   };
   "GET /kb/materials/{material_id}/bookmarks": {

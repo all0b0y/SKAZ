@@ -53,6 +53,7 @@ export interface FakeWorld {
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
   bookmarks?: Array<KbBookmark>;
+  annotations?: KbEndpoints['GET /kb/materials/{material_id}/annotations']['response']['annotations'];
   playback?: Record<string, KbPlayback>;
   savedFrames?: Record<string, Array<{ meta: KbMaterialSavedFrame; image: KbRetainedAnswerFrame }>>;
   publicationYears?: Record<string, number>;
@@ -1315,6 +1316,32 @@ const ROUTES: FakeRoutes = {
     return matches.map((m) => summaryOf(w, m));
   }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
+  'GET /kb/materials/{material_id}/annotations': [200, (w, { path }) => {
+    const m = findMaterial(w, path.material_id);
+    return { annotations: (w.annotations ?? []).filter((a) => a.material_id === m.id) };
+  }],
+  'POST /kb/materials/{material_id}/annotations': [201, (w, { path, body }) => {
+    const m = findMaterial(w, path.material_id);
+    const { fragment_id, start, end, quote, page } = body.anchor;
+    const f = m.fragments.find((v) => v.id === fragment_id && v.page === page);
+    if (!f || start < 0 || end > [...f.text].length || !quote || [...f.text].slice(start, end).join('') !== quote) {
+      return fail(422, 'Select words inside a single passage.');
+    }
+    const now = clock(w);
+    const mark = { ...body, id: 'ann-' + ++w.seq, material_id: m.id, created_at: now, updated_at: now, comment: body.comment ?? null };
+    (w.annotations ??= []).push(mark);
+    return mark;
+  }],
+  'PATCH /kb/materials/{material_id}/annotations/{annotation_id}': [200, (w, { path, body }) => {
+    const mark = w.annotations?.find((a) => a.id === path.annotation_id && a.material_id === path.material_id);
+    if (!mark) { return fail(404, 'Annotation not found.'); }
+    return { ...Object.assign(mark, body, { updated_at: clock(w) }) };
+  }],
+  'DELETE /kb/materials/{material_id}/annotations/{annotation_id}': [200, (w, { path }) => {
+    const rows = w.annotations ?? [];
+    const i = rows.findIndex((a) => a.id === path.annotation_id && a.material_id === path.material_id);
+    return i < 0 ? fail(404, 'Annotation not found.') : rows.splice(i, 1)[0]!;
+  }],
   'GET /kb/materials/{material_id}/bookmarks': [200, (w, { path }) => {
     const material = findMaterial(w, path.material_id);
     return { bookmarks: (w.bookmarks ?? []).filter((b) => b.material_id === material.id) };

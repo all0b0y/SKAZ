@@ -5,9 +5,12 @@ import { useServices } from '../state/context';
 import { errorText } from '../api/client';
 import { useLoad } from '../document/useLoad';
 import { Button, IconButton } from '../ui';
+import { AnnotationEditor, AnnotationList } from './Annotations';
+import type { useAnnotations } from './Annotations';
 import './reader.css';
 
 interface Props {
+  annotations: ReturnType<typeof useAnnotations>;
   material: KbMaterial;
   body: RefObject<HTMLDivElement>;
 }
@@ -19,12 +22,12 @@ function location(material: KbMaterial, node?: HTMLElement): KbBookmarkCreate {
   return { page, fragment_id: page === null ? fragment?.id ?? null : null };
 }
 
-export function ReaderTools({ material, body }: Props) {
+export function ReaderTools({ material, body, annotations }: Props) {
   const { client } = useServices();
   const path = { material_id: material.id };
   const { state, set, reload } = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/bookmarks', { path }));
   const [current, setCurrent] = useState(() => location(material));
-  const [panel, setPanel] = useState<'Contents' | 'Bookmarks' | null>(null);
+  const [panel, setPanel] = useState<'Contents' | 'Bookmarks' | 'Highlights' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const rows = state.value?.bookmarks ?? [];
@@ -99,12 +102,13 @@ export function ReaderTools({ material, body }: Props) {
         {error || (state.load === 'error' && state.error)}
         <Button size="sm" onClick={() => { setError(''); reload(); }}>Reload</Button>
       </div>}
+      <AnnotationEditor session={annotations} />
       {panel && <aside className="kb-reader-index" aria-label="Reader navigation">
         <div role="tablist" aria-label="Reader">
-          {(['Contents', 'Bookmarks'] as const).map((name) => <button key={name} type="button" role="tab"
+          {(['Contents', 'Highlights', 'Bookmarks'] as const).map((name) => <button key={name} type="button" role="tab"
             aria-selected={panel === name} onClick={() => setPanel(name)}>{name}</button>)}
         </div>
-        {panel === 'Contents' ? contents.map((f) => (
+        {panel === 'Highlights' ? <AnnotationList session={annotations} jump={jump} /> : panel === 'Contents' ? contents.map((f) => (
           <button type="button" className="kb-reader-row" key={f.id} onClick={() => jump({ page: f.page, fragment_id: f.id })}>
             <span>{f.text}</span><small>{f.page}</small>
           </button>

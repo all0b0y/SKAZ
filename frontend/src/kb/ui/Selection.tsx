@@ -2,7 +2,7 @@ import { isDom, isNode } from '../../lib/isDom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { copyToClipboard } from '../../lib/clipboard';
-import type { KbQuote } from '../../api/kb/types.gen';
+import type { KbAnchor, KbQuote } from '../../api/kb/types.gen';
 import { useServices } from '../state/context';
 import { Icon } from './Icon';
 import { useCopied } from './useCopied';
@@ -75,9 +75,22 @@ export function readSelectionQuote(selection: Selection | null): KbQuote | null 
   };
 }
 
+function selectionAnchor(range: Range) {
+  const region = regionOf(range.startContainer)?.querySelector<HTMLElement>('[data-annotate]');
+  if (!region?.dataset.annotate || !region.contains(range.startContainer) || !region.contains(range.endContainer)) { return null; }
+  const prefix = document.createRange();
+  prefix.selectNodeContents(region);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const quote = range.toString();
+  const start = [...prefix.toString()].length;
+  const anchor: KbAnchor = { fragment_id: region.dataset.annotate, page: Number(region.dataset.page) || null,
+    quote, start, end: start + [...quote].length };
+  return { region, anchor };
+}
+
 export function SelectionToolbar() {
-  const { composer } = useServices();
-  const [state, setState] = useState<{ quote: KbQuote; left: number; top: number } | null>(null);
+  const { composer, ui, prefs } = useServices();
+  const [state, setState] = useState<{ quote: KbQuote; left: number; top: number; mark: ReturnType<typeof selectionAnchor> } | null>(null);
   const [copied, setCopied] = useCopied();
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -87,10 +100,11 @@ export function SelectionToolbar() {
     if (!quote || !selection) { setState(null); return; }
     const range = selection.getRangeAt(0);
     const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : { left: 0, top: 0, width: 0, bottom: 0 };
-    const width = 260;
+    const mark = selectionAnchor(range);
+    const width = mark ? 445 : 260;
     const left = Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 8);
     const top = rect.top > 48 ? rect.top - 40 : rect.bottom + 8;
-    setState({ quote, left, top });
+    setState({ quote, left: Math.max(6, left), top, mark });
     setCopied(false);
   }, [setCopied]);
 
@@ -127,18 +141,34 @@ export function SelectionToolbar() {
   if (!state) {
     return null;
   }
-  const { quote } = state;
+  const { quote, mark } = state;
   const done = () => { window.getSelection()?.removeAllRanges(); setState(null); };
   return createPortal(
     <div ref={barRef} className="kb-selbar" role="toolbar" aria-label="Selected text" style={{ left: state.left, top: state.top }}
       onMouseDown={(e) => e.preventDefault()}>
-      <button type="button" className="kb-selbar__btn" onClick={() => { composer.getState().push([{ kind: 'quote', quote }], { focus: true }); done(); }}>
+      {mark && (['highlight', 'underline'] as const).map((style) => (
+        <button type="button" key={style} className="kb-selbar__btn" onClick={() => {
+          mark.region.dispatchEvent(new CustomEvent('skaz-annotate', { bubbles: true, detail: { anchor: mark.anchor, style, color: 'blue' } }));
+          done();
+        }}>{style === 'highlight' ? 'Highlight' : 'Underline'}</button>
+      ))}
+      <button type="button" className="kb-selbar__btn" onClick={() => {
+        if (mark) {
+          prefs.getState().set({ section: 'chats' });
+          ui.getState().showCenter('chat');
+          if (ui.getState().docExpanded) { ui.getState().toggleDocExpanded(); }
+        }
+        composer.getState().push([{ kind: 'quote', quote }], { focus: true }); done();
+      }}>
         <Icon name="askAgent" size={14} />Ask
       </button>
       <button type="button" className="kb-selbar__btn" onClick={() => { composer.getState().push([{ kind: 'quote', quote }], { focus: false }); done(); }}>
         <Icon name="quote" size={14} />Add to question
       </button>
-      <button type="button" className="kb-selbar__btn" onClick={() => { void copyToClipboard(quote.text).then(setCopied); }}>
+      <button type="button" className="kb-selbar__btn" onClick={() => {
+        const page = mark?.anchor.page;
+        void copyToClipboard(quote.text + (page ? ' (p. ' + page + ')' : '')).then(setCopied);
+      }}>
         <Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy'}
       </button>
     </div>,

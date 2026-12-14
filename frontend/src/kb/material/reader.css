@@ -17,3 +17,27 @@
 .kb-reader-row small { color: var(--kb-muted); font-variant-numeric: tabular-nums; }
 .kb-reader-row:hover, .kb-reader-row[aria-current=true] { background: var(--kb-accent-soft); }
 .kb-reader-index p { white-space: normal; }
+
+.kb-annotation-pop {
+  position: absolute; inset: 100% 10px auto auto; width: min(342px, 95%); z-index: 5;
+  padding: 12px; background: var(--kb-pane); border: 1px solid var(--kb-line); color: var(--kb-text);
+  font: 400 var(--t-sm)/1.5 var(--kb-font); white-space: normal; border-radius: 14px; box-shadow: var(--kb-shadow-pop);
+}
+.kb-annotation-pop input { width: 100%; margin: 10px 0; padding: 6px; color: inherit; background: var(--kb-bg); border: 1px solid var(--kb-line); border-radius: 6px; }
+.kb-annotation-options, .kb-annotation-colors, .kb-annotation-pop [role=status] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.kb-annotation-options { justify-content: space-between; }
+.kb-annotation-pop q, .kb-annotation-entry q { display: block; font: 15px/1.5 Georgia, serif; max-height: 20vh; overflow: auto; overflow-wrap: anywhere; margin-top: 5px; }
+.kb-annotation-entry { border: 1px solid var(--kb-line); border-radius: 10px; margin-top: 8px; }
+.kb-annotation-entry > button:last-child { display: grid; gap: 6px; width: 100%; text-align: left; white-space: normal; }
+.kb-annotation-entry span { color: var(--kb-muted); }
+.kb-annotation-entry q { background: var(--mark); }
+.kb-annotation-colors button { width: 15px; height: 15px; border-radius: 50%; background: var(--mark); border: 1px solid var(--kb-line); }
+.kb-annotation-colors button[aria-pressed=true] { outline: 1px solid var(--kb-text); outline-offset: 2px; }
+.kb-reader-tools [data-color=blue], .kb-annotation[data-color=blue] { --mark: light-dark(#b8d2ef,#355575); }
+.kb-reader-tools [data-color=green], .kb-annotation[data-color=green] { --mark: light-dark(#c2dec7,#395741); }
+.kb-reader-tools [data-color=violet], .kb-annotation[data-color=violet] { --mark: light-dark(#ddcdeb,#57456f); }
+.kb-reader-tools [data-color=rose], .kb-annotation[data-color=rose] { --mark: light-dark(#eed4db,#714958); }
+.kb-reader-tools [data-color=grey], .kb-annotation[data-color=grey] { --mark: light-dark(#d9d9d9,#595959); }
+.kb-annotation { background: var(--mark); color: inherit; cursor: pointer; }
+.kb-annotation[data-style=underline] { background: transparent; text-decoration: underline 3px var(--mark); text-underline-offset: 3px; }
+.kb-selbar[aria-label="Selected text"] { max-width: calc(100vw - 12px); flex-wrap: wrap; height: auto; }

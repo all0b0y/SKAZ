@@ -9,6 +9,7 @@ import { byPage, monologues, segmentText, speakerTone, translationBySeg } from '
 import type { TextPiece } from './segments';
 import { quoteAttrs } from '../ui/Selection';
 import { FragmentBlocks } from './FragmentBlocks';
+import { MarkedText } from './Annotations';
 import type { FragmentAttrs } from './FragmentBlocks';
 import { isFolded, RepeatFolded, RepeatLabel } from './RepeatMarks';
 import type { RepeatView } from './RepeatMarks';
@@ -204,7 +205,9 @@ const isExcluded = (props: TranscriptProps, seg: number) => props.excluded?.has(
 function FragmentText({ fragment, props }: { fragment: KbFragment; props: TranscriptProps }) {
   const fixes = props.corrections.filter((c) => fragment.corrections.includes(c.id) || c.seg === fragment.seg);
   const quote = props.target.seg === fragment.seg ? props.target.quote : null;
-  return <Pieces pieces={segmentText(fragment.text, quote, fixes)} onChanged={props.onCorrectionChanged} />;
+  const content = <Pieces pieces={segmentText(fragment.text, quote, fixes)} onChanged={props.onCorrectionChanged} />;
+  if (isExcluded(props, fragment.seg) || fixes.length) { return content; }
+  return <MarkedText fragment={fragment}>{content}</MarkedText>;
 }
 
 export function FragmentSpan({ fragment, props, translation }: { fragment: KbFragment; props: TranscriptProps; translation: Map<number, string> | null }) {

@@ -59,8 +59,8 @@ async def _video(kb_app: Any, kb_client: httpx.AsyncClient) -> tuple[str, list[d
     return material_id, detail["fragments"]
 
 
-@gap("G01")
 async def test_annotations_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:reader.annotate] [gap:G01]"""
     material_id, fragments = await _video(kb_app, kb_client)
     base = f"/kb/materials/{material_id}/annotations"
     anchor = {"fragment_id": fragments[0]["id"], "start": 6, "end": 12, "quote": "recall", "page": None}
@@ -72,6 +72,9 @@ async def test_annotations_round_trip(kb_app: Any, kb_client: httpx.AsyncClient)
         await kb_client.patch(f"{base}/{mark['id']}", json={"color": "rose", "comment": "key line"})
     ).json()
     assert (changed["color"], changed["comment"], changed["anchor"]) == ("rose", "key line", anchor)
+    cleared = await kb_client.patch(f"{base}/{mark['id']}", json={"style": "underline", "comment": None})
+    assert cleared.json()["comment"] is None and cleared.json()["color"] == "rose"
+    assert (await kb_client.patch(f"{base}/{mark['id']}", json={"color": None})).status_code == 422
     assert (await kb_client.delete(f"{base}/{mark['id']}")).json()["id"] == mark["id"]
     assert (await kb_client.get(base)).json()["annotations"] == []
     wrong = {**anchor, "quote": "not in the text"}

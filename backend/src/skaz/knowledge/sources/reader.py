@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TypeVar
+from typing import Literal, TypeVar
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..ids import new_id, utc_now_ms
 from ..library.fsio import dump_json, read_json, write_atomic
 from ..service import KnowledgeService
+from ..store.records import FragmentRecord
 from .material_info import read_intake, unreadable_pages
 
 
@@ -110,3 +111,93 @@ def remove_record(rows: list[T], identity: str) -> T:
 def delete_bookmark(kb: KnowledgeService, material_id: str, bookmark_id: str) -> KbBookmark:
     with records(kb, material_id, "bookmarks.json", KbBookmark) as rows:
         return remove_record(rows, bookmark_id)
+
+
+class KbAnchor(BaseModel):
+    fragment_id: str
+    start: int = Field(ge=0, strict=True)
+    end: int = Field(gt=0, strict=True)
+    quote: str = Field(min_length=1)
+    page: int | None = Field(ge=1, strict=True)
+
+
+Style = Literal["highlight", "underline"]
+Color = Literal["blue", "green", "violet", "rose", "grey"]
+
+
+class KbAnnotationCreate(BaseModel):
+    anchor: KbAnchor
+    style: Style
+    color: Color
+    comment: str | None = None
+
+
+class KbAnnotation(ReaderRecord):
+    anchor: KbAnchor
+    style: Style
+    color: Color
+    comment: str | None
+    updated_at: str
+
+
+class KbAnnotationPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    style: Style = "highlight"
+    color: Color = "blue"
+    comment: str | None = None
+
+
+class KbAnnotations(BaseModel):
+    annotations: list[KbAnnotation]
+
+
+def _anchor(fragments: list[FragmentRecord], anchor: KbAnchor, *, reattach: bool) -> KbAnchor:
+    for fragment in fragments:
+        if fragment.id == anchor.fragment_id and fragment.page == anchor.page:
+            if fragment.text[anchor.start:anchor.end] == anchor.quote and anchor.end <= len(fragment.text):
+                return anchor
+            if reattach and fragment.text.count(anchor.quote) == 1:
+                start = fragment.text.index(anchor.quote)
+                return anchor.model_copy(update={"start": start, "end": start + len(anchor.quote)})
+    if not reattach:
+        raise ReaderInvalid("Select words inside a single passage of this material.")
+    matches = [(f, f.text.index(anchor.quote)) for f in fragments
+               if f.page == anchor.page and anchor.quote in f.text]
+    if len(matches) == 1 and matches[0][0].text.count(anchor.quote) == 1:
+        found, start = matches[0]
+        return anchor.model_copy(update={
+            "fragment_id": found.id, "start": start, "end": start + len(anchor.quote)
+        })
+    return anchor
+
+
+def annotations(kb: KnowledgeService, material_id: str) -> KbAnnotations:
+    with records(kb, material_id, "annotations.json", KbAnnotation) as rows:
+        fragments = kb.material_repo.fragments(material_id)
+        for row in rows:
+            row.anchor = _anchor(fragments, row.anchor, reattach=True)
+        return KbAnnotations(annotations=rows)
+
+
+def annotate(kb: KnowledgeService, material_id: str, data: KbAnnotationCreate) -> KbAnnotation:
+    with records(kb, material_id, "annotations.json", KbAnnotation) as rows:
+        _anchor(kb.material_repo.fragments(material_id), data.anchor, reattach=False)
+        now = utc_now_ms()
+        mark = KbAnnotation(id=new_id("ann"), material_id=material_id, created_at=now,
+                            updated_at=now, **data.model_dump())
+        rows.append(mark)
+        return mark
+
+
+def edit_annotation(kb: KnowledgeService, material_id: str, annotation_id: str,
+                    data: KbAnnotationPatch | None) -> KbAnnotation:
+    with records(kb, material_id, "annotations.json", KbAnnotation) as rows:
+        if data is None:
+            return remove_record(rows, annotation_id)
+        for index, row in enumerate(rows):
+            if row.id == annotation_id:
+                changes = data.model_dump(exclude_unset=True)
+                changed = row.model_copy(update={**changes, "updated_at": utc_now_ms()})
+                rows[index] = changed
+                return changed
+        raise NotFound("This annotation no longer exists.")

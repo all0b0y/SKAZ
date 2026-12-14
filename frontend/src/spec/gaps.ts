@@ -16,17 +16,6 @@ type MatAnd<K extends string> = Mat & Record<K, string>;
 /** Fractions of the page, slide, image or video frame: 0 ≤ x, y, w, h ≤ 1. */
 export interface SpecRect { x: number; y: number; w: number; h: number }
 
-// G01 · reader annotations ---------------------------------------------------------------------------------------
-/** Offsets inside one fragment; `quote` re-anchors the mark when the material is read again. */
-export interface SpecAnchor { fragment_id: string; start: number; end: number; quote: string; page: number | null }
-export type SpecMarkColor = 'blue' | 'green' | 'violet' | 'rose' | 'grey';
-export interface SpecAnnotation {
-  id: string; material_id: string; anchor: SpecAnchor; style: 'highlight' | 'underline'; color: SpecMarkColor;
-  comment: string | null; created_at: string; updated_at: string;
-}
-export interface SpecAnnotationCreate { anchor: SpecAnchor; style: 'highlight' | 'underline'; color: SpecMarkColor; comment?: string | null }
-export interface SpecAnnotationPatch { style?: 'highlight' | 'underline'; color?: SpecMarkColor; comment?: string | null }
-
 // G02 · saved clips: video moments, areas, slides, figures ------------------------------------------------------
 export type SpecClipTarget =
   | { kind: 'moment'; start_ms: number; end_ms: number }
@@ -74,11 +63,6 @@ export interface SpecFigure {
 }
 
 export interface SpecGapEndpoints {
-  'GET /kb/materials/{material_id}/annotations': Endpoint<Mat, None, never, { annotations: Array<SpecAnnotation> }>;
-  'POST /kb/materials/{material_id}/annotations': Endpoint<Mat, None, SpecAnnotationCreate, SpecAnnotation, 201>;
-  'PATCH /kb/materials/{material_id}/annotations/{annotation_id}': Endpoint<MatAnd<'annotation_id'>, None, SpecAnnotationPatch, SpecAnnotation>;
-  'DELETE /kb/materials/{material_id}/annotations/{annotation_id}': Endpoint<MatAnd<'annotation_id'>, None, never, SpecAnnotation>;
-
   'GET /kb/materials/{material_id}/clips': Endpoint<Mat, None, never, { clips: Array<SpecClip> }>;
   'POST /kb/materials/{material_id}/clips': Endpoint<Mat, None, SpecClipCreate, SpecClip, 201>;
   'PATCH /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, SpecClipPatch, SpecClip>;
@@ -109,9 +93,6 @@ export interface Gap {
 }
 
 export const GAPS = {
-  G01: { title: 'Reader annotations: highlight, underline, colour, comment, delete', routes: [
-    'GET /kb/materials/{material_id}/annotations', 'POST /kb/materials/{material_id}/annotations',
-    'PATCH /kb/materials/{material_id}/annotations/{annotation_id}', 'DELETE /kb/materials/{material_id}/annotations/{annotation_id}'] },
   G02: { title: 'Saved clips: video moments, areas on pages, slides and pictures, figures', routes: [
     'GET /kb/materials/{material_id}/clips', 'POST /kb/materials/{material_id}/clips',
     'PATCH /kb/materials/{material_id}/clips/{clip_id}', 'DELETE /kb/materials/{material_id}/clips/{clip_id}'] },

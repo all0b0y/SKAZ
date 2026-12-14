@@ -4,6 +4,7 @@ import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import { MaterialContent } from './MaterialContent';
 import { ReaderTools } from './ReaderTools';
+import { AnnotationContext, useAnnotations } from './Annotations';
 import { MediaReader } from '../media/MediaReader';
 import { MaterialSavedFrames } from './MaterialSavedFrames';
 import type { KbCorrection, KbCorrectionChange, KbJob, KbMaterial } from '../../api/kb/types.gen';
@@ -214,6 +215,8 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
   const [addError, setAddError] = useState<string | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const reader = material && !SPEECH.has(material.kind) && material.fragments.length ? material : null;
+  const annotations = useAnnotations(reader, bodyRef);
   const hasTranslation = Boolean(material?.translation && material.translation.fragments.length > 0);
   const recheck = useRecognitionRecheck(material, data?.jobs ?? [], reload);
   // N3: passages the wiki already has. Text materials only; speech is shown as spoken.
@@ -271,7 +274,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         actions={(
           <>
             {material && material.fragments.length > 0 && !SPEECH.has(material.kind) && (
-              <ReaderTools material={material} body={bodyRef} />
+              <ReaderTools material={material} body={bodyRef} annotations={annotations} />
             )}
             {notesPageId && (
               <Button size="sm" variant="quiet" aria-label="Open the notes" data-reader-action="notes"
@@ -387,9 +390,11 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
               material.status === 'failed' ? null
                 : <p className="kb-muted">{material.status === 'ready' ? 'This material has no text.' : 'The text appears here as soon as it is ready.'}</p>
             ) : (
+              <AnnotationContext.Provider value={reader ? annotations : null}>
               <Transcript material={material} corrections={data.corrections} view={hasTranslation ? view : 'original'}
                 sideBySide={expanded} target={{ seg: target.seg ?? null, quote: target.quote ?? null }}
                 excluded={guard.excludedSegs} repeats={repeatMarks.view} onCorrectionChanged={onCorrection} />
+              </AnnotationContext.Provider>
             )}
             {material.kind === 'web' && material.origin?.url && (
               <p className="kb-arturl">
