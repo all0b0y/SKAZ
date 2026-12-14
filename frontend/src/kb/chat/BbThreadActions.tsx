@@ -4,7 +4,10 @@ import { errorText } from '../api/client';
 import { useServices } from '../state/context';
 import { Button, Modal } from '../ui';
 
+import { DELETE_CHAT_NOTICE } from './ChatMenu';
+
 interface Props {
+  title: string;
   chatId: string;
   archived: boolean;
   cursor: number;
@@ -12,7 +15,7 @@ interface Props {
 }
 
 /** The existing composer handles ordinary sends. These actions address a specific bound thread. */
-export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
+export function BbThreadActions({ title, chatId, archived, cursor, working }: Props) {
   const { chats, bridge } = useServices();
   const [queue, setQueue] = useState<Array<BbChatQueueItem>>([]);
   const [busy, setBusy] = useState(false);
@@ -75,13 +78,19 @@ export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
           <Button size="sm" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete</Button>
           <Button size="sm" variant="fill" disabled={busy} onClick={() => void execute({ op: 'restore', chatId })}>Restore</Button>
         </div>
-        <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Permanently delete this archived chat?">
-          <p>This removes this conversation from SKAZ and bb. Pages saved to your wiki stay.</p>
-          <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
-          <Button variant="danger" disabled={busy} onClick={() => {
-            setConfirmDelete(false);
-            void execute({ op: 'deleteArchived', chatId, confirmed: true });
-          }}>Delete permanently</Button>
+        <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)}
+          title={'Delete «' + title + '» permanently?'} className="kb-confirm">
+          <div className="kb-confirm__body">
+            <p>{DELETE_CHAT_NOTICE}</p>
+            <p>This also removes the conversation from bb.</p>
+          </div>
+          <footer className="kb-confirm__foot">
+            <Button variant="quiet" onClick={() => setConfirmDelete(false)}>Cancel</Button>
+            <Button variant="danger" disabled={busy} onClick={() => {
+              setConfirmDelete(false);
+              void execute({ op: 'deleteArchived', chatId, confirmed: true });
+            }}>Delete permanently</Button>
+          </footer>
         </Modal>
       </>
       : <>

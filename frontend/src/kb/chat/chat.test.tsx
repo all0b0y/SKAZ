@@ -318,7 +318,7 @@ describe('Chats in the side panel', () => {
     expect(screen.getAllByRole('article', { name: 'Answer' })).toHaveLength(1);
   });
 
-  it('⋯ menu: export goes through the native save dialog; save to wiki opens the analysis page; delete asks first', async () => {
+  it('[feature:chat.delete] ⋯ menu: export goes through the native save dialog; save to wiki opens the analysis page; delete asks first', async () => {
     const user = userEvent.setup();
     const { fake, services } = renderKb({ world: chatWorld() });
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
@@ -336,11 +336,19 @@ describe('Chats in the side panel', () => {
 
     await user.click(more);
     await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
-    const confirm = await screen.findByRole('dialog', { name: 'Delete this chat?' });
+    const title = 'Delete «Why is there a logarithm in the loss?» permanently?';
+    const preview = await screen.findByRole('dialog', { name: title });
+    expect(preview).toHaveTextContent('Materials, wiki pages and decks created from it stay in your library.');
+    await user.click(within(preview).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument());
+    expect(fake.calls.some((call) => call.path === '/kb/chats/c1' && call.method === 'DELETE')).toBe(false);
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const confirm = await screen.findByRole('dialog', { name: title });
     const keep = within(confirm).getByRole('checkbox', { name: /learning counts in Me/ });
     expect(keep).toBeChecked();
     await user.click(keep);
-    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await user.click(within(confirm).getByRole('button', { name: 'Delete permanently' }));
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
       method: 'DELETE', path: '/kb/chats/c1', query: expect.objectContaining({ keep_experience: false }),
     })));

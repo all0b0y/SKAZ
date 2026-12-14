@@ -566,7 +566,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       )}
       </div>
       {chat && (open?.bbSource === 'bb' || open?.bbSource === 'archive') && !hidden &&
-        <BbThreadActions key={chat.id} chatId={chat.id} cursor={chat.cursor} working={chat.state === 'answering'} archived={open.bbSource === 'archive'} />}
+        <BbThreadActions title={chat.title} key={chat.id} chatId={chat.id} cursor={chat.cursor} working={chat.state === 'answering'} archived={open.bbSource === 'archive'} />}
       {capabilities}
       {chat?.archived && open?.bbSource !== 'archive' ? <ChatMenu chat={chat} dock onNotice={setNotice} />
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (

@@ -7,6 +7,8 @@ import { useOpenDocument } from '../state/document';
 import { ExportChat } from './ExportChat';
 import { savedText } from './saved';
 
+export const DELETE_CHAT_NOTICE = 'The chat and its answers will be removed. Materials, wiki pages and decks created from it stay in your library.';
+
 /**
  * Chat ⋯ menu (v3): pin, rename, export, save to wiki as an analysis, delete. Every action
  * reports its real outcome through `onNotice` (a status line), never silently.
@@ -89,23 +91,24 @@ export function ChatMenu({ chat, onNotice, onRename, onCloseTab, onBranch, onFin
         </Popover>
       )}
       {exporting && <ExportChat chatId={chat.id} onClose={() => setExporting(false)} onNotice={onNotice} />}
-      <Modal open={confirm} onClose={() => setConfirm(false)} title="Delete this chat?" className="kb-confirm" testId="confirm-delete-chat">
+      <Modal open={confirm} onClose={() => { if (!busy) { setConfirm(false); } }}
+        title={'Delete «' + chat.title + '» permanently?'} className="kb-confirm" testId="confirm-delete-chat">
         <div className="kb-confirm__body">
-          <p>“{chat.title}” and its answers will be deleted. Pages you saved to the wiki stay.</p>
+          <p>{DELETE_CHAT_NOTICE}</p>
           <label><input type="checkbox" checked={keepExperience}
             onChange={(e) => setKeepExperience(e.currentTarget.checked)} /> Keep anonymous learning counts in Me</label>
           <p>Clear this to also remove this chat’s contribution to patterns.</p>
         </div>
         <footer className="kb-confirm__foot">
-          <Button onClick={() => setConfirm(false)}>Cancel</Button>
-          <Button variant="danger" busy={busy} onClick={() => {
+          <Button variant="quiet" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
+          <Button variant="danger" disabled={busy} busy={busy} onClick={() => {
             setBusy(true);
             void chats.getState().remove(chat.id, keepExperience).then((r) => {
               setBusy(false);
               setConfirm(false);
               onNotice(r.ok ? 'Chat deleted.' : r.error);
             });
-          }}>Delete</Button>
+          }}>Delete permanently</Button>
         </footer>
       </Modal>
     </>

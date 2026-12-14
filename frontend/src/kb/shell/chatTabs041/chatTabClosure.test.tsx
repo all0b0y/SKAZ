@@ -310,7 +310,7 @@ it.each([
   const all = within(screen.getByRole('region', { name: 'All chats' }));
   await user.click(await all.findByRole('button', { name: new RegExp('More for “' + deleted) }));
   await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete this chat?' })).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: /^Delete «.+» permanently\?$/u })).getByRole('button', { name: 'Delete permanently' }));
   await screen.findByText('Chat deleted.');
   await user.click(all.getByRole('button', { name: 'Back to the chat' }));
   expect(services.chats.getState().closedTabHistory).toEqual([retained]);
