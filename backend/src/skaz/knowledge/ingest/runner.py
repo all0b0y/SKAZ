@@ -692,8 +692,7 @@ class IngestRun:
                 assert isinstance(answer, ConceptsOut)
                 for concept in answer.concepts:
                     self._spend(operation, concept.definition_blocks)
-                    names = [concept.title_in_wiki_language, concept.original or "", *concept.aliases,
-                             *concept.related]
+                    names = [concept.title_in_wiki_language, concept.original or "", *concept.aliases]
                     title = clean_title(concept.title_in_wiki_language)
                     if flags_instructions(self.detector, *names, *(clean_title(name) for name in names)):
                         self._blocked("Concept title", "title", concept.title_in_wiki_language)
@@ -707,8 +706,13 @@ class IngestRun:
                     draft = ConceptDraft(
                         title=title, original=original,
                         aliases=[alias for alias in (clean_title(item) for item in concept.aliases) if alias],
-                        related=[name for name in (clean_title(item) for item in concept.related) if name],
                     )
+                    for item in concept.related:
+                        name = clean_title(item)
+                        if flags_instructions(self.detector, item, name):
+                            self._blocked(f"Concept · {title}", "related", item)
+                        elif name:
+                            draft.related.append(name)
                     for given in concept.definition_blocks:
                         found = self._check(given, source, fragments, f"Concept · {title}")
                         if found is not None and not draft.add(found):
