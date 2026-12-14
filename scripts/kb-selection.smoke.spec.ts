@@ -30,8 +30,9 @@ test.beforeAll(async () => {
   fs.mkdirSync(shots, { recursive: true });
   server = await createServer({ configFile: false, root: path.join(root, 'frontend'), plugins: [react()],
     resolve: { alias: { '@': path.join(root, 'frontend/src') } },
-    server: { port: 0, host: '127.0.0.1' }, logLevel: 'error' });
+    server: { port: 0, host: '127.0.0.1', warmup: { clientFiles: ['./src/kb/test/harness.tsx'] } }, logLevel: 'error' });
   await server.listen();
+  await server.waitForRequestsIdle();
   const address = server.httpServer!.address();
   base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
   browser = await chromium.launch();
