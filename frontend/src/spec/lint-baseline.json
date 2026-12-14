@@ -4,8 +4,6 @@
   "stub-handler": {},
   "icon-in-heading": {},
   "side-bar": {},
-  "motion-unguarded": {
-    "frontend/src/brand/LoadingTree.css": 1
-  },
+  "motion-unguarded": {},
   "loop-awake": {}
 }

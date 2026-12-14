@@ -10,7 +10,7 @@ import { unconfiguredWorld } from '../test/fakeBridge';
 const body = () => document.querySelector('.kb-side__body')!;
 
 describe('Window shell', () => {
-  it('shows title bar, narrow icon rail (v39) with named sections, search and settings, side panel, chat centre; no document panel', async () => {
+  it('[feature:shell.nav] shows title bar, narrow icon rail with named sections, search and settings, side panel, chat centre; no document panel', async () => {
     renderKb();
     const rail = await screen.findByRole('navigation', { name: 'Sections' });
     // Icons only (summary v39): names are accessible names and slide out on hover (v43 B); the graph lives under Wiki.
@@ -104,7 +104,7 @@ describe('Window shell', () => {
     expect(storedPrefs()).toMatchObject({ sideOpen: true, section: 'materials' });
   });
 
-  it('quiet rail (decision 24): the active section is a soft tile with one sliding mark; no mark while the panel is closed', async () => {
+  it('[feature:shell.nav] moves the active tile between sections and clears it when collapsed', async () => {
     const user = userEvent.setup();
     renderKb();
     const rail = await screen.findByRole('navigation', { name: 'Sections' });

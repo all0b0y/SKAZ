@@ -244,7 +244,7 @@ article[data-wiki-file] .md p {
 }
 .kb-msg__bubble { max-width: 100%; background: transparent; padding: 0; }
 /* Questions are the headings of the reading column, with hover actions beside the text. */
-.kb-reader-finish .kb-msg--user { position: relative; align-items: flex-start; margin-block: 12px 0; }
+.kb-reader-finish .kb-msg--user { position: relative; align-items: flex-start; margin-block: var(--kb-sp-12) 0; }
 .kb-reader-finish .kb-center .kb-msg--user > .kb-msg__bubble {
   max-inline-size: min(56ch, calc(100% - 122px));
   font: 720 calc(var(--kb-chat-text, 18px) + 4px - var(--kb-chat-text-inset, 0px))/1.3 var(--kb-font-display);

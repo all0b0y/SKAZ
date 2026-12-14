@@ -10,7 +10,7 @@
   flex-direction: column;
   height: 100vh;
   min-width: 0;
-  background: var(--kb-side);
+  background: var(--kb-window);
 }
 
 /* ---- Title bar ---- */
@@ -22,7 +22,7 @@
   align-items: center;
   gap: var(--kb-sp-10);
   padding: 0 var(--kb-sp-12) 0 var(--kb-titlebar-inset);
-  background: var(--kb-side);
+  background: transparent;
   -webkit-app-region: drag;
 }
 /* Full screen: no traffic lights, so the toggle moves to the edge (M-1). */
@@ -89,7 +89,7 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
   align-items: center;
   gap: var(--kb-sp-6);
   padding: var(--kb-sp-10) 0;
-  background: var(--kb-side);
+  background: transparent;
 }
 .kb-rail__list { display: flex; flex-direction: column; gap: var(--kb-sp-6); }
 .kb-rail__spacer {
@@ -117,20 +117,22 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
 }
 .kb-rail__item:hover { color: var(--kb-text); background: var(--kb-accent-soft); }
 .kb-rail__item.is-open { color: var(--kb-text); background: var(--kb-accent-soft); }
-/* Quiet rail (decision 24 «Left menu»): the active section is a soft tile, and one accent mark at
-   the rail's left edge slides to it (Rail.tsx, SPRING_SMALL). */
-.kb-rail__item.is-active { color: var(--kb-text); background: var(--kb-accent-soft); }
+.kb-rail__item.is-active { color: var(--kb-on-fill); }
 .kb-rail__icon { position: relative; }
 .kb-rail__mark {
   position: absolute;
-  left: 0;
+  inset-inline: var(--kb-sp-8);
   top: 0;
-  width: 3px;
   height: 20px;
-  border-radius: 0 var(--kb-r-2xs) var(--kb-r-2xs) 0;
-  background: var(--kb-accent);
   pointer-events: none;
-  z-index: 2;
+  z-index: -1;
+}
+.kb-rail__mark::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0;
+  background: var(--kb-fill);
+  border-radius: var(--kb-r-md);
 }
 .kb-rail__item .kb-badge { top: -2px; right: -4px; box-shadow: 0 0 0 2px var(--kb-side); }
 .kb-rail__item .kb-dot { position: absolute; top: 4px; right: 4px; box-shadow: 0 0 0 2px var(--kb-side); }
@@ -199,7 +201,7 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
   display: flex;
   flex-direction: column;
   min-width: 0;
-  background: var(--kb-side);
+  background: transparent;
   /* The pane owns the gutter to its right (FIX1 S1): its box is the column plus --kb-gutter
      (SidePanel.tsx), its content ends at the gutter, and the chat list reaches across the gutter
      to the centre sheet inside the pane (the bridge of the open chat, decision 24 «Chats»), so
@@ -211,10 +213,10 @@ html[data-full-screen] .kb-titlebar { --kb-titlebar-inset: var(--kb-sp-12); }
 .kb-side + .kb-resizer { margin-left: calc(-1 * var(--kb-gutter)); }
 .kb-head--side { border-bottom: 0; padding: 0 var(--kb-sp-12); }
 .kb-side__title {
-  font-family: var(--kb-font-display);
-  font-size: var(--t-md);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-family: var(--kb-font);
+  font-size: calc(var(--t-md) * 1.5);
+  font-weight: 750;
+  letter-spacing: -0.045em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -338,6 +340,14 @@ p.kb-row--static { margin-top: var(--kb-sp-4); }
   overflow: hidden;
   position: relative;
 }
+.kb-center, .kb-doc { outline: 1px solid color-mix(in srgb, var(--kb-text) 10%, transparent); }
+.kb-titlebar .kb-pill { border-radius: var(--kb-r-sm); }
+.kb-titlebar .kb-capsule {
+  color: var(--kb-text);
+  background: var(--kb-pane);
+  border-color: var(--kb-line);
+}
+.kb-titlebar .kb-capsule__folder { color: var(--kb-text); }
 .kb-center[hidden] { display: none; }
 .kb-center__body { flex: 1; min-height: 0; overflow: auto; display: flex; padding: var(--kb-sp-16) var(--kb-sp-22); }
 /* ---- Document panel ---- */
@@ -452,12 +462,9 @@ html[data-motion='calm'] .kb-wfold__chev { transition: none; }
     transform: scale(1.06, .92);
   }
 }
-.kb-material-photo { max-width: 100%; overflow: auto; }
-.kb-material-photo button { display: block; width: 100%; cursor: zoom-in; text-align: left; }
-.kb-material-photo button[aria-pressed='true'] { width: max-content; cursor: zoom-out; }
-.kb-material-photo img, .kb-document-content img { display: block; width: auto; max-width: 100%; height: auto; }
-.kb-material-photo img.is-full-size { max-width: none; }
 .kb-document-content section { padding-block: var(--kb-sp-12); border-block-start: 1px solid var(--kb-line); }
 .kb-document-content figure { margin: var(--kb-sp-12) 0; }
 .kb-document-content details > summary { cursor: pointer; }
 .kb-document-content p { white-space: pre-wrap; }
+
+.kb-document-content img { display: block; width: auto; max-width: 100%; height: auto; }

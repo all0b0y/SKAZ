@@ -12,6 +12,11 @@
  */
 
 html[data-kb-ui] {
+  --kb-window:
+    radial-gradient(ellipse at left top, light-dark(#d3dbce, #252822), transparent 50%),
+    radial-gradient(ellipse at right bottom, light-dark(#d2d9df, #232729), transparent 55%),
+    radial-gradient(ellipse at left bottom, light-dark(#dfd8db, #272426), transparent 48%),
+    var(--kb-side);
   color-scheme: light dark;
 
   /* Text */
@@ -81,7 +86,7 @@ html[data-kb-ui] {
   --kb-r-sm: 7px;
   --kb-r-md: 9px;
   --kb-r-lg: 12px;
-  --kb-r-xl: 14px;
+  --kb-r-xl: 20px;
   --kb-r-pill: 999px;
 
   /* Spacing: 2px steps (F6). Every padding/margin/gap uses one; density scales them all. */
@@ -111,7 +116,7 @@ html[data-kb-ui] {
   --kb-lh-read: 1.6;
 
   /* Fixed chrome heights */
-  --kb-titlebar-h: 38px;
+  --kb-titlebar-h: 44px;
   --kb-head-h: 46px;
   --kb-rail-w: 52px;
   /* Gap around the inset sheets (centre, document panel) and between them; the resizers live in it.
@@ -131,9 +136,9 @@ html[data-kb-ui] {
 html[data-kb-ui], [data-kb-scope][data-base='milk'] {
   /* Darkest → lightest in both themes: rail < side < bg < pane (F1). */
   --kb-rail: light-dark(#e8e6df, #141517);
-  --kb-side: light-dark(#f0eee6, #191a1c);
+  --kb-side: light-dark(#e7e3dc, #191a1c);
   --kb-bg: light-dark(#f9f8f3, #1e1f21);
-  --kb-pane: light-dark(#fffffb, #2c2e31);
+  --kb-pane: light-dark(#f8f6f0, #2c2e31);
   --kb-line: light-dark(#dddedb, #555658);
   /* Hover/selected rows (F3: in dark it was the line colour and hid secondary text). */
   --kb-accent-soft: light-dark(#e6e6e3, #3c3d40);

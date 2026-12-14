@@ -164,7 +164,7 @@ function RailButton({ id, label, hint, icon, iconPlay, active = false, open = fa
   );
 }
 
-/** Mark height (css px): a 3×20 accent bar at the rail's left edge, centred on the active item. */
+/** Mark height (css px): the inner height of the active tile, centred on the active item. */
 export const RAIL_MARK_H = 20;
 
 /**
