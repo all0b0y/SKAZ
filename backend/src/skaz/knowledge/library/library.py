@@ -9,6 +9,7 @@ process between the check and the publish is refused by the kernel.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ import threading
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from time import time_ns
 from typing import Any
 from uuid import uuid4
 
@@ -126,6 +128,7 @@ class MaterialFiles:
     source_path: Path
     fragments: list[Fragment]
     stamp: str | None = None
+    source_revision: str | None = None
 
 
 def file_stamp(path: Path) -> str:
@@ -135,6 +138,17 @@ def file_stamp(path: Path) -> str:
 
 def material_stamp(directory: Path, source: Path) -> str:
     return file_stamp(directory / MATERIAL_MANIFEST) + '/' + file_stamp(source)
+
+
+def source_stamp_is_recent(stamp: str) -> bool:
+    """Same-size writes during one filesystem clock tick can have identical timestamps.
+
+    Allow two seconds for coarse clocks. Keep a digest only until the first matching
+    read that starts outside this interval, even when the next scan is much later.
+    """
+    _, modified, changed = stamp.rsplit(":", 2)
+    now = time_ns()
+    return any(abs(now - int(t, 16)) <= 2_000_000_000 for t in (modified, changed))
 
 
 class Library:
@@ -402,8 +416,10 @@ class Library:
                 (staging / SERVICE_DIR).mkdir()
                 write_atomic(staging / MATERIAL_MANIFEST, dump_json(manifest.model_dump()))
                 stamp = material_stamp(staging, staging / f"{clean}.md")
+                revision = hashlib.sha256(source).hexdigest() if source_stamp_is_recent(stamp) else None
                 self._publish(staging, target)
-            return MaterialFiles(manifest, clean, folder.id, target, target / f"{clean}.md", numbered, stamp)
+            return MaterialFiles(manifest, clean, folder.id, target, target / f"{clean}.md",
+                                 numbered, stamp, revision)
 
     def material_directories(self) -> Iterator[tuple[FolderEntry, Path]]:
         """Material directories of the readable folders; an entry that can't be read is skipped."""
@@ -485,10 +501,17 @@ class Library:
         manifest = self.read_material_marker(directory)
         source = self.source_file(directory, manifest)
         stamp = marker + '/' + file_stamp(source)
-        fragments = read_source(source.read_text(encoding="utf-8"), manifest.fragments)
+        recent = source_stamp_is_recent(stamp)
+        data = source.read_bytes()
+        revision = hashlib.sha256(data).hexdigest() if recent else None
+        # Keep the universal newline handling of read_text while hashing the exact file bytes.
+        text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        del data
+        fragments = read_source(text, manifest.fragments)
         if material_stamp(directory, source) != stamp or self.source_file(directory, manifest) != source:
             raise OSError('Material changed while reading; keep the previous indexed revision.')
-        return MaterialFiles(manifest, directory.name, folder_id, directory, source, fragments, stamp)
+        return MaterialFiles(manifest, directory.name, folder_id, directory, source, fragments,
+                             stamp, revision)
 
     def read_material(self, material_id: str, *, hint: str | None = None) -> MaterialFiles:
         folder_id, directory = self._find_material(material_id, hint)

@@ -32,7 +32,7 @@ from typing import TypeVar
 from ..errors import LibraryUnavailable, NotFound
 from ..library.fsio import entry_kind
 from ..library.layout import PAGE_FOLDERS
-from ..library.library import FolderEntry, Library, MaterialFiles, material_stamp
+from ..library.library import FolderEntry, Library, MaterialFiles, material_stamp, source_stamp_is_recent
 from ..markdown.page import Block, PageFormatError, PageMeta, UserParagraph, parse_page, render_page
 from ..markdown.text import block_hash
 
@@ -82,6 +82,8 @@ class ScanResult:
     unreadable: list[str] = field(default_factory=list)
     reused: set[str] = field(default_factory=set)
     incremental: bool = False
+    #: Temporary source digests verified after the filesystem clock tick ended.
+    settled_revisions: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -91,8 +93,8 @@ class KnownPaths:
     folders: Mapping[str, str] = field(default_factory=dict)
     materials: Mapping[str, str] = field(default_factory=dict)
     pages: Mapping[str, str] = field(default_factory=dict)
-    # Previous directory -> (material id, folder id, source file, file pair identity).
-    cached: Mapping[str, tuple[str, str, str, str]] = field(default_factory=dict)
+    # Previous directory -> (material id, folder id, source file, file pair identity, recent digest).
+    cached: Mapping[str, tuple[str, str, str, str, str | None]] = field(default_factory=dict)
 
 
 T = TypeVar("T")
@@ -222,11 +224,25 @@ def _scan(library: Library, known: KnownPaths, result: ScanResult, stop: StopChe
                 rel_dir = library.relative(directory)
                 previous = known.cached.get(rel_dir)
                 if previous is not None and previous[1] == folder.id:
-                    mid, _, old_source, stamp = previous
+                    mid, _, old_source, stamp, revision = previous
                     path = library.root / old_source
                     preferred = directory / f'{directory.name}.md'
-                    if ((preferred == path or not preferred.is_file()) and path.is_file()
-                            and material_stamp(directory, path) == stamp):
+                    reuse = ((preferred == path or not preferred.is_file()) and path.is_file()
+                             and material_stamp(directory, path) == stamp)
+                    if reuse and revision is not None:
+                        # Capture this before reading: the clock can advance during a slow read.
+                        settled = not source_stamp_is_recent(stamp)
+                        try:
+                            with path.open("rb") as stream:
+                                reuse = hashlib.file_digest(stream, "sha256").hexdigest() == revision
+                        except OSError:
+                            # An unreadable original retains its ID and is checked again later.
+                            result.unreadable.append(rel_dir)
+                            result.reused.add(mid)
+                            continue
+                        if reuse and settled:
+                            result.settled_revisions[mid] = revision
+                    if reuse:
                         # A syncing marker can keep its file stamp and still fail a read.
                         # Verify the marker without reading the source Markdown.
                         if verify_folder or rel_dir in verify_paths:

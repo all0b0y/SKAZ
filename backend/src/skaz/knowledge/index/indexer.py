@@ -45,8 +45,8 @@ def known_paths(db: KnowledgeDatabase) -> KnownPaths:
             folders={row[0]: row[1] for row in connection.execute("SELECT id, rel_path FROM folders")},
             materials={row[0]: row[1] for row in connection.execute("SELECT id, rel_dir FROM materials")},
             pages={row[0]: row[1] for row in connection.execute("SELECT id, rel_path FROM pages")},
-            cached={r[0]: (r[1], r[2], r[3], r[4]) for r in connection.execute(
-                'SELECT m.rel_dir,m.id,m.folder_id,m.source_file,a.stamp FROM materials m '
+            cached={r[0]: (r[1], r[2], r[3], r[4], r[5]) for r in connection.execute(
+                'SELECT m.rel_dir,m.id,m.folder_id,m.source_file,a.stamp,a.source_revision FROM materials m '
                 'JOIN material_access a ON a.id=m.id WHERE a.stamp IS NOT NULL')},
         )
 
@@ -97,6 +97,11 @@ def _merge_scan(conn: sqlite3.Connection, result: ScanResult, stop: StopCheck | 
         if stop and stop():
             raise ScanStopped
 
+    if result.settled_revisions:
+        conn.executemany(
+            "UPDATE material_access SET source_revision=NULL WHERE id=? AND source_revision=?",
+            result.settled_revisions.items(),
+        )
     for folder in result.folders:
         check()
         path = result.folder_paths[folder.id]
@@ -244,7 +249,10 @@ def _put_material(connection: sqlite3.Connection, material: ScannedMaterial) -> 
          json.dumps(manifest.languages, ensure_ascii=False), manifest.created_at),
     )
     lookup.put_material(connection, material_id, files.title, origin)
-    connection.execute('UPDATE material_access SET stamp=?, span_ms=0 WHERE id=?', (files.stamp, material_id))
+    connection.execute(
+        "UPDATE material_access SET stamp=?, source_revision=?, span_ms=0 WHERE id=?",
+        (files.stamp, files.source_revision, material_id),
+    )
     for ordinal, fragment in enumerate(files.fragments, start=1):
         _insert_fragment(connection, material_id, ordinal, fragment)
 
