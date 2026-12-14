@@ -36,7 +36,7 @@ export function ReaderTools({ material, body, annotations }: Props) {
   useEffect(() => {
     const pane = body.current;
     if (!pane) { return; }
-    let targets: HTMLElement[] = [];
+    let targets: Array<HTMLElement> = [];
     function readPosition() {
       if (!pane?.clientHeight) { return; }
       const edge = pane.getBoundingClientRect().top + 24;
@@ -44,14 +44,17 @@ export function ReaderTools({ material, body, annotations }: Props) {
       let hi = targets.length - 1;
       while (lo < hi) {
         const mid = Math.floor((lo + hi) / 2);
-        if (targets[mid]!.getBoundingClientRect().bottom < edge) { lo = mid + 1; } else { hi = mid; }
+        const target = targets[mid];
+        if (!target) { return; }
+        if (target.getBoundingClientRect().bottom < edge) { lo = mid + 1; } else { hi = mid; }
       }
       const next = location(material, targets[lo]);
       setCurrent((prev) => prev.page === next.page && prev.fragment_id === next.fragment_id ? prev : next);
     }
     function refresh() {
-      targets = Array.from(pane!.querySelectorAll<HTMLElement>('[data-reader-page]'));
-      if (!targets.length) { targets = Array.from(pane!.querySelectorAll<HTMLElement>('[data-seg]:not([data-excluded])')); }
+      if (!pane) { return; }
+      targets = Array.from(pane.querySelectorAll<HTMLElement>('[data-reader-page]'));
+      if (!targets.length) { targets = Array.from(pane.querySelectorAll<HTMLElement>('[data-seg]:not([data-excluded])')); }
       if (targets.length) { readPosition(); }
       if (!pane?.clientHeight && targets[0]?.dataset.readerPage) { setCurrent(location(material, targets[0])); }
     }
@@ -74,7 +77,7 @@ export function ReaderTools({ material, body, annotations }: Props) {
         const saved = await client.call('POST /kb/materials/{material_id}/bookmarks', { path, body: current });
         set({ bookmarks: [...rows, saved] });
       }
-    } catch (e) { setError(errorText(e)); reload(); }
+    } catch (error_) { setError(errorText(error_)); reload(); }
     finally { setBusy(false); }
   }
 

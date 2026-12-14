@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import type { KbPlayback } from '../frontend/src/api/kb/types.gen';
 
 type Handle = { port: number; token: string };
-type ResolveMedia = (id: string) => Promise<KbPlayback | null>;
+type MediaSource = Pick<KbPlayback, 'kind' | 'path' | 'file_state' | 'url'>;
+type ResolveMedia = (id: string) => Promise<MediaSource | null>;
 
 const MEDIA_ID = /^mat-[a-zA-Z0-9-]{1,128}$/;
 const mime = new Map(Object.entries({
@@ -16,7 +17,7 @@ const mime = new Map(Object.entries({
 }));
 
 /** A URL names only an imported material. Resolve it again for every seek, including after deletion. */
-export async function mediaFile(handle: Handle | null, id: unknown): Promise<KbPlayback | null> {
+export async function mediaFile(handle: Handle | null, id: unknown): Promise<MediaSource | null> {
   if (!handle || typeof id !== 'string' || !MEDIA_ID.test(id)) { return null; }
   try {
     const response = await fetch('http://127.0.0.1:' + handle.port + '/kb/materials/' + id + '/playback', {
@@ -27,7 +28,10 @@ export async function mediaFile(handle: Handle | null, id: unknown): Promise<KbP
     if (!data || typeof data !== 'object' || !('kind' in data) || data.kind !== 'file'
         || !('path' in data) || typeof data.path !== 'string' || !isAbsolute(data.path)
         || !('file_state' in data) || (data.file_state !== 'found' && data.file_state !== 'moved')) { return null; }
-    return data as KbPlayback;
+    return {
+      kind: data.kind, path: data.path, file_state: data.file_state,
+      url: 'url' in data && typeof data.url === 'string' ? data.url : null,
+    };
   } catch { return null; }
 }
 
@@ -40,8 +44,11 @@ function parseRange(range: string | null, size: number) {
   return start <= end && start < size ? { start, end } : null;
 }
 
+function missing() {
+  return new Response(null, { status: 404 });
+}
+
 export async function serveMedia(request: Request, resolve: ResolveMedia): Promise<Response> {
-  const missing = () => new Response(null, { status: 404 });
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
   }

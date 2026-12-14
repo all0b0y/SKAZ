@@ -7,9 +7,15 @@ import { useServices } from '../state/context';
 import { Button, IconButton } from '../ui';
 import { copyToClipboard } from '../../lib/clipboard';
 
+declare global {
+  interface HTMLElementEventMap {
+    'skaz-annotate': CustomEvent<KbAnnotationCreate>;
+  }
+}
+
 type Draft = KbAnnotationCreate & { id?: string };
 type Color = Draft['color'];
-const colors: Color[] = ['blue', 'green', 'violet', 'rose', 'grey'];
+const colors: Array<Color> = ['blue', 'green', 'violet', 'rose', 'grey'];
 
 export function useAnnotations(material: KbMaterial | null, body: RefObject<HTMLDivElement>) {
   const { client, composer, ui, prefs } = useServices();
@@ -25,10 +31,7 @@ export function useAnnotations(material: KbMaterial | null, body: RefObject<HTML
   useEffect(() => {
     const root = body.current;
     if (!material || !root) { return; }
-    const start = (event: Event) => {
-      const selection = (event as CustomEvent<KbAnnotationCreate>).detail;
-      edit(selection);
-    };
+    const start = (event: CustomEvent<KbAnnotationCreate>) => edit(event.detail);
     root.addEventListener('skaz-annotate', start);
     return () => root.removeEventListener('skaz-annotate', start);
   }, [body, material]);
@@ -55,7 +58,7 @@ export function useAnnotations(material: KbMaterial | null, body: RefObject<HTML
         if (action === 'undo') { undo(null); }
       }
       edit(null);
-    } catch (e) { setError(errorText(e)); }
+    } catch (error_) { setError(errorText(error_)); }
     finally { setBusy(false); }
   }
 
@@ -85,7 +88,8 @@ export function MarkedText({ fragment, children }: { fragment: KbFragment; child
   const cuts = [...new Set([0, chars.length, ...found.flatMap((m) => [m.anchor.start, m.anchor.end])])].sort((a, b) => a - b);
   return <span data-annotate={fragment.id} data-page={fragment.page ?? undefined}>
     {!found.length ? children : cuts.slice(1).map((end, i) => {
-      const start = cuts[i]!;
+      const start = cuts[i];
+      if (start === undefined) { return null; }
       const text = chars.slice(start, end).join('');
       const mark = [...found].reverse().find((m) => m.anchor.start <= start && m.anchor.end >= end);
       return mark ? <mark className="kb-annotation" data-color={mark.color} data-style={mark.style}
@@ -98,7 +102,7 @@ export function MarkedText({ fragment, children }: { fragment: KbFragment; child
 
 function Colors({ value, onChange }: { value: Color | null; onChange: (color: Color) => void }) {
   return <div className="kb-annotation-colors">{colors.map((color) => (
-    <button type="button" key={color} data-color={color} aria-label={color[0]!.toUpperCase() + color.slice(1)}
+    <button type="button" key={color} data-color={color} aria-label={color.charAt(0).toUpperCase() + color.slice(1)}
       aria-pressed={color === value} onClick={() => onChange(color)} />
   ))}</div>;
 }
@@ -119,8 +123,7 @@ export function AnnotationList({ session, jump }: { session: Session; jump: (to:
 
 export function AnnotationEditor({ session }: { session: Session }) {
   const { draft, edit, state, deleted, busy, save, error } = session;
-  const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [draft]);
+  const [copied, setCopied] = useState<Draft | null>(null);
   if (!draft && !deleted && !error && state.load !== 'error') { return null; }
   return <div className="kb-annotation-pop">
     {draft && <form aria-label="Edit annotation" onSubmit={(e) => { e.preventDefault(); void save(draft, 'save'); }}
@@ -136,12 +139,12 @@ export function AnnotationEditor({ session }: { session: Session }) {
         onChange={(e) => edit({ ...draft, comment: e.currentTarget.value })} />
       <div className="kb-annotation-options">
         <Button size="sm" variant="fill" type="submit" disabled={busy || !state.value}>Keep</Button>
-        <Button size="sm" variant="quiet" onClick={() => edit(null)}>Don't keep</Button>
+        <Button size="sm" variant="quiet" onClick={() => edit(null)}>Don&apos;t keep</Button>
         {draft.id && <>
           <IconButton icon="chats" label="Ask about it" onClick={() => session.ask(draft.anchor)} />
-          <IconButton icon={copied ? 'check' : 'copy'} label="Copy" onClick={() => {
+          <IconButton icon={copied === draft ? 'check' : 'copy'} label="Copy" onClick={() => {
             const page = draft.anchor.page;
-            void copyToClipboard(draft.anchor.quote + (page ? ' (p. ' + page + ')' : '')).then(setCopied);
+            void copyToClipboard(draft.anchor.quote + (page ? ' (p. ' + page + ')' : '')).then((ok) => setCopied(ok ? draft : null));
           }} />
           <IconButton icon="trash" label="Delete highlight" disabled={busy} onClick={() => void save(draft, 'remove')} />
         </>}

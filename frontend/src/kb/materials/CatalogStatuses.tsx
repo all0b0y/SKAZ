@@ -11,7 +11,7 @@ const statuses = [
   ['failed', 'Failed', 'close'],
 ] as const;
 
-function count(rows: KbMaterialSummary[], totals = { processing: 0, attention: 0, failed: 0 }) {
+function count(rows: Array<KbMaterialSummary>, totals = { processing: 0, attention: 0, failed: 0 }) {
   for (const row of rows) {
     for (const [key] of statuses) {
       if (matchesCatalogStatus(key, row)) { totals[key]++; }

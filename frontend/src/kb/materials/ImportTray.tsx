@@ -47,8 +47,8 @@ function LibraryImports({ documents, onDismiss }: TrayProps) {
       if (!current || !items.length) { return; }
       const running = items.map(speechTask);
       setJobs((previous) => [...previous.filter((row) => !running.some((task) => task.materialId === row.materialId)), ...running]);
-    }, (reason: unknown) => {
-      if (current) { setError(errorText(reason)); }
+    }, (error_: unknown) => {
+      if (current) { setError(errorText(error_)); }
     });
     return () => { current = false; };
   }, [client, revision, retry]);
@@ -68,7 +68,7 @@ function LibraryImports({ documents, onDismiss }: TrayProps) {
         if (!current) { return; }
         setJobs((prev) => prev.map((row) => changed.find((task) => task.materialId === row.materialId) ?? row));
         if (changed.some((task) => task.done)) { void library.getState().loadContent(); }
-      } catch (reason) { if (current) { setError(errorText(reason)); } }
+      } catch (error_) { if (current) { setError(errorText(error_)); } }
     };
     const timer = window.setTimeout(() => void update(), 2500);
     const wake = () => {

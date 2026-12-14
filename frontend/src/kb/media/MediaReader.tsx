@@ -1,16 +1,19 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KbPlayback } from '../../api/kb/types.gen';
+import { isDom } from '../../lib/isDom';
 import { errorText } from '../api/client';
 import { getPlayback, locateMedia } from '../api/playback';
 import { useLoad } from '../document/useLoad';
 import { formatTime } from '../library/materialMeta';
 import { translationBySeg } from '../material/segments';
-import { FragmentSpan, Transcript, type TranscriptProps } from '../material/Transcript';
+import { FragmentSpan, Transcript } from '../material/Transcript';
+import type { TranscriptProps } from '../material/Transcript';
 import { useServices } from '../state/context';
 import { Button, Icon, IconButton, Segmented } from '../ui';
 import { canSetRate, siteCommand, siteEvent } from './sitePlayer';
 import { useAskClip, useClips } from './useClips';
-import { MomentEditor, MomentList, momentsOf, newMoment, selectedSpeech, type Moment, type Draft } from './Moments';
+import { MomentEditor, MomentList, momentsOf, newMoment, selectedSpeech } from './Moments';
+import type { Moment, Draft } from './Moments';
 import './media.css';
 
 export function MediaReader(props: TranscriptProps) {
@@ -76,21 +79,6 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
   const current = source.chapters.filter((c) => c.start_ms <= time * 1000).at(-1);
   const showTranscript = () => { setTab('transcript'); setSide(true); };
 
-  useEffect(() => {
-    if (!embed) { return undefined; }
-    const handle = (event: MessageEvent<unknown>) => {
-      if (!frame.current) { return; }
-      const update = siteEvent(frame.current, event);
-      if (!update) { return; }
-      if (update.playing !== null) { setPlaying(update.playing); }
-      if (update.time !== null) { setTime(update.time); }
-      if (update.duration !== null) { setDuration(update.duration); }
-      if (update.error) { setError('The source could not play this video.'); }
-    };
-    window.addEventListener('message', handle);
-    return () => window.removeEventListener('message', handle);
-  }, [embed]);
-
   const play = useCallback(() => {
     setError('');
     if (frame.current) { siteCommand(frame.current, 'play'); }
@@ -102,6 +90,9 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
     local.current?.pause();
     if (frame.current) { siteCommand(frame.current, 'pause'); }
   }, []);
+  function togglePlay() {
+    if (playing) { pause(); } else { play(); }
+  }
   const seek = useCallback((seconds: number, start = false) => {
     if (moved) { return; }
     const next = Math.max(0, Math.min(seconds, duration || Infinity));
@@ -117,17 +108,33 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
     seek(item.target.start_ms / 1000, true);
   }, [seek, pause]);
 
-  useEffect(() => {
-    if (replay && replaying && time * 1000 >= replaying.target.end_ms) {
+  const updateTime = useCallback((seconds: number) => {
+    setTime(seconds);
+    if (replay && replaying && seconds * 1000 >= replaying.target.end_ms) {
       startQueue(replay.items, replay.index + 1);
     }
-  }, [replay, replaying, startQueue, time]);
+  }, [replay, replaying, startQueue]);
+
+  useEffect(() => {
+    if (!embed) { return undefined; }
+    const handle = (event: MessageEvent<unknown>) => {
+      if (!frame.current) { return; }
+      const update = siteEvent(frame.current, event);
+      if (!update) { return; }
+      if (update.playing !== null) { setPlaying(update.playing); }
+      if (update.time !== null) { updateTime(update.time); }
+      if (update.duration !== null) { setDuration(update.duration); }
+      if (update.error) { setError('The source could not play this video.'); }
+    };
+    window.addEventListener('message', handle);
+    return () => window.removeEventListener('message', handle);
+  }, [embed, updateTime]);
 
   function moment(existing?: Moment) {
     if (!existing && (moved || !duration)) { return; }
     if (playing) { pause(); }
     const a = Math.max(0, Math.round(time) * 1000 - 5000);
-    const b = Math.min(Math.round(duration * 1000), a + 30000);
+    const b = Math.min(Math.round(duration * 1000), a + 30_000);
     setDraft(existing ? { a: existing.target.start_ms, b: existing.target.end_ms, title: existing.title, existing, resume: playing }
       : newMoment(a, b, active?.text ?? '', playing));
   }
@@ -149,7 +156,7 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
         reload();
         setError('The file could not be shown in its folder.');
       }
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (error_) { setError(errorText(error_)); }
     finally { setBusy(false); }
   }
 
@@ -160,10 +167,10 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
   return <div className="kb-player" ref={container} data-fill={fill} tabIndex={0} role="region" aria-label="Media player"
     onKeyDown={(e) => {
       if (e.key === 'Escape' && fill) { setFill(false); e.stopPropagation(); return; }
-      if (moved || e.altKey || e.ctrlKey || e.metaKey || !(e.target instanceof HTMLElement)
+      if (moved || e.altKey || e.ctrlKey || e.metaKey || !isDom(e.target, HTMLElement)
           || e.target.closest('button, input, select, textarea, [contenteditable]')) { return; }
       switch (e.key.toLowerCase()) {
-        case ' ': case 'k': playing ? pause() : play(); break;
+        case ' ': case 'k': togglePlay(); break;
         case 'm': moment(); break;
         case 'j': seek(time - 10); break;
         case 'l': seek(time + 10); break;
@@ -193,9 +200,9 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
             sandbox="allow-scripts allow-same-origin allow-presentation" allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
             referrerPolicy="strict-origin-when-cross-origin" onLoad={() => frame.current && siteCommand(frame.current, 'init')} />
             : <video ref={local} src={source.url ?? undefined} aria-label={material.title} playsInline preload="metadata"
-              onClick={() => { container.current?.focus(); playing ? pause() : play(); }}
+              onClick={() => { container.current?.focus(); togglePlay(); }}
               onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) { setDuration(e.currentTarget.duration); } }}
-              onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)}
+              onTimeUpdate={(e) => updateTime(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
               onError={() => { setError('SKAZ couldn’t play this file. Check the original in its folder.'); reload(); }} />}
           {replay && replaying && <div className="kb-player__queue">

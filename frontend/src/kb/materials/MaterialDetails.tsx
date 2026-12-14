@@ -65,14 +65,14 @@ function DetailBody({ item, open }: { item: KbMaterialSummary; open: (id: string
     reload();
     void library.getState().loadContent();
   };
-  async function run(action: () => Promise<unknown>, refreshAfter = true) {
+  async function run<T>(action: () => Promise<T>, refreshAfter = true) {
     if (busy) { return; }
     setError('');
     setBusy(true);
     try {
       await action();
       if (refreshAfter) { refresh(); }
-    } catch (cause) { setError(errorText(cause)); }
+    } catch (error_) { setError(errorText(error_)); }
     finally { setBusy(false); }
   }
   const external = material?.origin?.url;

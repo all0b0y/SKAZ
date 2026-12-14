@@ -1,4 +1,5 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 import type { KbClipArea, KbClipRect, KbMaterial } from '../../api/kb/types.gen';
 import { copyToClipboard } from '../../lib/clipboard';
 import { useServices } from '../state/context';
@@ -28,11 +29,11 @@ function rotate(box: KbClipRect, degrees: number) {
 }
 
 function textIn(box: KbClipRect, regions: ReadonlyArray<AreaRegion>) {
-  return regions.filter(({ rect }) => {
+  return regions.flatMap(({ rect, text }) => {
     const cx = rect.x + rect.w / 2;
     const cy = rect.y + rect.h / 2;
-    return cx >= box.x && cy >= box.y && cx <= box.x + box.w && cy <= box.y + box.h;
-  }).map((part) => part.text).join(' ');
+    return cx >= box.x && cy >= box.y && cx <= box.x + box.w && cy <= box.y + box.h ? [text] : [];
+  }).join(' ');
 }
 
 /** Keep the selection in source coordinates. The on-screen rectangle follows zoom and rotation. */
@@ -61,6 +62,10 @@ function AreaSurface({ material, children, regions, page = null, slide = null, r
   const loaded = useRegions(material.id, enabled && !regions, page ?? slide ?? undefined);
   const reading = !regions && loaded.state.load === 'loading';
   const text = selection ? textIn(selection, regions ?? loaded.state.value?.regions ?? []) : '';
+  async function copyText() {
+    const message = !text ? 'There is no text in this area' : await copyToClipboard(text) ? 'Copied' : 'Couldn’t copy the text.';
+    ui.getState().showToast({ text: message });
+  }
   const saved = clips.items.filter((item): item is typeof item & { target: KbClipArea } =>
     item.target.kind === 'area' && item.target.page === page && item.target.slide === slide);
 
@@ -117,10 +122,7 @@ function AreaSurface({ material, children, regions, page = null, slide = null, r
           }
           close();
         }}>Ask</Button>
-        <IconButton size="sm" icon="copy" label="Copy the text in it" disabled={reading} onClick={async () => {
-          const message = !text ? 'There is no text in this area' : await copyToClipboard(text) ? 'Copied' : 'Couldn’t copy the text.';
-          ui.getState().showToast({ text: message });
-        }} />
+        <IconButton size="sm" icon="copy" label="Copy the text in it" disabled={reading} onClick={() => void copyText()} />
         <IconButton size="sm" icon="close" label="Clear the area" onClick={close} />
       </div>
     </Popover>

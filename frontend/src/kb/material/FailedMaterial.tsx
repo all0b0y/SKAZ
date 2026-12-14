@@ -44,8 +44,8 @@ export function FailedMaterial({ material, onDelete, onRetried }: {
       const result = await locateMedia(client, material.id, path);
       playback.set(result);
       setReconnected(result.file_state === 'found');
-    } catch (cause) {
-      setError(errorText(cause));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

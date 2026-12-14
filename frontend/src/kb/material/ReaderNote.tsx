@@ -41,7 +41,7 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
         if (result.state === 'running') { pending = window.setTimeout(() => void poll(), 250); }
         else if (result.draft) { edit(result.draft); }
         else { report(result.error || 'Couldn’t write a draft.'); }
-      } catch (reason) { if (live) { report(errorText(reason)); } }
+      } catch (error_) { if (live) { report(errorText(error_)); } }
     }
     void poll();
     return () => { live = false; window.clearTimeout(pending); discard(); };
@@ -56,7 +56,7 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
       ui.getState().showToast({ text: 'Saved as a note', action: {
         label: 'Open', run: () => ui.getState().openDocument({ type: 'page', id: page.id }),
       } });
-    } catch (reason) { setSaving(false); report(errorText(reason)); }
+    } catch (error_) { setSaving(false); report(errorText(error_)); }
   }
   return <Modal title="New note from this material" open onClose={() => { if (!saving) { close(); } }}>
     <div className="kb-reader-note">
@@ -64,7 +64,7 @@ function Draft({ material, close }: { material: KbMaterial; close: () => void })
       <strong>{material.title}</strong>
       <label>Title<input disabled={!draft || saving} value={draft?.title ?? material.title} maxLength={250}
         onChange={(event) => draft && edit({ ...draft, title: event.target.value })} /></label>
-      <label>Note<textarea disabled={!draft || saving} aria-busy={!draft && !error} rows={9} maxLength={100000}
+      <label>Note<textarea disabled={!draft || saving} aria-busy={!draft && !error} rows={9} maxLength={100_000}
         value={draft?.body ?? ''} onChange={(event) => draft && edit({ ...draft, body: event.target.value })} /></label>
       {error ? <p role="alert">{error} {!draft && <Button onClick={() => { report(''); retry(attempt + 1); }}>Try again</Button>}</p>
         : <span role="status" className="kb-muted">{draft ? 'Draft ready — edit it as you like' : 'Writing the draft…'}</span>}

@@ -117,7 +117,7 @@ it('[feature:media.moments] saves a span, edits its title and note, replays to i
   await user.click(form.getByRole('button', { name: 'Save moment' }));
   expect(await view.findByText('Check the source.')).toBeVisible();
   expect(fake.world.clips?.m1?.[0]).toMatchObject({
-    title: 'Review', note: 'Check the source.', target: { kind: 'moment', start_ms: 493000, end_ms: 502000 },
+    title: 'Review', note: 'Check the source.', target: { kind: 'moment', start_ms: 493_000, end_ms: 502_000 },
   });
   await user.click(view.getByRole('button', { name: 'Edit Review' }));
   const edit = within(await screen.findByRole('dialog', { name: 'Edit moment' }));

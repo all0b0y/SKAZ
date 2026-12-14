@@ -14,6 +14,12 @@ import { FragmentSpan, Transcript } from './Transcript';
 import type { TranscriptProps } from './Transcript';
 import './documentReader.css';
 
+declare global {
+  interface ElementEventMap {
+    'skaz-go-page': CustomEvent<number>;
+  }
+}
+
 function TextSettings() {
   const { prefs } = useServices();
   const font = usePrefs((s) => s.readerFont);
@@ -53,7 +59,7 @@ function PaperPage({ material, page, children }: { material: KbMaterial; page: n
   </section>;
 }
 
-export function DocumentReader(props: TranscriptProps & { jobs: KbJob[]; reload: () => void }) {
+export function DocumentReader(props: TranscriptProps & { jobs: Array<KbJob>; reload: () => void }) {
   const { material } = props;
   const { prefs, client } = useServices();
   const zoom = usePrefs((s) => s.readerZoom);
@@ -62,7 +68,14 @@ export function DocumentReader(props: TranscriptProps & { jobs: KbJob[]; reload:
   const size = usePrefs((s) => s.readerSize);
   const measure = usePrefs((s) => s.readerMeasure);
   const root = useRef<HTMLDivElement>(null);
-  const [page, go] = useState(() => props.target.seg ? material.fragments.find((f) => f.seg === props.target.seg)?.page ?? 1 : 1);
+  const { seg } = props.target;
+  const [position, move] = useState(() => ({
+    seg, fragments: material.fragments, page: material.fragments.find((f) => f.seg === seg)?.page ?? 1,
+  }));
+  const { page } = position;
+  if (position.seg !== seg || position.fragments !== material.fragments) {
+    move({ seg, fragments: material.fragments, page: material.fragments.find((f) => f.seg === seg)?.page ?? page });
+  }
   const display = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/display',
     { path: { material_id: material.id }, query: { page: 1 } }));
   const pages = display.state.value?.page_count ?? material.fragments.at(-1)?.page ?? 1;
@@ -73,24 +86,20 @@ export function DocumentReader(props: TranscriptProps & { jobs: KbJob[]; reload:
   useEffect(() => {
     const container = root.current?.closest('.kb-doc__body');
     if (!container) { return; }
-    const jump = (event: Event) => {
-      const target = (event as CustomEvent<number>).detail;
-      if (target >= 1 && target <= pages) { go(target); }
+    const jump = (event: CustomEvent<number>) => {
+      const target = event.detail;
+      if (target >= 1 && target <= pages) { move({ page: target, seg, fragments: material.fragments }); }
     };
     container.addEventListener('skaz-go-page', jump);
     return () => container.removeEventListener('skaz-go-page', jump);
-  }, [pages]);
-  useEffect(() => {
-    const requested = material.fragments.find((f) => f.seg === props.target.seg)?.page;
-    if (requested) { go(requested); }
-  }, [props.target.seg, material.fragments]);
+  }, [pages, seg, material.fragments]);
 
   function words(number: number) {
     const fragments = material.fragments.filter((f) => f.page === number || (!f.page && number === 1));
     return fragments.length ? <Transcript {...props} material={{ ...material, fragments }} /> : null;
   }
   function turn(to: number) {
-    go(Math.min(pages, Math.max(1, to)));
+    move({ page: Math.min(pages, Math.max(1, to)), seg, fragments: material.fragments });
     root.current?.scrollIntoView?.({ block: 'start' });
   }
   return <div className="kb-document-reader" ref={root} data-view={view} data-measure={measure}>

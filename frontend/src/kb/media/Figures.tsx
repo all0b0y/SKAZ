@@ -62,7 +62,7 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
   const passed = check?.passed && check.marks > 0 && check.max_offset >= 0 &&
     check.unit === (vector ? 'pt' : 'px') && check.max_offset <= (vector ? .5 : 2);
   const table = data?.series.flatMap(({ name, points }) => points.map((p) => [
-    name, String(p.x), String(p.y), provenance[p.how] + (p.error == null ? '' : ' ± ' + Number(p.error.toPrecision(3))),
+    name, String(p.x), String(p.y), provenance[p.how] + (p.error === null || p.error === undefined ? '' : ' ± ' + Number(p.error.toPrecision(3))),
   ])) ?? [];
   const headers = ['Series', data?.x.label || 'X', data?.y.label || 'Y', 'How SKAZ knows'];
   const tsv = [headers, ...table].map((row) => row.join('\t')).join('\n');
@@ -116,7 +116,7 @@ function FigureDialog({ material, image, figure, close }: FigureProps & { figure
           && r.y + r.h / 2 >= bounds.y && r.y + r.h / 2 <= bounds.y + bounds.h).map((r) => r.text).join(' ') || 'No text found.'}</p>}
     </div></div>
     <footer className="kb-area__tools">
-      {data && <Button onClick={async () => ui.getState().showToast({ text: await copyToClipboard(tsv) ? 'Copied' : 'Couldn’t copy the table.' })}>Copy as table</Button>}
+      {data && <Button onClick={() => void copyToClipboard(tsv).then((ok) => ui.getState().showToast({ text: ok ? 'Copied' : 'Couldn’t copy the table.' }))}>Copy as table</Button>}
       <Button onClick={() => { close(); ask(data ? title + '\n' + (passed ? '' : 'Unchecked draft\n') + tsv : title, undefined, 'Page ' + figure.page); }}>Ask about it</Button>
       <Button variant="fill" disabled={clips.busy} onClick={() => saved ? void clips.remove(saved) :
         void clips.save({ title, target: { kind: 'figure', figure_id: figure.id } })}>{saved ? 'Remove saved figure' : 'Save figure'}</Button>

@@ -22,8 +22,8 @@ export function useClips(materialId: string) {
       const clip = await action();
       reload();
       return clip;
-    } catch (cause) {
-      const text = errorText(cause);
+    } catch (error_) {
+      const text = errorText(error_);
       setError(text);
       toast({ text, tone: 'problem' });
       return null;

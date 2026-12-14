@@ -77,7 +77,7 @@ export function MomentEditor({ draft, clips, duration, stills, close }: {
           {stills ? 'Keep a still of this frame' : 'No still. The moment opens the original at this time.'}
         </label>
       </>}
-      <label>Note<textarea value={note} maxLength={10000} rows={2} placeholder="Why this moment (optional)"
+      <label>Note<textarea value={note} maxLength={10_000} rows={2} placeholder="Why this moment (optional)"
         onChange={(e) => setNote(e.currentTarget.value)} /></label>
       {failed && <p role="alert">{clips.error}</p>}
       <div className="kb-modal__foot">

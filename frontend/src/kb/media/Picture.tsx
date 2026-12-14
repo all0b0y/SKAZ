@@ -1,4 +1,5 @@
-import { useRef, useState, type CSSProperties } from 'react';
+import { useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Button } from '../ui';
 import { ClipArea, useRegions } from './ClipArea';
 import './picture.css';
@@ -13,6 +14,9 @@ export function Picture({ material, src }: { material: { id: string; title: stri
   const { state, reload } = useRegions(material.id, text);
   const quarter = angle % 180 !== 0;
   const aspect = quarter ? 1 / ratio : ratio;
+  const canvas: CSSProperties & { '--picture-width': string } = {
+    '--picture-width': 'min(' + zoom + '%, ' + zoom * .62 * aspect + 'vh)',
+  };
   return <>
     <div className="kb-area__tools">
       <Button size="sm" aria-label="Zoom out" disabled={zoom <= 25} onClick={() => scale(zoom - 25)}>−</Button>
@@ -23,7 +27,7 @@ export function Picture({ material, src }: { material: { id: string; title: stri
       <Button size="sm" aria-pressed={text} onClick={() => showText(!text)}>Text</Button>
     </div>
     <div className="kb-picture">
-      <div className="kb-picture__canvas" style={{ '--picture-width': 'min(' + zoom + '%, ' + zoom * .62 * aspect + 'vh)' } as CSSProperties}>
+      <div className="kb-picture__canvas" style={canvas}>
         <ClipArea material={material} rotation={angle} regions={state.value?.regions}>
           <div style={{ aspectRatio: String(aspect) }} className="kb-picture__frame"
             onPointerDown={(e) => {
