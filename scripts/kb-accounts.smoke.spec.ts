@@ -129,11 +129,11 @@ for (const theme of THEMES) {
       // The chips sit under the Hermes row's text, inside the pane.
       const pane = (await block.boundingBox())!;
       for (const chip of await chips.all()) { expect(right((await chip.boundingBox())!)).toBeLessThanOrEqual(right(pane) + 1); }
-      await expect(settings.getByRole('group', { name: 'Codex' }).getByRole('button', { name: 'More for Codex' })).toBeVisible();
-      await expect(settings.getByRole('group', { name: 'OpenCode' }).getByRole('button', { name: 'Sign in' })).toBeVisible();
+      await expect(settings.getByRole('group', { name: 'Codex', exact: true }).getByRole('button', { name: 'More for Codex' })).toBeVisible();
+      await expect(settings.getByRole('group', { name: 'OpenCode', exact: true }).getByRole('button', { name: 'Sign in' })).toBeVisible();
       await checkInside(settings.locator('.kb-settings__content').first(), `normal-${tag}`);
       // The agent rows in view, as in the mock-up (the pane scrolls on a short window).
-      await settings.getByRole('group', { name: 'Codex' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await settings.getByRole('group', { name: 'Codex', exact: true }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await shot(`normal-${tag}`);
     });
 

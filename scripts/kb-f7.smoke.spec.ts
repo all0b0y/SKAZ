@@ -160,13 +160,16 @@ test('side chats and all chats', async () => {
 
 test('side materials and all materials', async () => {
   await rail('Materials').click();
-  const side = page.getByRole('region', { name: 'Materials' });
-  const grid = side.getByRole('grid').first();
+  // Materials opens the catalog first. Closing it reveals the Recent list beside the chat.
+  const center = page.getByRole('region', { name: 'All materials', exact: true });
+  await center.getByRole('button', { name: 'Close all materials' }).click();
+  await expect(center).toHaveCount(0);
+  const side = page.getByRole('region', { name: 'Materials', exact: true });
+  const grid = side.getByRole('grid', { name: 'Recent', exact: true });
   await round('side-materials', grid, grid.getByRole('row').first().getByRole('button').first());
 
   await page.getByTestId('all-materials').click();
-  const center = page.getByRole('region', { name: 'All materials' });
-  const table = center.getByRole('grid');
+  const table = center.getByRole('grid', { name: 'Materials', exact: true });
   await round('all-materials', table, table.locator('tbody tr').first().locator('.kb-amt__open'));
   await center.getByRole('button', { name: 'Close all materials' }).click();
 });

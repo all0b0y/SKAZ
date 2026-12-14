@@ -116,7 +116,8 @@ for (const narrow of [false, true]) {
       if (narrow) { await openDocument(page, 'material', 'm5'); }
       const expectWidth = async () => expect((await chat(page).boundingBox())?.width).toBe(narrow ? 340 : 772);
       await expectWidth();
-      await assertSizes(page, [18, 19, 17]);
+      // Paper treats the question as a heading, four pixels above the local chat scale.
+      await assertSizes(page, [22, 19, 17]);
       await page.evaluate(() => document.fonts.ready);
       await chat(page).screenshot({ path: info.outputPath('chat-medium.png'), animations: 'disabled' });
       const navBefore = await sizeOf(navText(page));
@@ -128,7 +129,7 @@ for (const narrow of [false, true]) {
       await expect(setting(settings, 'Text size', 'Medium')).toBeChecked();
       await expect(heading).toHaveCSS('font-size', headersBefore);
       await closeSettings(settings);
-      await assertSizes(page, [16, 17, 15]);
+      await assertSizes(page, [20, 17, 15]);
       await expect(navText(page)).toHaveCSS('font-size', navBefore);
 
       const wikiHeading = page.getByRole('complementary', { name: 'Document' }).getByRole('heading', { name: 'Entropy', exact: true });
@@ -145,7 +146,7 @@ for (const narrow of [false, true]) {
       await settings.screenshot({ path: info.outputPath('appearance.png'), animations: 'disabled' });
       await closeSettings(settings);
       await expectWidth();
-      await assertSizes(page, [22, 23, 21]);
+      await assertSizes(page, [26, 23, 21]);
       await chat(page).screenshot({ path: info.outputPath('chat-large.png'), animations: 'disabled' });
       await expect(navText(page)).toHaveCSS('font-size', navBefore);
       await openDocument(page, 'page', 'p-entropy');
@@ -158,18 +159,18 @@ for (const narrow of [false, true]) {
       await expect(setting(settings, 'Chat text size', 'Large')).toBeChecked();
       await closeSettings(settings);
       await expect(navText(page)).not.toHaveCSS('font-size', navBefore);
-      await assertSizes(page, [22, 23, 21]);
+      await assertSizes(page, [26, 23, 21]);
       await openChat(page, secondChat);
       await expect(chat(page).getByRole('textbox', { name: 'Message', exact: true })).toHaveCSS('font-size', '21px');
       await openChat(page, primaryChat);
-      await assertSizes(page, [22, 23, 21]);
+      await assertSizes(page, [26, 23, 21]);
 
       await context.close();
       context = await launch();
       context.setDefaultTimeout(8000);
       page = context.pages()[0] ?? await context.newPage();
       await seed(page);
-      await assertSizes(page, [22, 23, 21]);
+      await assertSizes(page, [26, 23, 21]);
       const restarted = await openAppearance(page);
       await expect(setting(restarted, 'Chat text size', 'Large')).toBeChecked();
       await expect(setting(restarted, 'Text size', 'Small')).toBeChecked();

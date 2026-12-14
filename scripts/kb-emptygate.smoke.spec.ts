@@ -126,7 +126,7 @@ async function typeAndClear(page: Page, text: string, placeholder: string) {
   await page.keyboard.type(text);
   await expect(input).toHaveText(text);
   await expect(sendButton(page)).toBeEnabled();
-  await page.keyboard.press('Meta+a');
+  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.press('Backspace');
   await expect(input).toHaveText('');
   await expect(sendButton(page)).toHaveCount(0);
@@ -140,6 +140,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(shots, `${name}.png`) });
 }
 
+const libraryHint = 'Ask your library · @ to reference · / for tools';
 const VARIANTS = [
   { theme: 'light', size: { width: 1440, height: 860 } },
   { theme: 'dark', size: { width: 1100, height: 760 } },
@@ -157,14 +158,14 @@ for (const { theme, size } of VARIANTS) {
 
     // A new chat starts with the field and composer.
     await checkGate(page, `no-chat-${tag}`);
-    await typeAndClear(page, 'Try the field', 'Write a message… · @ to reference');
+    await typeAndClear(page, 'Try the field', libraryHint);
     await shot(page, `no-chat-${tag}`);
 
     // Switch to an existing empty chat through the sidebar.
     await side(page).getByRole('button', { name: /Compare regularisation/ }).click();
     await checkGate(page, `empty-normal-${tag}`);
     await expect(chatRow(page, /Compare regularisation/)).toHaveAttribute('aria-current', 'page');
-    await typeAndClear(page, 'A first question', 'Write a message… · @ to reference');
+    await typeAndClear(page, 'A first question', libraryHint);
     await shot(page, `empty-normal-${tag}`);
 
     // A recording chat exposes the recording-specific composer hint.
@@ -184,7 +185,7 @@ for (const { theme, size } of VARIANTS) {
     gateReports.push({ state: `thread-${tag}`, violations: thread.violations, composer: thread.composer });
     expect(thread.violations, `thread-${tag}: one usable composer without the empty view`).toEqual([]);
     await expect(chatRow(page, /Why is there a logarithm/)).toHaveAttribute('aria-current', 'page');
-    await typeAndClear(page, 'A follow-up', 'Write a message… · @ to reference');
+    await typeAndClear(page, 'A follow-up', libraryHint);
     await shot(page, `thread-${tag}`);
 
     // Sidebar switches restore each chat's empty or populated state.

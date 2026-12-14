@@ -233,7 +233,10 @@ for (const theme of ['light', 'dark'] as const) {
       const id = f.services.chats.getState().currentId;
       return id ? f.world.chatSearchRules?.[id] : null;
     })).toMatchObject({ sources_only: true, sources: ['m1'], web: { only_on: true, only: ['example.org'] } });
-    await expect(composer.getByRole('button', { name: 'Search rules for this chat: Only these · 2', exact: true })).toBeVisible();
+    const scope = 'Library · 1 / Only 1 site';
+    const summary = composer.getByRole('button', { name: 'Search rules for this chat: ' + scope, exact: true });
+    await expect(summary).toBeVisible();
+    await expect(summary).toHaveText(scope);
   });
 
   test(`comparison drag cancels on Escape and blur without persisting or selecting — ${theme}`, async ({ page }) => {

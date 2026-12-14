@@ -96,12 +96,16 @@ test('starting: the tree alone, centred, roots inside the window; sap on the roo
   }
 });
 
-test('reduced motion: nothing moves, the roots pulse slowly in opacity', async () => {
+test('reduced motion: the tree and roots stay completely still', async () => {
   await setView('light', 'reduce');
-  await expect(page.getByTestId('loading-tree')).toHaveAttribute('data-motion', 'reduced');
+  await sendStatus({ phase: 'starting' });
+  const tree = page.getByTestId('loading-tree');
+  await expect(tree).toHaveAttribute('data-phase', 'starting');
+  await expect(tree).toHaveAttribute('data-motion', 'reduced');
   expect(await animationOf('.skaz-loading__px')).toBe('none');
   expect(await animationOf('.skaz-loading__grove--blue')).toBe('none');
-  expect(await animationOf('.skaz-loading__roots')).toBe('skaz-loading-pulse');
+  expect(await animationOf('.skaz-loading__roots')).toBe('none');
+  expect(await tree.evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
   await setView('light');
 });
 

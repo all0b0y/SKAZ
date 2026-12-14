@@ -65,7 +65,9 @@ async function checkPickerRow(row: Locator, name: string, wide: boolean) {
     return { r, text, label, button };
   });
   if (process.env.SKAZ_DEBUG) { process.stdout.write(`${name} ${JSON.stringify({ r, text, label, button })}\n`); }
-  expect(right(button), `${name}: button at the right edge`).toBeGreaterThan(right(r) - 3);
+  // Paper settings rows have an 18px inset on each side. Keep the controls flush with that edge.
+  expect(text.x - r.x, name + ': left inset').toBeCloseTo(18, 0);
+  expect(right(r) - right(button), name + ': right inset').toBeCloseTo(18, 0);
   expect(overlaps(button, text), `${name}: button over the label`).toBe(false);
   expect(button.width, `${name}: button keeps its width`).toBeGreaterThanOrEqual(Math.min(249, r.width));
   if (wide) {
