@@ -748,13 +748,19 @@ def _cites_for_basis(
     return _cites(reader, citations)
 
 
-def check_card(reader: MaterialReader, card: CardIn, *, allow_agent: bool = False) -> CheckedCard:
+def card_text(card: CardIn) -> tuple[str, str, str | None]:
+    """The same inert wording for cards backed by material quotes or a user's page blocks."""
     question = _inert(card.question, "The question").replace(SEPARATOR, ":")
     answer = _inert(card.answer, "The answer").replace(SEPARATOR, ":")
-    cites, links = _cites_for_basis(reader, card.citations, card.basis, "card", allow_agent=allow_agent)
     explanation = (
         _inert(card.explanation, "The explanation") if card.explanation and card.explanation.strip() else None
     )
+    return question, answer, explanation
+
+
+def check_card(reader: MaterialReader, card: CardIn, *, allow_agent: bool = False) -> CheckedCard:
+    question, answer, explanation = card_text(card)
+    cites, links = _cites_for_basis(reader, card.citations, card.basis, "card", allow_agent=allow_agent)
     return CheckedCard(question, answer, cites, links, explanation, basis=card.basis)
 
 

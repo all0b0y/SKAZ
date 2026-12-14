@@ -1,37 +1,39 @@
-"""Build reviewable cards directly from library text, identically for preview and creation."""
+"""Evidence and validation for source-backed deck previews."""
 
 from __future__ import annotations
 
-import re
+import hashlib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from itertools import zip_longest
 from typing import Literal
 
 from pydantic import ValidationError
 
 from ..chats.resolve import MaterialReader
 from ..errors import KnowledgeError, NotFound
-from ..ingest.checks import MIN_QUOTE_CHARS, clean_text
+from ..ingest.checks import MIN_QUOTE_CHARS
 from ..library.layout import STUDY_KINDS
-from ..markdown.text import normalize_text
-from ..sources.fragments import split_long
-from ..sources.guard.detector import detect_instruction
+from ..markdown.text import normalize_text, quote_in_fragment
 from ..wiki.edit import readable_text
-from .checks import MAX_ITEMS, CardIn, CitationIn, Refused, check_card, clean_study_title
+from .checks import CardIn, CitationIn, Refused, card_text, check_card, clean_study_title
 from .format import DraftCard, Question
+
+DeckKind = Literal["qa", "cloze", "mix"]
 
 
 class InvalidDeck(KnowledgeError):
     status_code = 422
 
 
-@dataclass(frozen=True)
-class Prompt:
-    source: str
-    text: str
-    citation: CitationIn | None
-    page_link: str = ""
+class StalePreview(KnowledgeError):
+    status_code = 409
+
+    def __init__(self) -> None:
+        super().__init__("The source or preview changed. Preview the cards again before creating the deck.")
+
+
+class PreviewMismatch(StalePreview):
+    status_code = 412
 
 
 @dataclass(frozen=True)
@@ -42,146 +44,164 @@ class GeneratedCard:
 
 
 @dataclass(frozen=True)
+class DeckRequest:
+    sources: tuple[str, ...]
+    count: int | None
+    kind: DeckKind
+
+
+@dataclass(frozen=True)
 class Preview:
     title: str
-    cards: list[GeneratedCard]
+    cards: tuple[GeneratedCard, ...]
+    request: DeckRequest
+    version: bytes
+
+    @property
+    def etag(self) -> str:
+        # The title can change without changing the cards shown to the user.
+        data = (sorted(self.request.sources), self.request.count, self.request.kind, self.version, self.cards)
+        return f'"{hashlib.sha256(repr(data).encode()).hexdigest()}"'
 
 
-def _sentences(text: str) -> Iterator[str]:
-    for part in re.split(r"(?<=[.!?])\s+|(?<=[。！？])|[\n\r]+", text):
-        if part.strip() and not detect_instruction(part):
-            yield from split_long(part, limit=650)
+@dataclass(frozen=True)
+class Passage:
+    source: str  # The selected page or material shown in Preview.
+    cite_id: str  # The actual material behind a wiki citation, or the user's own page.
+    seg: int
+    text: str
+    page_link: str | None = None
+    min_quote: int = MIN_QUOTE_CHARS
 
 
-def _evidence(statement: str, fragment: str) -> str:
-    # A short fact can occupy only part of its paragraph. Keep the neighbouring words
-    # in the verbatim citation so the same minimum evidence rule still applies.
-    if (len(normalize_text(statement)) < MIN_QUOTE_CHARS and len(fragment) <= 2000
-            and statement in fragment and not detect_instruction(fragment)):
-        return fragment
-    return statement
+@dataclass(frozen=True)
+class Selection:
+    title: str
+    version: bytes
+    passages: tuple[Passage, ...] = ()
+    mistakes: tuple[GeneratedCard, ...] = ()
 
 
-def _material(reader: MaterialReader, key: str) -> Iterator[Prompt]:
-    source = reader.source(key)
-    if source is None:
-        raise NotFound("This material cannot be read. Check that it is still in the library.")
-    for fragment in source.fragments:
-        for text in _sentences(fragment.text):
-            ref = CitationIn(material_id=key, seg=fragment.seg, quote=_evidence(text, fragment.text))
-            yield Prompt(key, text, ref)
+def deck_title(title: str) -> str:
+    try:
+        name = clean_study_title(title)
+    except Refused as error:
+        raise InvalidDeck(str(error)) from error
+    if not name:
+        raise InvalidDeck("Enter a deck name.")
+    return name
 
 
-def _page(reader: MaterialReader, key: str) -> Iterator[Prompt]:
+def _page(reader: MaterialReader, key: str) -> Iterator[Passage]:
     page = reader.kb.page(key)
-    for entry in page.entries:
+    if page.kind in STUDY_KINDS:
+        raise NotFound("A selected source is no longer in the library.")
+    for number, entry in enumerate(page.entries, 1):
         if entry.id in ("c-in-folders", "c-concepts", "c-related"):
             continue
-        # Follow the original checked quote. Never treat a generated analysis as a primary source.
         if entry.owner == "agent" and entry.citations:
+            # A selected wiki page grants only its cited passages, never the whole material.
             for cite in entry.citations:
                 if not cite.available:
                     continue
                 fragment = reader.fragment(cite.material_id, cite.seg)
                 if fragment is None:
                     continue
-                for text in _sentences(cite.quote or fragment.text):
-                    ref = CitationIn(material_id=cite.material_id, seg=cite.seg,
-                                     quote=_evidence(text, fragment.text))
-                    yield Prompt(key, text, ref)
+                quote = reader.checked_quote(cite.material_id, cite.seg, cite.quote or fragment.text)
+                if quote:
+                    yield Passage(key, cite.material_id, cite.seg, quote)
         elif entry.owner != "agent" or page.kind != "analysis":
             path = page.rel_path.removesuffix(".md")
             anchor = f"#^{entry.id}" if entry.marked else ""
-            for text in _sentences(readable_text(entry.text)):
-                yield Prompt(key, text, None, f"[[{path}{anchor}|{page.title}]]")
+            link = f"[[{path}{anchor}|{page.title}]]"
+            text = readable_text(entry.text)
+            yield Passage(key, key, number, text, link, min(MIN_QUOTE_CHARS, len(normalize_text(text))))
 
 
-_DEFINITION = re.compile(r"^(.{1,85}?)\s+(is|are|means|refers to|—|это)\s+(.+)$", re.I)
-_NUMBER = re.compile(r"(?:\b|(?<=[\u3040-\u30ff\u3400-\u9fff]))\d+(?:[.,]\d+)?%?")
-_CHINESE_DEFINITION = re.compile(r"^([\u3400-\u9fff]{1,25}?)(?:是指|指的是|是)([^。！？]+)[。]?$")
-_TERMS = re.compile(r"[^\W\d_][\w-]+", re.UNICODE)
-
-
-def _sides(sentence: str, kind: Literal["qa", "cloze"]) -> tuple[str, str]:
-    if definition := _CHINESE_DEFINITION.fullmatch(sentence):
-        subject, meaning = definition.groups()
-        if kind == "qa":
-            return f"什么是{subject}？", meaning
-        return "____" + sentence[len(subject):], subject
-    facts = list(_NUMBER.finditer(sentence))
-    words = list(_TERMS.finditer(sentence))
-    term = facts[0] if facts else max(words, key=lambda m: len(m.group()), default=None)
-    if term is None or not any(c.isalpha() for c in sentence[:term.start()] + sentence[term.end():]):
-        raise Refused("No context for a term to review.")
-    if kind == "cloze":
-        return sentence[:term.start()] + "____" + sentence[term.end():], term.group()
-    definition = _DEFINITION.match(sentence)
-    if definition:
-        name, verb, meaning = definition.groups()
-        if verb in ("—", "это") and re.search("[А-Яа-я]", name):
-            return f"Что такое «{name}»?", meaning
-        return f"What does “{name}” mean?", meaning
-    # For a fact without an explicit definition use the missing term as the question target.
-    cue = sentence[:term.start()] + "…" + sentence[term.end():]
-    question = "Which number" if facts else "Which term"
-    return f"{question} completes “{cue}”?", term.group()
-
-
-def generate(reader: MaterialReader, sources: Sequence[str], count: int | None,
-             kind: Literal["qa", "cloze", "mix"], title: str | None) -> Preview:
-    streams = []
-    names = []
-    for key in dict.fromkeys(sources):
-        material = reader.kb.material_repo.get(key)
-        if material:
-            names.append(material.title)
-            streams.append(_material(reader, key))
+def selection(reader: MaterialReader, request: DeckRequest) -> Selection:
+    """Read allowed, corrected evidence and version the exact text and destinations of the links."""
+    library = reader.kb.require()
+    digest = hashlib.sha256(str(library.root).encode())
+    passages: list[Passage] = []
+    titles: dict[str, str] = {}
+    material_ids: set[str] = set()
+    for key in sorted(request.sources):
+        if reader.kb.material_repo.get(key):
+            source = reader.source(key)
+            if source is None:
+                raise NotFound("This material cannot be read. Check that it is still in the library.")
+            titles[key] = source.title
+            rows = [Passage(key, key, f.seg, f.text) for f in source.fragments]
         else:
+            rows = list(_page(reader, key))
             page = reader.kb.page_repo.get(key)
-            if not page or page.kind in STUDY_KINDS:
-                raise NotFound("A selected source is no longer in the library.")
-            names.append(page.title)
-            streams.append(_page(reader, key))
-    try:
-        name = clean_study_title((title or "").strip() or names[0])
-    except Refused as error:
-        raise InvalidDeck(str(error)) from error
-    if not name:
-        raise InvalidDeck("Enter a deck name.")
-    seen: set[str] = set()
-    cards: list[GeneratedCard] = []
-    # One distinct prompt per sentence, round-robin so a long first source cannot fill the deck.
-    for group in zip_longest(*streams):
-        for item in group:
-            if item is None or item.text.casefold() in seen:
-                continue
-            seen.add(item.text.casefold())
-            style: Literal["qa", "cloze"] = (
-                "cloze" if kind == "cloze" or (kind == "mix" and len(cards) % 2) else "qa"
-            )
-            try:
-                front, back = _sides(clean_text(item.text).replace("::", ":"), style)
-                if item.citation is not None:
-                    checked = check_card(reader, CardIn(question=front, answer=back,
-                                                       citations=[item.citation]))
-                    draft = DraftCard(checked.question, checked.answer, checked.cites, checked.links)
-                else:
-                    draft = DraftCard(front, back, (), (item.page_link,))
-            except Refused:
-                continue
-            cards.append(GeneratedCard(item.source, style, draft))
-            if len(cards) == (count if count is not None else MAX_ITEMS):
-                return Preview(name, cards)
-    if not cards:
+            # Opening a malformed/missing wiki file can show its last indexed
+            # copy. Never send that copy to an agent or save cards based on it.
+            if page is None or reader.kb._file_changed(library, page):
+                raise NotFound("A selected page is missing or unreadable. Check the page and retry.")
+            titles[key] = page.title
+            digest.update(repr((page.id, page.rel_path, page.file_sha256)).encode())
+        for row in rows:
+            digest.update(repr(row).encode())
+            if row.page_link is None:
+                material_ids.add(row.cite_id)
+            if row.text.strip():
+                passages.append(row)
+    for key in sorted(material_ids):
+        source = reader.source(key)
+        if source:
+            digest.update(repr((key, source.title, source.folder_name, source.files.source_path.stem,
+                                [(f.seg, f.page, f.start_ms) for f in source.fragments])).encode())
+    if not passages:
         raise InvalidDeck("No readable statements here. Choose another source or add some text.")
-    return Preview(name, cards)
+    return Selection(titles[request.sources[0]], digest.digest(), tuple(passages))
 
 
-def missed_cards(reader: MaterialReader, source: str, title: str, questions: Sequence[Question],
-                 count: int | None) -> Preview:
+def checked_card(
+    reader: MaterialReader, card: CardIn, batch: Sequence[Passage], kind: DeckKind,
+) -> GeneratedCard:
+    """Require each citation to belong to this request before reading anything by agent-supplied id."""
+    if card.basis != "source" or not card.citations:
+        raise Refused("A card needs a citation from the selected sources.")
+    materials: list[CitationIn] = []
+    links: dict[str, None] = {}
+    source = ""
+    for ref in card.citations:
+        row = next((p for p in batch if p.cite_id == ref.material_id and p.seg == ref.seg
+                    and quote_in_fragment(ref.quote, p.text)), None)
+        if row is None:
+            raise Refused("The citation is outside the selected evidence.")
+        source = source or row.source
+        if row.page_link is None:
+            materials.append(ref)
+        else:
+            if len(normalize_text(ref.quote)) < row.min_quote:
+                raise Refused("The page quote is too short.")
+            links.setdefault(row.page_link, None)
+
+    if materials:
+        checked = check_card(reader, card.model_copy(update={"citations": materials}))
+        draft = DraftCard(checked.question, checked.answer, checked.cites,
+                          (*checked.links, *links), checked.explanation)
+    else:
+        # A page block has a wiki link, not a fabricated material fragment. Its exact
+        # words have been checked above. The question and answer use the chat checks.
+        question, answer, explanation = card_text(card)
+        draft = DraftCard(question, answer, (), tuple(links), explanation)
+    style: Literal["qa", "cloze"] = "cloze" if "____" in draft.question else "qa"
+    if kind != "mix" and kind != style:
+        raise Refused("The card does not match the chosen kind.")
+    if style == "cloze" and (
+        draft.question.count("____") != 1 or not draft.question.replace("____", "").strip()
+    ):
+        raise Refused("A fill-in card needs context and a single blank.")
+    return GeneratedCard(source, style, draft)
+
+
+def missed_cards(reader: MaterialReader, source: str, questions: Sequence[Question],
+                 count: int | None) -> tuple[GeneratedCard, ...]:
     """Use the test's checked answers, never the user's wrong picks or the distractors."""
     try:
-        name = clean_study_title(title)
         cards: list[GeneratedCard] = []
         for item in questions[:count]:
             candidate = CardIn(
@@ -198,4 +218,4 @@ def missed_cards(reader: MaterialReader, source: str, title: str, questions: Seq
         raise InvalidDeck("A test answer could not be checked against its sources.") from error
     if not cards:
         raise InvalidDeck("No missed questions in the finished attempt.")
-    return Preview(name, cards)
+    return tuple(cards)

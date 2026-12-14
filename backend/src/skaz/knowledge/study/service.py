@@ -16,12 +16,13 @@ import functools
 import hashlib
 import logging
 import unicodedata
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Concatenate, Literal, ParamSpec, TypeVar
+from weakref import WeakValueDictionary
 
 from ...native_io import disk_call
 from ..chats.resolve import MaterialReader
@@ -57,6 +58,7 @@ from .checks import (
     clean_study_title,
     short_matches,
 )
+from .deck_agent import generate
 from .format import (
     Card,
     DraftCard,
@@ -68,7 +70,18 @@ from .format import (
     read_questions,
     test_parts,
 )
-from .generate import InvalidDeck, Preview, generate, missed_cards
+from .generate import (
+    DeckKind,
+    DeckRequest,
+    InvalidDeck,
+    Preview,
+    PreviewMismatch,
+    Selection,
+    StalePreview,
+    deck_title,
+    missed_cards,
+    selection,
+)
 from .items import StudyItems
 from .passes import Pass, PassAction, read_pass
 from .passes import apply as apply_pass
@@ -223,6 +236,11 @@ class StudyService:
         self._loop: asyncio.AbstractEventLoop | None = None
         #: One change at a time per block (C-04); see ``_one_at_a_time``.
         self._block_locks = KeyedThreadLocks()
+        # The two deck endpoints share the same request shape. Identical concurrent
+        # requests must see one checked answer, even across windows or a rename.
+        self._deck_locks: WeakValueDictionary[DeckRequest, asyncio.Lock] = WeakValueDictionary()
+        self._deck_previews: OrderedDict[DeckRequest, Preview] = OrderedDict()
+        self._expired_previews: OrderedDict[DeckRequest, None] = OrderedDict()
         #: N4-8: when decks and tests were last opened; archive rules.
         self.shelf = StudyShelf(self, lambda: self._clock())
         if wiki is not None:  # the app's own service (the API's read-only one has no wiki)
@@ -1522,25 +1540,90 @@ class StudyService:
 
     # -- deck pages (S12) -------------------------------------------------------------------------------
 
-    def preview_deck(self, sources: list[str], count: int | None,
-                     kind: Literal["qa", "cloze", "mix"], title: str | None) -> Preview:
-        # A completed test block is a source in its own right. Resolve it again at
-        # creation so retaking a test invalidates an open preview.
-        block = self.store.block(sources[0]) if len(sources) == 1 else None
-        if block and block.kind == "test":
-            result = self.result(block)
-            if not result or kind != "qa":
-                raise InvalidDeck("Finish the test before making question cards from the misses.")
-            missed = [row["id"] for row in result["rows"] if is_mistake(row)]
-            questions = {q.id: q for q in self.questions(block)}
-            preview = missed_cards(self._reader(), block.id, title or block.title,
-                                   [questions[key] for key in missed if key in questions], count)
-        else:
-            preview = generate(self._reader(), sources, count, kind, title)
-        return Preview(self._free_title("deck", preview.title), preview.cards)
+    def _deck_selection(self, reader: MaterialReader, request: DeckRequest) -> Selection:
+        # A finished test already has checked answers. Never send a user's failed
+        # attempts to the agent or invent replacements for them.
+        block = self.store.block(request.sources[0]) if len(request.sources) == 1 else None
+        if not block or block.kind != "test":
+            # Read the library, excerpts and destinations together. The lock
+            # is released before splitting passages or calling the model.
+            with self.kb.writing():
+                return selection(reader, request)
+        result = self.result(block)
+        attempt = self.attempt(block)
+        if not result or not attempt or request.kind != "qa":
+            raise InvalidDeck("Finish the test before making question cards from the misses.")
+        missed = [row["id"] for row in result["rows"] if is_mistake(row)]
+        questions = {q.id: q for q in self.questions(block)}
+        wrong = [questions[k] for k in missed if k in questions]
+        cards = missed_cards(reader, block.id, wrong, request.count)
+        version = hashlib.sha256(repr((attempt.id, cards)).encode()).digest()
+        return Selection(block.title, version, mistakes=cards)
+
+    def _check_deck_version(self, plan: Preview) -> None:
+        try:
+            current = self._deck_selection(self._reader(), plan.request)
+        except (NotFound, InvalidDeck) as error:
+            raise StalePreview() from error
+        if current.version != plan.version:
+            raise StalePreview()
+
+    def _remember_preview(self, key: DeckRequest, plan: Preview) -> None:
+        self._deck_previews[key] = plan
+        self._deck_previews.move_to_end(key)
+        self._expired_previews.pop(key, None)
+        if len(self._deck_previews) > 16:
+            expired, _ = self._deck_previews.popitem(last=False)
+            # Remember recent evictions without retaining the user's text.
+            self._expired_previews[expired] = None
+            if len(self._expired_previews) > 256:
+                self._expired_previews.popitem(last=False)
+
+    async def preview_deck(
+        self, sources: list[str], count: int | None, kind: DeckKind, title: str | None,
+        *, create: bool = False, if_match: str | None = None,
+    ) -> Preview:
+        request = DeckRequest(tuple(dict.fromkeys(sources)), count, kind)
+        key = replace(request, sources=tuple(sorted(request.sources)))
+        async with self._deck_locks.setdefault(key, asyncio.Lock()):
+            cached = self._deck_previews.get(key)
+            # A different window may have previewed a newer version, or this
+            # service may have restarted. Never regenerate for a conditional save.
+            if if_match is not None and (not cached or if_match != cached.etag):
+                raise PreviewMismatch()
+            if create and key in self._expired_previews:
+                raise StalePreview()
+            reader = await disk_call(self._reader)
+            try:
+                selected = await disk_call(self._deck_selection, reader, request)
+            except (InvalidDeck, NotFound) as error:
+                if if_match is not None:
+                    raise PreviewMismatch() from error
+                if create and cached and not await disk_call(self.store.block, request.sources[0]):
+                    raise StalePreview() from error
+                raise
+            if create and cached and cached.version != selected.version:
+                raise PreviewMismatch() if if_match is not None else StalePreview()
+            name = deck_title((title or "").strip() or selected.title)
+            name = await disk_call(self._free_title, "deck", name)
+            if cached and cached.version == selected.version:
+                self._remember_preview(key, cached)
+                return replace(cached, title=name)
+            cards = selected.mistakes
+            if not cards:
+                if self.wiki is None:
+                    raise StudyError("Creating decks isn't available here.")
+                cards = await generate(self.wiki.ingest, reader, selected, request)
+            plan = Preview(name, cards, request, selected.version)
+            # Never return a stale answer if the user edited a source during generation.
+            await disk_call(self._check_deck_version, plan)
+            self._remember_preview(key, plan)
+            return plan
 
     def publish_deck(self, preview: Preview, page_id: str) -> None:
         with self.kb.writing():
+            # A page or material may change after the job was queued.
+            self._check_deck_version(preview)
             language = self._language()
             sources = dict.fromkeys(c.material_id for card in preview.cards for c in card.draft.cites)
             folders: dict[str, None] = {}

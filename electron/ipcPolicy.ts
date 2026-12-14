@@ -16,6 +16,11 @@ export interface BridgeRequestShape {
   method: HttpMethod | string;
   path: string;
   body?: unknown;
+  deckTag?: unknown;
+}
+
+export function isDeckTag(value: unknown): value is string {
+  return typeof value === 'string' && /^"[0-9a-f]{64}"$/.test(value);
 }
 
 // A JSON body larger than this is almost certainly a bug or abuse; settings
@@ -387,6 +392,10 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
 
   const allowed = ROUTES.some((r) => r.method === req.method && r.pattern.test(req.path));
   if (!allowed) { return `method/path not allowed: ${req.method} ${req.path}`; }
+  if (req.deckTag !== undefined &&
+      (req.method !== 'POST' || req.path !== '/kb/study/decks' || !isDeckTag(req.deckTag))) {
+    return 'Invalid deck preview tag';
+  }
 
   if (req.body !== undefined) {
     let serialized: string;

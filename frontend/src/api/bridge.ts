@@ -53,10 +53,12 @@ export interface BridgeRequest {
   path: string;
   query?: Record<string, string | number | boolean | undefined>;
   body?: unknown;
+  /** Opaque ETag from a deck preview, only accepted when creating that deck. */
+  deckTag?: string;
 }
 
 export type JsonResponse<T> =
-  | { ok: true; status: number; data: T }
+  | { ok: true; status: number; data: T; deckTag?: string; deckPageId?: string }
   /** `code`: the backend's machine-readable `error_code`, when the answer has one (W-3 `web_page_unavailable`). */
   | { ok: false; status: number; detail: string; code?: string; errorData?: unknown };
 

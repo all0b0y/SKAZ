@@ -5,9 +5,8 @@ import asyncio
 import json
 import logging
 import re
-from collections import Counter
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,7 +19,7 @@ from ..ids import new_id
 from ..ingest.budget import BudgetReached
 from ..ingest.checks import clean_text, connection_complete
 from ..ingest.drafts import DraftSection
-from ..ingest.execution import ExecutionScope, ProcessingProfile, execution_scope
+from ..ingest.execution import DraftExecution, ProcessingProfile, execution_scope
 from ..ingest.jobs import EngineLimited
 from ..ingest.pages import spaced
 from ..ingest.runner import IngestCancelled, IngestFailed, NotesRun
@@ -61,21 +60,6 @@ class KbDraftJob(BaseModel):
 
 class KbDiscarded(BaseModel):
     discarded: bool
-
-
-@dataclass(frozen=True)
-class _DraftExecution(ExecutionScope):
-    """Apply the same profile checks and budget as a wiki job without a persistent execution row."""
-
-    totals: Counter[str] = field(default_factory=Counter, compare=False, repr=False)
-
-    def _add(self, stage: str, changes: Mapping[str, int]) -> None:
-        self.totals.update(changes)
-
-    def spent(self) -> tuple[int, int]:
-        characters = sum(self.totals[key] for key in (
-            "instruction_characters", "message_characters", "output_characters"))
-        return characters, self.totals["completed_calls"]
 
 
 @dataclass(frozen=True)
@@ -154,8 +138,8 @@ class DraftJobs:
         pause = (await disk_call(ingest.jobs.engine_pauses)).get(engine.id)
         if pause is not None:
             raise EngineLimited(pause.engine, pause.retry_at)
-        scope = _DraftExecution(ingest.kb.db, key, key, ProcessingProfile.selected(settings, engine),
-                                budget=settings.budget, material_id=data.source.material_id)
+        scope = DraftExecution(ingest.kb.db, key, key, ProcessingProfile.selected(settings, engine),
+                               budget=settings.budget, material_id=data.source.material_id)
         run = NotesRun(job_id=key, engine=engine, detector=detector, language=settings.language,
                        limits=ingest.limits, model=settings.model, effort=settings.effort)
         parts = split_parts(data.source.fragments, run.limits.part_budget)

@@ -8,7 +8,7 @@ import { mediaFile } from './mediaProtocol';
 import { NativeLiveClient } from './nativeLive';
 import type { NativeAudioMeta, NativeFailure } from '../frontend/src/api/nativeLive';
 import type { BackendManager } from './backend';
-import { REQUEST_TIMEOUT_MS, validateBridgeRequest } from './ipcPolicy';
+import { isDeckTag, REQUEST_TIMEOUT_MS, validateBridgeRequest } from './ipcPolicy';
 import { isTrustedFrame } from './ipcSender';
 import { readRequestFailure } from './requestFailure';
 import { toolSources } from './toolSources';
@@ -27,7 +27,7 @@ import { MATERIAL_EXTENSIONS, SPEECH_EXTENSIONS } from '../frontend/src/api/brid
 // also verifies the message came from the main frame of the expected main
 // window before doing anything.
 
-type BackendRequestHeaders = { Authorization: string; 'Content-Type'?: string };
+type BackendRequestHeaders = { Authorization: string; 'Content-Type'?: string; 'If-Match'?: string };
 
 const ALLOWED_METHODS = new Set<HttpMethod>(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -377,6 +377,7 @@ export function registerIpc(
       const hasBody = req.body !== undefined && req.method !== 'GET';
       const headers: BackendRequestHeaders = { Authorization: `Bearer ${handle.token}` };
       if (hasBody) { headers['Content-Type'] = 'application/json'; }
+      if (req.deckTag !== undefined) { headers['If-Match'] = req.deckTag; }
       const res = await fetch(url, {
         method: req.method,
         headers,
@@ -386,6 +387,13 @@ export function registerIpc(
       if (!res.ok) { return { ok: false, status: res.status, ...(await readRequestFailure(res)) }; }
       const text = await res.text();
       const data = text.length > 0 ? (JSON.parse(text) as unknown) : null;
+      if (req.path === '/kb/study/decks/preview') {
+        const deckTag = res.headers.get('ETag');
+        if (isDeckTag(deckTag)) { return { ok: true, status: res.status, data, deckTag }; }
+      } else if (req.path === '/kb/study/decks' && req.method === 'POST') {
+        const deckPageId = /^\/kb\/study\/decks\/(pg-[0-9a-f]{12})$/.exec(res.headers.get('Location') ?? '')?.[1];
+        if (deckPageId) { return { ok: true, status: res.status, data, deckPageId }; }
+      }
       return { ok: true, status: res.status, data };
     } catch (error) {
       return { ok: false, status: 0, detail: error instanceof Error ? error.message : String(error) };

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KbDeckRequest, KbJob } from '../../api/kb/types.gen';
-import { errorText } from '../api/client';
+import { errorText, KbApiError } from '../api/client';
 import { plural } from '../document/text';
 import { useLoad } from '../document/useLoad';
 import { useServices } from '../state/context';
@@ -30,8 +30,9 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
   const [amount, setAmount] = useState<Amount>(misses ? 'auto' : '20');
   const [kind, setKind] = useState<KbDeckRequest['kind']>('qa');
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const [sending, setSending] = useState(false);
-  const [job, setJob] = useState<KbJob>();
+  const [job, setJob] = useState<Awaited<ReturnType<typeof studyApi.create>>>();
   const input = useRef<HTMLInputElement>(null);
   const close = useRef(onClose);
   useLayoutEffect(() => { close.current = onClose; }, [onClose]);
@@ -43,13 +44,20 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
     ...data.pages.filter((p) => p.kind !== 'deck' && p.kind !== 'test'),
     ...data.materials.map((m) => ({ ...m, kind: 'material' })),
   ].filter((p) => !sources.some((s) => p.id === s.id)).slice(0, search ? 6 : 4) : [];
+  // The name is only used when saving. Keep the reviewed cards in place while editing it.
   const body: KbDeckRequest = {
-    sources: sources.map((s) => s.id), count: amount === 'auto' ? null : Number(amount), kind, title: name.trim() || null,
+    sources: sources.map((s) => s.id), count: amount === 'auto' ? null : Number(amount), kind,
   };
   const request = JSON.stringify(body);
   const settled = useSettled(request);
   const key = sources.length > 0 && request === settled ? request : null;
   const preview = useLoad(key, () => studyApi.preview(client, body));
+  const [previousRequest, remember] = useState(request);
+  if (previousRequest !== request) {
+    remember(request);
+    setStale(false);
+    setError('');
+  }
   const plan = key && preview.state.load === 'ready' ? preview.state.value : null;
   const busy = sending || Boolean(job);
   const add = (source: Source) => {
@@ -66,11 +74,14 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
   };
 
   const save = async () => {
-    if (!plan || busy) { return; }
+    if (!plan || busy || stale) { return; }
     setSending(true);
     setError('');
-    try { setJob(await studyApi.create(client, body)); }
-    catch (error_) { setError(errorText(error_)); }
+    try { setJob(await studyApi.create(client, { ...body, title: name.trim() || null }, plan.deckTag)); }
+    catch (error_) {
+      setStale(error_ instanceof KbApiError && (error_.status === 409 || error_.status === 412));
+      setError(errorText(error_));
+    }
     finally { setSending(false); }
   };
 
@@ -82,11 +93,9 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
       try {
         if (status.state === 'done') {
           void library.getState().loadContent();
-          const shelf = await studyApi.library(client);
-          const deck = shelf.decks.find((entry) => entry.title === plan?.title);
           if (live) {
             close.current();
-            if (deck) { ui.getState().openDocument({ type: 'page', id: deck.page_id }); }
+            if (job.deckPageId) { ui.getState().openDocument({ type: 'page', id: job.deckPageId }); }
           }
         } else if (status.state === 'running' || status.state === 'queued') {
           const poll = async () => {
@@ -106,9 +115,9 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
         if (live) { setError(errorText(error_)); setJob(undefined); }
       }
     };
-    void follow(job);
+    void follow(job.data);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [client, job, library, plan, ui]);
+  }, [client, job, library, ui]);
 
   return <Modal open title="New deck" className="kb-newdeck" initialFocusRef={input}
     onClose={onClose} dismissOnScrim={!busy} dismissOnEscape={!busy}>
@@ -163,9 +172,11 @@ export function NewDeck({ initial = [], onClose, misses = false }: {
       </aside>
     </div>
     <footer>
-      {error ? <span role="alert">{error}</span> : <span>You check each card before it is kept.</span>}
+      {error ? <span role="alert">{error} {stale && <Button size="sm" onClick={() => {
+        setStale(false); setError(''); preview.reload();
+      }}>Refresh preview</Button>}</span> : <span>You check each card before it is kept.</span>}
       <Button variant="quiet" onClick={onClose}>{busy ? 'Close' : 'Cancel'}</Button>
-      <Button variant="fill" busy={busy} disabled={!plan?.cards.length || busy} onClick={() => void save()}>
+      <Button variant="fill" busy={busy} disabled={!plan?.cards.length || busy || stale} onClick={() => void save()}>
         {busy ? 'Writing cards' : 'Make ' + (plan ? plural(plan.cards.length, 'card') : amount === 'auto' ? 'the cards' : amount + ' cards')}
       </Button>
     </footer>

@@ -2800,6 +2800,10 @@ export function serveFake(world: FakeWorld, req: BridgeRequest): JsonResponse<un
     const [status, handle] = route.entry;
     try {
       const data = handle(world, { path: params, query: req.query ?? {}, body: req.body ?? {} });
+      if (path === '/kb/study/decks/preview') { return { ok: true, status, data, deckTag: '"' + 'a'.repeat(64) + '"' }; }
+      if (path === '/kb/study/decks' && method === 'POST') {
+        return { ok: true, status, data, deckPageId: world.pages.at(-1)?.id };
+      }
       return ok(data === undefined ? null : data, status);
     } catch (error) {
       if (error instanceof FakeHttpError) {

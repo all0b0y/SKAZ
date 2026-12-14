@@ -5,7 +5,7 @@ import functools
 from collections.abc import Callable, Mapping
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from ...native_io import disk_call
 from ..chats.service import ChatService
@@ -17,7 +17,6 @@ from ..study.service import StudyService
 from ..study.store import StudyBlock
 from ..study.unclear import unclear_items
 from ..wiki.jobs import JobContext
-from .deps import kb_call
 from .ingest import job_view
 from .schemas import KbCitation
 from .schemas_ingest import KbJob
@@ -227,8 +226,12 @@ async def _view(study: StudyService, request: Request, block: StudyBlock) -> KbS
 
 
 @router.post("/decks/preview")
-async def preview_deck(body: KbDeckRequest, study: StudyDep) -> KbDeckPreview:
-    plan = await kb_call(study.preview_deck, body.sources, body.count, body.kind, body.title)
+async def preview_deck(body: KbDeckRequest, study: StudyDep, response: Response) -> KbDeckPreview:
+    try:
+        plan = await study.preview_deck(body.sources, body.count, body.kind, body.title)
+    except KnowledgeError as error:
+        raise _http(error) from error
+    response.headers["ETag"] = plan.etag
     return KbDeckPreview(title=plan.title, cards=[
         KbPreviewCard(front=c.draft.question, back=c.draft.answer, source=c.source, kind=c.kind)
         for c in plan.cards
@@ -236,8 +239,16 @@ async def preview_deck(body: KbDeckRequest, study: StudyDep) -> KbDeckPreview:
 
 
 @router.post("/decks", status_code=202)
-async def create_deck(body: KbDeckRequest, study: StudyDep, wiki: WikiDep) -> KbJob:
-    plan = await kb_call(study.preview_deck, body.sources, body.count, body.kind, body.title)
+async def create_deck(
+    body: KbDeckRequest, study: StudyDep, wiki: WikiDep, request: Request, response: Response,
+) -> KbJob:
+    try:
+        plan = await study.preview_deck(
+            body.sources, body.count, body.kind, body.title, create=True,
+            if_match=request.headers.get("If-Match"),
+        )
+    except KnowledgeError as error:
+        raise _http(error) from error
     page_id = new_id("pg")
 
     async def save(job: JobContext) -> None:
@@ -245,7 +256,9 @@ async def create_deck(body: KbDeckRequest, study: StudyDep, wiki: WikiDep) -> Kb
         await job.count(blocks_written=len(plan.cards))
 
     try:
-        return job_view(await wiki.jobs.start("deck", page_id, "saving", save))
+        job = await wiki.jobs.start("deck", page_id, "saving", save)
+        response.headers["Location"] = f"/kb/study/decks/{page_id}"
+        return job_view(job)
     except KnowledgeError as error:
         raise _http(error) from error
 

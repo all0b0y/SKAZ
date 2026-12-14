@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -203,6 +204,21 @@ class ExecutionScope:
                     changes[key] = value
                     changes[known] = 1
         self._add(stage, changes)
+
+
+@dataclass(frozen=True)
+class DraftExecution(ExecutionScope):
+    """Apply the same profile checks and budget as a wiki job without a persistent execution row."""
+
+    totals: Counter[str] = field(default_factory=Counter, compare=False, repr=False)
+
+    def _add(self, stage: str, changes: Mapping[str, int]) -> None:
+        self.totals.update(changes)
+
+    def spent(self) -> tuple[int, int]:
+        characters = sum(self.totals[key] for key in (
+            "instruction_characters", "message_characters", "output_characters"))
+        return characters, self.totals["completed_calls"]
 
 
 _CURRENT: ContextVar[ExecutionScope | None] = ContextVar("skaz_wiki_execution", default=None)

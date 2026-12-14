@@ -51,8 +51,12 @@ export const isStudyPart = (p: { type: string }): p is KbStudyPart => p.type ===
 interface UnclearQuery { chat_id?: string; page_id?: string }
 
 export const studyApi = {
-  preview: (c: KbClient, body: KbDeckRequest) => c.call('POST /kb/study/decks/preview', { body }),
-  create: (c: KbClient, body: KbDeckRequest) => c.call('POST /kb/study/decks', { body }),
+  preview: async (c: KbClient, body: KbDeckRequest) => {
+    const { data, deckTag } = await c.callWithMeta('POST /kb/study/decks/preview', { body });
+    if (!deckTag) { throw new Error('Couldn’t verify the deck preview. Try again.'); }
+    return { ...data, deckTag };
+  },
+  create: (c: KbClient, body: KbDeckRequest, deckTag: string) => c.callWithMeta('POST /kb/study/decks', { body, deckTag }),
   read: (c: KbClient, id: string) => c.call('GET /kb/study/{block_id}', { path: { block_id: id } }),
   move: (c: KbClient, id: string, body: KbStudyMove) => c.call('PATCH /kb/study/{block_id}', { path: { block_id: id }, body }),
   grade: (c: KbClient, id: string, itemId: string, grade: StudyGrade) =>

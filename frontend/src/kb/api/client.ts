@@ -2,7 +2,7 @@
 // Paths, queries, bodies and responses come from the generated contract (types.gen.ts, made from
 // the backend OpenAPI schema), so a backend change that breaks the frontend fails `npm run typecheck`.
 
-import type { BridgeApi, HttpMethod } from '../../api/bridge';
+import type { BridgeApi, BridgeRequest, HttpMethod } from '../../api/bridge';
 import type {
   KbCompatibleModel, KbEndpoints, KbFolder, KbLibrary, KbMaterial, KbMaterialSummary, KbNotificationFeed,
   KbVisualPreflightResponse,
@@ -84,6 +84,7 @@ interface CallOptions<R extends AnyRoute> {
   path?: Spec<R>['path'];
   query?: QueryOptions<Spec<R>['query']>;
   body?: Spec<R>['body'];
+  deckTag?: R extends 'POST /kb/study/decks' ? string : never;
 }
 
 /** Fill `{param}` segments; every value is percent-encoded so it stays one path segment. */
@@ -110,21 +111,27 @@ export class KbClient {
   constructor(private readonly bridge: Pick<BridgeApi, 'request'>) {}
 
   async call<R extends AnyRoute>(route: R, options: CallOptions<R> = {}): Promise<Spec<R>['response']> {
+    return (await this.callWithMeta(route, options)).data;
+  }
+
+  async callWithMeta<R extends AnyRoute>(route: R, options: CallOptions<R> = {}) {
     const space = route.indexOf(' ');
     const method = requestMethod(route.slice(0, space));
     const template = route.slice(space + 1);
     const path = buildPath(template, options.path);
-    const res = await this.bridge.request<Spec<R>['response']>({
+    const request: BridgeRequest = {
       method,
       path,
       query: cleanQuery(options.query),
       body: options.body,
-    });
+    };
+    if (options.deckTag !== undefined) { request.deckTag = options.deckTag; }
+    const res = await this.bridge.request<Spec<R>['response']>(request);
     if (!res.ok) {
       const detail = res.detail || `Request failed (${res.status}).`;
       throw new KbApiError(res.status, detail, res.code, visualRefusal(res.status, res.code, detail, res.errorData));
     }
-    return res.data;
+    return res;
   }
 
   library(): Promise<KbLibrary> { return this.call('GET /kb/library'); }
