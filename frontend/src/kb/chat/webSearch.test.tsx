@@ -76,9 +76,11 @@ describe('Fake backend: web search routes (W-2)', () => {
 });
 
 describe('Web search card in the chat', () => {
-  it('shows the exact query and what leaves SKAZ before anything is sent; Allow once sends only the decision', async () => {
+  it('[feature:chat.permission] shows the exact query and what leaves SKAZ before anything is sent; Allow once sends only the decision', async () => {
     const { user, fake } = await openChat(/Second law — web/);
     const card = await within(centre()).findByRole('region', { name: 'Claude Code wants to search the web' });
+    expect(card).toHaveTextContent('Needs your decision');
+    expect(card).toHaveTextContent('Search the web?');
     expect(within(card).getByLabelText('Search query')).toHaveTextContent('second law of thermodynamics history');
     // Decision 8 (2026-10-21): Claude Code's search may rephrase the approved query up to 8 times
     // inside Anthropic's search model — the card says so, honestly and briefly.
@@ -120,6 +122,15 @@ describe('Web search card in the chat', () => {
     await user.click(within(card).getByRole('button', { name: 'Allow in this chat' }));
     expect(webCalls(fake)).toContainEqual(['POST', '/kb/web-searches/web-1/decide', { decision: 'allow_chat' }]);
     expect(await within(centre()).findByRole('button', { name: /Web search allowed in this chat/ })).toBeInTheDocument();
+  });
+
+  it('[feature:chat.permission] a focused request accepts N to decline without sending the query', async () => {
+    const { user, fake } = await openChat(/Second law — web/);
+    const card = await within(centre()).findByRole('region', { name: 'Claude Code wants to search the web' });
+    card.focus();
+    await user.keyboard('n');
+    expect(webCalls(fake)).toContainEqual(['POST', '/kb/web-searches/web-1/decide', { decision: 'deny' }]);
+    expect(await within(centre()).findByText('Nothing was sent')).toBeVisible();
   });
 
   it('Deny says nothing was sent', async () => {

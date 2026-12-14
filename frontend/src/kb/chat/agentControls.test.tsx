@@ -108,7 +108,7 @@ describe('Permission card in the chat', () => {
     expect(within(card).getByRole('button', { name: 'Allow in this chat' })).toBeInTheDocument();
   });
 
-  it('Allow sends the decision and the card becomes one line «Allowed» with Open (the page on the right)', async () => {
+  it('[feature:chat.permission] Allow sends the decision and the card becomes one line «Allowed» with Open (the page on the right)', async () => {
     const { user, fake, services } = await openChat(/Entropy — edit/);
     const card = await within(centre()).findByRole('region', { name: 'Codex wants to edit Entropy' });
     await user.click(within(card).getByRole('button', { name: 'Allow' }));
@@ -146,7 +146,7 @@ describe('Permission card in the chat', () => {
     expect(decides(fake).at(-1)).toEqual(['/kb/permissions/perm-edit/decide', { decision: 'allow_chat' }]);
   });
 
-  it('decided requests are one line: no question → Undo; denied with the reason; cancelled; Undo refused says why', async () => {
+  it('[feature:chat.permission] decided requests are one line: no question → Undo; denied with the reason; cancelled; Undo refused says why', async () => {
     const { user, fake } = await openChat(/Wiki tidy-up/);
     const auto = await within(centre()).findByRole('group', { name: 'Allowed in this chat · no question: Edited Cross-entropy' });
     expect(within(centre()).getByRole('group', { name: 'Denied: Entropy' })).toHaveTextContent('Only from the lecture, no comparisons');
@@ -270,7 +270,7 @@ const Q = 'Codex asks: Where shall we start reviewing “Lecture 8”?';
 const ASKED = 'Codex asked: Where shall we start reviewing “Lecture 8”?';
 
 describe('Agent question in the chat', () => {
-  it('rows 1–4 with descriptions, the recommended one first and marked; a click answers by the option’s own index', async () => {
+  it('[feature:chat.permission] rows 1–4 with descriptions, the recommended one first and marked; a click answers by the option’s own index', async () => {
     const world = agentControlsWorld();
     const q = world.chats.find((c) => c.id === 'c9')?.messages[1]?.parts[0];
     if (q?.type !== 'question') { throw new Error('Missing fixture question'); }

@@ -66,12 +66,20 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
   };
 
   return (
-    <m.section className="kb-perm kb-web" aria-label={name} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }}>
+    <m.section className="kb-perm kb-web" aria-label={name} tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || event.repeat || event.altKey || event.metaKey || event.ctrlKey) { return; }
+        if (event.key === 'Enter' || event.key.toLowerCase() === 'n') {
+          event.preventDefault();
+          void send(event.key === 'Enter' ? 'allow' : 'deny');
+        }
+      }}>
       <header className="kb-perm__head">
-        <Icon name="web" size={16} />
-        <b>{name}</b>
+        <small>Needs your decision</small>
+        <b>{part.science ? 'Search a research index?' : 'Search the web?'}</b>
       </header>
       <div className="kb-perm__body kb-web__body">
+        <p>{part.reason || name}</p>
         <p className="kb-web__query" aria-label="Search query"><QueryWithYears query={part.query} /></p>
         <RulesLine part={part} />
         <Domains part={part} />
@@ -79,10 +87,10 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
         <p className="kb-perm__note">{part.science ? SCIENCE_QUERY : part.browser ? BROWSER_QUERY : searchScopeNote(part.searcher ?? part.engine)}</p>
       </div>
       <div className="kb-perm__foot" role="group" aria-label="Decision">
-        <Button size="sm" busy={busy === 'deny'} disabled={!!busy} onClick={() => void send('deny')}>Deny</Button>
+        <Button variant="quiet" size="sm" aria-keyshortcuts="N" busy={busy === 'deny'} disabled={!!busy} onClick={() => void send('deny')}>Deny</Button>
         <span className="kb-perm__spacer" />
         <Button size="sm" busy={busy === 'allow_chat'} disabled={!!busy} onClick={() => void send('allow_chat')}>Allow in this chat</Button>
-        <Button feedback size="sm" variant="fill" busy={busy === 'allow'} disabled={!!busy} onClick={() => void send('allow')}>Allow once</Button>
+        <Button feedback aria-keyshortcuts="Enter" size="sm" variant="fill" busy={busy === 'allow'} disabled={!!busy} onClick={() => void send('allow')}>Allow once</Button>
       </div>
       {error && <p className="kb-inline-error kb-perm__error" role="alert">{error}</p>}
     </m.section>

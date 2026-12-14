@@ -225,7 +225,7 @@ export function PermissionCard({ chatId, part, onOpen, onReview }: {
     <m.section className="kb-perm" aria-label={name} data-kind={part.kind}
       initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }}>
       <header className="kb-perm__head">
-        <Icon name="permission" size={16} />
+        <small>Needs your decision</small>
         <b>{agentName(part.engine)} wants to {VERB[part.kind]}</b>
         <span className="kb-perm__path" title={part.path ?? part.title}>{part.path ?? part.title}</span>
         {part.kind === 'rename' && part.new_title && <span className="kb-perm__to">→ {part.new_title}</span>}

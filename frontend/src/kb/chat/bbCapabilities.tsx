@@ -180,7 +180,10 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
         </section>
       ) : (
         <article className="kb-perm" key={part.id} aria-label={part.title}>
-          <b>{part.title}</b>
+          <header className="kb-perm__head">
+            {part.status === 'pending' && <small>Needs your decision</small>}
+            <b>{part.title}</b>
+          </header>
           {part.detail && <p className="kb-perm__text">{part.detail}</p>}
           <p role="status">{part.effect === 'applied' && part.status === 'allowed' ? 'Applied'
             : part.effect === 'failed' ? 'Could not apply' : productState[part.status]}</p>
