@@ -68,7 +68,7 @@ describe('interface spec', () => {
   });
 
   it.runIf(GATE)('gate: no feature waits on a gap', () => {
-    expect([...gapsUsed()].sort()).toEqual([]);
+    expect([...gapsUsed()].sort((a: string, b: string) => a.localeCompare(b))).toEqual([]);
   });
 
   it.runIf(GATE)('gate: every feature and every closed gap has a test tagged with it', () => {
