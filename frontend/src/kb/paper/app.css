@@ -77,3 +77,24 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .m50pg .pg-head:not(:hover,:focus-within) :is(.kb-selection-entry,.kb-selection-header__normal) { opacity: 0; }
 .m50pg .pg-head[data-selection-active] .kb-selection-header__slot { flex: 1; }
 .mt-row .mt-added { text-transform: capitalize; }
+
+.kb-side__body[data-section=wiki] { display: contents; }
+.sd-list .kb-wsearch { padding: 0; margin: 0 0 8px; }
+.sd-list .kb-wsearch .field { margin: 0; }
+.sd-list .kb-wfold { padding: 0; }
+.sd-list .kb-wfold .sd-group { width: 100%; text-align: left; }
+.sd-list .sd-row:has([data-sel-box]) { position: relative; }
+.sd-list .sd-row > [data-sel-box] { position: absolute; opacity: 0; }
+.sd-list .sd-row:hover > [data-sel-box] { opacity: 1; }
+.sd-list .sd-row:hover > [data-sel-box] + .i { visibility: hidden; }
+.wk-page .wk-disputed { text-decoration: underline dotted var(--kb-accent); text-underline-offset: 5px; }
+.wk-page .wk-lead .kb-md, .wk-page .wk-lead .md { font: inherit; }
+.wk-page .wk-sec__h > h3 { display: flex; align-items: center; }
+.wk-page .wk-body .kb-block { padding-inline: 0; }
+.wk-page .paper-actions { margin-block: 32px; }
+
+.wk-page .wk-lead .kb-block { padding: 0; }
+.wk-page .wk-lead :is(.kb-block,.kb-block__body,.kb-md,.md,.md p) { font: inherit; }
+.wk-page .wk-lead .md p { margin: 0; }
+.wk-page .wk-sec__h + .wk-body { margin-top: 0; }
+.sd-list .kb-wfold .sd-group { margin-top: 15px; }

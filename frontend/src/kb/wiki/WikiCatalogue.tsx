@@ -122,22 +122,23 @@ function CatalogueTable({ initial, onClose, counts }: {
 }
 
 /** Report citation availability. A link or a quote alone cannot establish that a claim is true. */
-export function PageClaims({ blocks }: { blocks: Array<KbBlock> }) {
+export function PageClaims({ blocks, disputed }: { blocks: Array<KbBlock>; disputed?: Set<string> }) {
   const claims = blocks.filter((b) => b.kind === 'from_source' && b.citations.length > 0);
   if (!claims.length) { return null; }
-  return <section className="kb-wglance" aria-label="At a glance">
-    <div className="kb-wpage-path"><h3>At a glance</h3><span>{plural(claims.length, 'cited claim')}</span></div>
-    <table className="kb-wtable" aria-label="Cited claims">
+  return <section className="wk-sec" aria-label="At a glance">
+    <div className="wk-sec__h"><h2>At a glance</h2><span className="t-meta">{plural(claims.length, 'claim')} · every one cited</span></div>
+    <table className="tbl wk-facts" aria-label="Cited claims">
       <thead><tr><th>Claim</th><th>What the sources say</th><th>Sources</th><th>Status</th></tr></thead>
       <tbody>{claims.map((b) => {
         const text = readableBlockText(b.text);
         const label = text.match(/^\*\*(.+?)\*\*/u)?.[1] ?? b.section ?? text.split(/[.!?]\s/u)[0];
         const quotes = [...new Set(b.citations.flatMap((c) => c.quote ? [c.quote] : []))];
         return <tr key={b.id} data-block-id={`claim:${b.id}`} data-target-key={`claim:${b.id}`}>
-          <th scope="row">{label}</th>
+          <td><b>{label}</b></td>
           <td>{quotes.length ? quotes.join(' · ') : 'See passage'}</td>
           <td><SourceMarks citations={b.citations} /></td>
-          <td>{b.citations.every((c) => c.available) ? 'Cited' : 'Source missing'}</td>
+          <td><span className="wk-st" data-tone={disputed?.has(b.id) ? 'danger' : b.citations.every(c => c.available) ? 'ok' : 'line'}><i />
+            {disputed?.has(b.id) ? 'Disputed' : b.citations.every(c => c.available) ? 'Cited' : 'Source missing'}</span></td>
         </tr>;
       })}</tbody>
     </table>

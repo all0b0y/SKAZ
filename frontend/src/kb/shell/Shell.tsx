@@ -78,8 +78,10 @@ export function Shell() {
   const inbox = section === 'notifications';
   // The graph asks for a wide panel (v4/v5); it still yields to the centre minimum.
   const wanted = right?.kind === 'graph' ? Math.max(rightWidth, GRAPH_W) : rightWidth;
+  const wikiSheet = section === 'wiki' && (right?.kind === 'wikifile' || right?.kind === 'graph' ||
+    (right?.kind === 'doc' && right.target.type === 'page'));
   const layout = computeLayout({
-    windowWidth, sideOpen: !compact && sideOpen, sideWidth, docOpen: right !== null, docExpanded: docExpanded || compact, rightWidth: wanted,
+    windowWidth, sideOpen: !compact && sideOpen, sideWidth, docOpen: right !== null, docExpanded: docExpanded || compact || wikiSheet, rightWidth: wanted,
   });
   const { sideMax, rightMax } = resizeLimits(windowWidth, layout);
   // AnimatedList (FIX2 S-H1): only the side list shown when the app opens may stagger in.
@@ -140,7 +142,7 @@ export function Shell() {
                 onChange={(px) => prefs.getState().setRightWidth(px)}
               />
             )}
-            <DocPanel view={right} expanded={docExpanded || compact} width={layout.right ?? 0} />
+            <DocPanel view={right} expanded={docExpanded || compact || wikiSheet} width={layout.right ?? 0} />
           </>
         )}
       </div>

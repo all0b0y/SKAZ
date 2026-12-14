@@ -19,7 +19,7 @@ function Difference({ change }: { change: KbPageVersion }) {
   while (tail < limit - start && removed.at(-1 - tail) === added.at(-1 - tail)) { tail++; }
   const before = removed.slice(start, removed.length - tail).join('');
   const after = added.slice(start, added.length - tail).join('');
-  return <p className="kb-history__diff">
+  return <p className="w51h__diff">
     {added.slice(0, start).join('')}{before && <del>{before}</del>}{after && <ins>{after}</ins>}
     {tail > 0 && added.slice(-tail).join('')}
     {!before && !after && 'No text changed.'}
@@ -57,7 +57,7 @@ export function PageHistory({ page, close, onRestore }: {
 
   return <Modal title={`History of ${page.title}`} open bare className="kb-history" onClose={close}
     dismissOnEscape={!busy} dismissOnScrim={!busy}>
-    <header className="kb-history__head">
+    <div className="w51h"><header className="w51h__top">
       <div><h3>History</h3><span>{page.title} · {plural(all.length, 'change')}</span></div>
       <Segmented<Author> label="Who changed it" value={author} disabled={busy}
         options={[{ value: 'all', label: 'All' }, { value: 'agent', label: 'Agent' }, { value: 'user', label: 'You' }]}
@@ -67,25 +67,26 @@ export function PageHistory({ page, close, onRestore }: {
     {state.load === 'loading' && <Spinner label="Opening history" />}
     {state.load === 'error' && <Banner tone="error" title="Couldn’t load history"
       actions={<Button size="sm" onClick={reload}>Try again</Button>}>{state.error}</Banner>}
-    {state.load === 'ready' && <div className="kb-history__body">
-      <div role="listbox" aria-label="Versions">
+    {state.load === 'ready' && <div className="w51h__b">
+      <div className="w51h__list" role="listbox" aria-label="Versions">
         {rows.map((v) => <button key={v.version} type="button" role="option" aria-selected={v === current}
           disabled={busy} onClick={() => { select(v.version); setError(undefined); }}>
-          <small>{v.by === 'user' ? 'You' : 'Agent'}</small>
-          <span><b>{v.summary}</b><time dateTime={v.at} title={new Date(v.at).toLocaleString()}>{relativeTime(v.at)}</time></span>
+          <small className="w51h__who" data-who={v.by === "user" ? "you" : "agent"}>{v.by === 'user' ? 'You' : 'Agent'}</small>
+          <span className="t"><b>{v.summary}</b><time dateTime={v.at} title={new Date(v.at).toLocaleString()}>{relativeTime(v.at)}</time></span>
         </button>)}
         {!rows.length && <p>Nothing here.</p>}
       </div>
-      {current && <section aria-label="Changes">
+      {current && <section className="w51h__v" aria-label="Changes">
         <b>{current.summary}</b>
         <time dateTime={current.at}>{new Date(current.at).toLocaleString()} · {current.by === 'user' ? 'by you' : 'by the agent'}</time>
         <Difference change={current} />
-        <div className="kb-history__key"><del>removed</del><ins>added</ins></div>
+        <div className="w51h__key"><del>removed</del><ins>added</ins></div>
         {current === all[0] && <p>This is the current version.</p>}
         {previous && <Button size="sm" busy={busy} variant="outline" icon="retry"
           onClick={() => void restore(previous.version)}>Restore the version before this</Button>}
         {error && <p role="alert">{error}</p>}
       </section>}
     </div>}
+    </div>
   </Modal>;
 }

@@ -8,7 +8,8 @@ import { useLoad } from '../document/useLoad';
 import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
 import { Catalogue, KIND_LABEL as LABEL, PAGE_SECTIONS, useCatalogue } from './WikiCatalogue';
 import type { PageSection } from './WikiCatalogue';
-import { ActiveTab } from '../ui/ActiveTab';
+import { PaperIcon } from '../paper/Icon';
+import { transition } from '../paper/transition';
 import type { TabVariant } from '../ui/ActiveTab';
 import type { WikiFileName } from '../state/document';
 import { errorText } from '../api/client';
@@ -92,9 +93,9 @@ function WikiSearch() {
   const list = hits ?? [];
   return (
     <div className="kb-wsearch">
-      <div className="kb-settings__search kb-wsearch__field">
-        <Icon name="search" size={14} />
-        <input ref={inputRef} type="search" placeholder="Search the wiki" aria-label="Search the wiki" value={query}
+      <div className="field sd-search">
+        <PaperIcon name="search" />
+        <input ref={inputRef} type="search" placeholder="Search wiki" aria-label="Search the wiki" value={query}
           role="combobox" aria-expanded={hits !== null} aria-controls={listId} aria-autocomplete="list"
           aria-activedescendant={hits && list[active] ? `${listId}-${active}` : undefined}
           onChange={(e) => setQuery(e.target.value)}
@@ -149,10 +150,7 @@ const EMPTY_HINT: Record<PageSection, string> = {
   folder: 'A folder gets its overview once its materials are in the wiki.',
 };
 
-/** The page open in the document panel, if any. */
-function useOpenPageId(): string | null {
-  return useUi((s) => (s.right?.kind === 'doc' && s.right.target.type === 'page' ? s.right.target.id : null));
-}
+export const pageIcon = { concept: 'lightbulb', note: 'notebook-pen', analysis: 'scale', folder: 'folder-open', deck: 'layers', test: 'list-checks' };
 
 function PageRow({ page, sel, drag }: { page: KbPageRef; sel: ListSelection; drag: DragRowProps }) {
   const openDocument = useUi((s) => s.openDocument);
@@ -160,11 +158,11 @@ function PageRow({ page, sel, drag }: { page: KbPageRef; sel: ListSelection; dra
   return (
     <li {...sel.rowProps(page.id)} {...drag} data-entrance={page.id}>
       <div role="gridcell">
-        <button type="button" className={`kb-row kb-row--tabbed${current ? ' is-current' : ''}`} aria-current={current ? 'true' : undefined}
-          data-tab-key={page.id} onClick={() => openDocument({ type: 'page', id: page.id })}>
+        <button type="button" className="sd-row" aria-current={current ? 'true' : undefined}
+          data-tab-key={page.id} onClick={() => void transition(() => openDocument({ type: 'page', id: page.id }))}>
           <SelectionCheckbox checked={sel.selected.has(page.id)} />
-          <Icon name={PAGE_KIND_ICON[page.kind]} size={16} className="kb-row__icon" />
-          <span className="kb-row__text">{page.title}</span>
+          <PaperIcon name={pageIcon[page.kind]} />
+          <span className="t">{page.title}</span>
         </button>
       </div>
     </li>
@@ -178,11 +176,11 @@ function PageList({ pages, labelledBy, sel, dragProps }: {
   pages: Array<KbPageRef>; labelledBy: string;
 } & PageSelection) {
   const host = useRef<HTMLDivElement | null>(null);
-  const openId = useOpenPageId();
+
   return (
-    <div className="kb-sellist kb-tabhost" ref={host}>
-      <ActiveTab host={host} activeKey={openId} variant={PAGE_TAB} />
-      <ul className="kb-list" {...sel.gridProps} aria-labelledby={labelledBy}>
+    <div className="kb-sellist" ref={host}>
+
+      <ul className="sd-items" {...sel.gridProps} aria-labelledby={labelledBy}>
         {pages.map((p) => <PageRow key={p.id} page={p} sel={sel} drag={dragProps(p)} />)}
       </ul>
     </div>
@@ -213,14 +211,8 @@ function KindSection({ kind, window, count, wikiEmpty, sel, dragProps }: {
     // A plain group, not a <section aria-labelledby>: six region landmarks inside the Wiki region would
     // be noise (FIX1 R8); the header button and the grid (aria-labelledby) carry the kind's name.
     <div className="kb-wfold" data-kind={kind}>
-      <div className="kb-wfold__head" data-entrance="">
-        <button type="button" className="kb-row kb-wfold__toggle" data-sel-keep="" aria-expanded={open} aria-controls={bodyId}
-          onClick={() => prefs.getState().setWikiOpen(kind, !open)}>
-          <Icon name="chevronRight" size={14} className={`kb-wfold__chev${open ? ' is-open' : ''}`} />
-          <span className="kb-row__text kb-wfold__label" id={labelId}>{label}</span>
-          <span className="kb-row__count">{count}</span>
-        </button>
-      </div>
+      <button className="sd-group" data-sel-keep="" aria-expanded={open} aria-controls={bodyId}
+        onClick={() => prefs.getState().setWikiOpen(kind, !open)} id={labelId}>{label}</button>
       <div className={`kb-fold${open ? ' is-open' : ''}`} id={bodyId} data-open={open ? 'true' : 'false'}>
         <div className="kb-fold__in" {...(open ? {} : { inert: '' })}>
           {open && window.loading && !window.loaded && <Spinner size="sm" label={`Loading ${label}`} />}
@@ -284,22 +276,19 @@ export function WikiSide() {
   }
 
   return (
-    <div className="kb-side__scroll" {...sel.listProps}>
+    <div className="sd-list" {...sel.listProps}>
       <WikiSearch />
-      <button type="button" className="kb-row" onClick={() => setCatalogue(true)}>
-        <Icon name="wiki" size={16} className="kb-row__icon" />
-        <span className="kb-row__text">All pages</span>
-        <span className="kb-row__count">{PAGE_SECTIONS.reduce((sum, kind) => sum + (state.value?.[kind] ?? 0), 0)}</span>
+      <button type="button" className="sd-row" onClick={() => setCatalogue(true)}>
+        <PaperIcon name="grid-2x2" />
+        <span className="t">All pages</span>
+        <span className="n">{PAGE_SECTIONS.reduce((sum, kind) => sum + (state.value?.[kind] ?? 0), 0)}</span>
       </button>
       {catalogue && <Catalogue onClose={() => setCatalogue(false)} />}
-      <div className="kb-subhead kb-subhead--row" data-entrance="">
-        <h3 className="kb-subhead__text" id="kb-wiki-sections">Sections</h3>
-        <WikiTermsButton size="sm" placement="bottom-start" />
-      </div>
       {PAGE_SECTIONS.map((kind) => (
         <KindSection key={kind} kind={kind} window={sections[kind]} count={state.value?.[kind] ?? 0}
           wikiEmpty={wikiEmpty} sel={sel} dragProps={dragProps} />
       ))}
+      <WikiTermsButton size="sm" placement="bottom-start" />
       <ul className="kb-list kb-wiki-more" aria-label="More of the wiki">
         <li data-entrance="">
           <button type="button" className={`kb-row${graphOpen ? ' is-current' : ''}`} onClick={() => openGraph()} aria-current={graphOpen ? 'true' : undefined}>

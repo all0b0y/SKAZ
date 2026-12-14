@@ -1,3 +1,6 @@
+import { usePrefs } from '../state/context';
+import { PaperIcon } from '../paper/Icon';
+import { pageIcon } from './WikiSide';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DeckPage, TestPage } from '../study/DeckPage';
 import { NewDeck } from '../study/NewDeck';
@@ -151,7 +154,7 @@ function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck, noteLab
         ref={input}
         disabled={busy}
         placeholder={noteLabel ? 'What you want to remember about this page, in your words' : undefined}
-        className="kb-edbox__text"
+        className={noteLabel ? "w51-note__ed" : "kb-edbox__text"}
         value={text}
         rows={Math.min(10, Math.max(noteLabel ? 5 : 3, Math.ceil(text.length / 60)))}
         onChange={(e) => setText(e.target.value)}
@@ -163,7 +166,7 @@ function BlockEditor({ initial, agentBlock, onSave, onCancel, onRecheck, noteLab
       />
       {/* D-11: a diagram in the block is edited as its Mermaid text with a live preview. */}
       <DiagramPreviews text={text} />
-      <div className="kb-edbox__row">
+      <div className={noteLabel ? "w51-note__a" : "kb-edbox__row"}>
         <span className="kb-edbox__note">
           {agentBlock ? 'The edited block becomes yours — the agent won’t rewrite it.' : 'Your note is never changed by the agent.'}
         </span>
@@ -239,7 +242,7 @@ function Block({ pageId, block, label, actions, proposals }: {
           onRecheck={agentBlock ? () => { setEditing(false); void run(() => actions.recheck(block)); } : undefined}
         />
       ) : (
-        <div className="kb-block__body">
+        <div className={proposals?.length ? "kb-block__body wk-disputed" : "kb-block__body"}>
           <BlockMarkdown block={block} quote={{ source: 'page', id: pageId, block_id: block.id }} />
           {block.citations.length > 0 && (
             <span className="kb-block__cites">
@@ -299,7 +302,8 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
   const latest = mine.at(-1);
   const editing = noteOpen === 'edit' ? latest : undefined;
   const noteTitle = page.kind === 'note' ? 'Your note' : 'My note';
-  const sections = groupSections(page.blocks.filter((b) => b !== editing));
+  const lead = page.kind === 'concept' && page.blocks.find((b,i) => i === 0 && (b.kind === 'explanation' || b.kind === 'from_source') && b.owner === 'agent' && !b.citations.length && !corrections.has(b.id));
+  const sections = groupSections(page.blocks.filter(b => b !== editing && b !== lead));
   // Numbers follow the reading order of the whole page, collapsed sections included.
   const sources = useMemo(() => indexSources(groupSections(page.blocks).flatMap((s) => s.blocks.flatMap((b) => b.citations))), [page.blocks]);
   const toggle = (key: string) => setCollapsed((s) => {
@@ -316,8 +320,8 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
     const title = section.title ?? (section.kind ? CLAIM_LABEL[section.kind] : 'Summary');
     const headId = `kb-sec-${section.key.replaceAll(/\W+/g, '-')}`;
     return (
-      <section key={section.key} className={`kb-psec${section.kind ? ` kb-psec--${section.kind}` : ''}`} aria-labelledby={headId}>
-        <div className="kb-psec__head">
+      <section key={section.key} className={section.kind === 'user_note' ? 'wk-sec w51-note' : 'wk-sec'} aria-labelledby={headId}>
+        <div className="wk-sec__h">
           <h3 id={headId}>
             <button type="button" className="kb-psec__toggle" aria-expanded={open} onClick={() => toggle(section.key)}>
               <span className="kb-psec__title">{title}</span>
@@ -332,7 +336,7 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
           <Icon name="chevronDown" size={13} className={`kb-psec__chev${open ? '' : ' is-closed'}`} />
         </div>
         {open && (
-          <div className="kb-psec__body">
+          <div className="wk-body t-read">
             {section.blocks.map((b) => (
               <Block key={b.id} pageId={page.id} block={b} proposals={corrections.get(b.id)} label={section.kind === null && b.kind !== 'from_source' && !isNavigation(b)} actions={actions} />
             ))}
@@ -349,11 +353,14 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
           <span><b>Not a source.</b> Saved from a chat. The agent reads it for orientation but cites only the original materials.</span>
         </div>
       )}
-      {sections.length === 0 && !noteOpen && (
+      {sections.length === 0 && !lead && !noteOpen && (
         <EmptyState icon="wiki" title="This page has no statements yet" compact />
       )}
       <SourcesProvider index={sources}>
-        {page.kind === 'concept' && <PageClaims blocks={page.blocks} />}
+        {lead && <div className="wk-lead">
+          <Block block={lead} pageId={page.id} label={false} actions={actions} />
+        </div>}
+        {page.kind === 'concept' && <PageClaims blocks={page.blocks} disputed={new Set(corrections.keys())} />}
         <PageFreshnessProvider pageId={page.id}>
           {sections.filter((section) => section.kind !== 'user_note').map(sectionView)}
           <SourcesRow index={sources} />
@@ -361,8 +368,8 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
         </PageFreshnessProvider>
       </SourcesProvider>
       {!latest && !noteOpen && (
-        <section className="kb-psec kb-psec--user_note" aria-label={noteTitle}>
-          <div className="kb-psec__head">
+        <section className="wk-sec w51-note" aria-label={noteTitle}>
+          <div className="wk-sec__h">
             <h3>{noteTitle}</h3>
             <Button size="sm" variant="outline" onClick={() => setNoteOpen('edit')}>Write</Button>
           </div>
@@ -370,8 +377,8 @@ function PageBody({ page, actions, noteOpen, setNoteOpen, addNote }: {
         </section>
       )}
       {noteOpen && (
-        <section className="kb-psec kb-psec--user_note" aria-label={editing ? noteTitle : 'New note'}>
-          <h3 className="kb-psec__head"><span className="kb-psec__title">{noteTitle}</span></h3>
+        <section className="wk-sec w51-note" aria-label={editing ? noteTitle : 'New note'}>
+          <h3 className="wk-sec__h"><span className="kb-psec__title">{noteTitle}</span></h3>
           <BlockEditor key={editing?.id ?? noteOpen} initial={editing?.text ?? ''} noteLabel={noteOpen === 'edit' ? noteTitle : undefined}
             agentBlock={false} onCancel={() => setNoteOpen(null)}
             onSave={async (text) => {
@@ -421,7 +428,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const make = useMakeStudy();
   const [catalogue, setCatalogue] = useState(false);
   const [creatingDeck, setCreatingDeck] = useState(false);
-  const expanded = useUi((s) => s.docExpanded);
+  const sheet = usePrefs(s => s.section === 'wiki');
   const openGraph = useUi((s) => s.openGraph);
   const openDocument = useUi((s) => s.openDocument);
   const tone = useFolderTone();
@@ -516,13 +523,7 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
   const targetKey = target.block_id ?? null;
   const focus = useReaderFocus(bodyRef, nonce, shown !== null || state.load === 'error', targetKey, checkingTranscript);
   useScrollTarget(bodyRef, targetKey, nonce, state.load === 'ready', typeof focus === 'object');
-  return (
-    <>
-      <ReaderPanelHeader
-        typeLabel={shown ? PAGE_KIND_LABEL[kind] : 'Wiki page'}
-        typeIcon={PAGE_KIND_ICON[kind]}
-        actions={(
-          <>
+  const pageActions = <>
             {transcriptId && (
               <Button size="sm" variant="quiet" data-reader-action="transcript"
                 onClick={() => openDocument({ type: 'material', id: transcriptId }, {
@@ -539,10 +540,8 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
               <IconButton icon="newChat" label="My note" disabled={!page} aria-pressed={!!noteOpen}
                 onClick={() => setNoteOpen('new')} />
             )}
-          </>
-        )}
-        more={(
-          <>
+  </>;
+  const pageMenu = <>
             <IconButton ref={moreRef} icon="more" label="Page actions" aria-haspopup="menu" aria-expanded={menuOpen}
               onClick={() => setMenuOpen((v) => !v)} />
             <Menu open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={moreRef} label="Page actions" className="kb-reader-menu" items={[
@@ -563,11 +562,25 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                 { id: 'delete', label: 'Delete page…', icon: 'trash' as const, danger: true, onSelect: () => setDialog('delete') },
               ] : []),
             ]} />
+  </>;
+  return (
+    <>
+      {!sheet && <ReaderPanelHeader
+        typeLabel={shown ? PAGE_KIND_LABEL[kind] : 'Wiki page'}
+        typeIcon={PAGE_KIND_ICON[kind]}
+        actions={(
+          <>
+            {pageActions}
           </>
         )}
-      />
+        more={(
+          <>
+            {pageMenu}
+          </>
+        )}
+      />}
       <div className="kb-pxstage" data-px={swap.phase === 'idle' ? undefined : swap.phase}>
-      <div className="kb-doc__body" ref={bodyRef}>
+      <div className={sheet ? "pg" : "kb-doc__body"} ref={bodyRef}>
         {state.load === 'loading' && !page && <div className="kb-doc__wait"><Spinner label="Opening the page" /></div>}
         {state.load === 'error' && (
           <Banner tone="error" title="Couldn’t open this page."
@@ -578,28 +591,29 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
         {obsidian.message && <p className="kb-page__notice">{obsidian.message}</p>}
         {finderError && <p className="kb-page__notice" role="alert">{finderError}</p>}
         {shown && (
-          <article className={`kb-doc__article kb-page${expanded ? ' is-wide' : ''}`} data-page-kind={shown.kind}>
+          <article className={sheet ? 'pg-in read wk-page' : 'kb-doc__article kb-page'} data-page-kind={shown.kind}>
             {shown.kind !== 'deck' && shown.kind !== 'test' && (
-              <div className="kb-wpage-path">
+              <div className="wk-crumbs">
                 <button type="button" onClick={() => setCatalogue(true)}>Wiki</button>
                 <Icon name="chevronRight" size={12} />
                 <span>{KIND_LABEL[shown.kind]}</span>
                 {catalogue && <Catalogue onClose={() => setCatalogue(false)} initial={shown.kind} />}
               </div>
             )}
-            <h2 className="kb-doc__title">{shown.title}</h2>
-            <div className="kb-page__meta">
-              {shown.folder_names.map((name, i) => <FolderTag key={name} name={name} tone={tone(shown.folders[i])} />)}
-              <span className="kb-doc__meta">
-                {[plural(shown.folder_names.length, 'folder'), plural(shown.sources.length, 'source'),
-                  shown.updated_at ? `updated ${relativeTime(shown.updated_at)}` : ''].filter(Boolean).join(' · ')}
-              </span>
+            <header className="pg-head">
+              <h1 className={sheet ? 'pg-title' : 'kb-doc__title'}>{shown.title}</h1>
+              <div className="pg-meta">
+                <span className="st" data-tone="line"><PaperIcon name={pageIcon[shown.kind]} />{PAGE_KIND_LABEL[shown.kind]}</span>
+                {shown.updated_at && <span>Updated {relativeTime(shown.updated_at)}</span>}
+                {shown.blocks.length > 0 && <span>{shown.blocks.every(b => b.owner === 'user') ? 'by you' : 'by the agent'}</span>}
+                <span>{plural(shown.sources.length,'source')}</span>
+              </div>
               {page && page.kind !== 'deck' && page.kind !== 'test' && (
-                <div className="kb-wpage-actions">
-                  <IconButton label="History" icon="clock" onClick={() => setHistoryId(page.id)} />
-                  <IconButton label="New deck" icon="deck" onClick={() => setCreatingDeck(true)} />
-                  <IconButton label="Delete page…" icon="trash" onClick={() => setDialog('delete')} />
-                  <Button size="sm" variant="outline" icon="pencil" onClick={() => setNoteOpen('edit')}>Edit my note</Button>
+                <div className="pg-actions">
+                  <button className="ib" aria-label="History" onClick={() => setHistoryId(page.id)}><PaperIcon name="history" /></button>
+                  <button className="ib" aria-label="New deck" onClick={() => setCreatingDeck(true)}><PaperIcon name="layers" /></button>
+                  <button className="ib" aria-label="Delete page…" onClick={() => setDialog('delete')}><PaperIcon name="trash-2" /></button>
+                  <button className="btn line sm" onClick={() => setNoteOpen('edit')}><PaperIcon name="pencil" />Edit my note</button>
                   {creatingDeck && <NewDeck initial={[page]} onClose={() => setCreatingDeck(false)} />}
                 </div>
               )}
@@ -610,10 +624,17 @@ export function PageView({ target, nonce }: { target: DocTarget; nonce: number }
                   <Icon name="check" size={12} />Updated by the agent
                 </span>
               )}
-            </div>
+            </header>
             {shown.kind === 'deck' ? <DeckPage page={shown} />
               : shown.kind === 'test' ? <TestPage page={shown} />
                 : <PageBody page={shown} actions={actions} noteOpen={noteOpen} setNoteOpen={setNoteOpen} addNote={addNote} />}
+            <footer className="paper-actions">
+              {shown.folder_names.map((name,i) => <FolderTag key={name} name={name} tone={tone(shown.folders[i])} />)}
+              {sheet && <>
+            {pageActions}
+            {pageMenu}
+              </>}
+            </footer>
           </article>
         )}
         {page && historyId === page.id && <PageHistory page={page} close={() => setHistoryId(null)} onRestore={set} />}

@@ -58,19 +58,19 @@ export function PageCorrection({ proposal, onChange }: { proposal: Proposal; onC
       setBusy(false);
     }
   };
-  return <div className="kb-wcorrection">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span>A correction is ready for this sentence</span>
-      <span>{open ? 'Hide' : 'Show'}</span>
+  return <div className="wk-fix" data-open={open}>
+    <button className="wk-fix__line" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <i className="wk-fix__dot" /><span>A correction is ready for this sentence</span>
+      <span className="wk-fix__show">{open ? 'Hide' : 'Show'}</span>
     </button>
-    {open && <>
-      <p><ins>{part.after}</ins></p>
-      <p className="kb-doc__meta">{part.reason} · Found while answering “{title}”</p>
+    <div className="wk-fix__fold"><div aria-hidden={!open}>
+      <div className="wk-fix__new">{part.after}</div>
+      <p className="wk-fix__why">{part.reason} · Found while answering “{title}”</p>
       {error && <p className="kb-inline-error" role="alert">{error}</p>}
-      <div className="kb-wpage-path">
-        <Button variant="fill" size="sm" busy={busy} onClick={() => void apply()}>Use this sentence</Button>
-        <Button variant="quiet" size="sm" disabled={busy} onClick={() => chats.getState().dismissFix(part.id)}>Keep mine</Button>
+      <div className="wk-fix__actions">
+        <Button variant="fill" size="sm" disabled={!open} busy={busy} onClick={() => void apply()}>Use this sentence</Button>
+        <Button variant="quiet" size="sm" disabled={!open || busy} onClick={() => chats.getState().dismissFix(part.id)}>Keep mine</Button>
       </div>
-    </>}
+    </div></div>
   </div>;
 }

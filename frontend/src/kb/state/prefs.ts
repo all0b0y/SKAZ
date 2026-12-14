@@ -30,7 +30,7 @@ export type WikiKind = (typeof WIKI_KINDS)[number];
 /** Which kind sections of the wiki side panel are unfolded (decision 24 «Wiki»). */
 export type WikiOpen = Readonly<Record<WikiKind, boolean>>;
 /** Concepts open, the rest folded. */
-export const WIKI_OPEN_DEFAULT: WikiOpen = { concept: true, note: false, analysis: false, folder: false, deck: false, test: false };
+export const WIKI_OPEN_DEFAULT: WikiOpen = { concept: true, note: true, analysis: true, folder: false, deck: false, test: false };
 
 export const ANIMALS = ['Butterflies', 'Moths', 'Jellyfish', 'Dragonflies', 'Koi', 'Cranes'] as const;
 export type Species = typeof ANIMALS[number];

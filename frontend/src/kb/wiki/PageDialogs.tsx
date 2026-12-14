@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { useEffect, useState } from 'react';
 import type { KbPage, KbPageDeletePreview } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
@@ -47,7 +48,7 @@ export function RenamePageDialog({ page, open, onClose, onDone }: {
         <TextField label="Name" value={title} onChange={(e) => setTitle(e.target.value)} error={error} autoFocus
           maxLength={MAX_TITLE_CHARS} hint={title.length > MAX_TITLE_CHARS - 20 ? `${title.length} of ${MAX_TITLE_CHARS} characters` : undefined} />
         <p className="kb-modal__hint">Links to this page in the wiki follow the new name.</p>
-        <div className="kb-modal__foot">
+        <div className="dialog__foot">
           <Button variant="quiet" onClick={onClose}>Cancel</Button>
           <Button variant="fill" type="submit" busy={busy}>Rename</Button>
         </div>
@@ -63,21 +64,18 @@ function DeleteSummary({ preview }: { preview: KbPageDeletePreview }) {
   return (
     <div className="kb-delprev">
       {wikiPage && <p>{subject} is deleted with its history. This can’t be undone.</p>}
-      <ul className="kb-delprev__list">
-        <li><b>Deleted</b>
-          <span>{subject}{wikiPage && ' and its history'}
+      <ul className="w51d">
+        <li data-k="gone"><PaperIcon name="trash-2" /><span><b>Deleted</b>{subject}{wikiPage && ' and its history'}
             {preview.user_notes > 0 && (preview.user_notes === 1 ? ', including your note on it' : `, including your ${preview.user_notes} notes on it`)}.</span>
         </li>
-        <li><b>Links removed</b>
-          <div>
+        <li><PaperIcon name="link-2" /><div><b>Links removed</b>
             <p>{preview.links_unlinked === 0 ? 'No other page links here.'
             : <><b>{plural(preview.links_unlinked, 'link')}</b> to this page {preview.links_unlinked === 1 ? 'is' : 'are'} removed; the words stay.</>}</p>
             {inNotes > 0 && <p>{inNotes === 1 ? 'One link is in your own note.' : `${inNotes} links are in your own notes.`}</p>}
             {preview.linking_pages.length > 0 && <div className="kb-chips">{preview.linking_pages.map((p) => <PageChip key={p.page.id} page={p.page} />)}</div>}
           </div>
         </li>
-        <li><b>Stays</b>
-          <span>{preview.sources.length === 0 ? 'No materials are touched.'
+        <li><PaperIcon name="check" /><span><b>Stays</b>{preview.sources.length === 0 ? 'No materials are touched.'
           : preview.sources.length === 1 && preview.sources[0] ? `The source “${preview.sources[0].title}” stays in the library.`
             : `Its ${preview.sources.length} sources stay in the library.`}
             {preview.sources.length > 1 && <small>{preview.sources.map((s) => s.title).join(' · ')}</small>}
@@ -135,7 +133,7 @@ export function DeletePageDialog({ page, open, onClose }: { page: KbPage; open: 
         {(page.kind === 'deck' || page.kind === 'test') && <StudyDeleteWarning pageId={page.id} />}
         {preview && <DeleteSummary preview={preview} />}
         {error && <p className="kb-inline-error" role="alert">{error}</p>}
-        <div className="kb-modal__foot">
+        <div className="dialog__foot">
           <Button variant="quiet" onClick={onClose}>Cancel</Button>
           <Button variant="danger" icon="trash" busy={busy} disabled={!preview} onClick={() => void remove()}>Delete</Button>
         </div>
