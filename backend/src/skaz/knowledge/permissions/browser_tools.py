@@ -115,19 +115,25 @@ class BrowserTools:
         return (
             SkazTool(
                 WEB_TOOL,
-                "Search the public web in SKAZ's windowless browser (waits for user Allow/Deny; returns links only). "
-                "Use ONLY for external/current facts not reliably covered by the user's library; pick a targeted site "
+                "Search the public web in SKAZ's windowless browser (waits for user "
+                "Allow/Deny; returns links only). "
+                "Use ONLY for external/current facts not reliably covered by the user's "
+                "library; pick a targeted site "
                 "(python, mdn, wikipedia, arxiv_title, etc.) when applicable. "
-                "Do NOT use for library-only questions (use skaz_search), never send private notes, never retry a denial. "
+                "Do NOT use for library-only questions (use skaz_search), never send private "
+                "notes, never retry a denial. "
                 "Workflow: skaz_web_search -> skaz_web_read on returned URLs before citing.",
                 BrowserSearchArgs, run=self.search, timeout_s=None, untrusted_result=True,
             ),
             SkazTool(
                 WEB_READ_TOOL,
-                "Read visible text of an approved URL returned by skaz_web_search or skaz_science_search in this chat "
-                "(no second approval needed). Use AFTER search before claiming what a page says; continue with "
+                "Read visible text of an approved URL returned by skaz_web_search or "
+                "skaz_science_search in this chat "
+                "(no second approval needed). Use AFTER search before claiming what a page "
+                "says; continue with "
                 "snapshot_id + next_offset, use find to jump, or follow a numbered same-site link. "
-                "Do NOT pass arbitrary URLs not returned by search. Copy passages[].cite (⟦w:...⟧) after claims.",
+                "Do NOT pass arbitrary URLs not returned by search. Copy passages[].cite "
+                "(⟦w:...⟧) after claims.",
                 BrowserReadArgs, run=self.read, timeout_s=None, untrusted_result=True,
                 max_output_bytes=TEXT_MAX_OUTPUT_BYTES,
             ),

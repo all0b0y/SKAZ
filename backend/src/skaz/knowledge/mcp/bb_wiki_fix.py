@@ -55,7 +55,8 @@ class BbWikiFixes:
         with self._lock:
             self._references = {
                 key: value for key, value in self._references.items()
-                if value.chat_id != chat_id or (keep_request_id is not None and value.request_id == keep_request_id)
+                if value.chat_id != chat_id
+                or (keep_request_id is not None and value.request_id == keep_request_id)
             }
 
     def note(self, request: BbCompose, answers: tuple[Message, ...], selection: Selection) -> str | None:
@@ -142,8 +143,10 @@ class BbWikiFixes:
     def tool(self) -> SkazTool:
         return SkazTool(
             FIX_TOOL,
-            "ONLY call when the current user turn supplies a review_ref (the user marked an answer item as wrong). "
+            "ONLY call when the current user turn supplies a review_ref (the user marked an "
+            "answer item as wrong). "
             "Proposes a correction to a cited Wiki paragraph (waits for user Fix in Wiki click). "
-            "Do NOT call without a current-turn review_ref; call skaz_read_page first for exact block_id and text.",
+            "Do NOT call without a current-turn review_ref; call skaz_read_page first for "
+            "exact block_id and text.",
             BbFixArgs, run=self._propose, timeout_s=None,
         )

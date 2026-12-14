@@ -107,7 +107,9 @@ async def _waiting(
         if result.status == 401 or (post_authorize is not None and not await post_authorize()):
             identity = body.get("id") if isinstance(body, dict) else None
             if identity is not None:
-                denied = {"jsonrpc": "2.0", "id": identity, "error": {"code": -32001, "message": UNAUTHORIZED}}
+                denied = {
+                    "jsonrpc": "2.0", "id": identity, "error": {"code": -32001, "message": UNAUTHORIZED},
+                }
                 yield b"event: message\ndata: " + json.dumps(denied, ensure_ascii=False).encode() + b"\n\n"
             return
         yield b"event: message\ndata: " + json.dumps(body, ensure_ascii=False).encode() + b"\n\n"

@@ -434,7 +434,9 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
 
     # Per-turn compose carries only the brief reply check and never duplicates the user text or static rules.
     unique_msg = "UNIQUE_USER_TURN_TEXT_987654"
-    composed = (await _control(client, "compose", {**full_fields, "input": {"text": unique_msg}})).json()["text"]
+    composed = (
+        await _control(client, "compose", {**full_fields, "input": {"text": unique_msg}})
+    ).json()["text"]
     assert unique_msg not in composed
     assert "<role>" not in composed and "<tools>" not in composed and "<reply_check>" in composed
     assert composed.endswith("</reply_check>")
