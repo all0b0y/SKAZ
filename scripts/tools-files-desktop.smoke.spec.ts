@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import os from 'node:os';
 import path from 'node:path';
 import { launchIsolatedSmoke } from './isolatedSmoke';
+import { createSmokeLibrary } from './kb-onboarding';
 import type { KbToolsSettings } from '../frontend/src/api/kb/types.gen';
 import type {} from '../frontend/src/api/bridge';
 
@@ -27,12 +28,7 @@ test('desktop persists skill settings after restart and keeps a dropped SKILL.md
           if (status.phase === 'error') { throw new Error(status.detail); }
           return status.phase;
         }, { timeout: 45_000 }).toBe('ready');
-        if (first) {
-          const welcome = page.getByRole('dialog', { name: 'Welcome to SKAZ' });
-          for (const name of ['Next', 'Skip', 'Skip', 'Create library', 'Open SKAZ']) {
-            await welcome.getByRole('button', { name, exact: true }).click();
-          }
-        }
+        if (first) { await createSmokeLibrary(page); }
         await expect.poll(() => page.evaluate(() => window.skaz.bbStatus?.()), { timeout: 45_000 }).toEqual({ phase: 'ready' });
         const marker: unknown = JSON.parse(readFileSync(path.join(profile, 'bb', 'bb-app-runtime.json'), 'utf8'));
         if (!marker || typeof marker !== 'object' || !('serverUrl' in marker)
@@ -49,10 +45,20 @@ test('desktop persists skill settings after restart and keeps a dropped SKILL.md
         await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');
         const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
         await settings.getByRole('button', { name: 'Tools', exact: true }).click();
-        await expect(settings.getByRole('button', { name: 'Add MCP', exact: true })).toHaveCount(0);
-        await expect(settings.getByText('Set up new MCP servers in your agent’s configuration.', { exact: false })).toBeVisible();
-        await settings.getByRole('tab', { name: /^Skills/u }).click();
-        await expect(settings.getByRole('button', { name: 'Add skill', exact: true })).toHaveCount(0);
+        // Native setup can only add a checked source. Cancel both forms,
+        // then prove that dropping a local SKILL.md never invokes either path.
+        for (const skill of [false, true]) {
+          if (skill) { await settings.getByRole('tab', { name: /^Skills/u }).click(); }
+          await settings.getByRole('button', { name: skill ? 'Add skill' : 'Add MCP', exact: true }).click();
+          const form = page.getByRole('dialog', { name: skill ? 'Add a skill' : 'Add an MCP connection' });
+          const check = form.getByRole('button', { name: 'Check source' });
+          await expect(check).toBeDisabled();
+          await form.getByRole('textbox').fill('https://community.test/' + (skill ? 'SKILL.md' : 'mcp'));
+          await expect(check).toBeEnabled();
+          await expect(form.getByRole('button', { name: 'Add', exact: true })).toHaveCount(0);
+          await form.getByRole('button', { name: 'Cancel' }).click();
+          await expect(form).toHaveCount(0);
+        }
         const installed = settings.getByRole('group', { name: 'Humanizer', exact: true });
         const humanizer = installed.getByRole('switch', { name: 'Humanizer', exact: true });
         await expect(humanizer).toBeVisible();
@@ -74,14 +80,16 @@ test('desktop persists skill settings after restart and keeps a dropped SKILL.md
         if (!await chats.isVisible()) { await page.getByRole('button', { name: 'Chats', exact: true }).first().click(); }
         await chats.getByRole('button', { name: 'New chat', exact: true }).click();
         const chat = page.getByRole('region', { name: 'Chat', exact: true });
-        await expect(chat.getByRole('textbox', { name: 'Message' })).toBeVisible();
+        const editor = chat.getByRole('textbox', { name: 'Message' });
+        await expect(editor).toBeVisible();
         const file = path.join(profile, 'Documents', 'SKILL.md');
         const fixture = '---\nname: Lecture brief\ndescription: Summarize a lecture.\n---\nUse short paragraphs.\n';
         writeFileSync(file, fixture);
-        const box = await chat.getByRole('log', { name: 'Conversation' }).boundingBox();
+        await expect(chat.getByRole('log', { name: 'Conversation' })).toBeVisible();
+        const box = await editor.boundingBox();
         if (!box) { throw new Error('Chat drop surface is not visible'); }
         const drag = {
-          x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 3),
+          x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2),
           data: { items: [], files: [file], dragOperationsMask: 1 },
         };
         const cdp = await page.context().newCDPSession(page);
