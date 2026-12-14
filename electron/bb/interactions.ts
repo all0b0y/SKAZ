@@ -1,8 +1,8 @@
 import type {
   BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeApprovalKind,
-  BbNativeDecision, BbNativeInteraction, BbNativeQuestion, BbProductDecision, BbProductInteraction,
+  BbNativeDecision, BbNativeInteraction, BbNativeQuestion, BbProductDecision, BbProductInteraction, BbResolvedApproval,
 } from '../../frontend/src/api/bbCapabilities';
-import { keys, record, text } from './capabilityValues';
+import { count, keys, record, text } from './capabilityValues';
 import type { CapabilityObject, CapabilityValue } from './capabilityValues';
 import { readBbSkill, readBbSkills, setBbSkillEnabled } from './skills';
 import type { BbSkillPolicy, BbSkillSdk } from './skills';
@@ -24,6 +24,9 @@ export interface BbCapabilityBinding {
 
 export interface BbCapabilitySdk extends BbSkillSdk {
   threads: Parameters<typeof readBbUsage>[0] & {
+    events: {
+      list(input: { threadId: string; limit: number; order: 'asc'; types: ['system/interaction/lifecycle']; afterSeq?: number }): Promise<CapabilityValue>;
+    };
     interactions: {
       list(input: { threadId: string }): Promise<CapabilityValue>;
       get(input: NativeTarget): Promise<CapabilityValue>;
@@ -77,7 +80,12 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
   const op = input?.op;
   const base = ['op', 'chatId'];
   if (input && identity(chatId)) {
-    if (op === 'interactions.list' || op === 'usage.get' || op === 'artifacts.save' || op === 'skills.list' || op === 'product.list') {
+    if (op === 'interactions.list' && keys(input, [...base, 'afterSeq'])) {
+      if (input.afterSeq === undefined) { return { op, chatId }; }
+      const afterSeq = count(input.afterSeq);
+      if (afterSeq !== null) { return { op, chatId, afterSeq }; }
+    }
+    if (op === 'usage.get' || op === 'artifacts.save' || op === 'skills.list' || op === 'product.list') {
       if (keys(input, base)) {return { op, chatId };}
     }
     if (op === 'skills.get' || op === 'skills.setEnabled') {
@@ -177,6 +185,51 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNative
     messageId, itemId: text(subject?.itemId, 256) };
 }
 
+/** BB's stored provider events omit availableDecisions. They supply a read-only
+ * resolution, never the authority to resolve a request or to offer a button. */
+function resolvedApproval(event: CapabilityObject, binding: BbCapabilityBinding): BbResolvedApproval | null {
+  const row = record(record(event.data)?.interaction);
+  const origin = record(row?.origin);
+  const scope = record(event.scope);
+  if (!row || !identity(row.id) || row.status !== 'resolved' || origin?.kind !== 'provider'
+    || origin.providerId !== binding.providerId || (scope?.kind !== 'turn' && scope?.kind !== 'thread')) { return null; }
+  const turnId = scope.kind === 'turn' ? text(scope.turnId, 256) : null;
+  if (scope.kind === 'turn' && !turnId) { return null; }
+  const decision = record(row.resolution)?.decision;
+  const payload = record(row.payload);
+  const subject = record(payload?.subject);
+  const detail = subject && approvalDetail(subject);
+  if (payload?.kind !== 'approval' || !detail || !nativeDecision(decision)) { return null; }
+  return { decision, part: { kind: 'approval', id: row.id, ...detail, reason: text(payload.reason), decisions: [],
+    messageId: turnId ? `bb-turn:${turnId}` : null, itemId: text(subject?.itemId, 256) } };
+}
+
+/** interactions.list returns only pending/resolving rows. The server appends
+ * system/interaction/lifecycle atomically when the provider confirms a decision.
+ * Fetch only that event type and resume after the last observed sequence. */
+async function approvalHistory(sdk: BbCapabilitySdk, binding: BbCapabilityBinding, afterSeq = 0) {
+  const resolved = new Map<string, BbResolvedApproval>();
+  let throughSeq = afterSeq;
+  for (;;) {
+    const start = throughSeq;
+    const events = await sdk.threads.events.list({
+      threadId: binding.threadId, types: ['system/interaction/lifecycle'], order: 'asc', limit: 100,
+      ...(start > 0 && { afterSeq: start }),
+    });
+    if (!Array.isArray(events)) { break; }
+    for (const value of events) {
+      const event = record(value);
+      const seq = count(event?.seq);
+      if (event?.threadId !== binding.threadId || event.type !== 'system/interaction/lifecycle' || seq === null || seq <= start) { continue; }
+      throughSeq = Math.max(throughSeq, seq);
+      const approval = resolvedApproval(event, binding);
+      if (approval) { resolved.set(approval.part.id, approval); }
+    }
+    if (events.length < 100 || throughSeq === start) { break; }
+  }
+  return { resolved: [...resolved.values()].reverse(), throughSeq };
+}
+
 function resolveAnswers(questions: ReadonlyArray<BbNativeQuestion>, supplied: ReadonlyArray<BbNativeAnswer>): NativeResolution {
   for (const answer of supplied) {
     const q = questions.find((item) => item.id === answer.questionId);
@@ -223,9 +276,13 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
         await setBbSkillEnabled(sdk, binding, deps.skills, input.skillId, input.enabled);
         return { kind: 'ok' };
       case 'interactions.list': {
-        const rows = await sdk.threads.interactions.list({ threadId });
+        const [rows, history] = await Promise.all([
+          sdk.threads.interactions.list({ threadId }),
+          // History is optional. Keep pending actions available and retry on the next poll.
+          approvalHistory(sdk, binding, input.afterSeq).catch(() => undefined),
+        ]);
         if (!Array.isArray(rows)) {throw new Error('Invalid agent interactions.');}
-        return { kind: 'interactions', interactions: rows.flatMap((row) => normalizeNative(row, binding) ?? []) };
+        return { kind: 'interactions', interactions: rows.flatMap((row) => normalizeNative(row, binding) ?? []), ...history };
       }
       default: {
         const target = { threadId, interactionId: input.interactionId };

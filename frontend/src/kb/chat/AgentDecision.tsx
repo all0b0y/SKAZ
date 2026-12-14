@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
 import { m, useIsPresent } from 'motion/react';
 import type {
-  BbNativeApprovalKind, BbNativeDecision, BbNativeInteraction, BbProductDecision, BbProductInteraction,
+  BbNativeApprovalKind, BbNativeDecision, BbNativeInteraction, BbProductDecision, BbProductInteraction, BbResolvedApproval,
 } from '../../api/bbCapabilities';
 import { PaperIcon } from '../paper/Icon';
 import { useReducedMotion } from '../ui/motionLevel';
@@ -54,11 +54,7 @@ export function DecisionTag({ decision }: { decision: Decision }) {
   return <span className="call__tag" data-tone={decision === 'deny' ? 'danger' : 'ok'}>{labels[decision]}</span>;
 }
 
-export interface ResolvedApproval {
-  part: NativeApproval;
-  decision: BbNativeDecision;
-}
-export const BbToolApprovals = createContext<ReadonlyArray<ResolvedApproval>>([]);
+export const BbToolApprovals = createContext<ReadonlyArray<BbResolvedApproval>>([]);
 
 export function useBbToolApproval(messageId?: string, itemId?: string | null) {
   const approvals = useContext(BbToolApprovals);

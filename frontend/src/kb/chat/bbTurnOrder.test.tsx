@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { BbChatRequest, BbChatResponse } from '../../api/bbChat';
 import type { BbCapabilityRequest, BbCapabilityResponse, BbNativeInteraction, BbProductInteraction } from '../../api/bbCapabilities';
@@ -182,6 +182,51 @@ it('keeps an approved command on its exact step in the expanded, settled trace',
   expect(tag.closest('.call')?.nextElementSibling?.querySelector('code')).toHaveTextContent('$ python count.py');
 });
 
+it.each([['allow_once', 'Allowed once'], ['deny', 'Denied']] as const)(
+  'restores one %s tag on the exact work row after resetting the entire renderer', async (decision, label) => {
+    const part: Extract<BbNativeInteraction, { kind: 'approval' }> = { id: 'approve-run', kind: 'approval',
+      subject: 'command', detail: 'python count.py', reason: null, decisions: ['allow_once', 'deny'],
+      messageId: 'bb-turn:done', itemId: 'run' };
+    let recorded = false;
+    const bridge = async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+      if (request.op === 'interactions.list') {
+        return recorded ? { kind: 'interactions', interactions: [], resolved: [{ part: { ...part, decisions: [] }, decision }] }
+          : { kind: 'interactions', interactions: [part] };
+      }
+      if (request.op === 'interactions.resolve') {
+        recorded = request.decision === decision;
+        return { kind: 'ok' };
+      }
+      return { kind: 'product', interactions: [] };
+    };
+    await openReply(bridge);
+    const card = await screen.findByRole('group', { name: 'Run a command?' });
+    fireEvent.keyDown(card, { key: decision === 'deny' ? 'n' : 'Enter' });
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Run a command?' })).toBeNull());
+    expect(recorded).toBe(true);
+    cleanup();
+    await openReply(bridge);
+    fireEvent.click(await screen.findByRole('button', { name: /Worked.*2 steps/u }));
+    expect((await screen.findByText(label)).closest('.call')).toHaveTextContent('Ran a command');
+    expect(screen.getAllByText(label)).toHaveLength(1);
+    expect(screen.queryByRole('group', { name: 'Decision' })).toBeNull();
+  });
+
+it('keeps an unknown command untagged and renders only visible standalone decisions after a restart', async () => {
+  const plan: Extract<BbNativeInteraction, { kind: 'approval' }> = { id: 'plan', kind: 'approval',
+    subject: 'plan', detail: 'Steps', reason: null, decisions: [], messageId: null, itemId: null };
+  await openReply(async (request) => request.op === 'interactions.list'
+    ? { kind: 'interactions', interactions: [], resolved: [
+      { part: plan, decision: 'deny' },
+      { part: { ...plan, id: 'hidden', messageId: 'bb-turn:older' }, decision: 'allow_once' },
+    ] }
+    : { kind: 'product', interactions: [] });
+  expect((await screen.findByText('Denied')).closest('.ap53-done')).toHaveTextContent('Asked to approve the plan');
+  expect(screen.queryByText('Allowed once')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Worked.*2 steps/u }));
+  expect(screen.getByText('Ran a command').closest('.call')?.querySelector('.call__tag')).toBeNull();
+});
+
 it('keeps the confirmed native answer when BB removes its pending question', async () => {
   const question: BbNativeInteraction = { id: 'topic', kind: 'question', messageId: 'bb-turn:done', itemId: null,
     questions: [{ id: 'scope', prompt: 'Which scope?', multiSelect: false, allowFreeText: false, required: true,
@@ -235,7 +280,7 @@ it('shows loose product decisions, actual web links and the workspace action bel
   expect(bridge).toHaveBeenCalledWith({ op: 'product.decide', chatId, interactionId: edit.id, decision: 'allow_chat' });
   fireEvent.click(log.getByRole('button', { name: 'Undo' }));
   expect(await log.findByText('Undone')).toHaveClass('call__note');
-  const save = log.getByRole('button', { name: 'Save to library' });
+  const save = log.getByRole('button', { name: 'Save a copy…' });
   expect(save.closest('.x-note')?.querySelector('.x-note__k')).toHaveTextContent('Files');
   fireEvent.click(save);
   expect(bridge).toHaveBeenCalledWith({ op: 'artifacts.save', chatId });

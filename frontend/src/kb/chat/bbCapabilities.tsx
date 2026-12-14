@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { KbMessage } from '../../api/kb/types.gen';
 import type {
-  BbCapabilityRequest, BbNativeAnswer, BbNativeInteraction, BbProductDecision, BbProductInteraction,
+  BbCapabilityRequest, BbNativeAnswer, BbNativeInteraction, BbProductDecision, BbProductInteraction, BbResolvedApproval,
 } from '../../api/bbCapabilities';
 import { Button } from '../ui';
 import { useServices } from '../state/context';
@@ -11,7 +11,6 @@ import { searchRulesChanged } from '../searchRules/ChatSearchPanel';
 import { BbWebSearchApproval, BbWebSearchResult } from './webSearch';
 import { QuestionCard } from './QuestionBlock';
 import { AgentDecision, BbToolApprovals, DecisionRow } from './AgentDecision';
-import type { ResolvedApproval } from './AgentDecision';
 
 function WebNote({ part, allowedInChat }: { part: BbProductInteraction; allowedInChat: boolean }) {
   const [open, setOpen] = useState(false);
@@ -73,13 +72,19 @@ interface ResolvedQuestion {
   part: Extract<BbNativeInteraction, { kind: 'question' }>;
   answers: ReadonlyArray<BbNativeAnswer>;
 }
-type NativeResult = (ResolvedQuestion | ResolvedApproval) & { chatId: string };
+type NativeResult = (ResolvedQuestion | BbResolvedApproval) & { chatId: string };
+
+function mergeResults(previous: NativeResult[], chatId: string, received: ReadonlyArray<ResolvedQuestion | BbResolvedApproval>) {
+  const ids = new Set(received.map(({ part }) => part.id));
+  return [...received.map((r) => ({ ...r, chatId })), ...previous.filter((r) => r.chatId !== chatId || !ids.has(r.part.id))];
+}
 
 export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtifacts, agentName, children }: Props) {
   const { bridge: { bbCapability: call } } = useServices();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  // threads.interactions.list only returns pending requests. Keep confirmed replies in
-  // this view so arriving tool rows can take over their tags, even after a chat switch.
+  // Join the authoritative lifecycle history with immediate confirmations. The
+  // sequence belongs to this chat only and starts over on a renderer restart.
+  const through = useRef<{ chatId: string; seq: number } | null>(null);
   const [results, setResults] = useState<NativeResult[]>([]);
   const [chatGrants, setChatGrants] = useState<Set<string>>(() => new Set());
   const resolved = useMemo(() => results.filter((r) => r.chatId === chatId), [results, chatId]);
@@ -95,10 +100,16 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
       if (running) {return;}
       running = true;
       try {
+        const afterSeq = through.current?.chatId === chatId ? through.current.seq : undefined;
         const [native, product] = await Promise.allSettled([
-          call({ op: 'interactions.list', chatId }), call({ op: 'product.list', chatId }),
+          call({ op: 'interactions.list', chatId, ...(afterSeq !== undefined && { afterSeq }) }), call({ op: 'product.list', chatId }),
         ]);
         if (!current) {return;}
+        if (native.status === 'fulfilled' && native.value.kind === 'interactions') {
+          const { resolved: history, throughSeq } = native.value;
+          if (history?.length) { setResults((previous) => mergeResults(previous, chatId, history)); }
+          if (throughSeq !== undefined) { through.current = { chatId, seq: throughSeq }; }
+        }
         setSnapshot((previous) => ({
           chatId,
           native: native.status === 'fulfilled' && native.value.kind === 'interactions'
@@ -130,9 +141,9 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
         if (request.op === 'interactions.resolve' || request.op === 'interactions.answer') {
           const part = state?.native.find((item) => item.id === id);
           if (part?.kind === 'approval' && request.op === 'interactions.resolve') {
-            setResults((previous) => [{ chatId, part, decision: request.decision }, ...previous]);
+            setResults((previous) => mergeResults(previous, chatId, [{ part, decision: request.decision }]));
           } else if (part?.kind === 'question' && request.op === 'interactions.answer') {
-            setResults((previous) => [{ chatId, part, answers: request.answers }, ...previous]);
+            setResults((previous) => mergeResults(previous, chatId, [{ part, answers: request.answers }]));
           }
         }
         setRefresh((value) => value + 1);
@@ -147,7 +158,10 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
   // Move the sole actionable copy only when the exact anchor exists.
   const assistant = new Map(messages.filter(({ role }) => role === 'assistant').map((message) => [message.id, message]));
   const byId = new Map(resolved.map((r) => [r.part.id, r]));
-  const native = [...(state?.native ?? []).filter((part) => !byId.has(part.id)), ...resolved.map((r) => r.part)];
+  // Older turns can be paged out. Only truly thread-scoped history belongs under
+  // the last answer. A turn-scoped decision appears when its answer is loaded.
+  const visible = resolved.filter(({ part }) => !part.messageId || assistant.has(part.messageId));
+  const native = [...(state?.native ?? []).filter((part) => !byId.has(part.id)), ...visible.map((r) => r.part)];
   const anchors = native.map((part) => {
     const message = part.messageId ? assistant.get(part.messageId) : undefined;
     const itemId = message && part.itemId && message.parts.some((tool) => tool.type === 'tool' && tool.call_id === part.itemId)
@@ -248,7 +262,7 @@ export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtif
         <div className="x-note__l">
           <span className="x-note__k">Files</span><span>Choose a result from the agent’s workspace</span>
           <button type="button" className="x-note__a" disabled={busy !== null}
-            onClick={() => void act('workspace-artifact', { op: 'artifacts.save', chatId })}>Save to library</button>
+            onClick={() => void act('workspace-artifact', { op: 'artifacts.save', chatId })}>Save a copy…</button>
         </div>
       </div>}
       {error?.chatId === chatId && !pending.some((part) => part.id === error.id)

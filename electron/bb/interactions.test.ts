@@ -47,6 +47,80 @@ function setup(payload: CapabilityValue) {
   return { sdk, interactions, call, setHumanizerEnabled };
 }
 
+describe('BB interaction history', () => {
+  const subject = { kind: 'command', itemId: 'item-cmd', command: 'python count.py', cwd: '/reviews' };
+  const payload = { kind: 'approval', subject, reason: 'Count reviews' };
+  const lifecycle = {
+    id: 'event-id', type: 'system/interaction/lifecycle', seq: 42, threadId, createdAt: 1000,
+    scope: { kind: 'turn', turnId: nativeFields.turnId },
+    data: { interaction: {
+      id: interactionId, status: 'resolved', origin: { kind: 'provider', providerId, providerRequestId: 'request' },
+      payload, statusReason: null, resolution: { decision: 'deny' },
+    } },
+  };
+
+  it.each(['allow_once', 'deny'] as const)('recovers %s after restarting with only the stored BB event', async (decision) => {
+    const request = { ...nativeFields, payload: { ...payload, availableDecisions: ['allow_once', 'deny'] } };
+    const before = setup(request);
+    expect(await before.call({ op: 'interactions.resolve', chatId, interactionId, decision })).toEqual({ kind: 'ok' });
+    const resolution = before.interactions.resolve.mock.calls[0]![0].resolution;
+    // Create a new handler and SDK. BB lists no pending requests after this decision.
+    const after = setup({ ...request, status: 'resolved', resolution });
+    after.interactions.list.mockResolvedValue([]);
+    after.sdk.threads.events.list = async (query) => {
+      expect(query).toEqual({ threadId, types: ['system/interaction/lifecycle'], order: 'asc', limit: 100 });
+      return [{ ...lifecycle, data: { interaction: { ...lifecycle.data.interaction, resolution } } }];
+    };
+    expect(await after.call({ op: 'interactions.list', chatId })).toMatchObject({
+      kind: 'interactions', interactions: [], throughSeq: 42,
+      resolved: [{ decision, part: { kind: 'approval', subject: 'command', detail: subject.command,
+        messageId: 'bb-turn:turn-exact', itemId: 'item-cmd', decisions: [], id: interactionId } }],
+    });
+    await expect(after.call({ op: 'interactions.resolve', chatId, interactionId, decision })).rejects.toThrow('no longer available');
+    expect(after.interactions.resolve).not.toHaveBeenCalled();
+  });
+
+  it('does not infer decisions, import another thread or provider, or revive a pending event', async () => {
+    const { sdk, call } = setup(null);
+    const entry = lifecycle.data.interaction;
+    sdk.threads.events.list = async () => [
+      { ...lifecycle, threadId: 'other' },
+      { ...lifecycle, data: { interaction: { ...entry, origin: { kind: 'provider', providerId: 'other' } } } },
+      { ...lifecycle, data: { interaction: { ...entry, status: 'resolving' } } },
+      { ...lifecycle, data: { interaction: { ...entry, status: 'interrupted' } } },
+      { ...lifecycle, data: { interaction: { ...entry, status: 'pending' } } },
+      { ...lifecycle, data: { interaction: { ...entry, resolution: null } } },
+      { ...lifecycle, data: { interaction: { ...entry, resolution: { decision: 'allow_for_session' } } } },
+      { ...lifecycle, data: { interaction: { ...entry, resolution: { decision: 'unknown' } } } },
+    ];
+    expect(await call({ op: 'interactions.list', chatId })).toMatchObject({ interactions: [], resolved: [] });
+  });
+
+  it('advances by sequence, deduplicates events and restores a standalone decision without a tool id', async () => {
+    const { sdk, call } = setup(null);
+    const loose = { ...lifecycle, scope: { kind: 'thread' }, data: { interaction: { ...lifecycle.data.interaction,
+      payload: { kind: 'approval', subject: { kind: 'plan', plan: 'Read' } } } } };
+    const cursors: Array<number | undefined> = [];
+    sdk.threads.events.list = async (query) => {
+      const after = 'afterSeq' in query ? query.afterSeq : undefined;
+      cursors.push(after);
+      if (after === 50) { return Array.from({ length: 100 }, (_, i) => ({ ...loose, seq: i + 51 })); }
+      return [{ ...loose, seq: 151 }];
+    };
+    expect(await call({ op: 'interactions.list', chatId, afterSeq: 50 })).toMatchObject({
+      interactions: [], throughSeq: 151, resolved: [{ decision: 'deny', part: { messageId: null, itemId: null, subject: 'plan' } }],
+    });
+    expect(cursors).toEqual([50, 150]);
+    await expect(call({ op: 'interactions.list', chatId, afterSeq: -1 })).rejects.toThrow();
+  });
+
+  it('does not lose a pending approval when history is temporarily unavailable', async () => {
+    const { sdk, call } = setup({ ...nativeFields, payload: { ...payload, availableDecisions: ['deny'] } });
+    sdk.threads.events.list = async () => { throw new Error('Offline'); };
+    expect(await call({ op: 'interactions.list', chatId })).toMatchObject({ interactions: [{ id: interactionId, decisions: ['deny'] }] });
+  });
+});
+
 describe('BB chat controls', () => {
   it('uses the current native binding and sends only an explicitly advertised decision', async () => {
     const payload = { ...nativeFields, payload: { kind: 'approval',

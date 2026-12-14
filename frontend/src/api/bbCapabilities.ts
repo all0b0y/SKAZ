@@ -24,6 +24,12 @@ export type BbNativeInteraction = { messageId: string | null; itemId: string | n
     reason: string | null; note?: string; decisions: ReadonlyArray<BbNativeDecision> }
   | { kind: 'question'; id: string; questions: ReadonlyArray<BbNativeQuestion> });
 
+/** An observed native decision, never a pending or actionable request. */
+export interface BbResolvedApproval {
+  part: Extract<BbNativeInteraction, { kind: 'approval' }>;
+  decision: BbNativeDecision;
+}
+
 export interface BbTokenCounts {
   input: number | null;
   output: number | null;
@@ -68,7 +74,7 @@ export interface BbProductInteraction {
 }
 
 export type BbCapabilityRequest =
-  | { op: 'interactions.list'; chatId: string }
+  | { op: 'interactions.list'; chatId: string; afterSeq?: number }
   | { op: 'interactions.resolve'; chatId: string; interactionId: string; decision: BbNativeDecision }
   | { op: 'interactions.answer'; chatId: string; interactionId: string; answers: ReadonlyArray<BbNativeAnswer> }
   | { op: 'usage.get'; chatId: string }
@@ -81,7 +87,8 @@ export type BbCapabilityRequest =
   | { op: 'product.undo'; chatId: string; interactionId: string };
 
 export type BbCapabilityResponse =
-  | { kind: 'interactions'; interactions: ReadonlyArray<BbNativeInteraction> }
+  | { kind: 'interactions'; interactions: ReadonlyArray<BbNativeInteraction>;
+      resolved?: ReadonlyArray<BbResolvedApproval>; throughSeq?: number }
   | { kind: 'usage'; usage: BbUsage }
   | { kind: 'skills'; skills: ReadonlyArray<BbSkill> }
   | { kind: 'skill'; content: string }
