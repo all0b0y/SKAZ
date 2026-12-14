@@ -53,7 +53,7 @@ describe('Feedback motion with reduced motion', () => {
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
     const centre = screen.getByRole('region', { name: 'Chat' });
     const answer = await within(centre).findByRole('article', { name: 'Answer' });
-    await user.click(within(answer).getByRole('button', { name: 'Copy' }));
+    await user.click(within(answer).getByRole('button', { name: 'Copy answer' }));
     expect(await within(answer).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
     await user.click(within(answer).getByRole('button', { name: 'Retry' }));
     const question = within(centre).getAllByRole('article', { name: 'Your question' })[0]!;

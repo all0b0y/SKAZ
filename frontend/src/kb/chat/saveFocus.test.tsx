@@ -31,7 +31,7 @@ it.each(['cancel', 'refuse', 'save', 'move focus'] as const)(
     const cancel = answer.getByRole('button', { name: 'Cancel wiki shaping' });
     expect(cancel).toHaveFocus();
     expect(answer.getByRole('button', { name: 'Shaping for wiki…' })).toHaveAttribute('aria-busy', 'true');
-    const elsewhere = answer.getByRole('button', { name: 'Copy' });
+    const elsewhere = answer.getByRole('button', { name: 'Copy answer' });
     if (outcome === 'move focus') { act(() => elsewhere.focus()); }
     if (outcome === 'cancel') { await user.keyboard('{Enter}'); }
     else { await act(async () => release()); }

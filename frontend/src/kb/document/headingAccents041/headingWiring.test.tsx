@@ -158,7 +158,7 @@ describe('G1: the main headings of a chat answer', () => {
     renderKb({ world: stoppedChatWorld(opener) });
     await user.click(await screen.findByRole('button', { name: /Stopped mid-heading/ }));
     // The stop is settled in the conversation, so the incomplete opener is its final state.
-    expect(await screen.findByText('Stopped. The question is kept — you can regenerate the answer.'))
+    expect(await screen.findByText('Stopped — the answer above is partial.'))
       .toBeInTheDocument();
     const answer = screen.getByRole('article', { name: 'Answer' });
     const main = within(answer).getByRole('heading', { level: 3, name: 'Atomicity and rollback' });
@@ -168,7 +168,7 @@ describe('G1: the main headings of a chat answer', () => {
     // The bare opener the answer stopped at has no heading words (or empty heading to navigate to).
     expect(within(answer).queryAllByRole('heading')).toHaveLength(1);
     expect(answer.querySelectorAll('.kb-ham')).toHaveLength(1);
-    await user.click(within(answer).getByRole('button', { name: 'Copy' }));
+    await user.click(within(answer).getByRole('button', { name: 'Copy answer' }));
     expect(await navigator.clipboard.readText()).toBe(STOPPED_REPLY.slice(0, -1) + opener);
   });
 });

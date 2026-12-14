@@ -27,6 +27,28 @@ async function closeReader(user: ReturnType<typeof userEvent.setup>) {
   expect(screen.queryByRole('complementary', { name: 'Document' })).toBeNull();
 }
 
+it('[feature:chat.copy] copies the answer or exact source quote and hands it to the normal message field', async () => {
+  const user = userEvent.setup();
+  const { fake } = renderKb({ world: chatWorld() });
+  await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+  await user.click(await chat().findByRole('button', { name: 'Copy answer' }));
+  expect(await navigator.clipboard.readText()).toContain('Cross-entropy');
+  const source = (await chat().findAllByRole('button', { name: sourceName }))[0]!;
+  await openFromChat(user, source);
+  await user.click(reader().getByRole('button', { name: 'Copy quote' }));
+  const quote = 'This is Shannon entropy applied to the model’s error.';
+  expect(await navigator.clipboard.readText()).toBe(quote);
+  await user.click(reader().getByRole('button', { name: 'Ask about this' }));
+  expect(screen.queryByRole('complementary', { name: 'Document' })).toBeNull();
+  await user.click(chat().getByRole('textbox', { name: 'Message' }));
+  await user.keyboard('Why?{Enter}');
+  await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+    method: 'POST', path: '/kb/chats/c1/messages', body: expect.objectContaining({
+      quotes: [expect.objectContaining({ source: 'material', id: 'm5', seg: 3, text: quote })],
+    }),
+  })));
+});
+
 it('returns keyboard focus to the original chat citation after closing the expanded reader', async () => {
   const user = userEvent.setup();
   renderKb({ world: chatWorld() });

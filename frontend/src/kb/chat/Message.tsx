@@ -346,7 +346,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
       {message.state === 'cancelled' && <p className="kb-msg__note">Stopped — the answer above is partial.</p>}
       {(message.state === 'done' || message.state === 'cancelled') && (
         <div className="kb-msg__actions" role="group" aria-label="Answer actions">
-          <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy'} size="sm"
+          <IconButton icon={copied ? 'check' : 'copy'} iconPlay={copyPlay} label={copied ? 'Copied' : 'Copy answer'} size="sm"
             onClick={() => { void copyAnswer(); }} />
           {actions.onRegenerate && <IconButton icon="retry" iconPlay={regenPlay} label="Retry" size="sm" disabled={!!actions.busy}
             onClick={() => { replayRegen(); actions.onRegenerate?.(); }} />}

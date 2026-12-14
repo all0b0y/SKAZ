@@ -69,7 +69,7 @@ const unread = (r: Awaited<ReturnType<typeof loaded>>, n: number) => act(() => {
 describe('Feedback motion of the six buttons', () => {
   it('copy: the ✓ that replaces Copy draws itself once per click; hovering moves nothing', async () => {
     const { user, answer } = await openC1();
-    const copy = within(answer).getByRole('button', { name: 'Copy' });
+    const copy = within(answer).getByRole('button', { name: 'Copy answer' });
     await user.hover(copy);
     await user.hover(within(answer).getByRole('button', { name: 'Retry' }));
     expect(iconPlays).toEqual([]);
@@ -93,7 +93,7 @@ describe('Feedback motion of the six buttons', () => {
   it('your message: Copy draws the ✓, Resend plays the arrow — one each', async () => {
     const { user, question } = await openC1();
     const row = within(question).getByRole('group', { name: 'Message actions' });
-    await user.click(within(row).getByRole('button', { name: 'Copy' }));
+    await user.click(within(row).getByRole('button', { name: 'Copy question' }));
     await waitFor(() => expect(iconPlays).toEqual(['check']));
     await user.click(within(row).getByRole('button', { name: 'Resend' }));
     expect(iconPlays).toEqual(['check', 'retry']);

@@ -39,11 +39,11 @@ describe('Your message: Copy · Edit · Resend', () => {
     expect(editor).toHaveTextContent('PRIVATE DRAFT');
   });
 
-  it('has a row of actions named “Message actions”; Copy copies the typed text and says Copied', async () => {
+  it('[feature:chat.copy] has a row of actions named “Message actions”; Copy copies the typed text and says Copied', async () => {
     const { user, question } = await openC1();
     const row = within(question).getByRole('group', { name: 'Message actions' });
-    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Copy', 'Edit question', 'Resend']);
-    await user.click(within(row).getByRole('button', { name: 'Copy' }));
+    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Copy question', 'Edit question', 'Resend']);
+    await user.click(within(row).getByRole('button', { name: 'Copy question' }));
     expect(await navigator.clipboard.readText()).toBe(QUESTION);
     expect(within(row).getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
@@ -132,7 +132,7 @@ describe('Your message: Copy · Edit · Resend', () => {
     await waitFor(() => expect(within(row).getByRole('button', { name: 'Edit question' })).toHaveAttribute('aria-disabled', 'true'));
     expect(within(row).getByRole('button', { name: 'Resend' })).toHaveAttribute('aria-disabled', 'true');
     expect(within(row).getByRole('button', { name: 'Edit question' })).toHaveAccessibleDescription('Available when the answer is finished');
-    expect(within(row).getByRole('button', { name: 'Copy' })).toBeEnabled();
+    expect(within(row).getByRole('button', { name: 'Copy question' })).toBeEnabled();
     // Pressing a waiting Edit opens nothing.
     await user.click(within(row).getByRole('button', { name: 'Edit question' }));
     expect(within(question).queryByRole('textbox')).not.toBeInTheDocument();

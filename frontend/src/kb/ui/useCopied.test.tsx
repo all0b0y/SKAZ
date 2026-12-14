@@ -42,9 +42,9 @@ describe('useCopied — «Copied» is a moment, not a state', () => {
     renderKb({ world: chatWorld() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Why is there a logarithm/ }));
     const answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
-    await user.click(within(answer).getByRole('button', { name: 'Copy' }));
+    await user.click(within(answer).getByRole('button', { name: 'Copy answer' }));
     expect(await within(answer).findByRole('button', { name: 'Copied' })).toBeInTheDocument();
-    expect(await within(answer).findByRole('button', { name: 'Copy' }, { timeout: COPIED_MS + 1500 })).toBeInTheDocument();
+    expect(await within(answer).findByRole('button', { name: 'Copy answer' }, { timeout: COPIED_MS + 1500 })).toBeInTheDocument();
     expect(within(answer).queryByRole('button', { name: 'Copied' })).toBeNull();
   });
 });

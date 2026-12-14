@@ -439,6 +439,7 @@
   background: var(--kb-bg);
   container-type: inline-size;
 }
+.kb-passage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--kb-sp-8); margin-block: var(--kb-sp-14); }
 .kb-chat-queue, .kb-queue-hint {
   width: min(calc(100% - 48px), 44rem);
   margin: 0 auto 8px;
