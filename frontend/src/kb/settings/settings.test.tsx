@@ -11,6 +11,25 @@ const openWithShortcut = async () => {
 };
 
 describe('Settings window', () => {
+  it('[feature:settings.general] previews both themes and saves changes to the daily card allowance', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb();
+    const dialog = within(await openWithShortcut());
+    await user.click(dialog.getByRole('button', { name: 'Appearance' }));
+    const base = within(dialog.getByRole('radiogroup', { name: 'Base' }));
+    const paper = base.getByRole('radio', { name: 'Paper' });
+    expect(paper.querySelector('.kb-swatch--base')).toHaveAttribute('data-base', 'paper');
+    await user.click(paper);
+    expect(storedPrefs()).toMatchObject({ base: 'paper' });
+    await user.click(dialog.getByRole('button', { name: /^Wiki/ }));
+    const field = await dialog.findByRole('spinbutton', { name: 'New cards per day' });
+    await waitFor(() => expect(field).toHaveValue(20));
+    await user.click(dialog.getByRole('button', { name: 'Fewer' }));
+    await waitFor(() => expect(fake.world.studyNewPerDay).toBe(15));
+    await user.click(dialog.getByRole('button', { name: 'More' }));
+    await waitFor(() => expect(fake.world.studyNewPerDay).toBe(20));
+  });
+
   it('⌘, and the gear open it; groups and sections follow the agreed structure', async () => {
     const user = userEvent.setup();
     renderKb();

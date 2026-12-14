@@ -5,10 +5,7 @@ import type { AccentPref, BasePref, DensityPref, MotionPref, SoundsPref } from '
 import { DEFAULT_PREFS } from '../state/prefs';
 import type { TextSize } from '../state/prefs';
 
-/**
- * Settings → Appearance (DESIGN-SYSTEM.md, decision 9): presets on top, drawn with the real tokens
- * of their base and accent (`data-kb-scope`), knobs below. Everything applies at once, no Save.
- */
+/** Both swatches and presets use the app's live theme tokens. */
 
 export function PresetGallery() {
   const { prefs } = useServices();
@@ -52,14 +49,19 @@ export function PresetGallery() {
 export function BaseRow() {
   const { prefs } = useServices();
   const value = usePrefs((s) => s.base);
-  return <Segmented<BasePref> label="Base" size="sm" value={value} onChange={(v) => prefs.getState().set({ base: v })} options={BASES} />;
+  return <Segmented<BasePref> label="Base" size="sm" value={value} onChange={(v) => prefs.getState().set({ base: v })} options={BASES.map((base) => ({
+    value: base.value, name: base.label, label: <>
+      <span className="kb-swatch kb-swatch--base" data-kb-scope="" data-base={base.value} aria-hidden="true" />
+      <small>{base.label}</small>
+    </>,
+  }))} />;
 }
 
 export function TextSizeRow({ field, label }: { field: 'textSize' | 'chatTextSize'; label: string }) {
   const { prefs } = useServices();
   const value = usePrefs((s) => s[field]);
   return <Segmented<TextSize> label={label} value={value} size="sm" onChange={(v) => prefs.getState().set({ [field]: v })}
-    options={[{ value: 's', label: 'S', name: 'Small' }, { value: 'm', label: 'M', name: 'Medium' }, { value: 'l', label: 'L', name: 'Large' }]} />;
+    options={[{ value: 's', label: 'Small' }, { value: 'm', label: 'Medium' }, { value: 'l', label: 'Large' }]} />;
 }
 
 export function AccentRow() {
@@ -69,7 +71,10 @@ export function AccentRow() {
     <Segmented<AccentPref> label="Accent" size="sm" value={value} onChange={(v) => prefs.getState().set({ accent: v })}
       options={ACCENTS.map((a) => ({
         value: a.value, name: a.label,
-        label: <span className="kb-swatch" data-kb-scope="" data-accent={a.value} aria-hidden="true" />,
+        label: <>
+          <span className="kb-swatch" data-kb-scope="" data-accent={a.value} aria-hidden="true" />
+          <small>{a.label}</small>
+        </>,
       }))} />
   );
 }

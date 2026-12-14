@@ -18,11 +18,6 @@ import { LANGUAGES, languageName } from './Languages';
 import { StippleStrip } from '../fx/stipple/StippleStrip';
 import { modelName } from '../composer/modelCatalog';
 
-/** Visible, honest "not here yet" (no dummy buttons). */
-export function NotYet({ text = 'Not connected yet' }: { text?: string }) {
-  return <span className="kb-pending"><Icon name="error" size={13} />{text}</span>;
-}
-
 function Failed({ error, retry }: { error: string; retry: () => void }) {
   return (
     <span className="kb-inline-error kb-inline-error--flat kb-srow__fail" role="alert">

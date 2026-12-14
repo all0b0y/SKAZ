@@ -8,7 +8,7 @@ import type { ThemePref } from '../state/prefs';
 import { useProblems } from '../shell/problems';
 import {
   AgentRow, AsrRow, BackgroundLinksRow, ChatModelRow, DecisionsRow, DefaultAgentRow, FindLinksNowRow, HealthPlates, KeyRow,
-  Licenses, LocalDecisionsRow, LocalWhisperRow, NotYet, PrivacyRow, SkillEngineRow, SkillSwitchRow, SonioxConsentRow,
+  Licenses, LocalDecisionsRow, LocalWhisperRow, PrivacyRow, SkillEngineRow, SkillSwitchRow, SonioxConsentRow,
   SpeechLanguagesRow, SpeechModelRow,
   TranslationRow, VersionRow,
   WikiLanguageRow, WikiModelNote, WikiModelRow, WikiSwitchRow,
@@ -38,10 +38,7 @@ import { useSearchSettings } from '../searchRules/sites';
 import { AccentRow, BaseRow, DensityRow, MotionRow, PresetGallery, SoundsRow, TextSizeRow } from './Appearance';
 import { OpenAlexKeyRow, ScienceJournalRow, ScienceSwitchRow, WeeklyCheckRow } from './SearchSection';
 
-/**
- * The control of one settings row: live backend data where the route exists (S3/W2/B7 via
- * `LiveRows`), an honest "Not connected yet" where it does not — never a dummy button.
- */
+/** Search and section browsing always render the same live control. */
 function RowControl({ row }: { row: RowDef }) {
   const { prefs } = useServices();
   const theme = usePrefs((s) => s.theme);
@@ -150,7 +147,7 @@ function RowControl({ row }: { row: RowDef }) {
         </a>
       );
     default:
-      return <NotYet />;
+      throw new Error(`Missing control for setting ${row.id}`);
   }
 }
 
@@ -271,17 +268,18 @@ function SectionBody({ section }: { section: SettingsSection }) {
       {section === 'storage' && <StorageBanner />}
       <HealthPlates section={section} />
       {section === 'me' && <MeIntro />}
-      {section === 'look' && <PresetGallery />}
+      {section === 'look' && <p className="kb-settings__intro">Applies right away. Try it: the whole app is the preview.</p>}
       {groupsOf(rows).map((g, i) => (
         <section key={`${g.title}-${i}`} className="kb-sgroup" aria-label={g.title || undefined}>
           {g.title && <h4 className="kb-sgroup__title">{g.title}</h4>}
           {section === 'conn' && g.title === 'Agent' && <AgentSetupHint />}
-          {g.rows.map((row) => <Row key={row.id} row={row} />)}
+          <div className="kb-settings__rows">{g.rows.map((row) => <Row key={row.id} row={row} />)}</div>
         </section>
       ))}
       {section === 'models' && (
         <p className="kb-snote"><Icon name="warning" size={14} />If the chosen model is unavailable, SKAZ says so and never switches to another on its own.</p>
       )}
+      {section === 'look' && <PresetGallery />}
       {section === 'about' && <Licenses />}
       {section === 'me' && <MeSkills />}
       {section === 'me' && <MeStorageNote />}
@@ -289,7 +287,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
   );
 }
 
-/** Settings window (decision 30): modal over the app, ⌘, opens it; flat list layout (decision 31). */
+/** A modal sheet keeps the invoking view mounted and returns focus on close. */
 export function SettingsModal() {
   const open = useUi((s) => s.settingsOpen);
   const section = useUi((s) => s.settingsSection);
@@ -333,7 +331,7 @@ export function SettingsModal() {
               id="kb-settings-search"
               ref={searchRef}
               type="search"
-              placeholder="Find a setting"
+              placeholder="Search settings"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -381,7 +379,7 @@ export function SettingsModal() {
             </Fragment>
           ))}
         </nav>
-        <div className="kb-settings__content">
+        <div className="kb-settings__content" key={results ? 'search' : section}>
           {results ? (
             <>
               <h3 className="kb-settings__title">Search</h3>

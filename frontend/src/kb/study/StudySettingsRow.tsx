@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { errorText } from '../api/client';
+import { Button } from '../ui';
 import { useServices } from '../state/context';
 import { studyApi } from './api';
 
@@ -8,6 +9,7 @@ export function NewCardsRow({ label }: { label: string }) {
   const { client } = useServices();
   const [value, setValue] = useState<string>('');
   const [saved, setSaved] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -15,13 +17,15 @@ export function NewCardsRow({ label }: { label: string }) {
       (error_: unknown) => { if (live) { setError(errorText(error_)); } });
     return () => { live = false; };
   }, [client]);
-  const save = async () => {
+  const save = async (value: string) => {
+    if (saving) { return; }
     const n = Number(value);
     if (!/^\d{1,4}$/.test(value.trim()) || !Number.isInteger(n)) {
       setError('A whole number from 0 to 9999.');
       return;
     }
     if (n === saved) { setError(null); return; }
+    setSaving(true);
     try {
       const s = await studyApi.setSettings(client, n);
       setSaved(s.new_per_day);
@@ -29,13 +33,28 @@ export function NewCardsRow({ label }: { label: string }) {
       setError(null);
     } catch (error_) {
       setError(errorText(error_));
+    } finally {
+      setSaving(false);
     }
+  };
+  const step = (delta: number) => {
+    if (saved === null) { return; }
+    const current = /^\d{1,4}$/.test(value) ? Number(value) : saved;
+    const next = String(Math.max(0, Math.min(9999, current + delta)));
+    setValue(next);
+    void save(next);
   };
   return (
     <>
-      <span className={`kb-field__box kb-st-num${error ? ' has-error' : ''}`}><input className="kb-field__input" type="number" inputMode="numeric" min={0} max={9999} aria-label={label}
-        value={value} disabled={saved === null && !error} onChange={(e) => setValue(e.target.value)}
-        onBlur={() => void save()} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(); } }} /></span>
+      <div className="kb-card-limit">
+        <Button size="sm" aria-label="Fewer" disabled={saved === null || saving || value === '0'}
+          onMouseDown={(e) => e.preventDefault()} onClick={() => step(-5)}>−</Button>
+        <span className={`kb-field__box kb-st-num${error ? ' has-error' : ''}`}><input className="kb-field__input" type="number" inputMode="numeric" min={0} max={9999} aria-label={label}
+          value={value} readOnly={saving} disabled={saved === null && !error} onChange={(e) => setValue(e.target.value)}
+          onBlur={() => void save(value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void save(value); } }} /></span>
+        <Button size="sm" aria-label="More" disabled={saved === null || saving || value === '9999'}
+          onMouseDown={(e) => e.preventDefault()} onClick={() => step(5)}>+</Button>
+      </div>
       {error && <span className="kb-inline-error" role="alert">{error}</span>}
     </>
   );
