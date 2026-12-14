@@ -116,28 +116,18 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
         # N7: only what both the approval snapshot and current live rules allow ever reaches the agent
         # or card storage — never «no rules» when recording failed (M-2).
         after_live = await live_rules()
-        if after_live is not None and after_live.only_empty:
-            links_for_record = ()
-        elif after_live is not None:
-            links_for_record = screen(links, after_live).kept
-        else:
-            links_for_record = links
         if verdict.search_id:
-            saved = await gate.results(verdict.search_id, links_for_record, is_error=bool(outcome.error))
+            saved = await gate.results(verdict.search_id, links, is_error=bool(outcome.error),
+                                       live=after_live)
             if saved is None:
                 latest = await disk_call(broker.store.get, verdict.search_id)
                 if latest is not None and latest.execution == "stopped":
                     return {"status": "cancelled", "message": CANCELLED}
         if await disk_call(runs, ref.run_id) != ref:
             return {"status": "cancelled", "message": CANCELLED}
-        screened_snapshot = screen(links, snapshot_rules)
-        if after_live is not None and after_live.only_empty:
-            kept = ()
-        elif after_live is not None:
-            kept = screen(screened_snapshot.kept, after_live).kept
-        else:
-            kept = screened_snapshot.kept
-        hidden_count = len(links) - len(kept)
+        screened = screen(links, snapshot_rules, after_live)
+        kept = screened.kept
+        hidden_count = screened.hidden_count
         if outcome.error:
             return {"status": "error", "reason": outcome.error}
         payload: dict[str, Any] = {

@@ -285,16 +285,18 @@ class Screened:
         return sum(count for _, count in self.hidden)
 
 
-def screen(links: Sequence[WebLink], rules: ActiveRules | None) -> Screened:
+def screen(links: Sequence[WebLink], rules: ActiveRules | None,
+           live: ActiveRules | None = None) -> Screened:
     """Drop links to Never sites and, with «only these sites», links outside the list."""
-    if rules is None:
+    checks = [r for r in (rules, live) if r is not None]
+    if not checks:
         return Screened(tuple(links), ())
     kept: list[WebLink] = []
     hidden: dict[str, int] = {}
     for link in links:
         host = host_of(link.url)
-        if (rules.only_empty or (not host and rules.hard) or covered(host, rules.never)
-                or (rules.only and not covered(host, rules.only))):
+        if any(rule.only_empty or (not host and rule.hard) or covered(host, rule.never)
+               or (rule.only and not covered(host, rule.only)) for rule in checks):
             site = host.removeprefix("www.") or "?"
             hidden[site] = hidden.get(site, 0) + 1
             continue

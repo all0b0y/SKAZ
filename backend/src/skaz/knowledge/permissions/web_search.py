@@ -476,13 +476,13 @@ class WebSearchBroker:
             return updated
 
     async def record_links(self, search_id: str, links: Sequence[WebLink], *,
-                           is_error: bool = False) -> WebSearchRecord | None:
+                           is_error: bool = False, live: ActiveRules | None = None) -> WebSearchRecord | None:
         """An observed result, including zero links; never infer completion from permission."""
         async with self._execution_lock:
             record = await disk_call(self.store.get, search_id)
             if record is None or record.status != "allowed" or record.execution not in (None, "running"):
                 return None
-            screened = screen(clean_links(links), record.rules)
+            screened = screen(clean_links(links), record.rules, live)
             started = self._started.get(search_id)
             duration = max(0, round((self._monotonic() - started) * 1000)) if started is not None else None
             updated = await disk_call(self.store.update, search_id, expect=("allowed",),
@@ -526,6 +526,6 @@ class ChatWebGate:
         return await self.broker.started(search_id)
 
     async def results(self, search_id: str, links: Sequence[WebLink], *,
-                      is_error: bool = False) -> WebSearchRecord | None:
+                      is_error: bool = False, live: ActiveRules | None = None) -> WebSearchRecord | None:
         """Record the observed outcome, retaining only the links the user's rules allow (N7)."""
-        return await self.broker.record_links(search_id, links, is_error=is_error)
+        return await self.broker.record_links(search_id, links, is_error=is_error, live=live)
