@@ -79,7 +79,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/answer-frames$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/frames\/[^/]+\/pin$/ },
-  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/save$/ },
+  { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/(?:save|branch)$/ },
   // P2: «Fix in wiki» under an answer — the agent's checked proposal, written as the user's edit.
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/wiki-fixes\/[^/]+\/apply$/ },
   { method: 'POST', pattern: /^\/kb\/chats\/[^/]+\/(?:save|read|archive|restore)$/ },

@@ -88,13 +88,14 @@ interface Props {
   cursor: number | string | null;
   messages: ReadonlyArray<KbMessage>;
   children: (panel: ReactNode) => ReactNode;
+  onBranch?: () => void;
   onUseSkill?: (command: string) => void;
   hasWorkspaceArtifacts?: boolean;
 }
 
 type Snapshot = { chatId: string; native: ReadonlyArray<BbNativeInteraction>; product: ReadonlyArray<BbProductInteraction> };
 
-export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWorkspaceArtifacts, children }: Props) {
+export function BbChatCapabilities({ chatId, cursor, messages, onBranch, onUseSkill, hasWorkspaceArtifacts, children }: Props) {
   const { bridge: { bbCapability: call } } = useServices();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -249,6 +250,9 @@ export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWo
       <details onToggle={(event) => setUsageOpen(event.currentTarget.open)}>
         <summary>Usage</summary>
         <p>Context {currentUsage?.context ? number(currentUsage.context.usedTokens) + ' / ' + number(currentUsage.context.windowTokens) : 'not reported'}</p>
+        {onBranch && currentUsage?.context && currentUsage.context.windowTokens > 0 &&
+          currentUsage.context.usedTokens >= 0.8 * currentUsage.context.windowTokens &&
+          <p>Almost full. A branch starts fresh and keeps this chat. <Button size="sm" onClick={onBranch}>Branch</Button></p>}
         <UsageCounts label="Total" counts={currentUsage?.total ?? null} />
         <UsageCounts label="Last" counts={currentUsage?.last ?? null} />
       </details>

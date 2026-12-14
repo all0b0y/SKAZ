@@ -23,6 +23,7 @@ from . import (
     bb_chat_deletions,
     card_ranges,
     chat_archive,
+    chat_branches,
     chat_summaries,
     chats,
     core,
@@ -90,6 +91,7 @@ MODULES: tuple[SchemaModule, ...] = (
     graph_delta,
     chat_archive,
     wiki_history,
+    chat_branches,
 )
 
 _VERSIONS_SQL = """

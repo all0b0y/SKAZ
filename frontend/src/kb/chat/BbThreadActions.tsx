@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { BbChatQueueItem, BbChatRequest } from '../../api/bbChat';
 import { errorText } from '../api/client';
 import { useServices } from '../state/context';
@@ -19,7 +19,6 @@ export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
   const [notice, setNotice] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const forkId = useRef<string | null>(null);
   const dispatch = bridge.bbChat;
 
   useEffect(() => {
@@ -44,11 +43,9 @@ export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
     try {
       const response = await dispatch(request);
       if (response.kind === 'error') {
-        if (request.op === 'fork' && !response.retainRequestId) { forkId.current = null; }
         throw new Error(response.message);
       }
-      if (response.kind === 'forked') { forkId.current = null; chats.getState().open(response.chatId); }
-      else if (response.kind === 'done') {
+      if (response.kind === 'done') {
         if (request.op === 'queueSend' && response.delivery === 'queued') {
           setNotice('The agent is still working. Your message is in the queue.');
         }
@@ -88,10 +85,6 @@ export function BbThreadActions({ chatId, archived, cursor, working }: Props) {
         </Modal>
       </>
       : <>
-        <Button size="sm" disabled={busy || working} onClick={() => {
-          forkId.current ??= crypto.randomUUID();
-          void execute({ op: 'fork', chatId, requestId: forkId.current });
-        }}>Branch chat</Button>
         {queue.map((item) => <div key={item.id}>
           <span>Queued · {item.text}</span>
           <Button size="sm" disabled={busy} onClick={() => void execute({ op: 'queueSend', chatId, queuedId: item.id })}>Send now</Button>

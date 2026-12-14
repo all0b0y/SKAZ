@@ -45,6 +45,13 @@
 .kb-chat-archive > span { display: grid; gap: 3px; flex: 1 1 180px; }
 
 /* ---- Centre: chat ---- */
+.kb-chat-lineage {
+  width: min(640px, calc(100% - 44px));
+  margin: var(--kb-sp-16) auto 0;
+  color: var(--kb-muted);
+  font-size: var(--t-sm);
+}
+.kb-chat-lineage button { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
 .kb-head--chat { gap: var(--kb-sp-8); }
 .kb-head--chat .kb-head__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-head__count { color: var(--kb-muted); font-weight: 400; font-family: var(--kb-font); font-size: var(--t-base); margin-left: var(--kb-sp-4); }

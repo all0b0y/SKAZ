@@ -49,6 +49,7 @@ from ..chats.model import (
 )
 from ..chats.resolve import tool_label
 from ..chats.service import ChatConflict, ChatService, ChatView, memory_view
+from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
 from ..explore.discuss import discuss_badge, discuss_badges
 from ..mcp.bb_adoptions import recording_shell
@@ -65,6 +66,7 @@ from .schemas import KbCitation, KbPageRef
 from .schemas_blocks import answer_block_part
 from .schemas_chats import (
     KbArchivedChats,
+    KbBranchParent,
     KbChat,
     KbChatCreate,
     KbChatEvent,
@@ -369,7 +371,9 @@ def question_part(record: QuestionRecord) -> KbQuestionPart:
 def full_chat(kb: KnowledgeService, view: ChatView, study: StudyService | None = None) -> KbChat:
     presenter = Presenter(kb, study)
     discuss = discuss_badge(kb.db, view.chat.id)
+    parent = ChatRepository(kb.db).branch_parent(view.chat.id)
     return KbChat(**summary(view, discuss).model_dump(),
+                  branch_of=KbBranchParent(id=parent[0], title=parent[1], seq=parent[2]) if parent else None,
                   messages=[presenter.message(m) for m in view.messages], cursor=view.cursor)
 
 
@@ -540,6 +544,12 @@ async def archived_chats(
     views = await chats.list_chats(archived=True, limit=limit, paged=True)
     badges = await kb_call(discuss_badges, chats.kb.db, [view.chat.id for view in views])
     return KbArchivedChats(chats=[summary(view, badges.get(view.chat.id)) for view in views])
+
+
+@router.post("/{chat_id}/messages/{message_id}/branch", status_code=201)
+async def branch_chat(chat_id: str, message_id: str, chats: ChatsDep) -> KbChat:
+    view = await chats.branch(chat_id, message_id)
+    return await kb_call(full_chat, chats.kb, view, chats.study)
 
 
 @router.post("/{chat_id}/archive")

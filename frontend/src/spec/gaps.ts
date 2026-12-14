@@ -5,7 +5,7 @@
  * shape. Once it does, `closedGaps` stops compiling: point the features at `{ route }` and delete the gap.
  * Behaviour that types cannot show lives in tests tagged `[gap:Gnn]` (backend/tests/spec/test_ui_gaps.py and others).
  */
-import type { KbChat, KbEndpoints, KbJob, KbRoute } from '../api/kb/types.gen';
+import type { KbEndpoints, KbJob, KbRoute } from '../api/kb/types.gen';
 import type { BridgeApi } from '../api/bridge';
 
 type None = Record<string, never>;
@@ -99,8 +99,6 @@ export interface SpecGapEndpoints {
   'POST /kb/study/decks/preview': Endpoint<None, None, SpecDeckRequest, SpecDeckPreview>;
   'POST /kb/study/decks': Endpoint<None, None, SpecDeckRequest, KbJob, 202>;
 
-  'POST /kb/chats/{chat_id}/messages/{message_id}/branch': Endpoint<{ chat_id: string; message_id: string }, None, { text?: string | null }, KbChat, 201>;
-
 }
 export type GapRoute = keyof SpecGapEndpoints;
 
@@ -130,7 +128,6 @@ export const GAPS = {
   G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },
   G08: { title: 'New deck from chosen sources, with a preview', routes: ['POST /kb/study/decks/preview', 'POST /kb/study/decks'] },
-  G10: { title: 'Branch a chat from a message', routes: ['POST /kb/chats/{chat_id}/messages/{message_id}/branch'] },
 } as const satisfies Record<string, Gap>;
 export type GapId = keyof typeof GAPS;
 

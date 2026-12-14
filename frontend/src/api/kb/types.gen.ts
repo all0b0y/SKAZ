@@ -411,6 +411,12 @@ export interface KbBookmarks {
   bookmarks: Array<KbBookmark>;
 }
 
+export interface KbBranchParent {
+  id: string;
+  title: string;
+  seq: number;
+}
+
 export interface KbCauseChainBlock {
   kind: "cause_chain";
   title: string | null;
@@ -466,6 +472,7 @@ export interface KbChat {
   waiting_for_user?: boolean;
   research_task_id?: string | null;
   discuss_finding?: KbDiscussFinding | null;
+  branch_of?: KbBranchParent | null;
   messages: Array<KbMessage>;
   cursor: number;
 }
@@ -3587,6 +3594,13 @@ export interface KbEndpoints {
     body: KbSend;
     response: KbSendResult;
     status: 202;
+  };
+  "POST /kb/chats/{chat_id}/messages/{message_id}/branch": {
+    path: { chat_id: string; message_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbChat;
+    status: 201;
   };
   "POST /kb/chats/{chat_id}/messages/{message_id}/edit": {
     path: { chat_id: string; message_id: string };

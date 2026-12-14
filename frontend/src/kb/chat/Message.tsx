@@ -350,7 +350,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
             onClick={() => { void copyAnswer(); }} />
           {actions.onRegenerate && <IconButton icon="retry" iconPlay={regenPlay} label="Regenerate" size="sm" disabled={!!actions.busy}
             onClick={() => { replayRegen(); actions.onRegenerate?.(); }} />}
-          {actions.onBranch && <IconButton icon="plus" label="Branch from this message" size="sm" disabled={!!actions.busy} onClick={actions.onBranch} />}
+          {actions.onBranch && <IconButton icon="branch" label="Branch from here" size="sm" disabled={!!actions.busy} onClick={actions.onBranch} />}
           {actions.onRetry && <IconButton icon="retry" label="Retry this message" size="sm" disabled={!!actions.busy} onClick={actions.onRetry} />}
           {shaping && <Button size="sm" variant="quiet" busy disabled>Shaping for wiki…</Button>}
           {savedPageId ? (

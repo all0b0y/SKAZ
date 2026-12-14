@@ -28,7 +28,7 @@ import {
   ArrowUp, Bookmark, Check, SquarePen,
   AtSign, AudioWaveform, BookOpenText, Bot, ChevronLeft, ChevronRight, CircleAlert,
   CircleDot, Command, Download, ExternalLink, FileImage, FileMusic, FileText, FileVideoCamera, Folder, FolderPlus,
-  Inbox, Info, Languages, Link, Minimize2, Maximize2, Monitor, Moon,
+  GitBranch, Inbox, Info, Languages, Link, Minimize2, Maximize2, Monitor, Moon,
   PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pin, Play, Plus, ShieldCheck,
   Sun, Trash2, Pause, LayoutList, LayoutGrid, TriangleAlert, Type, Upload, Waypoints, Palette, HardDrive, Sparkles,
   ArrowUpDown, BookPlus, ChevronUp, Clock, CornerDownLeft, Eye, FileCheck, KeyRound, Lightbulb, LoaderCircle,
@@ -73,6 +73,7 @@ const ICONS = {
   command: Command,
   // Shell extras
   plus: Plus,
+  branch: GitBranch,
   chevronLeft: ChevronLeft,
   chevronRight: ChevronRight,
   expand: Maximize2,

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import type { KbMessage } from '../../api/kb/types.gen';
-import { Banner, Button, Spinner } from '../ui';
+import { Banner, Button, IconButton, Spinner } from '../ui';
 import { BbThreadActions } from './BbThreadActions';
 import { BbChatCapabilities } from './bbCapabilities';
 import { Composer } from '../composer/Composer';
@@ -378,16 +378,23 @@ export function ChatView({ hidden }: { hidden: boolean }) {
 
   const branchIds = useRef(new Map<string, string>());
   async function branchFrom(message: KbMessage) {
-    if (!currentId || !bridge.bbChat || busy[message.id]) { return; }
+    if (!currentId || busy[message.id] || activeWorking) { return; }
     const key = `${currentId}:${message.id}`;
     const requestId = branchIds.current.get(key) ?? crypto.randomUUID();
     branchIds.current.set(key, requestId);
     setBusy((running) => ({ ...running, [message.id]: 'fork' }));
     try {
+      if (!bridge.bbChat) {
+        const result = await chats.getState().branch(currentId, message.id);
+        branchIds.current.delete(key);
+        if (!result.ok) { setNotice(result.error); }
+        else if (chats.getState().currentId === currentId) { chats.getState().open(result.value, undefined, currentId); }
+        return;
+      }
       const reply = await bridge.bbChat({ op: 'fork', chatId: currentId, messageId: message.id, requestId });
       if (reply.kind === 'forked') {
         branchIds.current.delete(key);
-        if (chats.getState().currentId === currentId) { chats.getState().open(reply.chatId); }
+        if (chats.getState().currentId === currentId) { chats.getState().open(reply.chatId, undefined, currentId); }
       } else if (reply.kind === 'error') {
         if (!reply.retainRequestId) { branchIds.current.delete(key); }
         setNotice(reply.message);
@@ -421,6 +428,10 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   // answer (and «Writing an answer…») appears once the thread is on its solid ground again.
   const messages = chat ? (leavingHere ? chat.messages.slice(0, 1) : chat.messages) : [];
 
+  const last = messages.at(-1);
+  const lastQuestion = [...messages].reverse().find((message) => message.role === 'user');
+  const branchLast = last && !readOnly && !activeWorking && !busy[last.id] ? () => void branchFrom(last) : undefined;
+  const parent = chat?.branch_of;
   const showTabs = openTabIds.length > 1 || (!currentId && openTabIds.length > 0);
   const closeTab = (id: string) => {
     if (id === currentId) { readingAnchor.captureNow(id); }
@@ -430,7 +441,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     }
   };
   return (
-    <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
+    <BbChatCapabilities onBranch={branchLast} chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
       hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
         part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}
       onUseSkill={(text) => composer.getState().push([{ kind: 'text', text }])}>{(capabilities) => (
@@ -472,12 +483,13 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           </>
         )}
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
+        {branchLast && <IconButton icon="branch" label="Branch chat" onClick={branchLast} />}
         {summary && <ShareButton label="Share chat" text={async () => {
           const result = await chats.getState().exportChat(summary.id);
           if (!result.ok) { throw new Error(result.error); }
           return result.value.markdown;
         }} />}
-        {summary && <ChatMenu chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
+        {summary && <ChatMenu onBranch={branchLast} chat={open?.bbSource === 'archive' ? { ...summary, archived: true } : summary} onNotice={setNotice} onRename={() => setRenaming(true)}
           onCloseTab={!showTabs && currentId ? () => closeTab(currentId) : undefined} />}
       </header>
       {notice && <p className="kb-notice" role="status">{notice}</p>}
@@ -493,13 +505,16 @@ export function ChatView({ hidden }: { hidden: boolean }) {
             {open.error}
           </Banner>
         )}
+        {parent && <p className="kb-chat-lineage">Branched from{' '}
+          <button type="button" onClick={() => chats.getState().open(parent.id)}>{parent.title}</button>{' '}
+          after message {parent.seq}. The original is untouched.</p>}
         {chat && open?.bbOlder && <Button size="sm" onClick={() => {
           void chats.getState().loadOlder?.(chat.id).then((reply) => { if (!reply.ok) { setNotice(reply.error); } });
         }}>Load earlier messages</Button>}
         {chat && chat.messages.length > 0 && (
           <div className={`kb-chat__messages${enter}`}>
             {messages.map((m) => (m.role === 'user' ? <UserMessage key={m.id} message={m} actions={readOnly ? undefined : {
-              ...questionActions(m), onBranch: native ? () => void branchFrom(m) : undefined,
+              ...questionActions(m), canEdit: !native, onBranch: native || lastQuestion !== m ? () => void branchFrom(m) : undefined,
               onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
             }} />
               : m.role === 'system' ? <SystemMessage key={m.id} chatId={chat.id} message={m} />
@@ -512,7 +527,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
                     fix,
                     onRegenerate: native || readOnly ? undefined : () => void act(m, 'regenerate'),
                     onResume: native || readOnly ? undefined : () => void act(m, 'resume'),
-                    onBranch: native && !activeWorking && m.parts.some((part) => part.type !== 'tool')
+                    onBranch: !readOnly && !activeWorking && m.parts.some((part) => part.type !== 'tool')
                       ? () => void branchFrom(m) : undefined,
                     onRetry: native && open?.bbRetryMessageId === m.id ? () => void act(m, 'resume') : undefined,
                     onSave: () => void act(m, 'save'),

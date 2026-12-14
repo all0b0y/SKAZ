@@ -1629,6 +1629,40 @@ const ROUTES: FakeRoutes = {
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || b.id.localeCompare(a.id))
       .slice(0, query.limit ?? 500).map(chatSummary),
   })],
+  'POST /kb/chats/{chat_id}/messages/{message_id}/branch': [201, (w, { path }) => {
+    const source = findChat(w, path.chat_id);
+    const target = findMessage(source, path.message_id);
+    if (source.state === 'answering') { return fail(409, 'The agent is still answering in this chat.'); }
+    const at = clock(w, ++w.seq);
+    const id = `c${w.seq}`;
+    const messages = structuredClone(source.messages.slice(0, source.messages.indexOf(target) + 1));
+    const ids = new Map(messages.map((message) => [message.id, `${id}-${message.seq}`]));
+    for (const message of messages) {
+      message.id = ids.get(message.id)!;
+      const selection = message.input?.selection;
+      if (selection) { selection.message_id = ids.get(selection.message_id) ?? selection.message_id; }
+      for (const quote of message.input?.quotes ?? []) {
+        if (quote.source === 'chat' && quote.id === source.id && quote.message_id && ids.has(quote.message_id)) {
+          quote.id = id;
+          quote.message_id = ids.get(quote.message_id);
+        }
+      }
+    }
+    const copy: KbChat = {
+      ...structuredClone(source), id, title: `Branch of ${source.title}`.slice(0, 200), cursor: 0, messages,
+      created_at: at, updated_at: at, archived: false, pinned: false, unread: false, research_task_id: null,
+      discuss_finding: null, branch_of: { id: source.id, title: source.title, seq: target.seq },
+      last_preview: target.parts.map((p) => p.type === 'text' ? p.text : '').join(''),
+    };
+    const rules = w.chatSearchRules?.[source.id];
+    if (rules && w.chatSearchRules) {
+      w.chatSearchRules[id] = { ...structuredClone(rules), everywhere_once: false };
+    }
+    w.chats.push(copy);
+    w.chatEvents[id] = [];
+    touchList(w, copy);
+    return structuredClone(copy);
+  }],
   'POST /kb/chats/{chat_id}/archive': [200, (w, { path }) => setArchived(w, path.chat_id, true)],
   'POST /kb/chats/{chat_id}/restore': [200, (w, { path }) => setArchived(w, path.chat_id, false)],
   'GET /kb/chats/count': [200, (w) => w.chats.filter((c) => c.id !== WIKI_STUDY_CHAT && !c.archived).length],

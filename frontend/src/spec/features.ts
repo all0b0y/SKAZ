@@ -69,7 +69,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [r('POST /kb/chats/{chat_id}/messages/{message_id}/edit'), r('POST /kb/chats/{chat_id}/messages/{message_id}/regenerate'),
       r('POST /kb/chats/{chat_id}/messages/{message_id}/stop')] },
   { id: 'chat.branch', screen: 'chat', does: 'Branch a chat from a message into a new tab',
-    acts: ['branch', 'branch-at'], mockup: 's=chats&c=c-spacing', needs: [g('G10')] },
+    acts: ['branch', 'branch-at'], mockup: 's=chats&c=c-spacing', needs: [r('POST /kb/chats/{chat_id}/messages/{message_id}/branch')] },
   { id: 'chat.copy', screen: 'chat', does: 'Copy a question, an answer or a quote; ask about a source',
     acts: ['copy-a', 'copy-q', 'copy-quote', 'cite', 'ask-src'], mockup: 's=chats&c=c-spacing',
     needs: [CLIP, r('POST /kb/chats/{chat_id}/messages')] },

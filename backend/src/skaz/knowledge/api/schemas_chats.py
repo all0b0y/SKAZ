@@ -343,7 +343,14 @@ class KbArchivedChats(BaseModel):
     chats: list[KbChatSummary]
 
 
+class KbBranchParent(BaseModel):
+    id: str
+    title: str
+    seq: int
+
+
 class KbChat(KbChatSummary):
+    branch_of: KbBranchParent | None = None
     messages: list[KbMessage]
     #: Pass as ``after`` to ``GET /kb/chats/{id}/events``.
     cursor: int
