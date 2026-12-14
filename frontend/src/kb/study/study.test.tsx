@@ -890,3 +890,50 @@ describe('Mixed study sets with agent-knowledge provenance (#12)', () => {
     expect(within(reopenedTest).getByRole('radio', { name: /S = k·ln W.*Correct · from source/ })).toBeInTheDocument();
   });
 });
+
+it('[feature:study.cards] reveals hints one word at a time and grades the answer after a skip', async () => {
+  const { user, fake } = await openChat(/Lecture 8 — cards/);
+  const deck = await screen.findByRole('region', { name: 'Flashcards: Lecture 8' });
+  const view = within(deck);
+  deck.focus();
+  await user.keyboard('h');
+  expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('S…');
+  await user.click(view.getByRole('button', { name: 'Hint' }));
+  expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('S =…');
+  await user.click(view.getByRole('button', { name: /Skip —/ }));
+  await waitFor(() => expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('Why a logarithm?'));
+  expect(view.queryByText('S =…')).toBeNull();
+  await user.click(view.getByRole('button', { name: 'Show answer' }));
+  const grades = await view.findByRole('group', { name: 'How well did you remember?' });
+  expect(within(grades).getAllByRole('button').map((b) => b.getAttribute('aria-keyshortcuts'))).toEqual(['1', '2', '3', '4']);
+  await waitFor(() => expect(within(grades).getByRole('button', { name: /^Hard/ })).toBeEnabled());
+  deck.focus();
+  await user.keyboard('2');
+  await waitFor(() => expect(view.getByText('2 left')).toBeVisible());
+  expect(fake.calls.find((c) => c.path.endsWith('/grade'))?.body).toEqual({ item_id: 'c-2', grade: 'hard' });
+  await user.click(view.getByRole('button', { name: 'Show answer' }));
+  await user.click(await view.findByRole('button', { name: /^Easy/ }));
+  await waitFor(() => expect(view.getByText('1 left')).toBeVisible());
+  expect(view.getByRole('region', { name: 'Question' })).toHaveTextContent('How did Boltzmann write entropy?');
+});
+
+it('[feature:study.cards] starts five active cards and asks about one without sending the draft', async () => {
+  const user = userEvent.setup();
+  const world = studyWorld();
+  const cards = world.decks!['p-deck']!.cards;
+  cards.push(...['d-5', 'd-6', 'd-7'].map((id) => ({ ...cards[0]!, id })));
+  cards[1]!.suspended = true;
+  const { fake, services } = renderKb({ world });
+  await screen.findByRole('region', { name: 'Chats' });
+  act(() => services.ui.getState().openDocument({ type: 'page', id: 'p-deck' }));
+  await user.click(await screen.findByRole('button', { name: 'Just 5 cards' }));
+  const deck = within(await screen.findByRole('region', { name: 'Flashcards: Thermodynamics' }));
+  expect(deck.getByText('5 left')).toBeVisible();
+  expect(fake.calls.find((c) => c.path.endsWith('/p-deck/study'))?.body).toEqual({
+    mode: 'all', card_ids: ['d-1', 'd-3', 'd-4', 'd-5', 'd-6'],
+  });
+  await user.click(deck.getByRole('button', { name: 'Unclear? Ask about this card' }));
+  const chat = screen.getByRole('region', { name: 'Chat' });
+  await waitFor(() => expect(within(chat).getByRole('textbox', { name: 'Message' })).toHaveTextContent('Explain this card: How did Boltzmann write entropy?'));
+  expect(fake.calls.some((c) => c.method === 'POST' && c.path.endsWith('/messages'))).toBe(false);
+});

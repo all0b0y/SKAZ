@@ -744,9 +744,22 @@ class StudyService:
         if card_id not in ids:
             raise NotFound("This card is not in the block.")
         new_state = self._record(block, card_id, grade)
-        # The next card; ``len(ids)`` = past the last one ("Done").
+        # Manual ratings finish the card in this pass, including after a skip or a restart.
+        # A rating of Again schedules the next review. A swipe still means revisit this pass.
+        current = read_pass(block.state, ids, block.position)
+        if card_id in current.queue:
+            current.queue.remove(card_id)
+            current.thrown = [item for item in current.thrown if item != card_id]
+            if grade == "again":
+                current.reviewed_again.append(card_id)
+                if card_id not in current.again:
+                    current.again.append(card_id)
+            else:
+                current.known.append(card_id)
+        new_state["pass"] = current.to_json()
+        position = ids.index(current.queue[0]) if current.queue else len(ids)
         updated = self.store.update_block(
-            block.id, state=new_state, position=ids.index(card_id) + 1, side="question", updated_at=_now()
+            block.id, state=new_state, position=position, side="question", updated_at=_now()
         )
         assert updated is not None
         self._notify(updated)

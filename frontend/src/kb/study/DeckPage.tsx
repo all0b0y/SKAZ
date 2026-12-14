@@ -66,7 +66,8 @@ export function DeckPage({ page }: { page: KbPage }) {
   };
   const start = async (what: string, mode: StudyMode) => {
     setBusy(what);
-    setError(await study(page.id, mode));
+    const selected = what === 'five' ? deck?.cards.filter((c) => !c.suspended).slice(0, 5).map((c) => c.id) : undefined;
+    setError(await study(page.id, mode, selected));
     setBusy(null);
   };
   const ids = deck?.cards.map((c) => c.id) ?? [];
@@ -98,6 +99,8 @@ export function DeckPage({ page }: { page: KbPage }) {
       </div>
       <div className="kb-deck__actions">
         <Button size="sm" variant="fill" icon="deck" busy={busy === 'study'} disabled={!!busy} onClick={() => void start('study', 'due')}>Study</Button>
+        <Button size="sm" variant="outline" busy={busy === 'five'} disabled={!!busy || !deck.cards.some((c) => !c.suspended)}
+          onClick={() => void start('five', 'all')}>Just 5 cards</Button>
         <Button size="sm" icon="hard" busy={busy === 'hard'} disabled={!!busy || deck.groups.hard === 0} onClick={() => void start('hard', 'hard')}>Hard first</Button>
         <Button size="sm" icon="chats" onClick={() => askAbout({ type: 'page', id: page.id, title: page.title })}>Ask in chat</Button>
         <DiscussUnclear count={deck.unclear ?? 0} chatId={null} page={{ id: page.id, title: page.title }} />

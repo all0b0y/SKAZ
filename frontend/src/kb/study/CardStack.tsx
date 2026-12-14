@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useReducedMotion } from 'motion/react';
-import { Icon } from '../ui';
+import { Button, Icon } from '../ui';
 import { SourceMarks } from '../cite/SourceMarks';
-import { NOT_FROM_MATERIALS, PRACTICE, isAgentBasis, studyApi } from './api';
-import type { KbStudyCard, KbStudyPart } from './api';
+import { GRADE_LABEL, GRADES, NOT_FROM_MATERIALS, PRACTICE, isAgentBasis, studyApi } from './api';
+import type { KbStudyCard, KbStudyPart, StudyGrade } from './api';
 import { useServices } from '../state/context';
 import type { StudyActions } from './useStudy';
-import { UnclearMark } from './Unclear';
+import { UnclearMark, useOpenChatWith } from './Unclear';
 
 const GROUP_LABEL: Record<KbStudyCard['group'], string> = { new: 'New', learning: 'Learning', known: 'Known', hard: 'Hard' };
 
@@ -56,6 +56,10 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   registerKeys: (handler: (event: React.KeyboardEvent) => void) => () => void;
 }) {
   const { client } = useServices();
+  const openWith = useOpenChatWith();
+  const [hint, setHint] = useState(0);
+  const stage = useRef<HTMLDivElement>(null);
+  const focus = () => stage.current?.closest<HTMLElement>('[data-block-id]')?.focus({ preventScroll: true });
   const reduced = useReducedMotion() ?? false;
   const pile = pileOf(part);
   const byId = new Map(part.cards.map((c) => [c.id, c]));
@@ -63,6 +67,8 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   const first = queue[0];
   const top = first ? byId.get(first) ?? null : null;
   const back = part.side === 'answer';
+  const words = top?.answer.trim().split(/\s+/u) ?? [];
+  useLayoutEffect(() => setHint(0), [first]);
   const [busy, setBusy] = useState(false);
   /** The card that just left the pile («I know this»): drawn until its drop ends. */
   const [leaving, setLeaving] = useState<KbStudyCard | null>(null);
@@ -84,8 +90,17 @@ export function CardStack({ part, actions, onError, registerKeys }: {
     actions.optimistic({ ...part, side: 'question', pile: next(pile, action, cardId, part.cards.map((c) => c.id)) });
     void act(() => studyApi.pass(client, part.id, action, cardId));
   };
+  const grade = (value: StudyGrade) => {
+    if (!back || !top || busy) { return; }
+    focus();
+    void act(() => studyApi.grade(client, part.id, top.id, value));
+  };
+  const revealWord = () => {
+    if (!back && !busy) { setHint((n) => Math.min(n + 1, words.length)); }
+  };
   const flip = () => {
     if (!top || busy) { return; }
+    focus();
     const side = back ? 'question' : 'answer';
     actions.optimistic({ ...part, side });
     void act(() => studyApi.move(client, part.id, { side }));
@@ -150,6 +165,12 @@ export function CardStack({ part, actions, onError, registerKeys }: {
     if (event.metaKey || event.ctrlKey || event.altKey) { return; }
     if (target.closest('button') && (event.key === ' ' || event.key === 'Enter')) { return; } // the button's own
     if (event.key === ' ' || event.code === 'Space') { event.preventDefault(); flip(); }
+    else if (!back && event.key.toLowerCase() === 'h') { event.preventDefault(); revealWord(); }
+    else if (back && /^[1-4]$/u.test(event.key)) {
+      event.preventDefault();
+      const value = GRADES[Number(event.key) - 1];
+      if (value) { grade(value); }
+    }
     else if (event.key === 'ArrowRight') { event.preventDefault(); skip(); }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); bringBack(); }
     else if (event.key === 'k' || event.key === 'K' || event.key === 'Enter') { event.preventDefault(); know(); }
@@ -194,7 +215,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   }
 
   return (
-    <div className="kb-st-stage">
+    <div className="kb-st-stage" ref={stage}>
       {PRACTICE.has(part.mode) && (
         <p className="kb-st-note">Practice: doesn’t change your schedule — only a skipped card comes back sooner.</p>
       )}
@@ -210,7 +231,8 @@ export function CardStack({ part, actions, onError, registerKeys }: {
               style={{ transform: pose(Math.min(d, DEPTH)), zIndex: 50 - d, opacity: d >= DEPTH ? 0 : 1 }}
               aria-hidden={!isTop || undefined}
               {...(isTop ? { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp } : {})}>
-              <CardFaces card={card} back={isTop && back} live={isTop} busy={busy}
+              <CardFaces card={card} hint={isTop && hint > 0 ? words.slice(0, hint).join(' ') + (hint < words.length ? '…' : '') : ''}
+                back={isTop && back} live={isTop} busy={busy}
                 onUnclear={() => void act(() => studyApi.mark(client, part.id, [card.id], card.unclear ? 'clear' : 'unclear'))} />
             </div>
           );
@@ -219,6 +241,27 @@ export function CardStack({ part, actions, onError, registerKeys }: {
       </div>
       {top && (
         <>
+          {back ? (
+            <div role="group" aria-label="How well did you remember?" className="kb-st-grades">
+              {GRADES.map((value, i) => (
+                <button type="button" key={value} disabled={busy} aria-keyshortcuts={String(i + 1)}
+                  onClick={() => grade(value)}>
+                  <span>{GRADE_LABEL[value]}</span>
+                  {top.intervals[value] && <small>{top.intervals[value]}</small>}
+                  <kbd aria-hidden="true">{i + 1}</kbd>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="kb-st-turn">
+              <Button variant="fill" aria-keyshortcuts="Space" onClick={flip} disabled={busy}>Show answer<kbd aria-hidden="true">Space</kbd></Button>
+              <Button variant="quiet" aria-keyshortcuts="H" onClick={revealWord} disabled={busy || hint >= words.length}>Hint<kbd aria-hidden="true">H</kbd></Button>
+            </div>
+          )}
+          <button type="button" className="kb-st-askcard" onClick={() => openWith(part.chat_id, [
+            ...(part.save.page_id ? [{ kind: 'mention' as const, ref: { type: 'page' as const, id: part.save.page_id, title: part.title } }] : []),
+            { kind: 'text', text: ` Explain this card: ${top.question}\n${top.answer}` },
+          ])}>Unclear? Ask about this card</button>
           <div className="kb-st-pnav">
             <button type="button" className="kb-st-ib" aria-label="Bring back the last card (←)" title="Bring back the last card (←)"
               aria-keyshortcuts="ArrowLeft" disabled={!pile.can_back || busy} onClick={bringBack}>
@@ -244,7 +287,8 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   );
 }
 
-function CardFaces({ card, back, live, busy, onUnclear }: {
+function CardFaces({ card, hint, back, live, busy, onUnclear }: {
+  hint: string;
   card: KbStudyCard; back: boolean; live: boolean; busy: boolean; onUnclear: () => void;
 }) {
   // The flip is CSS (rotateX 0.42 s; reduced motion: a 0.16 s cross-fade). Keep the faces in the DOM
@@ -258,6 +302,7 @@ function CardFaces({ card, back, live, busy, onUnclear }: {
           <UnclearMark on={!!card.unclear} what="card" disabled={busy} onToggle={onUnclear} tabIndex={live && !turned ? 0 : -1} />
         </div>
         <p className="kb-st-pf__q">{card.question}</p>
+        {hint && <p className="kb-st-pf__hint" aria-live="polite">{hint}</p>}
         {agentBasis && <p className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</p>}
       </section>
       <section className="kb-st-pf kb-st-pf--back" aria-hidden={!turned || !live} aria-label={live ? 'Answer' : undefined}>

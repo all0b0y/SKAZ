@@ -108,7 +108,6 @@ export function StudyBlock({ chatId, part, where }: { chatId: string; part: KbSt
           <IconButton icon={folded ? 'chevronDown' : 'chevronUp'} label={folded ? 'Expand' : 'Collapse'} size="sm"
             className="kb-st-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)} />
         )}
-        <Icon name={deck ? 'deck' : 'test'} size={15} />
         {/* Keys on the title and its rename field stay there: Space never flips the card, a letter never picks an answer. */}
         <span className="kb-st-titlewrap" onKeyDown={(e) => { if (e.key !== 'Escape') { e.stopPropagation(); } }}
           onKeyDownCapture={(e) => { if (renaming && (e.key === 'Enter' || e.key === 'Escape')) { refocusTitle.current = true; } }}>

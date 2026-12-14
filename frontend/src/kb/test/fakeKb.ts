@@ -26,7 +26,7 @@ import type { AnyMessagePart, KbChatEventP, KbChatSummaryP, KbPermissionEndpoint
 import { isAgentBasis, isRightOption } from '../study/api';
 import { meRoutes } from './fakeMe';
 import type { FakeMe } from './fakeMe';
-import { defaultReview, p3StudyRoutes, scoreOf } from './fakeStudyP3';
+import { defaultReview, finishRatedCard, p3StudyRoutes, scoreOf } from './fakeStudyP3';
 import { studyShelfRoutes } from './fakeStudyShelf';
 import type { FakeShelfRow } from './fakeStudyShelf';
 import { applyFakeChatRules, searchRulesRoutes } from './fakeSearchRules';
@@ -1040,8 +1040,7 @@ const STUDY_ROUTES: FakeRoutes = {
       card.group = GRADE_GROUP[body.grade];
     }
     card.state = body.grade === 'easy' ? 'review' : 'learning';
-    found.part.position = i + 1;
-    found.part.side = 'question';
+    finishRatedCard(found.part, card.id, body.grade === 'again');
     return studyChanged(w, found);
   }],
   'POST /kb/study/{block_id}/mark': [200, (w, { path, body }) => {

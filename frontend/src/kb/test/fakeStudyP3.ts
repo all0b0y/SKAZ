@@ -90,6 +90,22 @@ const list = (w: FakeWorld, pageId?: string | null) => {
   return { items, scope: pageId ? 'page' as const : 'library' as const };
 };
 
+/** P3-d: the pass of each deck block (again / known / skipped, besides the pile the part shows). */
+const passes = new WeakMap<KbStudyPart, { again: Array<string>; known: Array<string>; thrown: Array<string> }>();
+
+export function finishRatedCard(part: KbStudyPart, item: string, again: boolean) {
+  const ids = part.cards.map((card) => card.id);
+  const queue = (part.pile?.queue ?? ids.slice(part.position)).filter((id) => id !== item);
+  const pass = passes.get(part) ?? { again: [], known: [], thrown: [] };
+  pass.thrown = pass.thrown.filter((id) => id !== item);
+  const dest = again ? pass.again : pass.known;
+  if (!dest.includes(item)) { dest.push(item); }
+  passes.set(part, pass);
+  part.pile = { queue, known: pass.known.length, again: pass.again.length, can_back: pass.thrown.length > 0 };
+  part.position = queue[0] === undefined ? ids.length : ids.indexOf(queue[0]);
+  part.side = 'question';
+}
+
 /** The P3 study routes; `helpers` are the fake backend's own (find a block, send its update). */
 export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeRoutes {
   const reviewed = (w: FakeWorld, blockId: string, itemId: string) => {
@@ -101,8 +117,6 @@ export function p3StudyRoutes({ findStudy, studyChanged, fail }: Helpers): FakeR
     }
     return { found, q, response, review: response.review };
   };
-  /** P3-d: the pass of each deck block (again / known / skipped, besides the pile the part shows). */
-  const passes = new WeakMap<KbStudyPart, { again: Array<string>; known: Array<string>; thrown: Array<string> }>();
   return {
     'POST /kb/study/{block_id}/pass': [200, (w, { path, body }) => {
       const found = findStudy(w, path.block_id);

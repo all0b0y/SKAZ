@@ -102,3 +102,27 @@ def test_cards_added_to_the_deck_during_a_pass_join_the_pile() -> None:
     done = {"pass": Pass([], [], ["a", "b"], []).to_json()}
     assert read_pass(done, ["a", "b", "c"], 0).queue == ["c"]  # «All done» becomes one card left
     assert read_pass(done, ["a", "b"], 0).queue == []
+
+
+async def test_explicit_ratings_finish_a_card_in_the_actual_queue(
+    world: Any, kb_client: httpx.AsyncClient  # noqa: F811
+) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    page_id = await _saved_deck(runtime, library)
+    shown = await _tool(runtime, "skaz_study_show", {"page_ids": [page_id], "mode": "new"})
+    block = study.get(shown["study_id"])
+    a, b, c = _ids(runtime, block)
+    await asyncio.to_thread(study.study_pass, block.id, "skip", a)
+    for card, grade, queue in [(b, "again", [c, a]), (c, "hard", [a]), (a, "easy", [])]:
+        response = await kb_client.post(
+            f"/kb/study/{block.id}/grade", json={"item_id": card, "grade": grade}
+        )
+        assert response.status_code == 200
+        assert response.json()["pile"]["queue"] == queue
+    assert _reviews(runtime, a) == [1, 4]
+    assert _reviews(runtime, b) == [1]
+    assert _reviews(runtime, c) == [2]
+    assert study.pile(study.get(block.id)).queue == []
+    restarted = await asyncio.to_thread(study.study_pass, block.id, "restart")
+    assert study.pile(restarted).queue == [a, b, c]
