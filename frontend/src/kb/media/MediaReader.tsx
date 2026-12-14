@@ -9,6 +9,8 @@ import { FragmentSpan, Transcript, type TranscriptProps } from '../material/Tran
 import { useServices } from '../state/context';
 import { Button, Icon, IconButton, Segmented } from '../ui';
 import { canSetRate, siteCommand, siteEvent } from './sitePlayer';
+import { useAskClip, useClips } from './useClips';
+import { MomentEditor, MomentList, momentsOf, newMoment, selectedSpeech, type Moment, type Draft } from './Moments';
 import './media.css';
 
 export function MediaReader(props: TranscriptProps) {
@@ -24,7 +26,7 @@ export function MediaReader(props: TranscriptProps) {
   </>;
 }
 
-type Tab = 'transcript' | 'chapters';
+type Tab = 'transcript' | 'chapters' | 'moments';
 type PlayerProps = {
   transcript: TranscriptProps;
   source: KbPlayback;
@@ -51,6 +53,13 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
   const [duration, setDuration] = useState(() => (source.duration_ms ?? material.fragments.at(-1)?.end_ms ?? 0) / 1000);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const clips = useClips(material.id);
+  const moments = momentsOf(clips);
+  const ask = useAskClip(material);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [selection, setSelection] = useState<ReturnType<typeof selectedSpeech>>(null);
+  const [replay, setReplay] = useState<{ items: Array<Moment>; index: number } | null>(null);
+  const replaying = replay?.items[replay.index];
   const moved = source.file_state === 'moved';
   const embed = source.kind === 'embed';
   const origin = embed && source.url ? new URL(source.url).origin : '';
@@ -89,10 +98,10 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
       void local.current.play().catch(() => setError('SKAZ couldn’t play this file. Check the original in its folder.'));
     }
   }, []);
-  function pause() {
+  const pause = useCallback(() => {
     local.current?.pause();
     if (frame.current) { siteCommand(frame.current, 'pause'); }
-  }
+  }, []);
   const seek = useCallback((seconds: number, start = false) => {
     if (moved) { return; }
     const next = Math.max(0, Math.min(seconds, duration || Infinity));
@@ -101,6 +110,28 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
     setTime(next);
     if (start && !playing) { play(); }
   }, [duration, moved, play, playing]);
+  const startQueue = useCallback((items: Array<Moment>, index = 0) => {
+    const item = items[index];
+    if (!item) { pause(); setReplay(null); return; }
+    setReplay({ items, index });
+    seek(item.target.start_ms / 1000, true);
+  }, [seek, pause]);
+
+  useEffect(() => {
+    if (replay && replaying && time * 1000 >= replaying.target.end_ms) {
+      startQueue(replay.items, replay.index + 1);
+    }
+  }, [replay, replaying, startQueue, time]);
+
+  function moment(existing?: Moment) {
+    if (!existing && (moved || !duration)) { return; }
+    if (playing) { pause(); }
+    const a = Math.max(0, Math.round(time) * 1000 - 5000);
+    const b = Math.min(Math.round(duration * 1000), a + 30000);
+    setDraft(existing ? { a: existing.target.start_ms, b: existing.target.end_ms, title: existing.title, existing, resume: playing }
+      : newMoment(a, b, active?.text ?? '', playing));
+  }
+
   function speed(value: number) {
     if (local.current) { local.current.playbackRate = value; }
     if (frame.current) { siteCommand(frame.current, 'rate', value); }
@@ -123,7 +154,9 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
   }
 
   const label = playing ? 'Pause' : 'Play';
-  const names = [{ label: 'Transcript', value: 'transcript' }, { label: 'Chapters', value: 'chapters' }] as const;
+  const names = [{ label: 'Transcript', value: 'transcript' },
+    { label: moments.length ? 'Moments ' + moments.length : 'Moments', value: 'moments' },
+    { label: 'Chapters', value: 'chapters' }] as const;
   return <div className="kb-player" ref={container} data-fill={fill} tabIndex={0} role="region" aria-label="Media player"
     onKeyDown={(e) => {
       if (e.key === 'Escape' && fill) { setFill(false); e.stopPropagation(); return; }
@@ -131,6 +164,7 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
           || e.target.closest('button, input, select, textarea, [contenteditable]')) { return; }
       switch (e.key.toLowerCase()) {
         case ' ': case 'k': playing ? pause() : play(); break;
+        case 'm': moment(); break;
         case 'j': seek(time - 10); break;
         case 'l': seek(time + 10); break;
         case 'c': setCaptions(!captions); break;
@@ -164,6 +198,12 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
               onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)}
               onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
               onError={() => { setError('SKAZ couldn’t play this file. Check the original in its folder.'); reload(); }} />}
+          {replay && replaying && <div className="kb-player__queue">
+            <span>Moment {replay.index + 1} of {replay.items.length} · <b>{replaying.title}</b></span>
+            <button type="button" disabled={replay.index + 1 >= replay.items.length}
+              onClick={() => startQueue(replay.items, replay.index + 1)}>Next</button>
+            <button type="button" onClick={() => startQueue([])}>Stop</button>
+          </div>}
           <div className="kb-player__overlay">
             <div className="kb-player__caption" aria-live="off">
               {captions && active && (active.end_ms === null || active.end_ms >= time * 1000) && <span>{active.text}</span>}
@@ -181,6 +221,9 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
               </div>}
               {duration > 0 && source.chapters.map((chapter) =>
                 <i key={chapter.start_ms} style={{ left: chapter.start_ms / (duration * 10) + '%' }} />)}
+              {duration > 0 && moments.map(({ id, target }) => <span key={id} className="kb-player__mark" style={{
+                left: target.start_ms / (duration * 10) + '%', width: (target.end_ms - target.start_ms) / (duration * 10) + '%',
+              }} />)}
               <input type="range" aria-label="Time" value={time} min={0} max={duration} step="0.1" disabled={!duration}
                 aria-valuetext={formatTime(time * 1000)} onChange={(e) => seek(e.currentTarget.valueAsNumber)} />
             </div>
@@ -194,6 +237,8 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
                 {[0.75, 1, 1.25, 1.5, 1.75, 2].map((value) => <option key={value} value={value}>{value}×</option>)}
               </select>}
               <button type="button" aria-label="Captions" aria-pressed={captions} onClick={() => setCaptions(!captions)}>CC</button>
+              <button type="button" aria-label="Save a moment" className="kb-player__moment"
+                disabled={!duration} onClick={() => moment()}>Moment</button>
               <button type="button" aria-label="Fill the window" aria-pressed={fill} onClick={() => setFill(!fill)}>
                 <Icon name={fill ? 'collapse' : 'expand'} size={16} /></button>
             </div>
@@ -210,8 +255,27 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
         <Segmented<Tab> size="sm" value={tab} onChange={setTab} label="Media panel" options={names} />
         {tab === 'transcript' ? <>
           {!moved && <label><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.currentTarget.checked)} /> Follow the video</label>}
-          <TimedTranscript transcript={transcript} active={active?.seg} follow={playing && follow} moved={moved} seek={seek} />
-        </> : <div className="kb-player__lines">
+          {selection && <div className="kb-area__tools">
+            <Button size="sm" onClick={() => {
+              if (playing) { pause(); }
+              setDraft(newMoment(selection.a, selection.b, selection.text, playing));
+              setSelection(null);
+              window.getSelection()?.removeAllRanges();
+            }}>Save moment</Button>
+            <Button size="sm" onClick={() => {
+              setFill(false);
+              ask(selection.text, selection.seg, formatTime(selection.a));
+              setSelection(null);
+            }}>Ask</Button>
+            <IconButton size="sm" icon="close" label="Clear selection" onClick={() => setSelection(null)} />
+          </div>}
+          <TimedTranscript transcript={transcript} active={active?.seg} follow={playing && follow}
+            moved={moved} seek={seek} select={setSelection} />
+        </> : tab === 'moments' ? <MomentList clips={clips} moved={moved} play={startQueue} edit={moment}
+          remove={(item) => {
+            if (replay?.items.some((q) => q.id === item.id)) { startQueue([]); }
+            void clips.remove(item);
+          }} /> : <div className="kb-player__lines">
           {!source.chapters.length && <p className="kb-muted">This source has no chapter markers.</p>}
           {source.chapters.map((chapter) => <button key={chapter.start_ms} type="button" className="kb-player__line"
             disabled={moved} aria-current={chapter === current} onClick={() => seek(chapter.start_ms / 1000, true)}>
@@ -220,6 +284,12 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
         </div>}
       </section>}
     </div>
+    {draft && <MomentEditor draft={draft} clips={clips} duration={Math.round(duration * 1000)} stills={source.stills === 'allowed'}
+      close={(saved) => {
+        if (saved) { setSide(true); setTab('moments'); }
+        if (draft.resume) { play(); }
+        setDraft(null);
+      }} />}
   </div>;
 }
 
@@ -232,7 +302,8 @@ function FramePreview({ url, position }: { url: string; position: number }) {
   return <video ref={ref} aria-hidden="true" src={url} muted playsInline preload="metadata" />;
 }
 
-const TimedTranscript = memo(function TimedTranscript({ transcript, active, follow, moved, seek }: {
+const TimedTranscript = memo(function TimedTranscript({ transcript, active, follow, moved, seek, select }: {
+  select: (range: ReturnType<typeof selectedSpeech>) => void;
   transcript: TranscriptProps;
   active?: number;
   follow: boolean;
@@ -247,7 +318,10 @@ const TimedTranscript = memo(function TimedTranscript({ transcript, active, foll
     }
   }, [active, follow]);
   if (transcript.view !== 'original' && !translation) { return <Transcript {...transcript} />; }
-  return <div className="kb-player__lines" ref={lines}>
+  const capture = () => {
+    if (lines.current) { select(selectedSpeech(transcript.material, window.getSelection(), lines.current)); }
+  };
+  return <div className="kb-player__lines" ref={lines} onMouseUp={capture} onKeyUp={capture}>
     {transcript.material.fragments.map((f) => <div key={f.id} className="kb-player__line" aria-current={f.seg === active}>
       {f.start_ms !== null && <button type="button" disabled={moved} onClick={() => seek((f.start_ms ?? 0) / 1000, true)}>
         <time>{formatTime(f.start_ms)}</time>

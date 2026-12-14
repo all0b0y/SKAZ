@@ -17,7 +17,7 @@ import type {
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
   KbWebSearchPart, KbSearchSettings, KbJsonValue,
   KbBookmark, KbMaterialSavedFrame, KbRetainedAnswerFrame,
-  KbPlayback,
+  KbPlayback, KbClip,
 } from '../../api/kb/types.gen';
 import type { ActivityEntry } from '../settings/ActivityLog';
 import { agentUpdateRoutes } from './fakeAgentUpdates';
@@ -58,6 +58,7 @@ export interface FakeWorld {
   displays?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/display']['response']>;
   annotations?: KbEndpoints['GET /kb/materials/{material_id}/annotations']['response']['annotations'];
   playback?: Record<string, KbPlayback>;
+  clips?: Record<string, Array<KbClip>>;
   savedFrames?: Record<string, Array<{ meta: KbMaterialSavedFrame; image: KbRetainedAnswerFrame }>>;
   publicationYears?: Record<string, number>;
   corrections: Array<KbCorrection>;
@@ -1380,6 +1381,40 @@ const ROUTES: FakeRoutes = {
     const rows = w.bookmarks ?? [];
     const i = rows.findIndex((b) => b.material_id === path.material_id && b.id === path.bookmark_id);
     return i < 0 ? fail(404, 'Bookmark not found.') : rows.splice(i, 1)[0]!;
+  }],
+  'GET /kb/materials/{material_id}/clips': [200, (w, { path }) => ({
+    clips: w.clips?.[findMaterial(w, path.material_id).id] ?? [],
+  })],
+  'POST /kb/materials/{material_id}/clips': [201, (w, { path, body }) => {
+    const material = findMaterial(w, path.material_id);
+    const { target } = body;
+    if (!body.title.trim() || (target.kind === 'moment' && (target.start_ms < 0 || target.end_ms <= target.start_ms))) {
+      return fail(422, 'Check the title and range.');
+    }
+    if (target.kind === 'area') {
+      const { x, y, w: width, h } = target.rect;
+      if (x < 0 || y < 0 || width <= 0 || h <= 0 || x + width > 1 || y + h > 1) { return fail(422, 'Invalid area.'); }
+    }
+    const text = target.kind === 'moment' ? material.fragments.filter((line) => line.start_ms !== null
+      && line.start_ms < target.end_ms && (line.end_ms ?? line.start_ms + 1) > target.start_ms)
+      .map((line) => line.text).join(' ') : null;
+    const clip = {
+      id: 'clip-' + ++w.seq, material_id: material.id, target, title: body.title, note: body.note ?? null,
+      text: text || null, still_frame_id: null, created_at: new Date().toISOString(),
+    };
+    ((w.clips ??= {})[material.id] ??= []).push(clip);
+    return clip;
+  }],
+  'PATCH /kb/materials/{material_id}/clips/{clip_id}': [200, (w, { path, body }) => {
+    const item = w.clips?.[findMaterial(w, path.material_id).id]?.find((c) => c.id === path.clip_id);
+    if (!item) { return fail(404, 'Saved fragment not found.'); }
+    if (body.title !== undefined && !body.title.trim()) { return fail(422, 'Enter a title.'); }
+    return Object.assign(item, body);
+  }],
+  'DELETE /kb/materials/{material_id}/clips/{clip_id}': [200, (w, { path }) => {
+    const items = w.clips?.[findMaterial(w, path.material_id).id] ?? [];
+    const index = items.findIndex((c) => c.id === path.clip_id);
+    return index < 0 ? fail(404, 'Saved fragment not found.') : items.splice(index, 1)[0]!;
   }],
   'GET /kb/materials/{material_id}/playback': [200, (w, { path }) => {
     const material = findMaterial(w, path.material_id);

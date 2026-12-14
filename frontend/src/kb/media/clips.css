@@ -1,0 +1,97 @@
+.kb-area {
+  min-width: 0;
+  max-width: 100%;
+  overflow: auto;
+}
+.kb-area__tools {
+  display: flex;
+  gap: var(--kb-sp-4);
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block: 4px;
+  font-size: var(--t-xs);
+}
+.kb-area__picture {
+  position: relative;
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+}
+.kb-area__layer {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+.kb-area__box {
+  position: absolute;
+  pointer-events: none;
+  outline: 1px dashed var(--kb-text);
+  box-shadow: 0 0 0 2px var(--kb-pane);
+  background: color-mix(in srgb, var(--kb-text), transparent 90%);
+}
+.kb-moment { display: flex; flex-direction: column; gap: 12px; }
+.kb-moment label { display: grid; gap: 6px; }
+.kb-moment input:not([type=checkbox]), .kb-moment textarea {
+  color: inherit;
+  background: var(--kb-bg);
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-r-sm);
+  font: inherit;
+  padding: 8px;
+  resize: vertical;
+}
+.kb-moment .kb-moment__still {
+  display: flex;
+  align-items: center;
+  font-size: var(--t-sm);
+  color: var(--kb-muted);
+  accent-color: var(--kb-text);
+}
+.kb-moment__range {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 4px 10px;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.kb-moment__card {
+  margin-top: 10px;
+  padding: 10px;
+  border-radius: var(--kb-r-md);
+  background: var(--kb-bg);
+  font-size: var(--t-sm);
+  overflow-wrap: anywhere;
+}
+.kb-moment__card strong { font-size: var(--t-base); }
+.kb-moment__card p { margin: 6px 0 0; }
+.kb-moment__card .kb-area__tools { justify-content: flex-end; }
+.kb-moment__card .kb-area__tools > button:first-child { margin-right: auto; }
+.kb-player__timeline .kb-player__mark {
+  position: absolute;
+  top: 40%;
+  border-radius: 4px;
+  height: 4px;
+  min-width: 3px;
+  pointer-events: none;
+  background: #fff;
+  box-shadow: 0 0 0 1px #191917;
+}
+.kb-player__queue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--t-sm);
+  padding: 6px;
+}
+.kb-player__frame[data-embed="false"] .kb-player__queue {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  background: #171716d6;
+}
+.kb-player__queue > span { flex: 1; min-width: 130px; overflow-wrap: anywhere; }
+.kb-player__queue > button { cursor: pointer; text-decoration: underline; }
+.kb-player__controls .kb-player__moment { border: 1px solid #ffffff80; }

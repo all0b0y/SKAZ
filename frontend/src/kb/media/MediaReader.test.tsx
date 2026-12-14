@@ -81,3 +81,62 @@ it('[feature:media.video] follows only the selected source player and seeks with
   await user.click(view.getByRole('button', { name: '08:12' }));
   expect(send).toHaveBeenCalledWith(JSON.stringify({ method: 'setCurrentTime', value: 492 }), origin);
 });
+it('[feature:media.moments] saves a span, edits its title and note, replays to its end, then removes it', async () => {
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const { player, view, user, fake } = await open(playback);
+  const video = player.querySelector('video')!;
+  video.currentTime = 493;
+  fireEvent.timeUpdate(video);
+  fireEvent.keyDown(player, { key: 'm' });
+  const form = within(await screen.findByRole('dialog', { name: 'Save a moment' }));
+  expect(form.getByRole('checkbox')).toBeDisabled();
+  await user.click(form.getByRole('button', { name: 'Start 5 s later' }));
+  await user.clear(form.getByLabelText('Title'));
+  await user.type(form.getByLabelText('Title'), 'Review');
+  await user.type(form.getByLabelText('Note'), 'Check the source.');
+  await user.click(form.getByRole('button', { name: 'Save moment' }));
+  expect(await view.findByText('Check the source.')).toBeVisible();
+  expect(fake.world.clips?.m1?.[0]).toMatchObject({
+    title: 'Review', note: 'Check the source.', target: { kind: 'moment', start_ms: 493000, end_ms: 502000 },
+  });
+  await user.click(view.getByRole('button', { name: 'Edit Review' }));
+  const edit = within(await screen.findByRole('dialog', { name: 'Edit moment' }));
+  await user.type(edit.getByLabelText('Title'), ' again');
+  await user.clear(edit.getByLabelText('Note'));
+  await user.click(edit.getByRole('button', { name: 'Save moment' }));
+  expect(await view.findByText('Review again')).toBeVisible();
+  expect(fake.world.clips?.m1?.[0]?.note).toBeNull();
+  await user.click(view.getByRole('button', { name: 'Replay moments' }));
+  expect(video.currentTime).toBe(493);
+  expect(play).toHaveBeenCalled();
+  video.currentTime = 502;
+  fireEvent.timeUpdate(video);
+  await waitFor(() => expect(pause).toHaveBeenCalled());
+  await user.click(view.getByRole('button', { name: 'Delete Review again' }));
+  await waitFor(() => expect(view.getByRole('button', { name: 'Replay moments' })).toBeDisabled());
+  await user.click(await screen.findByRole('button', { name: 'Undo' }));
+  expect(await view.findByText('Review again')).toBeVisible();
+});
+
+it('[feature:media.moments] advances automatically between chronologically sorted spans', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const { player, view, user } = await open(playback);
+  const video = player.querySelector('video')!;
+  for (const t of [100, 10]) {
+    video.currentTime = t;
+    fireEvent.timeUpdate(video);
+    await user.click(view.getByRole('button', { name: 'Save a moment' }));
+    const form = within(await screen.findByRole('dialog', { name: 'Save a moment' }));
+    await user.click(form.getByRole('button', { name: 'Save moment' }));
+    await view.findByRole('radio', { name: t === 100 ? 'Moments 1' : 'Moments 2' });
+  }
+  await user.click(view.getByRole('button', { name: 'Replay moments' }));
+  expect(video.currentTime).toBe(5);
+  video.currentTime = 35;
+  fireEvent.timeUpdate(video);
+  await waitFor(() => expect(video.currentTime).toBe(95));
+  await user.click(view.getByRole('button', { name: 'Stop' }));
+  expect(view.queryByRole('button', { name: 'Stop' })).toBeNull();
+});

@@ -34,6 +34,10 @@ const g = (gap: GapId): Need => ({ gap });
 const VIEW: Need = { local: 'view' };
 const PREF: Need = { local: 'pref' };
 const CLIP: Need = { local: 'clipboard' };
+const SAVED_CLIPS = [
+  r('GET /kb/materials/{material_id}/clips'), r('POST /kb/materials/{material_id}/clips'),
+  r('PATCH /kb/materials/{material_id}/clips/{clip_id}'), r('DELETE /kb/materials/{material_id}/clips/{clip_id}'),
+];
 
 export const FEATURES: ReadonlyArray<Feature> = [
   // shell ------------------------------------------------------------------------------------------------------
@@ -173,23 +177,23 @@ export const FEATURES: ReadonlyArray<Feature> = [
   { id: 'media.moments', screen: 'media', does: 'Save a moment with its span, title, still and note; replay moments in a row',
     acts: ['m52-moment', 'm52-mo-save', 'm52-mo-step', 'm52-mo-still', 'm52-mo-x', 'm52-tr-save', 'm52-tr-ask', 'm52-replay', 'm52-q-next',
       'm52-q-stop', 'm52-fr-go', 'm52-fr-del'],
-    mockup: 's=materials&m=m-talk&vmo=1', needs: [g('G02'), r('GET /kb/materials/{material_id}/saved-frames'), r('POST /kb/chats'),
+    mockup: 's=materials&m=m-talk&vmo=1', needs: [...SAVED_CLIPS, r('GET /kb/materials/{material_id}/saved-frames'), r('POST /kb/chats'),
       r('POST /kb/chats/{chat_id}/messages/{message_id}/frames/{frame_id}/pin'),
       r('GET /kb/materials/{material_id}/saved-frames/{frame_id}')] },
   { id: 'media.file', screen: 'media', does: 'A local video file that moved: find it again', acts: ['m52-find'],
     mockup: 's=materials&m=m-sleep&vgone=1', needs: [r('GET /kb/materials/{material_id}/playback'), r('PUT /kb/materials/{material_id}/file'),
       { bridge: 'chooseMovedFile' }] },
   { id: 'media.slides', screen: 'media', does: 'Slides with thumbnails, selectable text and speaker notes; save a slide',
-    acts: ['m52-slide', 'm52-save-slide'], mockup: 's=materials&m=m-slides', needs: [r('GET /kb/materials/{material_id}/slides'), g('G02')] },
+    acts: ['m52-slide', 'm52-save-slide'], mockup: 's=materials&m=m-slides', needs: [r('GET /kb/materials/{material_id}/slides'), ...SAVED_CLIPS] },
   { id: 'media.area', screen: 'media', does: 'Select an area on a slide, picture or page: save, ask, copy its text',
     acts: ['m52-tool', 'm52-am-save', 'm52-am-ask', 'm52-am-copy', 'm52-am-x'], mockup: 's=materials&m=m-slides&sarea=1',
-    needs: [g('G02'), g('G05'), r('POST /kb/chats'), CLIP] },
+    needs: [...SAVED_CLIPS, g('G05'), r('POST /kb/chats'), CLIP] },
   { id: 'media.image', screen: 'media', does: 'Zoom, pan, rotate and fit a picture; show the text found in it',
     acts: ['m52-zoom', 'm52-fit', 'm52-rot', 'm52-ocr'], mockup: 's=materials&m=m-scan&ocr=1',
     needs: [r('GET /kb/materials/{material_id}/display'), g('G05')] },
   { id: 'media.figures', screen: 'media', does: 'Figures: original, redrawn or compared; data with provenance; save; whole-page regions',
     acts: ['f52-view', 'f52-data', 'f52-csv', 'f52-save', 'f52-ask', 'f52-hits', 'f52-wsave', 'f52-wtext'],
-    mockup: 's=materials&m=m-murre&rd=paper&fig=fig2&fdata=1', needs: [g('G06'), g('G02'), r('GET /kb/materials/{material_id}/pages/{page}'), CLIP] },
+    mockup: 's=materials&m=m-murre&rd=paper&fig=fig2&fdata=1', needs: [g('G06'), ...SAVED_CLIPS, r('GET /kb/materials/{material_id}/pages/{page}'), CLIP] },
 
   // wiki -------------------------------------------------------------------------------------------------------
   { id: 'wiki.page', screen: 'wiki', does: 'Browse the wiki catalogue and read a page with its sources',

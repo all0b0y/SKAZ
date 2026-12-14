@@ -84,7 +84,6 @@ async def test_annotations_round_trip(kb_app: Any, kb_client: httpx.AsyncClient)
     assert (await kb_client.get("/kb/materials/mat-missing/annotations")).status_code == 404
 
 
-@gap("G02")
 async def test_moments_keep_only_the_record(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
     material_id, _ = await _video(kb_app, kb_client)
     base = f"/kb/materials/{material_id}/clips"

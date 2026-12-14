@@ -668,6 +668,63 @@ export interface KbClassifyLink {
   probe?: boolean;
 }
 
+export interface KbClip {
+  id: string;
+  material_id: string;
+  created_at: string;
+  target: KbClipMoment | KbClipArea | KbClipSlide | KbClipFigure;
+  title: string;
+  note: string | null;
+  text: string | null;
+  still_frame_id: string | null;
+}
+
+export interface KbClipArea {
+  kind: "area";
+  page: number | null;
+  slide: number | null;
+  rect: KbClipRect;
+}
+
+export interface KbClipCreate {
+  target: KbClipMoment | KbClipArea | KbClipSlide | KbClipFigure;
+  title: string;
+  note?: string | null;
+  keep_still?: boolean;
+}
+
+export interface KbClipFigure {
+  kind: "figure";
+  figure_id: string;
+}
+
+export interface KbClipMoment {
+  kind: "moment";
+  start_ms: number;
+  end_ms: number;
+}
+
+export interface KbClipPatch {
+  title?: string;
+  note?: string | null;
+}
+
+export interface KbClipRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface KbClipSlide {
+  kind: "slide";
+  slide: number;
+}
+
+export interface KbClips {
+  clips: Array<KbClip>;
+}
+
 export interface KbCompareBlock {
   kind: "compare";
   title: string | null;
@@ -4501,6 +4558,34 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbBookmark;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/clips": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbClips;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/clips": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: KbClipCreate;
+    response: KbClip;
+    status: 201;
+  };
+  "PATCH /kb/materials/{material_id}/clips/{clip_id}": {
+    path: { material_id: string; clip_id: string };
+    query: Record<string, never>;
+    body: KbClipPatch;
+    response: KbClip;
+    status: 200;
+  };
+  "DELETE /kb/materials/{material_id}/clips/{clip_id}": {
+    path: { material_id: string; clip_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbClip;
     status: 200;
   };
   "GET /kb/materials/{material_id}/corrections": {

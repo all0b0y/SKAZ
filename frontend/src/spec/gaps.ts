@@ -16,23 +16,6 @@ type MatAnd<K extends string> = Mat & Record<K, string>;
 /** Fractions of the page, slide, image or video frame: 0 ≤ x, y, w, h ≤ 1. */
 export interface SpecRect { x: number; y: number; w: number; h: number }
 
-// G02 · saved clips: video moments, areas, slides, figures ------------------------------------------------------
-export type SpecClipTarget =
-  | { kind: 'moment'; start_ms: number; end_ms: number }
-  | { kind: 'area'; page: number | null; slide: number | null; rect: SpecRect }
-  | { kind: 'slide'; slide: number }
-  | { kind: 'figure'; figure_id: string };
-export interface SpecClip {
-  id: string; material_id: string; target: SpecClipTarget; title: string; note: string | null;
-  /** Words inside an area or the transcript of a moment, as found; null when there are none. */
-  text: string | null;
-  /** A kept still (existing saved-frames store); null when not asked for or the source does not allow it. */
-  still_frame_id: string | null;
-  created_at: string;
-}
-export interface SpecClipCreate { target: SpecClipTarget; title: string; note?: string | null; keep_still?: boolean }
-export interface SpecClipPatch { title?: string; note?: string | null }
-
 // G05 · text found in pictures, with where it is ---------------------------------------------------------------
 export interface SpecTextRegion { text: string; rect: SpecRect; page: number | null; confidence: number | null }
 
@@ -59,10 +42,6 @@ export interface SpecFigure {
 }
 
 export interface SpecGapEndpoints {
-  'GET /kb/materials/{material_id}/clips': Endpoint<Mat, None, never, { clips: Array<SpecClip> }>;
-  'POST /kb/materials/{material_id}/clips': Endpoint<Mat, None, SpecClipCreate, SpecClip, 201>;
-  'PATCH /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, SpecClipPatch, SpecClip>;
-  'DELETE /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, never, SpecClip>;
 
   'GET /kb/materials/{material_id}/text-regions': Endpoint<Mat, { page?: number }, never, { regions: Array<SpecTextRegion>; engine: 'pdf' | 'vision' | 'tesseract' }>;
 
@@ -86,9 +65,6 @@ export interface Gap {
 }
 
 export const GAPS = {
-  G02: { title: 'Saved clips: video moments, areas on pages, slides and pictures, figures', routes: [
-    'GET /kb/materials/{material_id}/clips', 'POST /kb/materials/{material_id}/clips',
-    'PATCH /kb/materials/{material_id}/clips/{clip_id}', 'DELETE /kb/materials/{material_id}/clips/{clip_id}'] },
   G05: { title: 'Text found in pictures and scanned pages, with its place', routes: ['GET /kb/materials/{material_id}/text-regions'] },
   G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },

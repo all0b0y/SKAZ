@@ -5,6 +5,8 @@ import { useLoad } from '../document/useLoad';
 import { usePrefs, useServices } from '../state/context';
 import { Button, IconButton, Segmented } from '../ui';
 import { MaterialContent } from './MaterialContent';
+import { ClipArea } from '../media/ClipArea';
+import { useClips } from '../media/useClips';
 import { Transcript } from './Transcript';
 import type { TranscriptProps } from './Transcript';
 import './documentReader.css';
@@ -37,7 +39,9 @@ function PaperPage({ material, page, children }: { material: KbMaterial; page: n
     { path: { material_id: material.id, page }, query: { width: 1800 } }));
   return <section data-reader-page={page} aria-label={'Paper page ' + page} className="kb-paper-page">
     {state.value && <div className="kb-paper-scroll"><div style={{ width: zoom + '%' }}>
-      <img src={state.value.image} alt={'Page ' + page} width={state.value.width} height={state.value.height} />
+      <ClipArea material={material} page={page}>
+        <img src={state.value.image} alt={'Page ' + page} width={state.value.width} height={state.value.height} />
+      </ClipArea>
     </div></div>}
     {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
     {state.load === 'loading' && <p role="status">Opening page…</p>}
@@ -119,12 +123,14 @@ export function DocumentReader(props: TranscriptProps) {
 
 export function SlideReader({ material }: { material: KbMaterial }) {
   const { client } = useServices();
+  const clips = useClips(material.id);
   const [index, setIndex] = useState(0);
   const [pages, setPages] = useState(false);
   const { state, reload } = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/slides',
     { path: { material_id: material.id } }));
   const slides = state.value?.slides ?? [];
   const current = slides[index];
+  const saved = clips.items.find((clip) => clip.target.kind === 'slide' && clip.target.slide === current?.n);
   if (pages) { return <><Button size="sm" onClick={() => setPages(false)}>Slides</Button>
     <MaterialContent id={material.id} title={material.title} /></>; }
   if (state.load === 'error') {
@@ -137,10 +143,16 @@ export function SlideReader({ material }: { material: KbMaterial }) {
       aria-current={i === index} onClick={() => setIndex(i)}>
       <img src={slide.image} alt="" loading="lazy" />{slide.n}</button>)}</nav>
     <section>
-      <img src={current.image} alt={current.title || 'Slide ' + current.n} />
+      <ClipArea material={material} slide={current.n}>
+        <img src={current.image} alt={current.title || 'Slide ' + current.n} />
+      </ClipArea>
       <div className="kb-book-tools">
         <IconButton icon="chevronLeft" label="Previous slide" disabled={!index} onClick={() => setIndex(index - 1)} />
         <span>{current.n} / {slides.length}</span>
+        <Button disabled={clips.busy || clips.loading} size="sm" aria-pressed={!!saved}
+          onClick={() => saved ? void clips.remove(saved) : void clips.save({
+            title: current.title || 'Slide ' + current.n, target: { kind: 'slide', slide: current.n },
+          })}>{saved ? 'Remove saved slide' : 'Save slide'}</Button>
         <IconButton icon="chevronRight" label="Next slide" disabled={index + 1 >= slides.length} onClick={() => setIndex(index + 1)} />
       </div>
       {current.text && <p>{current.text}</p>}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLoad } from '../document/useLoad';
 import { useServices } from '../state/context';
 import { Button } from '../ui';
+import { ClipArea } from '../media/ClipArea';
 
 function textOf(element: Element) { return element.textContent ?? ''; }
 
@@ -48,7 +49,7 @@ export function MaterialContent({ id, title }: { id: string; title: string }) {
   if (data.format !== 'image') {
     return null;
   }
-  return <div className="kb-material-photo"><button type="button" aria-label={zoom ? 'Fit image to card' : 'Show image at full size'}
+  return <ClipArea material={{ id, title }}><div className="kb-material-photo"><button type="button" aria-label={zoom ? 'Fit image to card' : 'Show image at full size'}
     aria-pressed={zoom} onClick={() => setZoom((v) => !v)}><img src={`data:image/webp;base64,${data.content}`}
-      className={zoom ? 'is-full-size' : undefined} alt={title} /></button></div>;
+      className={zoom ? 'is-full-size' : undefined} alt={title} /></button></div></ClipArea>;
 }

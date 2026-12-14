@@ -40,4 +40,6 @@ it('[feature:media.slides] follows thumbnails with selectable slide text and spe
   expect(doc.getByText('Words 2')).toBeVisible();
   expect(doc.getByText('Present 2')).toBeVisible();
   expect(doc.queryByText('Present 1')).toBeNull();
+  await userEvent.click(doc.getByRole('button', { name: 'Save slide' }));
+  expect(await doc.findByRole('button', { name: 'Remove saved slide' })).toHaveAttribute('aria-pressed', 'true');
 });
