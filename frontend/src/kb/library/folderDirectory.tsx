@@ -1,3 +1,4 @@
+import { Dropdown } from '../paper/Dropdown';
 import type { SelectHTMLAttributes } from 'react';
 import type { KbFolder } from '../../api/kb/types.gen';
 import { useLoad } from '../document/useLoad';
@@ -51,4 +52,23 @@ export function FolderSelect({ value, onValue, userOnly = false, initialLabel, f
     {page.error && <option value="__folder_retry">Couldn’t load folders. Try again</option>}
     {finalOption}
   </select>;
+}
+
+export function FolderDropdown({ label, value, onValue, create }: {
+  label: string; value: string; onValue: (id: string) => void; create?: boolean;
+}) {
+  const page = useFolderDirectory();
+  const selected = useFolderById(value);
+  const options = page.rows.map(f => ({ value: f.id, label: f.name }));
+  if (selected && !options.some(o => o.value === selected.id)) { options.unshift({ value: selected.id, label: selected.name }); }
+  if (page.number > 1) { options.unshift({ value: '__folder_prev', label: '← Previous folders' }); }
+  if (page.hasNext) { options.push({ value: '__folder_next', label: 'Next folders →' }); }
+  if (page.error) { options.push({ value: '__folder_retry', label: 'Couldn’t load folders. Try again' }); }
+  if (create) { options.push({ value: '__new', label: 'New folder…' }); }
+  return <Dropdown label={label} value={value} options={options} onChange={id => {
+    if (id === '__folder_prev') { page.previous(); }
+    else if (id === '__folder_next') { page.next(); }
+    else if (id === '__folder_retry') { page.reload(); }
+    else { onValue(id); }
+  }} />;
 }

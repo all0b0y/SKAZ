@@ -1,23 +1,28 @@
+import { PaperIcon } from '../paper/Icon';
+import { Dropdown } from '../paper/Dropdown';
+import { transition } from '../paper/transition';
+import { useReducedMotion } from '../ui/motionLevel';
+import { MaterialStats, readProgress, kindIcon } from './MaterialStats';
 import { useMemo, useState } from 'react';
 import type { KbEnginePause, KbMaterialSummary } from '../../api/kb/types.gen';
 import type { KbWikiState } from '../api/names';
-import { Banner, Button, EmptyState, Icon, IconButton, Segmented, Spinner } from '../ui';
-import { KIND_ICON, KIND_LABEL } from '../library/materialMeta';
-import { useSpotlight } from '../fx/spotlight';
+import { Banner, Button, EmptyState, Icon, IconButton, Spinner } from '../ui';
+import { KIND_LABEL } from '../library/materialMeta';
+import { Modal } from '../ui';
 import { errorText } from '../api/client';
 import { useInterval, useLoad } from '../document/useLoad';
 import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
 import { SelectAllBox, SelectionCheckbox, SelectionHeader, SelectionHeaderProvider } from '../ui/listSelection';
 import { useMaterialSelection } from './materialBatch';
 import { StippleStrip } from '../fx/stipple';
-import { MaterialCover, MaterialDetails } from './MaterialDetails';
+import { MaterialDetails } from './MaterialDetails';
 import { catalogPage } from './catalogPage';
 import './catalog.css';
 import { HalftoneArt } from '../fx/halftone/HalftoneArt';
 import { AddToWiki } from '../material/AddToWiki';
 import { ExploreReminder } from './ExploreReminder';
 import { OlderMaterials } from './OlderMaterials';
-import { FolderSelect } from '../library/folderDirectory';
+
 import { DateFilter } from './DateFilter';
 import { usePublicationIndex } from './publicationWindow';
 import type { YearWindow } from './publicationWindow';
@@ -26,7 +31,7 @@ import { PAGE_SIZE, PageControls, useCursorPage } from '../ui/cursorPage';
 
 type TypeFilter = 'all' | 'pdf' | 'book' | 'recordings' | 'documents' | 'images' | 'links' | 'text';
 type Sort = 'newest' | 'oldest' | 'name';
-type Layout = 'table' | 'cards';
+
 
 
 const TYPE_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
@@ -88,11 +93,12 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const folders = useLibrary((s) => s.folders);
   const libraryCount = useLibrary((s) => s.materialTotal);
   const revision = useLibrary((s) => s.revision);
-  const showCenter = useUi((s) => s.showCenter);
-  const openDocument = useUi((s) => s.openDocument);
+  const { ui } = useServices();
   const openedId = useUi((s) => s.docMaterialId);
   const setAddOpen = useUi((s) => s.setAddMaterialOpen);
-  const spotlight = useSpotlight();
+  const [details, showDetails] = useState(false);
+  const reduced = useReducedMotion();
+  const [advanced, filtersOpen] = useState(false);
   const [type, setType] = useState<TypeFilter>('all');
   const folderId = useLibrary((s) => s.catalogFolder);
   const [sort, setSort] = useState<Sort>('newest');
@@ -127,10 +133,16 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const rows = useMemo(() => enabled ? page.rows.filter((m) => !gone.includes(m.id)) : [], [page.rows, enabled, gone]);
   const selectedRow = rows.find((m) => m.id === selected);
   const choose = (id: string, detail: number) => {
-    if (detail === 2) { pick(null); openDocument({ type: 'material', id }); } else { pick(id); }
+    pick(id);
+    if (detail !== 2) { return; }
+    showDetails(false);
+    void transition(() => {
+      ui.getState().openDocument({ type: 'material', id }, { destination: 'target' });
+      if (!ui.getState().docExpanded) { ui.getState().toggleDocExpanded(); }
+    });
   };
-  const pausedIds = rows.filter((m) => m.wiki_state === 'queued' || m.wiki_state === 'paused').map((m) => m.id);
-  const jobs = useLoad(pausedIds.length ? JSON.stringify([root, revision, pausedIds]) : null, async () =>
+  const pausedIds = rows.filter((m) => m.wiki_state === 'queued' || m.wiki_state === 'paused' || m.wiki_state === 'processing' || m.status === 'processing').map((m) => m.id);
+  const jobs = useLoad(!hidden && pausedIds.length ? JSON.stringify([root, revision, pausedIds]) : null, async () =>
     (await Promise.all(pausedIds.map((id) => client.call('GET /kb/jobs', { query: { material_id: id } }).catch(() => [])))).flat());
   const enginePauses = useMemo(() => new Map((jobs.state.value ?? [])
     .flatMap((job) => job.material_id && job.engine_pause && (job.state === 'queued' || job.state === 'paused')
@@ -139,6 +151,8 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
     || m.wiki_state === 'processing' || m.wiki_state === 'queued');
   const busy = !!processing
     || (pausedIds.length > 0 && [...enginePauses.values()].some((pause) => pause.retry_at !== null));
+  const progress = processing && jobs.state.value?.find(j => j.material_id === processing.id && j.state === 'running');
+  const percent = progress?.progress.parts_total ? Math.min(100, Math.round(progress.progress.parts_done / progress.progress.parts_total * 100)) : null;
   const reload = () => { page.reload(); if (pausedIds.length) { jobs.reload(); } };
   useInterval(busy && enabled && !page.loading, 3000, reload);
   const failedCount = rows.filter((m) => m.wiki_state === 'failed' && m.status !== 'failed').length;
@@ -161,7 +175,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const unknownDate = enabled && years ? unknown.rows.filter((m) => !gone.includes(m.id)) : [];
   const { sel, overlays, dragProps } = useMaterialSelection({
     rows, resetKey: JSON.stringify([scope, layout, page.number]), variant: 'full',
-    onOpen: (id) => openDocument({ type: 'material', id }),
+    onOpen: (id) => choose(id, 2),
   });
   const selectable = rows.filter((m) => !sel.reasonOf(m.id)).length;
   const allState = sel.selected.size === 0 ? 'none' : sel.selected.size >= selectable ? 'all' : 'some';
@@ -169,13 +183,14 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
 
   return (
     <SelectionHeaderProvider>
-    <section className="kb-center kb-allmat" data-selection-surface="" data-pane="materials" aria-label="All materials" hidden={hidden}>
-      <div className="kb-catalog">
-      <SelectionHeader className="kb-head" heading={<div className="kb-catalog__heading">
-        <h1 className="kb-head__title kb-allmat__title">{folders.find((f) => f.id === folderId)?.name || 'All materials'}</h1>
-        <p className="kb-muted kb-allmat__count">{libraryCount || rows.length} materials
+    <section className="mt50w" data-view={layout === 'table' ? 'list' : 'shelf'} data-selection-surface="" data-pane="materials" aria-label="All materials" hidden={hidden}>
+      <div className="pg"><div className="pg-in m50pg" {...sel.listProps}>
+      <SelectionHeader className="pg-head" heading={<div>
+        <h1 className="pg-title">{folders.find((f) => f.id === folderId)?.name || 'All materials'}</h1>
+        <p className="pg-meta">{libraryCount || rows.length} materials
           {page.loaded && !page.hasNext && page.number === 1 && !years && !folderId && !search && status === 'all' && type === 'all'
             && ' · ' + rows.filter((row) => row.status === 'ready').length + ' ready'}
+          {rows[0] && sort === 'newest' && addedLabel(rows[0].created_at) === 'today' && ' · updated today'}
         </p>
       </div>}>
         <span className="kb-head__spacer" />
@@ -185,57 +200,36 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
             {libraryCount > PAGE_SIZE ? 'Retry failed' : `Retry failed (${failedCount})`}
           </Button>
         )}
-        <IconButton icon="close" label="Close all materials" onClick={() => showCenter('chat')} />
+        {selectedRow && <IconButton icon="more" label="Material details" onClick={() => showDetails(true)} />}
+        <IconButton icon="more" label="More filters and tools" aria-expanded={advanced} onClick={() => filtersOpen(!advanced)} />
       </SelectionHeader>
-      <div className="kb-allmat__body" {...sel.listProps}>
-        {processing && <div className="kb-catalog__progress">
-          <h3>{processing.status === 'recording' ? 'Recording' : 'SKAZ is reading'}</h3>
-          <button type="button" aria-label="Preview material in progress" onClick={() => pick(processing.id)}>
-            <Icon name={KIND_ICON[processing.kind]} size={16} />
-            <span>{processing.title}</span>
-            <WikiCell material={processing} enginePause={enginePauses.get(processing.id)} />
+      <div>
+        {processing && <section className="m50b" aria-label="SKAZ is reading">
+          <h3 className="m50b__h">{processing.status === 'recording' ? 'Recording' : 'SKAZ is reading'}</h3>
+          <button type="button" className="m50b__o" onClick={() => choose(processing.id, 2)}>
+            <span className="m50b__k"><PaperIcon name={kindIcon[processing.kind]} /></span>
+            <span className="t"><b>{processing.title}</b><small>{progress?.label || (processing.status === 'ready' ? 'Adding to wiki' : 'Reading')}</small></span>
+            {percent !== null && <><span className="m50b__bar"><i style={{ width: percent + '%' }} /></span><span className="tnum m50b__p">{percent}%</span></>}
           </button>
-        </div>}
-        <div className="kb-amf">
-          <Segmented label="Type" size="sm" value={type} options={TYPE_OPTIONS} onChange={setType} />
-          <label className="kb-select kb-select--sm kb-catalog__sort">
-            <span className="kb-visually-hidden">Sort</span>
-            <select value={sort} onChange={(e) => {
-              const next = e.target.value;
-              if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
-            }} aria-label="Sort">
-              <option value="newest">Recently added</option>
-              <option value="oldest">Oldest first</option>
-              <option value="name">Title</option>
-            </select>
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
-          </label>
-          <Segmented<Layout> label="View" size="sm" value={layout} onChange={(materialView) => prefs.getState().set({ materialView })} options={[
-            { value: 'table', label: <span title="List"><Icon name="table" size={14} /></span>, name: 'Table' },
-            { value: 'cards', label: <span title="Shelf"><Icon name="cards" size={14} /></span>, name: 'Cards' },
+        </section>}
+        <div className="m50t">
+          <div className="seg m50t__k" role="group" aria-label="Kind">
+            {TYPE_OPTIONS.slice(0,6).map(o => <button key={o.value} aria-pressed={type === o.value} onClick={() => setType(o.value)}>{o.label}</button>)}
+          </div>
+          <span className="sp" />
+          <Dropdown label="Sort" value={sort} onChange={v => setSort(v as Sort)} options={[
+            { value: 'newest', label: 'Recently added' }, { value: 'oldest', label: 'Oldest first' }, { value: 'name', label: 'Title' },
           ]} />
-          <label className="kb-select kb-select--sm">
-            <select aria-label="Status" value={status} onChange={(e) => {
-              const value = e.currentTarget.value;
-              if (value === 'processing' || value === 'attention' || value === 'failed' || value === 'all') { library.setState({ catalogStatus: value }); }
-            }}>
-              <option value="all">All statuses</option>
-              <option value="processing">Processing</option>
-              <option value="attention">Needs a look</option>
-              <option value="failed">Failed</option>
-            </select>
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
-          </label>
-          <DateFilter window={pubWindow} onChange={setPubWindow} />
-          {/* N3 moved here from Explore (EX3); in the filter row it wraps instead of crowding the header. */}
-          <OlderMaterials />
-          <span className="kb-head__spacer" />
-          <label className="kb-select kb-select--sm">
-            <span className="kb-visually-hidden">Folder</span>
-            <FolderSelect value={folderId} onValue={(catalogFolder) => library.setState({ catalogFolder })} aria-label="Folder" initialLabel="Folder: all" />
-            <Icon name="chevronDown" size={12} className="kb-select__chev" />
-          </label>
+          <div className="seg m50t__v" role="group" aria-label="View">
+            {(['table','cards'] as const).map(v => <button key={v} aria-pressed={layout === v} aria-label={v === 'table' ? 'List' : 'Shelf'}
+              onClick={() => prefs.getState().set({ materialView: v })}><PaperIcon name={v === 'table' ? 'list' : 'layout-grid'} /></button>)}
+          </div>
         </div>
+        {(advanced || years || type === 'documents' || type === 'images') && <div className="m50t">
+          <Dropdown label="More types" options={[...TYPE_OPTIONS]} value={type} onChange={v => setType(v as TypeFilter)} />
+          <DateFilter window={pubWindow} onChange={setPubWindow} />
+          <OlderMaterials />
+        </div>}
         <ExploreReminder active={!hidden} />
         {folderId === 'fld-explore' && <p className="kb-side__note kb-muted">Papers you add from Explore land here, apart from your folders.</p>}
         {page.loading && !page.loaded && <div className="kb-doc__wait"><Spinner label="Loading materials" /></div>}
@@ -253,36 +247,24 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           </EmptyState>
         )}
         {rows.length > 0 && layout === 'table' && (
-          <table className="kb-amt" {...sel.gridProps} aria-label="Materials">
-            <colgroup>
-              <col className="kb-amt__c-sel" /><col className="kb-amt__c-type" /><col className="kb-amt__c-name" /><col className="kb-amt__c-folder" />
-              <col className="kb-amt__c-added" /><col className="kb-amt__c-wiki" />
-            </colgroup>
-            <thead>
-              <tr><th className="kb-amt__sel"><SelectAllBox state={allState} onChange={(all) => (all ? sel.selectAll() : sel.clear())} /></th><th aria-label="Type" /><th>Name</th><th className="kb-amt__folder-col">Folder</th><th className="kb-amt__added">Added</th><th>Wiki</th></tr>
-            </thead>
+          <div id="mt-table" className="mt-table-wrap"><table className="tbl mt-table" {...sel.gridProps} aria-label="Materials">
+            <thead><tr><th>Material <SelectAllBox state={allState} onChange={all => all ? sel.selectAll() : sel.clear()} /></th>
+              <th>Size</th><th>Reading</th><th className="num">Wiki</th><th>Added</th></tr></thead>
             <tbody>
-              {rows.map((m) => (
-                <tr key={m.id} className={(selectedRow?.id ?? openedId) === m.id ? 'is-current' : undefined} {...sel.rowProps(m.id)} {...dragProps(m)}
-                  onClick={(e) => choose(m.id, e.detail)}>
-                  {/* Own column, as in mockup lib-v1: the box never shares a cell with the type icon. */}
-                  <td className="kb-amt__sel"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} /></td>
-                  <td className="kb-amt__type">
-                    <span><Icon name={KIND_ICON[m.kind]} size={17} label={KIND_LABEL[m.kind]} /></span>
-                  </td>
-                  <td className="kb-amt__name">
-                    <button type="button" className="kb-amt__open" onClick={(e) => { e.stopPropagation(); choose(m.id, e.detail); }}>
-                      {m.title}
-                    </button>
-                    <span className="kb-catalog__by">{KIND_LABEL[m.kind]}{m.fragment_count > 0 && ' · ' + m.fragment_count + (m.fragment_count === 1 ? ' passage' : ' passages')}</span>
-                  </td>
-                  <td className="kb-amt__folder-col"><span className="kb-amt__folder"><span className="kb-amt__cell">{folderName(m)}</span></span></td>
-                  <td className="kb-amt__added kb-muted"><span className="kb-amt__cell">{addedLabel(m.created_at)}</span></td>
-                  <td><WikiCell material={m} enginePause={enginePauses.get(m.id)} />{m.folder_id === 'fld-explore' && m.wiki_state === 'not_in_wiki' && m.status === 'ready' && <AddToWiki materialId={m.id} onAdded={reload} />}</td>
+              {rows.map(m => (
+                <tr key={m.id} className="row mt-row" {...sel.rowProps(m.id)} {...dragProps(m)} data-id={m.id}
+                  aria-selected={sel.selected.has(m.id) || (selectedRow?.id ?? openedId) === m.id}
+                  onClick={() => pick(m.id)} onDoubleClick={() => choose(m.id, 2)}>
+                  <MaterialStats item={m} root={root} revision={revision}
+                    check={<SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} />}
+                    status={m.wiki_state !== 'in_wiki' && m.wiki_state !== 'not_in_wiki' || m.status !== 'ready'
+                      ? <WikiCell material={m} enginePause={enginePauses.get(m.id)} /> : null}
+                    onOpen={() => choose(m.id, 2)} />
+                  <td className="mt-added">{addedLabel(m.created_at)}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {overlays}
         {enabled && years && (unknownDate.length > 0 || unknown.number > 1 || unknown.error || counts.state.load === 'error') && (
@@ -293,7 +275,7 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
             <ul>
               {unknownDate.map((m) => (
                 <li key={m.id}>
-                  <button type="button" className="kb-amt__open" onClick={() => openDocument({ type: 'material', id: m.id })}>{m.title}</button>
+                  <button type="button" className="kb-amt__open" onClick={() => choose(m.id, 2)}>{m.title}</button>
                 </li>
               ))}
             </ul>
@@ -301,33 +283,48 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           </section>
         )}
         {rows.length > 0 && layout === 'cards' && (
-          <ul className="kb-amg kb-shelf" aria-label="Materials" {...sel.gridProps} {...spotlight}>
-            {rows.map((m) => (
-              <li key={m.id} {...sel.rowProps(m.id)} {...dragProps(m)}>
+          <div className="m50-shelf"><ul className="m50s" aria-label="Materials" {...sel.gridProps}>
+            {rows.map(m => {
+              const read = readProgress(root, m.id);
+              const words = m.title.split(':')[0] || m.title;
+              const tones = { pdf:'a', book:'b', web:'c', audio:'d', video:'d', recording:'d', video_link:'d', image:'e', text:'e', docx:'e' };
+              return <li className="m50s__it" key={m.id} {...sel.rowProps(m.id)} {...dragProps(m)}
+                aria-selected={sel.selected.has(m.id) || selectedRow?.id === m.id}>
                 <div role="gridcell">
-                <button type="button" className={'kb-amc kb-spot' + ((selectedRow?.id ?? openedId) === m.id ? ' is-current' : '')} onClick={(event) => choose(m.id, event.detail)}>
-                  <MaterialCover material={m} />
-                  <span className="kb-amc__top"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} /><Icon name={KIND_ICON[m.kind]} size={16} label={KIND_LABEL[m.kind]} /><span className="kb-head__spacer" /><WikiCell material={m} enginePause={enginePauses.get(m.id)} /></span>
-                  <span className="kb-amc__title">{m.title}</span>
-                  <span className="kb-amc__meta">{folderName(m)}</span>
-
-                </button>
-                {m.folder_id === 'fld-explore' && m.wiki_state === 'not_in_wiki' && m.status === 'ready' && <AddToWiki materialId={m.id} onAdded={reload} />}
+                  <button type="button" className="m50s__b" aria-label={m.title} onClick={() => pick(m.id)}
+                    onDoubleClick={() => choose(m.id, 2)}
+                    onPointerMove={e => {
+                      const c = e.currentTarget.querySelector<HTMLElement>('.m50c');
+                      if (!c || reduced) { return; }
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const x = (e.clientX-r.left)/r.width - 0.5, y = (e.clientY-r.top)/r.height - 0.5;
+                      c.style.transform = `perspective(700px) rotateY(${(x*10).toFixed(2)}deg) rotateX(${(-y*8).toFixed(2)}deg) translateY(-3px)`;
+                    }} onPointerLeave={e => { const c = e.currentTarget.querySelector<HTMLElement>('.m50c'); if (c) { c.style.transform = ''; } }}>
+                    <span className="m50c" data-tone={tones[m.kind]} aria-hidden="true">
+                      <span className="m50c__fx"><HalftoneArt id="materials" /></span>
+                      <span className="m50c__k">{KIND_LABEL[m.kind]}</span>
+                      <b className="m50c__t">{words.length > 64 ? words.slice(0,63)+'…' : words}</b>
+                      <span className="m50c__a">{folderName(m)}</span>
+                      {read !== null && <span className="m50c__r"><i style={{ width: read+'%' }} /></span>}
+                    </span>
+                  </button>
+                  <span className="m50s__t">{m.title}</span>
+                  <span className="m50s__m"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} />{folderName(m)}</span>
+                  {m.folder_id === 'fld-explore' && m.wiki_state === 'not_in_wiki' && m.status === 'ready' && <AddToWiki materialId={m.id} onAdded={reload} />}
                 </div>
-              </li>
-            ))}
-            <li className="kb-shelf__add">
-              <button type="button" aria-label="Add material" onClick={() => setAddOpen(true)}>
-                <Icon name="plus" /><b>Add</b><span>Drop files or paste a link</span>
-              </button>
-            </li>
-          </ul>
+              </li>;
+            })}
+            <li className="m50s__it m50s__add"><button className="m50s__b" aria-label="Add material" onClick={() => setAddOpen(true)}>
+              <span className="m50c m50c--add"><PaperIcon name="plus" /><b>Add</b><small>Drop files or paste a link</small></span>
+            </button></li>
+          </ul></div>
         )}
         {enabled && <PageControls label="Catalog" page={page} />}
       </div>
       </div>
-      {!hidden && <MaterialDetails key={selectedRow?.id} selected={selectedRow} count={libraryCount}
-        close={() => pick(null)} open={(id) => choose(id, 2)} />}
+      </div>
+      {!hidden && details && selectedRow && <Modal open title="Material details" onClose={() => showDetails(false)}><MaterialDetails key={selectedRow?.id} selected={selectedRow} count={libraryCount}
+        close={() => showDetails(false)} open={(id) => choose(id, 2)} /></Modal>}
     </section>
     </SelectionHeaderProvider>
   );

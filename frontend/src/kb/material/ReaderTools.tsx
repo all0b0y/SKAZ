@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
 import type { KbBookmarkCreate, KbMaterial } from '../../api/kb/types.gen';
-import { useServices } from '../state/context';
+import { rememberProgress } from '../materials/MaterialStats';
+import { useLibrary, useServices } from '../state/context';
 import { errorText } from '../api/client';
 import { useLoad } from '../document/useLoad';
 import { Button, IconButton } from '../ui';
@@ -24,6 +25,7 @@ function location(material: KbMaterial, node?: HTMLElement): KbBookmarkCreate {
 
 export function ReaderTools({ material, body, annotations }: Props) {
   const { client } = useServices();
+  const root = useLibrary(s => s.library?.root);
   const path = { material_id: material.id };
   const { state, set, reload } = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/bookmarks', { path }));
   const [current, setCurrent] = useState(() => location(material));
@@ -64,6 +66,16 @@ export function ReaderTools({ material, body, annotations }: Props) {
     pane.addEventListener('scroll', readPosition, { passive: true });
     return () => { observer.disconnect(); pane.removeEventListener('scroll', readPosition); };
   }, [body, material]);
+
+  useEffect(() => {
+    const pages = [...new Set(material.fragments.flatMap(f => f.page === null ? [] : [f.page]))];
+    const index = current.page !== null && current.page !== undefined
+      ? pages.indexOf(current.page) : material.fragments.findIndex(f => f.id === current.fragment_id);
+    const total = current.page != null ? pages.length : material.fragments.length;
+    if (index !== -1 && body.current?.clientHeight) {
+      rememberProgress(root, material.id, index / Math.max(1, total - 1));
+    }
+  }, [root, material, body, current]);
 
   async function toggle() {
     setError('');

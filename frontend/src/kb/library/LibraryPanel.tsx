@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import type { KbFolder, KbMaterialSummary } from '../../api/kb/types.gen';
@@ -166,7 +167,7 @@ function Overview() {
     folderId === 'fld-explore' ? undefined : folders.find((f) => f.id === folderId && f.system)?.name;
 
   return (
-    <div className="kb-side__scroll" data-catalog={allOpen} ref={host}>
+    <div className={allOpen ? "sd-list" : "kb-side__scroll"} data-catalog={allOpen} ref={host}>
       {contentLoad === 'error' && (
         <div className="kb-side__pad">
           <Banner tone="error" title="Couldn’t load materials."
@@ -176,9 +177,9 @@ function Overview() {
         </div>
       )}
 
-      {allOpen && <label className="kb-catalog__query">
-        <Icon name="search" size={16} />
-        <input type="search" className="kb-catalog__search" aria-label="Search materials" placeholder="Search materials"
+      {allOpen && <label className="field sd-search">
+        <PaperIcon name="search" />
+        <input type="search" aria-label="Search materials" placeholder="Search materials"
           value={search} onChange={(event) => store.setState({ catalogSearch: event.currentTarget.value })} />
       </label>}
       {!allOpen && <>
@@ -195,19 +196,19 @@ function Overview() {
             toneOf={(m) => toneOf(m.folder_id)} metaOf={(m) => systemName(m.folder_id)} />
         )}
       </>}
-      <div className="kb-subhead kb-subhead--row" data-entrance="">
-        <h3 className="kb-subhead__text" id="kb-folders">Folders</h3>
+      <div className="sd-group" data-entrance="">
+        <h3 id="kb-folders">Folders</h3>
         <IconButton icon="folderPlus" label="New folder" size="sm" onClick={() => setCreating(true)} disabled={creating} />
       </div>
       <DropNote />
-      {allOpen && <button type="button" className={'kb-row' + (!scope ? ' is-current' : '')}
+      {allOpen && <button type="button" className="sd-row"
         data-testid="all-materials" aria-current={!scope ? 'true' : undefined}
         onClick={() => store.setState({ catalogFolder: '' })}>
-        <Icon name="materials" size={16} className="kb-row__icon" />
-        <span className="kb-row__text">All</span>
-        <span className="kb-row__count">{total}</span>
+        <PaperIcon name="library" />
+        <span className="t">All</span>
+        <span className="n">{total}</span>
       </button>}
-      <ul className="kb-list" aria-labelledby="kb-folders">
+      <ul className="sd-items" aria-labelledby="kb-folders">
         {folders.map((folder) => (
           <FolderRow key={folder.id} folder={folder} tone={allOpen ? undefined : toneOf(folder.id)} materialsHere={materials.some((m) => m.folder_id === folder.id) || folder.material_count > 0} />
         ))}
@@ -227,7 +228,7 @@ function Overview() {
           store.setState({ catalogFolder: '', catalogStatus: 'all', catalogSearch: '' });
           showCenter('materials');
         }}>
-        <span className="kb-row__text">All materials · {total}</span>
+        <span className="t">All materials · {total}</span>
       </button>}
       <CatalogStatuses active={allOpen} status={filter} />
     </div>
@@ -273,16 +274,16 @@ function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: s
   return (
     <li className="kb-folder" data-entrance={`folder:${folder.id}`}>
       <div className="kb-folder__line">
-        <button type="button" className={`kb-row kb-row--folder${drop.className}`} aria-current={catalog && current ? 'true' : undefined}
+        <button type="button" className={`sd-row${drop.className}`} aria-current={catalog && current ? 'true' : undefined}
           onClick={() => {
             if (catalog) { store.setState({ catalogFolder: folder.id }); }
             else { void store.getState().openFolder(folder.id); }
           }}
           title={drop.reason ?? undefined} {...drop.handlers}>
-          <Icon name={folder.system ? 'inbox' : 'folder'} size={16} className="kb-row__icon" />
-          <span className="kb-row__text">{folder.name}</span>
+          <PaperIcon name="folder-open" />
+          <span className="t">{folder.name}</span>
           {tone && <span className="kb-fdot" style={{ background: tone }} aria-hidden="true" />}
-          <span className="kb-row__count" aria-label={`${folder.material_count} ${folder.material_count === 1 ? 'material' : 'materials'}`}>{folder.material_count}</span>
+          <span className="n" aria-label={`${folder.material_count} ${folder.material_count === 1 ? 'material' : 'materials'}`}>{folder.material_count}</span>
         </button>
         {!folder.system && (
           <>

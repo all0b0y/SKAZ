@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, m, useIsPresent } from 'motion/react';
-import { EXIT, SPRING_LARGE } from './motion';
+
 import { focusableIn } from './geometry';
 import { IconButton } from './Button';
 import { useMotionLevel } from './motionLevel';
@@ -191,9 +191,9 @@ function ModalLayer({
     <div ref={layerRef} className="kb-modal-layer" data-closing={!present || undefined}>
       <m.div
         className={`kb-scrim${scrim === 'strong' ? ' kb-scrim--strong' : ''}`}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1, transition: SPRING_LARGE }}
-        exit={{ opacity: 0, transition: EXIT }}
+        initial={false}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0, transition: { duration: level === "off" ? 0 : .24 } }}
         onMouseDown={() => { if (dismissOnScrim) { onCloseRef.current(); } }}
         data-testid={testId ? `${testId}-scrim` : undefined}
       />

@@ -56,17 +56,17 @@ export function CatalogStatuses({ active, status }: { active: boolean; status: C
   const { library, ui } = useServices();
   const totals = useCounts(active);
   return <>
-    <h3 className="kb-subhead">Status</h3>
+    <h3 className="sd-group">Status</h3>
     {statuses.map(([key, title, icon]) => (
-      <button key={key} type="button" className={'kb-row' + (active && status === key ? ' is-current' : '')}
+      <button key={key} type="button" className="sd-row" aria-current={active && status === key}
         aria-label={title} aria-pressed={active && status === key}
         onClick={() => {
           library.setState({ catalogStatus: active && status === key ? 'all' : key });
           ui.getState().showCenter('materials');
         }}>
         <Icon name={icon} size={15} className="kb-row__icon" />
-        <span className="kb-row__text">{title}</span>
-        {totals && <span className="kb-row__count">{totals[key]}</span>}
+        <span className="t">{title}</span>
+        {totals && <span className="n">{totals[key]}</span>}
       </button>
     ))}
   </>;

@@ -1,4 +1,5 @@
-import { FolderSelect } from '../library/folderDirectory';
+import { PaperIcon } from '../paper/Icon';
+import { FolderDropdown } from '../library/folderDirectory';
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { errorText } from '../api/client';
@@ -120,12 +121,16 @@ export function AddMaterialModal() {
       (error: unknown) => setItems((list) => list.map((i) => (i.id === item.id ? { ...item, classifying: false, error: errorText(error) } : i))),
     );
   };
-  const addPaste = () => {
-    const item = pasteItem(paste);
-    if (!item) { return; }
-    setItems((list) => [...list, item]);
+  const addPaste = (raw = paste) => {
+    const lines = /^https?:\/\//i.test(raw.trim()) ? raw.trim().split(/\s+/) : [raw];
+    const added = lines.map(value => pasteItem(value)).filter(item => item !== null);
+    if (!added.length) { return; }
+    setItems(list => [...list, ...added]);
     setPaste('');
-    if (item.type === 'link' && item.classifying) { classify(item); }
+    if (pasteRef.current) { pasteRef.current.style.height = ''; }
+    for (const item of added) {
+      if (item.type === 'link' && item.classifying) { classify(item); }
+    }
   };
   const addFiles = (list: Array<{ path: string; name: string; size: number | null; selectionId?: string; sha256?: string }>) => {
     if (list.length === 0) { return; }
@@ -316,44 +321,52 @@ export function AddMaterialModal() {
   return (
     <>
     <ImportTray documents={documents} onDismiss={() => setDocuments([])} />
-    <Modal bare open={open} onClose={() => setOpen(false)} title="Add material" className="kb-addmat" testId="add-material-dialog" pane="add-material"
+    <Modal bare open={open} onClose={() => setOpen(false)} title="Add material" className="dlg-intake" testId="add-material-dialog" pane="add-material"
       initialFocusRef={pasteRef} followThrough>
-      <header className="kb-modal__head">
-        <span className="kb-modal__title" aria-hidden="true">Add material</span>
-        <Button size="sm" variant="outline" icon="mic" disabled={busy || phase !== 'idle'}
-          onClick={() => { setOpen(false); void recording.getState().start(); }}>Record instead</Button>
+      <header className="ai-head">
+        <h3>Add material</h3>
+        <button className="ai-rec" disabled={busy || phase !== 'idle'}
+          onClick={() => { setOpen(false); void recording.getState().start(); }}><PaperIcon name="mic" />Record instead</button>
       </header>
-      <div className="kb-modal__body kb-addmat__body">
+      <div className="intake-body">
         <div
-          className={`kb-drop${dragging ? ' is-over' : ''}`}
+          className="ai-drop" data-over={dragging} data-r49="1"
           onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={onDrop}
           data-testid="drop-zone"
         >
-        <div className="kb-paste">
+        <span className="a9-drop__grid" aria-hidden="true" />
           <label className="kb-visually-hidden" htmlFor="kb-add-paste">Link or any text</label>
-          <textarea id="kb-add-paste" ref={pasteRef} className="kb-paste__input" rows={1} placeholder="Paste a link or any text…" value={paste}
-            onChange={(e) => setPaste(e.target.value)}
+          <textarea id="kb-add-paste" ref={pasteRef} className="ai-paste" rows={1} placeholder="Paste a link or any text…" value={paste}
+            onChange={e => {
+              const el = e.currentTarget;
+              el.style.height = 'auto';
+              el.style.height = Math.min(160, el.scrollHeight) + 'px';
+              setPaste(el.value);
+            }}
+            onPaste={e => {
+              const raw = e.clipboardData.getData('text');
+              if (!paste && /^https?:\/\/\S+$/i.test(raw.trim())) { e.preventDefault(); addPaste(raw); }
+            }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); addPaste(); } }} />
-          <Button size="sm" variant="quiet" disabled={!paste.trim()} onClick={addPaste}>Add to list</Button>
-        </div>
-        <div className="kb-drop__choices">
-          <span className="kb-muted">or drop files · PDF, books, DOCX, photos, audio, video, .md, .txt</span>
-          <Button aria-label="choose on the computer" variant="outline" size="sm" onClick={() => void choose()}>Choose files…</Button>
+        <div className="ai-drop__row">
+          <span>or drop files · PDF, books, DOCX, photos, audio, video, .md, .txt</span>
+          {paste.trim() && <button className="btn ghost sm" onClick={() => addPaste()}>Add to list</button>}
+          <button className="btn line sm" aria-label="choose on the computer" onClick={() => void choose()}>Choose files…</button>
         </div>
         </div>
         {dropError && <p className="kb-inline-error" role="alert">{dropError}</p>}
-        <p className="kb-muted kb-addmat__retention">SKAZ keeps transcripts and permitted stills. Audio and video play from the original source.</p>
+        {sendable.some(isSpeech) && <p className="t-meta">SKAZ keeps transcripts and permitted stills. Audio and video play from the original source.</p>}
         {items.length > 0 && (
-          <ul className="kb-aq" aria-label="To add">
+          <ul className="ai-list" aria-label="To add">
             {items.map((item) => {
               const duplicate = already[item.id];
               return (
-                <li key={item.id} className="kb-aqi">
-                  <Icon name={item.type === 'text' ? 'text' : item.type === 'link' ? (item.info?.kind === 'video' ? 'video' : 'web') : item.kind === 'speech' ? (item.video ? 'video' : 'audio') : item.kind === 'image' ? 'image' : 'pdf'} size={15} />
-                  <span className="kb-aqi__main">
-                    <span className="kb-aqi__title">{itemTitle(item)}</span>
+                <li key={item.id} className="ai-it" data-bad={errors[item.id] ? "" : undefined}>
+                  <span className="ai-tag">{item.type === 'file' ? item.kind : item.type}</span>
+                  <span className="ai-t">
+                    <b>{itemTitle(item)}</b>
                     {errors[item.id] ? (
                       <span className="kb-aqi__meta is-error" role="alert">{errors[item.id]}</span>
                     ) : duplicate ? (
@@ -391,8 +404,8 @@ export function AddMaterialModal() {
           </ul>
         )}
         {items.length > 0 && (
-          <div className="kb-aopt">
-            <div className="kb-arow">
+          <div className="ai-opts">
+            <div className="ai-opt">
               <span className="kb-arow__label" id="kb-add-folder">Folder</span>
               {creating ? (
                 <span className="kb-afolder">
@@ -406,12 +419,9 @@ export function AddMaterialModal() {
                   <IconButton icon="close" size="sm" label="Back to the folder list" onClick={leaveNew} />
                 </span>
               ) : (
-                <span className="kb-select">
-                  <FolderSelect aria-labelledby="kb-add-folder" value={folderId}
-                    finalOption={<option value="__new">New folder…</option>}
+                <FolderDropdown label="Folder" value={folderId} create
                     onValue={(id) => { if (id === '__new') { setCreating(true); setNewName(''); setFolderError(null); } else { setFolderId(id); } }} />
-                  <Icon name="chevronDown" size={12} className="kb-select__chev" />
-                </span>
+
               )}
             </div>
             {creating && taken && (
@@ -425,7 +435,7 @@ export function AddMaterialModal() {
             )}
             {images && (
               <>
-                <div className="kb-arow">
+                <div className="ai-opt">
                   <span className="kb-arow__label">Images</span>
                   <Switch label="Recognize image text for search" checked={imageOcr} onChange={setImageOcr} disabled={busy} />
                   <span>Recognize image text for search</span>
@@ -433,7 +443,7 @@ export function AddMaterialModal() {
                 <p className="kb-arow__hint kb-muted">SKAZ reads new images on this computer and keeps them out of the wiki.</p>
               </>
             )}
-            {wikiEligible && <div className="kb-arow">
+            {wikiEligible && <div className="ai-opt">
               <span className="kb-arow__label">Wiki</span>
               <Switch label="Add to wiki after processing" checked={wikiOn} onChange={setToWiki} />
               <span>Add to wiki after processing</span>
@@ -445,7 +455,7 @@ export function AddMaterialModal() {
               </p>
             )}
             {speech && (
-              <div className="kb-arow">
+              <div className="ai-opt">
                 <span className="kb-arow__label">Audio and video</span>
                 <span className="kb-select">
                   <select aria-label="Spoken language" value={language} onChange={(e) => setLanguage(e.target.value)}>
@@ -470,13 +480,12 @@ export function AddMaterialModal() {
           : <Banner tone="error" title="Some materials weren’t added.">The others were. Fix or remove these and try again.</Banner>
         }</FailureFeedback>}
       </div>
-      <div className="kb-modal__foot">
-        <span className="kb-muted">{sendable.length ? `${sendable.length} ${sendable.length === 1 ? 'material' : 'materials'}` : ''}</span>
-        <span className="kb-head__spacer" />
+      <div className="dialog__foot ai-foot">
+        <span className="ai-sum">{sendable.length ? 'The originals stay where they are' : 'Nothing to add yet'}</span>
         <Button variant="quiet" onClick={() => setOpen(false)}>Cancel</Button>
         <Button feedback variant="fill" busy={busy} disabled={!ready} aria-describedby={localVideo ? 'kb-add-video-notice' : undefined}
           onClick={() => void submit()}>
-          {creating && pendingNew ? `Create «${typed}» and add ${sendable.length}` : sendable.length > 1 ? `Add ${sendable.length}` : 'Add'}
+          {creating && pendingNew ? `Create «${typed}» and add ${sendable.length}` : sendable.length ? `Add ${sendable.length}` : 'Add'}
         </Button>
       </div>
     </Modal>
