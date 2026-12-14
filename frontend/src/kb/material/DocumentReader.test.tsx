@@ -70,3 +70,30 @@ it('[feature:reader.ocr] reads image-only pages on request and replaces the gap 
   await userEvent.click(doc.getByRole('button', { name: 'Next page' }));
   expect(await doc.findByText('Remember history 2')).toBeVisible();
 });
+
+it('[feature:media.slides] opens the full deck on the cited slide and highlights the source words', async () => {
+  const world = docWorld();
+  const m = world.materials.find((item) => item.id === 'm-tb')!;
+  m.origin = { type: 'file', file_name: 'slides.key', url: null, display_format: 'document' };
+  m.fragments.forEach((f) => { f.page = f.seg === 1 ? 1 : 2; });
+  world.presentations = { [m.id]: { source: 'key', slides: [1, 2].map((n) => ({
+    n, title: 'Topic ' + n, image: 'data:image/webp;base64,UklGRg==', notes: 'Present ' + n,
+    text: m.fragments.filter((f) => f.page === n).map((f) => f.text).join('\n'),
+  })) } };
+  const { services } = renderKb({ world });
+  await screen.findByRole('navigation', { name: 'Sections' });
+  act(() => services.ui.getState().openDocument({ type: 'material', id: m.id, seg: 2, quote: 'average uncertainty' }));
+  const doc = within(await screen.findByRole('complementary', { name: 'Document' }));
+  await userEvent.click(await doc.findByRole('button', { name: 'Open full material' }));
+  expect(await doc.findByRole('button', { name: 'Slide 2' })).toHaveAttribute('aria-current', 'true');
+  const quote = doc.getByText('average uncertainty', { selector: 'mark' });
+  expect(quote.closest('[data-target-key]')).toHaveAttribute('data-target-key', 'seg-2');
+  await userEvent.click(doc.getByRole('button', { name: 'Previous slide' }));
+  expect(doc.getByText('Present 1')).toBeVisible();
+  act(() => {
+    services.ui.getState().openDocument({ type: 'material', id: m.id, seg: 3 });
+    services.ui.getState().openFullMaterial();
+  });
+  expect(doc.getByRole('button', { name: 'Slide 2' })).toHaveAttribute('aria-current', 'true');
+  expect(doc.getByText('Present 2')).toBeVisible();
+});

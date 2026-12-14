@@ -383,7 +383,10 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
                 : material.status === 'ready' ? <><MaterialContent key={material.id} id={material.id} title={material.title} /><ImageDetails material={material} /></>
                 : <p className="kb-muted">This image is being prepared.</p>
             ) : material.origin?.display_format === 'document' && view === 'original' ? (
-              /\.(pptx|key)$/i.test(material.origin.file_name ?? '') ? <SlideReader material={material} /> :
+              /\.(pptx|key)$/i.test(material.origin.file_name ?? '') ?
+                <SlideReader material={material} corrections={data.corrections} view="original" sideBySide={expanded}
+                  target={{ seg: target.seg ?? null, quote: target.quote ?? null }} excluded={guard.excludedSegs}
+                  nonce={nonce} onCorrectionChanged={onCorrection} /> :
                 <AnnotationContext.Provider value={annotations}>
                   <DocumentReader material={material} jobs={data.jobs} reload={reload} corrections={data.corrections} view="original" sideBySide={expanded}
                     target={{ seg: target.seg ?? null, quote: target.quote ?? null }} excluded={guard.excludedSegs}

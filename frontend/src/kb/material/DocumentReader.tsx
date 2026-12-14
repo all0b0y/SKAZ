@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { KbJob, KbMaterial } from '../../api/kb/types.gen';
+import { useScrollTarget } from '../document/useScrollTarget';
 import { useLoad } from '../document/useLoad';
 import { usePrefs, useServices } from '../state/context';
 import { Button, IconButton, Segmented } from '../ui';
@@ -9,7 +10,7 @@ import { ClipArea } from '../media/ClipArea';
 import { Figures } from '../media/Figures';
 import { useClips } from '../media/useClips';
 import { ReadScans } from './ReadScans';
-import { Transcript } from './Transcript';
+import { FragmentSpan, Transcript } from './Transcript';
 import type { TranscriptProps } from './Transcript';
 import './documentReader.css';
 
@@ -127,15 +128,23 @@ export function DocumentReader(props: TranscriptProps & { jobs: KbJob[]; reload:
   </div>;
 }
 
-export function SlideReader({ material }: { material: KbMaterial }) {
+export function SlideReader(props: TranscriptProps & { nonce: number }) {
+  const { material, target, nonce } = props;
   const { client } = useServices();
   const clips = useClips(material.id);
-  const [index, setIndex] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const page = material.fragments.find((f) => f.seg === target.seg)?.page;
+  const [manual, select] = useState<{ index: number; nonce: number } | null>(null);
   const [pages, setPages] = useState(false);
   const { state, reload } = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/slides',
     { path: { material_id: material.id } }));
   const slides = state.value?.slides ?? [];
+  const index = manual?.nonce === nonce ? manual.index : Math.max(0, slides.findIndex((slide) => slide.n === page));
+  const setIndex = (value: number) => select({ index: value, nonce });
   const current = slides[index];
+  const fragments = material.fragments.filter((f) => f.page === current?.n);
+  // Slide images arrive after the material panel's initial scroll attempt.
+  useScrollTarget(root, target.seg ? 'seg-' + target.seg : null, nonce, !!current && current.n === page);
   const saved = clips.items.find((clip) => clip.target.kind === 'slide' && clip.target.slide === current?.n);
   if (pages) { return <><Button size="sm" onClick={() => setPages(false)}>Slides</Button>
     <MaterialContent id={material.id} title={material.title} /></>; }
@@ -144,7 +153,7 @@ export function SlideReader({ material }: { material: KbMaterial }) {
       <Button onClick={() => setPages(true)}>Open as pages</Button></p>;
   }
   if (!current) { return <p role="status">{state.value ? 'This presentation has no slides.' : 'Opening slides…'}</p>; }
-  return <div className="kb-slides">
+  return <div className="kb-slides" ref={root}>
     <nav aria-label="Slides">{slides.map((slide, i) => <button type="button" key={slide.n} aria-label={'Slide ' + slide.n}
       aria-current={i === index} onClick={() => setIndex(i)}>
       <img src={slide.image} alt="" loading="lazy" />{slide.n}</button>)}</nav>
@@ -161,7 +170,9 @@ export function SlideReader({ material }: { material: KbMaterial }) {
           })}>{saved ? 'Remove saved slide' : 'Save slide'}</Button>
         <IconButton icon="chevronRight" label="Next slide" disabled={index + 1 >= slides.length} onClick={() => setIndex(index + 1)} />
       </div>
-      {current.text && <p>{current.text}</p>}
+      {current.text && (fragments.map((f) => f.text).join('\n') === current.text
+        ? fragments.map((f) => <p key={f.id}><FragmentSpan fragment={f} props={props} translation={null} /></p>)
+        : <p>{current.text}</p>)}
       {current.notes && <><h3>Speaker notes</h3><p>{current.notes}</p></>}
     </section>
   </div>;
