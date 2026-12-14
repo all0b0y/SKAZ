@@ -19,6 +19,7 @@ from ..errors import NotFound
 from .card_window import is_stored_card, open_card
 from .clips import KbClipRect
 from .document_card import _VISION, MAX_PAGE_EDGE, card_pages, render_card_section
+from .pdf import PdfRejected
 from .reader import ReaderInvalid
 from .service import SourceService
 
@@ -88,6 +89,11 @@ def recognize(image: Image.Image, page: int | None, *, numbers: bool = False) ->
     raise ReaderInvalid("Couldn’t read this picture. Check local text recognition or install Tesseract.")
 
 
+def _contains(outer: KbClipRect, inner: KbClipRect) -> bool:
+    x, y = inner.x + inner.w / 2, inner.y + inner.h / 2
+    return outer.x <= x <= outer.x + outer.w and outer.y <= y <= outer.y + outer.h
+
+
 def text_regions(sources: SourceService, material_id: str, page: int | None = None) -> KbTextRegions:
     record = sources.kb.material_repo.get(material_id)
     if not record:
@@ -112,11 +118,30 @@ def text_regions(sources: SourceService, material_id: str, page: int | None = No
                     box = pdf_rect(block.attrib["data-box"], width, height)
                     if box and block.text:
                         found.append(KbTextRegion(text=block.text, rect=box, page=n, confidence=None))
-            if found:
-                result.regions.extend(found)
-            elif section.find("figure") is not None:
+            result.regions.extend(found)
+            figures = [
+                box for block in section.findall("figure")
+                if block.get("data-box") and (box := pdf_rect(block.attrib["data-box"], width, height))
+            ]
+            if not figures:
+                continue
+            # One local pass over the verified page keeps pictures and captions in
+            # the same coordinates. A missing OCR engine must not hide native text.
+            try:
                 with Image.open(io.BytesIO(render_card_section(section, n))) as image:
                     scan = recognize(image, n)
-                    result.regions.extend(scan.regions)
-                    result.engine = scan.engine
+            except (ReaderInvalid, PdfRejected):
+                if found:
+                    continue
+                raise
+            extra = [
+                word for word in scan.regions
+                if not found or (
+                    any(_contains(area, word.rect) for area in figures)
+                    and not any(_contains(native.rect, word.rect) for native in found)
+                )
+            ]
+            if extra or not found:
+                result.regions.extend(extra)
+                result.engine = scan.engine
     return result

@@ -59,6 +59,7 @@ function AreaSurface({ material, children, regions, page = null, slide = null, r
   const visual = selection && rotate(selection, rotation);
   const location = page ? 'Page ' + page : slide ? 'Slide ' + slide : 'Picture';
   const loaded = useRegions(material.id, enabled && !regions, page ?? slide ?? undefined);
+  const reading = !regions && loaded.state.load === 'loading';
   const text = selection ? textIn(selection, regions ?? loaded.state.value?.regions ?? []) : '';
   const saved = clips.items.filter((item): item is typeof item & { target: KbClipArea } =>
     item.target.kind === 'area' && item.target.page === page && item.target.slide === slide);
@@ -108,7 +109,7 @@ function AreaSurface({ material, children, regions, page = null, slide = null, r
     <Popover anchorRef={anchor} open={open} onClose={close} label="Area" scope="window" width={305}>
       <div className="kb-area__tools">
         <Button size="sm" variant="fill" busy={clips.busy} disabled={clips.busy} onClick={() => void save()}>Save fragment</Button>
-        <Button size="sm" onClick={() => {
+        <Button size="sm" disabled={reading} onClick={() => {
           if (selection) {
             const { x, y, w, h } = selection;
             const coords = [x, y, x + w, y + h].map((value) => Math.round(value * 100) + '%');
@@ -116,7 +117,7 @@ function AreaSurface({ material, children, regions, page = null, slide = null, r
           }
           close();
         }}>Ask</Button>
-        <IconButton size="sm" icon="copy" label="Copy the text in it" disabled={!regions && loaded.state.load === 'loading'} onClick={async () => {
+        <IconButton size="sm" icon="copy" label="Copy the text in it" disabled={reading} onClick={async () => {
           const message = !text ? 'There is no text in this area' : await copyToClipboard(text) ? 'Copied' : 'Couldn’t copy the text.';
           ui.getState().showToast({ text: message });
         }} />
