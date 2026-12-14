@@ -3,7 +3,9 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FEATURES } from './features';
-import { GAPS, type GapId } from './gaps';
+import { GAPS } from './gaps';
+import type { GapId } from './gaps';
+import unplaced from './unplaced-routes.json';
 
 const ROOT = resolve(__dirname, '../../..');
 const GATE = process.env.SPEC_GATE === '1';
@@ -14,7 +16,7 @@ function mockupDir(): string | null {
   return candidates.find((dir): dir is string => Boolean(dir && existsSync(dir))) ?? null;
 }
 
-function files(dir: string, keep: (path: string) => boolean): string[] {
+function files(dir: string, keep: (path: string) => boolean): Array<string> {
   if (!existsSync(dir)) { return []; }
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -27,7 +29,7 @@ function files(dir: string, keep: (path: string) => boolean): string[] {
 // 'dropped: …' (the owner decided to remove it). 'unplaced: …' marks a route still waiting for a decision.
 const ROUTES = [...readFileSync(join(ROOT, 'frontend/src/api/kb/types.gen.ts'), 'utf8')
   .matchAll(/^ {2}"([A-Z]+ \/kb\/[^"]+)": \{/gm)].map((m) => m[1] ?? '');
-const UNPLACED = JSON.parse(readFileSync(join(__dirname, 'unplaced-routes.json'), 'utf8')) as Record<string, string>;
+const UNPLACED: Readonly<Record<string, string>> = unplaced;
 const routesUsed = new Set<string>(FEATURES.flatMap((f) => f.needs.flatMap((n) => ('route' in n ? [n.route] : []))));
 
 const gapsUsed = (): Set<GapId> => new Set(FEATURES.flatMap((f) => f.needs.flatMap((n) => ('gap' in n ? [n.gap] : []))));
@@ -42,8 +44,8 @@ describe('interface spec', () => {
   });
 
   it('uses every declared gap', () => {
-    const used = gapsUsed();
-    expect((Object.keys(GAPS) as GapId[]).filter((id) => !used.has(id))).toEqual([]);
+    const used: ReadonlySet<string> = gapsUsed();
+    expect(Object.keys(GAPS).filter((id) => !used.has(id))).toEqual([]);
   });
 
   const dir = mockupDir();

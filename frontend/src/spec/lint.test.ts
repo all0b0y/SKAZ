@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 const ROOT = resolve(__dirname, '../../..');
 const BASELINE = resolve(__dirname, 'lint-baseline.json');
 
-function walk(dir: string, keep: (path: string) => boolean): string[] {
+function walk(dir: string, keep: (path: string) => boolean): Array<string> {
   if (!existsSync(dir)) { return []; }
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -26,10 +26,10 @@ type Rule = { id: string; why: string; count: (path: string, src: string) => num
 const hits = (src: string, re: RegExp) => [...src.matchAll(re)].length;
 
 /** Innermost `selector { declarations }` blocks, comments removed. */
-const blocks = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+const blocks = (css: string) => [...css.replaceAll(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   .map((m) => ({ sel: (m[1] ?? '').trim(), body: m[2] ?? '' }));
 
-const RULES: Rule[] = [
+const RULES: Array<Rule> = [
   { id: 'stub-import', why: 'production code imports a test helper or a fake',
     count: (p, s) => (p.endsWith('.css') ? 0 : hits(s, /from\s+['"][^'"]*(\/test\/|\/fake\/|\/fake[A-Z]\w*)['"]/g)) },
   { id: 'stub-marker', why: 'unfinished work left in shipped code',
@@ -57,7 +57,7 @@ const RULES: Rule[] = [
 ];
 
 type Counts = Record<string, Record<string, number>>;
-function measure(): Counts {
+function measure() {
   const out: Counts = {};
   for (const rule of RULES) {
     const found: Record<string, number> = {};
@@ -72,7 +72,15 @@ function measure(): Counts {
 
 const now = measure();
 if (process.env.SPEC_LINT_UPDATE === '1') { writeFileSync(BASELINE, `${JSON.stringify(now, null, 2)}\n`); }
-const base: Counts = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) as Counts : {};
+function isCounts(value: unknown): value is Counts {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && Object.values(value).every((files: unknown) => typeof files === 'object' && files !== null
+      && !Array.isArray(files) && Object.values(files).every((n: unknown) =>
+        typeof n === 'number' && Number.isSafeInteger(n) && n >= 0));
+}
+
+const base: unknown = existsSync(BASELINE) ? JSON.parse(readFileSync(BASELINE, 'utf8')) : {};
+if (!isCounts(base)) { throw new Error('Invalid product lint baseline'); }
 
 describe('product lint', () => {
   it('reads the renderer and the main process', () => {
