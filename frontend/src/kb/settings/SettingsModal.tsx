@@ -24,6 +24,7 @@ import { ExportRow } from './ExportRow';
 import { ObsidianRow } from '../document/fileActions';
 import { UpdatesRow } from './UpdatesRow';
 import { CloseQuitsRow } from './CloseQuitsRow';
+import { ProviderModels } from './ProviderModels';
 import { HermesProviders } from './HermesProviders';
 import { AgentUpdatesRow, useAgentUpdatesDot } from './AgentUpdates';
 import { WikiTermsShowButton } from '../wiki/WikiTermsButton';
@@ -283,11 +284,14 @@ function SectionBody({ section }: { section: SettingsSection }) {
       {section === 'me' && <MeIntro />}
       {section === 'look' && <p className="kb-settings__intro">Applies right away. Try it: the whole app is the preview.</p>}
       {groupsOf(rows).map((g, i) => (
-        <section key={`${g.title}-${i}`} className="kb-sgroup" aria-label={g.title || undefined}>
-          {g.title && <h4 className="kb-sgroup__title">{g.title}</h4>}
-          {section === 'conn' && g.title === 'Agent' && <AgentSetupHint />}
-          <div className="kb-settings__rows">{g.rows.map((row) => <Row key={row.id} row={row} />)}</div>
-        </section>
+        <Fragment key={`${g.title}-${i}`}>
+          <section className="kb-sgroup" aria-label={g.title || undefined}>
+            {g.title && <h4 className="kb-sgroup__title">{g.title}</h4>}
+            {section === 'conn' && g.title === 'Agent' && <AgentSetupHint />}
+            <div className="kb-settings__rows">{g.rows.map((row) => <Row key={row.id} row={row} />)}</div>
+          </section>
+          {section === 'conn' && g.title === 'Agent' && <ProviderModels />}
+        </Fragment>
       ))}
       {section === 'models' && (
         <p className="kb-snote"><Icon name="warning" size={14} />If the chosen model is unavailable, SKAZ says so and never switches to another on its own.</p>

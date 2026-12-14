@@ -222,7 +222,16 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
     {providerStatus}{status?.version ? ` · ${status.version}` : ''}
   </span>;
   if (variant === 'row') {
-    return <div className="kb-agentrow" data-engine={engine}><div className="kb-agentrow__line">{label}{actions}</div>{details}</div>;
+    return <div className="kb-agentrow" data-engine={engine}>
+      <div className="kb-agentrow__line">{label}{actions}</div>
+      {engine === 'hermes' && status?.canSignIn && <div className="kb-own-server">
+        <div><strong>Own OpenAI-compatible server</strong>
+          <p className="kb-srow__hint">Set up the address and key in Hermes.</p>
+        </div>
+        <Button size="sm" disabled={!!busy || active || installing} onClick={() => void startSetup()}>Open Hermes setup</Button>
+      </div>}
+      {details}
+    </div>;
   }
   return (
     <li className="kb-agentcard" data-engine={engine}>

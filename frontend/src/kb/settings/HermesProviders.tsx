@@ -216,6 +216,10 @@ export function HermesProviders() {
   const running = terminal?.state === 'running' ? terminal : null;
   const pending = running && launch?.kind === 'add' && launch.provider && !pools.some((p) => p.id === launch.provider) ? launch : null;
   const open = pools.find((p) => p.id === openId) ?? null;
+  const openOther = () => {
+    setAdding(false);
+    void run('other', () => client.call('POST /kb/agents/hermes/providers/other'), { kind: 'other', provider: null, name: '' });
+  };
 
   return (
     <div className="kb-hproviders" data-testid="hermes-providers">
@@ -248,6 +252,12 @@ export function HermesProviders() {
           </li>
         </ul>
       </div>
+      {ready && <div className="kb-own-server">
+        <div><strong>Own OpenAI-compatible server</strong>
+          <p className="kb-srow__hint">Enter the address and key directly in Hermes.</p>
+        </div>
+        <Button size="sm" busy={busy === 'other'} disabled={!!busy || !!running} onClick={openOther}>Open Hermes setup</Button>
+      </div>}
       {error && !value && (
         <div className="kb-inline-error kb-inline-error--flat" role="alert">
           {error} <Button size="sm" variant="quiet" icon="retry" onClick={() => void read()}>Try again</Button>
@@ -282,10 +292,7 @@ export function HermesProviders() {
           void run(`add-${item.id}`, () => client.call('POST /kb/agents/hermes/providers/add', { body: { provider: item.id, group: item.group } }),
             { kind: 'add', provider: item.id, name: item.name, group: item.group });
         }}
-        onOther={() => {
-          setAdding(false);
-          void run('other', () => client.call('POST /kb/agents/hermes/providers/other'), { kind: 'other', provider: null, name: '' });
-        }} />
+        onOther={openOther} />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
-import { accountsWorld, chatWorld } from '../test/fixtures';
+import { accountsWorld, chatWorld, providersOf } from '../test/fixtures';
 
 // Settings → Accounts & keys → Hermes providers, v3 (confirmed 2026-10-21, accounts-v3.html):
 // one line of chips without numbers (dot = status), a window per provider (order, checked, Check,
@@ -21,6 +21,38 @@ const openAccounts = async () => {
 const chips = (block: HTMLElement) => within(within(block).getByRole('list', { name: 'Hermes providers' })).getAllByRole('listitem');
 
 describe('Settings → Accounts & keys → Hermes providers (v3)', () => {
+  it('[feature:settings.providers] searches models, changes selection and restores a hidden provider', async () => {
+    const world = accountsWorld();
+    const agent = world.agents.agents.find(a => a.id === 'hermes')!;
+    agent.models = [{
+      id: 'openrouter:deepseek', label: 'DeepSeek', name: 'DeepSeek', provider: 'openrouter', provider_label: 'OpenRouter',
+      selected: true, visible: true, favorite: false, tag: null, efforts: [], default_effort: null, default_visible: true,
+    }];
+    agent.providers = providersOf(agent.models);
+    const { fake } = renderKb({ world });
+    const user = userEvent.setup();
+    const { dialog } = await openAccounts();
+    const table = within(await within(dialog).findByRole('region', { name: 'Providers and models' }));
+    const search = table.getByRole('searchbox', { name: 'Find a model or a provider' });
+    await user.type(search, 'deepseek');
+    await user.click(table.getByRole('switch', { name: 'DeepSeek in the picker' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      method: 'PATCH', path: '/kb/agents/models',
+      body: { changes: [{ kind: 'model', engine: 'hermes', model: 'openrouter:deepseek', value: false }] },
+    })));
+    await user.click(table.getByRole('switch', { name: 'OpenRouter in the model picker' }));
+    expect(await table.findByText(/hidden providers included/)).toBeVisible();
+    await user.clear(search);
+    await user.click(table.getByRole('button', { name: /^Hidden/ }));
+    await user.click(table.getByRole('switch', { name: 'OpenRouter in the model picker' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      method: 'PATCH', path: '/kb/agents/models',
+      body: { changes: [{ kind: 'provider', engine: 'hermes', provider: 'openrouter', value: true }] },
+    })));
+    await user.click(table.getByRole('button', { name: /OpenRouter/ }));
+    expect(table.getByRole('switch', { name: 'DeepSeek in the picker' })).not.toBeChecked();
+  });
+
   it('shows the providers as chips in Hermes’ order, without numbers; the dot is the status; Add provider is last', async () => {
     const world = accountsWorld();
     world.hermesProviders.providers[0]!.credentials[0]!.state = 'signed_out';
@@ -165,6 +197,20 @@ describe('Settings → Accounts & keys → Hermes providers (v3)', () => {
     act(() => { window.dispatchEvent(new Event('focus')); });
     expect(await within(block).findByText('Kimi / Moonshot added and ready. Hermes tries it 3rd.')).toBeInTheDocument();
     await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/agents/hermes/check' })));
+  });
+
+  it('[feature:settings.providers] delegates an OpenAI-compatible server to Hermes without collecting credentials', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: accountsWorld() });
+    const { block } = await openAccounts();
+    const panel = within(block);
+    expect(await panel.findByText('Own OpenAI-compatible server')).toBeVisible();
+    await user.click(panel.getByRole('button', { name: 'Open Hermes setup' }));
+    const request = fake.calls.find(call => call.path === '/kb/agents/hermes/providers/other');
+    expect(request?.method).toBe('POST');
+    expect(request?.body).toBeUndefined();
+    expect(await panel.findByRole('status')).toHaveTextContent('Choose “Add a credential” there.');
+    expect(panel.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('Other provider… opens Hermes’ credential manager', async () => {
