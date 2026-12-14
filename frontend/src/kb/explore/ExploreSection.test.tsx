@@ -407,3 +407,26 @@ describe('EX3 explore page — hidden by the shell (a document opened full width
     expect(sent(h.request, 'GET', '/kb/explore/searches').length).toBeGreaterThanOrEqual(1);
   });
 });
+
+it('[feature:explore.search] opens the selected finding, discusses it, dismisses one and adds another', async () => {
+  const world = exploreWorld({ searches: [searchFixture('run-1', 'Recall')],
+    findings: [findingFixture('f1', 'Spacing and recall'), findingFixture('f2', 'Practice and performance')] });
+  const h = setup(world);
+  const results = within(await screen.findByRole('region', { name: 'Explore results' }));
+  const first = await results.findByRole('button', { name: /Spacing and recall/ });
+  fireEvent.click(first);
+  expect(results.getByRole('link', { name: 'Open original' })).toHaveAttribute('href', 'https://arxiv.org/html/f1');
+  fireEvent.keyDown(first, { key: 'x' });
+  await waitFor(() => expect(sent(h.request, 'POST', '/kb/explore/findings/f1/dismiss')).toHaveLength(1));
+  await waitFor(() => expect(results.queryByText('Spacing and recall')).toBeNull());
+  const second = results.getByRole('button', { name: /Practice and performance/ });
+  fireEvent.click(second);
+  fireEvent.click(results.getByRole('button', { name: 'Add' }));
+  expect(await results.findByRole('button', { name: 'In Materials' })).toBeVisible();
+  expect(sent(h.request, 'POST', '/kb/explore/findings/f2/materials')).toHaveLength(1);
+  const open = vi.fn();
+  h.services.chats.setState({ open, loadList: vi.fn(async () => undefined) });
+  fireEvent.click(results.getByRole('button', { name: 'Ask about it' }));
+  await waitFor(() => expect(open).toHaveBeenCalledWith('chat-discuss'));
+  expect(sent(h.request, 'POST', '/kb/explore/findings/f2/discuss')).toHaveLength(1);
+});

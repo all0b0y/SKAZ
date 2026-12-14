@@ -10,6 +10,7 @@ export type ExplorePage = { kind: 'map' } | { kind: 'search'; id: string };
 
 export interface ExploreState {
   page: ExplorePage;
+  resultsFilter: 'all' | 'search' | 'wiki';
   /** The map level: null = the top; a topic id = its subtopics, or its materials when it has none. */
   level: string | null;
   /** The topic a search goes to (the last clicked tile); null = all your topics. */
@@ -62,6 +63,7 @@ function createExploreState(readSearches: ReadSearches): StoreApi<ExploreState> 
     };
     return {
       page: { kind: 'map' },
+      resultsFilter: 'all',
       level: null,
       selected: null,
       multi: [],

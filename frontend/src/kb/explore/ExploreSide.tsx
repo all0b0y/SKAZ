@@ -21,6 +21,7 @@ export function ExploreSide() {
   const api = useMemo(() => createExploreClient(client), [client]);
   const store = useMemo(() => exploreState(client, api.searches), [client, api]);
   const page = useStore(store, (s) => s.page);
+  const filter = useStore(store, (s) => s.resultsFilter);
   const searches = useStore(store, (s) => s.searches);
   const failed = useStore(store, (s) => s.searchesFailed);
   useEffect(() => watchSearches(store), [store]);
@@ -55,6 +56,15 @@ export function ExploreSide() {
 
   return (
     <nav className="kb-ex-side" aria-label="Explore">
+      <h3 className="kb-ex-side__sub">Results</h3>
+      {([['all', 'All'], ['search', 'From searches'], ['wiki', 'With wiki links']] as const).map(([key, title]) => (
+        <button key={key} type="button" className={'kb-ex-side__row' + (page.kind === 'map' && filter === key ? ' is-on' : '')}
+          aria-pressed={page.kind === 'map' && filter === key} onClick={() => {
+            store.setState({ resultsFilter: key, page: { kind: 'map' }, level: null, selected: null, multi: [] });
+          }}>
+          <span className="kb-ex-side__name">{title}</span>
+        </button>
+      ))}
       <button type="button" className={`kb-ex-side__row${page.kind === 'map' ? ' is-on' : ''}`} aria-current={page.kind === 'map' ? 'page' : undefined}
         onClick={() => store.getState().showMap()}>
         <Icon name="compass" size={14} /><span className="kb-ex-side__name">Map of your wiki</span>

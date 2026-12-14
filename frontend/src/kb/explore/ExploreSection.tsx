@@ -13,6 +13,7 @@ import type { ToastData } from '../ui/Toast';
 import { Icon } from '../ui';
 import { exploreIssue } from './errors';
 import { exploreState, watchSearches } from './exploreState';
+import { ExploreResults } from './ExploreResults';
 import { MapPage } from './MapPage';
 import { SearchPage } from './SearchPage';
 import { TopicDialog } from './TopicDialog';
@@ -189,9 +190,9 @@ export function ExploreSection({
     try { await action(); } catch (error) { setIssue(exploreIssue(error).message); } finally { setBusy(false); }
   };
 
-  const find = (event?: FormEvent) => {
+  const find = (event?: FormEvent, requested = query) => {
     event?.preventDefault();
-    const q = query.trim();
+    const q = requested.trim();
     void run(async () => {
       const started = [];
       for (const area of scopeIds) {
@@ -266,7 +267,11 @@ export function ExploreSection({
   };
 
   return (
-    <main className="kb-ex" data-pane="explore" hidden={hidden}>
+    <main className="kb-ex" data-pane="explore" hidden={hidden} data-overview={!search}>
+      {!search && <header className="kb-ex-intro">
+        <h1>Explore</h1>
+        <p>Find new sources about a topic. Review the papers you don’t have yet.</p>
+      </header>}
       <form className="kb-ex-bar" onSubmit={find} role="search">
         <div className="kb-ex-bar__field">
           <Icon name="search" size={14} />
@@ -293,6 +298,10 @@ export function ExploreSection({
       {issue && <div className="kb-ex-stop kb-ex-stop--page" role="alert"><span>{issue}</span>
         {/settings/i.test(issue) && <button type="button" className="kb-ex-link" onClick={() => openSettings('search')}>Open Settings</button>}
       </div>}
+      {!search && !nav.selected && !nav.level && !nav.multi.length && <ExploreResults api={clients.explore}
+        hidden={hidden} filter={nav.resultsFilter} searches={nav.searches} run={(words) => find(undefined, words)}
+        busy={busy} discuss={discuss} openMaterial={(id) => openDocument({ type: 'material', id })}
+        changed={() => { void store.getState().refresh(); void services?.library.getState().loadContent(); }} />}
       {!search ? (
         <MapPage clients={clients} hidden={hidden} level={nav.level} selected={nav.selected} multi={nav.multi}
           searches={nav.searches} reloadKey={reloadKey} onLevel={(level, selected) => store.getState().goToLevel(level, selected)}
