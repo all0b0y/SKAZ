@@ -141,21 +141,23 @@ button.kb-where__src:hover { background: var(--kb-accent-soft); border-color: va
 .kb-where__none, .kb-where__note { margin: 0; color: var(--kb-muted); font-size: var(--t-xs); }
 .kb-where__note { margin-top: var(--kb-sp-4); }
 
-/* ---- «Fix in wiki»: before → after, changed only on the user's click ---- */
-.kb-wikifix { margin: var(--kb-sp-12) 0; padding: var(--kb-sp-12) var(--kb-sp-14); border: 1px solid var(--kb-line); border-radius: var(--kb-r-lg); background: var(--kb-pane); }
-.kb-wikifix__head { display: flex; align-items: center; gap: var(--kb-sp-8); color: var(--kb-muted); font-size: var(--t-sm); }
-.kb-wikifix__head svg { flex: none; }
-.kb-wikifix__page { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
-.kb-wikifix__page:hover { color: var(--kb-text); }
+/* A proposed wiki edit is part of the answer. */
+.kb-wikifix {
+  --wiki-label: 58px;
+  margin: var(--kb-sp-16) 0;
+  padding: var(--kb-sp-12) 0 0 var(--wiki-label);
+  border-top: 1px solid var(--kb-line);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+.kb-wikifix__head { display: flex; align-items: baseline; margin-left: calc(-1 * var(--wiki-label)); }
+.kb-wikifix__head > span:first-child { width: var(--wiki-label); flex: none; color: var(--kb-muted); }
+.kb-wikifix__page { border: 0; padding: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.kb-wikifix__page:hover { text-decoration: underline; text-underline-offset: 3px; }
 .kb-wikifix__page:focus-visible { outline: 2px solid var(--kb-text); outline-offset: 1px; border-radius: var(--kb-r-xs); }
-.kb-wikifix__why { margin: var(--kb-sp-6) 0 0; font-size: var(--t-sm); }
-.kb-wikifix__diff { margin: var(--kb-sp-10) 0; overflow: hidden; border: 1px solid var(--kb-line); border-radius: var(--kb-r-md); font-size: var(--t-sm); }
-.kb-wikifix__diff > div { display: flex; gap: var(--kb-sp-8); padding: var(--kb-sp-6) var(--kb-sp-10); }
-.kb-wikifix__was { background: var(--kb-danger-soft); }
-.kb-wikifix__now { background: var(--kb-ok-soft); }
-.kb-wikifix__diff del { text-decoration-color: color-mix(in srgb, var(--kb-text) 50%, transparent); }
+.kb-wikifix__why { margin: var(--kb-sp-6) 0 0; color: var(--kb-muted); }
+.kb-wikifix__diff { display: grid; gap: var(--kb-sp-4); margin: var(--kb-sp-10) 0; overflow-wrap: anywhere; }
+.kb-wikifix__was { color: var(--kb-muted); }
 .kb-wikifix__diff ins { text-decoration: none; }
-.kb-wikifix__tag { flex: none; width: 42px; color: var(--kb-muted); font-size: var(--t-xs); font-weight: 600; }
 .kb-wikifix__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--kb-sp-8); }
 .kb-wikifix__note, .kb-wikifix__done { display: inline-flex; align-items: center; gap: var(--kb-sp-6); color: var(--kb-muted); font-size: var(--t-xs); }
-.kb-wikifix__done { color: var(--kb-ok); font-weight: 600; }

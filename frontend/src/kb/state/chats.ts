@@ -42,6 +42,7 @@ type SendResult = { ok: true; value: string } | {
 };
 
 export interface ChatsData {
+  dismissedFixes: ReadonlySet<string>;
   list: Array<KbChatSummary>;
   listTotal: number;
   listLoad: Load;
@@ -72,6 +73,7 @@ export interface ChatsData {
 }
 
 export interface ChatsActions {
+  dismissFix: (fixId: string) => void;
   loadList: () => Promise<void>;
   /** Keep the list live (answering / new answer indicators). Returns stop. */
   startListPoll: () => () => void;
@@ -462,6 +464,8 @@ export function createChatsStore(client: KbClient): ChatsStore {
       draftGroup: null,
       draftSearchRules: null,
       decisions: {},
+      dismissedFixes: new Set<string>(),
+      dismissFix: (id) => set((s) => ({ dismissedFixes: new Set(s.dismissedFixes).add(id) })),
       permissionDecisionsInFlight: {},
 
       loadList: async () => {

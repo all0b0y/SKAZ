@@ -210,17 +210,17 @@ export function BbChatCapabilities({ chatId, cursor, messages, onBranch, onUseSk
       {renderAt(null, null)}
       {state?.product.map((part) => part.wikiFix ? (
         <section className="kb-wikifix" key={part.id} aria-label={part.title}>
-          <div className="kb-wikifix__head">{part.title}</div>
+          <div className="kb-wikifix__head"><span>Wiki</span>{part.title}</div>
           <p className="kb-wikifix__why">{part.wikiFix.reason}</p>
           <div className="kb-wikifix__diff" role="group" aria-label="Before and after">
-            <div className="kb-wikifix__was"><span className="kb-wikifix__tag">Was</span><del>{part.wikiFix.before}</del></div>
-            <div className="kb-wikifix__now"><span className="kb-wikifix__tag">Now</span><ins>{part.wikiFix.after}</ins></div>
+            <div className="kb-wikifix__was"><span className="kb-visually-hidden">Was</span><del>{part.wikiFix.before}</del></div>
+            <div className="kb-wikifix__now"><span className="kb-visually-hidden">Now</span><ins>{part.wikiFix.after}</ins></div>
           </div>
           <div className="kb-wikifix__foot">
             {part.decisions.map((decision) => <Button key={decision} size="sm" disabled={busy !== null}
               variant={decision === 'allow' ? 'fill' : undefined}
               onClick={() => void act(part.id, { op: 'product.decide', chatId, interactionId: part.id, decision })}>
-              {decision === 'allow' ? 'Fix in Wiki' : 'Deny'}
+              {decision === 'allow' ? 'Apply' : decision === 'allow_chat' ? 'Allow in this chat' : 'Not now'}
             </Button>)}
             {part.effect === 'applied' && <span role="status">Fixed in Wiki</span>}
             {part.effect === 'failed' && <span role="status">The reviewed paragraph changed.</span>}
