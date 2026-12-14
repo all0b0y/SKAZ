@@ -8,12 +8,11 @@
 import type { KbEndpoints, KbRoute } from '../api/kb/types.gen';
 import type { BridgeApi } from '../api/bridge';
 
-export interface SpecGapEndpoints {}
+export type SpecGapEndpoints = Record<never, never>;
 export type GapRoute = keyof SpecGapEndpoints;
 
 /** Main-process work the renderer calls through `window.skaz`. */
-export interface SpecGapBridge {
-}
+export type SpecGapBridge = Record<never, never>;
 export type GapBridge = keyof SpecGapBridge;
 
 export interface Gap {

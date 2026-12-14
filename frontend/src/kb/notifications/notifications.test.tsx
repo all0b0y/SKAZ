@@ -37,7 +37,7 @@ describe('Notification feed', () => {
     const user = userEvent.setup();
     const world = chatWorld();
     world.playback = { m1: { kind: 'file', file_state: 'found', url: 'skaz-media://local/m1', path: '/Lecture.mp3',
-      stills: 'not_allowed', duration_ms: 3000000, chapters: [] } };
+      stills: 'not_allowed', duration_ms: 3_000_000, chapters: [] } };
     const { fake } = renderKb({ world });
     const feed = within(await openFeed(user));
     expect(feed.getByRole('heading', { name: 'Needs you' })).toBeVisible();

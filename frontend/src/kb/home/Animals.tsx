@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
 import { usePrefs, useServices } from '../state/context';
-import { ANIMALS, type Species } from '../state/prefs';
+import { ANIMALS } from '../state/prefs';
+import type { Species } from '../state/prefs';
 import { Button, Popover, Segmented } from '../ui';
 import './animals.css';
 
 // Each digit is an ink density. Combine cells of the same density into one path.
-const patterns: Record<Species, string[]> = {
+const patterns: Record<Species, Array<string>> = {
   Butterflies: [
     '32...1.1...23', '242...3...242', '13342.4.24331', '.22443434422.', '..133444331..',
     '...2344432...', '..341343143..', '..234.4.432..', '...12...21...',
@@ -32,8 +33,8 @@ const patterns: Record<Species, string[]> = {
   ],
 };
 
-function path(rows: string[], density: number) {
-  return rows.map((row, y) => [...row].map((c, x) =>
+function path(rows: Array<string>, density: number) {
+  return rows.map((row, y) => Array.from(row).map((c, x) =>
     Number(c) === density ? 'M' + x * 12 + ' ' + y * 12 + 'h10v10h-10z' : '').join('')).join('');
 }
 
@@ -45,6 +46,7 @@ function Animal({ kind }: { kind: Species }) {
   </svg>;
 }
 
+const cycle = [ANIMALS[0], ANIMALS[5], ANIMALS[1], ANIMALS[3], ANIMALS[4], ANIMALS[2]];
 const places = [[22, 9], [84, 12], [12, 86], [69, 93], [4, 27], [97, 38], [58, 9], [44, 88], [92, 85], [2, 54],
   [33, 97], [96, 5], [38, 7], [78, 77], [4, 72], [66, 24]];
 
@@ -60,7 +62,7 @@ export function Animals() {
   return <>
     {enabled && <div className="kb-animals" aria-hidden="true" data-size={size}>
       {places.slice(0, { Few: 4, Some: 10, Many: 16 }[count]).map(([left, top], i) => {
-        const kind = species === 'All' ? ANIMALS[[0, 5, 1, 3, 4, 2][i % 6]!]! : species;
+        const kind = species === 'All' ? cycle[i % cycle.length] ?? ANIMALS[0] : species;
         return <span key={i} data-animal={kind} style={{ left: left + '%', top: top + '%' }}
           onPointerDown={(e) => {
             if (document.hidden || prefs.getState().motion === 'off' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { return; }

@@ -59,7 +59,7 @@ export function CorrectionReview({ item }: { item: KbNotification }) {
       }
       const result = await notifications.getState().resolve(item.id, 'accept_all');
       if (!result.ok) { report(result.error); reload(); }
-    } catch (reason) { report(errorText(reason)); reload(); }
+    } catch (error_) { report(errorText(error_)); reload(); }
     finally { saving(false); }
   };
   return <div className="kb-inbox__review" role="group" aria-label="Corrections">
@@ -72,7 +72,7 @@ export function CorrectionReview({ item }: { item: KbNotification }) {
         }} />
         <del>{c.before}</del> → <ins>{c.after}</ins>
       </label>
-      {c.time != null && <button aria-label={'Play at ' + formatTime(c.time)} onClick={() => play(c.time ?? null)}>
+      {typeof c.time === 'number' && <button type="button" aria-label={'Play at ' + formatTime(c.time)} onClick={() => play(c.time ?? null)}>
         {formatTime(c.time)}</button>}
     </div>)}
     {start !== null && (source.state.load === 'error' ? <p role="alert">{source.state.error}</p> :

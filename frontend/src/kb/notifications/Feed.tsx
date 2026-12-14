@@ -41,15 +41,17 @@ function Details({ item }: { item: KbNotification }) {
   }
 }
 
-function Digest({ updates, decisions }: { updates: KbNotification[]; decisions: number }) {
-  const monday = new Date();
-  monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
-  monday.setHours(0, 0, 0, 0);
-  const recent = updates.filter((n) => new Date(n.created_at) >= monday);
+function Digest({ updates, decisions }: { updates: Array<KbNotification>; decisions: number }) {
+  const [monday] = useState(() => {
+    const start = new Date();
+    start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+    return start.setHours(0, 0, 0, 0);
+  });
+  const recent = updates.filter((n) => Date.parse(n.created_at) >= monday);
   const open = useOpenNotification();
   const latest = recent.find((n) => n.subject && !n.resolved_at);
   return <p className="kb-inbox__digest"><b>Since Monday</b> {recent.length === 1 ? '1 update' : recent.length + ' updates'}.
-    {latest && <> <button aria-label={'Latest update · ' + latest.title} onClick={() => open(latest)}>Open latest update</button>.</>}
+    {latest && <> <button type="button" aria-label={'Latest update · ' + latest.title} onClick={() => open(latest)}>Open latest update</button>.</>}
     {decisions > 0 && <> {decisions === 1 ? 'One thing needs' : decisions + ' things need'} your decision.</>}
   </p>;
 }

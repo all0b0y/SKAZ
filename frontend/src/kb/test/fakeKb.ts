@@ -1367,7 +1367,7 @@ const ROUTES: FakeRoutes = {
     const m = findMaterial(w, path.material_id);
     const { fragment_id, start, end, quote, page } = body.anchor;
     const f = m.fragments.find((v) => v.id === fragment_id && v.page === page);
-    if (!f || start < 0 || end > [...f.text].length || !quote || [...f.text].slice(start, end).join('') !== quote) {
+    if (!f || start < 0 || end > Array.from(f.text).length || !quote || Array.from(f.text).slice(start, end).join('') !== quote) {
       return fail(422, 'Select words inside a single passage.');
     }
     const now = clock(w);
@@ -1383,7 +1383,7 @@ const ROUTES: FakeRoutes = {
   'DELETE /kb/materials/{material_id}/annotations/{annotation_id}': [200, (w, { path }) => {
     const rows = w.annotations ?? [];
     const i = rows.findIndex((a) => a.id === path.annotation_id && a.material_id === path.material_id);
-    return i < 0 ? fail(404, 'Annotation not found.') : rows.splice(i, 1)[0]!;
+    return i < 0 ? fail(404, 'Annotation not found.') : rows.splice(i, 1)[0] ?? fail(404, 'Annotation not found.');
   }],
   'GET /kb/materials/{material_id}/bookmarks': [200, (w, { path }) => {
     const material = findMaterial(w, path.material_id);
@@ -1406,7 +1406,7 @@ const ROUTES: FakeRoutes = {
   'DELETE /kb/materials/{material_id}/bookmarks/{bookmark_id}': [200, (w, { path }) => {
     const rows = w.bookmarks ?? [];
     const i = rows.findIndex((b) => b.material_id === path.material_id && b.id === path.bookmark_id);
-    return i < 0 ? fail(404, 'Bookmark not found.') : rows.splice(i, 1)[0]!;
+    return i < 0 ? fail(404, 'Bookmark not found.') : rows.splice(i, 1)[0] ?? fail(404, 'Bookmark not found.');
   }],
   'GET /kb/materials/{material_id}/clips': [200, (w, { path }) => ({
     clips: w.clips?.[findMaterial(w, path.material_id).id] ?? [],
@@ -1440,7 +1440,7 @@ const ROUTES: FakeRoutes = {
   'DELETE /kb/materials/{material_id}/clips/{clip_id}': [200, (w, { path }) => {
     const items = w.clips?.[findMaterial(w, path.material_id).id] ?? [];
     const index = items.findIndex((c) => c.id === path.clip_id);
-    return index < 0 ? fail(404, 'Saved fragment not found.') : items.splice(index, 1)[0]!;
+    return index < 0 ? fail(404, 'Saved fragment not found.') : items.splice(index, 1)[0] ?? fail(404, 'Saved fragment not found.');
   }],
   'GET /kb/materials/{material_id}/playback': [200, (w, { path }) => {
     const material = findMaterial(w, path.material_id);
@@ -1538,7 +1538,7 @@ const ROUTES: FakeRoutes = {
   }],
   'POST /kb/wiki/notes': [201, (w, { body }) => {
     if (!body.body.trim() || !body.title.trim() || body.sources.length !== 1) { fail(422, 'Invalid note.'); }
-    const m = findMaterial(w, body.sources[0]!);
+    const m = findMaterial(w, body.sources[0] ?? fail(422, 'A note needs a source.'));
     const note: KbPage = { id: 'pg-' + ++w.seq, title: body.title, kind: 'note', folders: [m.folder_id],
       sources: [m.id], language: 'en', original: null, aliases: [], related: [], mentioned_in: [],
       blocks: body.body.split(/\n\n+/).map((p) => block('n-' + ++w.seq, 'user_note', null, p)),
@@ -1669,8 +1669,6 @@ const ROUTES: FakeRoutes = {
     const rows = revisions(w, findPage(w, path.page_id));
     return { versions: rows.map((page, i) => {
       const previous = rows[i - 1]?.blocks ?? [];
-      const changes = (a: Array<KbBlock>, b: Array<KbBlock>) => a
-        .filter((x) => !b.some((y) => x.id === y.id && x.text === y.text)).map((x) => x.text);
       return { version: i + 1, at: page.updated_at ?? new Date().toISOString(),
         by: i ? 'user' as const : 'agent' as const, summary: i ? 'Edited your note' : 'Page created',
         added: changes(page.blocks, previous), removed: changes(previous, page.blocks) };
@@ -1682,9 +1680,8 @@ const ROUTES: FakeRoutes = {
     const before = rows[path.version - 1] ?? fail(404, 'Page version not found.');
     const after = rows[path.version];
     if (after) {
-      const changed = (row: KbBlock, against: KbPage) => !against.blocks.some((b) => b.id === row.id && b.text === row.text);
-      page.blocks = page.blocks.filter((b) => !after.blocks.some((a) => a.id === b.id && changed(a, before)));
-      before.blocks.forEach((b, i) => { if (changed(b, after)) { page.blocks.splice(i, 0, structuredClone(b)); } });
+      page.blocks = page.blocks.filter((b) => !after.blocks.some((a) => a.id === b.id && blockChanged(a, before.blocks)));
+      before.blocks.forEach((b, i) => { if (blockChanged(b, after.blocks)) { page.blocks.splice(i, 0, structuredClone(b)); } });
       rows.push(structuredClone(page));
     }
     return page;
@@ -1824,7 +1821,7 @@ const ROUTES: FakeRoutes = {
     const messages = structuredClone(source.messages.slice(0, source.messages.indexOf(target) + 1));
     const ids = new Map(messages.map((message) => [message.id, `${id}-${message.seq}`]));
     for (const message of messages) {
-      message.id = ids.get(message.id)!;
+      message.id = ids.get(message.id) ?? fail(404, 'Message not found.');
       const selection = message.input?.selection;
       if (selection) { selection.message_id = ids.get(selection.message_id) ?? selection.message_id; }
       for (const quote of message.input?.quotes ?? []) {
@@ -2056,7 +2053,7 @@ const ROUTES: FakeRoutes = {
     const c = findChat(w, path.chat_id);
     const format = query.format ?? 'markdown';
     if (format !== 'markdown' && format !== 'text' && format !== 'quotes') { return fail(422, 'Invalid format'); }
-    const stem = c.title.replace(/[/\\:*?"<>|]/gu, ' ').replace(/\s+/gu, ' ').trim() || 'New chat';
+    const stem = c.title.replaceAll(/[/\\:*?"<>|]/gu, ' ').replaceAll(/\s+/gu, ' ').trim() || 'New chat';
     const file_name = stem + (format === 'text' ? '.txt' : format === 'quotes' ? ' - Quotes.md' : '.md');
     const sources = new Set<string>();
     const quotes: Array<string> = [];
@@ -2077,7 +2074,7 @@ const ROUTES: FakeRoutes = {
         if (ref) { sources.add(ref); }
         return ref;
       }).join('');
-      if (format === 'text') { return who + ': ' + body.replaceAll('**', '').replace(/\s+([.!?])/gu, '$1'); }
+      if (format === 'text') { return who + ': ' + body.replaceAll('**', '').replaceAll(/\s+([.!?])/gu, '$1'); }
       for (const line of body.split('\n')) {
         if ([...sources].some((source) => line.includes(source))) { quotes.push('> ' + line); }
       }
@@ -2577,6 +2574,14 @@ function pageDeletePreview(w: FakeWorld, page: KbPage) {
 
 function findPage(w: FakeWorld, id: string): KbPage {
   return w.pages.find((p) => p.id === id) ?? fail(404, 'Page not found.');
+}
+
+function blockChanged(row: KbBlock, against: Array<KbBlock>) {
+  return !against.some((b) => b.id === row.id && b.text === row.text);
+}
+
+function changes(rows: Array<KbBlock>, against: Array<KbBlock>) {
+  return rows.flatMap((row) => blockChanged(row, against) ? [row.text] : []);
 }
 
 function revisions(w: FakeWorld, page: KbPage): Array<KbPage> {

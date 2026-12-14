@@ -159,7 +159,7 @@ export function CommandK() {
     return () => { live = false; window.clearTimeout(t); };
   }, [bridge.bbChat, client, searchText, open]);
 
-  const [recent, remember] = useState<string[]>([]);
+  const [recent, remember] = useState<Array<string>>([]);
   const suggestions = useLoad(open && !searchText ? 'suggestions' : null, () =>
     client.call('GET /kb/mentions', { query: { limit: 4 } }));
   const hits = useMemo(() => toHits(res, chatHits).map((hit): Hit => {
@@ -168,7 +168,7 @@ export function CommandK() {
     const kind = res?.pages.find((p) => p.id === id)?.kind ?? res?.blocks.find((b) => b.page_id === id)?.page_kind;
     return kind === 'deck' || kind === 'test' ? { ...hit, section: 'study', meta: kind } : hit;
   }), [res, chatHits]);
-  const shortcuts: Hit[] = [];
+  const shortcuts: Array<Hit> = [];
   const command = (title: string, section: Hit['section'], meta: string, run: () => void, icon: IconName) => {
     shortcuts.push({ key: 'jump-' + title, title, section, icon, snippet: null, meta, open: { run } });
   };
@@ -217,6 +217,7 @@ export function CommandK() {
   const rows = shown.length + Number(Boolean(query));
   // Late-arriving sections may insert rows ahead of the current keyboard selection.
   const active = activeKey === 'ask' ? shown.length : Math.max(0, shown.findIndex((h) => h.key === activeKey));
+  const preview = shown[active];
   const setActive = (index: number) => setActiveKey(shown[index]?.key ?? 'ask');
 
   const close = () => { askGeneration.current++; ui.getState().setSearchOpen(false); };
@@ -380,9 +381,9 @@ export function CommandK() {
           )}
         </div>
         <div className="kb-search__preview" aria-hidden="true">
-          <p>{shown[active]?.meta || 'Ask your library'}</p>
-          <strong>{shown[active]?.title ?? query}</strong>
-          {shown[active]?.snippet && <p><Snippet parts={shown[active]!.snippet!} /></p>}
+          <p>{preview?.meta || 'Ask your library'}</p>
+          <strong>{preview?.title ?? query}</strong>
+          {preview?.snippet && <p><Snippet parts={preview.snippet} /></p>}
         </div>
         </div>
         <footer className="kb-search__keys" aria-hidden="true">

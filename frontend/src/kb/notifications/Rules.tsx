@@ -25,7 +25,7 @@ export function NotificationRules({ onNavigate }: { onNavigate?: () => void }) {
     setBusy(true);
     setError('');
     try { set(await client.call('PUT /kb/settings/notifications', { body })); }
-    catch (e) { setError(errorText(e)); }
+    catch (error_) { setError(errorText(error_)); }
     finally { setBusy(false); }
   }
   return <div className="kb-side__scroll kb-notify-rules">
