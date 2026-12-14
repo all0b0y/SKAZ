@@ -141,10 +141,12 @@ class RepeatsService:
         return await self._view(check_id)
 
     async def pause(self, check_id: str) -> KbRepeatCheck:
-        await disk_call(self._ensure_ready)
-        job = (await self._view(check_id))
+        # Signal a live worker before yielding. A status read can otherwise take
+        # longer than the remaining comparisons and lose the requested pause.
         live = self._live.get(check_id)
-        if job.state not in ("running", "queued") or live is None:
+        if live is None:
+            await disk_call(self._ensure_ready)
+            await self._view(check_id)  # Preserve 404 for unknown checks.
             raise _Conflict("This check is not running.")
         live.pause = True
         await live.finished.wait()

@@ -331,6 +331,29 @@ async def test_pause_stops_between_comparisons_and_continue_goes_on(ready: Knowl
     assert (done.state, done.budget.batch, done.budget.used) == ("done", 1, 2)
 
 
+async def test_pause_reaches_the_worker_before_a_slow_status_read(
+    ready: KnowledgeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = await _case(ready, p_yes=0.05, textbook_notes=TWO_SECTIONS)
+    gate = asyncio.Event()
+    service, _, layer = service_for(case, Layer(gate=gate))
+    assert layer
+    started = await service.start(KbRepeatCheckStart(area_id=AREA))
+    await asyncio.wait_for(layer.entered.wait(), 5)
+    read = service._view
+
+    async def slow_status(check_id: str) -> KbRepeatCheck:
+        # Simulate a status query completing after the worker's final disk write.
+        await service.join(check_id)
+        return await read(check_id)
+
+    monkeypatch.setattr(service, "_view", slow_status)
+    asyncio.get_running_loop().call_soon(gate.set)
+    async with asyncio.timeout(10):
+        paused = await service.pause(started.id)
+    assert (paused.state, paused.stop_reason, paused.budget.used) == ("paused", "user_pause", 1)
+
+
 async def test_pausing_a_check_that_is_not_running_is_a_conflict(ready: KnowledgeService) -> None:
     case = await _case(ready, p_yes=0.05)
     service, _jobs, _ = service_for(case, Layer())
