@@ -49,7 +49,8 @@ export const FEATURES: ReadonlyArray<Feature> = [
   // home -------------------------------------------------------------------------------------------------------
   { id: 'home.start', screen: 'home', does: 'Start a chat from the home sheet, scoped to a folder or topic',
     acts: ['h8-ask', 'h8-scope', 'h8-topic', 'hm-mode'], mockup: 's=chats',
-    needs: [r('POST /kb/chats'), r('GET /kb/folders'), r('GET /kb/folders/totals'), r('PUT /kb/chats/{chat_id}/search-rules')] },
+    needs: [r('POST /kb/chats'), r('GET /kb/folders'), r('GET /kb/folders/totals'), r('GET /kb/mentions'),
+      r('GET /kb/settings/search'), r('PUT /kb/chats/{chat_id}/search-rules')] },
   { id: 'home.animals', screen: 'home', does: 'Animals on the sheet: on or off, pick one kind',
     acts: ['z9-on', 'z9-open', 'z9-sp'], mockup: 's=chats&zpop=1', needs: [PREF] },
 

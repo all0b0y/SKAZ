@@ -19,6 +19,7 @@ import { addMaterial, attachmentKey, isSpeechFile } from './Attach';
 import { DICTATION_MAX_S, startCapture } from './dictation';
 import type { Capture } from './dictation';
 import { clearEditor, insertText, insertToken, isEmpty, markGone, pasteLink, mentionAtCaret, serialize } from './editor';
+import { HomeQuestions, HomeSheet } from '../home/HomeSheet';
 import type { MentionMatch } from './editor';
 import { inScope, MentionPopup, scopes, useMentions } from './MentionPopup';
 import type { MentionOption, MentionScope } from './MentionPopup';
@@ -952,6 +953,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       )}
       {chatId && !nativeThread && <MessageQueue key={chatId} chatId={chatId} />}
       {canSend && queueWhileWorking && <p className="kb-queue-hint">Enter queues it — the agent reads it after this answer.</p>}
+      {!chatId && paneActive && <HomeSheet />}
       <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {nativeThread && paneActive && chatId &&
           <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
@@ -1100,6 +1102,14 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           </p>
         )}
       </div>
+      {!chatId && paneActive && !canSend && <HomeQuestions disabled={!!quickReason || sending} ask={(text) => {
+        const editor = editorRef.current;
+        if (!editor || !isEmpty(editor) || !canChangeDraft()) { return; }
+        editor.focus();
+        insertText(editor, text);
+        setEmpty(false);
+        void submit();
+      }} />}
     </>
   );
 }

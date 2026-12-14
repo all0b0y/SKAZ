@@ -447,10 +447,10 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
       hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
         part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}>{(capabilities) => (
-    <section ref={scopeRef} className="kb-center" data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
+    <section ref={scopeRef} className="kb-center" data-home={!currentId || undefined} data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
       hidden={hidden} {...attachments.paneHandlers}>
       <SelectionProvider chatId={currentId}>
-      <header className="kb-head kb-head--chat">
+      <header className={!currentId && !showTabs ? 'kb-visually-hidden' : 'kb-head kb-head--chat'}>
         {renaming && chat ? (
           <>
             <RenameForm title={chat.title} onCancel={() => setRenaming(false)} onSave={async (next) => {
@@ -583,7 +583,8 @@ export function ChatView({ hidden }: { hidden: boolean }) {
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
       ) : <Composer onBranch={branchLast} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
-        placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
+        placeholder={!currentId ? 'Ask your library · @ to reference · / for tools' :
+          (activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>
     </section>

@@ -53,7 +53,8 @@ describe('Empty chat: the dither field', () => {
     expect(plate()).toBeNull();
     const log = within(centre()).getByRole('log', { name: 'Conversation' });
     expect(log).toBeEmptyDOMElement();
-    expect(screen.getByTestId('message-input')).toHaveAttribute('aria-placeholder', 'Write a message… · @ to reference');
+    expect(screen.getByTestId('message-input')).toHaveAttribute('aria-placeholder', 'Ask your library · @ to reference · / for tools');
+    expect(screen.getByRole('radiogroup', { name: 'Answer from' })).toBeVisible();
     // Clicking the empty area is harmless where there is no canvas (jsdom).
     await userEvent.setup().pointer({ keys: '[MouseLeft]', target: log });
     expect(field()).toBeInTheDocument();
