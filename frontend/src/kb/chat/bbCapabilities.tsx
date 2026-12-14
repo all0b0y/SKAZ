@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { KbMessage } from '../../api/kb/types.gen';
 import type {
   BbCapabilityRequest, BbNativeAnswer, BbNativeApprovalKind, BbNativeInteraction,
-  BbProductInteraction, BbSkill, BbTokenCounts, BbUsage,
+  BbProductInteraction, BbSkill,
 } from '../../api/bbCapabilities';
 import { Button } from '../ui';
 import { useServices } from '../state/context';
@@ -15,9 +15,6 @@ const approvalTitle: Record<BbNativeApprovalKind, string> = {
 const productState = {
   pending: 'Waiting for your decision', allowed: 'Allowed', denied: 'Denied', cancelled: 'Cancelled', undone: 'Undone',
 };
-const number = (value: number | null | undefined) =>
-  value === null || value === undefined ? 'Not reported' : value.toLocaleString();
-
 type Question = Extract<BbNativeInteraction, { kind: 'question' }>;
 
 function QuestionCard({ part, busy, send }: { part: Question; busy: boolean; send: (answers: Array<BbNativeAnswer>) => void }) {
@@ -62,19 +59,6 @@ function QuestionCard({ part, busy, send }: { part: Question; busy: boolean; sen
   );
 }
 
-function UsageCounts({ label, counts }: { label: string; counts: BbTokenCounts | null }) {
-  return (
-    <dl aria-label={label}>
-      <dt>{label} input</dt><dd>{number(counts?.input)}</dd>
-      <dt>Output</dt><dd>{number(counts?.output)}</dd>
-      <dt>Cached input</dt><dd>{number(counts?.cachedInput)}</dd>
-      <dt>Cache read</dt><dd>{number(counts?.cacheReadInput)}</dd>
-      <dt>Cache write</dt><dd>{number(counts?.cacheWriteInput)}</dd>
-      <dt>Reasoning output</dt><dd>{number(counts?.reasoningOutput)}</dd>
-    </dl>
-  );
-}
-
 type TurnControls = (messageId: string | null, itemId: string | null) => ReactNode;
 const noControls: TurnControls = () => null;
 const BbTurnContext = createContext<TurnControls>(noControls);
@@ -88,22 +72,19 @@ interface Props {
   cursor: number | string | null;
   messages: ReadonlyArray<KbMessage>;
   children: (panel: ReactNode) => ReactNode;
-  onBranch?: () => void;
   onUseSkill?: (command: string) => void;
   hasWorkspaceArtifacts?: boolean;
 }
 
 type Snapshot = { chatId: string; native: ReadonlyArray<BbNativeInteraction>; product: ReadonlyArray<BbProductInteraction> };
 
-export function BbChatCapabilities({ chatId, cursor, messages, onBranch, onUseSkill, hasWorkspaceArtifacts, children }: Props) {
+export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWorkspaceArtifacts, children }: Props) {
   const { bridge: { bbCapability: call } } = useServices();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ chatId: string; message: string } | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
-  const [usageOpen, setUsageOpen] = useState(false);
-  const [usage, setUsage] = useState<{ chatId: string; result: BbUsage } | null>(null);
   const [skills, setSkills] = useState<{ chatId: string; rows: ReadonlyArray<BbSkill> } | null>(null);
   const [details, setDetails] = useState<{ chatId: string; id: string; content: string } | null>(null);
 
@@ -134,17 +115,6 @@ export function BbChatCapabilities({ chatId, cursor, messages, onBranch, onUseSk
   }, [call, chatId, cursor, refresh]);
 
   useEffect(() => {
-    if (!call || !chatId || !usageOpen) {return;}
-    let current = true;
-    const timer = window.setTimeout(() => {
-      void call({ op: 'usage.get', chatId }).then((result) => {
-        if (current && result.kind === 'usage') {setUsage({ chatId, result: result.usage });}
-      }).catch(() => { if (current) {setUsage(null);} });
-    }, 250);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [call, chatId, cursor, usageOpen]);
-
-  useEffect(() => {
     if (!call || !chatId || !skillsOpen) {return;}
     let current = true;
     void call({ op: 'skills.list', chatId }).then((result) => {
@@ -160,8 +130,6 @@ export function BbChatCapabilities({ chatId, cursor, messages, onBranch, onUseSk
   }
   const state = snapshot?.chatId === chatId ? snapshot : null;
   const rows = skills?.chatId === chatId ? skills.rows : [];
-  const currentUsage = usage?.chatId === chatId ? usage.result : null;
-
   const act = async (id: string, request: BbCapabilityRequest) => {
     setBusy(id);
     setError(null);
@@ -247,15 +215,6 @@ export function BbChatCapabilities({ chatId, cursor, messages, onBranch, onUseSk
       ))}
       {hasWorkspaceArtifacts && <Button size="sm" disabled={busy !== null}
         onClick={() => void act('workspace-artifact', { op: 'artifacts.save', chatId })}>Save workspace result</Button>}
-      <details onToggle={(event) => setUsageOpen(event.currentTarget.open)}>
-        <summary>Usage</summary>
-        <p>Context {currentUsage?.context ? number(currentUsage.context.usedTokens) + ' / ' + number(currentUsage.context.windowTokens) : 'not reported'}</p>
-        {onBranch && currentUsage?.context && currentUsage.context.windowTokens > 0 &&
-          currentUsage.context.usedTokens >= 0.8 * currentUsage.context.windowTokens &&
-          <p>Almost full. A branch starts fresh and keeps this chat. <Button size="sm" onClick={onBranch}>Branch</Button></p>}
-        <UsageCounts label="Total" counts={currentUsage?.total ?? null} />
-        <UsageCounts label="Last" counts={currentUsage?.last ?? null} />
-      </details>
       <details onToggle={(event) => setSkillsOpen(event.currentTarget.open)}>
         <summary>Skills</summary>
         {skills?.chatId === chatId && rows.length === 0 && <p>No skills reported.</p>}

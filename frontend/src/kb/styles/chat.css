@@ -441,6 +441,35 @@
   background: var(--kb-bg);
   container-type: inline-size;
 }
+.kb-context-edge {
+  position: absolute;
+  top: -7px;
+  left: 24px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  height: 16px;
+  cursor: pointer;
+  border-radius: 8px;
+  background: transparent;
+}
+.kb-context-track { display: block; width: 100%; background: var(--kb-line); height: 3px; border-radius: 24px; overflow: hidden; }
+.kb-context-track > i { display: block; height: 100%; background: var(--kb-muted); }
+.kb-context-edge:hover .kb-context-track { height: 5px; }
+.kb-popover.kb-chat-context {
+  display: grid;
+  gap: var(--kb-sp-10);
+  padding: var(--kb-sp-16);
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+}
+.kb-chat-context > div { display: flex; justify-content: space-between; }
+.kb-chat-context .kb-context-track { height: 14px; }
+.kb-chat-context > .kb-btn { justify-self: start; }
+.kb-chat-context th { text-align: left; font-weight: 500; }
+.kb-chat-context th + th, .kb-chat-context td { text-align: right; }
+.kb-chat-context td, .kb-chat-context th { padding-block: var(--kb-sp-4); }
+.kb-chat-context thead, .kb-chat-context p { color: var(--kb-muted); }
 .kb-composer:focus-within { border-color: color-mix(in srgb, var(--kb-text) 45%, var(--kb-line)); }
 /* Quick questions over the field while a recording runs (v39 rec): one row of pills. PANES-SPEC §3: in a
    narrow centre the pills shrink first (ellipsis, full label in the title), and only then the row scrolls. */

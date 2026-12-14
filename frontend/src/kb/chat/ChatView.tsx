@@ -441,7 +441,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     }
   };
   return (
-    <BbChatCapabilities onBranch={branchLast} chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
+    <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
       hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
         part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}
       onUseSkill={(text) => composer.getState().push([{ kind: 'text', text }])}>{(capabilities) => (
@@ -571,7 +571,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       {chat?.archived && open?.bbSource !== 'archive' ? <ChatMenu chat={chat} dock onNotice={setNotice} />
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>
-      ) : <Composer chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
+      ) : <Composer onBranch={branchLast} chatId={currentId} active={!hidden} handleImagePaste={attachments.handlePaste}
         placeholder={(activeWaiting ? waitingHint(chat) : null) ?? (recording ? 'Ask about the lecture · @ to reference' : 'Write a message… · @ to reference')} />}
       <ExternalAttachmentDropOverlay visible={attachments.over} />
       </SelectionProvider>

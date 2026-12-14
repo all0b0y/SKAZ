@@ -54,7 +54,7 @@ it('[feature:chat.branch] the almost-full notice forks the last native message',
   };
   const { services: { chats } } = renderKb({ world, bridge: { bbChat, bbCapability } });
   act(() => { chats.getState().open('c1'); });
-  await user.click(await screen.findByText('Usage'));
+  await user.click(await screen.findByRole('button', { name: /Context (usage|80% full)/u }));
   await user.click(await screen.findByRole('button', { name: 'Branch' }));
   expect(bbChat).toHaveBeenCalledWith(expect.objectContaining({ op: 'fork', messageId: 'c1-a1', chatId: 'c1' }));
   await waitFor(() => expect(chats.getState().openTabIds).toEqual(['c1', 'branch']));

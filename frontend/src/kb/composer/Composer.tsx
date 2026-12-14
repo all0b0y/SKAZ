@@ -27,6 +27,7 @@ import { QuickQuestions } from './QuickQuestions';
 import { openTarget } from '../state/document';
 import { extensionOf } from '../materials/addItems';
 import { ingestWhenReady } from '../materials/ingestWhenReady';
+import { ContextMeter } from '../chat/ContextMeter';
 import { AgentFix } from '../chat/AgentFix';
 import { useOpenStudy } from '../study/useStudy';
 import { StudyContextChip } from '../study/StudyBlock';
@@ -140,7 +141,8 @@ export function useAgentChoice(chatId: string | null): AgentChoice | null {
  * Message field (v3/v4/v21/v39): text with @-mention and quote tokens, "+" attachments, agent +
  * model + effort, dictation, send/stop. Height grows like text up to five lines, then scrolls.
  */
-export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste }: {
+export function Composer({ chatId, placeholder, active: paneActive = true, handleImagePaste, onBranch }: {
+  onBranch?: () => void;
   chatId: string | null;
   placeholder: string;
   active?: boolean;
@@ -895,6 +897,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         />
       )}
       <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
+        {nativeThread && paneActive && chatId &&
+          <ContextMeter key={chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
         {canEdit && mentionDrop.overlay}
         {selection && (
           <SelectionPanel selection={selection} onClear={clearSelection} onQuick={(ask) => void submit(ask)}
