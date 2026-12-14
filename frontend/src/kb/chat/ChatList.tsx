@@ -10,13 +10,11 @@ import { ChatMenu } from './ChatMenu';
 import { useFolderTone } from './parts';
 import { useChatSelection } from './chatBatch';
 import { SelectionCheckbox, SelectionHeader, SelectionHeaderProvider } from '../ui/listSelection';
-import { isWaitingForUser } from '../api/permissions';
 import { NEW_CHAT_KEY, sideChats } from './sideOrder';
 import { FolderSelect } from '../library/folderDirectory';
 import { PageControls, useCursorPage } from '../ui/cursorPage';
-import { ChatRowButton, WaitingMark } from './ChatMark';
+import { ChatRowButton, useChatMark } from './ChatMark';
 import { useListEntrance } from '../fx/listEntrance';
-export { WaitingMark };
 
 function isNode(target: EventTarget): target is Node {
   return Object.prototype.isPrototypeOf.call(Node.prototype, target);
@@ -192,6 +190,23 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
 
 type Filter = 'all' | 'pinned' | 'recording' | 'archived';
 
+function AllChatsButton({ chat, onOpen }: { chat: KbChatSummary; onOpen: () => void }) {
+  const mark = useChatMark(chat, false);
+  const statusId = useId();
+  return <>
+    <button type="button" className="kb-allchats__main" onClick={onOpen}
+      data-st53={mark?.kind} aria-describedby={mark ? statusId : undefined}>
+      <span className="kb-allchats__title">
+        {mark?.icon}
+        {chat.pinned && <Icon name="pin" size={13} />}
+        <span className="kb-allchats__name">{chat.title}</span>
+      </span>
+      <span className="kb-allchats__preview">{chat.last_preview}</span>
+    </button>
+    {mark && <span className="sr53" id={statusId}>{mark.word}</span>}
+  </>;
+}
+
 /** "All chats" over the whole centre (v16): search, filter, folder, groups by date, ⋯ per row. */
 export function AllChats() {
   const { client, bridge } = useServices();
@@ -266,13 +281,9 @@ export function AllChats() {
               {g.items.map((c) => (
                 <li key={c.id} className="kb-allchats__row" {...sel.rowProps(c.id)}>
                   <SelectionCheckbox checked={sel.selected.has(c.id)} />
-                  <button type="button" className="kb-allchats__main" onClick={() => openChat(c.id)}>
-                    <span className="kb-allchats__title">{c.pinned && <Icon name="pin" size={13} />}{c.title}</span>
-                    <span className="kb-allchats__preview">{c.last_preview}</span>
-                  </button>
+                  <AllChatsButton chat={c} onOpen={() => openChat(c.id)} />
                   <span className="kb-allchats__tags">
                     {c.archived && <small>Archived</small>}
-                    {isWaitingForUser(c) && <WaitingMark />}
                     {c.recording_material_id && <span className="kb-tag kb-tag--static"><Icon name="mic" size={12} />recording</span>}
                     {c.folder_ids.slice(0, 2).map((id) => folderName(id) && (
                       <span key={id} className="kb-tag kb-tag--static"><i className={`kb-fdot kb-fdot--${tone(id)}`} aria-hidden="true" />{folderName(id)}</span>

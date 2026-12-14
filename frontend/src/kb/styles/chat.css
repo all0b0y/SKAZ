@@ -569,7 +569,9 @@
 }
 .kb-allchats__row:hover { background: color-mix(in srgb, var(--kb-accent-soft) 70%, transparent); }
 .kb-allchats__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left; }
-.kb-allchats__title { display: inline-flex; align-items: center; gap: var(--kb-sp-4); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-allchats__title { display: inline-flex; align-items: center; gap: var(--kb-sp-4); font-weight: 600; min-width: 0; }
+.kb-allchats__title .sl53i { --is: 16px; --kb-side: var(--kb-bg); margin-right: 5px; }
+.kb-allchats__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-allchats__preview { color: var(--kb-muted); font-size: var(--t-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-allchats__tags { display: flex; gap: var(--kb-sp-4); flex: none; }
 .kb-allchats__time { color: var(--kb-muted); font-size: var(--t-xs); width: 46px; text-align: right; flex: none; font-variant-numeric: tabular-nums; }
@@ -704,9 +706,6 @@
 .kb-review__bottom .kb-perm__deny { border-top: 0; }
 .kb-review__bottom .kb-perm-done { margin: var(--kb-sp-8) var(--kb-sp-12); }
 
-/* ---- 0.3.1 P: «Waiting for you» in chat lists, the dot on the Chats rail icon ---- */
-.kb-chatwait { display: inline-flex; align-items: center; gap: var(--kb-sp-4); flex: none; font-size: var(--t-xs); font-weight: 600; color: var(--kb-text); white-space: nowrap; }
-.kb-chatwait::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--kb-warn); }
 .kb-dot--waiting { background: var(--kb-warn); }
 
 /* Agent picker (0.3.1 K4): search, favourites, provider sections, stars. */

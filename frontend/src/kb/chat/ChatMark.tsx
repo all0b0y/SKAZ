@@ -5,11 +5,6 @@ import { useStillIndicators } from '../ui/motionLevel';
 import { PaperIcon } from '../paper/Icon';
 import { isWaitingForUser } from '../api/permissions';
 
-/** A permission or a question waits in this chat (0.3.1 P4): said in words, with a dot. */
-export function WaitingMark() {
-  return <span className="kb-chatwait" data-testid="chat-waiting">Waiting for you</span>;
-}
-
 export type ChatMarkKind = 'waiting' | 'answering' | 'finishing' | 'new' | 'none';
 
 /** `current` = the chat is open in the centre — ChatList's one condition, `useOpenChatKey()` (FIX1 R5). */
@@ -56,18 +51,23 @@ function ChatMark({ kind }: { kind: Exclude<ChatMarkKind, 'none'> }) {
   return <span className="sl53i" data-k="new" aria-hidden="true"><PaperIcon name="message-circle" /><b /></span>;
 }
 
+export function useChatMark(chat: KbChatSummary, current: boolean) {
+  const finishing = useAnswerFinish(chat, current);
+  const kind = chatMarkKind(chat, current, finishing);
+  return kind === 'none' ? null : { kind, icon: <ChatMark kind={kind} />, word: WORD[kind] };
+}
+
 export function ChatRowButton({ chat, current, icon, onOpen, children }: {
   chat: KbChatSummary; current: boolean; icon: ReactNode; onOpen: () => void; children?: ReactNode;
 }) {
-  const finishing = useAnswerFinish(chat, current);
-  const kind = chatMarkKind(chat, current, finishing);
+  const mark = useChatMark(chat, current);
   return (
-    <button type="button" className="sd-row" data-tab-key={chat.id} data-st53={kind === 'none' ? undefined : kind}
+    <button type="button" className="sd-row" data-tab-key={chat.id} data-st53={mark?.kind}
       aria-current={current ? 'page' : undefined} onClick={onOpen}>
       {children}
-      {kind === 'none' ? icon : <ChatMark kind={kind} />}
+      {mark?.icon ?? icon}
       <span className="t">{chat.title}</span>
-      {kind !== 'none' && <> <span className="sr53">{WORD[kind]}</span></>}
+      {mark && <> <span className="sr53">{mark.word}</span></>}
     </button>
   );
 }

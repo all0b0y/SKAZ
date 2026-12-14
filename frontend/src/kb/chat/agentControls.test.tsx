@@ -228,8 +228,30 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
 
     await user.click(within(side()).getByRole('button', { name: /All chats/ }));
     const all = screen.getByRole('region', { name: 'All chats' });
-    const allRow = (await within(all).findByRole('button', { name: /^Entropy — edit/ })).closest('li')!;
-    expect(allRow).toHaveTextContent('Waiting for you');
+    const allButton = await within(all).findByRole('button', { name: 'Entropy — edit' });
+    expect(allButton).toHaveAccessibleDescription('Waiting for you');
+    expect(allButton.querySelector('.kb-allchats__title > .sl53i[data-k="wait"] i')).toBeInTheDocument();
+    expect(allButton.closest('li')?.querySelector('.sr53')).toHaveTextContent('Waiting for you');
+    expect(allButton.querySelector('.sl53i[data-k="pulse"]')).toBeNull();
+    expect(allButton.closest('li')?.querySelector('.kb-allchats__tags')).not.toHaveTextContent('Waiting for you');
+  });
+
+  it('All chats uses the sidebar work and unread icons without adding the status to the button name', async () => {
+    const user = userEvent.setup();
+    renderKb({ world: chatWorld() });
+    await user.click(await within(side()).findByRole('button', { name: /All chats/ }));
+    const all = within(screen.getByRole('region', { name: 'All chats' }));
+    const working = await all.findByRole('button', { name: /^What did I miss in lecture 8/ });
+    expect(working).toHaveAccessibleDescription('Working');
+    expect(working).not.toHaveAccessibleName(/Working/);
+    expect(working.querySelector('.kb-allchats__title > .sl53i[data-k="pulse"]')).toHaveAttribute('aria-hidden', 'true');
+    const unread = all.getByRole('button', { name: /^Compare regularisation/ });
+    expect(unread).toHaveAccessibleDescription('New answer');
+    expect(unread).not.toHaveAccessibleName(/New answer/);
+    expect(unread.querySelector('.kb-allchats__title > .sl53i[data-k="new"] svg + b')).toBeInTheDocument();
+    const read = all.getByRole('button', { name: /^Why is there a logarithm/ });
+    expect(read).not.toHaveAttribute('aria-describedby');
+    expect(read.querySelector('.sl53i')).toBeNull();
   });
 
   it('answering in the open chat clears its mark; the dot stays only for other waiting chats', async () => {
