@@ -63,6 +63,8 @@ class BrowserPolicy:
         current = active_rules(self.rules.global_rules(), chat, beta=self.rules.beta())
         if record.rules and record.rules.everywhere_once:
             current = replace(current, only=())
+        if current.time_window != (record.rules or ActiveRules()).time_window:
+            raise ToolInputError(OUTSIDE)
         requested = ActiveRules(only=record.allowed_domains, never=record.blocked_domains)
         return record.rules, current, requested
 
@@ -77,7 +79,7 @@ class BrowserPolicy:
         if intermediary or host == GENERAL_SEARCH:
             # Only constrains *sources*. The search intermediary is disclosed on the card
             # and can be blocked explicitly. Do not issue a stale, broader approved query.
-            if not host or any(r and (r.only_empty or covered(host, r.never)) for r in rules):
+            if not host or any(r and (r.web_off or r.only_empty or covered(host, r.never)) for r in rules):
                 raise ToolInputError(OUTSIDE)
             current = rules[1]
             if sending and current:

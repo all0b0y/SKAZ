@@ -595,12 +595,15 @@ export interface KbChatPatch {
 }
 
 export interface KbChatSearchRules {
-  settings: KbSearchSettings;
-  web: KbWebRules | null;
-  active: KbRulesInForce;
+  mode?: "library" | "materials" | "wiki" | "agent";
+  web_mode?: "ask" | "allow" | "off";
+  time_window?: "any" | "5y" | "1y";
   sources_only: boolean;
   sources: Array<KbSourceRef>;
   excluded: Array<KbSourceRef>;
+  settings: KbSearchSettings;
+  web: KbWebRules | null;
+  active: KbRulesInForce;
   everywhere_once: boolean;
   differs: boolean;
   label: string | null;
@@ -613,6 +616,9 @@ export interface KbChatSearchRulesUpdate {
   sources?: Array<string>;
   excluded?: Array<string>;
   as_global?: boolean;
+  mode?: "library" | "materials" | "wiki" | "agent";
+  web_mode?: "ask" | "allow" | "off";
+  time_window?: "any" | "5y" | "1y";
 }
 
 export interface KbChatSummary {
@@ -1175,6 +1181,15 @@ export interface KbFindings {
   next_cursor: string | null;
   checked_at: string | null;
   full_text_key_hint_count: number;
+}
+
+export interface KbFocus {
+  mode?: "library" | "materials" | "wiki" | "agent";
+  web_mode?: "ask" | "allow" | "off";
+  time_window?: "any" | "5y" | "1y";
+  sources_only: boolean;
+  sources: Array<KbSourceRef>;
+  excluded: Array<KbSourceRef>;
 }
 
 export interface KbFolder {
@@ -2527,6 +2542,8 @@ export interface KbRulesInForce {
   origin: "settings" | "chat";
   everywhere_once: boolean;
   only_empty?: boolean;
+  web_off?: boolean;
+  time_window?: "any" | "1y" | "5y";
 }
 
 /** One batch of a job. Continue starts the next batch; ``total_used`` spans all batches. */
@@ -2722,6 +2739,7 @@ export interface KbSearchSettings {
   only?: Array<string>;
   prefer?: Array<string>;
   beta?: boolean;
+  focus?: KbFocus | null;
 }
 
 export interface KbSearches {
@@ -2846,7 +2864,7 @@ export interface KbSourceKept {
 
 export interface KbSourceRef {
   id: string;
-  kind: "material" | "page";
+  kind: "material" | "page" | "folder";
   title: string | null;
 }
 

@@ -12,6 +12,7 @@ import type { KbChatWebSearch, KbWebDecision, KbWebLink, KbWebSearchPart } from 
 import { agentName } from './permission';
 import { searchEverywhereOnce } from '../api/searchRules';
 import { sitesShort } from '../searchRules/sites';
+import { searchRulesChanged, useChatSearchRules } from '../searchRules/ChatSearchPanel';
 import { hasYear, QueryWithYears } from '../searchRules/TimeWindow';
 import { StippleGlobe, StippleRing } from '../fx/stipple/StippleWork';
 import { Elapsed, formatSeconds } from './ThoughtLine';
@@ -58,6 +59,7 @@ function WebSearchRequest({ chatId, part }: { chatId: string; part: KbWebSearchP
     setError(null);
     try {
       chats.getState().applyPart(chatId, await decideWebSearch(client, part.id, decision));
+      if (decision === 'allow_chat') { searchRulesChanged(chatId); }
     } catch (error_) {
       setError(errorText(error_));
     } finally {
@@ -325,18 +327,20 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const anchor = useRef<HTMLButtonElement | null>(null);
-  // A grant comes only from a search of this chat: no search here, nothing to ask the backend.
+  // A revocable grant can come from either Focus or an approval in this chat.
+  const [rules] = useChatSearchRules(chatId);
+  const access = rules?.web_mode;
   const decided = messages.flatMap((msg) => partsOf(msg)).filter((p) => p.type === 'web_search' && p.status !== 'pending').length;
 
   useEffect(() => {
-    if (!decided) { return undefined; }
+    if (!decided && access !== 'allow') { return undefined; }
     let live = true;
     chatWebSearch(client, chatId).then((value) => { if (live) { setGrant({ chatId, value }); } },
       () => { if (live) { setGrant({ chatId, value: null }); } });
     return () => { live = false; };
-  }, [client, chatId, decided]);
+  }, [client, chatId, decided, access]);
 
-  if (!decided || !grant?.allowed) { return null; }
+  if (access === 'off' || !grant?.allowed) { return null; }
   const since = grant.granted_at ? new Date(grant.granted_at) : null;
   const when = since && !Number.isNaN(since.getTime())
     ? since.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
@@ -346,6 +350,7 @@ export function WebSearchChip({ chatId, messages }: { chatId: string; messages: 
     setError(null);
     try {
       setGrant({ chatId, value: await revokeChatWebSearch(client, chatId) });
+      searchRulesChanged(chatId);
       setOpen(false);
     } catch (error_) {
       setError(errorText(error_));

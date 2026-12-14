@@ -41,6 +41,8 @@ class KbRulesInForce(BaseModel):
     #: «Search everywhere once» lifted «only these sites» for this search.
     everywhere_once: bool
     only_empty: bool = Field(default=False, exclude_if=lambda value: not value)
+    web_off: bool = Field(default=False, exclude_if=lambda value: not value)
+    time_window: Literal["any", "1y", "5y"] = Field(default="any", exclude_if=lambda v: v == "any")
 
 
 class KbHiddenSite(BaseModel):

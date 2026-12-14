@@ -116,6 +116,11 @@ def _period_end(year: int, month: int | None) -> date:
 def blocked_by_rules(work: KbScienceWork, rules: ActiveRules | None) -> bool:
     if rules is None or not rules.hard:
         return False
+    if rules.web_off:
+        return True
+    bounds = rules.date_range()
+    if bounds and (work.publication.date is None or not bounds[0] <= work.publication.date <= bounds[1]):
+        return True
     if rules.only_empty:
         return True
     hosts = [host for host in (host_of(url) for url in _page_urls(work)) if host]

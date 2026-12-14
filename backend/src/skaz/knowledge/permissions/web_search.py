@@ -66,6 +66,7 @@ def _browser_terms(text: str, host: str, rules: ActiveRules | None,
         return text, NO_SITES
     if covered(host, rules.never):
         return text, OUTSIDE_RULES
+    text = rules.date_terms(text)
     if host != GENERAL_SEARCH:
         return text, None  # A direct site form receives plain terms and has its own host check.
     if rules.hard:
@@ -351,6 +352,8 @@ class WebSearchBroker:
         now = self._clock()
         allowed, blocked = query.allowed_domains, query.blocked_domains
         refusal = NO_SITES if rules and rules.only_empty else None
+        if rules and rules.web_off:
+            refusal = "Web search is off in this chat. Nothing was sent."
         if rules is not None and query.searcher is None:
             sent = engine_domains(rules, allowed, blocked)
             allowed, blocked = sent.allowed, sent.blocked
@@ -420,6 +423,10 @@ class WebSearchBroker:
             if stale is not None:
                 self._notify(stale)
             raise PermissionConflict(NOT_WAITING, "NOT_WAITING")
+        if self.current is not None and decision != "deny":
+            live = await disk_call(self.current, record.chat_id)
+            if live.web_off or live.time_window != (record.rules or ActiveRules()).time_window:
+                decision = "deny"
         status = "denied" if decision == "deny" else "allowed"
         updated = await disk_call(self.store.update, search_id, expect=("pending",), status=status,
                                   decided_at=self._clock())

@@ -1,3 +1,4 @@
+import { draftFocus } from '../api/searchRules';
 import { createStore } from 'zustand/vanilla';
 import type { StoreApi } from 'zustand/vanilla';
 import type { KbChat, KbChatExport, KbChatEvent, KbChatSummary, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis, KbVisualPreflightResponse } from '../../api/kb/types.gen';
@@ -713,7 +714,7 @@ export function createChatsStore(client: KbClient): ChatsStore {
           try {
             const chat = await client.call('POST /kb/chats', {
               body: { ...(draft && { engine: draft.engine, model: draft.model, effort: draft.effort }),
-                ...(rules && { search_rules: { web: rules.web, sources_only: rules.sources_only,
+                ...(rules && { search_rules: { ...draftFocus(rules), web: rules.web, sources_only: rules.sources_only,
                   sources: rules.sources.map((s) => s.id), excluded: rules.excluded.map((s) => s.id), as_global: false } }) },
             });
             putChat(chat);

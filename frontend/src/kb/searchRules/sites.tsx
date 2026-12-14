@@ -17,13 +17,13 @@ import { Button, Icon } from '../ui';
 
 /** Web rules with every list present (the generated type marks defaulted fields optional). */
 export type WebRules = Required<KbWebRules>;
-export type SearchSettings = WebRules & { beta: boolean };
+export type SearchSettings = WebRules & { beta: boolean; focus?: KbSearchSettings['focus'] };
 export const EMPTY_RULES: SearchSettings = { never: [], only_on: false, only: [], prefer: [], beta: false };
 export const full = (rules: KbWebRules | null | undefined): WebRules => ({
   never: rules?.never ?? [], only_on: rules?.only_on ?? false, only: rules?.only ?? [], prefer: rules?.prefer ?? [],
 });
 export const fullSettings = (rules: KbSearchSettings | null | undefined): SearchSettings => ({
-  ...full(rules), beta: rules?.beta ?? false,
+  ...full(rules), beta: rules?.beta ?? false, ...(rules?.focus && { focus: rules.focus }),
 });
 
 /**

@@ -90,7 +90,7 @@ function selectionAnchor(range: Range) {
 
 export function SelectionToolbar() {
   const { composer, ui, prefs } = useServices();
-  const [state, setState] = useState<{ quote: KbQuote; left: number; top: number; mark: ReturnType<typeof selectionAnchor> } | null>(null);
+  const [state, setState] = useState<{ quote: KbQuote; source: HTMLButtonElement | null; left: number; top: number; mark: ReturnType<typeof selectionAnchor> } | null>(null);
   const [copied, setCopied] = useCopied();
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -101,10 +101,12 @@ export function SelectionToolbar() {
     const range = selection.getRangeAt(0);
     const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : { left: 0, top: 0, width: 0, bottom: 0 };
     const mark = selectionAnchor(range);
-    const width = mark ? 445 : 260;
+    const paragraph = selection.anchorNode?.parentElement?.closest('p,li');
+    const source = paragraph?.querySelector<HTMLButtonElement>('button[data-source]') ?? null;
+    const width = Math.min(window.innerWidth - 16, quote.source === 'chat' || mark ? 450 : 260);
     const left = Math.min(Math.max(8, rect.left + rect.width / 2 - width / 2), window.innerWidth - width - 8);
     const top = rect.top > 48 ? rect.top - 40 : rect.bottom + 8;
-    setState({ quote, left: Math.max(6, left), top, mark });
+    setState({ quote, left: Math.max(6, left), top, mark, source });
     setCopied(false);
   }, [setCopied]);
 
@@ -146,6 +148,16 @@ export function SelectionToolbar() {
   return createPortal(
     <div ref={barRef} className="kb-selbar" role="toolbar" aria-label="Selected text" style={{ left: state.left, top: state.top }}
       onMouseDown={(e) => e.preventDefault()}>
+      {quote.source === 'chat' && <>
+        <button type="button" className="kb-selbar__btn" onClick={() => {
+          composer.getState().push([{ kind: 'quote', quote, pin: { source: state.source } }], { focus: true });
+          done();
+        }}>Focus on this</button>
+        {state.source && <button type="button" className="kb-selbar__btn" onClick={() => {
+          done();
+          state.source?.click();
+        }}>Where from?</button>}
+      </>}
       {mark && (['highlight', 'underline'] as const).map((style) => (
         <button type="button" key={style} className="kb-selbar__btn" onClick={() => {
           mark.region.dispatchEvent(new CustomEvent('skaz-annotate', { bubbles: true, detail: { anchor: mark.anchor, style, color: 'blue' } }));

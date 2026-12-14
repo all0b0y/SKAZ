@@ -10,7 +10,7 @@ import { errorText } from '../api/client';
 import type { KbClient } from '../api/client';
 import { chatSearchRules, resetChatSearchRules, saveChatSearchRules, saveSearchSettings } from '../api/searchRules';
 import type { KbChatSearchRules, KbSourceRef } from '../api/searchRules';
-import { useServices } from '../state/context';
+import { useLibrary, useServices } from '../state/context';
 import { Button, Icon, IconButton, Segmented, Switch } from '../ui';
 import { full, fullSettings, OnlySitesNote, SEARCH_SETTINGS_CHANGED, SiteList, searchSettingsChanged, searchSettingsStore } from './sites';
 import type { SearchSettings, WebRules } from './sites';
@@ -95,7 +95,19 @@ export function useChatSearchRules(chatId: string | null): [KbChatSearchRules | 
   return [rules, set];
 }
 
+type Mode = NonNullable<KbChatSearchRules['mode']>;
+type Web = NonNullable<KbChatSearchRules['web_mode']>;
+type Time = NonNullable<KbChatSearchRules['time_window']>;
+const modes = { library: 'Library', materials: 'Materials', wiki: 'Wiki', agent: 'Agent' };
+const defaultFocus = { mode: 'library', web_mode: 'ask', time_window: 'any' } as const;
+function compatible(mode: Mode, source: KbSourceRef) {
+  return mode === 'library' || (mode === 'wiki' ? source.kind === 'page' : mode === 'materials' && source.kind !== 'page');
+}
+
 interface Draft {
+  mode: Mode;
+  web_mode: Web;
+  time_window: Time;
   web: WebRules;
   sourcesOnly: boolean;
   sources: Array<KbSourceRef>;
@@ -106,6 +118,7 @@ function draftOf(rules: KbChatSearchRules): Draft {
   const settings = full(rules.settings);
   const own = rules.web ? full(rules.web) : null;
   return {
+    mode: rules.mode ?? 'library', web_mode: rules.web_mode ?? 'ask', time_window: rules.time_window ?? 'any',
     web: own ?? { ...settings, never: [] },
     sourcesOnly: rules.sources_only,
     sources: rules.sources,
@@ -122,7 +135,7 @@ function visibleWebDiffers(draft: WebRules, settings: SearchSettings): boolean {
 }
 
 /** A draft follows current Settings until it explicitly overrides them; never invent a chat id. */
-function newChatRules(settings: SearchSettings, changes: KbChatSearchRules | null): KbChatSearchRules {
+export function newChatRules(settings: SearchSettings, changes: KbChatSearchRules | null): KbChatSearchRules {
   let own = changes?.web ? full(changes.web) : null;
   if (own) {
     own = { ...own, never: own.never.filter((site) => !settings.never.includes(site)) };
@@ -131,13 +144,18 @@ function newChatRules(settings: SearchSettings, changes: KbChatSearchRules | nul
     }
   }
   const lists = own ?? settings;
-  const sources = changes?.sources ?? [];
-  const excluded = changes?.excluded ?? [];
-  const sourcesOnly = changes?.sources_only ?? false;
+  const initial = changes ?? settings.focus;
+  const sources = initial?.sources ?? [];
+  const excluded = initial?.excluded ?? [];
+  const sourcesOnly = initial?.sources_only ?? false;
+  const mode = initial?.mode ?? 'library';
+  const web_mode = initial?.web_mode ?? 'ask';
+  const time_window = initial?.time_window ?? 'any';
   const changed = own && visibleWebDiffers(own, settings);
   const label = sourcesOnly ? `Only these · ${sources.length}`
     : excluded.length ? `${excluded.length} excluded` : changed ? 'Changed' : null;
-  return { settings, web: own, active: { never: [...new Set([...settings.never, ...(own?.never ?? [])])],
+  return { mode, web_mode, time_window, settings, web: own, active: {
+    ...(web_mode === 'off' && { web_off: true }), time_window, never: [...new Set([...settings.never, ...(own?.never ?? [])])],
     ...(settings.beta && lists.only_on && !lists.only.length && { only_empty: true }),
     settings_never: settings.never, only: settings.beta && lists.only_on ? lists.only : [], prefer: settings.beta ? lists.prefer : [],
     origin: own ? 'chat' : 'settings', everywhere_once: false }, sources_only: sourcesOnly, sources,
@@ -225,7 +243,9 @@ export function ChatSearchButton({ chatId }: { chatId: string | null }) {
       <button ref={button} type="button" className="kb-sbtn" aria-label={name} title={name} aria-expanded={open} aria-haspopup="dialog"
         onClick={() => { setTurns((n) => n + 1); setOpen((v) => !v); }}>
         <Icon name="web" size={16} play={turns} />
-        {label && <span className="kb-sbtn__label">{label}</span>}
+        <span className="kb-sbtn__label">{rules?.mode === 'agent' ? 'No library'
+          : rules?.sources_only && rules.sources[0]?.title && !label?.includes(' / ') ? rules.sources[0].title + (rules.sources.length > 1 ? ' +' + (rules.sources.length - 1) : '')
+            : label ?? modes[rules?.mode ?? 'library']}</span>
       </button>
       {open && rules && (
         <SearchPanel chatId={chatId} rules={rules} panelRef={panel} onSaved={(next) => {
@@ -259,13 +279,13 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
     return { ...original, ...edits, web: { ...original.web, ...edits.web } };
   }, [rules, edits]);
   const webTouched = !!edits.web;
-  const [busy, setBusy] = useState<'save' | 'global' | 'reset' | 'enable' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'global' | 'reset' | 'enable' | 'default' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panel = panelRef;
   useEffect(() => { panel.current?.focus(); }, [panel]);
 
   const settings = fullSettings(rules.settings);
-  const changed = draft.sourcesOnly || draft.excluded.length > 0 || visibleWebDiffers(draft.web, settings);
+  const changed = draft.mode !== 'library' || draft.web_mode !== 'ask' || draft.time_window !== 'any' || draft.sourcesOnly || draft.excluded.length > 0 || visibleWebDiffers(draft.web, settings);
   const set = (patch: Partial<Omit<Draft, 'web'>>) => setEdits((d) => ({ ...d, ...patch }));
   const setWeb = (patch: Partial<WebRules>) => setEdits((d) => ({ ...d, web: { ...d.web, ...patch } }));
   const enableLists = async () => {
@@ -280,12 +300,24 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
     }
   };
 
-  const run = useCallback(async (kind: 'save' | 'global' | 'reset') => {
+  const run = useCallback(async (kind: 'save' | 'global' | 'reset' | 'default') => {
     if (kind !== 'reset' && panel.current
       && !Array.from(panel.current.querySelectorAll<HTMLInputElement>('input')).every((field) => field.reportValidity())) { return; }
     setBusy(kind);
     setError(null);
     try {
+      const focus = { mode: draft.mode, web_mode: draft.web_mode, time_window: draft.time_window };
+      const focusUpdates = {
+        ...(edits.mode !== undefined && { mode: draft.mode }),
+        ...(edits.web_mode !== undefined && { web_mode: draft.web_mode }),
+        ...(edits.time_window !== undefined && { time_window: draft.time_window }),
+      };
+      if (kind === 'default') {
+        await saveSearchSettings(client, { focus: { ...focus, sources_only: draft.sourcesOnly,
+          sources: draft.sources, excluded: draft.excluded } });
+        void searchSettingsStore(client).getState().load();
+        searchSettingsChanged();
+      }
       if (!chatId) {
         let global = settings;
         if (kind === 'global') {
@@ -295,9 +327,9 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
           searchSettingsChanged();
         }
         const keepHidden = !settings.beta && (kind === 'reset' || kind === 'global');
-        const next = newChatRules(global, kind === 'reset' && settings.beta ? null : { ...rules,
+        const next = newChatRules(global, { ...rules, ...(kind === 'reset' ? defaultFocus : focus),
           web: keepHidden ? (rules.web ? { ...draft.web, never: [] } : null)
-            : kind === 'global' ? null : webTouched || rules.web ? draft.web : null,
+            : kind === 'global' || kind === 'reset' ? null : webTouched || rules.web ? draft.web : null,
           sources_only: kind === 'reset' ? false : draft.sourcesOnly,
           sources: kind === 'reset' ? [] : draft.sources, excluded: kind === 'reset' ? [] : draft.excluded });
         onSaved(next);
@@ -310,6 +342,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
       const next = kind === 'reset'
         ? await resetChatSearchRules(client, chatId)
         : await saveChatSearchRules(client, chatId, {
+          ...focusUpdates,
           web: webTouched || rules.web || kind === 'global' ? draft.web : null, sources_only: draft.sourcesOnly, sources: draft.sources.map((s) => s.id),
           excluded: draft.excluded.map((s) => s.id), as_global: kind === 'global',
         });
@@ -333,14 +366,21 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
     <div ref={panel} className="kb-spanel" role="dialog" aria-label="Search and sources for this chat" tabIndex={-1}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
       <div className="kb-spanel__head">
-        Search &amp; sources<span className="kb-muted">· this chat</span>
+        Focus<span className="kb-muted">What this chat answers from</span>
         <span className="kb-spanel__spacer" />
         {changed && <span className="kb-spanel__changed">changed</span>}
         <IconButton icon="close" size="sm" label="Close" onClick={onClose} />
       </div>
       <div className="kb-spanel__body">
-        <section className="kb-spanel__group" aria-label="Library">
-          <h4 className="kb-spanel__title">Library</h4>
+        <section className="kb-spanel__group" aria-label="Answer from">
+          <Segmented<Mode> label="Answer from" value={draft.mode} onChange={(mode) => {
+            const sources = draft.sources.filter((source) => compatible(mode, source));
+            set({ mode, sources, sourcesOnly: draft.sourcesOnly && sources.length > 0 });
+          }} options={Object.entries(modes).map(([value, label]) => ({ value: value as Mode, label }))} />
+        </section>
+        {draft.mode === 'agent' ? <p className="kb-spanel__note">
+          Nothing from your library is sent in this chat. Answers come from the agent and the web, without citations to your materials.
+        </p> : <section className="kb-spanel__group" aria-label="Library">
           <Segmented<'all' | 'only'> label="Library sources" size="sm" value={draft.sourcesOnly ? 'only' : 'all'}
             onChange={(v) => set({ sourcesOnly: v === 'only' })}
             options={[{ value: 'all', label: 'All sources' }, { value: 'only', label: 'Only these' }]} />
@@ -353,7 +393,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
                   onClick={() => set({ sources: draft.sources.filter((x) => x.id !== s.id) })}><Icon name="close" size={11} /></button>
               </li>
             ))}
-            <li><SourcePicker taken={[...draft.sources, ...draft.excluded].map((s) => s.id)}
+            <li><SourcePicker mode={draft.mode} taken={[...draft.sources, ...draft.excluded].map((s) => s.id)}
               onPick={(s) => set({ sourcesOnly: true, sources: [...draft.sources, s] })} /></li>
           </ul>
           <p className="kb-spanel__note kb-spanel__note--slot">
@@ -375,6 +415,18 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
               <p className="kb-spanel__note">Excluded from this chat: from now on the agent doesn’t get them. What it already read earlier in this chat may stay in the conversation.</p>
             </>
           )}
+        </section>}
+        <section className="kb-spanel__group">
+          <h4 className="kb-spanel__title">Web search</h4>
+          <div className="kb-spanel__choices">
+            <Segmented<Web> label="Web search" size="sm" value={draft.web_mode} onChange={(web_mode) => set({ web_mode })}
+              options={[{ value: 'ask', label: 'Ask each time' }, { value: 'allow', label: 'Allow' }, { value: 'off', label: 'Off' }]} />
+            {draft.web_mode !== 'off' && <Segmented<Time> label="Time window" size="sm" value={draft.time_window}
+              onChange={(time_window) => set({ time_window })}
+              options={[{ value: 'any', label: 'Any time' }, { value: '5y', label: 'Last 5 years' }, { value: '1y', label: 'Last year' }]} />}
+          </div>
+          <p className="kb-spanel__note">{draft.web_mode === 'off' ? 'Never in this chat'
+            : draft.web_mode === 'allow' ? 'Allowed without asking' : 'You decide each time'}</p>
         </section>
         {settings.beta ? (
           <section className="kb-spanel__group" aria-label="Web · only these sites">
@@ -407,6 +459,7 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
       <div className="kb-spanel__foot">
         <button type="button" className="kb-spanel__reset" disabled={!!busy} onClick={() => void run('reset')}>Reset to Settings</button>
         <span className="kb-spanel__spacer" />
+        <Button size="sm" busy={busy === 'default'} disabled={!!busy} onClick={() => void run('default')}>Use for new chats</Button>
         <Button size="sm" busy={busy === 'global'} disabled={!!busy} onClick={() => void run('global')}>Save as global</Button>
         <Button size="sm" variant="fill" busy={busy === 'save'} disabled={!!busy} onClick={() => void run('save')}>Save</Button>
       </div>
@@ -415,10 +468,11 @@ function SearchPanel({ chatId, rules, panelRef, onSaved, onClose }: {
 }
 
 /** «Add material»: a material or wiki page by name (the same lookup as @-mentions). */
-function SourcePicker({ taken, onPick }: { taken: ReadonlyArray<string>; onPick: (source: KbSourceRef) => void }) {
+function SourcePicker({ mode, taken, onPick }: { mode: Mode; taken: ReadonlyArray<string>; onPick: (source: KbSourceRef) => void }) {
   const { client } = useServices();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
+  const folders = useLibrary((s) => s.folders);
   const [found, setFound] = useState<Array<KbSourceRef>>([]);
   const [active, setActive] = useState(0);
   const listId = useId();
@@ -455,18 +509,20 @@ function SourcePicker({ taken, onPick }: { taken: ReadonlyArray<string>; onPick:
         const materials = res.materials.map((m: KbRef) => ({ id: m.id, kind: 'material' as const, title: m.title }));
         const pages = res.pages.map((p: KbPageRef) => ({ id: p.id, kind: 'page' as const, title: p.title }));
         setActive(0);
-        setFound([...materials, ...pages].filter((s) => !taken.includes(s.id)));
+        const groups = folders.filter((folder) => !folder.system && folder.name.toLowerCase().includes(q.trim().toLowerCase()))
+          .map((folder) => ({ id: folder.id, kind: 'folder' as const, title: folder.name }));
+        setFound([...materials, ...pages, ...groups].filter((s) => !taken.includes(s.id) && compatible(mode, s)));
       }, () => { if (live) { setFound([]); } });
     }, 120);
     return () => { live = false; window.clearTimeout(timer); };
-  }, [client, open, q, taken]);
+  }, [client, open, q, taken, folders, mode]);
 
   if (!open) {
     return <button ref={trigger} type="button" className="kb-site-add" onClick={() => setOpen(true)}><Icon name="plus" size={12} />Add material</button>;
   }
   return (
     <span className="kb-src-pick">
-      <input ref={input} className="kb-site-input" aria-label="Find a material or wiki page" placeholder="Material or page"
+      <input ref={input} className="kb-site-input" aria-label="Find a material or wiki page" placeholder="Add a folder, material or page"
         role="combobox" aria-expanded={found.length > 0} aria-controls={listId}
         aria-activedescendant={found[active] ? `${listId}-${active}` : undefined}
         value={q} onChange={(e) => { setFound([]); setQ(e.target.value); }}
@@ -487,7 +543,7 @@ function SourcePicker({ taken, onPick }: { taken: ReadonlyArray<string>; onPick:
             <li key={source.id} role="presentation">
               <button type="button" role="option" id={`${listId}-${i}`} aria-selected={active === i}
                 onMouseDown={(event) => event.preventDefault()} onClick={() => pick(source)}>
-                <Icon name={source.kind === 'page' ? 'wiki' : 'text'} size={12} />{source.title}
+                <Icon name={source.kind === 'page' ? 'wiki' : source.kind === 'folder' ? 'folder' : 'text'} size={12} />{source.title}
               </button>
             </li>
           ))}

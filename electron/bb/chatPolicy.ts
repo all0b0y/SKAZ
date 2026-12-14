@@ -16,7 +16,7 @@ interface InputRecord {
   unknown; prefer?: unknown; providerId?: unknown; queuedId?: unknown; quotes?: unknown; reasoning?: unknown;
   requestId?: unknown; scope?: unknown; search?: unknown; searchRules?: unknown; seg?: unknown; selection?:
   unknown; source?: unknown; sources?: unknown; sources_only?: unknown; text?: unknown; text_only?: unknown;
-  title?: unknown; type?: unknown; web?: unknown;
+  title?: unknown; type?: unknown; web?: unknown; web_mode?: unknown; time_window?: unknown;
 }
 const record = (value: unknown): value is InputRecord => typeof value === 'object' && value !== null && !Array.isArray(value);
 const fields = (value: InputRecord, keys: Array<string>) => Object.keys(value).every((key) => keys.includes(key));
@@ -70,7 +70,10 @@ const optionalStrings = (value: unknown, max: number) => value === undefined || 
 const optionalBoolean = (value: unknown) => value === undefined || typeof value === 'boolean';
 
 function searchRules(value: unknown): boolean {
-  return record(value) && fields(value, ['web', 'sources_only', 'sources', 'excluded', 'as_global'])
+  return record(value) && fields(value, ['web', 'sources_only', 'sources', 'excluded', 'as_global', 'mode', 'web_mode', 'time_window'])
+    && (value.mode === undefined || value.mode === 'library' || value.mode === 'materials' || value.mode === 'wiki' || value.mode === 'agent')
+    && (value.web_mode === undefined || value.web_mode === 'ask' || value.web_mode === 'allow' || value.web_mode === 'off')
+    && (value.time_window === undefined || value.time_window === 'any' || value.time_window === '5y' || value.time_window === '1y')
     && optionalBoolean(value.sources_only) && optionalBoolean(value.as_global)
     && optionalStrings(value.sources, 30) && optionalStrings(value.excluded, 30)
     && (absent(value.web) || (record(value.web) && fields(value.web, ['never', 'only_on', 'only', 'prefer'])

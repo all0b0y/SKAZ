@@ -98,7 +98,9 @@ def web_search_tool(broker: WebSearchBroker, runs: Callable[[str], RunRef | None
         before_live = await live_rules()
         if before_live is not None:
             before = snapshot_rules or ActiveRules()
-            if before_live.only_empty or before_live.only != before.only or before_live.never != before.never:
+            if (before_live.web_off or before_live.time_window != before.time_window
+                    or before_live.only_empty or before_live.only != before.only
+                    or before_live.never != before.never):
                 if verdict.search_id:
                     await gate.results(verdict.search_id, (), is_error=True)
                 return {"status": "cancelled",

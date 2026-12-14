@@ -1888,6 +1888,9 @@ const ROUTES: FakeRoutes = {
     };
     if (body?.search_rules) {
       applyFakeChatRules(w, c.id, body.search_rules, fail);
+    } else if (w.searchSettings?.focus) {
+      const focus = w.searchSettings.focus;
+      applyFakeChatRules(w, c.id, { ...focus, sources: focus.sources.map((s) => s.id), excluded: focus.excluded.map((s) => s.id) }, fail);
     }
     w.chats.push(c);
     w.chatEvents[c.id] = [];

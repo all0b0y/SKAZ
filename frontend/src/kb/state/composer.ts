@@ -12,7 +12,7 @@ import type { AttachmentDraftStore } from '../composer/attachmentDrafts041/draft
  * the user sees it in the field and sends it (⌘K asks in a new chat on its own, see CommandK).
  */
 export type ComposerItem =
-  | { kind: 'quote'; quote: KbQuote }
+  | { kind: 'quote'; quote: KbQuote; pin?: { source: HTMLButtonElement | null } }
   | { kind: 'mention'; ref: KbRef }
   | { kind: 'text'; text: string }
   /** P3-c: «Ask the agent» on a test question — the «📍 question N» chip of the P2 selection. */

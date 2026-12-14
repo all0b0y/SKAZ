@@ -104,6 +104,11 @@ def _results(
     seen: set[str] = set()
     hidden = 0
     for work in works:
+        if any(rule and (bounds := rule.date_range())
+               and (work.publication.date is None or not bounds[0] <= work.publication.date <= bounds[1])
+               for rule in checks):
+            hidden += 1
+            continue
         doi = _doi(work.doi)
         oa = work.provider_id if work.provider == "openalex" and is_openalex_work(work.provider_id) else None
         parsed = split_arxiv(work.arxiv_id) or split_arxiv(doi)

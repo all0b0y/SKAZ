@@ -307,3 +307,41 @@ async def test_chat_rules_save_reset_and_save_as_global(env: Env) -> None:
 
 def test_tool_name_is_unchanged() -> None:
     assert WEB_TOOL == "skaz_web_search"
+
+
+async def test_focus_persists_for_new_chats_and_constrains_the_actual_web_query(env: Env) -> None:
+    """[feature:chat.focus] New chats inherit a time range and a revocable web grant."""
+    initial = await env.chat("codex")
+    focus = {"mode": "wiki", "web_mode": "allow", "time_window": "5y",
+             "sources_only": False, "sources": [], "excluded": []}
+    assert (await set_settings(env, focus=focus))["focus"] == focus
+    assert (await env.client.get(f"/kb/chats/{initial}/search-rules")).json()["mode"] == "library"
+    chat_id = await env.chat("codex")
+    url = f"/kb/chats/{chat_id}"
+    rules = (await env.client.get(f"{url}/search-rules")).json()
+    assert all(rules[key] == value for key, value in focus.items())
+    await env.send(chat_id)
+    await finished(env.runtime.kb_chats)
+    assert len(env.codex_search.calls) == 1
+    query = env.codex_search.calls[0][1]
+    assert "after:" in query and "before:" in query
+    (card,) = await env.parts(chat_id)
+    assert card["query"] == query and card["rules"]["time_window"] == "5y"
+    assert (await env.client.delete(f"{url}/web-search")).json()["allowed"] is False
+    assert (await env.client.get(f"{url}/search-rules")).json()["web_mode"] == "ask"
+
+
+async def test_focus_off_refuses_even_with_a_stale_grant(env: Env) -> None:
+    """[feature:chat.focus] Off wins over both chat permissions and a one-time site exception."""
+    chat_id = await env.chat("codex")
+    url = f"/kb/chats/{chat_id}/search-rules"
+    await set_settings(env, only_on=True, only=["arxiv.org"])
+    assert (await env.client.put(url, json={"web_mode": "off"})).status_code == 200
+    assert (await env.client.post(f"{url}/everywhere-once")).status_code == 200
+    env.runtime.kb_web.store.grant(chat_id, "2026-01-01T00:00:00Z")
+    await env.send(chat_id)
+    await finished(env.runtime.kb_chats)
+    assert not env.codex_search.calls
+    (card,) = await env.parts(chat_id)
+    assert card["status"] == "denied" and card["rules"]["web_off"] is True
+    assert (await env.client.delete(url)).json()["web_mode"] == "ask"

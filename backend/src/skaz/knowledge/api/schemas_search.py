@@ -5,7 +5,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..permissions.search_rules import MAX_SITES, MAX_SOURCES, ChatRules, WebRules, chat_web_rules, sites
+from ..permissions.search_rules import (
+    MAX_SITES,
+    MAX_SOURCES,
+    ChatRules,
+    FocusMode,
+    TimeWindow,
+    WebMode,
+    WebRules,
+    chat_web_rules,
+    sites,
+)
 from .schemas_web import KbRulesInForce
 
 _Site = Annotated[str, Field(min_length=1, max_length=300)]
@@ -22,10 +32,26 @@ class KbWebRules(BaseModel):
     prefer: list[_Site] = Field(default_factory=list, max_length=MAX_SITES)
 
 
+class KbSourceRef(BaseModel):
+    id: _Id
+    kind: Literal["material", "page", "folder"]
+    title: str | None
+
+
+class KbFocus(BaseModel):
+    mode: FocusMode = "library"
+    web_mode: WebMode = "ask"
+    time_window: TimeWindow = "any"
+    sources_only: bool
+    sources: list[KbSourceRef] = Field(max_length=MAX_SOURCES)
+    excluded: list[KbSourceRef] = Field(max_length=MAX_SOURCES)
+
+
 class KbSearchSettings(KbWebRules):
     """Global web rules and the feature flag for Only/Prefer (off by default)."""
 
     beta: bool = False
+    focus: KbFocus | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def web_rules(body: KbWebRules) -> WebRules:
@@ -34,19 +60,10 @@ def web_rules(body: KbWebRules) -> WebRules:
                     only=sites(body.only), prefer=sites(body.prefer))
 
 
-class KbSourceRef(BaseModel):
-    id: str
-    kind: Literal["material", "page"]
-    title: str | None
-
-
-class KbChatSearchRules(BaseModel):
+class KbChatSearchRules(KbFocus):
     settings: KbSearchSettings
     web: KbWebRules | None
     active: KbRulesInForce
-    sources_only: bool
-    sources: list[KbSourceRef]
-    excluded: list[KbSourceRef]
     everywhere_once: bool
     differs: bool
     label: str | None
@@ -60,6 +77,9 @@ class KbChatSearchRulesUpdate(BaseModel):
     sources: list[_Id] = Field(default_factory=list, max_length=MAX_SOURCES)
     excluded: list[_Id] = Field(default_factory=list, max_length=MAX_SOURCES)
     as_global: bool = False
+    mode: FocusMode = "library"
+    web_mode: WebMode = "ask"
+    time_window: TimeWindow = "any"
 
     def initial(self, settings: WebRules) -> ChatRules:
         """A new chat's rules, before it or its first turn exists; globals never change here."""
@@ -67,4 +87,5 @@ class KbChatSearchRulesUpdate(BaseModel):
         chosen = tuple(item for item in dict.fromkeys(self.sources) if item not in excluded)
         own = web_rules(self.web) if self.web is not None else None
         return ChatRules(web=chat_web_rules(own, settings), sources_only=self.sources_only,
-                         sources=chosen, excluded=excluded)
+                         sources=chosen, excluded=excluded, mode=self.mode, web_mode=self.web_mode,
+                         time_window=self.time_window)

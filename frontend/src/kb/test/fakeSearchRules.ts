@@ -11,7 +11,7 @@ import type { FakeRoutes, FakeWorld } from './fakeKb';
 import { full, fullSettings, siteOf } from '../searchRules/sites';
 import type { SearchSettings, WebRules } from '../searchRules/sites';
 
-export interface FakeChatRules {
+export interface FakeChatRules extends Pick<KbChatSearchRules, 'mode' | 'web_mode' | 'time_window'> {
   web: WebRules | null;
   sources_only: boolean;
   sources: Array<string>;
@@ -60,7 +60,7 @@ function view(w: FakeWorld, chatId: string, fail: (status: number, detail: strin
     fail(404, 'Chat not found.');
   }
   const settings = fullSettings(w.searchSettings ?? EMPTY);
-  const chat = w.chatSearchRules?.[chatId] ?? { web: null, sources_only: false, sources: [], excluded: [], everywhere_once: false };
+  const chat: FakeChatRules = w.chatSearchRules?.[chatId] ?? { web: null, sources_only: false, sources: [], excluded: [], everywhere_once: false };
   const lists = chat.web ?? settings;
   const never = [...settings.never, ...(chat.web?.never ?? []).filter((s) => !settings.never.includes(s))];
   const only = settings.beta && lists.only_on ? lists.only : [];
@@ -70,13 +70,17 @@ function view(w: FakeWorld, chatId: string, fail: (status: number, detail: strin
     if (material) {
       return { id, kind: 'material' as const, title: material.title };
     }
+    const folder = w.folders.find((item) => item.id === id);
+    if (folder) { return { id, kind: 'folder' as const, title: folder.name }; }
     const page = w.pages.find((p) => p.id === id);
     return { id, kind: 'page' as const, title: page?.title ?? null };
   };
   const text = label(settings, chat);
   return {
+    mode: chat.mode ?? 'library', time_window: chat.time_window ?? 'any',
+    web_mode: chat.web_mode === 'off' ? 'off' : w.webGrants?.[chatId] ? 'allow' : 'ask',
     settings: structuredClone(settings), web: chat.web ? structuredClone(chat.web) : null,
-    active: { never, settings_never: [...settings.never], only: once ? [] : [...only],
+    active: { ...(chat.web_mode === 'off' && { web_off: true }), time_window: chat.time_window ?? 'any', never, settings_never: [...settings.never], only: once ? [] : [...only],
       ...(settings.beta && lists.only_on && !only.length && { only_empty: true }),
       prefer: settings.beta ? [...lists.prefer] : [], origin: chat.web ? 'chat' : 'settings', everywhere_once: once },
     sources_only: chat.sources_only, sources: chat.sources.map(ref), excluded: chat.excluded.map(ref),
@@ -105,7 +109,11 @@ export function applyFakeChatRules(w: FakeWorld, chatId: string, update: KbChatS
     }
   }
   const excluded = [...new Set(update.excluded ?? [])];
+  if (update.web_mode === 'allow') { (w.webGrants ??= {})[chatId] = new Date().toISOString(); }
+  else if (update.web_mode && w.webGrants) { delete w.webGrants[chatId]; }
   (w.chatSearchRules ??= {})[chatId] = {
+    mode: update.mode ?? before?.mode ?? 'library', time_window: update.time_window ?? before?.time_window ?? 'any',
+    web_mode: update.web_mode ?? before?.web_mode ?? 'ask',
     web, sources_only: !!update.sources_only, sources: [...new Set(update.sources ?? [])].filter((id) => !excluded.includes(id)),
     excluded, everywhere_once: before?.everywhere_once ?? false,
   };
@@ -119,7 +127,7 @@ export function searchRulesRoutes(fail: (status: number, detail: string) => neve
       const beta = body.beta ?? current.beta;
       const cleaned = clean({ ...current, ...body }, fail);
       w.searchSettings = {
-        ...cleaned,
+        ...cleaned, ...('focus' in body ? { focus: body.focus } : current.focus && { focus: current.focus }),
         only_on: beta ? cleaned.only_on : current.only_on,
         only: beta ? cleaned.only : current.only,
         prefer: beta ? cleaned.prefer : current.prefer,
@@ -137,6 +145,7 @@ export function searchRulesRoutes(fail: (status: number, detail: string) => neve
       view(w, path.chat_id, fail);
       const settings = fullSettings(w.searchSettings ?? EMPTY);
       const before = w.chatSearchRules?.[path.chat_id];
+      if (w.webGrants) { delete w.webGrants[path.chat_id]; }
       if (settings.beta) {
         if (w.chatSearchRules) {
           delete w.chatSearchRules[path.chat_id];

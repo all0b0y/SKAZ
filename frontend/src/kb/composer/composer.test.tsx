@@ -421,6 +421,34 @@ describe('Message field', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Dictation: Speech recognition is not set up.');
   });
 
+  it('[feature:chat.focus] pins answer text, clears it, and sends a quick follow-up with the selected quote', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+    const body = await waitFor(() => {
+      const text = document.querySelector('[data-quote-message="c1-a1"] p');
+      if (!text) { throw new Error('Waiting for answer'); }
+      return text;
+    });
+    const pin = async () => {
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      fireEvent.mouseUp(body);
+      await user.click(await screen.findByRole('button', { name: 'Focus on this' }));
+      return within(await screen.findByRole('group', { name: 'Asking about a selection' }));
+    };
+    await user.click((await pin()).getByRole('button', { name: 'Clear selection' }));
+    expect(screen.queryByRole('group', { name: 'Asking about a selection' })).toBeNull();
+    expect(sentBody(fake.calls)).toBeUndefined();
+    await user.click((await pin()).getByRole('button', { name: 'Explain more' }));
+    await waitFor(() => expect(sentBody(fake.calls)).toMatchObject({
+      text: expect.stringContaining('Explain more'), quotes: [{ source: 'chat', id: 'c1', message_id: 'c1-a1' }],
+    }));
+  });
+
   it('a quote handed over from a selection becomes a token with its full text on hover and is sent as a quote', async () => {
     const user = userEvent.setup();
     const { fake, services } = renderKb({ world: chatWorld() });

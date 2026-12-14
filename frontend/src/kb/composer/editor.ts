@@ -219,7 +219,7 @@ function caretRange(root: HTMLElement): Range {
 }
 
 /** Insert a token (replacing an `@query` when given) followed by a space; the caret goes after it. */
-export function insertToken(root: HTMLElement, token: Token, replace?: MentionMatch | null): void {
+export function insertToken(root: HTMLElement, token: Token, replace?: MentionMatch | null): HTMLElement {
   const el = tokenElement(token);
   const space = document.createTextNode('\u00a0');
   if (replace && root.contains(replace.node)) {
@@ -236,6 +236,7 @@ export function insertToken(root: HTMLElement, token: Token, replace?: MentionMa
     range.insertNode(el);
   }
   placeCaretAfter(space);
+  return el;
 }
 
 export function pasteLink(root: HTMLElement, text: string): boolean {

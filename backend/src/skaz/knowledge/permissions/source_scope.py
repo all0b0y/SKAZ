@@ -70,9 +70,14 @@ class SourceScope:
 
 
 def scope_of(rules: ChatRules) -> SourceScope | None:
-    if not rules.sources_only and not rules.excluded:
+    only = rules.eligible
+    if only is None and rules.mode != "library":
+        only = frozenset()  # Never widen a mode whose ids have not yet been resolved.
+    if only is None and rules.sources_only:
+        only = frozenset(rules.sources)
+    if only is None and not rules.excluded:
         return None
-    return SourceScope(frozenset(rules.sources) if rules.sources_only else None, frozenset(rules.excluded))
+    return SourceScope(only, frozenset(rules.excluded), rules.folders)
 
 
 def refuse_args(tool: str, args: Any, scope: SourceScope | None) -> str | None:
@@ -240,7 +245,11 @@ def sources_note(rules: ChatRules, title: Callable[[str], str | None]) -> str:
     def ids(items: tuple[str, ...]) -> str:
         return ", ".join(_safe_id(item) for item in items)
 
+    if rules.mode == "agent":
+        return "[SKAZ] Do not use library sources or cite library material in this chat."
     lines: list[str] = []
+    if rules.mode != "library":
+        lines.append(f"[SKAZ] Library access is limited to {rules.mode} in this chat.")
     if rules.sources_only:
         lines.append("[SKAZ — sources of this chat, set by the user] Use only these sources: "
                      + (ids(rules.sources) or "none chosen yet")
@@ -254,7 +263,8 @@ def sources_note(rules: ChatRules, title: Callable[[str], str | None]) -> str:
         return ""
     # Keep the explicit exclusion rule above, but never look up excluded titles for the prompt.
     selected = dict.fromkeys(rules.sources) if rules.sources_only else {}
-    named = tuple(key for key in selected if key not in rules.excluded)
+    named = tuple(key for key in selected if key not in rules.excluded
+                  and (rules.eligible is None or key in rules.eligible or key in (rules.folders or ())))
     if not named:
         return "\n".join(lines)
     if named:

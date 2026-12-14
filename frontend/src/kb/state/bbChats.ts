@@ -1,3 +1,4 @@
+import { draftFocus } from '../api/searchRules';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend, BbLiveAssistantText } from '../../api/bbChat';
 import type { BridgeApi } from '../../api/bridge';
 import type { KbChatSummary } from '../../api/kb/types.gen';
@@ -146,7 +147,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
       op: 'send', ...(chatId && { chatId }), input, context: group ? {} : context, providerId: provider(choice),
       ...(!chatId && { scope }),
       ...(choice && { model: choice.model, reasoning: choice.effort }),
-      ...(rules && { searchRules: { sources_only: rules.sources_only, sources: rules.sources.map((ref) => ref.id),
+      ...(rules && { searchRules: { ...draftFocus(rules), sources_only: rules.sources_only, sources: rules.sources.map((ref) => ref.id),
         excluded: rules.excluded.map((ref) => ref.id), web: rules.web } }),
     };
     const slot = chatId ?? (group ? `composer:folder:${group.id}` : options.newChat ? 'search:new' : 'composer:new');

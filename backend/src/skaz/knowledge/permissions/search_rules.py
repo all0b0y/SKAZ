@@ -28,7 +28,8 @@ import sqlite3
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, Protocol
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 from ..agents.web import WebLink, link_host
@@ -45,6 +46,16 @@ MAX_SITES = 100
 MAX_SOURCES = 200
 
 RulesOrigin = Literal["settings", "chat"]
+FocusMode = Literal["library", "materials", "wiki", "agent"]
+WebMode = Literal["ask", "allow", "off"]
+TimeWindow = Literal["any", "5y", "1y"]
+FOCUS_KEY = "chat_focus"
+
+
+def _window(data: Mapping[str, Any]) -> TimeWindow:
+    value = data.get("time_window")
+    return cast(TimeWindow, value) if value in ("5y", "1y") else "any"
+
 
 _DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
 _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -165,28 +176,41 @@ class ChatRules:
     #: Q1 n78 M-7: when the library sources (only / sources / excluded) last changed (``None``: unknown) —
     #: the citation check counts only answers written since.
     sources_since: str | None = None
+    mode: FocusMode = "library"
+    web_mode: WebMode = "ask"
+    time_window: TimeWindow = "any"
+    # Resolve modes and folder contents against live library data, never persist expanded ids.
+    eligible: frozenset[str] | None = field(default=None, compare=False, repr=False)
+    folders: frozenset[str] | None = field(default=None, compare=False, repr=False)
 
     @property
-    def library_sources(self) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
-        return self.sources_only, self.sources, self.excluded
+    def library_sources(self) -> tuple[FocusMode, bool, tuple[str, ...], tuple[str, ...]]:
+        return self.mode, self.sources_only, self.sources, self.excluded
 
     @property
     def is_default(self) -> bool:
         return (self.web is None and not self.sources_only and not self.sources and not self.excluded
-                and not self.everywhere_once)
+                and not self.everywhere_once and self.mode == "library" and self.web_mode == "ask"
+                and self.time_window == "any")
 
     def to_json(self) -> dict[str, Any]:
         return {"web": self.web.to_json() if self.web is not None else None,
                 "sources_only": self.sources_only, "sources": list(self.sources),
                 "excluded": list(self.excluded), "everywhere_once": self.everywhere_once,
-                "sources_since": self.sources_since}
+                "sources_since": self.sources_since, "mode": self.mode,
+                "web_mode": self.web_mode, "time_window": self.time_window}
 
     @classmethod
     def from_json(cls, data: object) -> ChatRules:
         if not isinstance(data, Mapping):
             return cls()
         web = data.get("web")
-        return cls(web=WebRules.from_json(web) if isinstance(web, Mapping) else None,
+        mode = data.get("mode", "library")
+        access = data.get("web_mode")
+        return cls(mode=cast(FocusMode, mode) if mode in ("library", "materials", "wiki") else "agent",
+                   web_mode=cast(WebMode, access) if access in ("off", "allow") else "ask",
+                   time_window=_window(data),
+                   web=WebRules.from_json(web) if isinstance(web, Mapping) else None,
                    sources_only=data.get("sources_only") is True, sources=_ids(data.get("sources")),
                    excluded=_ids(data.get("excluded")), everywhere_once=data.get("everywhere_once") is True,
                    sources_since=since if isinstance(since := data.get("sources_since"), str) else None)
@@ -216,6 +240,28 @@ class ActiveRules:
     settings_never: tuple[str, ...] = field(default=(), compare=False)
     #: An enabled, empty allowlist must never silently open the entire web.
     only_empty: bool = False
+    web_off: bool = False
+    time_window: TimeWindow = "any"
+
+    def date_range(self) -> tuple[date, date] | None:
+        if self.time_window == "any":
+            return None
+        today = datetime.now(UTC).date()
+        year = today.year - (1 if self.time_window == "1y" else 5)
+        try:
+            start = today.replace(year=year)
+        except ValueError:  # Leap day
+            start = today.replace(year=year, day=28)
+        return start, today
+
+    def date_terms(self, query: str) -> str:
+        """Web links carry no date. Restrict the actual search without inventing result dates."""
+        bounds = self.date_range()
+        if bounds is None:
+            return query
+        start, today = bounds
+        return f"({query}) after:{start - timedelta(days=1)} before:{today + timedelta(days=1)}"
+
 
     @property
     def empty(self) -> bool:
@@ -224,12 +270,13 @@ class ActiveRules:
     @property
     def hard(self) -> bool:
         """A Never site or «only these sites» is in force (Prefer is only a hint)."""
-        return bool(self.never or self.only or self.only_empty)
+        return bool(self.never or self.only or self.only_empty or self.web_off or self.time_window != "any")
 
     def to_json(self) -> dict[str, Any]:
         return {"never": list(self.never), "only": list(self.only), "prefer": list(self.prefer),
                 "origin": self.origin, "everywhere_once": self.everywhere_once,
-                "settings_never": list(self.settings_never), "only_empty": self.only_empty}
+                "settings_never": list(self.settings_never), "only_empty": self.only_empty,
+                "web_off": self.web_off, "time_window": self.time_window}
 
     @classmethod
     def from_json(cls, data: object) -> ActiveRules | None:
@@ -242,6 +289,7 @@ class ActiveRules:
                    origin="chat" if origin == "chat" else "settings",
                    everywhere_once=data.get("everywhere_once") is True,
                    only_empty=data.get("only_empty") is True,
+                   web_off=data.get("web_off") is True, time_window=_window(data),
                    settings_never=sites(_list(data.get("settings_never")), strict=False))
 
 
@@ -252,6 +300,9 @@ def restricted_query(query: str, rules: ActiveRules | None) -> str:
     Keep raw-query validation separate: generated operators can legitimately exceed its length cap.
     """
     if rules is None or not rules.hard or rules.only_empty:
+        return query
+    query = rules.date_terms(query)
+    if not (rules.only or rules.never):
         return query
     restrictions: list[str] = []
     if rules.only:
@@ -271,7 +322,8 @@ def active_rules(settings: WebRules, chat: ChatRules | None, *, beta: bool = Fal
     return ActiveRules(never=never, only=() if once else only, prefer=lists.prefer if beta else (),
                        only_empty=beta and lists.only_on and not lists.only,
                        origin="chat" if own is not None else "settings", everywhere_once=once,
-                       settings_never=settings.never)
+                       web_off=chat is not None and chat.web_mode == "off",
+                       time_window=chat.time_window if chat else "any", settings_never=settings.never)
 
 
 @dataclass(frozen=True)
@@ -295,7 +347,8 @@ def screen(links: Sequence[WebLink], rules: ActiveRules | None,
     hidden: dict[str, int] = {}
     for link in links:
         host = host_of(link.url)
-        if any(rule.only_empty or (not host and rule.hard) or covered(host, rule.never)
+        if any(rule.web_off or rule.only_empty or (not host and rule.hard) or covered(host, rule.never)
+               or (rule.time_window != "any" and (not rules or rule.time_window != rules.time_window))
                or (rule.only and not covered(host, rule.only)) for rule in checks):
             site = host.removeprefix("www.") or "?"
             hidden[site] = hidden.get(site, 0) + 1
@@ -342,10 +395,16 @@ def rules_instructions(rules: ActiveRules) -> str:
     if rules.only_empty:
         return ("<search_rules>Web access is blocked. The user enabled Only these sites with no "
                 "sites selected. Use the library or explain what evidence is missing.</search_rules>")
-    if not (rules.never or rules.only or rules.prefer):
+    if rules.web_off:
+        return "<search_rules>Web search is off for this chat. Do not search the web.</search_rules>"
+    if not (rules.never or rules.only or rules.prefer or rules.time_window != "any"):
         return ""
     lines = ["Search rules the user set (SKAZ keeps them in code: links outside them are removed from "
              "search results before you see them; never try to get around them):"]
+    if rules.time_window != "any":
+        years = "year" if rules.time_window == "1y" else "5 years"
+        lines.append(f"- Web search is limited to the last {years}. "
+                     "Label undated links as date unknown. Do not claim they are recent.")
     if rules.never:
         lines.append("- Never search these sites: " + ", ".join(rules.never) + ".")
     if rules.only:
@@ -401,17 +460,56 @@ class SearchRulesStore:
         self.settings.set(BETA_KEY, enabled)
         return self.beta()
 
+    def defaults(self) -> ChatRules:
+        return ChatRules.from_json(self.settings.get(FOCUS_KEY))
+
+    def set_defaults(self, rules: ChatRules) -> None:
+        self.settings.set(FOCUS_KEY, replace(rules, web=None, sources_since=None,
+                                            everywhere_once=False).to_json())
+
     def chat(self, chat_id: str) -> ChatRules:
         with self.db.read() as connection:
             row = connection.execute("SELECT rules FROM chat_search_rules WHERE chat_id = ?",
                                      (chat_id,)).fetchone()
-        return ChatRules.from_json(json.loads(row[0])) if row else ChatRules()
+            rules = ChatRules.from_json(json.loads(row[0])) if row else ChatRules()
+            # The revocable chat grant is the single authority for Allow. Never copy an
+            # approval through a branch or revive one after the user revoked it.
+            if rules.web_mode != "off":
+                grant = connection.execute("SELECT 1 FROM web_search_grants WHERE chat_id = ?",
+                                           (chat_id,)).fetchone()
+                rules = replace(rules, web_mode="allow" if grant else "ask")
+            if rules.mode == "agent":
+                return replace(rules, eligible=frozenset(), folders=frozenset())
+            selected = frozenset(rules.sources) if rules.sources_only else None
+            eligible = selected
+            folders = None
+            if rules.mode == "wiki":
+                ids = frozenset(r[0] for r in connection.execute("SELECT id FROM pages"))
+                eligible = ids if selected is None else selected & ids
+                folders = frozenset()
+            elif rules.mode == "materials" or selected:
+                pairs = connection.execute("SELECT id, folder_id FROM materials")
+                ids = {item for item, folder in pairs
+                       if selected is None or item in selected or folder in selected}
+                eligible = frozenset(ids) if rules.mode == "materials" else frozenset(ids) | selected
+                if selected:
+                    folders = frozenset(r[0] for r in connection.execute("SELECT id FROM folders")
+                                        if r[0] in selected)
+            return replace(rules, eligible=eligible, folders=folders)
 
-    def set_chat(self, chat_id: str, rules: ChatRules) -> ChatRules:
+    def set_chat(self, chat_id: str, rules: ChatRules, *, update_grant: bool = False) -> ChatRules:
         before = self.chat(chat_id)
         rules = replace(rules, sources_since=before.sources_since
                         if before.library_sources == rules.library_sources else utc_now_ms())
         with self.db.write() as connection:
+            if update_grant:
+                if rules.web_mode == "allow":
+                    connection.execute(
+                        "INSERT OR IGNORE INTO web_search_grants(chat_id, granted_at) VALUES (?, ?)",
+                        (chat_id, utc_now()))
+                else:
+                    connection.execute("DELETE FROM web_search_grants WHERE chat_id = ?", (chat_id,))
+            rules = replace(rules, web_mode="ask" if rules.web_mode == "allow" else rules.web_mode)
             if rules.is_default:
                 connection.execute("DELETE FROM chat_search_rules WHERE chat_id = ?", (chat_id,))
             else:

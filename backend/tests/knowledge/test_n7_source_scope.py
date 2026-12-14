@@ -106,3 +106,38 @@ async def test_a_chat_without_narrowed_sources_is_as_before(env: Env) -> None:
     gate.set()
     await finished(env.chats)
     assert json.dumps({"ok": True})
+
+
+@pytest.mark.parametrize(("mode", "materials", "pages"), [
+    ("library", True, True), ("materials", True, False), ("wiki", False, True), ("agent", False, False),
+])
+async def test_focus_modes(env: Env, mode: str, materials: bool, pages: bool) -> None:
+    """[feature:chat.focus] Permissions narrow real tool reads and the index in each mode."""
+    lib = env.library
+    _chat, context, gate = await held_turn(env, {"mode": mode})
+    try:
+        call = env.runtime.kb_tools.call
+        material = await call("skaz_read_material", {"material_id": lib.lecture}, context)
+        assert material.is_error is not materials
+        index = await call("skaz_wiki_index", {}, context)
+        assert (lib.concept in index.text) is pages
+    finally:
+        gate.set()
+        await finished(env.chats)
+
+
+async def test_focus_on_a_folder(env: Env) -> None:
+    """[feature:chat.focus] Only materials in the selected folder pass the scope."""
+    lib = env.library
+    material = env.chats.kb.material_repo.get(lib.lecture)
+    assert material is not None
+    chat, context, gate = await held_turn(env, {"mode": "materials", "sources_only": True,
+                                              "sources": [material.folder_id]})
+    try:
+        rules = (await env.client.get(f"/kb/chats/{chat}/search-rules")).json()
+        assert rules["sources"][0]["kind"] == "folder"
+        listed = await env.runtime.kb_tools.call("skaz_list_materials", {}, context)
+        assert lib.lecture in listed.text and lib.textbook not in listed.text
+    finally:
+        gate.set()
+        await finished(env.chats)

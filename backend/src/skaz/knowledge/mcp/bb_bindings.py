@@ -117,6 +117,8 @@ class BbChatBindings:
                 ids, folders = selected
                 only = sources.only if sources is not None else None
                 excluded = sources.excluded if sources is not None else frozenset()
+                if sources is not None and sources.folders is not None:
+                    folders &= sources.folders
                 sources = SourceScope(ids if only is None else ids & only, excluded, folders)
         revision = _revision(row, rules, scope_of(rules))
         recording_id = row["recording_material_id"]
@@ -199,7 +201,9 @@ class BbChatBindings:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
                 if parent.scope_revision != request.expected_parent_scope_revision:
                     raise BbBindingConflict("BB_SCOPE_CHANGED")
-                inherited = replace(self.rules.chat(parent.chat_id), everywhere_once=False)
+                prior = self.rules.chat(parent.chat_id)
+                inherited = replace(prior, everywhere_once=False,
+                                    web_mode="off" if prior.web_mode == "off" else "ask")
             if adoption is not None:
                 if request.scope != adoption.scope:
                     raise BbBindingConflict("BB_BINDING_MISMATCH")
@@ -228,7 +232,8 @@ class BbChatBindings:
                          recording_material_id=recording_id,
                          folder_ids=folders, unread=False, last_preview="", created_at=now, updated_at=now),
                     search_rules=(request.search_rules.initial(self.rules.global_rules())
-                                  if request.search_rules is not None else inherited),
+                                  if request.search_rules is not None
+                                  else inherited or self.rules.defaults()),
                 )
             else:
                 connection.execute(

@@ -228,6 +228,8 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const recTitle = useRecording((s) => s.title);
   // P2: items picked in an answer (chat/select): the field asks about them.
   const { selection, clear: clearSelection } = useSelection();
+  const pins = useRef(new WeakMap<HTMLElement, { source: HTMLButtonElement | null }>());
+  const [pinned, setPinned] = useState<HTMLElement | null>(null);
   const selectionStore = useSelectionStore();
 
   const agent = choice ? agentOf(agents, choice.engine) : undefined;
@@ -244,6 +246,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (!root) { return; }
     setEmpty(isEmpty(root));
     const serialized = serialize(root);
+    setPinned(Array.from(root.querySelectorAll<HTMLElement>('.kb-token--quote')).find((el) => pins.current.has(el)) ?? null);
     setDraftSnapshot({ text: serialized.text, mentions: serialized.mentions, quotes: serialized.quotes });
     const m = mentionAtCaret(root);
     setMention(m);
@@ -270,6 +273,15 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     };
   }, [key, refresh, drafts]);
 
+  const clearPin = () => {
+    if (!pinned || !editorRef.current?.contains(pinned)) { return; }
+    const space = pinned.nextSibling;
+    if (space instanceof Text && space.data.startsWith('\u00a0')) { space.deleteData(0, 1); }
+    pinned.remove();
+    editorRef.current.focus();
+    refresh();
+  };
+
   // Items handed over from elsewhere (selection toolbar, decisions). After the chat switch above, so
   // a hand-off that opens another chat lands in that chat's field (QA D2).
   useEffect(() => {
@@ -278,7 +290,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
     if (!root) { return; }
     const items = services.composer.getState().take();
     for (const item of items) {
-      if (item.kind === 'quote') { insertToken(root, { kind: 'quote', quote: item.quote }); }
+      if (item.kind === 'quote') {
+        const token = insertToken(root, { kind: 'quote', quote: item.quote });
+        if (item.pin) { pins.current.set(token, item.pin); }
+      }
       else if (item.kind === 'mention') { insertToken(root, { kind: 'mention', ref: item.ref }); }
       else if (item.kind === 'selection') { selectionStore?.getState().set(item.selection); } // P3-c: the chip
       else { insertText(root, item.text); }
@@ -796,6 +811,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       }
     }
     if (popupOpen && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismissMention(); return; }
+    if (pinned && event.key === 'Escape') { event.preventDefault(); clearPin(); return; }
     if (selection && event.key === 'Escape') { event.preventDefault(); clearSelection(); return; }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
@@ -883,7 +899,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
   const editingUrl = editingLink?.dataset.url;
   const placeholderShown = empty && dictation.phase === 'idle';
   const folderName = draftGroup && (folders.find(({ id }) => id === draftGroup.id)?.name ?? draftGroup.name);
-  const hint = selection ? 'Ask about the selection…' : folderName ? `Ask about ${folderName}…` : placeholder;
+  const hint = selection || pinned ? 'Ask about the selection…' : folderName ? `Ask about ${folderName}…` : placeholder;
   const filesAvailable = scope === 'All' && !!(bridge.nativeIntake || bridge.chooseMaterialFiles)
     && (mention?.query.toLowerCase().trim().split(/\s+/).every((word) => 'add files upload'.includes(word)) ?? false);
   // A query of several words stays a mention only while something matches; otherwise it is just text.
@@ -940,6 +956,17 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
         {nativeThread && paneActive && chatId &&
           <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
         {canEdit && mentionDrop.overlay}
+        {pinned && <div className="kb-pickbar" role="group" aria-label="Asking about a selection">
+          <span className="kb-pickbar__what" title={pinned.dataset.full}><Icon name="pin" size={13} />{pinned.textContent}</span>
+          <button type="button" className="kb-qbtn" disabled={!!quickReason || sending} onClick={() => void submit('explain')}>Explain more</button>
+          <button type="button" className="kb-qbtn" onClick={() => {
+            const source = pins.current.get(pinned)?.source;
+            if (source?.isConnected) { source.click(); }
+            else { setError('No source is linked to this selection.'); }
+          }}>Where is this from?</button>
+          <button type="button" className="kb-qbtn" disabled={!!quickReason || sending} onClick={() => void submit('wrong')}>That’s wrong</button>
+          <IconButton icon="close" size="sm" label="Clear selection" onClick={clearPin} />
+        </div>}
         {selection && (
           <SelectionPanel selection={selection} onClear={clearSelection} onQuick={(ask) => void submit(ask)}
             disabledReason={quickReason ?? (sending ? 'Sending…' : null)} />

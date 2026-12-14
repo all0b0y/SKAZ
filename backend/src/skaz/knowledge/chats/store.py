@@ -107,8 +107,12 @@ class ChatRepository:
         )
         cls._index_title(connection, chat.id, chat.title)
         if search_rules is not None and not search_rules.is_default:
+            if search_rules.web_mode == "allow":
+                connection.execute("INSERT INTO web_search_grants(chat_id, granted_at) VALUES (?, ?)",
+                                   (chat.id, chat.created_at))
+                search_rules = replace(search_rules, web_mode="ask")
             data = search_rules.to_json()
-            if search_rules.sources_only or search_rules.sources or search_rules.excluded:
+            if search_rules.library_sources != ChatRules().library_sources:
                 data["sources_since"] = utc_now_ms()
             connection.execute(
                 "INSERT INTO chat_search_rules(chat_id, rules, updated_at) VALUES (?, ?, ?)",

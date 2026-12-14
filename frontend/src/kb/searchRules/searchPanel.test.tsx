@@ -20,6 +20,32 @@ async function openChat() {
 }
 
 describe('Search & sources panel in the message field (N7)', () => {
+  it('[feature:chat.focus] saves focus for future chats and can revoke access in this one', async () => {
+    const { user, composer, fake } = await openChat();
+    const button = () => within(composer).getByRole('button', { name: /^Search rules for this chat/ });
+    const panel = () => within(composer).findByRole('dialog', { name: 'Search and sources for this chat' });
+    await user.click(button());
+    const initial = within(await panel());
+    await user.click(initial.getByRole('radio', { name: 'Agent' }));
+    expect(initial.getByText(/Nothing from your library/)).toBeInTheDocument();
+    await user.click(initial.getByRole('radio', { name: 'Allow' }));
+    await user.click(initial.getByRole('radio', { name: 'Last year' }));
+    await user.click(initial.getByRole('button', { name: 'Use for new chats' }));
+    await waitFor(() => expect(within(composer).queryByRole('dialog')).toBeNull());
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/search',
+      body: { focus: { mode: 'agent', web_mode: 'allow', time_window: '1y', sources_only: false, sources: [], excluded: [] } } }));
+    await user.click(button());
+    const saved = within(await panel());
+    expect(saved.getByRole('radio', { name: 'Last year' })).toHaveAttribute('aria-checked', 'true');
+    expect(saved.getByRole('radio', { name: 'Agent' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(saved.getByRole('radio', { name: 'Off' }));
+    expect(saved.queryByRole('radio', { name: 'Last year' })).toBeNull();
+    await user.click(saved.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({
+      path: '/kb/chats/c3/search-rules', method: 'PUT', body: expect.objectContaining({ web_mode: 'off' }),
+    })));
+  });
+
   it('explicitly restores global lists from a chat without replacing its local edits', async () => {
     const user = userEvent.setup();
     const world = chatWorld();

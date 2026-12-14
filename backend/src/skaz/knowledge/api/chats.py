@@ -357,7 +357,8 @@ def web_search_part(record: WebSearchRecord) -> KbWebSearchPart:
 def rules_in_force(rules: ActiveRules) -> KbRulesInForce:
     return KbRulesInForce(never=list(rules.never), settings_never=list(rules.settings_never),
                           only=list(rules.only), prefer=list(rules.prefer), origin=rules.origin,
-                          everywhere_once=rules.everywhere_once, only_empty=rules.only_empty)
+                          everywhere_once=rules.everywhere_once, only_empty=rules.only_empty,
+                          web_off=rules.web_off, time_window=rules.time_window)
 
 
 def question_part(record: QuestionRecord) -> KbQuestionPart:
@@ -453,7 +454,7 @@ async def chat_count(chats: ChatsDep, legacy_only: bool = False) -> int:
 @router.post("", status_code=201)
 async def create_chat(chats: ChatsDep, body: KbChatCreate | None = None) -> KbChat:
     request = body or KbChatCreate()
-    initial = None
+    initial = await kb_call(SearchRulesStore(chats.kb.db, chats.kb.settings).defaults)
     if request.search_rules is not None:
         settings = await kb_call(SearchRulesStore(chats.kb.db, chats.kb.settings).global_rules)
         initial = request.search_rules.initial(settings)
