@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 
 const [rootArgument, electronArgument] = process.argv.slice(2);
 if (!rootArgument || !electronArgument) { throw new Error('Usage: bb-policy-seed.mjs <runtime directory> <Electron executable>'); }
@@ -22,14 +23,19 @@ try {
   mkdirSync(home, { mode: 0o700 });
   mkdirSync(data, { mode: 0o700 });
   // The official server runs its migration before creating its listener. Deny all
-  // networking for the whole process tree. Only release preparation uses Seatbelt.
-  const child = spawn('/usr/bin/sandbox-exec', [
-    '-p', '(version 1)(allow default)(deny network*)', electron,
+  // networking for the whole process tree, including during Linux desktop smoke setup.
+  const linux = process.platform === 'linux';
+  const sandbox = linux ? '/usr/bin/python3' : '/usr/bin/sandbox-exec';
+  const policy = linux
+    ? ['-I', fileURLToPath(new URL('./bb-seed-linux.py', import.meta.url))]
+    : ['-p', '(version 1)(allow default)(deny network*)'];
+  const child = spawn(sandbox, [
+    ...policy, electron,
     join(pkg, 'dist/bb-server.js'), '--data-dir', data,
     '--server-bind-host', '127.0.0.1', '--server-port', '38886',
   ], {
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', 'inherit'],
     cwd: scratch,
     env: { HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: scratch,
       ELECTRON_RUN_AS_NODE: '1', BB_TELEMETRY: 'false' },
