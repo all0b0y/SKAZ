@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { KbAgent } from '../../api/kb/types.gen';
+import { agentUpdate, emptyAgentUpdates } from '../test/fakeAgentUpdates';
 import { renderKb } from '../test/renderKb';
 import { chatWorld, providersOf } from '../test/fixtures';
 
@@ -46,6 +47,26 @@ function withDisabledRouter() {
 }
 
 describe('Model picker (K4)', () => {
+  it('[feature:chat.picker] changes agent and effort and starts the offered update inside the picker', async () => {
+    const user = userEvent.setup();
+    const w = world();
+    const updates = emptyAgentUpdates();
+    updates.agents = [agentUpdate('hermes', { channel: 'npm', installed: '0.22.2', latest: '0.23', available: true, unseen: true })];
+    w.agentUpdates = { ...updates, unseen: true };
+    const { fake } = renderKb({ world: w });
+    const picker = within(await openPicker(user));
+    await user.click(picker.getByRole('menuitemradio', { name: 'Codex' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1',
+      body: expect.objectContaining({ engine: 'codex' }) })));
+    await user.click(await picker.findByRole('radio', { name: 'High' }));
+    await waitFor(() => expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PATCH', path: '/kb/chats/c1',
+      body: expect.objectContaining({ engine: 'codex', effort: 'high' }) })));
+    await user.click(await picker.findByRole('menuitem', { name: 'Update Hermes Agent' }));
+    expect(await picker.findByText('Updating…')).toBeInTheDocument();
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/agents/hermes/update' }));
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/agents/updates/seen' }));
+  });
+
   it('retains a chat’s saved model, but cannot offer its disabled provider in the list, favorites or search', async () => {
     const user = userEvent.setup();
     const w = withDisabledRouter();
@@ -121,7 +142,7 @@ describe('Model picker (K4)', () => {
       method: 'PATCH', path: '/kb/chats/c1', body: expect.objectContaining({ engine: 'hermes', model: 'openrouter:kimi-k3' }) })));
   });
 
-  it('★ and ⇧Click star a model; the star is saved on the backend', async () => {
+  it('[feature:chat.picker] ★ and ⇧Click star a model; the star is saved on the backend', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: world() });
     const menu = await openPicker(user);

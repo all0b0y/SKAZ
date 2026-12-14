@@ -11,7 +11,8 @@ import { agentShown, favoritesOf, matchesModel, modelName, ownProvider, sections
 import { answeringModel, ENGINE_ORDER, ENGINE_NAME } from '../state/agents';
 import { disabledModelProvider, providerEnabled } from '../state/modelAvailability';
 import type { AgentChoice } from '../state/chats';
-import { useAgents, useServices, useUi } from '../state/context';
+import { updateOf } from '../state/agentUpdates';
+import { useAgentUpdates, useAgents, useServices, useUi } from '../state/context';
 
 const STATE_LABEL: Partial<Record<KbAgent['state'], string>> = {
   not_installed: 'not installed',
@@ -25,6 +26,7 @@ const EFFORT_LABEL = new Map([['minimal', 'Minimal'], ['low', 'Low'], ['medium',
 export const effortLabel = (e: string) => EFFORT_LABEL.get(e) ?? e.charAt(0).toUpperCase() + e.slice(1);
 
 function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.defaultPrevented) { return; }
   // In the search field only ↓ leaves it for the list; the other keys edit the text.
   if (isDom(event.target, HTMLInputElement) && event.key !== 'ArrowDown') { return; }
   const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])'));
@@ -125,14 +127,22 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [, setFoldTick] = useState(0);
   const agents = useAgents((s) => s.agents);
-  const { agents: agentsStore } = useServices();
+  const { agents: agentsStore, agentUpdates } = useServices();
+  const updates = useAgentUpdates((s) => s.view);
+  const pending = useAgentUpdates((s) => s.pending);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<EngineId | null>(null);
+  const column = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open && !settings) { void agentUpdates.getState().load(); }
+  }, [agentUpdates, open, settings]);
   if (requestSeen !== openRequest) {
     setRequestSeen(openRequest);
     if (openRequest > 0) { setOpen(true); }
   }
   // Opening the menu checks the agents by themselves (throttled in the store).
   useEffect(() => { if (open) { agentsStore.getState().autoCheck('open'); } }, [open, agentsStore]);
-  const closePicker = () => { setOpen(false); setQuery(''); setExpanded(new Set()); };
+  const closePicker = () => { setOpen(false); setQuery(''); setExpanded(new Set()); setSelected(null); setActionError(null); };
   const togglePicker = () => { if (open) { closePicker(); } else { setOpen(true); } };
   const openSettings = useUi((s) => s.openSettings);
   const openEditModels = useUi((s) => s.openEditModels);
@@ -148,7 +158,7 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
       : choice ? (defaultModel ? `${ENGINE_NAME[choice.engine]} · ${modelName(defaultModel)}` : ENGINE_NAME[choice.engine]) : 'No agent';
 
   const last = lastOf ?? lastOfAgent(agents);
-  const pick = (engine: EngineId, model: string | null) => {
+  const pick = (engine: EngineId, model: string | null, keepOpen = false) => {
     const agent = agentsStore.getState().agents?.agents.find((a) => a.id === engine);
     if (agent?.state !== 'ready') { return; }
     const m = agent.models.find((x) => x.id === model);
@@ -158,17 +168,21 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
     const effort = engine === choice?.engine && m?.efforts.includes(choice.effort ?? '') ? choice.effort
       : remembered && remembered.model === model && m?.efforts.includes(remembered.effort ?? '') ? remembered.effort
         : m?.default_effort ?? null;
-    closePicker();
-    anchor.current?.focus({ preventScroll: true });
+    if (!keepOpen) {
+      closePicker();
+      anchor.current?.focus({ preventScroll: true });
+    }
     onChoose({ engine, model, effort });
   };
   const star = (engine: EngineId, model: KbAgentModel) => {
-    void agentsStore.getState().changeModels([{ kind: 'favorite', engine, model: model.id, value: !model.favorite }]);
+    setActionError(null);
+    void agentsStore.getState().changeModels([{ kind: 'favorite', engine, model: model.id, value: !model.favorite }])
+      .then((result) => { if (!result.ok) { setActionError(result.error); } });
   };
   const isChecked = (engine: EngineId, model: string) => choice?.engine === engine && choice.model === model;
-  const item = (agent: KbAgent, m: KbAgentModel, label?: string) => (
+  const item = (agent: KbAgent, m: KbAgentModel, label?: string, favorite = false) => (
     <ModelItem key={`${agent.id}:${m.id}`} agent={agent} model={m} checked={isChecked(agent.id, m.id)} ready={agent.state === 'ready'}
-      label={label} onPick={() => pick(agent.id, m.id)} onStar={() => star(agent.id, m)} />
+      label={label} onPick={() => pick(agent.id, m.id, !settings && !favorite)} onStar={() => star(agent.id, m)} />
   );
 
   const searching = query.trim().length > 0;
@@ -187,7 +201,6 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
     const note = STATE_LABEL[agent.state];
     const head = (
       <div className="kb-agentmenu__head">
-        <EngineBadge engine={agent.id} />
         <b>{agent.name}</b>
         {!agent.visible && <span className="kb-agentmenu__hidden">hidden</span>}
         {note && <span className="kb-agentmenu__state">{note}</span>}
@@ -257,7 +270,36 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
 
   const shownAgents = agents ? ENGINE_ORDER.map((engine) => agents.agents.find((a) => a.id === engine))
     .filter((a): a is KbAgent => !!a && (searching || agentShown(agents, a.id) || a.id === choice?.engine)) : [];
-  const groups = shownAgents.map(agentGroup).filter(Boolean);
+  const groups = shownAgents.filter((a) => !selected || searching || a.id === selected).map(agentGroup).filter(Boolean);
+  const markSeen = !!updates?.unseen && updates.agents.every((offer) => !offer.unseen
+    || shownAgents.some((agent) => agent.id === offer.engine));
+  useEffect(() => {
+    if (open && !settings && markSeen) { void agentUpdates.getState().markSeen(); }
+  }, [agentUpdates, open, markSeen, settings]);
+  const chooseAgent = (agent: KbAgent) => {
+    if (agent.state !== 'ready') { closePicker(); openSettings('conn'); return; }
+    setQuery('');
+    setSelected(agent.id);
+    if (agent.id === choice?.engine) { return; }
+    const remembered = last(agent.id)?.model;
+    const model = agent.models.find((m) => m.id === remembered && providerEnabled(agent, m.provider))
+      ?? agent.models.find((m) => m.id === agent.current_model && providerEnabled(agent, m.provider))
+      ?? agent.models.find((m) => m.visible && providerEnabled(agent, m.provider));
+    if (!model && agent.models.length) { closePicker(); openEditModels({ engine: agent.id }); return; }
+    pick(agent.id, model?.id ?? null, true);
+  };
+  const updateAgent = async (engine: EngineId) => {
+    setActionError(null);
+    const result = await agentUpdates.getState().update(engine);
+    if (!result.ok) { setActionError(result.error); }
+  };
+  const answer = currentModel ?? defaultModel;
+  const effort = choice?.effort ?? answer?.default_effort ?? answer?.efforts[0];
+  useEffect(() => {
+    if (open && !settings && !searching) {
+      column.current?.querySelector('[aria-checked="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [open, choice?.engine, selected, searching, settings]);
   const favoriteRows = searching ? [] : favorites;
 
   return (
@@ -274,12 +316,13 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
           aria-label={`Agent and model: ${[choice ? ENGINE_NAME[choice.engine] : 'none', modelLabel, disabledLabel].filter((v, i, all) => v && all.indexOf(v) === i).join(', ')}`}
           onClick={togglePicker} data-testid="agent-picker">
           {choice && <EngineBadge engine={choice.engine} size={16} />}
-          <span className="kb-picker__label">{disabledLabel ? `${modelLabel} · ${disabledLabel}` : choice?.model && current ? current.name.replace(/ Agent$/, '') : modelLabel}</span>
+          <span className="kb-picker__label">{disabledLabel ? `${modelLabel} · ${disabledLabel}` : modelLabel}</span>
           <Icon name="chevronDown" size={12} />
         </button>
       )}
       <Popover open={open} onClose={closePicker} anchorRef={anchor} placement={settings ? 'bottom-end' : 'top-end'}
-        label={settings?.menuLabel ?? 'Agent and model'} role="menu" className="kb-menu kb-agentmenu" onKeyDown={moveFocus} width={340}>
+        label={settings?.menuLabel ?? 'Agent and model'} role="menu" className={settings ? 'kb-menu kb-agentmenu' : 'kb-menu kb-agentmenu kb-agentmenu--chat'}
+        onKeyDown={moveFocus} scope={settings ? 'pane' : 'window'} width={settings ? 340 : 700}>
         <div className="kb-agentmenu__search">
           <Icon name="search" size={13} />
           <input ref={search} type="search" aria-label="Search models" placeholder="Search models, hidden ones too" value={query}
@@ -302,16 +345,50 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
         )}
         {favoriteRows.length > 0 && (
           <div className="kb-agentmenu__group kb-agentmenu__favorites" role="group" aria-label="Favorites">
-            <div className="kb-agentmenu__head"><Icon name="star" size={14} /><b>Favorites</b></div>
+            <div className="kb-agentmenu__head"><b>Favorites</b></div>
             {favoriteRows.map(({ agent, model }) => (
               <div key={`fav-${agent.id}:${model.id}`} className="kb-agentmenu__favrow">
                 <EngineBadge engine={agent.id} size={16} />
-                {item(agent, model)}
+                {item(agent, model, undefined, true)}
               </div>
             ))}
           </div>
         )}
-        {groups}
+        {settings ? groups : <div className="kb-agentmenu__grid">
+          <div className="kb-agentmenu__agents" role="group" aria-label="Agent">
+            {shownAgents.map((agent) => {
+              const offer = updateOf(updates, agent.id);
+              const activeUpdate = offer && offer.phase !== 'idle';
+              return <div key={agent.id}>
+                <button type="button" className="kb-menu__item" role="menuitemradio" tabIndex={-1}
+                  aria-checked={choice?.engine === agent.id} aria-label={agent.name}
+                  title={agent.reason ?? undefined} onClick={() => chooseAgent(agent)}>
+                  <EngineBadge engine={agent.id} />
+                  <span>{agent.name}</span>
+                </button>
+                {offer && (offer.available || activeUpdate) && <div className="kb-agentmenu__offer">
+                  {activeUpdate ? <span role="status">{offer.phase === 'queued' ? 'Update queued' : 'Updating…'}</span>
+                    : <><span>{offer.latest} is ready</span>
+                      <button type="button" role="menuitem" tabIndex={-1} title={offer.note} disabled={!!pending[agent.id]}
+                        aria-label={'Update ' + agent.name} onClick={() => void updateAgent(agent.id)}>Update</button></>}
+                </div>}
+                {agent.state !== 'ready' && !activeUpdate && <small>{STATE_LABEL[agent.state]}</small>}
+              </div>;
+            })}
+          </div>
+          <div ref={column} className="kb-agentmenu__models" role="group" aria-label="Model">{groups}</div>
+          <div className="kb-agentmenu__scale">
+            <div className="kb-agentmenu__head"><b>Reasoning</b></div>
+            {choice && answer?.efforts.length && effort ? <>
+              <strong>{effortLabel(effort)}</strong>
+              <Segmented<string> label="Reasoning" value={effort} size="sm" disabled={providerDisabled || current?.state !== 'ready'}
+                options={answer.efforts.map((value) => ({ value, name: effortLabel(value), label: <span title={effortLabel(value)}>●</span> }))}
+                onChange={(value) => onChoose({ ...choice, effort: value })} />
+              <div className="kb-agentmenu__ends"><span>Quicker</span><span>Deeper</span></div>
+            </> : <p className="kb-agentmenu__note">{current ? current.name + ' picks its own reasoning.' : 'Choose an agent.'}</p>}
+          </div>
+        </div>}
+        {actionError && <p role="alert" className="kb-agentmenu__note">{actionError}</p>}
         {agents && searching && groups.length === 0 && <p className="kb-agentmenu__note">No model matches “{query.trim()}”.</p>}
         {settings?.reasoning && settings.reasoning.efforts.length > 0 && (
           <div className="kb-agentmenu__reasoning">
@@ -322,6 +399,9 @@ export function AgentPicker({ choice, onChoose, existingChat, lastOf, settings, 
           </div>
         )}
         <div className="kb-agentmenu__foot">
+          {!settings && current && <p className="kb-agentmenu__note">
+            {current.name} · {modelLabel}{effort && ' · ' + effortLabel(effort)}
+          </p>}
           {existingChat && <p className="kb-agentmenu__note">A new agent gets this whole chat as context.</p>}
           <button type="button" role="menuitem" tabIndex={-1} className="kb-menu__item"
             onClick={() => { closePicker(); openEditModels(choice ? { engine: choice.engine } : undefined); }}>

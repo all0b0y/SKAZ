@@ -684,7 +684,7 @@
 .kb-agentmenu { max-width: 320px; max-height: min(460px, 70vh); overflow-y: auto; }
 .kb-agentmenu__group + .kb-agentmenu__group { border-top: 1px solid var(--kb-line); margin-top: var(--kb-sp-4); padding-top: var(--kb-sp-4); }
 .kb-agentmenu__head { display: flex; align-items: center; gap: var(--kb-sp-8); padding: var(--kb-sp-4) var(--kb-sp-8); font-size: var(--t-sm); }
-.kb-agentmenu__state { margin-left: auto; color: var(--kb-warn); font-size: var(--t-xs); font-weight: 600; }
+.kb-agentmenu__state { margin-left: auto; color: var(--kb-muted); font-size: var(--t-xs); font-weight: 600; }
 .kb-agentmenu__item { padding-left: var(--kb-sp-34); }
 .kb-agentmenu__foot { border-top: 1px solid var(--kb-line); margin-top: var(--kb-sp-4); padding-top: var(--kb-sp-4); }
 /* Models screen v2: each agent's last choice, extra choices on top, reasoning at the bottom. */
@@ -1075,7 +1075,6 @@
 }
 .kb-agentmenu__search:focus-within { border-color: var(--kb-accent); }
 .kb-agentmenu__search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--kb-text); font: inherit; font-size: var(--t-sm); }
-.kb-agentmenu__favorites .kb-agentmenu__head .kb-icon { color: var(--kb-warn); }
 .kb-agentmenu__favrow { display: flex; align-items: center; gap: var(--kb-sp-6); padding-left: var(--kb-sp-8); }
 .kb-agentmenu__favrow .kb-agentmenu__row { flex: 1; min-width: 0; }
 .kb-agentmenu__favrow .kb-agentmenu__item { padding-left: var(--kb-sp-4); }
@@ -1087,7 +1086,7 @@
   background: transparent; color: var(--kb-muted); cursor: pointer; opacity: 0;
 }
 .kb-agentmenu__row:hover .kb-agentmenu__star, .kb-agentmenu__row:focus-within .kb-agentmenu__star, .kb-agentmenu__star.is-on, .kb-agentmenu__star:focus-visible { opacity: 1; }
-.kb-agentmenu__star.is-on { color: var(--kb-warn); }
+.kb-agentmenu__star.is-on { color: var(--kb-text); }
 .kb-agentmenu__star.is-on svg { fill: currentColor; }
 .kb-agentmenu__star:hover { background: color-mix(in srgb, var(--kb-text) 7%, transparent); }
 .kb-agentmenu__tag { color: var(--kb-muted); font-size: var(--t-xs); flex: none; }
@@ -1183,3 +1182,27 @@
 .kb-web-pop { display: flex; flex-direction: column; align-items: flex-start; gap: var(--kb-sp-8); padding: var(--kb-sp-10) var(--kb-sp-12); font-size: var(--t-sm); line-height: 1.45; }
 .kb-web-pop p { margin: 0; }
 .kb-web-note { display: block; }
+
+/* Agent, available models, and the chosen model’s reasoning scale. */
+.kb-agentmenu--chat { max-width: min(700px, 96vw); max-height: min(580px, 80vh); padding: var(--kb-sp-8); }
+.kb-agentmenu--chat .kb-agentmenu__favorites { display: flex; align-items: center; gap: var(--kb-sp-4); flex-wrap: wrap; }
+.kb-agentmenu__grid { display: grid; grid-template-columns: 1fr 1.6fr 1.1fr; border-top: 1px solid var(--kb-line); }
+.kb-agentmenu__grid > div { min-width: 0; padding: var(--kb-sp-8); }
+.kb-agentmenu__models { max-height: min(330px, 42vh); overflow-y: auto; border-inline: 1px solid var(--kb-line); }
+.kb-agentmenu__agents > div > small { display: block; padding: 0 var(--kb-sp-8) var(--kb-sp-4); color: var(--kb-muted); }
+.kb-agentmenu__grid .kb-menu__item[aria-checked="true"] { background: color-mix(in srgb, var(--kb-text) 8%, transparent); }
+.kb-agentmenu__offer, .kb-agentmenu__ends {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--kb-sp-4); color: var(--kb-muted); font-size: var(--t-xs);
+}
+.kb-agentmenu__offer { flex-wrap: wrap; padding: var(--kb-sp-4) var(--kb-sp-8); }
+.kb-agentmenu__offer button { color: var(--kb-text); text-decoration: underline; }
+.kb-agentmenu__scale strong { display: block; padding: var(--kb-sp-8); font-size: var(--t-sm); }
+.kb-agentmenu__scale .kb-seg { width: 100%; }
+.kb-agentmenu__scale .kb-seg__opt { padding: var(--kb-sp-4); min-width: 0; flex: 1; color: var(--kb-muted); }
+.kb-agentmenu__scale .kb-seg__opt.is-on { color: var(--kb-text); }
+.kb-agentmenu--chat .kb-agentmenu__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.kb-agentmenu--chat .kb-agentmenu__foot .kb-menu__item { width: auto; }
+@media (max-width: 660px) {
+  .kb-agentmenu__grid { grid-template-columns: 1fr 1.4fr; }
+  .kb-agentmenu__scale { grid-column: 1 / -1; }
+}
