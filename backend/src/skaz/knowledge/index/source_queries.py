@@ -47,17 +47,21 @@ def title_terms(folded: str) -> list[str]:
     return terms if terms != words and any(len(t) >= 3 for t in terms) else []
 
 
+def topical_words(query: str, *, evidence: bool, pattern: re.Pattern[str] = _WORD) -> list[str]:
+    words = [w for w in pattern.findall(unicodedata.normalize("NFC", query))[:12] if w.strip("_")]
+    keep = [w for w in words if w.casefold() not in _FUNCTION or w.casefold() in ("не", "без")
+            or (not evidence and w.isascii())]
+    return list(dict.fromkeys(keep or words))
+
+
 def library_terms(query: str, *, evidence: bool = False) -> list[str]:
     """Require every topical term. Never expand arbitrary user input as FTS syntax.
 
     Keep negations, Latin names and identifiers. Retain the literal term in an OR
     for ranking and to avoid losing exact matches when expanding Russian endings.
     """
-    words = [w for w in _WORD.findall(unicodedata.normalize("NFC", query))[:12] if w.strip("_")]
-    keep = [w for w in words if w.casefold() not in _FUNCTION or w.casefold() in ("не", "без")
-            or (not evidence and w.isascii())]
     clauses = []
-    for literal in dict.fromkeys(keep or words):
+    for literal in topical_words(query, evidence=evidence):
         word = literal.casefold()
         # unicode61 folds case itself, but does not turn ß into ss. Keep the original FTS phrase.
         variants = [literal]

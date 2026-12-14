@@ -123,7 +123,7 @@ def _distinct(connection: sqlite3.Connection, sql: str, parameters: tuple[object
 
 
 def _page_titles(connection: sqlite3.Connection, query: str) -> set[str]:
-    """Pages whose title or alias contains the query (the rule of the index search's page hits)."""
+    """Use the same title and alias matches as the ranked page search."""
     rows, _ = label_rows(
         connection, search_key(query.strip()),
         "SELECT DISTINCT p.id FROM {} JOIN pages p ON p.id=l.page_id "

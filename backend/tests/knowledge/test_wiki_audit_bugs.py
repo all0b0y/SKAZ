@@ -244,8 +244,6 @@ async def test_a_folder_overview_is_written_without_notes(ready: KnowledgeServic
 # -- search ----------------------------------------------------------------------------------
 
 
-@bug("Page titles are matched as one substring of the whole query; the word-by-word retry runs only "
-     "for plain Cyrillic, so punctuation, Latin words or another word order find no page.")
 @pytest.mark.parametrize("query", ["что такое энтропия?", "entropy энтропия", "Энтропия, entropy"])
 async def test_page_titles_are_found_word_by_word(ready: KnowledgeService, query: str) -> None:
     ingest, _service = default_wiki(ready, ScriptedWiki(concepts=[LECTURE_CONCEPTS]))

@@ -157,3 +157,24 @@ def test_title_alias_and_counts_retry_forms_only_on_literal_miss(search_db: Know
     scan.pages[1] = replace(page, title="Энтропии", meta=replace(page.meta, title="Энтропии"))
     indexer.replace_index(search_db, scan)
     assert [p.id for p in search(search_db, "энтропии").pages] == ["pg-1"]
+
+
+def test_page_query_can_span_title_and_alias_but_requires_all_terms(search_db: KnowledgeDatabase) -> None:
+    scan = synthetic_scan(1, 1, 2, blocks=0)
+    page = scan.pages[0]
+    scan.pages[0] = replace(page, title="Энтропия", meta=replace(page.meta, aliases=("Entropy",)))
+    indexer.replace_index(search_db, scan)
+    query = "What is entropy, энтропия?"
+    assert [p.id for p in search(search_db, query).pages] == ["pg-0"]
+    assert counts(search_db, query, material_titles=set()).wiki == 1
+    assert not search(search_db, query + " missing").pages
+
+
+def test_page_questions_keep_literal_identifiers(search_db: KnowledgeDatabase) -> None:
+    scan = synthetic_scan(1, 1, 2, blocks=0)
+    for n, title in enumerate(["C++", "C"]):
+        scan.pages[n] = replace(scan.pages[n], title=title)
+    indexer.replace_index(search_db, scan)
+    for query in ("Что такое C++?", "What is C++?"):
+        assert [p.id for p in search(search_db, query).pages] == ["pg-0"]
+        assert counts(search_db, query, material_titles=set()).wiki == 1

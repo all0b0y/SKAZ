@@ -183,7 +183,7 @@ def _blocks(connection: sqlite3.Connection, expression: str, limit: int, scope: 
 def _pages(connection: sqlite3.Connection, query: str, limit: int, scope: str,
            params: list[str]) -> tuple[PageHit, ...]:
     key = search_key(query.strip())
-    # Keep only the best spelling per page, then cut. An exact alias beats a title substring.
+    # Match all topical words, but rank spellings against the original query before the cut.
     rows, _ = label_rows(
         connection, key,
         "WITH hits AS (SELECT p.id,p.title,p.kind,l.alias, "
