@@ -52,6 +52,7 @@
   "POST /kb/materials/by-publication": "unplaced: r052 has no place for it; design one or drop it. Today: finding materials by publication (api/freshness.ts)",
   "POST /kb/materials/publication-index": "unplaced: r052 has no place for it; design one or drop it. Today: publication index (api/freshness.ts)",
   "POST /kb/materials/{material_id}/new-topic": "unplaced: r052 has no place for it; design one or drop it. Today: Move topic dialog (material/MoveTopicDialog.tsx)",
+  "POST /kb/materials/{material_id}/notes": "unplaced: the existing Notes job publishes immediately. Reader drafts have a separate Save action.",
   "POST /kb/settings/health/{problem_id}/{action_id}": "unplaced: r052 has no place for it; design one or drop it. Today: health problems and their fixes in Settings (state/settings.ts)",
   "PUT /kb/explore/findings/{finding_id}/read-mark": "unplaced: r052 has no place for it; design one or drop it. Today: useful mark on a finding (api/areas.ts)",
   "PUT /kb/explore/searches/{run_id}/name": "unplaced: r052 has no place for it; design one or drop it. Today: list of past Explore searches (api/explore.ts)",

@@ -67,6 +67,7 @@ export interface FakeWorld {
   /** Fragments left out as instructions to an AI, by material. */
   excluded: Record<string, Array<FakeExcluded>>;
   pages: Array<KbPage>;
+  noteDrafts?: Record<string, KbEndpoints['POST /kb/materials/{material_id}/note-drafts']['response']>;
   revisions?: Record<string, Array<KbPage>>;
   graph: KbGraph;
   jobs: Array<KbJob>;
@@ -1516,6 +1517,33 @@ const ROUTES: FakeRoutes = {
     m.wiki = materialWiki('processing', { job_id: job.id });
     m.wiki_state = 'processing';
     return job;
+  }],
+  'POST /kb/materials/{material_id}/note-drafts': [202, (w, { path }) => {
+    const m = findMaterial(w, path.material_id);
+    if (!m.fragments.length) { fail(422, 'No text available.'); }
+    const id = 'draft-' + ++w.seq;
+    const body = [...m.fragments.map((f) => f.text), ...(w.annotations ?? []).filter((a) => a.material_id === m.id)
+      .map((a) => [a.anchor.quote, a.comment].filter(Boolean).join(' — '))].join('\n\n');
+    (w.noteDrafts ??= {})[m.id + '/' + id] = { id, state: 'done', draft: { title: m.title, body }, error: null };
+    return { id, state: 'running', draft: null, error: null };
+  }],
+  'GET /kb/materials/{material_id}/note-drafts/{draft_id}': [200, (w, { path }) =>
+    w.noteDrafts?.[path.material_id + '/' + path.draft_id] ?? fail(404, 'Draft not found.')],
+  'DELETE /kb/materials/{material_id}/note-drafts/{draft_id}': [200, (w, { path }) => {
+    const key = path.material_id + '/' + path.draft_id;
+    if (!w.noteDrafts?.[key]) { fail(404, 'Draft not found.'); }
+    delete w.noteDrafts?.[key];
+    return { discarded: true };
+  }],
+  'POST /kb/wiki/notes': [201, (w, { body }) => {
+    if (!body.body.trim() || !body.title.trim() || body.sources.length !== 1) { fail(422, 'Invalid note.'); }
+    const m = findMaterial(w, body.sources[0]!);
+    const note: KbPage = { id: 'pg-' + ++w.seq, title: body.title, kind: 'note', folders: [m.folder_id],
+      sources: [m.id], language: 'en', original: null, aliases: [], related: [], mentioned_in: [],
+      blocks: body.body.split(/\n\n+/).map((p) => block('n-' + ++w.seq, 'user_note', null, p)),
+      folder_names: [m.folder_name], updated_at: clock(w), is_analysis_source_forbidden: false };
+    w.pages.push(note);
+    return note;
   }],
   'POST /kb/materials/{material_id}/notes': [202, (w, { path }) => {
     const m = findMaterial(w, path.material_id);

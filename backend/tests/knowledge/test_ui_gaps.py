@@ -1,7 +1,8 @@
-"""Browser-facing behaviour of the twelve r052 contracts."""
+"""Browser-facing behaviour of the r052 contracts."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -277,3 +278,44 @@ async def test_bookmarks_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -
     for page in (None, -1, 1):
         assert (await kb_client.post(base, json={"page": page, "fragment_id": None})).status_code == 422
     assert (await kb_client.get("/kb/materials/missing/bookmarks")).status_code == 404
+
+
+async def test_draft_can_be_discarded(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:reader.note]"""
+    mid, fragments = await _video(kb_app, kb_client)
+    base = f"/kb/materials/{mid}"
+    mark = {"fragment_id": fragments[0]["id"], "start": 6, "end": 12, "quote": "recall", "page": None}
+    response = await kb_client.post(base + "/annotations", json={
+        "anchor": mark, "style": "highlight", "color": "green", "comment": "keep this idea",
+    })
+    assert response.status_code == 201
+    created = await kb_client.post(base + "/note-drafts")
+    assert created.status_code == 202
+    url = base + "/note-drafts/" + created.json()["id"]
+    async with asyncio.timeout(5):
+        while (job := (await kb_client.get(url)).json())["state"] == "running":
+            await asyncio.sleep(.01)
+    assert job["state"] == "done" and job["draft"]["title"]
+    assert "keep this idea" in job["draft"]["body"] and "night" in job["draft"]["body"]
+    assert kb_app.state.runtime.kb.pages() == []
+    assert (await kb_client.delete(url)).json() == {"discarded": True}
+    assert (await kb_client.get(url)).status_code == 404
+    assert kb_app.state.runtime.kb.pages() == []
+
+
+async def test_save_separate_note(kb_app: Any, kb_client: httpx.AsyncClient) -> None:
+    """[feature:reader.note]"""
+    mid, _ = await _video(kb_app, kb_client)
+    url = "/kb/wiki/notes"
+    payload = {"title": "Recall", "body": "My edited text", "sources": [mid]}
+    assert (await kb_client.post(url, json={**payload, "body": " "})).status_code == 422
+    assert (await kb_client.post(url, json={**payload, "sources": ["absent"]})).status_code == 404
+    ids = set()
+    for _ in range(2):
+        saved = await kb_client.post(url, json=payload)
+        assert saved.status_code == 201, saved.text
+        page = saved.json()
+        assert page["kind"] == "note" and page["title"] == "Recall" and page["sources"] == [mid]
+        assert page["blocks"][0]["owner"] == "user" and page["blocks"][0]["text"] == "My edited text"
+        ids.add(page["id"])
+    assert len(ids) == 2

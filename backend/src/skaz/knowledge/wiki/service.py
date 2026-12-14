@@ -63,6 +63,7 @@ from .graph import Graph, GraphIndex
 from .jobs import JobContext, WikiBusy, WikiJobs
 from .links import LinkResolver, LinkView, block_link_targets
 from .move import move_material
+from .note_drafts import DraftJobs, KbSaveNote, publish
 from .overview import FolderOverviews
 from .page_ops import PageDeletePlan, execute_page_delete, plan_page_delete, rename_page
 from .pages_io import page_path, reindex, rewrite
@@ -128,6 +129,7 @@ def _log_failure(task: asyncio.Task[None]) -> None:
 class WikiService:
     def __init__(self, kb: KnowledgeService, ingest: IngestService) -> None:
         self.kb = kb
+        self.note_drafts = DraftJobs(kb)
         self.ingest = ingest
         self.store = CorrectionStore(kb)
         self.corrections = CorrectionService(kb, self.store)
@@ -799,6 +801,12 @@ class WikiService:
         """``expected`` (P2 «Fix in wiki»): checked inside the write — ``BlockChanged`` when it differs."""
         return self._user_edit(page_id, lambda: update_block(self.kb, page_id, block_id, text,
                                                              expected=expected))
+
+    def save_note(self, note: KbSaveNote) -> PageDetail:
+        with self.ctx.write_lock, manual_change():
+            page_id = publish(self.kb, note)
+            after_user_edit(self.kb.db, page_id, set())
+        return self._edited(page_id)
 
     def add_note(
         self, page_id: str, text: str, *, after_block_id: str | None, section: str | None

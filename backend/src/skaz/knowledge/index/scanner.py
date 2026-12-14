@@ -155,8 +155,12 @@ def read_page(library: Library, path: Path) -> ScannedPage:
                 block_id=item.id, ordinal=ordinal, section=entry.section, kind="user_note", owner="user",
                 hash=block_hash(item.text), text=item.text, marked=False,
             ))
+    title = path.name.removesuffix(".md")
+    reader_title = document.meta.extra.get("skaz_reader_title")
+    if document.meta.kind == "note" and title == document.meta.title and isinstance(reader_title, str):
+        title = reader_title
     return ScannedPage(
-        meta=document.meta, title=path.name.removesuffix(".md"), rel_path=library.relative(path),
+        meta=document.meta, title=title, rel_path=library.relative(path),
         file_sha256=hashlib.sha256(data).hexdigest(), blocks=tuple(blocks), edited_blocks=tuple(edited),
         source=data,
     )

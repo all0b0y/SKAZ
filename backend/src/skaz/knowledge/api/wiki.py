@@ -13,6 +13,7 @@ from ..markdown.page import PageKind
 from ..store.records import PageRecord
 from ..wiki.history import history
 from ..wiki.links import LinkView
+from ..wiki.note_drafts import KbDiscarded, KbDraftJob, KbSaveNote
 from ..wiki.page_ops import PageDeletePlan
 from ..wiki.service import PageDetail, WikiService
 from .deps import KbDep, kb_call
@@ -154,6 +155,35 @@ async def list_pages(
     """Wiki pages. Decks and tests live in ``/kb/study-library`` (N4-7): only asked by their kind here."""
     pages = await kb_call(kb.pages, kind=kind, folder_id=folder_id)
     return [summary_view(record) for record in pages if kind is not None or record.kind not in STUDY_KINDS]
+
+
+@graph_router.post("/kb/materials/{material_id}/note-drafts", status_code=202)
+async def start_draft(material_id: str, wiki: WikiDep) -> KbDraftJob:
+    try:
+        return await wiki.note_drafts.start(material_id)
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@graph_router.get("/kb/materials/{material_id}/note-drafts/{draft_id}")
+async def get_draft(material_id: str, draft_id: str, wiki: WikiDep) -> KbDraftJob:
+    try:
+        return wiki.note_drafts.read(material_id, draft_id)
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@graph_router.delete("/kb/materials/{material_id}/note-drafts/{draft_id}")
+async def discard_draft(material_id: str, draft_id: str, wiki: WikiDep) -> KbDiscarded:
+    try:
+        return wiki.note_drafts.discard(material_id, draft_id)
+    except KnowledgeError as error:
+        raise HTTPException(status_code=error.status_code, detail=error.message) from error
+
+
+@router.post("/notes", status_code=201)
+async def save_note(body: KbSaveNote, wiki: WikiDep) -> KbPage:
+    return page_view(await kb_call(wiki.save_note, body))
 
 
 @router.get("/pages/{page_id}")

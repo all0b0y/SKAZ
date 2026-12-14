@@ -968,6 +968,10 @@ export interface KbDisagreementSide {
   text: string;
 }
 
+export interface KbDiscarded {
+  discarded: boolean;
+}
+
 /** FX-3: the Explore finding a Discuss chat is about (bound to its material when added, else its card). */
 export interface KbDiscussFinding {
   finding_id: string;
@@ -980,6 +984,13 @@ export interface KbDiscussion {
   finding_id: string;
   chat_id: string;
   material_id?: string | null;
+}
+
+export interface KbDraftJob {
+  id: string;
+  state: "running" | "done" | "failed";
+  draft: KbNoteDraft | null;
+  error: string | null;
 }
 
 export interface KbEnginePause {
@@ -2031,6 +2042,11 @@ export interface KbMovedFile {
   path: string;
 }
 
+export interface KbNoteDraft {
+  title: string;
+  body: string;
+}
+
 export interface KbNotification {
   id: string;
   kind: string;
@@ -2533,6 +2549,12 @@ export interface KbRunCounters {
   new: number;
   covered: number;
   no_text?: number;
+}
+
+export interface KbSaveNote {
+  title: string;
+  body: string;
+  sources: Array<string>;
 }
 
 /** The analysis page "Save to wiki" wrote, and what it left out (decision 9, 2026-10-21). */
@@ -4738,6 +4760,27 @@ export interface KbEndpoints {
     response: KbMaterialTopic;
     status: 200;
   };
+  "POST /kb/materials/{material_id}/note-drafts": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbDraftJob;
+    status: 202;
+  };
+  "GET /kb/materials/{material_id}/note-drafts/{draft_id}": {
+    path: { material_id: string; draft_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbDraftJob;
+    status: 200;
+  };
+  "DELETE /kb/materials/{material_id}/note-drafts/{draft_id}": {
+    path: { material_id: string; draft_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbDiscarded;
+    status: 200;
+  };
   "POST /kb/materials/{material_id}/notes": {
     path: { material_id: string };
     query: Record<string, never>;
@@ -5605,6 +5648,13 @@ export interface KbEndpoints {
     body: never;
     response: KbWikiFile;
     status: 200;
+  };
+  "POST /kb/wiki/notes": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbSaveNote;
+    response: KbPage;
+    status: 201;
   };
   "GET /kb/wiki/pages": {
     path: Record<string, never>;

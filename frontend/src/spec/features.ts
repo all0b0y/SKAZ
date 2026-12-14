@@ -164,7 +164,8 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [r('POST /kb/chats'), r('POST /kb/chats/{chat_id}/messages'), CLIP] },
   { id: 'reader.note', screen: 'reader', does: 'SKAZ drafts a note from the whole material; you edit; Save note keeps it',
     acts: ['r51-mknote', 'r51-note-save'], mockup: 's=materials&m=m-ebb&rd=paper&rnote=1',
-    needs: [r('POST /kb/materials/{material_id}/notes'), r('GET /kb/jobs/{job_id}'), r('POST /kb/wiki/pages/{page_id}/blocks')] },
+    needs: [r('POST /kb/materials/{material_id}/note-drafts'), r('GET /kb/materials/{material_id}/note-drafts/{draft_id}'),
+      r('DELETE /kb/materials/{material_id}/note-drafts/{draft_id}'), r('POST /kb/wiki/notes')] },
   { id: 'reader.ocr', screen: 'reader', does: 'Recognise pages that have no text', acts: ['rdr-ocr'], mockup: 's=materials&m=m-bjork',
     needs: [r('POST /kb/materials/{material_id}/recognition-check')] },
 

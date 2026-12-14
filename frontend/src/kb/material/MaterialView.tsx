@@ -1,3 +1,4 @@
+import { ReaderNote } from './ReaderNote';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { NewDeck } from '../study/NewDeck';
 import { useMakeStudy } from '../study/makeFrom';
@@ -274,6 +275,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         typeIcon={material ? KIND_ICON[material.kind] : undefined}
         actions={(
           <>
+            {material && material.fragments.length > 0 && <ReaderNote key={material.id} material={material} />}
             {reader && (
               <ReaderTools material={reader} body={bodyRef} annotations={annotations} />
             )}
