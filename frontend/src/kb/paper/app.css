@@ -100,3 +100,14 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .sd-list .kb-wfold .sd-group { margin-top: 15px; }
 
 .kb-side__body[data-section=explore] { display: contents; }
+
+.kb-side__body[data-section=study] {display: contents;}
+
+.kb-st-stage :is(.s50r__deck, .s50r__under) { margin-inline:auto; margin-bottom:26px; }
+.s50c__in {border-radius: inherit;}
+.kb-st-stage .s50c__face { overflow-y:auto; }
+.w51nd__f { border:0; min-width:0; margin:0; }
+.w51nd__cards { overflow-y:auto; max-height:50vh; }
+
+.pg[aria-label="Study overview"] { container-type:inline-size; }
+@container (width < 840px) { .sm-bento.s50b { grid-template-columns: minmax(0,1fr); } }

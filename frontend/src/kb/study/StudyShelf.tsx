@@ -1,3 +1,4 @@
+import { PaperIcon } from '../paper/Icon';
 import { useState } from 'react';
 import type { KbStudyShelfEntry } from '../../api/kb/types.gen';
 import { errorText } from '../api/client';
@@ -23,10 +24,10 @@ function ShelfRow({ entry, act }: { entry: KbStudyShelfEntry; act: Act }) {
   const current = useUi((s) => s.right?.kind === 'doc' && s.right.target.type === 'page' && s.right.target.id === entry.page_id);
   return (
     <li>
-      <button type="button" className={`kb-row${current ? ' is-current' : ''}`} aria-current={current ? 'true' : undefined}
+      <button type="button" className='sd-row' aria-current={current ? 'true' : undefined}
         onClick={() => openDocument({ type: 'page', id: entry.page_id })}>
         <Icon name={PAGE_KIND_ICON[entry.kind]} size={16} className="kb-row__icon" />
-        <span className="kb-row__text">{entry.title}</span>
+        <span className="t">{entry.title}</span>
       </button>
       {entry.suggest_archive && (
         <div className="kb-shelf__hint">
@@ -47,11 +48,11 @@ function Fold({ id, label, count, open, onToggle, children }: {
 }) {
   const bodyId = `kb-study-body-${id}`;
   return (
-    <div className="kb-wfold" data-kind={id}>
-      <h3 className="kb-wfold__head">
-        <button type="button" className="kb-row kb-wfold__toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-          <span className="kb-row__text kb-wfold__label">{label}</span>
-          <span className="kb-row__count">{count}</span>
+    <div  data-kind={id}>
+      <h3 >
+        <button type="button" className="sd-group" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+          <span className="t">{label}</span>
+          <span className="n">{count}</span>
         </button>
       </h3>
       <div className={`kb-fold${open ? ' is-open' : ''}`} id={bodyId} data-open={open ? 'true' : 'false'}>
@@ -96,14 +97,14 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
   const shelf = state.value;
   const list = (entries: Array<KbStudyShelfEntry>, kind: 'deck' | 'test', label: string) => (entries.length === 0
     ? !wikiEmpty && <EmptyState icon={PAGE_KIND_ICON[kind]} title={`No ${label} yet`} compact>{EMPTY_HINT[kind]}</EmptyState>
-    : <ul className="kb-list" aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
+    : <ul  aria-label={label}>{entries.map((e) => <ShelfRow key={e.page_id} entry={e} act={act} />)}</ul>);
   return (
-    <div className="kb-side__scroll">
-      <button type="button" className={overview ? 'kb-row is-current' : 'kb-row'} aria-current={overview ? 'page' : undefined} onClick={() => {
+    <div className="sd-list">
+      <button type="button" className='sd-row' aria-current={overview ? 'true' : undefined} onClick={() => {
         const view = ui.getState();
         view.showCenter('study');
-        if (view.docExpanded) { view.toggleDocExpanded(); }
-      }}>Overview</button>
+        if (view.right?.kind === 'doc') { view.closeDoc(); }
+      }}><PaperIcon name="gauge"/><span className="t">Overview</span></button>
       {!overview && <Button size="sm" icon="plus" onClick={() => setCreating(true)}>New deck</Button>}
       {creating && <NewDeck onClose={() => setCreating(false)} />}
       <Fold id="deck" label="Decks" count={shelf?.decks ?? 0} open={decksOpen} onToggle={() => setDecksOpen(!decksOpen)}>
@@ -116,11 +117,11 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
       </Fold>
       {(shelf?.archived ?? 0) > 0 && (
         <Fold id="archived" label="Archived" count={shelf?.archived ?? 0} open={archivedOpen} onToggle={() => setArchivedOpen(!archivedOpen)}>
-          <ul className="kb-list" aria-label="archived">
+          <ul  aria-label="archived">
             {archivedOpen && archived.rows.map((entry) => (
               <li key={entry.page_id} className="kb-shelf__archived">
                 <div className="kb-shelf__archived-text">
-                  <span className="kb-row__text">{entry.title}</span>
+                  <span className="t">{entry.title}</span>
                   <span className="kb-shelf__meta">
                     {entry.archived_by === 'auto' ? 'Auto-archived after 60 days' : 'Archived by you'}
                   </span>
@@ -134,7 +135,7 @@ export function StudyShelf({ wikiEmpty = false }: { wikiEmpty?: boolean } = {}) 
           <p className="kb-side__note">Questions and mistakes stay with the agent; here they are only hidden.</p>
         </Fold>
       )}
-      <p className="kb-side__note">Concepts and terms stay in the wiki — only flashcards and tests live here.</p>
+
       {error && <p className="kb-inline-error" role="alert">{error}</p>}
       {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
       {[decks, tests, archived].map((page, i) => page.error && <p key={i} role="alert">{page.error} <Button size="sm" onClick={page.reload}>Try again</Button></p>)}

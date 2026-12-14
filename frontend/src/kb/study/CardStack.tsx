@@ -1,3 +1,4 @@
+import { reviewed } from './reviews';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useReducedMotion } from 'motion/react';
@@ -55,7 +56,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   /** The block's key handler slot: keys reach the focused block, not this inner element. */
   registerKeys: (handler: (event: React.KeyboardEvent) => void) => () => void;
 }) {
-  const { client } = useServices();
+  const { client, library } = useServices();
   const openWith = useOpenChatWith();
   const stage = useRef<HTMLDivElement>(null);
   const focus = () => stage.current?.closest<HTMLElement>('[data-block-id]')?.focus({ preventScroll: true });
@@ -91,10 +92,20 @@ export function CardStack({ part, actions, onError, registerKeys }: {
     actions.optimistic({ ...part, side: 'question', pile: next(pile, action, cardId, part.cards.map((c) => c.id)) });
     void act(() => studyApi.pass(client, part.id, action, cardId));
   };
-  const grade = (value: StudyGrade) => {
+  const grade = (value: StudyGrade, from = {x:0,y:0}) => {
     if (!back || !top || busy) { return; }
     focus();
-    void act(() => studyApi.grade(client, part.id, top.id, value));
+    const c=els.current.get(top.id);
+    if(c && !reduced && c.animate) {
+      const [dx,dy]=({again:[-1,0],hard:[-.6,.6],good:[1,0],easy:[0,-1]} as const)[value];
+      c.animate([{ transform:`translate(${from.x}px, ${from.y}px) rotate(${from.x*.06}deg) rotateY(180deg)`,opacity:1 },
+        {transform:`translate(${dx*620}px, ${dy*420+30}px) rotate(${dx*16}deg) rotateY(180deg)`,opacity:0}],
+        {duration:380,easing:'cubic-bezier(.4,0,.8,.4)'});
+    }
+    const root = library.getState().library?.root;
+    void act(() => studyApi.grade(client, part.id, top.id, value)).then(ok=>{
+      if(ok && root){ reviewed(root, value!=='again'); }
+    });
   };
   const revealWord = () => {
     if (!back && !busy) { setRevealed((prev) => ({ card: first, count: Math.min(prev.count + 1, words.length) })); }
@@ -180,7 +191,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
   // Dragging the top card: a press without moving flips it; far enough sideways, it goes under the pile.
   const drag = useRef<{ x: number; y: number; dx: number; dy: number; el: HTMLDivElement } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (busy || (isElement(e.target) && e.target.closest('button, a, .kb-cns, [role="dialog"]'))) { return; }
+    if (e.button !== 0 || busy || (isElement(e.target) && e.target.closest('button, a, .kb-cns, [role="dialog"]'))) { return; }
     drag.current = { x: e.clientX, y: e.clientY, dx: 0, dy: 0, el: e.currentTarget };
     e.currentTarget.setPointerCapture?.(e.pointerId);
     e.currentTarget.classList.add('is-drag');
@@ -190,15 +201,30 @@ export function CardStack({ part, actions, onError, registerKeys }: {
     if (!d) { return; }
     d.dx = e.clientX - d.x;
     d.dy = e.clientY - d.y;
-    if (!reduced) { d.el.style.transform = `translate(${d.dx}px, ${d.dy * 0.35}px) rotate(${d.dx * 0.05}deg)`; }
+    if(Math.hypot(d.dx,d.dy)<=6){return;}
+    const g = !back?'':d.dy < -90 && Math.abs(d.dx)<120?'easy':d.dx < -90?'again':d.dx>90?'good':'';
+    d.el.dataset.would=g;
+    if(!reduced){
+      d.el.style.transition='none';
+      d.el.style.transform = `translate(${d.dx}px, ${d.dy}px) rotate(${d.dx*.06}deg)${back?' rotateY(180deg)':''}`;
+      d.el.querySelectorAll<HTMLElement>('.s50c__stamp').forEach(el=>{
+        el.style.opacity=String(el.dataset.g===g?Math.min(1,(Math.max(Math.abs(d.dx),-d.dy)-60)/80):0);
+      });
+    }
   };
-  const onPointerUp = () => {
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     drag.current = null;
     if (!d) { return; }
     d.el.classList.remove('is-drag');
     const from = d.el.style.transform || 'none';
-    d.el.style.transform = pose(0);
+    d.el.style.transition='';
+    d.el.style.transform='';
+    const g=d.el.dataset.would;
+    delete d.el.dataset.would;
+    d.el.querySelectorAll<HTMLElement>('.s50c__stamp').forEach(el=>el.style.opacity='0');
+    if(event.type==='pointercancel'){return;}
+    if(g==='easy'||g==='good'||g==='again'){grade(g,{x:d.dx,y:d.dy});return;}
     if (Math.abs(d.dx) < 6 && Math.abs(d.dy) < 6) { flip(); return; }
     if (Math.abs(d.dx) > THROW_PX) { skip(from, Math.sign(d.dx)); }
   };
@@ -220,7 +246,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
       {PRACTICE.has(part.mode) && (
         <p className="kb-st-note">Practice: doesn’t change your schedule — only a skipped card comes back sooner.</p>
       )}
-      <div className="kb-st-deck">
+      <div className="s50r__deck">
         {!top && <DonePile part={part} pile={pile} onAgain={() => step('restart', null)} busy={busy} />}
         {queue.slice(0, DEPTH + 1).map((id, d) => {
           const card = byId.get(id);
@@ -228,13 +254,13 @@ export function CardStack({ part, actions, onError, registerKeys }: {
           const isTop = d === 0;
           return (
             <div key={id} ref={(el) => { if (el) { els.current.set(id, el); } else { els.current.delete(id); } }}
-              className={`kb-st-pc${isTop ? ' is-top' : ''}${isTop && back ? ' is-back' : ''}`}
-              style={{ transform: pose(Math.min(d, DEPTH)), zIndex: 50 - d, opacity: d >= DEPTH ? 0 : 1 }}
+              className={isTop ? 's50c s50c--top'+(back?' is-flipped':'') : 's50c s50c--back'} data-depth={d}
+              style={{ zIndex: 50 - d, visibility: d>2?"hidden":"visible" }}
               aria-hidden={!isTop || undefined}
               {...(isTop ? { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp } : {})}>
-              <CardFaces card={card} hint={isTop && hint > 0 ? words.slice(0, hint).join(' ') + (hint < words.length ? '…' : '') : ''}
+              {isTop?<CardFaces card={card} hint={isTop && hint > 0 ? words.slice(0, hint).join(' ') + (hint < words.length ? '…' : '') : ''}
                 back={isTop && back} live={isTop} busy={busy}
-                onUnclear={() => void act(() => studyApi.mark(client, part.id, [card.id], card.unclear ? 'clear' : 'unclear'))} />
+                onUnclear={() => void act(() => studyApi.mark(client, part.id, [card.id], card.unclear ? 'clear' : 'unclear'))} />:<div className='s50c__face'/>}
             </div>
           );
         })}
@@ -242,27 +268,28 @@ export function CardStack({ part, actions, onError, registerKeys }: {
       </div>
       {top && (
         <>
+          <div className="s50r__under">
           {back ? (
-            <div role="group" aria-label="How well did you remember?" className="kb-st-grades">
+            <div role="group" aria-label="How well did you remember?" className="rvw-grades s50r__grades">
               {GRADES.map((value, i) => (
-                <button type="button" key={value} disabled={busy} aria-keyshortcuts={String(i + 1)}
+                <button type="button" key={value} className="rvw-g" data-g={value} disabled={busy} aria-keyshortcuts={String(i + 1)}
                   onClick={() => grade(value)}>
-                  <span>{GRADE_LABEL[value]}</span>
-                  {top.intervals[value] && <small>{top.intervals[value]}</small>}
+                  <span className="rvw-g__l">{GRADE_LABEL[value]}</span>
+                  {top.intervals[value] && <small className="rvw-g__t">{top.intervals[value]}</small>}
                   <kbd aria-hidden="true">{i + 1}</kbd>
                 </button>
               ))}
             </div>
           ) : (
-            <div className="kb-st-turn">
+            <div className="s50r__pre">
               <Button variant="fill" aria-keyshortcuts="Space" onClick={flip} disabled={busy}>Show answer<kbd aria-hidden="true">Space</kbd></Button>
               <Button variant="quiet" aria-keyshortcuts="H" onClick={revealWord} disabled={busy || hint >= words.length}>Hint<kbd aria-hidden="true">H</kbd></Button>
             </div>
           )}
-          <button type="button" className="kb-st-askcard" onClick={() => openWith(part.chat_id, [
+          <button type="button" className="rvw-ask" onClick={() => openWith(part.chat_id, [
             ...(part.save.page_id ? [{ kind: 'mention' as const, ref: { type: 'page' as const, id: part.save.page_id, title: part.title } }] : []),
             { kind: 'text', text: ` Explain this card: ${top.question}\n${top.answer}` },
-          ])}>Unclear? Ask about this card</button>
+          ])}>Unclear? Ask about this card</button></div>
           <div className="kb-st-pnav">
             <button type="button" className="kb-st-ib" aria-label="Bring back the last card (←)" title="Bring back the last card (←)"
               aria-keyshortcuts="ArrowLeft" disabled={!pile.can_back || busy} onClick={bringBack}>
@@ -279,7 +306,7 @@ export function CardStack({ part, actions, onError, registerKeys }: {
             </button>
           </div>
           <p className="kb-st-tip">
-            {back ? 'Drag the card away or press → to come back to it later'
+            {back ? 'Drag left for Again, right for Good, up for Easy · → to skip'
               : <>Click or <b>Space</b> to flip · drag the card away to come back to it later</>}
           </p>
         </>
@@ -292,31 +319,31 @@ function CardFaces({ card, hint, back, live, busy, onUnclear }: {
   hint: string;
   card: KbStudyCard; back: boolean; live: boolean; busy: boolean; onUnclear: () => void;
 }) {
-  // The flip is CSS (rotateX 0.42 s; reduced motion: a 0.16 s cross-fade). Keep the faces in the DOM
-  // so the turn is visible; the hidden face is out of the accessibility tree.
   const turned = back;
   const agentBasis = isAgentBasis(card);
   return (
-    <div className="kb-st-pc__in">
-      <section className="kb-st-pf kb-st-pf--front" aria-hidden={turned || !live} aria-label={live ? 'Question' : undefined}>
+    <div className="s50c__in">
+      <section className="s50c__face s50c__front" aria-hidden={turned || !live} aria-label={live ? 'Question' : undefined}>
         <div className="kb-st-pf__top">
           <UnclearMark on={!!card.unclear} what="card" disabled={busy} onToggle={onUnclear} tabIndex={live && !turned ? 0 : -1} />
         </div>
-        <p className="kb-st-pf__q">{card.question}</p>
-        {hint && <p className="kb-st-pf__hint" aria-live="polite">{hint}</p>}
+        <h2>{card.question}</h2>
+        {hint && <p className="s50c__hint" aria-live="polite">{hint}</p>}
         {agentBasis && <p className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</p>}
+        <span className="s50c__tap">Space to turn · H for a hint</span>
       </section>
-      <section className="kb-st-pf kb-st-pf--back" aria-hidden={!turned || !live} aria-label={live ? 'Answer' : undefined}>
+      <section className="s50c__face s50c__backf" aria-hidden={!turned || !live} aria-label={live ? 'Answer' : undefined}>
         <div className="kb-st-pf__top">
           <span className="kb-st-pf__lab">Answer</span>
           <UnclearMark on={!!card.unclear} what="card" disabled={busy} onToggle={onUnclear} tabIndex={live && turned ? 0 : -1} />
         </div>
-        <p className="kb-st-pf__ans">{card.answer}{!agentBasis && <SourceMarks citations={card.citations} />}</p>
+        <p className="s50c__a">{card.answer}{!agentBasis && <SourceMarks citations={card.citations} />}</p>
         {agentBasis && <p className="kb-st-basis" data-basis="agent">{NOT_FROM_MATERIALS}</p>}
         {card.explanation && (
           <p className="kb-st-pf__ex"><Icon name="analysis" size={14} /><span><b>Agent explanation</b> · {card.explanation}</span></p>
         )}
       </section>
+      {(['again','good','easy'] as const).map(g=><span key={g} aria-hidden="true" className="s50c__stamp" data-g={g}>{GRADE_LABEL[g]}</span>)}
     </div>
   );
 }

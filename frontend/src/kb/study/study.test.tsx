@@ -676,14 +676,14 @@ describe('Mixed study sets with agent-knowledge provenance (#12)', () => {
     const front = within(blockEl).getByRole('region', { name: 'Question' });
     expect(front).toHaveTextContent('What is write skew?');
     expect(within(front).getByText('Not based on your materials')).toBeInTheDocument();
-    expect(front.querySelector('.kb-st-pf__q + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
+    expect(front.querySelector('.s50c__front h2 + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
 
     // Flip to back: Not based on your materials is shown under the answer, with no citation marks.
     await user.click(within(front).getByText('What is write skew?'));
     const back = await within(blockEl).findByRole('region', { name: 'Answer' });
     expect(back).toHaveTextContent('Two transactions read one snapshot');
     expect(within(back).getByText('Not based on your materials')).toBeInTheDocument();
-    expect(back.querySelector('.kb-st-pf__ans + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
+    expect(back.querySelector('.s50c__a + .kb-st-basis[data-basis="agent"]')).not.toBeNull();
     expect(back.querySelector('.kb-cite')).toBeNull();
 
     // Flip back to question side via Space, skip (→) and bring back (←): provenance label stays on both sides.
