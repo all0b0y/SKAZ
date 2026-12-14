@@ -148,7 +148,7 @@ export function writeSkazMcpGrant(dataDir: string, record: SkazMcpGrant): boolea
   if (!changed && previous?.expiresAtMs === expiresAtMs && previous.dispatchKey === dispatchKey) { return false; }
   const contents = JSON.stringify({
     threadId, projectId, hostId, providerId, port, expiresAtMs, grant, dispatchKey, humanizerEnabled,
-    ...(instructions !== undefined ? { instructions } : {}),
+    instructions,
   });
   if (Buffer.byteLength(contents, 'utf8') > MAX_BYTES) { throw new Error('Invalid SKAZ MCP grant'); }
   const temporary = `${file}.${randomUUID()}.tmp`;

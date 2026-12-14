@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import plugin from '../../../integrations/bb-plugin-skaz/server.mjs';
 
-test('BB dispatch selects the actual receipt; the extra credential never reaches the model', async (t) => {
+await test('BB dispatch selects the actual receipt; the extra credential never reaches the model', async (t) => {
   const dataDir = fs.mkdtempSync(join(tmpdir(), 'skaz-dispatch-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const folder = join(dataDir, 'skaz-mcp-grants');
@@ -70,7 +70,7 @@ test('BB dispatch selects the actual receipt; the extra credential never reaches
   assert.equal(malformedRes.action, 'wait');
 });
 
-test('BB configure forwards session instructions to all providers and appends Hermes tool-name hint', (t) => {
+await test('BB configure forwards session instructions to all providers and appends Hermes tool-name hint', (t) => {
   const dataDir = fs.mkdtempSync(join(tmpdir(), 'skaz-configure-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const folder = join(dataDir, 'skaz-mcp-grants');

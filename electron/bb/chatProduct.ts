@@ -58,12 +58,13 @@ function verifiedGrant(binding: BbChatBinding, activation: ChatActivation, expec
       && (typeof activation.instructions !== 'string' || activation.instructions.length > 32_768))) {
     throw new BbChatError('BB_CHAT_UNAVAILABLE', 'This chat could not confirm access to the current library.');
   }
-  return {
+  const grant: SkazMcpGrant = {
     threadId: binding.thread_id, projectId: binding.project_id, hostId: binding.host_id, providerId: binding.provider_id,
     port: activation.port, expiresAtMs: activation.expires_at_ms, grant: activation.grant, dispatchKey: activation.dispatch_key,
     humanizerEnabled: activation.humanizer_enabled,
-    ...(activation.instructions !== undefined ? { instructions: activation.instructions } : {}),
   };
+  if (activation.instructions !== undefined) { grant.instructions = activation.instructions; }
+  return grant;
 }
 
 export function createProductBbChatService(options: ProductChatOptions) {
