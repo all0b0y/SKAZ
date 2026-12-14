@@ -3,6 +3,7 @@ import { NewDeck } from '../study/NewDeck';
 import { useMakeStudy } from '../study/makeFrom';
 import { ShareButton } from '../ui/ShareButton';
 import { MaterialContent } from './MaterialContent';
+import { DocumentReader, SlideReader } from './DocumentReader';
 import { ReaderTools } from './ReaderTools';
 import { AnnotationContext, useAnnotations } from './Annotations';
 import { MediaReader } from '../media/MediaReader';
@@ -38,7 +39,6 @@ import { useRecognitionRecheck } from './RecognitionRecheck';
 import { FreshnessNotice, useFreshness } from './FreshnessNotice';
 import { ReadMarks } from './ReadMarks';
 import { RepeatToggle, useMaterialRepeats, useRepeatView } from './RepeatMarks';
-import { documentTitleMark, HeadingMark, headingLineClass } from '../document/headingAccents041/headingAccents';
 
 const MATERIAL_GONE = 'This material is no longer in the library — it was deleted.';
 
@@ -215,7 +215,8 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
   const [addError, setAddError] = useState<string | null>(null);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const reader = material && !SPEECH.has(material.kind) && material.fragments.length ? material : null;
+  const reader = material && !SPEECH.has(material.kind) && (material.fragments.length || material.origin?.display_format === 'document')
+    && !/\.(pptx|key)$/i.test(material.origin?.file_name ?? '') ? material : null;
   const annotations = useAnnotations(reader, bodyRef);
   const hasTranslation = Boolean(material?.translation && material.translation.fragments.length > 0);
   const recheck = useRecognitionRecheck(material, data?.jobs ?? [], reload);
@@ -273,8 +274,8 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         typeIcon={material ? KIND_ICON[material.kind] : undefined}
         actions={(
           <>
-            {material && material.fragments.length > 0 && !SPEECH.has(material.kind) && (
-              <ReaderTools material={material} body={bodyRef} annotations={annotations} />
+            {reader && (
+              <ReaderTools material={reader} body={bodyRef} annotations={annotations} />
             )}
             {notesPageId && (
               <Button size="sm" variant="quiet" aria-label="Open the notes" data-reader-action="notes"
@@ -323,12 +324,7 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
         {material && data && (
           <article className={`kb-doc__article kb-mat${expanded ? ' is-wide' : ''}`} data-material-kind={material.kind}>
             <div className="kb-mat__head">
-              {/* G1: the open material's decorative `@` — ink, never text: the accessible name,
-                  copies and exports keep the title's own words. */}
-              <h2 className={`kb-doc__title ${headingLineClass}`}>
-                <HeadingMark kind={documentTitleMark('material')} size="title" />
-                <span>{material.title}</span>
-              </h2>
+              <h2 className="kb-doc__title">{material.title}</h2>
               <p className="kb-doc__meta">{metaLine(material)}</p>
               <Button size="sm" onClick={() => setCards(true)}>Make cards</Button>
               {cards && <NewDeck initial={[material]} onClose={() => setCards(false)} />}
@@ -384,8 +380,13 @@ function FullMaterialView({ target, nonce }: { target: DocTarget; nonce: number 
               material.status === 'failed' ? null
                 : material.status === 'ready' ? <><MaterialContent key={material.id} id={material.id} title={material.title} /><ImageDetails material={material} /></>
                 : <p className="kb-muted">This image is being prepared.</p>
-            ) : material.origin?.display_format === 'document' && !target.seg && view === 'original' ? (
-              <MaterialContent key={material.id} id={material.id} title={material.title} />
+            ) : material.origin?.display_format === 'document' && view === 'original' ? (
+              /\.(pptx|key)$/i.test(material.origin.file_name ?? '') ? <SlideReader material={material} /> :
+                <AnnotationContext.Provider value={annotations}>
+                  <DocumentReader material={material} corrections={data.corrections} view="original" sideBySide={expanded}
+                    target={{ seg: target.seg ?? null, quote: target.quote ?? null }} excluded={guard.excludedSegs}
+                    repeats={repeatMarks.view} onCorrectionChanged={onCorrection} />
+                </AnnotationContext.Provider>
             ) : material.fragments.length === 0 ? (
               material.status === 'failed' ? null
                 : <p className="kb-muted">{material.status === 'ready' ? 'This material has no text.' : 'The text appears here as soon as it is ready.'}</p>

@@ -35,18 +35,23 @@ on run argv
             try
                 set exportOptions to {export style:IndividualSlides, all stages:false, skipped slides:true}
                 export deck to outputFile as PDF with properties exportOptions
+                set notesText to ""
+                repeat with s in slides of deck
+                    set notesText to notesText & (presenter notes of s as text) & (character id 30)
+                end repeat
             on error errMsg
                 close deck saving no
                 error errMsg
             end try
             close deck saving no
+            return notesText
         end timeout
     end tell
 end run
 """
 
 
-def presentation_pdf(data: bytes, extension: str) -> bytes:
+def presentation_pdf(data: bytes, extension: str, notes: list[str | None] | None = None) -> bytes:
     if extension not in (".pptx", ".key"):
         raise PdfRejected("Unsupported presentation format.")
     try:
@@ -88,7 +93,14 @@ def presentation_pdf(data: bytes, extension: str) -> bytes:
                 "Open this presentation in Keynote or LibreOffice and export it as PDF for import."
             )
         try:
-            subprocess.run(command, cwd=root, timeout=120, check=True, capture_output=True)
+            export = subprocess.run(command, cwd=root, timeout=120, check=True, capture_output=True)
+            if notes is not None:
+                if extension == ".pptx":
+                    from .slide_notes import pptx_notes
+
+                    notes.extend(pptx_notes(data))
+                else:
+                    notes.extend(n.strip() or None for n in export.stdout.decode().split("\x1e")[:-1])
             if not dest.is_file() or not 0 < dest.stat().st_size <= 200 * 1024 * 1024:
                 raise PdfRejected("The presentation could not be exported. Export it as PDF and try again.")
             return dest.read_bytes()

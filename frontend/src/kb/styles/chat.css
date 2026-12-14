@@ -38,11 +38,11 @@
   width: min(744px, calc(100% - 32px));
   margin: var(--kb-sp-12) auto var(--kb-sp-16);
   border: 1px solid var(--kb-line);
-  border-radius: 18px;
+  border-radius: var(--kb-r-xl);
   padding: var(--kb-sp-14) var(--kb-sp-16);
   font-size: var(--t-base);
 }
-.kb-chat-archive > span { display: grid; gap: 3px; flex: 1 1 180px; }
+.kb-chat-archive > span { display: grid; gap: var(--kb-sp-4); flex: 1 1 180px; }
 
 /* ---- Centre: chat ---- */
 .kb-chat-lineage {

@@ -50,8 +50,10 @@ export function ReaderTools({ material, body, annotations }: Props) {
       setCurrent((prev) => prev.page === next.page && prev.fragment_id === next.fragment_id ? prev : next);
     }
     function refresh() {
-      targets = Array.from(pane!.querySelectorAll<HTMLElement>('[data-reader-page],[data-seg]:not([data-excluded])'));
+      targets = Array.from(pane!.querySelectorAll<HTMLElement>('[data-reader-page]'));
+      if (!targets.length) { targets = Array.from(pane!.querySelectorAll<HTMLElement>('[data-seg]:not([data-excluded])')); }
       if (targets.length) { readPosition(); }
+      if (!pane?.clientHeight && targets[0]?.dataset.readerPage) { setCurrent(location(material, targets[0])); }
     }
     refresh();
     const observer = new MutationObserver(refresh);
@@ -80,8 +82,12 @@ export function ReaderTools({ material, body, annotations }: Props) {
     const fragment = material.fragments.find((f) => to.fragment_id ? f.id === to.fragment_id : f.page === to.page);
     const element = body.current?.querySelector<HTMLElement>(
       to.page === null ? '[data-seg="' + fragment?.seg + '"]' : '[data-reader-page="' + to.page + '"],[data-seg="' + fragment?.seg + '"]');
-    if (!element) { setError('This passage could not be found.'); return; }
-    element.scrollIntoView?.({ block: 'start' });
+    const book = body.current?.querySelector<HTMLElement>('.kb-document-reader');
+    if (to.page && book && book.dataset.view !== 'original') {
+      body.current?.dispatchEvent(new CustomEvent('skaz-go-page', { detail: to.page }));
+      book.scrollIntoView?.({ block: 'start' });
+    } else if (element) { element.scrollIntoView?.({ block: 'start' }); }
+    else { setError('This passage could not be found.'); return; }
     setCurrent(to.page === null ? to : { page: to.page, fragment_id: null });
     setError('');
     setPanel(null);

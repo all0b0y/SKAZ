@@ -33,6 +33,11 @@ export type WikiOpen = Readonly<Record<WikiKind, boolean>>;
 export const WIKI_OPEN_DEFAULT: WikiOpen = { concept: true, note: false, analysis: false, folder: false, deck: false, test: false };
 
 export interface Prefs {
+  readerFont: 'serif' | 'sans';
+  readerMeasure: 'narrow' | 'medium' | 'wide';
+  readerView: 'book' | 'paper' | 'original';
+  readerSize: number;
+  readerZoom: number;
   theme: ThemePref;
   textSize: TextSize;
   chatTextSize: TextSize;
@@ -55,6 +60,7 @@ export interface Prefs {
 export const PREFS_KEY = 'skaz.kb.prefs';
 
 export const DEFAULT_PREFS: Prefs = {
+  readerFont: 'serif', readerMeasure: 'medium', readerView: 'book', readerSize: 18, readerZoom: 100,
   theme: 'system',
   textSize: 'm',
   chatTextSize: 'm',
@@ -107,6 +113,11 @@ export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
     chatTextSize: oneOf(('chatTextSize' in data ? data.chatTextSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.chatTextSize),
     section: oneOf(('section' in data ? data.section : undefined), ['chats', 'materials', 'wiki', 'explore', 'study', 'graph', 'notifications'] as const, DEFAULT_PREFS.section),
     sideOpen: typeof sideOpen === 'boolean' ? sideOpen : DEFAULT_PREFS.sideOpen,
+    readerFont: 'readerFont' in data && data.readerFont === 'sans' ? 'sans' : 'serif',
+    readerMeasure: oneOf('readerMeasure' in data ? data.readerMeasure : null, ['narrow', 'medium', 'wide'] as const, 'medium'),
+    readerView: oneOf('readerView' in data ? data.readerView : null, ['book', 'paper', 'original'] as const, 'book'),
+    readerSize: clamp('readerSize' in data ? data.readerSize : null, 13, 30, 18),
+    readerZoom: clamp('readerZoom' in data ? data.readerZoom : null, 50, 250, 100),
     sideWidth: clamp(('sideWidth' in data ? data.sideWidth : undefined), SIDE_MIN, SIDE_MAX, SIDE_DEFAULT),
     rightWidth: clamp(('rightWidth' in data ? data.rightWidth : undefined), RIGHT_MIN, RIGHT_MAX, RIGHT_DEFAULT),
     exploreListWidth: clamp(('exploreListWidth' in data ? data.exploreListWidth : undefined), EXPLORE_LIST_MIN, EXPLORE_LIST_MAX, EXPLORE_LIST_DEFAULT),
@@ -142,6 +153,8 @@ export function createPrefsStore(storage: Storage | null): PrefsStore {
   }));
   store.subscribe((state) => {
     const data: Prefs = {
+      readerFont: state.readerFont, readerMeasure: state.readerMeasure, readerView: state.readerView,
+      readerSize: state.readerSize, readerZoom: state.readerZoom,
       theme: state.theme, textSize: state.textSize, chatTextSize: state.chatTextSize, section: state.section, sideOpen: state.sideOpen,
       sideWidth: state.sideWidth, rightWidth: state.rightWidth, exploreListWidth: state.exploreListWidth,
       onboardingDone: state.onboardingDone, wikiOpen: state.wikiOpen,

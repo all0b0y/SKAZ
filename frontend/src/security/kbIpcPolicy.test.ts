@@ -188,7 +188,13 @@ const uiRoutes = new Set(sourceFiles(`${repoRoot}/frontend/src/kb`).flatMap((fil
 
 /** A concrete request path for a route template: a sample value per path parameter. */
 const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['provider', 'soniox'],
-  ['name', 'index'], ['block_id', 'st-1'], ['version', '2']]);
+  ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1']]);
+
+it('allows only positive page numbers for paper images', () => {
+  for (const n of ['x1', '-2', '0', '1/other']) {
+    expect(validateBridgeRequest({ method: 'GET', path: '/kb/materials/m1/pages/' + n })).not.toBeNull();
+  }
+});
 function instance(route: string) {
   const space = route.indexOf(' ');
   return { method: route.slice(0, space), path: route.slice(space + 1).replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE.get(name) ?? 'x1') };

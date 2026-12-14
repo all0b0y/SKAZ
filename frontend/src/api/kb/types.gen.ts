@@ -2045,6 +2045,13 @@ export interface KbPageHit {
   matched_alias: string | null;
 }
 
+export interface KbPageImage {
+  page: number;
+  width: number;
+  height: number;
+  image: string;
+}
+
 export interface KbPageLinking {
   page: KbPageRef;
   links: number;
@@ -2677,6 +2684,19 @@ export interface KbSkillUpdate {
 /** Only the skills of SKAZ's own folder; personal skills of the agents are never listed or used. */
 export interface KbSkills {
   skills: Array<KbSkill>;
+}
+
+export interface KbSlide {
+  n: number;
+  title: string | null;
+  text: string;
+  notes: string | null;
+  image: string;
+}
+
+export interface KbSlides {
+  slides: Array<KbSlide>;
+  source: "pptx" | "key";
 }
 
 export interface KbSnippetPart {
@@ -4560,6 +4580,13 @@ export interface KbEndpoints {
     response: KbAcknowledged;
     status: 200;
   };
+  "GET /kb/materials/{material_id}/pages/{page}": {
+    path: { material_id: string; page: number };
+    query: { width?: number };
+    body: never;
+    response: KbPageImage;
+    status: 200;
+  };
   "GET /kb/materials/{material_id}/passage": {
     path: { material_id: string };
     query: { seg: number };
@@ -4635,6 +4662,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbPageFile;
+    status: 200;
+  };
+  "GET /kb/materials/{material_id}/slides": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbSlides;
     status: 200;
   };
   "PUT /kb/materials/{material_id}/topic": {

@@ -118,7 +118,6 @@ async def test_playback_never_copies_the_video(kb_app: Any, kb_client: httpx.Asy
     assert missing.status_code in {404, 422}
 
 
-@gap("G04")
 async def test_pages_and_slides_only_for_documents_that_have_them(
     kb_app: Any, kb_client: httpx.AsyncClient
 ) -> None:

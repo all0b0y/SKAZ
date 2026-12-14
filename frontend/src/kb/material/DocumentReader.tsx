@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { KbMaterial } from '../../api/kb/types.gen';
+import { useLoad } from '../document/useLoad';
+import { usePrefs, useServices } from '../state/context';
+import { Button, IconButton, Segmented } from '../ui';
+import { MaterialContent } from './MaterialContent';
+import { Transcript } from './Transcript';
+import type { TranscriptProps } from './Transcript';
+import './documentReader.css';
+
+function TextSettings() {
+  const { prefs } = useServices();
+  const font = usePrefs((s) => s.readerFont);
+  const size = usePrefs((s) => s.readerSize);
+  const measure = usePrefs((s) => s.readerMeasure);
+  const set = prefs.getState().set;
+  return <details className="kb-text-settings"><summary aria-label="Text settings">Aa</summary>
+    <div>
+      <div>Size
+        <IconButton icon="minus" label="Smaller" disabled={size <= 13} onClick={() => set({ readerSize: size - 1 })} />
+        {size}
+        <IconButton icon="plus" label="Larger" disabled={size >= 30} onClick={() => set({ readerSize: size + 1 })} />
+      </div>
+      <div>Typeface <Segmented label="Typeface" value={font} onChange={(readerFont) => set({ readerFont })}
+        options={[{ value: 'serif', label: 'Serif' }, { value: 'sans', label: 'Sans' }]} /></div>
+      <div>Line <Segmented label="Line length" size="sm" value={measure} onChange={(readerMeasure) => set({ readerMeasure })}
+        options={[{ value: 'narrow', label: 'Narrow' }, { value: 'medium', label: 'Medium' }, { value: 'wide', label: 'Wide' }]} /></div>
+    </div>
+  </details>;
+}
+
+function PaperPage({ material, page, children }: { material: KbMaterial; page: number; children: ReactNode }) {
+  const { client } = useServices();
+  const zoom = usePrefs((s) => s.readerZoom);
+  const { state, reload } = useLoad(material.id + '/' + page, () => client.call('GET /kb/materials/{material_id}/pages/{page}',
+    { path: { material_id: material.id, page }, query: { width: 1800 } }));
+  return <section data-reader-page={page} aria-label={'Paper page ' + page} className="kb-paper-page">
+    {state.value && <div className="kb-paper-scroll"><div style={{ width: zoom + '%' }}>
+      <img src={state.value.image} alt={'Page ' + page} width={state.value.width} height={state.value.height} />
+    </div></div>}
+    {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
+    {state.load === 'loading' && <p role="status">Opening page…</p>}
+    {children}
+  </section>;
+}
+
+export function DocumentReader(props: TranscriptProps) {
+  const { material } = props;
+  const { prefs, client } = useServices();
+  const zoom = usePrefs((s) => s.readerZoom);
+  const view = usePrefs((s) => s.readerView);
+  const font = usePrefs((s) => s.readerFont);
+  const size = usePrefs((s) => s.readerSize);
+  const measure = usePrefs((s) => s.readerMeasure);
+  const root = useRef<HTMLDivElement>(null);
+  const [page, go] = useState(() => props.target.seg ? material.fragments.find((f) => f.seg === props.target.seg)?.page ?? 1 : 1);
+  const display = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/display',
+    { path: { material_id: material.id }, query: { page: 1 } }));
+  const pages = display.state.value?.page_count ?? material.fragments.at(-1)?.page ?? 1;
+  const [side, setSide] = useState(false);
+  const spread = view === 'book' && props.sideBySide;
+  const step = spread ? 2 : 1;
+
+  useEffect(() => {
+    const container = root.current?.closest('.kb-doc__body');
+    if (!container) { return; }
+    const jump = (event: Event) => {
+      const target = (event as CustomEvent<number>).detail;
+      if (target >= 1 && target <= pages) { go(target); }
+    };
+    container.addEventListener('skaz-go-page', jump);
+    return () => container.removeEventListener('skaz-go-page', jump);
+  }, [pages]);
+  useEffect(() => {
+    const requested = material.fragments.find((f) => f.seg === props.target.seg)?.page;
+    if (requested) { go(requested); }
+  }, [props.target.seg, material.fragments]);
+
+  function words(number: number) {
+    const fragments = material.fragments.filter((f) => f.page === number || (!f.page && number === 1));
+    return fragments.length ? <Transcript {...props} material={{ ...material, fragments }} /> : null;
+  }
+  function turn(to: number) {
+    go(Math.min(pages, Math.max(1, to)));
+    root.current?.scrollIntoView?.({ block: 'start' });
+  }
+  return <div className="kb-document-reader" ref={root} data-view={view} data-measure={measure}>
+    <div role="toolbar" aria-label="Reader tools" className="kb-book-tools">
+      <Segmented label="Reading view" size="sm" value={view} onChange={(readerView) => prefs.getState().set({ readerView })}
+        options={[{ value: 'book', label: 'Book' }, { value: 'paper', label: 'Paper' }, { value: 'original', label: 'Illustrated' }]} />
+      {view === 'book' && <TextSettings />}
+      {view === 'paper' && <>
+        <IconButton icon="minus" label="Zoom out" disabled={zoom <= 50} onClick={() => prefs.getState().set({ readerZoom: zoom - 10 })} />
+        <Button size="sm" variant="quiet" onClick={() => prefs.getState().set({ readerZoom: 100 })}>{zoom}%</Button>
+        <IconButton icon="plus" label="Zoom in" disabled={zoom >= 250} onClick={() => prefs.getState().set({ readerZoom: zoom + 10 })} />
+      </>}
+      <IconButton icon="about" label="About this material" aria-expanded={side} onClick={() => setSide(!side)} />
+    </div>
+    {side && <div className="kb-paper-info"><b>{material.title}</b>
+      <p>{material.origin?.file_name ?? material.origin?.url}</p><p>{pages} pages · {material.folder_name}</p></div>}
+    {display.state.load === 'error' && <p role="alert">{display.state.error} <Button onClick={display.reload}>Try again</Button></p>}
+    {view === 'original' ? <MaterialContent id={material.id} title={material.title} /> : <>
+      {view === 'paper' ? <PaperPage material={material} page={page}>{words(page)}</PaperPage> :
+        <div className="kb-book-spread" style={{ fontFamily: font === 'serif' ? 'Georgia, serif' : 'var(--kb-font)', fontSize: size }}>
+          {Array.from({ length: Math.min(step, pages - page + 1) }, (_, i) => page + i).map((n) => (
+            <div data-reader-page={n} key={n}>{words(n) ?? <PaperPage material={material} page={n}>{null}</PaperPage>}</div>
+          ))}
+        </div>}
+      <div className="kb-book-position">
+        <IconButton icon="chevronLeft" label="Previous page" disabled={page === 1} onClick={() => turn(page - step)} />
+        <input type="range" min={1} max={pages} value={page} aria-label="Position in the book" onChange={(e) => turn(Number(e.target.value))} />
+        <span>page {page} of {pages}</span>
+        <IconButton icon="chevronRight" label="Next page" disabled={page + step > pages} onClick={() => turn(page + step)} />
+      </div>
+    </>}
+  </div>;
+}
+
+export function SlideReader({ material }: { material: KbMaterial }) {
+  const { client } = useServices();
+  const [index, setIndex] = useState(0);
+  const [pages, setPages] = useState(false);
+  const { state, reload } = useLoad(material.id, () => client.call('GET /kb/materials/{material_id}/slides',
+    { path: { material_id: material.id } }));
+  const slides = state.value?.slides ?? [];
+  const current = slides[index];
+  if (pages) { return <><Button size="sm" onClick={() => setPages(false)}>Slides</Button>
+    <MaterialContent id={material.id} title={material.title} /></>; }
+  if (state.load === 'error') {
+    return <p role="alert">{state.error} <Button onClick={reload}>Try again</Button>
+      <Button onClick={() => setPages(true)}>Open as pages</Button></p>;
+  }
+  if (!current) { return <p role="status">{state.value ? 'This presentation has no slides.' : 'Opening slides…'}</p>; }
+  return <div className="kb-slides">
+    <nav aria-label="Slides">{slides.map((slide, i) => <button type="button" key={slide.n} aria-label={'Slide ' + slide.n}
+      aria-current={i === index} onClick={() => setIndex(i)}>
+      <img src={slide.image} alt="" loading="lazy" />{slide.n}</button>)}</nav>
+    <section>
+      <img src={current.image} alt={current.title || 'Slide ' + current.n} />
+      <div className="kb-book-tools">
+        <IconButton icon="chevronLeft" label="Previous slide" disabled={!index} onClick={() => setIndex(index - 1)} />
+        <span>{current.n} / {slides.length}</span>
+        <IconButton icon="chevronRight" label="Next slide" disabled={index + 1 >= slides.length} onClick={() => setIndex(index + 1)} />
+      </div>
+      {current.text && <p>{current.text}</p>}
+      {current.notes && <><h3>Speaker notes</h3><p>{current.notes}</p></>}
+    </section>
+  </div>;
+}

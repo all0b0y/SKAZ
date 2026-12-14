@@ -118,14 +118,14 @@ describe('G1: the open document titles (Wiki, Notes, Material)', () => {
     for (const mark of document.querySelectorAll('.kb-ham')) { expect(doc.contains(mark)).toBe(true); }
   });
 
-  it('an open material carries exactly one `@` at its title; fragments, chips and controls stay plain', async () => {
+  it('an open material carries only the title words; fragments, chips and controls stay plain', async () => {
     const { doc } = await openDocument('m-lec8', 'material');
     const title = await within(doc).findByRole('heading', { level: 2, name: 'Lecture 8 — entropy' });
-    expect(title.querySelector('.kb-ham')?.getAttribute('data-ham')).toBe('at');
-    expect(title.querySelector('.kb-ham')?.className).toContain('kb-ham--title');
+    expect(title.querySelector('svg, [data-icon], .kb-ham')).toBeNull();
+    expect(title).toHaveAccessibleName('Lecture 8 — entropy');
     expect(textNodes(title)).toEqual(['Lecture 8 — entropy']);
     // The transcript below may hold its own headings; they are content, not reply headings.
-    expect(doc.querySelectorAll('.kb-ham')).toHaveLength(1);
+    expect(doc.querySelectorAll('.kb-ham')).toHaveLength(0);
   });
 });
 

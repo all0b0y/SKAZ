@@ -1,11 +1,25 @@
 """Private reading marks on a material."""
 
-from fastapi import APIRouter
+from typing import Annotated
 
-from ..sources import reader
+from fastapi import APIRouter, Path, Query, Request
+
+from ..sources import pages, reader
 from .deps import KbDep, kb_call
+from .sources import get_sources
 
 router = APIRouter(prefix="/kb/materials/{material_id}", tags=["kb"])
+
+
+@router.get("/pages/{page}")
+async def get_page(request: Request, material_id: str, page: Annotated[int, Path(ge=1)],
+                   width: Annotated[int, Query(ge=1, le=3200)] = 1200) -> pages.KbPageImage:
+    return await kb_call(pages.page_image, get_sources(request), material_id, page, width)
+
+
+@router.get("/slides")
+async def get_slides(request: Request, material_id: str) -> pages.KbSlides:
+    return await kb_call(pages.slides, get_sources(request), material_id)
 
 
 @router.get("/bookmarks")

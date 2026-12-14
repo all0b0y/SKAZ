@@ -33,10 +33,6 @@ export interface SpecClip {
 export interface SpecClipCreate { target: SpecClipTarget; title: string; note?: string | null; keep_still?: boolean }
 export interface SpecClipPatch { title?: string; note?: string | null }
 
-// G04 · slides and page images ---------------------------------------------------------------------------------
-export interface SpecPageImage { page: number; width: number; height: number; image: string }
-export interface SpecSlide { n: number; title: string | null; text: string; notes: string | null; image: string }
-
 // G05 · text found in pictures, with where it is ---------------------------------------------------------------
 export interface SpecTextRegion { text: string; rect: SpecRect; page: number | null; confidence: number | null }
 
@@ -68,9 +64,6 @@ export interface SpecGapEndpoints {
   'PATCH /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, SpecClipPatch, SpecClip>;
   'DELETE /kb/materials/{material_id}/clips/{clip_id}': Endpoint<MatAnd<'clip_id'>, None, never, SpecClip>;
 
-  'GET /kb/materials/{material_id}/pages/{page}': Endpoint<Mat & { page: number }, { width?: number }, never, SpecPageImage>;
-  'GET /kb/materials/{material_id}/slides': Endpoint<Mat, None, never, { slides: Array<SpecSlide>; source: 'pptx' | 'key' }>;
-
   'GET /kb/materials/{material_id}/text-regions': Endpoint<Mat, { page?: number }, never, { regions: Array<SpecTextRegion>; engine: 'pdf' | 'vision' | 'tesseract' }>;
 
   'GET /kb/materials/{material_id}/figures': Endpoint<Mat, None, never, { figures: Array<SpecFigure> }>;
@@ -96,8 +89,6 @@ export const GAPS = {
   G02: { title: 'Saved clips: video moments, areas on pages, slides and pictures, figures', routes: [
     'GET /kb/materials/{material_id}/clips', 'POST /kb/materials/{material_id}/clips',
     'PATCH /kb/materials/{material_id}/clips/{clip_id}', 'DELETE /kb/materials/{material_id}/clips/{clip_id}'] },
-  G04: { title: 'Pages and slides as pictures, with slide text and speaker notes',
-    routes: ['GET /kb/materials/{material_id}/pages/{page}', 'GET /kb/materials/{material_id}/slides'] },
   G05: { title: 'Text found in pictures and scanned pages, with its place', routes: ['GET /kb/materials/{material_id}/text-regions'] },
   G06: { title: 'Figures in documents: boxes, whole-page regions, numbers with provenance and an overlay check',
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },

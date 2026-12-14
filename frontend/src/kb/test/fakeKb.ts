@@ -53,6 +53,9 @@ export interface FakeWorld {
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
   bookmarks?: Array<KbBookmark>;
+  paperPages?: Record<string, Array<KbEndpoints['GET /kb/materials/{material_id}/pages/{page}']['response']>>;
+  presentations?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/slides']['response']>;
+  displays?: Record<string, KbEndpoints['GET /kb/materials/{material_id}/display']['response']>;
   annotations?: KbEndpoints['GET /kb/materials/{material_id}/annotations']['response']['annotations'];
   playback?: Record<string, KbPlayback>;
   savedFrames?: Record<string, Array<{ meta: KbMaterialSavedFrame; image: KbRetainedAnswerFrame }>>;
@@ -1316,6 +1319,19 @@ const ROUTES: FakeRoutes = {
     return matches.map((m) => summaryOf(w, m));
   }],
   'GET /kb/materials/{material_id}': [200, (w, { path }) => materialView(w, findMaterial(w, path.material_id))],
+  'GET /kb/materials/{material_id}/display': [200, (w, { path }) => {
+    const material = findMaterial(w, path.material_id);
+    return w.displays?.[material.id] ?? { format: 'text', content: '', page_count: w.paperPages?.[material.id]?.length };
+  }],
+  'GET /kb/materials/{material_id}/pages/{page}': [200, (w, { path }) => {
+    const m = findMaterial(w, path.material_id);
+    const page = w.paperPages?.[m.id]?.find((p) => p.page === Number(path.page));
+    return page ?? fail(404, 'No page image available.');
+  }],
+  'GET /kb/materials/{material_id}/slides': [200, (w, { path }) => {
+    const m = findMaterial(w, path.material_id);
+    return w.presentations?.[m.id] ?? fail(404, 'This material is not a presentation.');
+  }],
   'GET /kb/materials/{material_id}/annotations': [200, (w, { path }) => {
     const m = findMaterial(w, path.material_id);
     return { annotations: (w.annotations ?? []).filter((a) => a.material_id === m.id) };

@@ -342,10 +342,11 @@ class SourceService:
                     }
                 )
                 if category in ("pdf", "presentation"):
+                    notes: list[str | None] = []
                     if category == "presentation":
                         from .presentation import presentation_pdf
 
-                        data = presentation_pdf(data, validated.classification.extension)
+                        data = presentation_pdf(data, validated.classification.extension, notes)
                     prepared = prepare_pdf(
                         data,
                         origin=origin,
@@ -357,6 +358,8 @@ class SourceService:
                             expected_sha256=validated.sha256,
                         ),
                     )
+                    if notes:
+                        prepared = replace(prepared, extra={**prepared.extra, "speaker_notes": notes})
                 else:
                     prepared = prepare_text_file(data, validated.selection.display_name, origin=origin)
                     if prepared.failure:

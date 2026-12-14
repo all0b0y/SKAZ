@@ -1,18 +1,18 @@
-.kb-reader-tools { display: flex; align-items: center; gap: 2px; }
+.kb-reader-tools { display: flex; align-items: center; gap: var(--kb-sp-2); }
 .kb-reader-tools > [aria-pressed=true] svg { fill: currentColor; }
 .kb-reader-header:has(.kb-reader-tools) { position: relative; z-index: 3; overflow: visible; }
 .kb-reader-index, .kb-reader-error {
-  position: absolute; top: 100%; left: 10px; width: min(310px, 94%); padding: 12px;
+  position: absolute; top: 100%; left: 10px; width: min(310px, 94%); padding: var(--kb-sp-12);
   z-index: 2; background: var(--kb-pane); color: var(--kb-text); border: 1px solid var(--kb-line);
-  box-shadow: var(--kb-shadow-card-lo); border-radius: 14px; font: 400 var(--t-sm)/1.5 var(--kb-font);
+  box-shadow: var(--kb-shadow-card-lo); border-radius: var(--kb-r-xl); font: 400 var(--t-sm)/1.5 var(--kb-font);
   max-height: 68vh; overflow: auto;
 }
 .kb-reader-error { z-index: 3; }
-.kb-reader-index [role=tablist] { display: flex; background: var(--kb-accent-soft); border-radius: 9px; padding: 3px; margin-bottom: 10px; }
-.kb-reader-index button { font: inherit; color: inherit; background: none; border: none; padding: 7px; cursor: pointer; border-radius: 7px; }
+.kb-reader-index [role=tablist] { display: flex; background: var(--kb-accent-soft); border-radius: var(--kb-r-md); padding: var(--kb-sp-4); margin-bottom: var(--kb-sp-10); }
+.kb-reader-index button { font: inherit; color: inherit; background: none; border: none; padding: var(--kb-sp-8); cursor: pointer; border-radius: var(--kb-r-sm); }
 .kb-reader-index [role=tab] { flex: 1; }
 .kb-reader-index [aria-selected=true] { background: var(--kb-pane); box-shadow: var(--kb-shadow-raise); }
-.kb-reader-row { display: flex; align-items: center; width: 100%; gap: 12px; justify-content: space-between; text-align: left; }
+.kb-reader-row { display: flex; align-items: center; width: 100%; gap: var(--kb-sp-12); justify-content: space-between; text-align: left; }
 .kb-reader-row span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .kb-reader-row small { color: var(--kb-muted); font-variant-numeric: tabular-nums; }
 .kb-reader-row:hover, .kb-reader-row[aria-current=true] { background: var(--kb-accent-soft); }
@@ -20,15 +20,15 @@
 
 .kb-annotation-pop {
   position: absolute; inset: 100% 10px auto auto; width: min(342px, 95%); z-index: 5;
-  padding: 12px; background: var(--kb-pane); border: 1px solid var(--kb-line); color: var(--kb-text);
-  font: 400 var(--t-sm)/1.5 var(--kb-font); white-space: normal; border-radius: 14px; box-shadow: var(--kb-shadow-pop);
+  padding: var(--kb-sp-12); background: var(--kb-pane); border: 1px solid var(--kb-line); color: var(--kb-text);
+  font: 400 var(--t-sm)/1.5 var(--kb-font); white-space: normal; border-radius: var(--kb-r-xl); box-shadow: var(--kb-shadow-pop);
 }
-.kb-annotation-pop input { width: 100%; margin: 10px 0; padding: 6px; color: inherit; background: var(--kb-bg); border: 1px solid var(--kb-line); border-radius: 6px; }
-.kb-annotation-options, .kb-annotation-colors, .kb-annotation-pop [role=status] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.kb-annotation-pop input { width: 100%; margin: var(--kb-sp-10) 0; padding: var(--kb-sp-6); color: inherit; background: var(--kb-bg); border: 1px solid var(--kb-line); border-radius: var(--kb-r-xs); }
+.kb-annotation-options, .kb-annotation-colors, .kb-annotation-pop [role=status] { display: flex; align-items: center; flex-wrap: wrap; gap: var(--kb-sp-6); }
 .kb-annotation-options { justify-content: space-between; }
-.kb-annotation-pop q, .kb-annotation-entry q { display: block; font: 15px/1.5 Georgia, serif; max-height: 20vh; overflow: auto; overflow-wrap: anywhere; margin-top: 5px; }
-.kb-annotation-entry { border: 1px solid var(--kb-line); border-radius: 10px; margin-top: 8px; }
-.kb-annotation-entry > button:last-child { display: grid; gap: 6px; width: 100%; text-align: left; white-space: normal; }
+.kb-annotation-pop q, .kb-annotation-entry q { display: block; font: 15px/1.5 Georgia, serif; max-height: 20vh; overflow: auto; overflow-wrap: anywhere; margin-top: var(--kb-sp-6); }
+.kb-annotation-entry { border: 1px solid var(--kb-line); border-radius: var(--kb-r-md); margin-top: var(--kb-sp-8); }
+.kb-annotation-entry > button:last-child { display: grid; gap: var(--kb-sp-6); width: 100%; text-align: left; white-space: normal; }
 .kb-annotation-entry span { color: var(--kb-muted); }
 .kb-annotation-entry q { background: var(--mark); }
 .kb-annotation-colors button { width: 15px; height: 15px; border-radius: 50%; background: var(--mark); border: 1px solid var(--kb-line); }

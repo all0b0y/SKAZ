@@ -89,7 +89,11 @@ def add_bookmark(kb: KnowledgeService, material_id: str, target: KbBookmarkCreat
             raise ReaderInvalid("Choose a page or a passage to bookmark.")
         elif not any(f.page == target.page for f in fragments):
             directory = kb.require().locate_material(material_id)
-            if target.page not in unreadable_pages(directory, read_intake(directory)):
+            intake = read_intake(directory)
+            count = intake.get("pages")
+            if (not isinstance(count, int) or target.page > count) and (
+                target.page not in unreadable_pages(directory, intake)
+            ):
                 raise ReaderInvalid("Page not found in this material.")
         for mark in rows:
             if (mark.page, mark.fragment_id) == (target.page, target.fragment_id):

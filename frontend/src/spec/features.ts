@@ -146,7 +146,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       'r50-tab', 'r50-side', 'r50-pside', 'r50-ptab', 'r50-pctx', 'r50-go', 'r50-tool'],
     mockup: 's=materials&m=m-ebb&rd=paper',
     needs: [r('GET /kb/materials/{material_id}'), r('GET /kb/materials/{material_id}/display'), r('POST /kb/materials/{material_id}/opened'),
-      g('G04'), PREF] },
+      r('GET /kb/materials/{material_id}/pages/{page}'), PREF] },
   { id: 'reader.annotate', screen: 'reader', does: 'Highlight or underline in colour, comment, keep or drop a draft, delete with undo, filter',
     acts: ['r50-hl', 'r50-ul', 'r50-color', 'r50-setc', 'r50-note', 'r50-filter', 'r50-go-hl', 'r51-keep', 'r51-drop', 'r51-dc', 'r51-cmt',
       'r51-recolor', 'r51-del'],
@@ -180,7 +180,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     mockup: 's=materials&m=m-sleep&vgone=1', needs: [r('GET /kb/materials/{material_id}/playback'), r('PUT /kb/materials/{material_id}/file'),
       { bridge: 'chooseMovedFile' }] },
   { id: 'media.slides', screen: 'media', does: 'Slides with thumbnails, selectable text and speaker notes; save a slide',
-    acts: ['m52-slide', 'm52-save-slide'], mockup: 's=materials&m=m-slides', needs: [g('G04'), g('G02')] },
+    acts: ['m52-slide', 'm52-save-slide'], mockup: 's=materials&m=m-slides', needs: [r('GET /kb/materials/{material_id}/slides'), g('G02')] },
   { id: 'media.area', screen: 'media', does: 'Select an area on a slide, picture or page: save, ask, copy its text',
     acts: ['m52-tool', 'm52-am-save', 'm52-am-ask', 'm52-am-copy', 'm52-am-x'], mockup: 's=materials&m=m-slides&sarea=1',
     needs: [g('G02'), g('G05'), r('POST /kb/chats'), CLIP] },
@@ -189,7 +189,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
     needs: [r('GET /kb/materials/{material_id}/display'), g('G05')] },
   { id: 'media.figures', screen: 'media', does: 'Figures: original, redrawn or compared; data with provenance; save; whole-page regions',
     acts: ['f52-view', 'f52-data', 'f52-csv', 'f52-save', 'f52-ask', 'f52-hits', 'f52-wsave', 'f52-wtext'],
-    mockup: 's=materials&m=m-murre&rd=paper&fig=fig2&fdata=1', needs: [g('G06'), g('G02'), g('G04'), CLIP] },
+    mockup: 's=materials&m=m-murre&rd=paper&fig=fig2&fdata=1', needs: [g('G06'), g('G02'), r('GET /kb/materials/{material_id}/pages/{page}'), CLIP] },
 
   // wiki -------------------------------------------------------------------------------------------------------
   { id: 'wiki.page', screen: 'wiki', does: 'Browse the wiki catalogue and read a page with its sources',
