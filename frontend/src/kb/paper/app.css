@@ -98,3 +98,5 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .wk-page .wk-lead .md p { margin: 0; }
 .wk-page .wk-sec__h + .wk-body { margin-top: 0; }
 .sd-list .kb-wfold .sd-group { margin-top: 15px; }
+
+.kb-side__body[data-section=explore] { display: contents; }

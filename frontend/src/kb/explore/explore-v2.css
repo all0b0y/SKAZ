@@ -1236,99 +1236,11 @@ button.kb-ex-chip:active {
 .kb-ex-bar[data-results="true"] .kb-ex-bar__field { height: 42px; min-width: min(180px, 100%); }
 .kb-ex-bar[data-results="true"] .kb-ex-bar__input { font-size: var(--t-lg); }
 .kb-ex-bar[data-results="true"] .kb-ex-bar__go { height: var(--kb-sp-34); border-radius: var(--kb-r-md); }
-.kb-ex-results {
-  flex: none;
-  padding: 0 calc(var(--kb-sp-34) + var(--kb-sp-14)) var(--kb-sp-20);
-  font-size: var(--t-base);
-  line-height: 1.5;
-}
-.kb-ex-results :is(h2, p) { margin-block: var(--kb-sp-12); }
-.kb-ex-results h2 { font: 650 var(--t-lg)/1.35 var(--kb-font); }
-.kb-ex-results__head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; }
-.kb-ex-results__keys, .kb-ex-results__legend {
-  color: var(--kb-muted); display: flex; gap: var(--kb-sp-4); font-size: var(--t-xs); align-items: center;
-}
-.kb-ex-results__keys kbd {
-  border-radius: var(--kb-r-xs); background: var(--kb-rail);
-  padding: var(--kb-sp-2) var(--kb-sp-4); font: inherit; line-height: 1.1;
-}
-.kb-ex-results__legend i {
-  border-radius: 50%; width: 8px; height: 8px; border: 1px solid currentColor;
-  margin-inline-start: var(--kb-sp-10); margin-inline-end: var(--kb-sp-4);
-}
-.kb-ex-results__legend i[data-kept="true"] { background: currentColor; }
-.kb-ex-results__try, .kb-ex-result__line, .kb-ex-chart__line {
-  display: flex;
-  align-items: center;
-  gap: var(--kb-sp-10);
-}
-.kb-ex-results__try { flex-wrap: wrap; margin-block: var(--kb-sp-10); }
-.kb-ex-results__try > span { color: var(--kb-muted); font-size: var(--t-sm); font-weight: 600; }
-.kb-ex-results__try strong { font-weight: 600; }
-.kb-ex-results__try button {
-  padding: var(--kb-sp-8) var(--kb-sp-12);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-md);
-  text-align: left;
-  font-size: var(--t-base);
-  overflow-wrap: anywhere;
-  line-height: 1.35;
-}
-.kb-ex-results small { display: block; color: var(--kb-muted); font-size: var(--t-xs); }
-.kb-ex-chart { margin-block: var(--kb-sp-28); }
-.kb-ex-chart__line { flex-wrap: wrap; gap: var(--kb-sp-20); }
-.kb-ex-chart__line p { flex: 1 1 150px; font-size: var(--t-base); color: var(--kb-muted-strong); }
-.kb-ex-chart__plot {
-  flex: 3 1 300px;
-  min-width: 0;
-  position: relative;
-  height: 240px;
-  background-image: radial-gradient(circle, var(--kb-line) 1px, transparent 1px);
-  background-size: 20px 24px;
-  padding-inline: var(--kb-sp-12);
-  color: var(--kb-muted);
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  font-size: var(--t-xs);
-  font-variant-numeric: tabular-nums;
-}
-.kb-ex-chart__plot button {
-  position: absolute;
-  width: 15px;
-  height: 15px;
-  display: grid;
-  place-items: center;
-  transform: translate(-50%, 50%);
-  border-radius: 50%;
-  background: var(--kb-pane);
-  border: 1px solid var(--kb-text);
-}
-.kb-ex-chart__plot span:only-child { margin-inline: auto; }
-.kb-ex-chart__plot button::after {
-  content: "";
-  border-radius: 50%;
-  width: 4px;
-  height: 4px;
-  background: var(--kb-text);
-}
-.kb-ex-chart__plot button[data-kept="true"] { background: var(--kb-text); }
-.kb-ex-chart__plot button[aria-pressed="true"] { outline: 2px solid var(--kb-text); outline-offset: 2px; }
-.kb-ex-result { padding: var(--kb-sp-14) var(--kb-sp-10); border-bottom: 1px solid var(--kb-line); }
-.kb-ex-result[data-open="true"], .kb-ex-results__try button:hover {
-  background: color-mix(in srgb, var(--kb-text) 6%, var(--kb-pane));
-}
-.kb-ex-result__line { flex-wrap: wrap; }
-.kb-ex-result__title { flex: 1 1 220px; text-align: left; overflow-wrap: anywhere; }
-.kb-ex-result__title strong { font-size: var(--t-md); font-weight: 600; }
-.kb-ex-result__title small { font-size: var(--t-sm); }
-.kb-ex-result__detail { font-size: var(--t-base); line-height: 1.6; overflow-wrap: anywhere; }
-.kb-ex-result__detail .kb-ex-link { margin-inline-start: var(--kb-sp-12); }
 @container kb-ex (max-width: 580px) {
-  .kb-ex-intro, .kb-ex-results { padding-inline: var(--kb-sp-14); }
+  .kb-ex-intro { padding-inline: var(--kb-sp-14); }
   .kb-ex[data-overview="true"] .kb-ex-bar { margin-inline: 0; }
   .kb-ex[data-overview="true"] .kb-ex-bar[data-results="true"] { margin-inline: var(--kb-sp-14); }
   .kb-ex-bar[data-results="true"] .kb-ex-bar__input { font-size: var(--t-base); }
-  .kb-ex-results__keys { display: none; }
-  .kb-ex-chart__line { gap: var(--kb-sp-4); }
+
+
 }

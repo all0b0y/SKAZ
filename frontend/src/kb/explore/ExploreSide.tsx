@@ -57,23 +57,23 @@ export function ExploreSide() {
   };
 
   return (
-    <nav className="kb-ex-side" aria-label="Explore">
-      <h3 className="kb-ex-side__sub">Results</h3>
+    <nav className="sd-list" aria-label="Explore">
+      <h3 className="sd-group">Results</h3>
       {([['all', 'All'], ['search', 'From searches'], ['wiki', 'With wiki links']] as const).map(([key, title]) => (
-        <button key={key} type="button" className={'kb-ex-side__row' + (page.kind === 'map' && !map && filter === key ? ' is-on' : '')}
-          aria-pressed={page.kind === 'map' && !map && filter === key} onClick={() => {
+        <button key={key} type="button" className={'sd-row' + (page.kind === 'map' && !map && filter === key ? ' is-on' : '')}
+          aria-current={page.kind === "map" && !map && filter === key} aria-pressed={page.kind === 'map' && !map && filter === key} onClick={() => {
             store.setState({ mapOnly: false, resultsFilter: key, page: { kind: 'map' }, level: null, selected: null, multi: [] });
           }}>
           <Icon name={key === 'all' ? 'compass' : key === 'wiki' ? 'wiki' : 'search'} size={15} />
-          <span className="kb-ex-side__name">{title}</span>
-          {counts && counts[key] > 0 && <small>{counts[key]}{counts.more && '+'}</small>}
+          <span className="t">{title}</span>
+          {counts && counts[key] > 0 && <small className="n">{counts[key]}{counts.more && '+'}</small>}
         </button>
       ))}
-      <button type="button" className={`kb-ex-side__row${page.kind === 'map' && map ? ' is-on' : ''}`} aria-current={page.kind === 'map' ? 'page' : undefined}
+      <button type="button" className={`sd-row${page.kind === 'map' && map ? ' is-on' : ''}`} aria-current={page.kind === 'map' && map ? 'true' : undefined}
         onClick={() => store.getState().showMap()}>
-        <Icon name="graph" size={15} /><span className="kb-ex-side__name">Map of your wiki</span>
+        <Icon name="graph" size={15} /><span className="t">Map of your wiki</span>
       </button>
-      <h3 className="kb-ex-side__sub">{counts?.all ? 'Recent searches' : 'Searches'}</h3>
+      <h3 className="sd-group">{counts?.all ? 'Recent searches' : 'Searches'}</h3>
       {failed && <p className="kb-ex-muted kb-ex-side__note" role="alert">Searches could not be read. <button type="button" className="kb-ex-link" onClick={() => void store.getState().refresh()}>Try again</button></p>}
       {searches.length === 0 && !failed && <p className="kb-ex-muted kb-ex-side__note">None yet. Pick a topic on the map and press “Find what&apos;s new”.</p>}
       <ul className="kb-ex-side__list">
@@ -105,9 +105,9 @@ function SearchRow({ search, on, onOpen, onRename, onRunAgain, onDelete }: {
   const mark = search.owner === 'weekly' ? '↻' : search.state === 'running' ? '◌' : search.unseen > 0 ? '●' : '○';
   return (
     <li className={`kb-ex-side__item${on ? ' is-on' : ''}`}>
-      <button type="button" className="kb-ex-side__row" aria-current={on ? 'page' : undefined} onClick={onOpen} title={search.name}>
+      <button type="button" className="sd-row" aria-current={on ? 'page' : undefined} onClick={onOpen} title={search.name}>
         <span className="kb-ex-side__mark" aria-hidden="true">{mark}</span>
-        <span className="kb-ex-side__name">{search.owner === 'weekly' ? 'Weekly · ' : ''}{search.name}</span>
+        <span className="t">{search.owner === 'weekly' ? 'Weekly · ' : ''}{search.name}</span>
         <span className={`kb-ex-side__status is-${status.tone}`}>{status.text}</span>
       </button>
       <IconButton ref={more} icon="more" label="Search actions" size="sm" className="kb-ex-side__more" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} />

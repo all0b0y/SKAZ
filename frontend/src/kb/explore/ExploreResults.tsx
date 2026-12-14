@@ -1,3 +1,4 @@
+import { useOptionalServices } from '../state/context';
 import { useEffect, useRef, useState } from 'react';
 import type { KbFinding, KbFindings, KbSearch } from '../../api/kb/types.gen';
 import type { ExploreClient } from '../api/explore';
@@ -29,47 +30,38 @@ function merge(current: KbFindings, next: KbFindings) {
   return { ...next, groups: [...current.groups, ...extra] };
 }
 
-/** Only draw papers with a known publication year. Height is the number of linked wiki pages. */
-function ResultsChart({ rows, current, select }: {
+// explore.js — keep the break at 1990 and compress the early years.
+const W = 640, H = 230, P = 18;
+const xOf = (year: number) => P + (year <= 1990 ? ((year - 1880) / 110) * .22
+  : .22 + ((year - 1990) / 36) * .78) * (W - 2 * P);
+const grid = Array.from({length:33}, (_,i) => Array.from({length:9}, (_,j) =>
+  <circle key={i+'-'+j} cx={P+i*((W-2*P)/32)} cy={P+j*((H-2*P-6)/8)} r=".8" className="rd-grid"/>));
+
+function ResultsChart({ rows, current, select, library }: {
   rows: Array<KbFinding>; current: string | null; select: (id: string) => void;
+  library: Array<{id:string; title:string; year:number | null; links:number}>;
 }) {
-  const dated = rows.flatMap((item) => {
-    const year = item.work.publication.year;
-    return year ? [{ item, year }] : [];
-  });
-  if (!dated.length) { return null; }
-  const lo = Math.min(...dated.map((point) => point.year));
-  const hi = Math.max(...dated.map((point) => point.year));
-  const maximum = Math.max(1, ...dated.map(({ item }) => item.wiki_refs.length));
-  const counts = new Map<string, number>();
-  const points = dated.map(({ item, year }) => {
-    const key = year + '/' + item.wiki_refs.length;
-    const rank = counts.get(key) ?? 0;
-    counts.set(key, rank + 1);
-    return { item, year, key, rank };
-  });
-  return <section className="kb-ex-chart">
-    <div className="kb-ex-results__head">
-      <h2>Where the results sit</h2>
-      <span className="kb-ex-results__legend"><i data-kept="true" />You have it<i />You don’t</span>
-    </div>
-    <div className="kb-ex-chart__line">
-      <div className="kb-ex-chart__plot">
-        {points.map(({ item, year, key, rank }) => {
-          const offset = (rank - ((counts.get(key) ?? 1) - 1) / 2) * 14;
-          const x = lo === hi ? 50 : (year - lo) * 90 / (hi - lo) + 5;
-          const caption = item.work.title + ' · ' + year + ' · ' + item.wiki_refs.length + ' wiki links';
-          return <button type="button" key={item.id} title={caption} aria-label={'Locate ' + caption} aria-pressed={current === item.id}
-            data-kept={Boolean(item.material_id)} onClick={() => select(item.id)}
-            style={{ bottom: 12 + item.wiki_refs.length / maximum * 76 + '%',
-              left: 'clamp(2%, calc(' + x + '% + ' + offset + 'px), 98%)' }} />;
+  const max = Math.max(1, ...library.map(m => m.links), ...rows.map(f => f.wiki_refs.length));
+  const undated = library.some(m => !m.year) || rows.some(f => !f.work.publication.year);
+  const x = (year:number | null) => year ? Math.max(P,Math.min(W-P,xOf(year))) : P;
+  return <section className="x-chart">
+    <div className="x-chart__h"><h2>Where the results sit</h2><span className="x-legend"><i className="lg-lib"/>You have it<i className="lg-find"/>You don’t</span></div>
+    <div className="x-chart__body">
+      <svg className="rd-svg" viewBox="0 0 640 230" role="img" aria-label="Your library and the results by year">
+        {grid}<line x1={xOf(1990)} x2={xOf(1990)} y1={P} y2={H-P} className="rd-cut"/>
+        {library.map(m => <circle key={m.id} cx={x(m.year)} cy={H-P-m.links/max*(H-2*P)*.78} r={2.4+m.links/max*2.4} className="rd-lib">
+          <title>{m.title} · {m.year ?? 'Undated'}</title></circle>)}
+        {rows.map(item => {
+          const year = item.work.publication.year;
+          const cx = x(year), cy = H-P-item.wiki_refs.length/max*(H-2*P);
+          return <g key={item.id} className={'rd-find'+(item.channel==='search'?' is-search':'')+(item.material_id?' is-added':'')+(current===item.id?' is-sel':'')}
+            role="button" tabIndex={0} aria-label={'Locate '+item.work.title} aria-pressed={current===item.id}
+            onClick={() => select(item.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(item.id);}}}>
+            <circle cx={cx} cy={cy} r="7"/><circle cx={cx} cy={cy} r="2.2" className="core"/><title>{item.work.title} · {year ?? 'Undated'}</title></g>;
         })}
-        {Array.from({ length: Math.min(5, hi - lo + 1) }, (_, index) => {
-          const year = lo + Math.round(index * (hi - lo) / Math.min(4, Math.max(1, hi - lo)));
-          return <span key={year}>{year}</span>;
-        })}
-      </div>
-      <p>Each paper is placed by its year. The higher it sits, the more of your wiki it touches. Rings are papers you haven’t added yet. Solid dots are in Materials. Click one to open it below.</p>
+        {[1885,1990,2006,2016,2026].map(year => <text key={year} x={xOf(year)} y={H-2} textAnchor="middle">{year===1885 && undated ? 'No year' : year}</text>)}
+      </svg>
+      <p className="x-chart__how">Each dot is a material in your library, placed by its year. The higher it sits, the more of your wiki it touches. Rings are papers you don’t have: a ring far from the dots is new ground, a ring among them fills in what you know. Click one to open it below.</p>
     </div>
   </section>;
 }
@@ -92,7 +84,34 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
   const all = state.value?.groups.flatMap((group) => group.findings) ?? [];
   const rows = all.filter((item) => item.state !== 'dismissed' && (filter === 'all'
     || (filter === 'search' ? item.channel === 'search' : item.wiki_refs.length > 0)));
-  const queries = [...new Set(searches.map((s) => s.query.trim()).filter(Boolean))].slice(0, 3);
+  const services = useOptionalServices();
+  const materials = services?.library.getState().materials ?? [];
+  const { state: pages } = useLoad(hidden || !services ? null : 'concepts', async () =>
+    services!.client.call('GET /kb/wiki/pages', {query:{kind:'concept'}}));
+  const [years, setYears] = useState(new Map<string,number>());
+  useEffect(() => {
+    if (!services || hidden) { return; }
+    let live = true;
+    const queue = [...materials];
+    const dates = new Map<string,number>();
+    async function readDates() {
+      while (live && queue.length) {
+        const m = queue.shift()!;
+        const publication = await services!.client.call('GET /kb/materials/{material_id}/publication', {path:{material_id:m.id}}).catch(() => null);
+        const year = publication?.publication.year;
+        if (year) { dates.set(m.id,year); }
+      }
+    }
+    void Promise.all(Array.from({length:4}, readDates)).then(()=>{ if(live){setYears(dates);} });
+    return () => {live=false;};
+  },[services, hidden, materials]);
+  const links = new Map<string,number>();
+  for (const p of pages.value ?? []) { for (const id of p.sources) {links.set(id, (links.get(id) ?? 0)+1);} }
+  const library = materials.map(m=>({id:m.id,title:m.title,year:years.get(m.id) ?? null,links:links.get(m.id) ?? 0}));
+  const suggestions = (pages.value ?? []).filter(p=>p.sources.length>0).sort((a,b)=>a.sources.length-b.sources.length)
+    .slice(0,Math.max(1,3-searches.length)).map(p=>({query:p.title,from:p.sources.length===1?'One source in «'+p.title+'»':'From your wiki'}));
+  const queries = [...new Set(searches.map((s) => s.query.trim()).filter(Boolean))].slice(0, 3-suggestions.length);
+  suggestions.push(...queries.map(query=>({query,from:'Recent search'})));
   const pending = all.filter((f) => f.importing || f.state === 'importing');
   const disabled = sending || state.load === 'loading';
   const completed = searches.filter((s) => s.state === 'done').map((s) => s.id).join(',');
@@ -129,7 +148,7 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
     const target = [...(host.current?.querySelectorAll<HTMLButtonElement>('[data-finding]') ?? [])]
       .find((button) => button.dataset.finding === id);
     target?.focus();
-    target?.scrollIntoView?.({ block: 'nearest' });
+    target?.closest('.x-row')?.scrollIntoView?.({ block: 'center' });
   };
   const add = (f: KbFinding) => void action(async (data) => {
     const added = await api.add_to_materials(f.id);
@@ -144,7 +163,7 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
     changed();
   });
 
-  return <div className="kb-ex-results" ref={host} onKeyDown={(event) => {
+  return <div style={{display:"contents"}} ref={host} onKeyDown={(event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || !rows.length) { return; }
     const index = rows.findIndex((f) => f.id === selection);
     const item = rows[index];
@@ -158,54 +177,65 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
     event.preventDefault();
     event.stopPropagation();
   }}>
-    {queries.length > 0 && <div className="kb-ex-results__try">
-      <span>Try</span>
-      {queries.map((query) => <button type="button" key={query} disabled={busy} onClick={() => run(query)}>
-        <strong>{query}</strong><small>Recent search</small>
+    {suggestions.length > 0 && <div className="x-try">
+      <span className="x-try__k">Try</span>
+      {suggestions.map(({query,from}) => <button className="x-try__b" type="button" key={from+query} disabled={busy} onClick={() => run(query)}>
+        <b>{query}</b><small>{from}</small>
       </button>)}
     </div>}
     {state.load === 'error' && <p role="alert">{state.error} <Button size="sm" onClick={reload}>Try again</Button></p>}
     {error && <p role="alert">{error} <Button size="sm" onClick={() => { setError(''); reload(); }}>Reload</Button></p>}
-    <ResultsChart rows={rows} current={selection} select={focus} />
-    {state.value && <section aria-label="Explore results">
-      <div className="kb-ex-results__head">
+    <ResultsChart library={library} rows={rows} current={selection} select={focus} />
+    {state.value && <section className="x-tri" aria-label="Explore results">
+      <div className="x-tri__bar">
         <h2>Results</h2>
-        {rows.length > 0 && <span className="kb-ex-results__keys">
+        {rows.length > 0 && <span className="x-keys">
           <kbd>J</kbd> <kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now
         </span>}
       </div>
-      {rows.length === 0 && <p className="kb-ex-muted">No papers waiting here. Search above or pick a topic below.</p>}
-      {rows.map((item) => {
+      {rows.length === 0 && <p className="kb-ex-muted">Nothing waiting. Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p>}
+      <div className="x-list" role="grid" aria-label="Papers to add">
+      {state.value.groups.map((group,index)=>{
+        return ['search','wiki'].map(kind=>{
+        const list = group.findings.filter(f=>rows.includes(f) && (kind==='search')===(f.channel==='search'));
+        if (!list.length) {return null;}
+        return <section className="x-grp" key={index+kind}>
+          <h3 className="x-grp__h">{group.task_title ? <>Because you searched <b>«{group.task_title}»</b></> : kind==='search'?'From searches':'Fills a gap in your wiki'}<span className="tnum">{list.length}</span></h3>
+          {list.map((item) => {
         const { work } = item;
         const active = selection === item.id;
         const address = item.read_url || (work.doi && 'https://doi.org/' + work.doi);
         const meta = [work.authors.slice(0, 3).join(', '), work.publication.year, work.venue].filter(Boolean).join(' · ');
-        return <article key={item.id} className="kb-ex-result" data-open={active}>
-          <div className="kb-ex-result__line">
-            <button type="button" data-finding={item.id} className="kb-ex-result__title" aria-expanded={active}
+        return <article key={item.id} className={'x-row'+(active?' is-open':'')+(item.material_id?' is-added':'')} role="row" aria-selected={active}>
+
+            <button type="button" data-finding={item.id} className="x-row__main" aria-expanded={active}
               onClick={() => select(active ? null : item.id)}>
-              <strong>{work.title}</strong>
-              <small>{meta}</small>
+              <span className="x-rel" aria-label={item.wiki_refs.length+' wiki links'}>{Array.from({length:5},(_,i)=><i key={i} className={i<item.wiki_refs.length?'on':''}/>)}</span>
+              <span className="x-row__t"><b>{work.title}</b>
+              <small>{meta}</small></span><span className="x-row__why">{item.reason}</span>
             </button>
-            {item.material_id ? <Button size="sm" onClick={() => item.material_id && openMaterial(item.material_id)}>In Materials</Button>
+            <span className="x-row__acts">{item.material_id ? <Button size="sm" onClick={() => item.material_id && openMaterial(item.material_id)}>In Materials</Button>
               : item.importing || item.state === 'importing' ? <span role="status">Importing…</span> : <>
                 <Button variant="fill" size="sm" disabled={disabled} onClick={() => add(item)}>Add</Button>
                 <Button size="sm" variant="quiet" disabled={disabled} onClick={() => skip(item)}>Not now</Button>
-              </>}
-          </div>
-          {active && <div className="kb-ex-result__detail">
-            <p><b>{FINDING_LABEL_TEXT[item.label]}</b> {item.new_line || item.reason}</p>
-            {work.abstract && work.abstract !== item.new_line && <p>{work.abstract}</p>}
-            {item.wiki_refs.length > 0 && <p>In your wiki: {item.wiki_refs.map((ref) => ref.title).join(' · ')}</p>}
+              </>}</span>
+          <div className="x-row__fold"><div ref={node=>{if(node){node.inert=!active;}}}><div className="x-detail">
+            <p className="x-short"><span>In short</span>{item.new_line || work.abstract || FINDING_LABEL_TEXT[item.label]}</p>
+            <p className="x-by">{meta}</p>
+            <div className="x-detail__acts">
+            {item.wiki_refs.length>0 && <span className="x-conn">Connects to</span>}
+            {item.wiki_refs.map(ref=><span key={ref.page_id} className="x-link"><span className="t">{ref.title}</span></span>)}
+            <span className="sp"/>
             <Button size="sm" disabled={disabled} onClick={() => void action(async () => {
               const result = await openDiscussion(api, item);
               discuss(result.chatId, result.material);
             })}>Ask about it</Button>
             {address && /^https?:\/\//i.test(address) &&
-              <a className="kb-ex-link" href={address} rel="noreferrer noopener" target="_blank">Open original</a>}
-          </div>}
+              <a className="btn line sm" href={address} rel="noreferrer noopener" target="_blank">Open original</a>}
+          </div></div></div></div>
         </article>;
       })}
+      </section>;});})}</div>
       {state.value.next_cursor && <Button size="sm" disabled={disabled} onClick={() => void action(async (data) => {
         if (data.next_cursor) { set(merge(data, await api.findings({ cursor: data.next_cursor, limit: 30 }))); }
       })}>More results</Button>}

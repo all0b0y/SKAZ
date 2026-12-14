@@ -1,3 +1,4 @@
+import { ExploreSearch } from './ExploreSearch';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useStore } from 'zustand';
@@ -271,14 +272,19 @@ export function ExploreSection({
   };
 
   return (
-    <main className="kb-ex" data-pane="explore" hidden={hidden} data-overview={!search}>
-      {!search && <header className="kb-ex-intro">
+    <main className={overview ? "pg" : "kb-ex"} data-pane="explore" hidden={hidden} data-overview={!search}>
+      <div className={overview ? 'pg-in x-pg' : undefined} style={overview ? undefined : {display:'contents'}}>
+      {overview && <>
+        <header className="pg-head"><h1 className="pg-title">Explore</h1>
+          <div className="pg-meta"><span>Papers you don’t have yet</span>{nav.counts && <span><b>{nav.counts.all}{nav.counts.more && '+'}</b> waiting</span>}</div>
+        </header>
+        <ExploreSearch query={query} change={setQuery} find={find} busy={busy} />
+      </>}
+      {!overview && !search && <header className="kb-ex-intro">
         <h1>Explore</h1>
-        {overview ? <p>Papers you don’t have yet
-          {nav.counts && <span><strong>{nav.counts.all}{nav.counts.more && '+'}</strong> waiting</span>}
-        </p> : <p>Pick a topic on the map to narrow your search.</p>}
+        <p>Pick a topic on the map to narrow your search.</p>
       </header>}
-      <form className="kb-ex-bar" data-results={results} onSubmit={find} role="search">
+      {!overview && <form className="kb-ex-bar" data-results={results} onSubmit={find} role="search">
         <div className="kb-ex-bar__field">
           <Icon name="search" size={results ? 18 : 14} />
           {!results && <span className="kb-ex-bar__scope" title={scopeLabel}>
@@ -300,7 +306,8 @@ export function ExploreSection({
         {weekly.waiting && <span className="kb-ex-bar__note">
           {weekly.waiting.count} waiting · <button type="button" className="kb-ex-link" disabled={busy} onClick={checkNovelty}>Check novelty</button>
         </span>}
-      </form>
+      </form>}
+      {overview && weekly.waiting && <button type="button" className="btn line sm" disabled={busy} onClick={checkNovelty}>Check novelty · {weekly.waiting.count} waiting</button>}
       {issue && <div className="kb-ex-stop kb-ex-stop--page" role="alert"><span>{issue}</span>
         {/settings/i.test(issue) && <button type="button" className="kb-ex-link" onClick={() => openSettings('search')}>Open Settings</button>}
       </div>}
@@ -308,7 +315,7 @@ export function ExploreSection({
         hidden={hidden} filter={nav.resultsFilter} searches={nav.searches} run={(words) => find(undefined, words)}
         busy={busy} discuss={discuss} openMaterial={(id) => openDocument({ type: 'material', id })}
         changed={() => { void store.getState().refresh(); void services?.library.getState().loadContent(); }} />}
-      {!search ? (
+      {!overview && (!search ? (
         <MapPage clients={clients} hidden={hidden} level={nav.level} selected={nav.selected} multi={nav.multi}
           searches={nav.searches} reloadKey={reloadKey} onLevel={(level, selected) => store.getState().goToLevel(level, selected)}
           onToggleMulti={(id) => store.getState().toggleMulti(id)} onClearMulti={() => store.getState().clearMulti()}
@@ -323,11 +330,12 @@ export function ExploreSection({
           onMoveMaterial={services ? moveMaterial : undefined} onCreateFolder={services ? createFolder : undefined}
           onChanged={() => void store.getState().refresh()} onDiscuss={discuss} onOpenDocument={openDocument}
           onOpenSettings={openSettings} toast={toast} />
-      )}
+      ))}
       {edit && <TopicDialog edit={edit} clients={clients} onClose={() => setEdit(null)} onSaved={(area, mode) => {
         if (mode === 'merge') { store.getState().goToLevel(area.has_children ? area.id : area.parent_id, area.id); }
         setReloadKey((k) => k + 1);
       }} />}
+      </div>
     </main>
   );
 }
