@@ -17,3 +17,8 @@ def utc_now() -> str:
 def utc_now_ms() -> str:
     """``utc_now`` with milliseconds: orders objects created within the same second (QA E7)."""
     return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def material_timestamp() -> str:
+    """A fast batch can publish several manifests in a millisecond, even with the library lock."""
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")

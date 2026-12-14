@@ -29,7 +29,7 @@ from ..errors import (
     NotFound,
     ProtectedItem,
 )
-from ..ids import new_id, utc_now, utc_now_ms
+from ..ids import material_timestamp, new_id, utc_now
 from ..markdown.page import PageDocument, render_page
 from ..markdown.source import (
     Fragment,
@@ -391,7 +391,7 @@ class Library:
             manifest = MaterialManifest(
                 id=new_id("mat"), kind=kind, status=status, title=clean, folder=folder.id, origin=origin,
                 languages=list(languages), fragments=[FragmentMeta.of(item) for item in numbered],
-                created_at=utc_now_ms(),
+                created_at=material_timestamp(),
             )
             source = render_source(manifest.id, kind, numbered).encode()
             manifest = _with_extra(manifest, {SOURCE_SIZE_KEY: len(source)})
