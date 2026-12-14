@@ -289,7 +289,6 @@
 .m50p__empty b { display: block; color: var(--kb-text); font-size: 15px; margin-bottom: 4px; }
 .m50p__art { margin: 0 auto 14px; }
 .m50pg { max-width: 1080px; }
-.mt-row[aria-selected=true] { background: color-mix(in oklab, var(--kb-accent) 8%, transparent); box-shadow: inset 2px 0 0 var(--kb-accent); }
 .mt-row { cursor: default; }
 .m50-none { padding: 26px 12px; color: var(--kb-muted); font-size: 13px; }
 .m50t { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; }

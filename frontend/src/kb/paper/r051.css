@@ -15,7 +15,6 @@
    «card»: a rounded card, and the dividers next to it fade so no straight line crosses a round shape. */
 .tbl td { transition: background-color 100ms, border-top-color 140ms; }
 .tbl tr.row:hover td:first-child, .tbl tr.row:hover td:last-child { border-radius: 0; }
-.mt-row[aria-selected=true] { background: none; box-shadow: none; }
 .tbl tr.row[aria-selected=true] td, .tbl tr.row[aria-selected=true]:hover td { background: color-mix(in oklab, var(--kb-accent) 10%, var(--kb-pane)); }
 .tbl tr.row:focus-visible { outline: none; }
 .tbl tr.row:focus-visible td { box-shadow: inset 0 2px 0 -0px transparent; background: color-mix(in oklab, var(--kb-accent) 6%, var(--kb-pane)); }

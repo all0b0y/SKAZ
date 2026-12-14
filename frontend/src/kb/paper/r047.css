@@ -262,9 +262,7 @@ html[data-measure=wide] { --kb-measure: 76ch; }
 .pop.rdr-pp { padding: 6px; }
 .rdr-pp--toc { width: 340px; }
 .rdr-pp--toc .rdr-toc { display: grid; gap: 1px; }
-.rdr-pp--toc .rdr-toc button { padding: 8px 10px; box-shadow: none; }
-.rdr-pp--toc .rdr-toc button[aria-current] { box-shadow: none; }
-.rdr-pp--toc .rdr-toc button[aria-current] .t::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 8px 2px -2px; border-radius: 50%; background: var(--kb-text); }
+.rdr-pp--toc .rdr-toc button { padding: 8px 10px; }
 .rdr-pp--aa { width: 290px; padding: 6px 14px; }
 .rdr-aa-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; }
 .rdr-aa-row + .rdr-aa-row { box-shadow: inset 0 1px 0 var(--kb-line); }

@@ -63,8 +63,8 @@ html[data-idle] .kb-app *, html[data-idle] .kb-app *::before, html[data-idle] .k
 .mt-name { text-align: left; }
 .mt-kind { position: relative; }
 .mt-kind [data-sel-box] { position: absolute; opacity: 0; }
-.mt-row:is(:hover,[aria-selected=true]) .mt-kind [data-sel-box] { opacity: 1; }
-.mt-row:is(:hover,[aria-selected=true]) .mt-kind:has([data-sel-box]) > svg { visibility: hidden; }
+[data-selecting] .mt-row:is(:hover,[aria-selected=true]) .mt-kind [data-sel-box] { opacity: 1; }
+[data-selecting] .mt-row:is(:hover,[aria-selected=true]) .mt-kind:has([data-sel-box]) > svg { visibility: hidden; }
 .m50s__it > [role=gridcell] { display: grid; min-width: 0; gap: 4px; }
 
 .intake-body { overflow-y: auto; min-height: 0; }

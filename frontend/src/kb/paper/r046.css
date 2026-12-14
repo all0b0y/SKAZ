@@ -120,10 +120,9 @@
 .rdr-sec h3 { display: flex; justify-content: space-between; margin-bottom: 8px; color: var(--kb-muted); font-size: 12px; font-weight: 650; }
 .rdr-sec h3 span { color: var(--kb-text); }
 .rdr-toc { margin: 0; padding: 0; list-style: none; }
-.rdr-toc button { width: 100%; display: flex; align-items: baseline; gap: 10px; padding: 5px 8px 5px 12px; border-radius: 8px; color: var(--kb-muted-strong); font-size: 13px; text-align: left;
-  box-shadow: inset 1px 0 0 var(--kb-line); }
-.rdr-toc button:hover:not(:disabled) { color: var(--kb-text); background: var(--kb-hover); }
-.rdr-toc button[aria-current] { color: var(--kb-text); font-weight: 620; box-shadow: inset 2px 0 0 var(--kb-text); }
+.rdr-toc button { width: 100%; display: flex; align-items: baseline; gap: 10px; padding: 5px 8px 5px 12px; border-radius: 8px; color: var(--kb-muted-strong); font-size: 13px; text-align: left; }
+.rdr-toc button:where(:hover:not(:disabled)) { color: var(--kb-text); background: var(--kb-hover); }
+.rdr-toc button[aria-current]:not([aria-current=false]) { color: var(--kb-text); font-weight: 620; background: var(--kb-press); }
 .rdr-toc button:disabled { color: var(--kb-muted); cursor: default; }
 .rdr-toc .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .rdr-toc .m { flex: none; color: var(--kb-muted); font-size: 11.5px; }
