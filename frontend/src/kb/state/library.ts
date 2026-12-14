@@ -10,7 +10,12 @@ export type Load = 'idle' | 'loading' | 'ready' | 'error';
 /** Result of a user action: success, or the backend's reason to show next to the control. */
 export type ActionResult<T = void> = { ok: true; value: T } | { ok: false; error: string };
 
+export type CatalogStatus = 'all' | 'processing' | 'attention' | 'failed';
+
 export interface LibraryData {
+  catalogStatus: CatalogStatus;
+  catalogFolder: string;
+  catalogSearch: string;
   /** `/kb/library` — null until the first answer. */
   library: KbLibrary | null;
   libraryLoad: Load;
@@ -122,6 +127,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
       libraryError: null,
       folders: [],
       folderTotal: 0, materialTotal: 0,
+      catalogStatus: 'all', catalogFolder: '', catalogSearch: '',
       materials: [],
       contentLoad: 'idle',
       contentError: null,
@@ -228,6 +234,7 @@ export function createLibraryStore(client: KbClient, options: LibraryOptions = {
           await client.deleteFolder(id);
           set({
             folders: get().folders.filter((f) => f.id !== id),
+            ...(get().catalogFolder === id && { catalogFolder: '' }),
             ...(get().openFolderId === id && { openFolderId: null, folderMaterials: [] }),
           });
           await get().loadContent();

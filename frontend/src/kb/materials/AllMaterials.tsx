@@ -6,11 +6,13 @@ import { KIND_ICON, KIND_LABEL } from '../library/materialMeta';
 import { useFolderTone } from '../document/parts';
 import { errorText } from '../api/client';
 import { useInterval, useLoad } from '../document/useLoad';
-import { useLibrary, useServices, useUi } from '../state/context';
+import { useLibrary, usePrefs, useServices, useUi } from '../state/context';
 import { SelectAllBox, SelectionCheckbox, SelectionHeader, SelectionHeaderProvider } from '../ui/listSelection';
 import { useMaterialSelection } from './materialBatch';
 import { StippleStrip } from '../fx/stipple';
-import { useSpotlight } from '../fx/spotlight';
+import { MaterialCover, MaterialDetails } from './MaterialDetails';
+import { catalogPage } from './catalogPage';
+import './catalog.css';
 import { HalftoneArt } from '../fx/halftone/HalftoneArt';
 import { AddToWiki } from '../material/AddToWiki';
 import { ExploreReminder } from './ExploreReminder';
@@ -22,18 +24,20 @@ import type { YearWindow } from './publicationWindow';
 import { enginePauseText } from '../material/enginePause';
 import { PAGE_SIZE, PageControls, useCursorPage } from '../ui/cursorPage';
 
-type TypeFilter = 'all' | 'recordings' | 'documents' | 'images' | 'links' | 'text';
+type TypeFilter = 'all' | 'pdf' | 'book' | 'recordings' | 'documents' | 'images' | 'links' | 'text';
 type Sort = 'newest' | 'oldest' | 'name';
 type Layout = 'table' | 'cards';
 
 
 const TYPE_OPTIONS: ReadonlyArray<{ value: TypeFilter; label: string }> = [
   { value: 'all', label: 'All' },
-  { value: 'recordings', label: 'Recordings' },
+  { value: 'pdf', label: 'PDF' },
+  { value: 'book', label: 'Books' },
+  { value: 'links', label: 'Web' },
+  { value: 'recordings', label: 'Talks' },
+  { value: 'text', label: 'Notes' },
   { value: 'documents', label: 'Documents' },
   { value: 'images', label: 'Images' },
-  { value: 'links', label: 'Links' },
-  { value: 'text', label: 'Text' },
 ];
 
 const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -80,7 +84,7 @@ export function WikiCell({ material, enginePause }: { material: KbMaterialSummar
 
 /** "All materials" over the centre (v11, decision 25): table by default, cards on demand. */
 export function AllMaterials({ hidden }: { hidden: boolean }) {
-  const { client } = useServices();
+  const { client, prefs, library } = useServices();
   const folders = useLibrary((s) => s.folders);
   const libraryCount = useLibrary((s) => s.materialTotal);
   const revision = useLibrary((s) => s.revision);
@@ -89,31 +93,42 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   const openedId = useUi((s) => s.docMaterialId);
   const setAddOpen = useUi((s) => s.setAddMaterialOpen);
   const tone = useFolderTone();
-  // SpotlightCard (stage 6): the cards layout's tiles are card surfaces; the table rows are not.
-  const spotlight = useSpotlight();
   const [type, setType] = useState<TypeFilter>('all');
-  const [folderId, setFolderId] = useState('');
+  const folderId = useLibrary((s) => s.catalogFolder);
   const [sort, setSort] = useState<Sort>('newest');
-  const [layout, setLayout] = useState<Layout>('table');
+  const layout = usePrefs((s) => s.materialView);
+  const status = useLibrary((s) => s.catalogStatus);
+  const search = useLibrary((s) => s.catalogSearch.trim().toLocaleLowerCase());
+  const activeSearch = () => {
+    const state = library.getState();
+    return state.catalogStatus === status && state.catalogFolder === folderId
+      && state.catalogSearch.trim().toLocaleLowerCase() === search;
+  };
+  const [selected, pick] = useState<string | null>(null);
   // N7-5: publication window ("Looking at 2024–2026"); materials with an unknown date are listed apart.
   const [pubWindow, setPubWindow] = useState<YearWindow | null>(null);
   const root = useLibrary((s) => s.library?.root);
   const dates = usePublicationIndex(pubWindow && !hidden ? JSON.stringify([root, revision]) : null);
   const enabled = !hidden && (!pubWindow || dates.state?.load === 'ready');
-  const scope = JSON.stringify([root, type, folderId, sort, pubWindow]);
-  const filters = { group: type, folder_id: folderId || undefined, order: sort };
+  const scope = JSON.stringify([root, type, folderId, status, search, sort, pubWindow]);
+  const subtype = type === 'pdf' || type === 'book';
+  const filters = { ...(subtype ? { kind: type } : { group: type }), folder_id: folderId || undefined, order: sort };
   const years = pubWindow && { year_from: pubWindow.from, year_to: pubWindow.to };
   const cursorOf = (m: KbMaterialSummary) => ({ after_key: sort === 'name' ? m.title : m.created_at, after_id: m.id });
-  const page = useCursorPage(scope, revision, enabled, (cursor, limit) => client.materialPage({
+  const page = useCursorPage(scope, revision, enabled, (cursor, limit) => catalogPage(client, status, search, activeSearch, {
     ...filters, ...cursor, limit, ...(years && { ...years, date_section: 'known' }),
   }), cursorOf);
-  const unknown = useCursorPage(scope, revision, enabled && !!years, (cursor, limit) => client.materialPage({
+  const unknown = useCursorPage(scope, revision, enabled && !!years, (cursor, limit) => catalogPage(client, status, search, activeSearch, {
     ...filters, ...years, ...cursor, limit, date_section: 'unknown',
   }), cursorOf);
-  const counts = useLoad(enabled && years ? JSON.stringify([scope, revision]) : null,
+  const counts = useLoad(enabled && years && !subtype && !search && status === 'all' ? JSON.stringify([scope, revision]) : null,
     async () => years ? client.call('GET /kb/materials/publication-counts', { query: { ...filters, ...years } }) : null);
   const gone = useLibrary((s) => s.gone);
   const rows = useMemo(() => enabled ? page.rows.filter((m) => !gone.includes(m.id)) : [], [page.rows, enabled, gone]);
+  const selectedRow = rows.find((m) => m.id === selected);
+  const choose = (id: string, detail: number) => {
+    if (detail === 2) { pick(null); openDocument({ type: 'material', id }); } else { pick(id); }
+  };
   const pausedIds = rows.filter((m) => m.wiki_state === 'queued' || m.wiki_state === 'paused').map((m) => m.id);
   const jobs = useLoad(pausedIds.length ? JSON.stringify([root, revision, pausedIds]) : null, async () =>
     (await Promise.all(pausedIds.map((id) => client.call('GET /kb/jobs', { query: { material_id: id } }).catch(() => [])))).flat());
@@ -154,8 +169,14 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
   return (
     <SelectionHeaderProvider>
     <section className="kb-center kb-allmat" data-selection-surface="" data-pane="materials" aria-label="All materials" hidden={hidden}>
-      <SelectionHeader className="kb-head" heading={<h1 className="kb-head__title kb-allmat__title">All materials</h1>}>
-        <span className="kb-muted kb-allmat__count">{libraryCount || rows.length}</span>
+      <div className="kb-catalog">
+      <SelectionHeader className="kb-head" heading={<div className="kb-catalog__heading">
+        <h1 className="kb-head__title kb-allmat__title">{folders.find((f) => f.id === folderId)?.name || 'All materials'}</h1>
+        <p className="kb-muted kb-allmat__count">{libraryCount || rows.length} materials
+          {page.loaded && !page.hasNext && page.number === 1 && !years && !folderId && !search && status === 'all' && type === 'all'
+            && ' · ' + rows.filter((row) => row.status === 'ready').length + ' ready'}
+        </p>
+      </div>}>
         <span className="kb-head__spacer" />
         {(failedCount > 0 || libraryCount > PAGE_SIZE) && (
           <Button size="sm" icon="retry" busy={retrying} onClick={() => void retryFailed()}
@@ -169,13 +190,29 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
       <div className="kb-allmat__body" {...sel.listProps}>
         <div className="kb-amf">
           <Segmented label="Type" size="sm" value={type} options={TYPE_OPTIONS} onChange={setType} />
+          <Segmented<Layout> label="View" size="sm" value={layout} onChange={(materialView) => prefs.getState().set({ materialView })} options={[
+            { value: 'table', label: <span title="List"><Icon name="table" size={14} /></span>, name: 'Table' },
+            { value: 'cards', label: <span title="Shelf"><Icon name="cards" size={14} /></span>, name: 'Cards' },
+          ]} />
+          <label className="kb-select kb-select--sm">
+            <select aria-label="Status" value={status} onChange={(e) => {
+              const value = e.currentTarget.value;
+              if (value === 'processing' || value === 'attention' || value === 'failed' || value === 'all') { library.setState({ catalogStatus: value }); }
+            }}>
+              <option value="all">All statuses</option>
+              <option value="processing">Processing</option>
+              <option value="attention">Needs a look</option>
+              <option value="failed">Failed</option>
+            </select>
+            <Icon name="chevronDown" size={12} className="kb-select__chev" />
+          </label>
           <DateFilter window={pubWindow} onChange={setPubWindow} />
           {/* N3 moved here from Explore (EX3); in the filter row it wraps instead of crowding the header. */}
           <OlderMaterials />
           <span className="kb-head__spacer" />
           <label className="kb-select kb-select--sm">
             <span className="kb-visually-hidden">Folder</span>
-            <FolderSelect value={folderId} onValue={setFolderId} aria-label="Folder" initialLabel="Folder: all" />
+            <FolderSelect value={folderId} onValue={(catalogFolder) => library.setState({ catalogFolder })} aria-label="Folder" initialLabel="Folder: all" />
             <Icon name="chevronDown" size={12} className="kb-select__chev" />
           </label>
           <label className="kb-select kb-select--sm">
@@ -184,16 +221,12 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
               const next = e.target.value;
               if (next === 'newest' || next === 'oldest' || next === 'name') { setSort(next); }
             }} aria-label="Sort">
-              <option value="newest">Newest first</option>
+              <option value="newest">Recently added</option>
               <option value="oldest">Oldest first</option>
-              <option value="name">By name</option>
+              <option value="name">Title</option>
             </select>
             <Icon name="chevronDown" size={12} className="kb-select__chev" />
           </label>
-          <Segmented label="View" size="sm" value={layout} onChange={setLayout} options={[
-            { value: 'table', label: <Icon name="table" size={14} />, name: 'Table' },
-            { value: 'cards', label: <Icon name="cards" size={14} />, name: 'Cards' },
-          ]} />
         </div>
         <ExploreReminder active={!hidden} />
         {folderId === 'fld-explore' && <p className="kb-side__note kb-muted">Papers you add from Explore land here, apart from your folders.</p>}
@@ -222,17 +255,18 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
             </thead>
             <tbody>
               {rows.map((m) => (
-                <tr key={m.id} className={openedId === m.id ? 'is-current' : undefined} {...sel.rowProps(m.id)} {...dragProps(m)}
-                  onClick={() => openDocument({ type: 'material', id: m.id })}>
+                <tr key={m.id} className={(selectedRow?.id ?? openedId) === m.id ? 'is-current' : undefined} {...sel.rowProps(m.id)} {...dragProps(m)}
+                  onClick={(e) => choose(m.id, e.detail)}>
                   {/* Own column, as in mockup lib-v1: the box never shares a cell with the type icon. */}
                   <td className="kb-amt__sel"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} /></td>
                   <td className="kb-amt__type">
                     <Icon name={KIND_ICON[m.kind]} size={15} label={KIND_LABEL[m.kind]} />
                   </td>
                   <td className="kb-amt__name">
-                    <button type="button" className="kb-amt__open" onClick={(e) => { e.stopPropagation(); openDocument({ type: 'material', id: m.id }); }}>
+                    <button type="button" className="kb-amt__open" onClick={(e) => { e.stopPropagation(); choose(m.id, e.detail); }}>
                       {m.title}
                     </button>
+                    <span className="kb-catalog__by">{KIND_LABEL[m.kind]}{m.fragment_count > 0 && ' · ' + m.fragment_count + (m.fragment_count === 1 ? ' passage' : ' passages')}</span>
                   </td>
                   <td className="kb-amt__folder-col"><span className="kb-amt__folder"><span className="kb-fdot" style={{ background: tone(m.folder_id) ?? 'var(--kb-line)' }} aria-hidden="true" /><span className="kb-amt__cell">{folderName(m)}</span></span></td>
                   <td className="kb-amt__added kb-muted"><span className="kb-amt__cell">{addedLabel(m.created_at)}</span></td>
@@ -259,24 +293,33 @@ export function AllMaterials({ hidden }: { hidden: boolean }) {
           </section>
         )}
         {rows.length > 0 && layout === 'cards' && (
-          <ul className="kb-amg" aria-label="Materials" {...sel.gridProps} {...spotlight}>
+          <ul className="kb-amg kb-shelf" aria-label="Materials" {...sel.gridProps}>
             {rows.map((m) => (
               <li key={m.id} {...sel.rowProps(m.id)} {...dragProps(m)}>
                 <div role="gridcell">
-                <button type="button" className={`kb-amc kb-spot${openedId === m.id ? ' is-current' : ''}`} onClick={() => openDocument({ type: 'material', id: m.id })}>
+                <button type="button" className={'kb-amc' + ((selectedRow?.id ?? openedId) === m.id ? ' is-current' : '')} onClick={(event) => choose(m.id, event.detail)}>
+                  <MaterialCover material={m} />
                   <span className="kb-amc__top"><SelectionCheckbox checked={sel.selected.has(m.id)} reason={sel.reasonOf(m.id)} /><Icon name={KIND_ICON[m.kind]} size={16} label={KIND_LABEL[m.kind]} /><span className="kb-head__spacer" /><WikiCell material={m} enginePause={enginePauses.get(m.id)} /></span>
                   <span className="kb-amc__title">{m.title}</span>
                   <span className="kb-amc__meta"><span className="kb-fdot" style={{ background: tone(m.folder_id) ?? 'var(--kb-line)' }} aria-hidden="true" />{folderName(m)}</span>
-                  <span className="kb-amc__meta kb-muted">{addedLabel(m.created_at)}</span>
+
                 </button>
                 {m.folder_id === 'fld-explore' && m.wiki_state === 'not_in_wiki' && m.status === 'ready' && <AddToWiki materialId={m.id} onAdded={reload} />}
                 </div>
               </li>
             ))}
+            <li className="kb-shelf__add">
+              <button type="button" aria-label="Add material" onClick={() => setAddOpen(true)}>
+                <Icon name="plus" /><b>Add</b><span>Drop files or paste a link</span>
+              </button>
+            </li>
           </ul>
         )}
         {enabled && <PageControls label="Catalog" page={page} />}
       </div>
+      </div>
+      {!hidden && <MaterialDetails key={selectedRow?.id} selected={selectedRow} count={libraryCount}
+        close={() => pick(null)} open={(id) => choose(id, 2)} />}
     </section>
     </SelectionHeaderProvider>
   );

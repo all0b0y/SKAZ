@@ -148,6 +148,9 @@ function Overview() {
   const [creating, setCreating] = useState(false);
   const showCenter = useUi((s) => s.showCenter);
   const allOpen = useUi((s) => s.center === 'materials');
+  const filter = useLibrary((s) => s.catalogStatus);
+  const search = useLibrary((s) => s.catalogSearch);
+  const scope = useLibrary((s) => s.catalogFolder);
   const host = useRef<HTMLDivElement | null>(null);
   // AnimatedList (stage 6): the rows enter once, on the first load; a material or folder added later fades in alone.
   useListEntrance('materials', host, contentLoad === 'ready' || contentLoad === 'error',
@@ -172,6 +175,10 @@ function Overview() {
         </div>
       )}
 
+      {allOpen && <div className="kb-side__pad">
+        <input type="search" className="kb-catalog__search" aria-label="Search materials" placeholder="Search materials"
+          value={search} onChange={(event) => store.setState({ catalogSearch: event.currentTarget.value })} />
+      </div>}
       <h3 className="kb-subhead" id="kb-recent" data-entrance="">Recent</h3>
       {materials.length === 0 && contentLoad === 'loading' && <p className="kb-side__note" data-entrance="">Loading…</p>}
       {materials.length === 0 && contentLoad !== 'loading' && (
@@ -206,15 +213,31 @@ function Overview() {
         />
       )}
       <button type="button" className={`kb-row kb-row--all${allOpen ? ' is-current' : ''}`} data-testid="all-materials" data-entrance=""
-        aria-current={allOpen ? 'true' : undefined} onClick={() => showCenter(allOpen ? 'chat' : 'materials')}>
+        aria-current={allOpen && !scope && filter === 'all' ? 'true' : undefined} onClick={() => {
+          store.setState({ catalogFolder: '', catalogStatus: 'all', catalogSearch: '' });
+          showCenter(allOpen && !scope && !search && filter === 'all' ? 'chat' : 'materials');
+        }}>
         <span className="kb-row__text">All materials · {total}</span>
       </button>
+      <h3 className="kb-subhead">Status</h3>
+      {([['processing', 'Processing'], ['attention', 'Needs a look'], ['failed', 'Failed']] as const).map(([key, title]) => (
+        <button key={key} type="button" className={'kb-row' + (allOpen && filter === key ? ' is-current' : '')}
+          aria-pressed={allOpen && filter === key}
+          onClick={() => {
+            store.setState({ catalogStatus: allOpen && filter === key ? 'all' : key });
+            showCenter('materials');
+          }}>
+          <span className="kb-row__text">{title}</span>
+        </button>
+      ))}
     </div>
   );
 }
 
 function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: string; materialsHere: boolean }) {
   const { bridge, chats, composer, library: store, ui } = useServices();
+  const catalog = useUi((s) => s.center === 'materials');
+  const current = useLibrary((s) => s.catalogFolder === folder.id);
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -250,7 +273,11 @@ function FolderRow({ folder, tone, materialsHere }: { folder: KbFolder; tone?: s
   return (
     <li className="kb-folder" data-entrance={`folder:${folder.id}`}>
       <div className="kb-folder__line">
-        <button type="button" className={`kb-row kb-row--folder${drop.className}`} onClick={() => void store.getState().openFolder(folder.id)}
+        <button type="button" className={`kb-row kb-row--folder${drop.className}`} aria-current={catalog && current ? 'true' : undefined}
+          onClick={() => {
+            if (catalog) { store.setState({ catalogFolder: current ? '' : folder.id }); }
+            else { void store.getState().openFolder(folder.id); }
+          }}
           title={drop.reason ?? undefined} {...drop.handlers}>
           <Icon name={folder.system ? 'inbox' : 'folder'} size={16} className="kb-row__icon" />
           <span className="kb-row__text">{folder.name}</span>

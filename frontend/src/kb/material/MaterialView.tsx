@@ -65,7 +65,7 @@ function durationOf(material: KbMaterial): number | null {
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 /** How big the material is: duration of speech, pages of a PDF, dimensions/size of an image, words of a text. */
-function sizeOf(material: KbMaterial): string | null {
+export function sizeOf(material: KbMaterial): string | null {
   if (SPEECH.has(material.kind)) {
     const d = durationOf(material);
     return d !== null ? formatTime(d) : null;

@@ -42,6 +42,7 @@ export interface Prefs {
   textSize: TextSize;
   chatTextSize: TextSize;
   section: Section;
+  materialView: 'table' | 'cards';
   sideOpen: boolean;
   sideWidth: number;
   rightWidth: number;
@@ -65,6 +66,7 @@ export const DEFAULT_PREFS: Prefs = {
   textSize: 'm',
   chatTextSize: 'm',
   section: 'chats',
+  materialView: 'table',
   sideOpen: true,
   sideWidth: SIDE_DEFAULT,
   rightWidth: RIGHT_DEFAULT,
@@ -112,6 +114,7 @@ export function readPrefs(storage: Pick<Storage, 'getItem'> | null): Prefs {
     textSize: oneOf(('textSize' in data ? data.textSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.textSize),
     chatTextSize: oneOf(('chatTextSize' in data ? data.chatTextSize : undefined), ['s', 'm', 'l'] as const, DEFAULT_PREFS.chatTextSize),
     section: oneOf(('section' in data ? data.section : undefined), ['chats', 'materials', 'wiki', 'explore', 'study', 'graph', 'notifications'] as const, DEFAULT_PREFS.section),
+    materialView: oneOf('materialView' in data ? data.materialView : undefined, ['table', 'cards'] as const, DEFAULT_PREFS.materialView),
     sideOpen: typeof sideOpen === 'boolean' ? sideOpen : DEFAULT_PREFS.sideOpen,
     readerFont: 'readerFont' in data && data.readerFont === 'sans' ? 'sans' : 'serif',
     readerMeasure: oneOf('readerMeasure' in data ? data.readerMeasure : null, ['narrow', 'medium', 'wide'] as const, 'medium'),
@@ -155,6 +158,7 @@ export function createPrefsStore(storage: Storage | null): PrefsStore {
     const data: Prefs = {
       readerFont: state.readerFont, readerMeasure: state.readerMeasure, readerView: state.readerView,
       readerSize: state.readerSize, readerZoom: state.readerZoom,
+      materialView: state.materialView,
       theme: state.theme, textSize: state.textSize, chatTextSize: state.chatTextSize, section: state.section, sideOpen: state.sideOpen,
       sideWidth: state.sideWidth, rightWidth: state.rightWidth, exploreListWidth: state.exploreListWidth,
       onboardingDone: state.onboardingDone, wikiOpen: state.wikiOpen,
