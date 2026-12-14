@@ -27,6 +27,20 @@ async function closeReader(user: ReturnType<typeof userEvent.setup>) {
   expect(screen.queryByRole('complementary', { name: 'Document' })).toBeNull();
 }
 
+it('[feature:chat.tabs] steps through the current chat’s cited passages and returns to the opening source', async () => {
+  const user = userEvent.setup();
+  renderKb({ world: chatWorld() });
+  await user.click(await screen.findByRole('button', { name: /Why is there a logarithm/ }));
+  const source = (await chat().findAllByRole('button', { name: sourceName }))[0]!;
+  await openFromChat(user, source);
+  await user.click(reader().getByRole('button', { name: 'Next source' }));
+  await reader().findByRole('heading', { name: 'Lecture 8 — entropy' });
+  await user.click(reader().getByRole('button', { name: 'Previous source' }));
+  await reader().findByRole('heading', { name: 'Lecture 5 — classifiers' });
+  await closeReader(user);
+  expect(source).toHaveFocus();
+});
+
 it('[feature:chat.copy] copies the answer or exact source quote and hands it to the normal message field', async () => {
   const user = userEvent.setup();
   const { fake } = renderKb({ world: chatWorld() });

@@ -1004,6 +1004,10 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               <button type="button" className="kb-iconbtn kb-iconbtn--md" aria-label="Dictate" aria-disabled="true"><Icon name="mic" size={16} /></button>
             </Tooltip>
           ))}
+          {!nativeThread && queueWhileWorking && canSend && chatId && streaming && !isLocal(streaming.id) &&
+            <IconButton icon="stop" label="Stop the answer" onClick={() => {
+              void chats.getState().stop(chatId, streaming.id).then((result) => { if (!result.ok) { setError(result.error); } });
+            }} />}
           {!showMic && (stopMessage && chatId ? (
             <Tooltip text="Stop the answer" placement="top">
               <button type="button" className="kb-send is-stop" aria-label="Stop the answer"

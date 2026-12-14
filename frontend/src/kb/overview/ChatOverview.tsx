@@ -21,7 +21,7 @@ type Tab = 'links' | 'used' | 'created';
 export function jumpToMessage(messageId: string): boolean {
   const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
   if (!el) { return false; }
-  el.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  el.scrollIntoView?.({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   // Q1 n78 L-4: the keyboard follows the jump (the message takes focus without a second scroll).
   if (!el.hasAttribute('tabindex')) { el.setAttribute('tabindex', '-1'); }
   el.focus({ preventScroll: true });
@@ -46,12 +46,14 @@ export function ChatOverview({ chatId }: { chatId: string }) {
   return (
     <div className="kb-ov" role="region" aria-label="Chat overview">
       <header className="kb-head kb-head--doc">
-        <span className="kb-doc__type"><Icon name="chats" size={14} /><span>Chat overview</span></span>
+        <span className="kb-doc__type">Chat overview</span>
         <span className="kb-head__spacer" />
         <IconButton icon="close" label="Close the overview" onClick={close} />
       </header>
+      <div className="kb-ov__name">{chat?.title}</div>
       <div className="kb-ov__line">
-        {rules?.sources_only ? <b><Icon name="shield" size={12} /> Only these · {rules.sources.length}</b>
+        <b>Focus</b>
+        {rules?.sources_only ? <b>Only these · {rules.sources.length}</b>
           : rules?.excluded.length ? <span>All sources · <b>{rules.excluded.length} excluded</b></span>
             : <span>Sources as in Settings</span>}
         <button type="button" className="kb-ov__edit" onClick={() => openSearchPanel(chatId)}>Edit</button>
@@ -68,7 +70,7 @@ export function ChatOverview({ chatId }: { chatId: string }) {
         setTab(nextTab);
         document.getElementById(`kb-ov-${nextTab}`)?.focus();
       }}>
-        {([['links', 'Links', data.links], ['used', 'Used', used], ['created', 'Created', created]] as const).map(([id, label, count]) => (
+        {([['links', 'Linked', data.links], ['used', 'Used sources', used], ['created', 'Created here', created]] as const).map(([id, label, count]) => (
           <button key={id} type="button" role="tab" className="kb-ov__tab" aria-selected={tab === id} id={`kb-ov-${id}`}
             tabIndex={tab === id ? 0 : -1} aria-controls={tab === id ? `kb-ov-${id}-panel` : undefined} onClick={() => setTab(id)}>
             {label}<span className="kb-ov__count">{count}</span>

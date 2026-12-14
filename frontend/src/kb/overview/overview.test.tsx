@@ -99,7 +99,7 @@ function world(): FakeWorld {
 }
 
 describe('Chat overview in the right panel (N8)', () => {
-  it('opens from the chat header with Links · Used · Created; Exclude from this chat goes to the chat’s sources', async () => {
+  it('[feature:chat.tabs] opens from the chat header with Links · Used · Created; Exclude from this chat goes to the chat’s sources', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: world() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Wiki trust overview/ }));
@@ -108,7 +108,7 @@ describe('Chat overview in the right panel (N8)', () => {
     const panel = await screen.findByRole('region', { name: 'Chat overview' });
     expect(panel).toHaveTextContent('Sources as in Settings');
     const tabs = within(panel).getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['Links4', 'Used4', 'Created3']);
+    expect(tabs).toEqual(['Linked4', 'Used sources4', 'Created here3']);
     const search = within(panel).getByRole('region', { name: 'From search «wiki trustworthiness staleness»' });
     expect(search).toHaveTextContent('Keeping a large wiki trustworthy· arxiv.org');
     expect(search).toHaveTextContent('used in answer');
@@ -135,12 +135,12 @@ describe('Chat overview in the right panel (N8)', () => {
     // Q1 n78 L-4: a tablist the keyboard can walk (arrows, Home/End), one tab in the Tab order.
     const created = within(panel).getByRole('tab', { name: /Created/ });
     expect(created).toHaveAttribute('tabindex', '0');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).toHaveAttribute('tabindex', '-1');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).not.toHaveAttribute('aria-controls');
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).toHaveAttribute('tabindex', '-1');
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).not.toHaveAttribute('aria-controls');
     created.focus();
     await user.keyboard('{ArrowRight}');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).toHaveAttribute('aria-selected', 'true');
-    expect(within(panel).getByRole('tab', { name: /Links/ })).toHaveFocus();
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(panel).getByRole('tab', { name: /Linked/ })).toHaveFocus();
     await user.keyboard('{End}');
     expect(within(panel).getByRole('tab', { name: /Created/ })).toHaveFocus();
     await user.keyboard('{ArrowLeft}');

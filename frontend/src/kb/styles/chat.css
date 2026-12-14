@@ -58,6 +58,20 @@
 .kb-chat-export small { display: block; color: var(--kb-muted); font-size: var(--t-sm); }
 
 /* ---- Centre: chat ---- */
+.kb-chat-hero {
+  width: min(calc(100% - 44px), 48rem);
+  margin: 24px auto 0;
+  color: var(--kb-muted);
+  font-size: var(--t-sm);
+}
+.kb-chat-hero > div {
+  color: var(--kb-text);
+  font: 700 clamp(26px, 4cqw, 38px)/1.12 var(--kb-font-display);
+  letter-spacing: -.028em;
+  margin-bottom: 8px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
 .kb-chat-lineage {
   width: min(640px, calc(100% - 44px));
   margin: var(--kb-sp-16) auto 0;

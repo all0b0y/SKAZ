@@ -9,6 +9,8 @@ import { createStore } from 'zustand/vanilla';
 import type { KbMessage } from '../../api/kb/types.gen';
 import { Banner, Button, IconButton, Spinner } from '../ui';
 import { BbThreadActions } from './BbThreadActions';
+import { ChatOverviewButton } from '../overview/ChatOverviewButton';
+import { dayLabel } from '../ui/time';
 import { BbChatCapabilities } from './bbCapabilities';
 import { Composer } from '../composer/Composer';
 import { ExternalAttachmentDropOverlay, useExternalAttachmentBoundary } from '../composer/attachmentDrafts041/boundary';
@@ -482,6 +484,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
           </>
         )}
         {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
+        {chat && <ChatOverviewButton chatId={chat.id} />}
         {last && <IconButton icon="search" label="Find in chat" active={find.isOpen} aria-pressed={find.isOpen}
           onClick={find.isOpen ? find.close : find.open} />}
         {branchLast && <IconButton icon="branch" label="Branch chat" onClick={branchLast} />}
@@ -505,6 +508,13 @@ export function ChatView({ hidden }: { hidden: boolean }) {
             actions={<Button size="sm" variant="fill" icon="retry" onClick={() => void chats.getState().load(currentId)}>Try again</Button>}>
             {open.error}
           </Banner>
+        )}
+        {chat && messages.length > 0 && (
+          <header className="kb-chat-hero">
+            <div aria-hidden="true">{chat.title}</div>
+            <span>{dayLabel(chat.updated_at)} · {replyIds.length} {replyIds.length === 1 ? 'answer' : 'answers'}
+              {chat.archived && ' · Archived'}</span>
+          </header>
         )}
         {parent && <p className="kb-chat-lineage">Branched from{' '}
           <button type="button" onClick={() => chats.getState().open(parent.id)}>{parent.title}</button>{' '}
