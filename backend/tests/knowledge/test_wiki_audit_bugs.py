@@ -212,7 +212,6 @@ async def test_a_retired_statement_is_not_offered_to_connection_checks(ready: Kn
 # -- folder overviews ------------------------------------------------------------------------
 
 
-@bug("Folder overviews read only Notes pages; with Notes off by default (WR6) none is written.")
 async def test_a_folder_overview_is_written_without_notes(ready: KnowledgeService) -> None:
     # decision: overviews stay, built from the folder's concept statements when it has no Notes.
     wiki = ScriptedWiki(concepts=[LECTURE_CONCEPTS])

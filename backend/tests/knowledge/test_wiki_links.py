@@ -25,9 +25,12 @@ from .wiki_support import (
     LECTURE_CONCEPTS,
     LECTURE_NOTES,
     OVERVIEW,
+    TEXTBOOK,
+    TEXTBOOK_CONCEPTS,
     TwoSources,
     connecting,
     forget_connection_checks,
+    ingest_done,
     settle_wiki,
     two_sources,
     wired,
@@ -259,6 +262,31 @@ async def test_graph_over_http(kb_app: Any, kb_client: httpx.AsyncClient) -> Non
 
 
 # -- folder overview ----------------------------------------------------------------------
+
+
+async def test_overview_uses_notes_per_material_and_only_its_own_concept_citations(
+    ready: KnowledgeService,
+) -> None:
+    wiki = ScriptedWiki(notes=[LECTURE_NOTES], concepts=[LECTURE_CONCEPTS, TEXTBOOK_CONCEPTS], matches=[1])
+    ingest, service = wired(ready, wiki)
+    lecture = add_material(ready, "Физика", "Лекция")
+    await ingest_done(ingest, lecture)
+    await settle_wiki(service, ingest)
+    ready.settings.set("write_notes_automatically", False)
+    book = add_material(ready, "Физика", "Учебник", TEXTBOOK, kind="book")
+    await ingest_done(ingest, book)
+    await settle_wiki(service, ingest)
+    folder = next(f for f in ready.folders() if f.name == "Физика")
+    wiki.queues[OVERVIEW] = [json.dumps({"blocks": [{"text": "Обзор", "statements": [1, 2, 3, 4]}]})]
+    job = await service.write_overview(folder.id)
+    await service.jobs.wait(job.id)
+    prompt = wiki.turns(OVERVIEW)[-1].messages[0].content
+    assert "Энтропия — мера беспорядка." in prompt  # lecture Notes
+    assert "Мера беспорядка системы." not in prompt  # the lecture's concept shares the book's page
+    assert "Единица измерения" in prompt
+    [overview] = ready.pages(kind="folder")
+    [covered] = [b for b in ready.page_repo.blocks(overview.id) if b.kind == "from_source"]
+    assert {cite.material_id for cite in covered.citations} == {lecture, book}
 
 
 async def test_the_folder_overview_is_written_after_ingest(ready: KnowledgeService) -> None:

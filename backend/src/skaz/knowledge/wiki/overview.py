@@ -2,14 +2,15 @@
 
 After a material of a folder is added to the wiki, its overview is rewritten:
 "What was covered" (the writing agent, no tools, statements numbered from the
-folder's Notes pages — every paragraph keeps the checked citations of the
-statements it rests on), "Key concepts" and "Materials in order" (written by
-code from the index). The user's notes on the page stay where they are.
+folder's Notes or, for materials without Notes, concept pages — every paragraph
+keeps the checked citations of the statements it rests on), "Key concepts" and
+"Materials in order" (written by code from the index). The user's notes stay on the page.
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from uuid import uuid4
 
 from ...native_io import disk_call
@@ -47,24 +48,55 @@ class FolderOverviews:
     def __init__(self, ctx: WikiContext) -> None:
         self.ctx = ctx
 
-    def _note_of(self, material_id: str) -> PageRecord | None:
-        return next((page for page in self.ctx.kb.pages(kind="note") if page.sources == (material_id,)), None)
-
     def _inputs(self, folder_id: str) -> list[tuple[str, str, PageRecord | None, list[Statement]]]:
         """(material id, title, its Notes page, statements) in the order the materials were added."""
         kb = self.ctx.kb
+        materials = sorted(kb.materials(folder_id=folder_id), key=lambda record: record.created_at)
+        by_id = {m.id: m for m in materials}
+        notes: dict[str, PageRecord] = {}
+        evidence: dict[str, list[Statement]] = {m.id: [] for m in materials}
+        for page in kb.pages(kind="note"):
+            if len(page.sources) != 1:
+                continue
+            mid = page.sources[0]
+            if mid in by_id and mid not in notes:
+                items = page_statements(kb, page.id, limit=MAX_STATEMENTS_PER_MATERIAL)
+                if items:  # A personal note with no source statements is not the material's Notes.
+                    notes[mid] = page
+                    evidence[mid] = items
+
+        missing = by_id.keys() - notes.keys()
+        if missing:
+            folder = kb.folder_repo.get(folder_id)
+            for page in kb.pages(kind="concept"):
+                sources = missing.intersection(page.sources)
+                if not sources:
+                    continue
+                for item in page_statements(kb, page.id):
+                    # A shared concept can also cite other folders. A merged statement can
+                    # support several materials, but each gets only its own citations.
+                    for mid in sources.intersection(c.material_id for c in item.cites):
+                        cites = tuple(c for c in item.cites if c.material_id == mid)
+                        evidence[mid].append(replace(item, cites=cites, material_title=by_id[mid].title,
+                                                     folder_name=folder.name if folder else ""))
+                        if len(evidence[mid]) == MAX_STATEMENTS_PER_MATERIAL:
+                            missing.remove(mid)
+                            sources.remove(mid)
+                    if not sources:
+                        break
+                if not missing:
+                    break
+
         result = []
         budget = MAX_CHARS
-        for material in sorted(kb.materials(folder_id=folder_id), key=lambda record: record.created_at):
-            note = self._note_of(material.id)
+        for material in materials:
             statements: list[Statement] = []
-            if note is not None:
-                for item in page_statements(kb, note.id, limit=MAX_STATEMENTS_PER_MATERIAL):
-                    if budget - len(item.text) < 0:
-                        break
-                    budget -= len(item.text)
-                    statements.append(item)
-            result.append((material.id, material.title, note, statements))
+            for item in evidence[material.id]:
+                if budget < len(item.text):
+                    break
+                budget -= len(item.text)
+                statements.append(item)
+            result.append((material.id, material.title, notes.get(material.id), statements))
         return result
 
     async def write(self, folder_id: str, caller: AgentCaller, log: Log) -> str | None:
@@ -77,7 +109,7 @@ class FolderOverviews:
         inputs = await disk_call(self._inputs, folder_id)
         numbered = [item for _id, _title, _note, statements in inputs for item in statements]
         if not numbered:
-            await log(f"“{folder.name}” has no notes in the wiki yet; no overview was written.")
+            await log(f"“{folder.name}” has no cited wiki statements yet. No overview was written.")
             return None
         language = self.ctx.settings().language
         prompt = overview_prompt(
