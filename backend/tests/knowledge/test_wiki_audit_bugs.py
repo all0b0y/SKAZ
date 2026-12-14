@@ -183,8 +183,6 @@ async def test_a_contradiction_with_the_25th_statement_is_checked(ready: Knowled
     assert any("никогда не убывает" in prompt for prompt in asked)
 
 
-@bug("Connections.ranked cuts the mention search at 20 wiki blocks before keeping concept pages, "
-     "so the page's own blocks push every other concept that mentions it out of the candidates.")
 async def test_a_concept_that_mentions_a_page_stays_a_connection_candidate(ready: KnowledgeService) -> None:
     facts = [f"Энтропия в опыте {n} росла." for n in range(1, 22)]
     mention = "При нагревании газа его энтропия растёт заметно быстрее, чем в холодном газе."

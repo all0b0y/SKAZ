@@ -51,7 +51,7 @@ from uuid import uuid4
 from ...native_io import disk_call
 from ..agents.prompting import untrusted_block
 from ..ids import utc_now
-from ..index.search import WIKI_PAGES_ONLY, fts_query
+from ..index.search import fts_query
 from ..ingest.checkpoints import fingerprint
 from ..ingest.checks import clean_text
 from ..ingest.pages import insert_into_section, spaced
@@ -316,7 +316,7 @@ class Connections:
         }
         scored: dict[str, int] = {}
         with kb.db.read() as connection:
-            # Preserve the top 20 wiki blocks per name and the extra vote for each mention.
+            # Rank only mentions on other concepts, so self-mentions never consume the limit.
             # The agent doesn't need snippets, material results or title hits for this step.
             for name in dict.fromkeys((page.title, page.original or "", *page.aliases)):
                 expression = fts_query(name)
@@ -324,16 +324,15 @@ class Connections:
                     continue
                 try:
                     hits = connection.execute(
-                        "SELECT p.id,p.kind FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
-                        f"WHERE blocks_fts MATCH ? AND {WIKI_PAGES_ONLY} ORDER BY rank LIMIT 20",
-                        (expression,),
+                        "SELECT p.id FROM blocks_fts JOIN pages p ON p.id=blocks_fts.page_id "
+                        "WHERE blocks_fts MATCH ? AND p.kind='concept' AND p.id<>? ORDER BY rank LIMIT 20",
+                        (expression, page.id),
                     ).fetchall()
                 except sqlite3.OperationalError as error:
                     logger.warning("Wiki mention search failed: %s", error_note(error))
                     continue
-                for target, kind in hits:
-                    if kind == "concept":
-                        scored[target] = scored.get(target, 0) + 2
+                for (target,) in hits:
+                    scored[target] = scored.get(target, 0) + 2
             # A shared source counts once per page even if several materials overlap.
             for (target,) in connection.execute(
                 "SELECT DISTINCT p.id FROM page_sources own "
