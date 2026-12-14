@@ -27,8 +27,11 @@ describe('BB peer ownership', () => {
       .mockResolvedValueOnce({ stdout: client })
       .mockResolvedValueOnce({ stdout: client + matchingPeer });
     await expect(assertBbPeer(connectedSocket(), peerPort, group, new AbortController().signal)).resolves.toBeUndefined();
-    const commands = execute.mock.calls.map(([binary]) => binary);
-    expect(commands).toEqual(['/usr/sbin/lsof', '/usr/sbin/lsof', '/usr/sbin/lsof']);
+    const binary = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
+    const args = ['-nP', '-a', '-g', String(group), `-iTCP:${peerPort}`, '-sTCP:ESTABLISHED', '-Fpgn'];
+    expect(execute.mock.calls.map(([file, options]) => [file, options])).toEqual([
+      [binary, args], [binary, args], [binary, args],
+    ]);
   });
 
   it('rejects an exact peer outside of the launcher group without retrying', async () => {

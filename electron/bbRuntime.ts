@@ -14,6 +14,8 @@ import {
 
 const LOOPBACK = '127.0.0.1';
 const SYSTEM_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+// Resolve the system tool without consulting the caller's PATH.
+const LSOF = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
 const STARTUP_MS = 20_000;
 const STOP_MS = 8000;
 const KILL_MS = 2000;
@@ -141,7 +143,7 @@ export async function assertBbPeer(socket: Socket, port: number, group: number, 
     if (pause) { await delay(pause, undefined, { signal }); }
     signal.throwIfAborted();
     if (socket.destroyed) { break; }
-    const files = await run('/usr/sbin/lsof', args, { signal, timeout: 1000 }).catch((error: unknown) => {
+    const files = await run(LSOF, args, { signal, timeout: 1000 }).catch((error: unknown) => {
       signal.throwIfAborted();
       if (error instanceof Error && 'code' in error && error.code === 1) { return undefined; }
       if (error instanceof Error && 'killed' in error && error.killed === true
