@@ -132,7 +132,7 @@ export interface MediaAccess {
 }
 
 /** What "Show in Finder" / "Open in Obsidian" may open: named targets only, main resolves the path. */
-export type RevealTarget = { kind: 'library' } | { kind: 'page'; id: string } | { kind: 'export'; path: string };
+export type RevealTarget = { kind: 'library' } | { kind: 'page'; id: string } | { kind: 'material'; id: string } | { kind: 'export'; path: string };
 
 export type UpdatePhase =
   | 'off' | 'idle' | 'checking' | 'up_to_date' | 'couldnt_check' | 'available'
