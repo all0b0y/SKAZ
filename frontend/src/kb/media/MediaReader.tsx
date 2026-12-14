@@ -246,7 +246,7 @@ function Player({ transcript, source, onLocate, reload }: PlayerProps) {
         </div>}
         {error && <p role="alert">{error}</p>}
         {!moved && <p className="kb-player__keep">
-          {embed ? 'SKAZ keeps the transcript, saved stills and your moments.' : 'SKAZ keeps only the transcript and your moments.'}{' '}
+          {source.stills === 'allowed' ? 'SKAZ keeps the transcript, saved stills and your moments.' : 'SKAZ keeps only the transcript and your moments.'}{' '}
           {embed && material.origin?.url && <a href={material.origin.url} target="_blank" rel="noreferrer noopener">Open original</a>}
           {!embed && bridge.showMaterialFile && <button type="button" className="kb-link" disabled={busy} onClick={() => void findFile()}>Show in folder</button>}
         </p>}

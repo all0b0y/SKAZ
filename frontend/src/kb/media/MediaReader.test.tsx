@@ -81,6 +81,25 @@ it('[feature:media.video] follows only the selected source player and seeks with
   await user.click(view.getByRole('button', { name: '08:12' }));
   expect(send).toHaveBeenCalledWith(JSON.stringify({ method: 'setCurrentTime', value: 492 }), origin);
 });
+it.each(['allowed', 'not_allowed'] as const)('[feature:media.moments] respects linked still permissions in the player and editor (%s)', async (stills) => {
+  const { view, user, player } = await open({
+    ...playback, kind: 'embed', file_state: null, path: null, url: 'https://player.vimeo.com/video/154048', stills,
+  });
+  const allowed = stills === 'allowed';
+  expect(player).toHaveTextContent(allowed ? 'SKAZ keeps the transcript, saved stills and your moments.'
+    : 'SKAZ keeps only the transcript and your moments.');
+  await user.click(view.getByRole('button', { name: 'Save a moment' }));
+  const editor = within(await screen.findByRole('dialog', { name: 'Save a moment' }));
+  const retain = editor.getByRole('checkbox');
+  if (allowed) {
+    expect(retain).toBeEnabled();
+    expect(retain).toBeChecked();
+  } else {
+    expect(retain).toBeDisabled();
+    expect(retain).not.toBeChecked();
+  }
+});
+
 it('[feature:media.moments] saves a span, edits its title and note, replays to its end, then removes it', async () => {
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
