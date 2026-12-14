@@ -336,19 +336,25 @@ async def run_wiki_turn(engine: AgentEngine, turn: AgentTurn, on_text: OnText | 
 
     async def counted(text: str) -> None:
         nonlocal streamed
-        # Checked before each new piece: an answer that arrives in one piece is never thrown away.
-        if budget is not None and spent + size + streamed > budget:
-            raise BudgetReached(budget, spent + size + streamed, progressed=completed > 0)
+        # Charge every piece we received, including the one that stops the stream. A reply
+        # delivered in a single piece is already complete, so keep it and refuse the next turn.
+        continuing = streamed > 0
         streamed += len(text)
-        assert on_text is not None
-        await on_text(text)
+        if budget is not None and continuing and text and spent + size + streamed > budget:
+            raise BudgetReached(budget, spent + size + streamed, progressed=completed > 0)
+        if on_text is not None:
+            await on_text(text)
 
     if scope is not None:
         await disk_call(scope.begin, stage, turn)
     started = monotonic()
     result: RunResult | None = None
     try:
-        result = await (collect(engine.run(turn)) if on_text is None else _streamed(engine, turn, counted))
+        # A structured answer (e.g. a deck preview) can stream even without a live consumer.
+        if on_text is not None or budget is not None:
+            result = await _streamed(engine, turn, counted)
+        else:
+            result = await collect(engine.run(turn))
         return result
     finally:
         if scope is not None:
