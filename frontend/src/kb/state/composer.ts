@@ -26,6 +26,7 @@ export interface ComposerBusState {
   take: () => Array<ComposerItem>;
   /** Unsent drafts by chat (`new` = New chat): a draft is never lost or mixed into another question. */
   drafts: Map<string, Array<Node>>;
+  planDrafts: Map<string, import('../composer/planDraft').PlanDraft>;
   attachmentDrafts: AttachmentDraftStore;
 }
 
@@ -36,6 +37,7 @@ export function createComposerBus(): ComposerBus {
     queue: [],
     focusTick: 0,
     drafts: new Map(),
+    planDrafts: new Map(),
     attachmentDrafts: createAttachmentDraftStore(),
     push: (items, options = {}) => set((s) => ({
       queue: [...s.queue, ...items],

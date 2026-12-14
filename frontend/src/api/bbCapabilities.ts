@@ -1,3 +1,5 @@
+import type { KbWebSearchPart } from './kb/types.gen';
+
 // Renderer-safe contracts for Electron main. BB thread IDs stay in main.
 export type BbNativeDecision = 'allow_once' | 'deny';
 export type BbNativeApprovalKind = 'command' | 'file_change' | 'tool_use' | 'plan' | 'permission_grant';
@@ -19,7 +21,7 @@ export interface BbNativeAnswer {
 
 export type BbNativeInteraction = { messageId: string | null; itemId: string | null } & (
   | { kind: 'approval'; id: string; subject: BbNativeApprovalKind; detail: string | null;
-    reason: string | null; decisions: ReadonlyArray<BbNativeDecision> }
+    reason: string | null; note?: string; decisions: ReadonlyArray<BbNativeDecision> }
   | { kind: 'question'; id: string; questions: ReadonlyArray<BbNativeQuestion> });
 
 export interface BbTokenCounts {
@@ -59,7 +61,10 @@ export interface BbProductInteraction {
   effect: 'pending' | 'applied' | 'failed' | null;
   decisions: ReadonlyArray<BbProductDecision>;
   undoable: boolean;
+  auto?: boolean;
   wikiFix?: { before: string; after: string; reason: string };
+  webSearch?: Pick<KbWebSearchPart, 'query' | 'engine' | 'searcher' | 'science' | 'browser'>
+    & Partial<Pick<KbWebSearchPart, 'links'>>;
 }
 
 export type BbCapabilityRequest =

@@ -46,11 +46,11 @@ describe('layer 3 · states are the real ones', () => {
     const { container } = render(<PatternFrame id="chat-rows" look={DEFAULT_LOOK} />);
     await ready();
     const [states, selected] = [...container.querySelectorAll<HTMLElement>('.kb-board__pstage')];
-    expect(states!.querySelector('.kb-chatrow.is-current')).toHaveTextContent('Why is there a logarithm in the loss?');
+    expect(states!.querySelector('.sd-row[aria-current="page"]')).toHaveTextContent('Why is there a logarithm in the loss?');
     expect(within(states!).getByRole('region', { name: 'Pinned' })).toBeInTheDocument();
-    expect(within(states!).getByRole('img', { name: 'answering' })).toBeInTheDocument();
-    expect(within(states!).getByRole('img', { name: 'new answer' })).toBeInTheDocument();
-    expect(within(states!).getAllByTestId('chat-waiting').length).toBeGreaterThan(0);
+    expect(states!.querySelector('[data-st53="answering"] .sr53')).toHaveTextContent('Working');
+    expect(states!.querySelector('[data-st53="new"] .sr53')).toHaveTextContent('New answer');
+    expect(states!.querySelector('[data-st53="waiting"] .sr53')).toHaveTextContent('Waiting for you');
     expect(states!.querySelectorAll('[aria-selected="true"]')).toHaveLength(0);
     await waitFor(() => expect(selected!.querySelectorAll('[aria-selected="true"]')).toHaveLength(2));
     const bar = within(selected!).getByRole('toolbar', { name: '2 selected' });
@@ -59,7 +59,7 @@ describe('layer 3 · states are the real ones', () => {
     expect(within(states!).queryByRole('button', { name: 'Select items' })).toBeNull();
   }, 15_000);
 
-  it('chat rows: the side list sits next to a centre sheet, so the open chat’s bridge meets it (B1)', async () => {
+  it('chat rows: the side list sits next to a centre sheet with the current chat marked', async () => {
     const { container } = render(<PatternFrame id="chat-rows" look={DEFAULT_LOOK} />);
     await ready();
     const stages = [...container.querySelectorAll<HTMLElement>('.kb-board__pstage')];
@@ -72,8 +72,7 @@ describe('layer 3 · states are the real ones', () => {
       expect(sheet).toHaveClass('kb-board__sheet');
       expect(sheet).toHaveAttribute('aria-hidden', 'true');
       expect(stage.parentElement).toHaveClass('kb-board__window');
-      // The real list draws the bridge for the open chat.
-      expect(stage.querySelector('.kb-tab--bridge')).not.toBeNull();
+      expect(stage.querySelectorAll('.sd-row[aria-current="page"]')).toHaveLength(1);
     }
     // Cells of other side panels keep the plain pane (no bridge to show there).
     const other = render(<PatternFrame id="notification-rows" look={DEFAULT_LOOK} />);
@@ -85,7 +84,7 @@ describe('layer 3 · states are the real ones', () => {
     render(<PatternFrame id="chat-exchange" look={DEFAULT_LOOK} />);
     await ready();
     expect(screen.getByRole('article', { name: 'Your question' })).toHaveTextContent('Why is there a logarithm in the loss function?');
-    expect(screen.getByText('Writing an answer…')).toBeInTheDocument();
+    expect(screen.getByRole('timer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument();
     expect(screen.getByText('Answer interrupted: subscription limit')).toBeInTheDocument();
     expect(screen.getByText('Claude Code can’t answer now: Not signed in.')).toBeInTheDocument();

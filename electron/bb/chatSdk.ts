@@ -29,6 +29,7 @@ export interface ChatSdkQueueItem {
   sendAt: number | null;
 }
 export interface ChatSdkTimeline {
+  pendingTodos?: { sourceSeq: number; updatedAt: number; items: Array<import('../../frontend/src/api/bbPlan').PlanStep> } | null;
   rows: Array<unknown>;
   maxSeq: number;
   timelinePage: { olderCursor: { anchorSeq: number; anchorId: string } | null };
@@ -36,6 +37,7 @@ export interface ChatSdkTimeline {
 interface ByThread { threadId: string }
 interface ByQueue extends ByThread { queuedMessageId: string }
 interface ChatSdkEvent {
+  createdAt?: number;
   type: string;
   data: unknown;
   threadId?: string;
@@ -47,7 +49,7 @@ export interface BbChatSdk {
     spawn(input: Execution & { projectId: string; providerId: string; input: Array<ChatSdkPrompt>; title: string;
       environment: { type: 'host'; hostId: string; workspace: { type: 'unmanaged'; path: string } };
       visibility: 'hidden'; sendAt: number }): Promise<ChatSdkThread>;
-    send(input: ByThread & Execution & { input: Array<ChatSdkPrompt>; mode: 'queue-if-active'; sendAt: number }): Promise<{
+    send(input: ByThread & Execution & { input: Array<ChatSdkPrompt>; mode: 'queue-if-active' | 'steer'; sendAt?: number }): Promise<{
       delivery: 'sent' | 'queued'; queuedMessage?: ChatSdkQueueItem;
     }>;
     list(input: { projectId: string; includeHidden?: boolean; threadIds?: Array<string>; limit: number; offset?: number }): Promise<Array<ChatSdkThread>>;

@@ -107,7 +107,7 @@ describe('Agent updates (U1)', () => {
     await within(centre()).findByRole('article', { name: 'Answer' });
     await user.click(screen.getByTestId('message-input'));
     await user.keyboard('And the base of the logarithm?{Enter}');
-    await within(centre()).findByText('Writing an answer…');
+    await within(centre()).findByText('Reading the session');
     const chat = fake.world.chats.find((c) => c.title.startsWith('Why is there a logarithm'))!;
     const answerId = centre().querySelector('article[data-state="streaming"]')!.getAttribute('data-message-id')!;
     const answer = { id: answerId };
@@ -115,14 +115,14 @@ describe('Agent updates (U1)', () => {
     // Another agent's update names this id: nothing changes here (the answer is Claude Code's).
     Object.assign(of(chat.engine === 'codex' ? 'opencode' : 'codex'), { phase: 'updating', action: 'upgrade', waiting: [answer.id] });
     await act(() => services.agentUpdates.getState().load());
-    expect(within(centre()).getByText('Writing an answer…')).toBeInTheDocument();
+    expect(within(centre()).getByText('Reading the session')).toBeInTheDocument();
     Object.assign(of(chat.engine), { phase: 'queued', action: 'upgrade', waiting: [answer.id] });
     await act(() => services.agentUpdates.getState().load());
     const name = of(chat.engine).name;
     expect(await within(centre()).findByText(`Waiting for the ${name} update…`)).toBeInTheDocument();
     Object.assign(of(chat.engine), { phase: 'idle', action: null, waiting: [] });
     await act(() => services.agentUpdates.getState().load());
-    expect(await within(centre()).findByText('Writing an answer…')).toBeInTheDocument();
+    expect(await within(centre()).findByText('Reading the session')).toBeInTheDocument();
   });
 
   it('a refused update shows its output and the exact Terminal command; a failed one offers Roll back where possible', async () => {

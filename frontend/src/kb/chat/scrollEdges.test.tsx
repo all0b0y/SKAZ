@@ -141,22 +141,30 @@ const side = () => screen.getByRole('region', { name: 'Chats' });
 
 const centre = () => screen.getByRole('region', { name: 'Chat' });
 
-describe('GradualBlur in the chat', () => {
-
-  it('a chat with messages has both edges over its thread, outside the conversation log; the empty view has none', async () => {
+describe('Paper chat scroll edges', () => {
+  it('keeps the header and composer outside the log and folds them according to the reading position', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
-    expect(centre().querySelector('.kb-edge')).toBeNull(); // new chat: the dither field, no edges
+    expect(centre().querySelector('.ch-dock')).toBeNull();
     await user.click(within(side()).getByRole('button', { name: /Why is there a logarithm/ }));
     await within(centre()).findByRole('article', { name: 'Answer' });
     const log = within(centre()).getByRole('log', { name: 'Conversation' });
-    const edges = centre().querySelectorAll('.kb-edge');
-    expect(edges).toHaveLength(2);
-    // Siblings of the scroller in the chat stage: they stay put while the thread scrolls under them.
-    for (const edge of edges) {
-      expect(log.contains(edge)).toBe(false);
-      expect(edge.parentElement).toBe(log.parentElement);
-    }
+    const header = centre().querySelector<HTMLElement>('.ch-head')!;
+    const dock = centre().querySelector<HTMLElement>('.ch-dock')!;
+    expect(centre().querySelector('.kb-edge')).toBeNull();
+    expect(header).toBeVisible();
+    expect(log).not.toContainElement(header);
+    expect(log).not.toContainElement(dock);
+    Object.defineProperties(log, { clientHeight: { value: 300 }, scrollHeight: { value: 1000 } });
+    fireEvent.wheel(log);
+    fireEvent.scroll(log, { target: { scrollTop: 350 } });
+    expect(centre()).toHaveAttribute('data-head', 'hidden');
+    expect(dock).toHaveAttribute('data-compact', 'true');
+    fireEvent.scroll(log, { target: { scrollTop: 0 } });
+    expect(centre()).toHaveAttribute('data-head', 'shown');
+    fireEvent.scroll(log, { target: { scrollTop: 700 } });
+    expect(dock).toHaveAttribute('data-compact', 'false');
+    expect(dock).toHaveAttribute('data-away', 'false');
   });
 });

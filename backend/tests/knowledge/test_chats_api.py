@@ -717,6 +717,8 @@ async def test_connection_blocks_need_two_real_sides(env: Env) -> None:
     assert "skaz-connection" not in body and body.rstrip().endswith("Конец.")
     chat_view = (await env.client.get(f"/kb/chats/{chat['id']}")).json()
     assert set(chat_view["folder_ids"]) == {lib.physics, lib.chemistry}
+    exported = (await env.client.get(f"/kb/chats/{chat['id']}/export")).json()
+    assert "> **Connection across folders** (2 folders)" in exported["content"]
 
 
 async def test_save_answer_as_analysis_with_checked_quotes_only(env: Env) -> None:

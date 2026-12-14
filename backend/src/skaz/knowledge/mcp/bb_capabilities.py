@@ -104,7 +104,7 @@ def _wiki(record: PermissionRecord, live: bool) -> dict[str, object]:
         "id": record.id, "kind": "wiki_edit", "title": record.title,
         "detail": _wiki_detail(record), "effect": effect,
         "status": "cancelled" if not live and record.status == "pending" else record.status,
-        "decisions": decisions,
+        "decisions": decisions, "auto": record.auto,
         "wikiFix": _fix_fields(fix),
         "undoable": bool(record.undo and record.applied and record.status == "allowed"),
     }
@@ -126,12 +126,16 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
             effect = "applied"
         elif record.execution in ("error", "stopped"):
             effect = "failed"
-        elif record.execution == "running":
+        elif record.execution == "running" and live:
             effect = "pending"
     return {
         "id": record.id, "kind": "web_search",
         "title": "Search a research index" if record.science else "Search the web",
         "detail": f"Send directly to the index {record.query}" if record.science else record.query,
+        "webSearch": {"query": record.query, "engine": record.engine, "searcher": record.searcher,
+                      "science": record.science, "browser": record.browser,
+                      "links": [{"title": link.title, "url": link.url} for link in record.links]},
+        "auto": record.auto,
         "status": "cancelled" if not live and record.status == "pending" else record.status,
         "effect": effect,
         "decisions": ["allow", "allow_chat", "deny"] if live and record.status == "pending" else [],

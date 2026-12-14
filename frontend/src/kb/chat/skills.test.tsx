@@ -32,6 +32,7 @@ it('[feature:chat.skills] [feature:chat.send] filters tools, toggles a managed s
   });
   const { services: { chats } } = renderKb({ world, bridge: { bbChat, bbCapability } });
   act(() => { chats.getState().open('c1'); });
+  await screen.findByRole('article', { name: 'Answer' });
   await user.click(await screen.findByRole('button', { name: 'Tools' }));
   const panel = within(await screen.findByRole('dialog', { name: 'Tools' }));
   expect(await panel.findByRole('switch', { name: 'Review' })).toBeDisabled();
@@ -40,11 +41,11 @@ it('[feature:chat.skills] [feature:chat.send] filters tools, toggles a managed s
   await user.click(panel.getByRole('switch', { name: 'Humanizer' }));
   expect(bbCapability).toHaveBeenCalledWith({ op: 'skills.setEnabled', chatId: chat.id, skillId: 'own', enabled: true });
   await waitFor(() => expect(panel.getByRole('switch', { name: 'Humanizer' })).toBeChecked());
-  await user.click(panel.getByRole('button', { name: 'View Humanizer' }));
+  await user.click(panel.getByRole('option', { name: /Humanizer/ }));
   expect(await screen.findByText('Read every sentence.')).toBeVisible();
   expect(bbCapability).toHaveBeenCalledWith({ op: 'skills.get', chatId: chat.id, skillId: 'own' });
-  await user.click(screen.getByRole('button', { name: 'Back to skills' }));
-  await user.click(screen.getByRole('button', { name: 'View Humanizer' }));
+  await user.click(screen.getByRole('button', { name: 'Back to tools' }));
+  await user.click(panel.getByRole('option', { name: /Humanizer/ }));
   await user.click(screen.getByRole('button', { name: 'Use /humanizer' }));
   const editor = screen.getByRole('textbox', { name: 'Message' });
   expect(editor).toHaveTextContent('/humanizer');

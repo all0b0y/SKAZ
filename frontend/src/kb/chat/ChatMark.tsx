@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KbChatSummary } from '../../api/kb/types.gen';
-import { Tooltip } from '../ui/Tooltip';
+import type { ReactNode } from 'react';
 import { useStillIndicators } from '../ui/motionLevel';
-import { FxCanvas } from '../fx/FxCanvas';
-import { CONNECT_STILL_T, MARK_EDGES, MARK_NODES, drawConnectGraph, drawMarkResolve } from '../fx/indicators/connect';
+import { PaperIcon } from '../paper/Icon';
 import { isWaitingForUser } from '../api/permissions';
 
 /** A permission or a question waits in this chat (0.3.1 P4): said in words, with a dot. */
@@ -11,15 +10,6 @@ export function WaitingMark() {
   return <span className="kb-chatwait" data-testid="chat-waiting">Waiting for you</span>;
 }
 
-/**
- * What a chat row shows after its title (decision 26):
- * - `waiting` — «Waiting for you» keeps priority and its look;
- * - `none` for the open (bridged) chat — the thread shows the work, the bridge stays clean;
- * - `answering` — the «Connecting nodes» mark;
- * - `finishing` — the answer just arrived: the nodes pull into the «new» dot (once per transition);
- * - `new` — an unread answer (the still dot);
- * - `none` otherwise.
- */
 export type ChatMarkKind = 'waiting' | 'answering' | 'finishing' | 'new' | 'none';
 
 /** `current` = the chat is open in the centre — ChatList's one condition, `useOpenChatKey()` (FIX1 R5). */
@@ -31,7 +21,7 @@ export function chatMarkKind(chat: KbChatSummary, current: boolean, finishing: b
   return 'none';
 }
 
-/** How long the finish plays: the pull (0.5 s), the fade (to 0.6 s), the dot's pop (0.55 + 0.24 s). */
+/** Keep a just-finished answer distinct from an older unread one. */
 export const FINISH_MS = 800;
 
 /**
@@ -58,35 +48,26 @@ export function useAnswerFinish(chat: KbChatSummary, current: boolean): boolean 
   return finishing && !current && !answering;
 }
 
-function NodesMark() {
-  const still = useStillIndicators();
-  return (
-    <FxCanvas className="kb-chatmark__fx" dpr={2} active reduced={still} stillT={CONNECT_STILL_T}
-      onFrame={(ctx, _w, _h, t, _dt, colors) => drawConnectGraph(ctx, t, colors, MARK_NODES, MARK_EDGES)} />
-  );
+const WORD = { answering: 'Working', waiting: 'Waiting for you', finishing: 'Done', new: 'New answer' };
+
+function ChatMark({ kind }: { kind: Exclude<ChatMarkKind, 'none'> }) {
+  if (kind === 'answering') { return <span className="sl53i" data-k="pulse" aria-hidden="true"><i /></span>; }
+  if (kind === 'waiting') { return <span className="sl53i" data-k="wait" aria-hidden="true"><i /></span>; }
+  return <span className="sl53i" data-k="new" aria-hidden="true"><PaperIcon name="message-circle" /><b /></span>;
 }
 
-/** The marks after a chat row's title (decision 26). No effect on the row's edges anywhere. */
-export function ChatMark({ chat, current }: { chat: KbChatSummary; current: boolean }) {
+export function ChatRowButton({ chat, current, icon, onOpen, children }: {
+  chat: KbChatSummary; current: boolean; icon: ReactNode; onOpen: () => void; children?: ReactNode;
+}) {
   const finishing = useAnswerFinish(chat, current);
   const kind = chatMarkKind(chat, current, finishing);
-  if (kind === 'waiting') { return <WaitingMark />; }
-  if (kind === 'answering') {
-    return (
-      <Tooltip text="Agent is answering" describes>
-        <span className="kb-chatmark kb-chatmark--answering" role="img" aria-label="answering" data-mark="answering"><NodesMark /></span>
-      </Tooltip>
-    );
-  }
-  if (kind === 'finishing') {
-    return (
-      <span className="kb-chatmark kb-chatmark--finishing" role="img" aria-label="new answer" data-mark="finishing">
-        <FxCanvas className="kb-chatmark__fx" dpr={2} active reduced={false}
-          onFrame={(ctx, _w, _h, t, _dt, colors) => drawMarkResolve(ctx, t, colors)} />
-        <span className="kb-chatmark__late" aria-hidden="true" />
-      </span>
-    );
-  }
-  if (kind === 'new') { return <span className="kb-chatmark kb-chatmark--new" role="img" aria-label="new answer" data-mark="new" />; }
-  return null;
+  return (
+    <button type="button" className="sd-row" data-tab-key={chat.id} data-st53={kind === 'none' ? undefined : kind}
+      aria-current={current ? 'page' : undefined} onClick={onOpen}>
+      {children}
+      {kind === 'none' ? icon : <ChatMark kind={kind} />}
+      <span className="t">{chat.title}</span>
+      {kind !== 'none' && <> <span className="sr53">{WORD[kind]}</span></>}
+    </button>
+  );
 }

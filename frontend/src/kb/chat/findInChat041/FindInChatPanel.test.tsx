@@ -35,7 +35,7 @@ function Conversation({ chatId = 'chat-a', reducedMotion = true, children }: {
 }
 
 function Question({ children }: { children: ReactNode }) {
-  return <article className="kb-msg--user" data-message-id="question"><div className="kb-msg__bubble">{children}</div></article>;
+  return <article className="kb-msg--user" data-message-id="question"><div className="q">{children}</div></article>;
 }
 
 function Answer({ id = 'answer', children }: { id?: string; children: ReactNode }) {

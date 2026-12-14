@@ -137,14 +137,16 @@ describe('P1b: Copy as Markdown and the answer', () => {
   });
 
   it('counts each visible document once across text and block citations', async () => {
-    const { chat } = await openAnswer([
+    const { chat, user } = await openAnswer([
       { type: 'tool', name: 'skaz_search', label: 'Searched', status: 'done', found_materials: 4 },
       { type: 'tool', name: 'skaz_read_material', label: 'Read', status: 'done', read_materials: 3 },
       { type: 'text', text: 'Intro ' }, LECTURE,
       part('blk-1', BLOCKS[1]!),
       { type: 'cite', citation: { ...BOOK.citation, material_id: 'missing', available: false } },
     ]);
-    expect(within(chat).getByText('Materials · 4 found · 3 read · 2 cited')).toBeInTheDocument();
+    const article = within(chat).getAllByRole('article', { name: 'Answer' }).at(-1)!;
+    await user.click(within(article).getByRole('button', { name: /^Worked/ }));
+    expect(within(article).getByText('Materials · 4 found · 3 read · 2 cited')).toBeInTheDocument();
   });
 
   it('the answer’s Sources count and its Copy include what only blocks cite', () => {
@@ -157,12 +159,14 @@ describe('P1b: Copy as Markdown and the answer', () => {
     expect(plainText(parts)).toBe('Intro Lecture 8\n\n**Verdict:** Choose Raft [Textbook · p. 31]\n\nEnd.');
   });
 
-  it('a block cited only from a block shows in «Sources · N»', async () => {
+  it('a source cited only from a block appears once in the answer’s Sources row', async () => {
     const verdict = BLOCKS[1];
     if (verdict?.kind !== 'verdict') { throw new Error('Missing verdict fixture'); }
     const { chat } = await openAnswer([part('blk-1', verdict, { sources: [BOOK], block: { ...verdict, verdict: { id: 'v', src: [0], agent: false, text: 'x', reason: null } } })]);
     const article = within(chat).getAllByRole('article', { name: 'Answer' }).at(-1)!;
-    expect(within(article).getByRole('button', { name: /^Sources · 1/ })).toBeInTheDocument();
+    const sources = within(article).getByRole('group', { name: 'Sources' });
+    expect(within(sources).getAllByRole('button')).toHaveLength(1);
+    expect(within(sources).getByRole('button', { name: 'Source 1: Textbook' })).toBeInTheDocument();
   });
 });
 

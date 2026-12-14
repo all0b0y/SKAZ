@@ -68,6 +68,24 @@ describe('BB chat controls', () => {
     expect(interactions.resolve).toHaveBeenCalledTimes(1);
   });
 
+  it('projects the actual command folder and access scopes without widening decisions', async () => {
+    const payload = { ...nativeFields, payload: { kind: 'approval',
+      subject: { kind: 'command', itemId: 'cmd', command: 'python count.py', cwd: '/reviews' },
+      availableDecisions: ['allow_once', 'allow_for_session', 'deny'],
+    } };
+    const { call } = setup(payload);
+    expect(await call({ op: 'interactions.list', chatId })).toMatchObject({ interactions: [{
+      detail: 'python count.py', note: '/reviews', decisions: ['allow_once', 'deny'],
+    }] });
+    const grant = setup({ ...nativeFields, payload: { ...payload.payload, subject: {
+      kind: 'permission_grant', itemId: 'read', toolName: 'Reader',
+      permissions: { fileSystem: { read: ['/reviews'], write: [] }, network: null },
+    } } });
+    expect(await grant.call({ op: 'interactions.list', chatId })).toMatchObject({ interactions: [{
+      detail: 'Read /reviews', note: 'Reader', decisions: ['deny'],
+    }] });
+  });
+
   it('validates submitted answers against current native choices', async () => {
     const { call, interactions } = setup({ ...nativeFields, payload: { kind: 'user_question', questions: [{
       id: 'choice', prompt: 'Pick an option', multiSelect: false, allowFreeText: false,

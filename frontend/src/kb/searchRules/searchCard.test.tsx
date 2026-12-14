@@ -39,14 +39,18 @@ async function open(w: FakeWorld) {
   const user = userEvent.setup();
   const view = renderKb({ world: w });
   await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /Wiki trust/ }));
-  return { user, ...view, centre: () => screen.getByRole('region', { name: 'Chat' }) };
+  const centre = () => screen.getByRole('region', { name: 'Chat' });
+  return { user, ...view, centre, openSteps: async () => {
+    await user.click(await within(centre()).findByRole('button', { name: /^Worked.*1 step$/ }));
+  } };
 }
 
 describe('Search card with the user’s rules (N7)', () => {
   it('explains an empty allowlist without offering a one-time unrestricted search', async () => {
-    const { centre } = await open(world([part('web-empty', {
+    const { centre, openSteps } = await open(world([part('web-empty', {
       status: 'denied', auto: true, browser: true, searcher: null, rules: { ...RULES, only_empty: true },
     })]));
+    await openSteps();
     expect(await within(centre()).findByText(/The allowed list is empty/)).toBeInTheDocument();
     expect(within(centre()).queryByRole('button', { name: 'Search everywhere once' })).toBeNull();
   });
@@ -63,7 +67,8 @@ describe('Search card with the user’s rules (N7)', () => {
   it('counts the links the rules hid; the sites show on click', async () => {
     const links = [{ title: 'Staleness checks', url: 'https://arxiv.org/abs/1', site: 'arxiv.org' }];
     const hidden = [{ site: 'pinterest.com', count: 2 }, { site: 'medium.com', count: 1 }];
-    const { user, centre } = await open(world([part('web-2', { status: 'allowed', links, hidden })]));
+    const { user, centre, openSteps } = await open(world([part('web-2', { status: 'allowed', links, hidden })]));
+    await openSteps();
     const button = await within(centre()).findByRole('button', { name: '· 3 hidden by your rules' });
     await user.click(button);
     const pop = await screen.findByRole('dialog', { name: 'Links hidden by your rules' });
@@ -75,7 +80,8 @@ describe('Search card with the user’s rules (N7)', () => {
   it('on Claude’s own search the hidden links are said to be hidden on the card only (Q1 n78 H-2)', async () => {
     const links = [{ title: 'Staleness checks', url: 'https://arxiv.org/abs/1', site: 'arxiv.org' }];
     const native = part('web-5', { engine: 'claude_code', searcher: null, status: 'allowed', links, hidden: [{ site: 'pinterest.com', count: 1 }] });
-    const { user, centre } = await open(world([native]));
+    const { user, centre, openSteps } = await open(world([native]));
+    await openSteps();
     await user.click(await within(centre()).findByRole('button', { name: '· 1 hidden by your rules' }));
     const pop = await screen.findByRole('dialog', { name: 'Links hidden by your rules' });
     expect(pop).toHaveTextContent('Hidden on this card only');
@@ -84,7 +90,8 @@ describe('Search card with the user’s rules (N7)', () => {
 
   it('nothing on the allowed sites: «Search everywhere once» is the user’s click and asks the backend once', async () => {
     const rules = { ...RULES, only: ['arxiv.org', 'semanticscholar.org'], origin: 'chat' as const };
-    const { user, centre, fake } = await open(world([part('web-3', { status: 'allowed', execution: 'done', rules, hidden: [{ site: 'medium.com', count: 4 }] })]));
+    const { user, centre, fake, openSteps } = await open(world([part('web-3', { status: 'allowed', execution: 'done', rules, hidden: [{ site: 'medium.com', count: 4 }] })]));
+    await openSteps();
     const box = await within(centre()).findByRole('group', { name: 'Nothing on the allowed sites' });
     expect(box).toHaveTextContent('Only these sites are allowed in this chat. Blocked sites stay blocked.');
     expect(fake.calls.filter((c) => c.path.endsWith('/everywhere-once'))).toEqual([]);
@@ -96,14 +103,16 @@ describe('Search card with the user’s rules (N7)', () => {
   });
 
   it('a query whose sites are all blocked is refused by the rules, nothing sent', async () => {
-    const { centre } = await open(world([part('web-4', { status: 'denied', auto: true, reason: 'blocked' })]));
+    const { centre, openSteps } = await open(world([part('web-4', { status: 'denied', auto: true, reason: 'blocked' })]));
+    await openSteps();
     expect(await within(centre()).findByRole('group', { name: /^Search blocked by your rules/ })).toHaveTextContent('Nothing was sent');
     expect(within(centre()).queryByRole('button', { name: 'Search everywhere once' })).toBeNull(); // no «only» list
   });
 
   it('a search blocked by «only these sites» offers «Search everywhere once» too (Q1 n78 L-7)', async () => {
     const rules = { ...RULES, only: ['arxiv.org'], origin: 'chat' as const };
-    const { centre } = await open(world([part('web-6', { status: 'denied', auto: true, reason: 'blocked', rules })]));
+    const { centre, openSteps } = await open(world([part('web-6', { status: 'denied', auto: true, reason: 'blocked', rules })]));
+    await openSteps();
     const box = await within(centre()).findByRole('group', { name: 'Nothing on the allowed sites' });
     expect(within(box).getByRole('button', { name: 'Search everywhere once' })).toBeInTheDocument();
   });

@@ -23,13 +23,21 @@ for (const state of ['done', 'streaming'] as const) { it(`general knowledge is o
   const notes = screen.getAllByRole('note', { name: 'Using general knowledge' });
   expect(notes).toHaveLength(1);
   const note = notes[0]!;
+  expect(note).toHaveClass('x-note', 'kn53');
+  expect(note).toHaveTextContent('Basis');
+  expect(note).toHaveTextContent('Part of this answer is the model’s general knowledge, not your materials.');
   const button = within(note).getByRole('button', { name: 'Using general knowledge' });
+  expect(button).toHaveTextContent('Why');
   expect(button).toHaveAttribute('aria-expanded', 'false');
   expect(within(note).queryByRole('timer')).toBeNull();
   expect(within(note).queryByRole('button', { name: /Allow|Deny/ })).toBeNull();
   await user.click(button);
   expect(button).toHaveAttribute('aria-expanded', 'true');
-  expect(note).toHaveTextContent('not evidence from your materials');
+  expect(button).toHaveTextContent('Hide');
+  const detail = within(note).getByText(/web results keep their own links/);
+  expect(detail).toBeVisible();
+  await user.click(button);
+  expect(detail).not.toBeVisible();
   expect(note).not.toHaveTextContent('not found');
   expect(fake.calls.filter((c) => c.method === 'POST')).toHaveLength(0);
 }); }

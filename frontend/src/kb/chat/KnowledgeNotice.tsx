@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { KbMessagePart } from '../../api/kb/types.gen';
-import { Icon } from '../ui';
 import { rendererOf } from './blocks/registry';
 
 /** A declaration or a validated item's explicit basis, never a guess from missing citations. */
@@ -9,20 +8,17 @@ export function usesGeneralKnowledge(parts: ReadonlyArray<KbMessagePart>): boole
     && part.state === 'ready' && part.block && rendererOf(part.block).items(part.block).some((item) => item.agent)));
 }
 
-/** Same quiet disclosure pattern as web results, without permissions, tools or a made-up clock. */
 export function KnowledgeNotice() {
   const [open, setOpen] = useState(false);
   return (
-    <div className="kb-knowledge" role="note" aria-label="Using general knowledge">
-      <button type="button" className="kb-web-fold" aria-label="Using general knowledge"
-        aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <Icon name="analysis" size={14} /><b>Using general knowledge</b>
-        <Icon name={open ? 'chevronUp' : 'chevronDown'} size={12} />
-      </button>
-      {open && <div className="kb-knowledge__detail">
-        Some explanations or examples use the model’s general knowledge, not evidence from your materials.
-        Material-backed claims keep their source links; web evidence has its own external links.
-      </div>}
+    <div className="x-note kn53" data-open={open} role="note" aria-label="Using general knowledge">
+      <div className="x-note__l">
+        <span className="x-note__k">Basis</span>
+        <span>Part of this answer is the model’s general knowledge, not your materials.</span>
+        <button type="button" className="x-note__a" aria-label="Using general knowledge"
+          aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? 'Hide' : 'Why'}</button>
+      </div>
+      <p className="kn53__more" hidden={!open}>Sentences with a number come from your materials; web results keep their own links. The rest has no source in your library.</p>
     </div>
   );
 }

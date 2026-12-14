@@ -1,3 +1,4 @@
+import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
 import { libraryAction } from './materialActivity';
@@ -18,6 +19,8 @@ interface ProjectionOptions {
 }
 
 interface RawTimelineRow {
+  steps?: unknown;
+  command?: unknown;
   id?: unknown;
   children?: unknown;
   kind?: unknown;
@@ -89,7 +92,7 @@ function terminalStatus(value: unknown): KbMessage['state'] | undefined {
   }
 }
 
-function flattened(rows: Array<unknown>, cap: number, outcomes?: Map<string, KbMessage['state']>, threadId?: string): Array<RawTimelineRow> {
+export function flattened(rows: Array<unknown>, cap: number, outcomes?: Map<string, KbMessage['state']>, threadId?: string): Array<RawTimelineRow> {
   const out = new Map<string, RawTimelineRow>();
   const explicitOutcomes = new Set(outcomes?.keys());
   function visit(children: Array<unknown>, depth: number) {
@@ -175,12 +178,13 @@ const labels = new Map([
   ['image-generation', 'Generated an image'], ['plan-steps', 'Updated the plan'],
 ]);
 
-function work(row: RawTimelineRow, id: string): KbToolPart {
+function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string } {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
   const action = name === 'tool' ? libraryAction(row.toolName) : undefined;
   const status = row.status === 'running' ? 'running' : (row.status === 'failed' || row.status === 'error') ? 'error'
     : row.status === 'interrupted' ? 'stopped' : row.status === 'completed' ? 'done' : 'unknown';
   return { type: 'tool', name: action?.name ?? name, label: action?.label ?? labels.get(name) ?? 'Agent activity',
+    ...(name === 'command' && typeof row.command === 'string' && { command: row.command }),
     call_id: typeof row.callId === 'string' ? row.callId : id, status };
 }
 
@@ -197,8 +201,17 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
     if (role === 'assistant' && (legacyManagerMessage(id) || (options.completedAnswerTurns
       && (typeof row.turnId !== 'string' || !options.completedAnswerTurns.has(row.turnId))))) { return null; }
     if (role === 'assistant' && !text.length) { return null; }
-    messageRole = role;
-    parts.push({ type: 'text', text });
+    const note = role === 'user' ? planChangeNote(text) : undefined;
+    if (note) {
+      messageRole = 'assistant';
+      const change: KbToolPart & { note: string } = {
+        type: 'tool', name: 'plan-change', label: 'You changed the plan', call_id: id, status: 'done', note,
+      };
+      parts.push(change);
+    } else {
+      messageRole = role;
+      parts.push({ type: 'text', text });
+    }
   } else if (kind === 'work' || (kind === 'system' && row.operationKind === 'reasoning')) {
     messageRole = 'assistant';
     parts.push(kind === 'work' ? work(row, id) : { type: 'tool', name: 'reasoning', label: 'Thought', call_id: id, status: 'unknown' });

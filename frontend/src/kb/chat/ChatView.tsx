@@ -29,6 +29,7 @@ import { AssistantMessage, SystemMessage, UserMessage } from './Message';
 import { DiscussPaperBar } from './DiscussPaperBar';
 import { useQuestionActions } from './useQuestionActions';
 import { isWaitingForUser, partsOf } from '../api/permissions';
+import { agentName } from './permission';
 import { WebSearchChip } from './webSearch';
 import { savedText } from './saved';
 import type { KbChat } from '../../api/kb/types.gen';
@@ -299,9 +300,8 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     // B1: find gave the viewport back — any anchor flight from before it opened is over, and the
     // position A4 restored decides the stick again (A4 owns the restore; B1 clears only its guard).
     if (closedFindHere) { anchorFlight.current = false; stick.current = nearBottom(el); }
-    // Follow transcript updates and viewport resizes. Growing a tool-history fold
-    // alone leaves the reader in place, including while new tool events arrive.
-    else if (stick.current && !el.querySelector('.kb-thought__earlier-trigger[aria-expanded="true"]')) {
+    // Keep the reader in place while they interact with an expanded work trace.
+    else if (stick.current && !el.querySelector('.th[data-open=true] :focus-visible')) {
       el.scrollTop = el.scrollHeight;
     }
   }, [chat?.messages, replyLayoutReady, viewportHeight, currentId, hidden, find.isOpen]);
@@ -383,7 +383,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
     }
   };
   return (
-    <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
+    <BbChatCapabilities agentName={chat ? agentName(chat.engine) : undefined} chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
       hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
         part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}>{(capabilities) => (
     <section ref={scopeRef} className={currentId ? 'kb-center ch' : 'kb-center'} data-head="shown"  data-home={!currentId || undefined} data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
@@ -414,18 +414,16 @@ export function ChatView({ hidden }: { hidden: boolean }) {
         ) : (
           <>
             <div className="ch-head__t"><h2 ref={titleRef} tabIndex={-1}>
-              {currentId && (activeWorking || activeWaiting) && <i
-                className={`kb-chattabs__dot kb-chattabs__dot--${activeWaiting ? 'waiting' : 'working'}`}
-                aria-label={activeWaiting ? 'Waiting for you' : 'Working'} />}{title}
+              {title}
             </h2>
             {chat && messages.length > 0 && <span className="ch-meta">
               {dayLabel(chat.updated_at)}, {new Date(chat.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
               {' · '}{replyIds.length} {replyIds.length === 1 ? 'answer' : 'answers'}
+              <WebSearchChip chatId={chat.id} messages={chat.messages} />
             </span>}
             </div>
           </>
         )}
-        {chat && <WebSearchChip chatId={chat.id} messages={chat.messages} />}
         {last && <button className="ib" aria-label="Find in chat" title="Find in chat" aria-pressed={find.isOpen}
           onClick={find.isOpen ? find.close : find.open}><PaperIcon name="search" /></button>}
         {chat && <ChatOverviewButton chatId={chat.id} />}
@@ -480,6 +478,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
                 )))}
           </div>
         )}
+        {capabilities}
       </div>
       </div>
       <ReplyAnchorRail ids={anchors.state.ids} activeId={anchors.state.activeId}
@@ -496,7 +495,6 @@ export function ChatView({ hidden }: { hidden: boolean }) {
       </div>
       {chat && (open?.bbSource === 'bb' || open?.bbSource === 'archive') && !hidden &&
         <BbThreadActions title={chat.title} key={chat.id} chatId={chat.id} cursor={chat.cursor} working={chat.state === 'answering'} archived={open.bbSource === 'archive'} />}
-      {capabilities}
       {chat?.archived && open?.bbSource !== 'archive' ? <ChatMenu chat={chat} dock onNotice={setNotice} />
        : open?.bbSource === 'archive' ? null : open?.bbSource === 'legacy' ? (
         <div className="kb-notice">This conversation is read-only. <Button size="sm" onClick={() => chats.getState().open(null)}>New chat</Button></div>

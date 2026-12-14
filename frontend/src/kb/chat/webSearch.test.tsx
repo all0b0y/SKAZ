@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { BbProductInteraction } from '../../api/bbCapabilities';
 import type { KbChat, KbWebSearchPart } from '../../api/kb/types.gen';
 import { chatMessage, serveFake } from '../test/fakeKb';
 import type { FakeWorld } from '../test/fakeKb';
@@ -60,6 +61,12 @@ async function openChat(name: RegExp) {
   await user.click(await within(side()).findByRole('button', { name }));
   return { user, ...view };
 }
+async function openTrace(user: ReturnType<typeof userEvent.setup>) {
+  const trace = await within(centre()).findByRole('button', { name: /^Worked\b.*\bsteps?\b|^Writing the answer\b/u });
+  expect(trace).toHaveAttribute('aria-expanded', 'false');
+  await user.click(trace);
+  return within(centre()).findByRole('list', { name: 'Work steps' });
+}
 const webCalls = (fake: { calls: Array<{ method: string; path: string; body?: unknown }> }) =>
   fake.calls.filter((c) => /web-search|materials\/web/.test(c.path)).map((c) => [c.method, c.path, c.body ?? null]);
 
@@ -86,10 +93,15 @@ describe('Web search card in the chat', () => {
     // inside Anthropic's search model — the card says so, honestly and briefly.
     expect(card).toHaveTextContent('Claude may rephrase it for up to 8 searches; nothing else from the chat or your library is sent.');
     expect(card).not.toHaveTextContent('Only this query is sent');
-    expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Deny', 'Allow in this chat', 'Allow once']);
+    expect(card.querySelector('.perm__globe')).toBeInTheDocument();
+    expect(card.querySelectorAll('.perm__dots i')).toHaveLength(26);
+    expect(within(card).getByRole('button', { name: 'Deny' })).toHaveTextContent('DenyN');
+    expect(within(card).getByRole('button', { name: 'Allow in this chat' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Allow once' })).toHaveTextContent('Allow once↵');
     await user.click(within(card).getByRole('button', { name: 'Allow once' }));
     expect(webCalls(fake)).toContainEqual(['POST', '/kb/web-searches/web-1/decide', { decision: 'allow' }]);
-    expect(await within(centre()).findByRole('group', { name: 'Search approved: second law of thermodynamics history' })).toBeInTheDocument();
+    const trace = await openTrace(user);
+    expect(within(trace).getByRole('group', { name: 'Search approved: second law of thermodynamics history' })).toBeInTheDocument();
   });
 
   it('W-3b: a query of Codex, Hermes or OpenCode says whose own search runs it, in a separate run', async () => {
@@ -98,7 +110,6 @@ describe('Web search card in the chat', () => {
     expect(within(card).getByLabelText('Search query')).toHaveTextContent('entropy definition');
     expect(card).toHaveTextContent('Searched by Claude Code in a separate run that gets only this query.');
     expect(card).toHaveTextContent('Claude may rephrase it for up to 8 searches');
-    expect(within(card).getAllByRole('button').map((b) => b.textContent)).toEqual(['Deny', 'Allow in this chat', 'Allow once']);
     await user.click(within(card).getByRole('button', { name: 'Allow once' }));
     expect(webCalls(fake)).toContainEqual(['POST', '/kb/web-searches/web-5/decide', { decision: 'allow' }]);
   });
@@ -130,21 +141,21 @@ describe('Web search card in the chat', () => {
     card.focus();
     await user.keyboard('n');
     expect(webCalls(fake)).toContainEqual(['POST', '/kb/web-searches/web-1/decide', { decision: 'deny' }]);
-    expect(await within(centre()).findByText('Nothing was sent')).toBeVisible();
+    expect(within(await openTrace(user)).getByText('Nothing was sent')).toBeVisible();
   });
 
   it('Deny says nothing was sent', async () => {
     const { user } = await openChat(/Second law — web/);
     const card = await within(centre()).findByRole('region', { name: 'Claude Code wants to search the web' });
     await user.click(within(card).getByRole('button', { name: 'Deny' }));
-    const done = await within(centre()).findByRole('group', { name: 'Search denied: second law of thermodynamics history' });
+    const done = within(await openTrace(user)).getByRole('group', { name: 'Search denied: second law of thermodynamics history' });
     expect(done).toHaveTextContent('Nothing was sent');
   });
 
   it('web links stay apart from the sources, with their sites; searches without a question say so', async () => {
     const { user } = await openChat(/Clausius — searched/);
-    // Web results v1 «Folded line + quiet rows» (2026-10-21): folded by default into one line.
-    const toggle = await within(centre()).findByRole('button', { name: /Searched the web · second law of thermodynamics history · 2 links/ });
+    const trace = await openTrace(user);
+    const toggle = within(trace).getByRole('button', { name: /Searched the web · second law of thermodynamics history · 2 links/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(within(centre()).queryByRole('list', { name: 'From the web' })).not.toBeInTheDocument();
     await user.click(toggle);
@@ -173,6 +184,7 @@ describe('Web search card in the chat', () => {
     const user = userEvent.setup();
     renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Clausius — searched/ }));
+    await openTrace(user);
     await user.click(await within(centre()).findByRole('button', { name: /14 links/ }));
     const web = within(centre()).getByRole('list', { name: 'From the web' });
     expect(within(web).getAllByRole('link')).toHaveLength(5);
@@ -182,6 +194,7 @@ describe('Web search card in the chat', () => {
 
   it('Add to wiki saves the page through the materials route; a page SKAZ can’t fetch says why, with Retry', async () => {
     const { user, fake } = await openChat(/Clausius — searched/);
+    await openTrace(user);
     await user.click(await within(centre()).findByRole('button', { name: /2 links/ }));
     const web = within(centre()).getByRole('list', { name: 'From the web' });
     const [first, second] = within(web).getAllByRole('listitem');
@@ -193,7 +206,7 @@ describe('Web search card in the chat', () => {
     expect(within(web).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
-  it('counts the web call once but keeps its details only in its own card', async () => {
+  it('counts the web call once and shows a single search row in the work trace', async () => {
     const world = webWorld();
     const msg = world.chats.find((c) => c.id === 'c21')!.messages[1]!;
     const card = msg.parts[0];
@@ -203,18 +216,60 @@ describe('Web search card in the chat', () => {
     const user = userEvent.setup();
     renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Clausius — searched/ }));
-    await within(centre()).findByRole('button', { name: /2 links/ });
-    expect(within(centre()).getByText('1 tool call', { exact: true })).toBeInTheDocument();
-    expect(within(centre()).queryByRole('list', { name: 'Tool calls' })).not.toBeInTheDocument();
+    const trace = await openTrace(user);
+    expect(within(centre()).getByText('1 step', { exact: true })).toBeInTheDocument();
+    expect(within(trace).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(trace).getByRole('button', { name: /2 links/ })).toBeInTheDocument();
   });
 
   it('the header chip shows the grant and revokes it', async () => {
     const { user, fake } = await openChat(/Clausius — searched/);
-    const chip = await within(centre()).findByRole('button', { name: /Web search allowed in this chat/ });
+    const chip = await within(centre()).findByRole('button', { name: 'Web search allowed in this chat' });
+    expect(chip).toHaveClass('wb53');
+    expect(chip).toHaveTextContent('Web allowed');
     await user.click(chip);
+    const pop = await screen.findByRole('dialog', { name: 'Web search in this chat' });
+    expect(pop).toHaveClass('wb53w');
+    expect(pop).toHaveTextContent('The agent searches without asking since');
+    expect(pop).toHaveTextContent('Other chats and wiki jobs still ask.');
     await user.click(await screen.findByRole('button', { name: 'Stop allowing' }));
     expect(webCalls(fake)).toContainEqual(['DELETE', '/kb/chats/c21/web-search', null]);
     await waitFor(() => expect(within(centre()).queryByRole('button', { name: /Web search allowed in this chat/ })).not.toBeInTheDocument());
+  });
+
+  it('shows a BB grant in the header without a web_search message part and revokes it in the same chat', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    const thread = world.chats.find((item) => item.id === 'c1')!;
+    let approval: BbProductInteraction = {
+      kind: 'web_search', id: 'bb-search', title: 'Search the web', detail: 'entropy', status: 'pending',
+      decisions: ['allow', 'allow_chat', 'deny'], effect: null, undoable: false, webSearch: { engine: 'codex', query: 'entropy' },
+    };
+    const { fake, services } = renderKb({ world, bridge: {
+      bbChat: async (request) => request.op === 'list'
+        ? { kind: 'list', chats: [thread], boundChatIds: [thread.id] }
+        : { kind: 'snapshot', source: 'bb', archived: false, older: null, chat: thread },
+      bbCapability: async (request) => {
+        if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
+        if (request.op === 'product.decide') {
+          if (request.decision === 'allow_chat') { fake.world.webGrants = { [request.chatId]: new Date().toISOString() }; }
+          approval = { ...approval, status: 'allowed', effect: 'applied', decisions: [] };
+          return { kind: 'ok' };
+        }
+        return { kind: 'product', interactions: [approval] };
+      },
+    } });
+    await act(async () => { services.chats.getState().open(thread.id); });
+    const option = await within(centre()).findByRole('button', { name: 'Allow in this chat' });
+    const name = 'Web search allowed in this chat';
+    expect(within(centre()).queryByRole('button', { name })).toBeNull();
+    await user.click(option);
+    const grant = await within(centre()).findByRole('button', { name });
+    expect(grant.closest('.ch-head .ch-meta')).not.toBeNull();
+    await user.click(grant);
+    await user.click(await screen.findByRole('button', { name: 'Stop allowing' }));
+    expect(webCalls(fake)).toContainEqual(['DELETE', '/kb/chats/c1/web-search', null]);
+    await waitFor(() => expect(within(centre()).queryByRole('button', { name })).toBeNull());
   });
 });
 

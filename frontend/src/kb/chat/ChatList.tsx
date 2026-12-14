@@ -14,7 +14,7 @@ import { isWaitingForUser } from '../api/permissions';
 import { NEW_CHAT_KEY, sideChats } from './sideOrder';
 import { FolderSelect } from '../library/folderDirectory';
 import { PageControls, useCursorPage } from '../ui/cursorPage';
-import { ChatMark, WaitingMark } from './ChatMark';
+import { ChatRowButton, WaitingMark } from './ChatMark';
 import { useListEntrance } from '../fx/listEntrance';
 export { WaitingMark };
 
@@ -34,7 +34,7 @@ function useOpenChat() {
  * The one «open chat» condition (FIX1 R5): the row key of the chat the centre shows — a chat id, or
  * {@link NEW_CHAT_KEY} for a new one — or null with All chats / All materials or an expanded
  * document in the centre. It drives the bridge, the row's `is-current` class, `aria-current` and
- * the mark (the open chat shows none, ChatMark.tsx).
+ * the mark (the open chat only shows waiting, ChatMark.tsx).
  */
 export function useOpenChatKey(): string | null {
   const currentId = useChats((s) => s.currentId);
@@ -114,13 +114,9 @@ export function ChatList({ onNavigate }: { onNavigate?: () => void } = {}) {
       <li key={c.id} {...selection} data-entrance={c.id}
         onClickCapture={(event) => { if (isNode(event.target) && event.currentTarget.contains(event.target)) { selection.onClickCapture(event); } }}>
         <div role="gridcell" className="sd-cell">
-          <button type="button" className={`sd-row${c.unread ? ' is-unread' : ''}`}
-            data-tab-key={c.id} aria-current={current ? 'page' : undefined} onClick={() => openChat(c.id)}>
+          <ChatRowButton chat={c} current={current} icon={<ChatRowIcon chat={c} />} onOpen={() => openChat(c.id)}>
             <SelectionCheckbox checked={sel.selected.has(c.id)} />
-            <ChatRowIcon chat={c} />
-            <span className="t">{c.title}</span>
-            <ChatMark chat={c} current={current} />
-          </button>
+          </ChatRowButton>
         </div>
       </li>
     );

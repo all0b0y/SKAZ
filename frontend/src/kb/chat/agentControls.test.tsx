@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { serveFake } from '../test/fakeKb';
 import type { FakeWorld } from '../test/fakeKb';
@@ -9,6 +9,7 @@ import { openTarget } from '../state/document';
 import { applyEvents } from '../state/chats';
 import type { KbPermissionPart } from '../api/permissions';
 import { permissionPart } from '../test/fixtures';
+import { QuestionCard } from './QuestionBlock';
 
 const post = (w: FakeWorld, path: string, body?: unknown) => serveFake(w, { method: 'POST', path, body });
 const partIn = (w: FakeWorld, chatId: string, id: string) =>
@@ -212,17 +213,18 @@ describe('Review beside the chat (book icon)', () => {
 });
 
 describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops up)', () => {
-  it('marks the waiting chats in the side list and in All chats, in words; a dot on Chats', async () => {
+  it('marks waiting rows with a ring, a screen-reader label and a dot on Chats', async () => {
     const user = userEvent.setup();
     renderKb({ world: agentControlsWorld() });
     const row = (name: RegExp) => within(side()).findByRole('button', { name });
     expect(await row(/Entropy — edit/)).toHaveTextContent('Waiting for you');
     expect(await row(/Review lecture 8/)).toHaveTextContent('Waiting for you');
     expect(await row(/Wiki tidy-up/)).not.toHaveTextContent('Waiting for you');
-    // «Waiting for you» says more than «answering»: the still ring gives way to it.
-    expect(within(await row(/Entropy — edit/)).queryByRole('img', { name: 'answering' })).not.toBeInTheDocument();
-    const chatsIcon = screen.getByRole('button', { name: 'Chats, waiting for you' });
-    expect(within(chatsIcon).getByTestId('chats-waiting-dot')).toBeInTheDocument();
+    const waiting = await row(/Entropy — edit/);
+    expect(within(waiting).getByText('Waiting for you')).toHaveClass('sr53');
+    expect(waiting.querySelector('.sl53i[data-k="wait"] i')).toBeInTheDocument();
+    expect(waiting.querySelector('.sl53i[data-k="pulse"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeInTheDocument();
 
     await user.click(within(side()).getByRole('button', { name: /All chats/ }));
     const all = screen.getByRole('region', { name: 'All chats' });
@@ -236,7 +238,7 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     await user.click(within(card).getByRole('button', { name: 'Delete page' }));
     await within(centre()).findByRole('group', { name: 'Allowed: Deleted Spike' });
     expect(within(side()).getByRole('button', { name: /Remove Spike/ })).not.toHaveTextContent('Waiting for you');
-    expect(screen.getByRole('button', { name: 'Chats, waiting for you' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeInTheDocument();
   });
 
   it('the open chat alone waiting: no dot (you are looking at it)', async () => {
@@ -246,8 +248,8 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Entropy — edit/ }));
     await within(centre()).findByRole('region', { name: 'Codex wants to edit Entropy' });
-    expect(screen.getByRole('button', { name: 'Chats' })).toBeInTheDocument();
-    expect(screen.queryByTestId('chats-waiting-dot')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeNull();
+    expect(side().querySelector('.sd-row[aria-current="page"] .sl53i[data-k="wait"]')).toBeInTheDocument();
   });
 
   it('comes live with the chat list events', async () => {
@@ -260,7 +262,7 @@ describe('«Waiting for you»: chat list and the Chats rail icon (nothing pops u
     fake.world.listCursor += 1;
     fake.world.listChanges.push({ seq: fake.world.listCursor, chat: { ...summary, waiting_for_user: true } });
     await waitFor(() => expect(within(side()).getByRole('button', { name: /Compare regularisation/ })).toHaveTextContent('Waiting for you'), { timeout: 6000 });
-    expect(screen.getByRole('button', { name: 'Chats, waiting for you' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Chats' }).querySelector('.kb-wait')).toBeInTheDocument();
   }, 10_000);
 });
 
@@ -270,6 +272,62 @@ const Q = 'Codex asks: Where shall we start reviewing “Lecture 8”?';
 const ASKED = 'Codex asked: Where shall we start reviewing “Lecture 8”?';
 
 describe('Agent question in the chat', () => {
+  const request = {
+    id: 'bb-q', kind: 'question' as const, messageId: 'answer', itemId: null,
+    questions: [{ id: 'mode', prompt: 'Which method?', required: true, allowFreeText: true, multiSelect: false,
+      options: [{ label: 'FSRS', value: 'fsrs' }, { label: 'SM-2', value: 'sm2' }] }],
+  };
+
+  it('a waiting native question sends the actual option value or typed text and shows the accepted answer', async () => {
+    const user = userEvent.setup();
+    const send = vi.fn();
+    const props = { part: request, busy: false, agentName: 'Codex', send };
+    const { rerender } = render(<QuestionCard {...props} />);
+    const form = screen.getByRole('form', { name: 'Agent question' });
+    const block = within(form).getByRole('region', { name: 'Codex asks: Which method?' });
+    expect(block).toHaveAttribute('data-live');
+    expect(block).toHaveTextContent('Codex is waiting for your answer');
+    await user.type(within(block).getByRole('textbox', { name: 'Other answer' }), 'Plan 2{Enter}');
+    expect(send).toHaveBeenCalledExactlyOnceWith([{ questionId: 'mode', selected: [], freeText: 'Plan 2' }]);
+    within(block).getByRole('textbox').blur();
+    await user.keyboard('2');
+    const answers = [{ questionId: 'mode', selected: ['sm2'] }];
+    expect(send).toHaveBeenLastCalledWith(answers);
+    rerender(<QuestionCard {...props} answers={answers} />);
+    const done = await screen.findByRole('group', { name: 'Codex asked: Which method?' });
+    expect(done).toHaveClass('call', 'q53-done');
+    expect(done).toHaveTextContent('You chose SM-2');
+  });
+
+  it('several native questions share one submission, with toggles and one check per selected item', async () => {
+    const user = userEvent.setup();
+    const send = vi.fn();
+    const questions = [{ ...request.questions[0]!, multiSelect: true },
+      { id: 'size', prompt: 'How many?', required: true, allowFreeText: true, multiSelect: false, options: [] }];
+    render(<QuestionCard agentName="Codex" part={{ ...request, questions }} busy={false} send={send} />);
+    const form = screen.getByRole('form', { name: 'Agent question' });
+    const [methods, size] = within(form).getAllByRole('region');
+    expect(methods).toHaveClass('q53');
+    expect(size).toHaveClass('q53');
+    const submit = within(form).getByRole('button', { name: 'Send answer' });
+    expect(submit).toHaveClass('btn', 'fill', 'sm');
+    const fsrs = within(methods!).getByRole('button', { name: 'FSRS' });
+    await user.click(fsrs);
+    expect(fsrs).toHaveAttribute('aria-pressed', 'true');
+    expect(fsrs.querySelector('.q53__n use')).toHaveAttribute('href', '#i-check');
+    await user.keyboard('21');
+    expect(fsrs).toHaveAttribute('aria-pressed', 'false');
+    expect(fsrs.querySelector('.q53__n')).toHaveTextContent('1');
+    expect(within(methods!).getByRole('button', { name: 'SM-2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(submit).toBeDisabled();
+    await user.type(within(size!).getByRole('textbox', { name: 'Other answer' }), '42');
+    expect(send).not.toHaveBeenCalled();
+    await user.click(submit);
+    expect(send).toHaveBeenCalledExactlyOnceWith([
+      { questionId: 'mode', selected: ['sm2'] }, { questionId: 'size', selected: [], freeText: '42' },
+    ]);
+  });
+
   it('[feature:chat.permission] rows 1–4 with descriptions, the recommended one first and marked; a click answers by the option’s own index', async () => {
     const world = agentControlsWorld();
     const q = world.chats.find((c) => c.id === 'c9')?.messages[1]?.parts[0];
@@ -280,6 +338,7 @@ describe('Agent question in the chat', () => {
     const { fake } = renderKb({ world });
     await user.click(await within(side()).findByRole('button', { name: /Review lecture 8/ }));
     const block = await within(centre()).findByRole('region', { name: Q });
+    expect(block).toHaveClass('q53');
     expect(block).toHaveTextContent('Codex asks · answer now or later — you can just type');
     const rows = within(within(block).getByRole('list', { name: 'Options' })).getAllByRole('button');
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Quick 10, recommended', 'Hard cards first', 'Everything due today', 'All 12 cards']);
@@ -289,6 +348,7 @@ describe('Agent question in the chat', () => {
     await user.click(rows[0]!);
     expect(decides(fake)).toEqual([['/kb/questions/q1/answer', { option_index: 2 }]]);
     const done = await within(centre()).findByRole('group', { name: ASKED });
+    expect(done).toHaveClass('call', 'q53-done');
     expect(done).toHaveTextContent('You chose Quick 10');
   });
 
@@ -321,6 +381,7 @@ describe('Agent question in the chat', () => {
     await user.keyboard('{Enter}');
     expect(fake.calls.some((c) => c.method === 'POST' && c.path === '/kb/chats/c9/messages')).toBe(true);
     const wrote = await within(centre()).findByRole('group', { name: ASKED });
+    expect(wrote).toHaveClass('call', 'q53-done');
     expect(wrote).toHaveTextContent('You wrote your own message');
     await user.click(within(wrote).getByRole('button', { name: 'Pick an option' }));
     const block = within(centre()).getByRole('region', { name: /^Codex asked: / });

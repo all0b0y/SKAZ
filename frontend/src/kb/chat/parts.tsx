@@ -1,15 +1,13 @@
-import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { AnimatePresence, m } from 'motion/react';
 import type { KbCitation, KbConnectionFolder, KbPageRef } from '../../api/kb/types.gen';
 import { SourceMarks } from '../cite/SourceMarks';
 import { WebCitation } from '../cite/WebCitation';
 import type { InlineSlot } from './Message';
 import { Chip, Icon } from '../ui';
-import { EXIT, SPRING_SMALL } from '../ui/motion';
 import { clock } from '../ui/time';
 import { citationRef, pageRef, useOpenDocument } from '../state/document';
 import { useLibrary } from '../state/context';
+import './connectionNote.css';
 
 /** Source chip (▶ recording · time / document · page): opens the material on the right. */
 export function CiteChip({ citation }: { citation: KbCitation }) {
@@ -59,45 +57,30 @@ function hash(text: string): number {
   return h;
 }
 
-/**
- * "Connection · N folders" (v4): folded into one pill; unfolded — a row per folder with its
- * formula/claim and source chip, the last row the agent's inference (italic, labelled) and the page.
- */
 export function ConnectionBlock({ folders, inference, page }: { folders: Array<KbConnectionFolder>; inference: string; page: KbPageRef | null }) {
-  const [open, setOpen] = useState(false);
-  const tone = useFolderTone();
-  const n = folders.length;
+  const open = useOpenDocument();
   return (
-    <div className="kb-conn">
-      <button type="button" className="kb-conn__pill" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Icon name="graph" size={13} />
-        <span className="kb-conn__dots" aria-hidden="true">
-          {folders.slice(0, 4).map((f) => <i key={f.folder_id} className={`kb-fdot kb-fdot--${tone(f.folder_id)}`} />)}
-        </span>
-        Connection · {n} {n === 1 ? 'folder' : 'folders'}
-        <Icon name={open ? 'chevronUp' : 'chevronDown'} size={12} />
-      </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <m.ul className="kb-conn__rows" aria-label="Connection across folders"
-            initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0, transition: SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
-            {folders.map((f, i) => (
-              <m.li key={`${f.folder_id}-${i}`} className="kb-conn__row"
-                initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { ...SPRING_SMALL, delay: 0.03 * i } }}>
-                <i className={`kb-fdot kb-fdot--${tone(f.folder_id)}`} aria-hidden="true" />
-                <span className="kb-conn__folder" title={f.folder_name}>{f.folder_name}</span>
-                <span className="kb-conn__text">{f.text}</span>
-                <SourceMarks citations={[f.citation]} />
-              </m.li>
-            ))}
-            <m.li className="kb-conn__row kb-conn__row--inference"
-              initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { ...SPRING_SMALL, delay: 0.03 * n } }}>
-              <span className="kb-conn__text"><span className="kb-conn__label">Agent inference:</span> {inference}</span>
-              {page && <PageChip page={page} />}
-            </m.li>
-          </m.ul>
+    <section className="x-note kb-connection" aria-label="Connection across folders">
+      <div className="x-note__l kb-connection__header">
+        <b>Connection across folders</b>
+        {page && (
+          <button type="button" className="x-note__a" aria-label={`Wiki page: ${page.title}`} onClick={() => open(pageRef(page))}>
+            {page.title}
+          </button>
         )}
-      </AnimatePresence>
-    </div>
+      </div>
+      <ul className="kb-connection__evidence" aria-label="Folder evidence">
+        {folders.map((folder, i) => (
+          <li className="kb-connection__row" key={`${folder.folder_id}-${i}`}>
+            <b className="kb-connection__label">{folder.folder_name}</b>
+            <span>{folder.text} <SourceMarks citations={[folder.citation]} /></span>
+          </li>
+        ))}
+      </ul>
+      <div className="kb-connection__row kb-connection__inference">
+        <b className="kb-connection__label">Agent inference</b>
+        <span>{inference}</span>
+      </div>
+    </section>
   );
 }

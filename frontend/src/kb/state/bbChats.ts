@@ -144,7 +144,7 @@ export function connectBbChats(store: ChatsStore, dispatch: Dispatch, client: Kb
         : context.open_material_id ? { kind: 'material' as const, material_id: context.open_material_id }
           : { kind: 'all' as const };
     const draft: Omit<BbChatSend, 'requestId'> = {
-      op: 'send', ...(chatId && { chatId }), input, context: group ? {} : context, providerId: provider(choice),
+      op: 'send', ...(chatId && { chatId }), ...(chatId && options.steer && { mode: 'steer' as const }), input, context: group ? {} : context, providerId: provider(choice),
       ...(!chatId && { scope }),
       ...(choice && { model: choice.model, reasoning: choice.effort }),
       ...(rules && { searchRules: { ...draftFocus(rules), sources_only: rules.sources_only, sources: rules.sources.map((ref) => ref.id),

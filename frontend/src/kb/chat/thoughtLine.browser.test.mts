@@ -63,7 +63,7 @@ async function openChat(t: TestContext, longHistory = false, reducedMotion: 'red
     window.__kbFake.world.chatEvents.c1 = [];
   }, longHistory);
   await choice.click();
-  const trigger = page.getByRole('button', { name: /13 earlier/ });
+  const trigger = page.locator('.th__sum');
   await expect(trigger).toBeVisible();
   const log = page.getByRole('log', { name: 'Conversation' });
   // Let the tab-switch entrance finish before measuring the row in viewport coordinates.
@@ -83,40 +83,23 @@ async function append(page: Page, kind: 'tool' | 'text') {
   }, kind);
 }
 
-void test('hover holds the trigger under the pointer at the bottom, including during a tool arrival', async (t) => {
+void test('the live summary opens one ordered trace that grows as a step arrives', async (t) => {
   const { page, log, trigger } = await openChat(t, true);
-  const position = () => log.evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight, view: el.clientHeight }));
-  const before = await position();
-  assert.ok(before.top > 300 && before.height - before.view - before.top <= 1);
-  const rect = await trigger.boundingBox();
-  assert.ok(rect);
-  const pointer = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-  await page.mouse.move(pointer.x, pointer.y);
-  const fold = page.locator('.kb-thought__earlier-fold');
-  await expect(fold).toHaveCSS('opacity', '1');
-  await expect.poll(async () => (await position()).height).toBeGreaterThan(before.height + 25);
-  const verifyAnchor = async () => {
-    const box = await page.locator('.kb-thought__earlier-trigger').boundingBox();
-    assert.ok(box);
-    const after = await position();
-    t.diagnostic(JSON.stringify({ before, after, triggerBefore: rect.y, triggerAfter: box.y }));
-    assert.ok(Math.abs(box.y - rect.y) <= 1 && Math.abs(box.x - rect.x) <= 1);
-    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches('.kb-thought__earlier-trigger'), pointer), true);
-    assert.equal(after.top, before.top);
-  };
-  await verifyAnchor();
+  const rows = log.locator('.th__fold ol > li');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger.getByRole('timer')).toBeVisible();
+  await trigger.hover();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await trigger.press('Enter');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(rows.locator('.call__lb')).toHaveText(Array.from({ length: 18 }, (_, i) => `Search sample ${i + 1}`));
   await append(page, 'tool');
-  await expect(page.getByRole('button', { name: /14 earlier/ })).toHaveAttribute('aria-expanded', 'true');
-  await verifyAnchor();
-  await page.mouse.move(0, 0);
-  await expect(fold).toHaveCSS('opacity', '0');
-  await log.evaluate((el) => { el.scrollTop = 0; });
-  await page.getByRole('button', { name: 'Return to the latest message' }).click();
-  const gap = async () => { const p = await position(); return p.height - p.top - p.view; };
-  await expect.poll(gap).toBeLessThanOrEqual(1);
-  await append(page, 'text');
-  await expect(log.getByText(/A streamed paragraph/).last()).toBeVisible();
-  await expect.poll(gap).toBeLessThanOrEqual(1);
+  await expect(rows).toHaveCount(19);
+  await expect(rows.last()).toHaveText(/Search sample 19/);
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await trigger.press('Space');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(log.getByRole('list')).toHaveCount(0);
 });
 
 void test('a sticky chat keeps the last reply visible as a six-line draft and a smaller window shrink the log', async (t) => {
@@ -157,79 +140,28 @@ void test('resizing leaves a reader who scrolled up at their reading position', 
   assert.equal(await log.evaluate((el) => el.scrollTop), top);
 });
 
-void test('Escape dismisses hovered calls with focus still in the composer', async (t) => {
+void test('Find retains its Escape shortcut when the work trace is open', async (t) => {
   const { page, trigger, composer } = await openChat(t);
-  await composer.fill('Retained draft');
-  await trigger.hover();
+  await trigger.click();
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  await expect(composer).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  await expect(composer).toBeFocused();
-  await expect(composer).toHaveText('Retained draft');
-});
-
-void test('Find owns Escape when its input is focused over a hover disclosure', async (t) => {
-  const { page, trigger, composer } = await openChat(t);
   await composer.press('Control+f');
   const find = page.getByRole('textbox', { name: 'Text to find in this chat' });
   await expect(find).toBeFocused();
-  await trigger.hover();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('button', { name: 'Search', exact: true }).press('Enter');
-  const modal = page.getByRole('dialog', { name: 'Search' });
-  await expect(modal).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(modal).toHaveCount(0);
-  await expect(find).toBeVisible();
-  await find.focus();
-  await trigger.hover();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await page.keyboard.press('Escape');
   await expect(find).toHaveCount(0);
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await expect(composer).toBeFocused();
 });
 
-void test('a mounted full-motion answer follows live media preference changes on each reveal', async (t) => {
-  const { page, trigger } = await openChat(t);
-  const chip = page.locator('.kb-thought__earlier-list > li').nth(1);
-  for (const preference of ['no-preference', 'reduce', 'no-preference'] as const) {
-    await page.emulateMedia({ reducedMotion: preference });
-    await trigger.hover();
-    await expect(chip).toHaveCSS('animation-name', preference === 'reduce' ? 'none' : 'kb-early-chip-in');
-    await expect(chip).toHaveCSS('animation-delay', preference === 'reduce' ? '0s' : '0.04s');
-    if (preference === 'reduce') { await expect(page.locator('.kb-thought__earlier-fold')).toHaveCSS('transition-property', 'opacity'); }
-    await page.mouse.move(0, 0);
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  }
-});
-
-void test('enabling full motion after mounting with reduced motion restores the chip entrance', async (t) => {
+void test('the live dot follows changes to the operating system motion preference', async (t) => {
   const { page, trigger } = await openChat(t, false, 'reduce');
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await trigger.hover();
-  const chip = page.locator('.kb-thought__earlier-list > li').nth(1);
-  await expect(chip).toHaveCSS('animation-name', 'kb-early-chip-in');
-  await expect(chip).toHaveCSS('animation-delay', '0.04s');
-});
-
-void test('releasing outside an already focused trigger permits the next keyboard focus reveal', async (t) => {
-  const { page, trigger } = await openChat(t);
-  await trigger.focus();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  await trigger.hover();
-  await page.mouse.down();
-  await page.mouse.move(0, 0);
-  await page.mouse.up();
-  await page.keyboard.press('Tab');
-  await expect(trigger).not.toBeFocused();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-  await page.keyboard.press('Shift+Tab');
-  await expect(trigger).toBeFocused();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  await page.keyboard.press('Tab');
+  const dot = trigger.locator('.th__mark--live i');
+  const label = trigger.locator('.th__label');
+  for (const preference of ['reduce', 'no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion: preference });
+    await expect(dot).toHaveCSS('animation-name', preference === 'reduce' ? 'none' : 'pulse');
+    await expect(label).toHaveCSS('animation-name', preference === 'reduce' ? 'none' : 'shim');
+  }
   await trigger.click();
-  await page.mouse.move(0, 0);
-  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 });

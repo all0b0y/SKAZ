@@ -60,22 +60,31 @@ export function Shell() {
   useEffect(() => {
     const root = document.documentElement;
     let timer: number | undefined;
-    let last = -Infinity;
+    let lastMove = performance.now();
     const sync = () => {
-      const now = performance.now();
-      if (!document.hidden && !root.hasAttribute('data-idle') && now - last < 1000) { return; }
       window.clearTimeout(timer);
-      last = now;
-      root.toggleAttribute('data-idle', document.hidden);
-      if (!document.hidden) { timer = window.setTimeout(() => root.setAttribute('data-idle', ''), 45_000); }
+      timer = undefined;
+      const remaining = lastMove + 45_000 - performance.now();
+      const idle = document.hidden || !document.hasFocus() || remaining <= 0;
+      root.toggleAttribute('data-idle', idle);
+      if (!idle) { timer = window.setTimeout(sync, remaining); }
     };
-    const events = ['visibilitychange', 'pointermove', 'pointerdown', 'keydown', 'wheel'];
+    const move = () => {
+      lastMove = performance.now();
+      if (timer === undefined) { sync(); }
+    };
     sync();
-    events.forEach(type => document.addEventListener(type, sync, { passive: true }));
+    document.addEventListener('pointermove', move, { passive: true });
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('blur', sync);
+    window.addEventListener('focus', sync);
     return () => {
       window.clearTimeout(timer);
       root.removeAttribute('data-idle');
-      events.forEach(type => document.removeEventListener(type, sync));
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('blur', sync);
+      window.removeEventListener('focus', sync);
     };
   }, []);
   const windowWidth = useWindowWidth();

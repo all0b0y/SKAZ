@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../frontend/src/api/bbChat';
 import type { KbChatSummary } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
+import { planChangeNote } from '../../frontend/src/api/bbPlan';
+import { readChatPlan } from './chatPlan';
 import { readBbChatPage, readTurnOutcomes } from './chatPages';
 import type { ChatSendRecord, ChatSendStore } from './chatOutbox';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread, ChatSdkTimeline } from './chatSdk';
@@ -315,6 +317,40 @@ export function createBbChatService(options: BbChatServiceOptions) {
       row.libraryId = conn.libraryId;
       outbox.save(row);
     }
+    // Steering an existing turn should not enqueue a placeholder behind that same
+    // turn. Keep the normal receipt, library checks and outbox replay protection.
+    if (bound && request.mode === 'steer' && planChangeNote(request.input.text) && !row.queuedId) {
+      const threadId = bound.thread_id;
+      if (request.providerId && request.providerId !== bound.provider_id) { fail('BB_PROVIDER_FIXED', 'Start a new chat to use a different agent.'); }
+      checkThread(bound, await threads.get({ threadId }));
+      checkCurrent(conn);
+      if (row.phase === 'sending') {
+        const events = await threads.events.list({ threadId, order: 'desc', limit: 100, types: ['client/turn/requested', 'turn/input/accepted'] });
+        if (!events.some(({ data, threadId: owner }) => owner === threadId && data && typeof data === 'object' && 'input' in data && hasReceipt(data.input, request.requestId))) {
+          return result(row, 'uncertain');
+        }
+        row.phase = 'sent';
+      } else {
+        const prepared = await bindings.compose?.(bound, request);
+        await bindings.authorize(bound);
+        checkCurrent(conn);
+        const input: Array<ChatSdkPrompt> = [
+          { type: 'text', text: request.input.text },
+          { type: 'text', text: receipt(request.requestId), visibility: 'agent-only' },
+        ];
+        if (prepared) { input.push({ type: 'text', text: prepared, visibility: 'agent-only' }); }
+        row.threadId = threadId;
+        row.phase = 'sending';
+        outbox.save(row);
+        try {
+          const delivered = await threads.send({ threadId, input, permissionMode: PERMISSION_MODE, mode: 'steer' });
+          row.phase = delivered.delivery;
+        } catch { return result(row, 'uncertain'); }
+      }
+      outbox.save(row);
+      if (row.phase === 'sent') { await confirmDispatch(conn, bound, request.requestId); }
+      return result(row, row.phase);
+    }
     if (row.phase === 'sending') {
       if (!row.threadId || !row.queuedId || !bound) { return result(row, 'uncertain'); }
       checkThread(bound, await threads.get({ threadId: row.threadId }));
@@ -454,11 +490,13 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const last = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
     const text = last?.parts.find((part) => part.type === 'text');
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
+    const plan = raw || request.before || row.archived_at_ms !== null ? undefined
+      : await readChatPlan(threads, threadId, timeline, summary.engine, active(thread)).catch(() => undefined);
     const retryMessageId = raw || request.before || row.archived_at_ms !== null
       ? undefined : (await retryMessage(threads, thread, timeline))?.messageId;
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
       retryMessageId,
-      chat: { ...summary, messages, cursor: timeline.maxSeq } };
+      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(plan && { plan }) } };
   }
 
   async function fork(request: Extract<BbChatRequest, { op: 'fork' }>, conn: BbChatSession, bound: BbChatBinding): Promise<BbChatResponse> {

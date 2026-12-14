@@ -22,14 +22,15 @@ async function openC1(world = chatWorld()) {
 }
 
 describe('Your message: Copy · Edit · Resend', () => {
-  it('shares the whole sent chat once from its header while preserving the unsent draft', async () => {
+  it('copies the sent chat as plain text from Export while preserving the unsent draft', async () => {
     const { user, centre } = await openC1();
     const editor = within(centre).getByRole('textbox', { name: 'Message' });
     await user.click(editor);
     await user.keyboard('PRIVATE DRAFT');
-    expect(within(centre).getAllByRole('button', { name: /Share/ })).toHaveLength(1);
-    await user.click(within(centre).getByRole('button', { name: 'Share chat' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Copy text' }));
+    await user.click(within(centre).getByRole('button', { name: 'Export' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Export chat' }));
+    await user.click(dialog.getByRole('radio', { name: /Plain text/ }));
+    await user.click(dialog.getByRole('button', { name: 'Copy' }));
     await waitFor(async () => {
       const shared = await navigator.clipboard.readText();
       expect(shared).toContain(QUESTION);

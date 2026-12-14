@@ -26,12 +26,13 @@
 .kb-filetool-dialog input { width: 100%; padding: 8px; border: 1px solid var(--kb-line); border-radius: 6px; color: inherit; background: var(--kb-bg); }
 .kb-filetool-dialog footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
 .kb-filetool-dialog section, .kb-filetool-dialog pre { margin-top: 12px; padding: 12px; background: var(--kb-bg); border-radius: 7px; overflow-wrap: anywhere; }
-.kb-filetool-preview { padding: 13px; max-height: 88vh; }
-.kb-filetool-preview pre { white-space: pre-wrap; max-height: 60vh; overflow: auto; }
-.kb-filetool-preview img, .kb-filetool-preview canvas { max-width: 100%; height: auto; }
-.kb-result-file { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px; margin: 8px 0; border: 1px solid var(--kb-line); border-radius: 8px; }
-.kb-result-file strong { overflow-wrap: anywhere; }
-.kb-result-file small { display: block; color: var(--kb-muted); }
-.kb-result-actions { display: flex; gap: 5px; margin-inline-start: auto; }
+/* File rows belong to the chat UI, outside the answer's larger Markdown type. */
+.rf53s, dialog.rf53-dlg { font: 13px/1.45 var(--kb-font); }
+.rf53__thumb img { width: 40px; height: 40px; object-fit: cover; }
+.rf53-dlg__img img { display: block; width: 100%; height: auto; }
+dialog.rf53-dlg { border: 0; color: var(--kb-text); margin: auto; }
+.rf53-dlg::backdrop { background: var(--kb-scrim); }
+.rf53-dlg h3 { overflow-wrap: anywhere; }
+.rf53-dlg pre { margin: 4px 22px 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow: auto; }
 .kb-source-list { list-style: none; padding: 0; }
 .kb-external-arguments { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 30vh; overflow: auto; }

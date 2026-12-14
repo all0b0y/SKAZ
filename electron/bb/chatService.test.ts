@@ -1,8 +1,9 @@
 // @vitest-environment node
 
 import { randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
+import { planMessage } from '../../frontend/src/api/bbPlan';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import { openBbChatOutbox } from './chatOutbox';
 import { createBbChatService } from './chatService';
@@ -106,6 +107,83 @@ function setup(onRelease?: () => Promise<void>) {
     input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
   return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
 }
+
+describe('BB plan steering', () => {
+  async function activeTurn() {
+    const service = setup();
+    const { request, threads, dispatch, thread } = service;
+    threads.queuedMessages.send = async () => ({ delivery: 'sent' });
+    const first = await dispatch({ ...request, mode: 'steer' });
+    if (first.kind !== 'sent') { throw new Error('Expected a running turn'); }
+    thread.status = 'active';
+    const change: BbChatSend = { ...request, mode: 'steer', chatId: first.chatId, requestId: randomUUID(),
+      input: { ...request.input, text: planMessage([{ action: 'Remove', step: 2, text: 'Optional task' }]) } };
+    return { ...service, change };
+  }
+
+  it('sends edits directly to the active thread once, with the private receipt and no placeholder', async () => {
+    const { dispatch, change, thread, threads, trace, receipts, request } = await activeTurn();
+    const send = vi.fn<BbChatSdk['threads']['send']>().mockResolvedValue({ delivery: 'sent' });
+    threads.send = send;
+    trace.length = 0;
+    expect(await dispatch(change)).toMatchObject({ kind: 'sent', delivery: 'sent', chatId: change.chatId });
+    expect(await dispatch(change)).toMatchObject({ kind: 'sent', delivery: 'sent' });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith({
+      threadId: thread.id, permissionMode: 'accept-edits', mode: 'steer',
+      input: [{ type: 'text', text: change.input.text },
+        { type: 'text', visibility: 'agent-only', text: `SKAZ transport receipt ${change.requestId}` }],
+    });
+    expect(trace).toEqual(['grant']);
+    expect(receipts).toEqual([request.requestId, change.requestId]);
+  });
+
+  it('leaves the running receipt intact for queued edits and rejects a provider mismatch', async () => {
+    const { dispatch, change, threads, receipts, request } = await activeTurn();
+    const send = vi.fn<BbChatSdk['threads']['send']>().mockResolvedValue({ delivery: 'queued' });
+    threads.send = send;
+    expect(await dispatch({ ...change, providerId: 'codex', requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_PROVIDER_FIXED' });
+    expect(send).not.toHaveBeenCalled();
+    expect(await dispatch(change)).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(receipts).toEqual([request.requestId]);
+  });
+
+  it('keeps an idle plan edit on the ordinary held-message path', async () => {
+    const { dispatch, change, threads, thread, receipts, request } = await activeTurn();
+    thread.status = 'idle';
+    const held: ChatSdkQueueItem = { id: 'plan-edit', content: [], sendAt: null, updatedAt: 2, createdAt: 1 };
+    const send = vi.fn<BbChatSdk['threads']['send']>().mockResolvedValue({ delivery: 'queued', queuedMessage: held });
+    threads.send = send;
+    threads.queuedMessages.list = async () => [held];
+    const update = vi.fn<BbChatSdk['threads']['queuedMessages']['update']>().mockResolvedValue(held);
+    threads.queuedMessages.update = update;
+    expect(await dispatch({ ...change, mode: 'auto' })).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ threadId: thread.id, mode: 'queue-if-active' }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      queuedMessageId: held.id, sendAt: null, input: [
+        { type: 'text', text: change.input.text },
+        { type: 'text', text: `SKAZ transport receipt ${change.requestId}`, visibility: 'agent-only' },
+      ],
+    }));
+    expect(receipts).toEqual([request.requestId]);
+  });
+
+  it('recovers only this thread’s receipt after a lost reply, without resending the edit', async () => {
+    const { dispatch, change, thread, threads, receipts, request } = await activeTurn();
+    const send = vi.fn<BbChatSdk['threads']['send']>().mockRejectedValue(new Error('Lost response'));
+    threads.send = send;
+    expect(await dispatch(change)).toMatchObject({ kind: 'sent', delivery: 'uncertain' });
+    const data = { input: send.mock.calls[0]?.[0].input };
+    threads.events.list = async () => [{ type: 'client/turn/requested', threadId: 'other', data }];
+    expect(await dispatch(change)).toMatchObject({ kind: 'sent', delivery: 'uncertain' });
+    expect(receipts).toEqual([request.requestId]);
+    threads.events.list = async () => [{ type: 'client/turn/requested', threadId: thread.id, data }];
+    expect(await dispatch(change)).toMatchObject({ kind: 'sent', delivery: 'sent' });
+    expect(receipts).toEqual([request.requestId, change.requestId]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('C5 trusted send', () => {
   it('leaves a queued receipt pending until dispatch and reuses it for a manual Send now', async () => {

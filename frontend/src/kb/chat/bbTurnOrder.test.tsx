@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import type { BbChatRequest, BbChatResponse } from '../../api/bbChat';
-import type { BbCapabilityRequest, BbCapabilityResponse, BbNativeInteraction } from '../../api/bbCapabilities';
+import type { BbCapabilityRequest, BbCapabilityResponse, BbNativeInteraction, BbProductInteraction } from '../../api/bbCapabilities';
 import type { KbChat, KbMessage } from '../../api/kb/types.gen';
 import { createLiveAssistantText } from '../../../../electron/bb/chatLiveText';
 import type { KbBridge } from '../state/context';
@@ -43,16 +43,19 @@ it('keeps ordered text and tool chips in one answer and moves the sole native ap
   };
   const { services } = renderKb({ world, bridge: { bbChat, bbCapability } });
   await act(async () => { services.chats.getState().open(chat.id); });
-  const footer = await screen.findByRole('region', { name: 'Agent controls' });
-  const approvalName = { name: 'Change file' };
-  expect(await within(footer).findByRole('article', approvalName)).toBeVisible();
+  const approvalName = { name: 'Change a file?' };
+  const loose = await screen.findByRole('group', approvalName);
+  expect(loose).toHaveClass('perm', 'perm--act');
+  expect(loose).toHaveTextContent('· asked between answers');
+  expect(loose.closest('[role="log"]')).toHaveAccessibleName('Conversation');
+  expect(screen.queryByRole('region', { name: 'Agent controls' })).toBeNull();
 
   chat = { ...chat, cursor: 2, messages: [question, { ...answer, parts: answer.parts.slice(0, 3) }] };
   await act(async () => { await services.chats.getState().load(chat.id); });
   const conversation = screen.getByRole('log', { name: 'Conversation' });
   const article = within(conversation).getByRole('article', { name: 'Answer' });
-  expect(within(article).getByRole('article', approvalName)).toBeVisible();
-  expect(within(footer).queryByRole('article', approvalName)).toBeNull();
+  expect(within(article).getByRole('group', approvalName)).not.toHaveTextContent('asked between answers');
+  expect(screen.getAllByRole('group', approvalName)).toHaveLength(1);
 
   chat = { ...chat, cursor: 3, messages: [question, answer] };
   await act(async () => { await services.chats.getState().load(chat.id); });
@@ -64,13 +67,179 @@ it('keeps ordered text and tool chips in one answer and moves the sole native ap
     const next = rows[i + 1];
     if (next) { expect(node.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); }
   }
-  const request = within(article).getByRole('article', approvalName);
+  const request = within(article).getByRole('group', approvalName);
   expect(article.querySelector('[data-bb-tool-call="note"]')?.nextElementSibling).toBe(request);
-  expect(within(footer).queryByRole('article', approvalName)).toBeNull();
-  fireEvent.click(within(request).getByRole('button', { name: 'Deny' }));
-  await waitFor(() => expect(screen.queryByRole('article', approvalName)).toBeNull());
+  expect(screen.getAllByRole('group', approvalName)).toHaveLength(1);
+  expect(within(request).getByRole('group', { name: 'Decision' })).toHaveClass('perm__acts');
+  expect(within(request).getByRole('button', { name: 'Deny' })).toHaveAttribute('aria-keyshortcuts', 'N');
+  fireEvent.keyDown(request, { key: 'Enter' });
+  expect(pending).toBe(true);
+  fireEvent.keyDown(request, { key: 'n' });
+  await waitFor(() => expect(screen.queryByRole('group', approvalName)).toBeNull());
+  const tag = await within(article).findByText('Denied');
+  expect(tag).toHaveClass('call__tag');
+  expect(tag.closest('[data-bb-tool-call]')).toHaveAttribute('data-bb-tool-call', 'note');
   expect(bbCapability).toHaveBeenCalledWith({ op: 'interactions.resolve', chatId: chat.id,
     interactionId: approval.id, decision: 'deny' });
+});
+
+it('uses the Paper search approval as soon as a native turn starts and while its answer catches up', async () => {
+  const world = chatWorld();
+  const known = world.chats.find(({ id }) => id === 'c1');
+  const question = known?.messages.find(({ role }) => role === 'user');
+  const baseline = known?.messages.find(({ role }) => role === 'assistant');
+  if (!known || !question || !baseline) { throw new Error('Missing reply fixture'); }
+  const answer: KbMessage = { ...baseline, id: 'bb-turn:research', engine: 'codex', state: 'streaming', parts: [] };
+  let chat: KbChat = { ...known, id: 'native-research', engine: 'codex', state: 'answering', cursor: 1, messages: [question] };
+  const query = '[api.openalex.org] spaced practice';
+  let approval: BbProductInteraction = {
+    id: 'search-approval', kind: 'web_search', title: 'Search a research index', detail: `Send directly to the index ${query}`,
+    status: 'pending', effect: null, decisions: ['allow', 'allow_chat', 'deny'], undoable: false,
+    webSearch: { query, engine: 'codex', science: true },
+  };
+  const bbCapability = vi.fn(async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
+    if (request.op === 'product.list') { return { kind: 'product', interactions: [approval] }; }
+    if (request.op !== 'product.decide') { throw new Error('Unexpected capability'); }
+    approval = { ...approval, status: 'allowed', effect: 'pending', decisions: [] };
+    return { kind: 'ok' };
+  });
+  const bbChat = async (request: BbChatRequest): Promise<BbChatResponse> => {
+    if (request.op === 'list') { return { kind: 'list', chats: [chat], boundChatIds: [chat.id] }; }
+    if (request.op !== 'snapshot') { throw new Error('Unexpected chat request'); }
+    return { kind: 'snapshot', source: 'bb', archived: false, older: null, chat };
+  };
+  const { services } = renderKb({ world, bridge: { bbChat, bbCapability } });
+  await act(async () => { services.chats.getState().open(chat.id); });
+  const label = { name: 'Codex wants to search a research index' };
+  const fallback = await screen.findByRole('region', label);
+  expect(fallback.closest('[role="log"]')).toHaveAccessibleName('Conversation');
+  expect(within(fallback).getByLabelText('Search query')).toHaveTextContent(query);
+  expect(fallback).toHaveTextContent('directly to the research index shown in brackets');
+  expect(fallback).toHaveClass('perm');
+
+  chat = { ...chat, cursor: 2, messages: [question, answer] };
+  await act(async () => { await services.chats.getState().load(chat.id); });
+  const conversation = screen.getByRole('log', { name: 'Conversation' });
+  const article = within(conversation).getByRole('article', { name: 'Answer' });
+  const card = await within(article).findByRole('region', label);
+  expect(card.parentElement).toHaveClass('th__ask');
+  expect(screen.getAllByRole('region', label)).toHaveLength(1);
+  expect(within(article).getByText('Waiting for your decision')).toBeVisible();
+  fireEvent.click(within(card).getByRole('button', { name: 'Allow once' }));
+  await waitFor(() => expect(screen.queryByRole('region', label)).toBeNull());
+  expect(await within(article).findByText('Searching a research index')).toBeVisible();
+  expect(screen.getAllByText('Searching a research index')).toHaveLength(1);
+  expect(bbCapability).toHaveBeenCalledWith({ op: 'product.decide', chatId: chat.id, interactionId: approval.id, decision: 'allow' });
+});
+
+async function openReply(bbCapability: NonNullable<KbBridge['bbCapability']>) {
+  const world = chatWorld();
+  const known = world.chats.find(({ id }) => id === 'c1')!;
+  const baseline = known.messages.find(({ role }) => role === 'assistant')!;
+  const chat: KbChat = { ...known, engine: 'codex', state: 'idle', cursor: 2, messages: [
+    known.messages[0]!, {
+      ...baseline, engine: 'codex', id: 'bb-turn:done', state: 'done',
+      parts: [
+        { type: 'tool', name: 'command', label: 'Ran a command', call_id: 'run', status: 'done' },
+        { type: 'tool', name: 'file-change', label: 'Changed files', call_id: 'write', status: 'done' },
+        { type: 'text', text: 'Ready.' },
+      ],
+    },
+  ] };
+  const bbChat = async (request: BbChatRequest): Promise<BbChatResponse> => {
+    if (request.op === 'list') { return { kind: 'list', chats: [chat], boundChatIds: [chat.id] }; }
+    if (request.op === 'queue') { return { kind: 'queue', items: [] }; }
+    return { kind: 'snapshot', source: 'bb', archived: false, older: null, chat };
+  };
+  const { services } = renderKb({ world, bridge: { bbChat, bbCapability } });
+  await act(async () => { services.chats.getState().open(chat.id); });
+  return chat.id;
+}
+
+it('keeps an approved command on its exact step in the expanded, settled trace', async () => {
+  const approval: BbNativeInteraction = { id: 'command', kind: 'approval', subject: 'command', detail: 'python count.py',
+    note: '~/notes', reason: 'Count reviews', decisions: ['deny', 'allow_once'], messageId: 'bb-turn:done', itemId: 'run' };
+  let pending = true;
+  const bridge = vi.fn(async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: pending ? [approval] : [] }; }
+    if (request.op === 'interactions.resolve') { pending = false; return { kind: 'ok' }; }
+    return { kind: 'product', interactions: [] };
+  });
+  const chatId = await openReply(bridge);
+  const card = await screen.findByRole('group', { name: 'Run a command?' });
+  expect(card.querySelector('.ap53__ps')).toHaveTextContent('$');
+  expect(card.querySelector('.ap53__cmd')).toHaveTextContent('python count.py');
+  expect(card.querySelector('.perm__note')).toHaveTextContent('in ~/notes');
+  fireEvent.keyDown(card, { key: 'Enter' });
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Run a command?' })).toBeNull());
+  expect(bridge).toHaveBeenCalledWith({ op: 'interactions.resolve', chatId, interactionId: 'command', decision: 'allow_once' });
+  expect(screen.queryByText('Allowed once')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Worked.*2 steps/u }));
+  const tag = screen.getByText('Allowed once');
+  expect(tag.closest('.call')).toHaveTextContent('Ran a command');
+  expect(tag.closest('.call')?.nextElementSibling).toHaveClass('call-sub');
+  expect(tag.closest('.call')?.nextElementSibling?.querySelector('code')).toHaveTextContent('$ python count.py');
+});
+
+it('keeps the confirmed native answer when BB removes its pending question', async () => {
+  const question: BbNativeInteraction = { id: 'topic', kind: 'question', messageId: 'bb-turn:done', itemId: null,
+    questions: [{ id: 'scope', prompt: 'Which scope?', multiSelect: false, allowFreeText: false, required: true,
+      options: [{ value: 'last', label: 'Latest notes' }, { value: 'all', label: 'All papers' }] }] };
+  let pending = true;
+  const bridge = vi.fn(async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: pending ? [question] : [] }; }
+    if (request.op === 'interactions.answer') { pending = false; return { kind: 'ok' }; }
+    return { kind: 'product', interactions: [] };
+  });
+  const chatId = await openReply(bridge);
+  const form = await screen.findByRole('form', { name: 'Agent question' });
+  fireEvent.click(within(form).getByRole('button', { name: /Latest notes/u }));
+  const row = await screen.findByRole('group', { name: 'Codex asked: Which scope?' });
+  expect(row).toHaveClass('q53-done');
+  expect(row).toHaveTextContent('You chose Latest notes');
+  expect(bridge).toHaveBeenCalledWith({ op: 'interactions.answer', chatId, interactionId: 'topic',
+    answers: [{ questionId: 'scope', selected: ['last'] }] });
+});
+
+it('shows loose product decisions, actual web links and the workspace action below the answer', async () => {
+  let edit: BbProductInteraction = { id: 'edit', kind: 'wiki_edit', title: 'Save notes?', detail: 'Review total',
+    status: 'pending', effect: null, decisions: ['allow', 'allow_chat', 'deny'], undoable: false };
+  const search: BbProductInteraction = { id: 'search', kind: 'web_search', title: 'Search the web', detail: 'FSRS',
+    auto: true, webSearch: { query: 'FSRS', engine: 'codex', links: [{ title: 'Guide', url: 'https://example.org/', site: 'example.org' }] },
+    status: 'allowed', effect: 'applied', decisions: [], undoable: false };
+  const bridge = vi.fn(async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
+    if (request.op === 'product.decide') {
+      edit = { ...edit, decisions: [], status: 'allowed', effect: 'applied', undoable: true };
+      return { kind: 'ok' };
+    }
+    if (request.op === 'product.undo') {
+      edit = { ...edit, status: 'undone', undoable: false };
+      return { kind: 'ok' };
+    }
+    if (request.op === 'artifacts.save') { throw new Error('Internal error'); }
+    return { kind: 'product', interactions: [edit, search] };
+  });
+  const chatId = await openReply(bridge);
+  const log = within(screen.getByRole('log', { name: 'Conversation' }));
+  const card = await log.findByRole('group', { name: 'Save notes?' });
+  expect(card).toHaveTextContent('· asked between answers');
+  expect(log.getByRole('article', { name: 'Answer' }).compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const links = log.getByRole('button', { name: 'Links' });
+  expect(links.closest('.x-note')).toHaveTextContent('Searched the web for «FSRS» · 1 link · allowed in this chat');
+  fireEvent.click(links);
+  expect(log.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', 'https://example.org/');
+  fireEvent.click(within(card).getByRole('button', { name: 'Allow in this chat' }));
+  expect(await log.findByText('Allowed in this chat')).toHaveClass('call__tag');
+  expect(bridge).toHaveBeenCalledWith({ op: 'product.decide', chatId, interactionId: edit.id, decision: 'allow_chat' });
+  fireEvent.click(log.getByRole('button', { name: 'Undo' }));
+  expect(await log.findByText('Undone')).toHaveClass('call__note');
+  const save = log.getByRole('button', { name: 'Save to library' });
+  expect(save.closest('.x-note')?.querySelector('.x-note__k')).toHaveTextContent('Files');
+  fireEvent.click(save);
+  expect(bridge).toHaveBeenCalledWith({ op: 'artifacts.save', chatId });
+  expect(await log.findByRole('alert')).toHaveTextContent('Could not complete this request. Try again.');
 });
 
 it('renders two separate native prose updates in one active bubble before its settled snapshot', async () => {

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chatMessage } from '../../test/fakeKb';
 import { chatWorld } from '../../test/fixtures';
-import { renderKb } from '../../test/renderKb';
+import { latestAnswerButton, renderKb } from '../../test/renderKb';
 
 /*
  * B1 wiring — regression coverage on the SHIPPED host. renderKb mounts the whole real app
@@ -68,7 +68,7 @@ function mount(opts: { messages?: KbMessageList; streaming?: boolean; secondChat
 const log = () => screen.getByRole('log', { name: 'Conversation' });
 const dots = () => screen.getAllByRole('button', { name: /Go to model answer \d+/ });
 const activeDotIndex = () => dots().findIndex((d) => d.getAttribute('aria-current') === 'true');
-const returnButton = () => screen.getByRole('button', { name: 'Return to the latest message' });
+const returnButton = () => latestAnswerButton()!;
 
 /** Install the conversation's geometry: content coordinates, the scroller's viewport, a recording scrollTo. */
 function place(scroll: HTMLElement, replies: Array<ReplySpec>, scrollHeight: number) {
@@ -127,7 +127,7 @@ describe('the production ChatView with the B1 reply-anchor mount', () => {
     view.flush();
     expect(dots()).toHaveLength(3);
     expect(activeDotIndex()).toBe(2);
-    expect(screen.queryByRole('button', { name: 'Return to the latest message' })).toBeNull();
+    expect(latestAnswerButton()).toBeNull();
 
     // Scrolling up moves the marker reply by reply; the return button appears.
     land(300);
@@ -137,7 +137,7 @@ describe('the production ChatView with the B1 reply-anchor mount', () => {
     expect(activeDotIndex()).toBe(1);
     land(1000);
     expect(activeDotIndex()).toBe(2);
-    expect(screen.queryByRole('button', { name: 'Return to the latest message' })).toBeNull();
+    expect(latestAnswerButton()).toBeNull();
     expect(geo.scrollTo).not.toHaveBeenCalled(); // following the view never jumped anywhere
   });
 
@@ -172,7 +172,7 @@ describe('the production ChatView with the B1 reply-anchor mount', () => {
     await waitFor(() => expect(log().textContent).toContain('И ещё немного.'), { timeout: 4200 });
     expect(log().scrollTop).toBe(1300); // the stick follows the grown bottom again (1500 − 200)
     expect(activeDotIndex()).toBe(2);
-    expect(screen.queryByRole('button', { name: 'Return to the latest message' })).toBeNull();
+    expect(latestAnswerButton()).toBeNull();
   }, 20_000); // two long-poll delivery cycles (fake events arrive on the ~3 s poll)
 
   it('captures a smooth ArrowUp flight through the bottom zone without following a streamed update', async () => {

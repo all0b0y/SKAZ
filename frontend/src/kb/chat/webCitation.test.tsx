@@ -40,8 +40,8 @@ describe('Web passages in answers', () => {
       passage, { type: 'text', text: ' in context.' },
     ]);
     const { fake, user } = show(message);
-    expect(screen.getByRole('button', { name: 'Source 1: My notes' })).toBeInTheDocument();
     const mark = screen.getByRole('button', { name: /Web source · example.org/ });
+    expect(within(mark.closest('p')!).getByRole('button', { name: 'Source 1: My notes' })).toBeInTheDocument();
     expect(mark.closest('p')).toHaveTextContent('A result');
     expect(mark.closest('p')).toHaveTextContent('in context.');
     const before = fake.calls.length;

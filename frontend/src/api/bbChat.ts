@@ -37,7 +37,7 @@ export interface BbChatAssistant {
 }
 
 export type BbChatMessage = KbMessage & { bbAssistant?: BbChatAssistant };
-export type BbChatSnapshot = Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
+export type BbChatSnapshot = { plan?: import('./bbPlan').AgentPlan } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
 
 export interface BbChatSend {
   op: 'send';

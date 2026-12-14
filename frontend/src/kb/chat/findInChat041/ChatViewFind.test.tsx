@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatMessage } from '../../test/fakeKb';
 import { chatWorld } from '../../test/fixtures';
-import { renderKb } from '../../test/renderKb';
+import { latestAnswerButton as latest, renderKb } from '../../test/renderKb';
 
 const activeKey = 'kb-chat-find-active';
 const highlights = new Map<string, Set<Range>>();
@@ -42,8 +42,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-const latest = () => screen.queryByRole('button', { name: 'Return to the latest message' });
 
 const globalInput = () => screen.findByRole('combobox', { name: 'Search the wiki, materials and chats' });
 
@@ -197,9 +195,9 @@ describe('find in the open ChatView', () => {
     await user.click(within(panel()).getByRole('button', { name: 'Close chat search' }));
     expect(scroll.scrollTop).toBe(560);
     fireEvent.scroll(scroll);
-    const returnButton = await screen.findByRole('button', { name: 'Return to the latest message' });
-    await user.click(returnButton);
+    await user.click(latest()!);
     expect(scroll.scrollTop).toBe(1000);
+    fireEvent.scroll(scroll);
     expect(latest()).toBeNull();
   });
 
@@ -229,7 +227,7 @@ describe('find in the open ChatView', () => {
     const scroll = screen.getByRole('log', { name: 'Conversation' });
     conversationBounds(scroll);
     const input = findFrom(scroll);
-    const search = screen.getByRole('button', { name: 'Search' });
+    const search = screen.getByRole('button', { name: 'Search or ask' });
 
     await user.click(search);
     expect(await globalInput()).toHaveFocus();
@@ -291,7 +289,7 @@ describe('find in the open ChatView', () => {
     expect(fireEvent.keyDown(scroll, shortcut)).toBe(true);
     act(() => services.ui.getState().toggleDocExpanded());
 
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(screen.getByRole('button', { name: 'Search or ask' }));
     const global = await screen.findByRole('combobox', { name: 'Search the wiki, materials and chats' });
     expect(global).toHaveFocus();
     expect(fireEvent.keyDown(global, shortcut)).toBe(true);

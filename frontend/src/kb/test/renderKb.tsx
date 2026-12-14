@@ -42,3 +42,10 @@ export function storedPrefs(): Partial<Prefs> {
   if (!isStoredPrefs(raw, readPrefs(localStorage))) { throw new Error('Invalid stored preferences in the fixture'); }
   return raw;
 }
+
+/** jsdom has no Paper stylesheet. The dock selects which of its two return buttons is visible. */
+export function latestAnswerButton() {
+  const dock = document.querySelector<HTMLElement>('.ch-dock[data-away=true]');
+  const variant = dock?.dataset.compact === 'true' ? 'pill' : 'bar';
+  return dock?.querySelector<HTMLButtonElement>(`button.cmp-latest--${variant}[aria-label="Back to latest answer"]`) ?? null;
+}

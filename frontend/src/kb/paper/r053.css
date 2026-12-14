@@ -1,0 +1,139 @@
+/* r053 «Бумага», round 11 · the remaining chat parts and the chat's work effects (chat53.js). */
+
+/* ---------------------------------------------------------------- decisions: one column, the same card as the web question */
+.perm--act { grid-template-columns: minmax(0, 1fr); padding: 15px 16px 14px; }
+.perm--act .perm__acts { grid-column: 1; }
+/* The prototype places these cards outside the Markdown column. Restore base.css
+   text metrics and the card's own spacing for native, tool-anchored requests. */
+.kb-md .perm--act { font: 13px/1.45 var(--kb-font); letter-spacing: normal; text-wrap: wrap; margin: 12px 0; }
+.kb-md .perm--act .perm__why { margin: 3px 0 0; }
+.kb-md .perm--act .ap53__plan > li { margin: 0; }
+.perm--act .ap53__tool .mono { font-size: inherit; }
+.ap53__loose { margin-left: 2px; color: var(--kb-muted); font-weight: 560; letter-spacing: 0; }
+.ap53__cmd { align-items: baseline; white-space: pre-wrap; word-break: break-word; }
+.ap53__ps { flex: none; color: var(--kb-muted); user-select: none; }
+.ap53__tool { font-family: var(--kb-font); font-weight: 600; }
+.ap53__diff { margin-top: 10px; padding: 8px 0 9px; border-radius: calc(10px * var(--sqk)); corner-shape: squircle; background: var(--kb-raise);
+  font: 500 12.5px/1.6 var(--kb-font-mono); overflow-x: auto; scrollbar-width: none; }
+.ap53__file { padding: 0 12px 5px; margin-bottom: 4px; color: var(--kb-muted); font-size: 11.5px; box-shadow: inset 0 -1px 0 var(--kb-line); }
+.ap53__ln { display: flex; gap: 10px; padding: 0 12px; white-space: pre-wrap; }
+.ap53__ln i { flex: none; width: 10px; font-style: normal; color: var(--kb-muted); user-select: none; }
+.ap53__ln del { color: var(--kb-muted); text-decoration: line-through; text-decoration-color: var(--kb-line-strong); }
+.ap53__ln ins { color: var(--kb-text); text-decoration: none; }
+.ap53__ln[data-m=add] i { color: var(--kb-text); }
+.ap53__ln[data-m=ctx] span { color: var(--kb-muted-strong); }
+.ap53__plan, .kb-md .ap53__plan { margin: 10px 0 0; padding: 0; list-style: none; counter-reset: pl; display: grid; gap: 6px; font-size: 13.5px; }
+.ap53__plan li { counter-increment: pl; display: flex; gap: 10px; align-items: baseline; }
+.ap53__plan li::before { content: counter(pl); flex: none; width: 18px; height: 18px; display: inline-grid; place-items: center; border-radius: 6px;
+  background: var(--kb-raise); color: var(--kb-muted-strong); font: 650 11px/1 var(--kb-font); transform: translateY(-1px); }
+.ap53-done, .q53-done, .kb-md .q53-done { max-width: 620px; margin: 10px 0 4px; padding-left: 0; }
+.ap53-done q, .q53-done q { color: var(--kb-text); font-weight: 560; quotes: '«' '»'; }
+.q53-done b { color: var(--kb-text); font-weight: 620; }
+.q53-done .call__note { margin-left: 4px; }
+.q53-done__a { white-space: nowrap; }
+.call[data-state=stopped] .call__ic { color: var(--kb-muted); }
+.call-sub { padding: 0 10px 6px 42px; }
+.call-sub code { display: block; padding: 6px 10px; border-radius: 8px; background: var(--kb-raise); color: var(--kb-muted-strong);
+  font: 500 12px/1.5 var(--kb-font-mono); white-space: pre-wrap; word-break: break-word; }
+
+/* ---------------------------------------------------------------- the agent's question */
+/* In Paper the question is a sibling of the prose. Inside the answer body restore the same base.css metrics. */
+.kb-md :is(.q53, .q53-done) { font: 13px/1.45 var(--kb-font); letter-spacing: normal; text-wrap: wrap; }
+.kb-md .q53__opts > li { margin: 0; }
+.q53, .kb-md .q53 { max-width: 600px; margin: 14px 0 6px; padding: 15px 14px 10px 16px; background: var(--kb-over);
+  border-radius: calc(var(--r-card) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-line); outline: none; }
+.q53[data-live], .q53:focus-visible { box-shadow: var(--edge-ink); }
+.th__ask .q53 { margin: 12px 0; }
+.q53__eyebrow { display: flex; align-items: center; gap: 7px; color: var(--kb-muted); font-size: 11.5px; font-weight: 600; letter-spacing: .01em; }
+.q53__eyebrow.is-live { color: var(--kb-accent); font-weight: 680; letter-spacing: .02em; }
+.q53__title { display: block; margin: 4px 0 8px; font: 720 18px/1.25 var(--kb-font-display); letter-spacing: -0.018em; text-wrap: balance; }
+.q53__opts, .kb-md .q53__opts { list-style: none; margin: 0 -6px; padding: 0; display: grid; gap: 2px; }
+.q53__opt { width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 8px 8px 8px 6px; text-align: left;
+  border-radius: calc(10px * var(--sqk)); corner-shape: squircle; transition: background-color 120ms; }
+.q53__opt:hover, .q53__opt:focus-visible { background: var(--kb-hover); }
+.q53__opt:active { background: var(--kb-press); }
+.q53__n { flex: none; width: 22px; height: 22px; margin-top: 1px; display: grid; place-items: center; border-radius: 7px; padding: 0;
+  background: var(--kb-raise); color: var(--kb-muted-strong); font: 650 11.5px/1 var(--kb-font); }
+.q53__opt:hover .q53__n { background: var(--kb-fill); color: var(--kb-on-fill); }
+.q53__t { min-width: 0; display: grid; gap: 2px; }
+.q53__l { font-size: 14.5px; font-weight: 600; color: var(--kb-text); }
+.q53__d { color: var(--kb-muted); font-size: 13px; line-height: 1.4; }
+.q53__rec { display: inline-flex; align-items: center; gap: 5px; margin-left: 10px; color: var(--kb-muted); font-size: 12px; font-weight: 560; }
+.q53__rec::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--kb-accent); }
+.q53__other { display: flex; align-items: center; gap: 10px; margin: 6px 0 0; padding: 4px 8px 4px 9px; border-radius: calc(10px * var(--sqk)); corner-shape: squircle;
+  box-shadow: inset 0 0 0 1px var(--kb-line); color: var(--kb-muted); --is: 14px; }
+.q53__other:focus-within { box-shadow: inset 0 0 0 1.5px var(--kb-ink); }
+.q53__other input { flex: 1; min-width: 0; height: 28px; border: 0; outline: none; background: transparent; font: inherit; font-size: 14px; color: var(--kb-text); }
+.q53__other input::placeholder { color: var(--kb-muted); }
+.q53__other kbd { padding: 2px 5px; border-radius: 5px; background: var(--kb-raise); font-size: 10px; opacity: 0; transition: opacity 120ms; }
+.q53__other:focus-within kbd { opacity: .8; }
+.q53__hint, .kb-md .q53 .q53__hint { margin: 8px 0 0; color: var(--kb-muted); font-size: 11.5px; }
+.q53__pick { margin-left: 10px; color: var(--kb-text); font-size: 12.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: var(--kb-line-strong); }
+.q53__pick:hover { text-decoration-color: currentColor; }
+
+/* ---------------------------------------------------------------- result files */
+.rf53s { max-width: 620px; margin: 14px 0 0; display: grid; gap: 4px; }
+.rf53 { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 0; }
+.rf53__tile { position: relative; flex: none; width: 34px; height: 42px; display: grid; place-items: end center; padding-bottom: 6px;
+  background: var(--kb-over); box-shadow: inset 0 0 0 1px var(--kb-line-strong); border-radius: 4px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%); }
+.rf53__tile::after { content: ''; position: absolute; top: 0; right: 0; width: 10px; height: 10px; background: var(--kb-raise);
+  box-shadow: inset 1px -1px 0 var(--kb-line-strong); border-bottom-left-radius: 3px; }
+.rf53__tile b { font: 700 8.5px/1 var(--kb-font); letter-spacing: .06em; text-transform: uppercase; color: var(--kb-muted-strong); }
+.rf53__thumb { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: calc(9px * var(--sqk)); corner-shape: squircle;
+  background: var(--kb-over); box-shadow: inset 0 0 0 1px var(--kb-line-strong); overflow: hidden; }
+.rf53__thumb svg { width: 40px; height: 40px; }
+.rf53__thumb .ax, .rf53-dlg__img .ax { fill: none; stroke: var(--kb-line-strong); stroke-width: 1; }
+.rf53__thumb .ln, .rf53-dlg__img .ln { fill: none; stroke: var(--kb-text); stroke-width: 1.3; stroke-linecap: round; }
+.rf53__thumb .pt, .rf53-dlg__img .pt { fill: var(--kb-accent); }
+.rf53__t { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.rf53__t b { font-size: 14px; font-weight: 620; color: var(--kb-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rf53__t small { color: var(--kb-muted); font-size: 12.5px; }
+.rf53__a { flex: none; display: flex; gap: 14px; }
+.rf53-dlg { width: min(640px, calc(100vw - 80px)); padding: 0; }
+.rf53-dlg__h { display: flex; align-items: flex-start; gap: 12px; padding: 18px 14px 12px 22px; }
+.rf53-dlg__h > div { flex: 1; min-width: 0; }
+.rf53-dlg__h h3 { font: 720 18px/1.25 var(--kb-font-display); letter-spacing: -0.018em; }
+.rf53-dlg__h small { display: block; margin-top: 3px; color: var(--kb-muted); font-size: 12.5px; }
+.rf53-dlg__img { padding: 6px 22px 8px; }
+.rf53-dlg__img svg { width: 100%; height: auto; display: block; }
+.rf53-dlg__img .ln { stroke-width: 2.2; }
+.rf53-dlg__img p { margin: 8px 0 0; color: var(--kb-muted); font-size: 12.5px; }
+.rf53-dlg__tab { width: calc(100% - 44px); margin: 4px 22px 8px; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.rf53-dlg__tab th { text-align: left; padding: 6px 0; color: var(--kb-muted); font-size: 12px; font-weight: 600; box-shadow: inset 0 -1px 0 var(--kb-line-strong); }
+.rf53-dlg__tab td { padding: 6px 0; box-shadow: inset 0 -1px 0 var(--kb-line); font-family: var(--kb-font-mono); font-size: 12.5px; }
+.rf53-dlg__tab tr.more td { color: var(--kb-muted); font-family: var(--kb-font); box-shadow: none; }
+.rf53-dlg__f { display: flex; align-items: center; gap: 8px; padding: 12px 14px 14px 22px; box-shadow: inset 0 1px 0 var(--kb-line); }
+.rf53-dlg__f span { flex: 1; color: var(--kb-muted); font-size: 12.5px; }
+
+/* ---------------------------------------------------------------- general knowledge */
+.kn53__more, .kb-md .kn53__more { display: none; margin: 6px 0 0 62px; max-width: 54ch; color: var(--kb-muted); font-size: 13px; line-height: 1.5; }
+.kn53[data-open=true] .kn53__more { display: block; }
+
+/* ---------------------------------------------------------------- web search allowed for the chat: a word and a dot */
+.wb53 { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 7px; margin: 0 -7px; border-radius: 7px; color: var(--kb-muted); font-size: 12px;
+  transition: background-color 120ms, color 120ms; }
+.wb53:hover, .wb53[aria-expanded=true] { background: var(--kb-hover); color: var(--kb-text); }
+.wb53 i { width: 6px; height: 6px; border-radius: 50%; background: var(--kb-muted-strong); }
+.pop.wb53w { width: 300px; padding: 14px 16px 12px; }
+.wb53-pop b { display: block; font-size: 13.5px; font-weight: 650; }
+.wb53-pop p { margin: 6px 0 0; color: var(--kb-muted-strong); font-size: 13px; line-height: 1.45; }
+.wb53-pop p.m { color: var(--kb-muted); font-size: 12.5px; }
+.wb53-pop__a { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--kb-line); }
+
+/* ================================================================ chats in the side list · «Список чатов» */
+.sr53 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sd-row[data-st53] { position: relative; }
+.sd-row[data-st53=new] .t, .sd-row[data-st53=finishing] .t { color: var(--kb-text); }
+
+@keyframes sl53ring { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--kb-accent) 45%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
+
+/* the chat's icon becomes the mark of «Ход работы» */
+.sl53i { position: relative; flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+.sl53i[data-k=pulse] i { width: 7px; height: 7px; border-radius: 50%; background: var(--kb-accent); }
+[data-motion=full] .sl53i[data-k=pulse] i { animation: pulse 1.2s ease-in-out infinite; }
+.sl53i[data-k=wait] i { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-accent); }
+[data-motion=full] .sl53i[data-k=wait] i { animation: sl53ring 2s ease-out infinite; }
+.sl53i[data-k=new] .i { color: var(--kb-muted); }
+.sl53i[data-k=new] b { position: absolute; top: -1px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--kb-text); box-shadow: 0 0 0 2px var(--kb-side); }

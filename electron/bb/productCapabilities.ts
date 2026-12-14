@@ -1,4 +1,5 @@
 import type { BbProductInteraction } from '../../frontend/src/api/bbCapabilities';
+import type { KbWebLink, KbWebSearchPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbBootstrap, BbSession } from './bootstrap';
 import type { BbBackend } from './backend';
 import { saveWorkspaceArtifact } from './artifacts';
@@ -40,6 +41,19 @@ async function resolveBinding(
   return { threadId, projectId: session.projectId, providerId, environmentId };
 }
 
+function searchEngine(value: unknown): KbWebSearchPart['engine'] | null {
+  return value === 'codex' || value === 'claude_code' || value === 'hermes' || value === 'opencode' ? value : null;
+}
+
+function searchLink(value: unknown): KbWebLink[] {
+  const link = record(value);
+  const url = text(link?.url);
+  if (!url || !URL.canParse(url)) { return []; }
+  const parsed = new URL(url);
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) { return []; }
+  return [{ url, title: text(link?.title) ?? url, site: parsed.hostname }];
+}
+
 function productRows(value: unknown): Array<BbProductInteraction> {
   const rows = record(value)?.interactions;
   if (!Array.isArray(rows)) {throw new Error('Invalid SKAZ decisions.');}
@@ -64,7 +78,15 @@ function productRows(value: unknown): Array<BbProductInteraction> {
     const entry: BbProductInteraction = { id, kind, title, detail: text(item.detail, 16_384), status,
       effect: effect === 'pending' || effect === 'applied' || effect === 'failed' ? effect : null,
       decisions, undoable: item.undoable === true };
+    if (typeof item.auto === 'boolean') { entry.auto = item.auto; }
     if (wikiFix) { entry.wikiFix = wikiFix; }
+    const search = kind === 'web_search' ? record(item.webSearch) : null;
+    const query = text(search?.query, 16_384);
+    const engine = searchEngine(search?.engine);
+    if (query && engine) {
+      entry.webSearch = { query, engine, searcher: searchEngine(search?.searcher), science: search?.science === true, browser: search?.browser === true };
+      if (Array.isArray(search?.links)) { entry.webSearch.links = search.links.flatMap(searchLink); }
+    }
     return [entry];
   });
 }

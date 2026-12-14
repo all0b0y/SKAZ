@@ -163,7 +163,8 @@ def _render_parts(parts: Sequence[Part], labels: _Labels) -> str:
             if markdown:
                 out.append(f"\n\n{markdown}\n\n")
         elif isinstance(part, ConnectionPart):
-            lines = [f"\n\n> **Connection · {len({side.folder_id for side in part.sides})} folders**"]
+            count = len({side.folder_id for side in part.sides})
+            lines = [f"\n\n> **Connection across folders** ({count} folders)"]
             for side in part.sides:
                 lines.append(f"> - {labels.folder(side.folder_id)}: {side.text} "
                              f"{labels.cite(side.material_id, side.seg)}")

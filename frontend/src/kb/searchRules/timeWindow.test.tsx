@@ -48,8 +48,7 @@ describe('«what now» answers (N7-5)', () => {
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /What now/ }));
     const article = await screen.findByRole('article', { name: 'Answer' });
     const chip = await within(article).findByRole('button', { name: 'Looking at 2024–2026. Change the time window' });
-    expect(article).not.toHaveTextContent('Looking at 2024–2026From');
-    expect(article).toHaveTextContent('From 2025–2026 sources: claim-level checks.');
+    expect(within(article).getByText('From 2025–2026 sources: claim-level checks.', { selector: 'p' })).toBeInTheDocument();
     await user.click(chip);
     const menu = await screen.findByRole('menu', { name: 'Time window' });
     const year = new Date().getFullYear();
@@ -65,6 +64,7 @@ describe('«what now» answers (N7-5)', () => {
     const user = userEvent.setup();
     renderKb({ world: world() });
     await user.click(await within(screen.getByRole('region', { name: 'Chats' })).findByRole('button', { name: /What now/ }));
+    await user.click(await screen.findByRole('button', { name: /^Worked.*1 step$/ }));
     const fold = await screen.findByRole('button', { name: /Searched the web · wiki staleness detection 2025 2026/ });
     await user.click(fold);
     const links = await screen.findByRole('list', { name: 'From the web' });

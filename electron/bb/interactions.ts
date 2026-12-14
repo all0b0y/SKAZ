@@ -124,13 +124,33 @@ function question(value: unknown): BbNativeQuestion | null {
     allowFreeText: question.allowFreeText };
 }
 
-function approvalDetail(subject: CapabilityObject): { subject: BbNativeApprovalKind; detail: string | null } | null {
+function requestedAccess(subject: CapabilityObject): string | null {
+  const permissions = record(subject.permissions);
+  const files = record(permissions?.fileSystem);
+  const lines: string[] = [];
+  for (const key of ['read', 'write'] as const) {
+    const paths = files?.[key];
+    if (Array.isArray(paths)) {
+      for (const path of paths) {
+        if (text(path)) { lines.push(`${key === 'read' ? 'Read' : 'Write'} ${path}`); }
+      }
+    }
+  }
+  if (record(permissions?.network)?.enabled === true) { lines.push('Network access'); }
+  return text(lines.join('\n'), 16_384);
+}
+
+function approvalDetail(subject: CapabilityObject): { subject: BbNativeApprovalKind; detail: string | null; note?: string } | null {
   switch (subject.kind) {
-    case 'command': return { subject: subject.kind, detail: text(subject.command, 16_384) };
-    case 'file_change': return { subject: subject.kind, detail: text(subject.writeScope) };
-    case 'tool_use': return { subject: subject.kind, detail: text(subject.tool) };
-    case 'plan': return { subject: subject.kind, detail: text(subject.plan, 16_384) };
-    case 'permission_grant': return { subject: subject.kind, detail: text(subject.toolName) };
+    case 'command': return { subject: subject.kind, detail: text(subject.command, 16_384), note: text(subject.cwd) ?? undefined };
+    case 'file_change': return { subject: subject.kind, detail: text(subject.writeScope, 16_384) };
+    case 'tool_use': return { subject: subject.kind, detail: text(subject.tool), note: text(record(subject.presentation)?.detail) ?? undefined };
+    case 'plan': return { subject: subject.kind, detail: text(subject.plan, 16_384), note: text(subject.planFilePath) ?? undefined };
+    case 'permission_grant': {
+      const scopes = requestedAccess(subject);
+      const tool = text(subject.toolName);
+      return { subject: subject.kind, detail: scopes ?? tool, note: scopes && tool ? tool : undefined };
+    }
     default: return null;
   }
 }

@@ -15,6 +15,7 @@ import { partsOf } from '../api/permissions';
 import { useAgents, useChats, useComposerBus, useLibrary, useRecording, useServices, useSettings, useUi } from '../state/context';
 import { transition } from '../paper/transition';
 import { Animals } from '../home/Animals';
+import { AgentPlanSheet } from './AgentPlanSheet';
 import { PaperIcon } from '../paper/Icon';
 import { AgentPicker } from './AgentPicker';
 import { ChatSearchButton, useComposerFocus } from '../searchRules/ChatSearchPanel';
@@ -1075,6 +1076,9 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
           <ChatSearchButton focus={focus} />
           {chatId && onLatest && <button type="button" className="cmp-latest cmp-latest--bar" aria-label="Back to latest answer" onClick={onLatest}><PaperIcon name="arrow-down" /></button>}
           {paneActive && <ChatSkills key={chatId} chatId={nativeThread ? chatId : null} />}
+          {nativeThread && paneActive && chatId && open?.plan && !open.archived &&
+            <AgentPlanSheet key={chatId} chatId={chatId} plan={open.plan} composer={composerRef}
+              waiting={!!open.waiting_for_user} working={!!answering} />}
           <span className="sp" />
           {dictation.phase === 'recording' && (
             <span className="kb-dictating" role="status"><span className="kb-dictating__dot" aria-hidden="true" />Listening</span>

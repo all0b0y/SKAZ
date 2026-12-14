@@ -86,7 +86,8 @@ describe('P1: answer blocks in a chat answer', () => {
     expect(within(row).getByRole('button', { name: 'Open source: example.org' })).toBeInTheDocument();
     const marks = within(row).getAllByRole('button', { name: /Web source · example.org/ });
     expect(marks).toHaveLength(2);
-    await user.hover(within(chat).getByText('H = −Σ p·log p'));
+    const table = within(chat).getByRole('region', { name: 'Comparison' });
+    await user.hover(within(table).getByText('H = −Σ p·log p'));
     expect(marks[0]).not.toHaveClass('is-hl');
     expect(marks[1]).toHaveClass('is-hl');
     for (const [i, { text }] of [first, second].entries()) {

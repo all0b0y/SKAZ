@@ -11,9 +11,27 @@ from typing import Any
 import httpx
 import pytest
 
+from skaz.knowledge.agents.web import WebLink
 from skaz.knowledge.markdown.source import FragmentInput, Origin
+from skaz.knowledge.mcp.bb_capabilities import _web
+from skaz.knowledge.permissions.web_search import WebSearchRecord
 
 from .test_bb_chat_mcp import CONTROL, MAIN, _binding, _control, _mcp, _tuple, client  # noqa: F401
+
+
+def test_bb_web_note_projects_only_the_recorded_links_and_grant() -> None:
+    record = WebSearchRecord(
+        id="web", chat_id="chat", message_id="message", run_id="run", engine="codex",
+        query="FSRS", allowed_domains=(), blocked_domains=(), status="allowed", auto=True, reason=None,
+        links=(WebLink("Guide", "https://example.org/guide"),),
+        created_at="2026-12-14", decided_at="2026-12-14", execution="done",
+    )
+    row = _web(record, live=False)
+    assert row["auto"] is True and row["effect"] == "applied"
+    assert row["webSearch"] == {
+        "query": "FSRS", "engine": "codex", "searcher": None, "science": False, "browser": False,
+        "links": [{"title": "Guide", "url": "https://example.org/guide"}],
+    }
 
 
 async def _pending(http: httpx.AsyncClient, product: str, kind: str) -> dict[str, Any]:

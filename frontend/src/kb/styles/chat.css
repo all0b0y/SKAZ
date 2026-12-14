@@ -37,22 +37,6 @@
    «unread» signal (DESIGN-SYSTEM.md decision 29, FIX1 R12). Wins over is-unread if both are set. */
 .kb-row.kb-chatrow.is-current,
 .kb-row.kb-chatrow.is-current .kb-row__text { font-weight: 400; }
-.kb-chatmark { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--kb-text); }
-/* Chat at work (decision 26, ChatMark.tsx): «Connecting nodes» with three nodes after the title; when
-   the answer is ready the nodes pull into the «new» dot, which pops in where they meet. The open
-   chat shows no mark. No effect on the row's edges. */
-.kb-chatmark--answering,
-.kb-chatmark--finishing { width: 28px; height: 14px; }
-.kb-chatmark--finishing { position: relative; }
-.kb-chatmark__fx { width: 28px; height: 14px; }
-.kb-chatmark--new,
-.kb-chatmark__late { width: 7px; height: 7px; border-radius: 50%; background: var(--kb-accent); }
-/* The nodes meet at (24, 7) of the 28×14 mark: the dot's centre. */
-.kb-chatmark__late { position: absolute; top: 3.5px; left: 20.5px; animation: kb-chatmark-pop 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) 0.55s both; }
-@keyframes kb-chatmark-pop {
-  from { opacity: 0; transform: scale(0.4); }
-  to { opacity: 1; transform: none; }
-}
 .kb-row--more { color: var(--kb-text); font-weight: 500; margin-top: var(--kb-sp-4); }
 
 /* Archived threads remain readable and searchable, with a restore action in the composer’s place. */
@@ -98,7 +82,6 @@
 }
 .kb-chat__wait { display: flex; justify-content: center; padding: var(--kb-sp-32); }
 /* «Connecting nodes» beside «Writing an answer…» (FX §7). */
-.kb-msg__think { width: 84px; height: 16px; flex: none; }
 
 .kb-msg { display: flex; flex-direction: column; min-width: 0; }
 .q { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -117,7 +100,6 @@
 .kb-msg--assistant { align-items: stretch; }
 /* Own stacking context: a citation chip's stipple canvas (z-index:-1) paints above the pane, below the text (F1). */
 .kb-msg__body { line-height: var(--kb-lh-read); overflow-wrap: anywhere; min-width: 0; isolation: isolate; }
-.kb-msg__wait { color: var(--kb-muted); display: flex; align-items: center; gap: var(--kb-sp-10); }
 .kb-msg__note { color: var(--kb-muted); font-size: var(--t-sm); margin-top: var(--kb-sp-4); }
 .kb-msg__actions { display: flex; gap: var(--kb-sp-2); margin-top: var(--kb-sp-6); color: var(--kb-muted); }
 /*
@@ -218,102 +200,11 @@
 .kb-md .kb-chip { margin: 0 1px; }
 .kb-chip.is-gone { color: var(--kb-muted); border-style: dashed; cursor: default; }
 
-/* Tool-call trail and factual outcomes, folded. */
-.kb-tools { margin-bottom: var(--kb-sp-4); }
-.kb-tools__toggle { display: inline-flex; align-items: center; gap: var(--kb-sp-4); color: var(--kb-muted); font-size: var(--t-xs); border-radius: var(--kb-r-xs); padding: 1px var(--kb-sp-4); margin-left: calc(var(--kb-sp-4) * -1); }
-.kb-tools__toggle:hover { color: var(--kb-text); }
-
-/*
- * Stage 6 B3 — ThoughtLine + CallChip (decision 30, demo motion-v1 B3; chat/ThoughtLine.tsx).
- * `data-level` = the effective motion level (full | calm | off). full: chips fade in 140 ms, a done
- * chip's tint wipes across 0.26 s, an error shakes once, the block folds with grid rows 0.26 s + fade;
- * calm: fades only (no wipe, shake or height travel); off: everything instant, the timers still count.
- */
-.kb-thought__sum b { font-weight: 600; color: var(--kb-text); }
-.kb-thought__total { font-variant-numeric: tabular-nums; }
-.kb-thought__chev { transition: transform 0.16s ease; }
-.kb-thought__chev.is-open { transform: rotate(180deg); }
-.kb-thought[data-arrived='true'] .kb-thought__sum { animation: kb-fx-fade 160ms ease-out 120ms both; }
-.kb-thought[data-level='off'] .kb-thought__sum { animation: none; }
-.kb-thought__fold { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease; }
-.kb-thought__fold[data-open='false'] { grid-template-rows: 0fr; opacity: 0; }
-.kb-thought[data-level='calm'] .kb-thought__fold { transition: opacity 0.16s ease; }
-.kb-thought[data-level='off'] .kb-thought__fold { transition: none; }
-.kb-thought__inner { overflow: hidden; min-height: 0; }
-.kb-thought__fold[data-open='true'] > .kb-thought__inner { overflow: visible; }
-.kb-thought__head { display: flex; align-items: center; gap: var(--kb-sp-8); min-height: 22px; }
-.kb-thought__time { color: var(--kb-muted); font-size: var(--t-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.kb-thought__time::before { content: '· '; }
-.kb-thought__calls { display: flex; flex-wrap: wrap; gap: var(--kb-sp-6); padding: var(--kb-sp-8) 0 var(--kb-sp-4); margin: 0; list-style: none; }
-.kb-thought:not([data-working]) .kb-thought__calls { padding-top: var(--kb-sp-4); }
-
-.kb-call {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kb-sp-6);
-  height: 26px; /* the demo B3 chip at every density (FIX2 S-L2): a component value, not a control height */
-  max-width: 100%;
-  padding: 0 var(--kb-sp-10) 0 var(--kb-sp-8);
-  border-radius: var(--kb-r-pill);
-  border: 1px solid var(--kb-line);
-  color: var(--kb-muted-strong);
-  font-size: var(--t-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  isolation: isolate; /* the Stippling fill and the tint sit behind the words (z-index -1) */
-}
-.kb-call__fx { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
-.kb-call__wipe { position: absolute; inset: 0; z-index: -1; background: var(--kb-accent-soft); clip-path: inset(0 100% 0 0); }
-.kb-call[data-state='done'] .kb-call__wipe { clip-path: inset(0 0 0 0); }
-.kb-call__icon { display: inline-flex; flex: none; color: var(--kb-text); }
-.kb-call__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.kb-call__time { flex: none; color: var(--kb-muted); font-variant-numeric: tabular-nums; }
-.kb-call__err { flex: none; color: var(--kb-danger); }
-.kb-call__unknown { flex: none; color: var(--kb-muted); }
-.kb-call[data-state='error'] { border-color: var(--kb-danger); }
-.kb-call[data-state='error'] .kb-call__icon { color: var(--kb-danger); }
-.kb-call[data-state='stopped'], .kb-call[data-state='unknown'] { border-style: dashed; }
-/* Only what happened on screen moves: a call that arrived, finished or failed while the answer was open. */
-.kb-thought[data-level='full'] .kb-call[data-live='true'],
-.kb-thought[data-level='calm'] .kb-call[data-live='true'] { animation: kb-fx-fade 140ms ease-out both; }
-.kb-thought[data-level='full'] .kb-call[data-live='true'][data-state='done'] .kb-call__wipe { animation: kb-call-wipe 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-.kb-thought[data-level='calm'] .kb-call[data-live='true'][data-state='done'] .kb-call__wipe { animation: kb-fx-fade 160ms ease-out both; }
-.kb-thought[data-level='full'] .kb-call[data-live='true'][data-state='error'] { animation: kb-call-shake 0.3s ease-in-out both; }
-@keyframes kb-call-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
-@keyframes kb-call-shake {
-  0%, 100% { transform: none; }
-  20% { transform: translateX(-3px); }
-  40% { transform: translateX(3px); }
-  60% { transform: translateX(-2px); }
-  80% { transform: translateX(2px); }
-}
-
-/* "Connection · N folders" (v4). */
-.kb-conn { margin-top: var(--kb-sp-8); display: flex; flex-direction: column; align-items: flex-start; gap: var(--kb-sp-8); }
-.kb-conn__pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--kb-sp-6);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-pill);
-  padding: var(--kb-sp-4) var(--kb-sp-10) var(--kb-sp-4) var(--kb-sp-8);
-  font-size: var(--t-sm);
-}
-.kb-conn__pill:hover { background: var(--kb-accent-soft); }
-.kb-conn__dots { display: inline-flex; gap: var(--kb-sp-4); }
 .kb-fdot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
 .kb-fdot--1 { background: var(--kb-folder-1); }
 .kb-fdot--2 { background: var(--kb-folder-2); }
 .kb-fdot--3 { background: var(--kb-folder-3); }
 .kb-fdot--4 { background: var(--kb-folder-4); }
-.kb-conn__rows { border-left: 2px solid var(--kb-line); padding: var(--kb-sp-2) 0 var(--kb-sp-2) var(--kb-sp-10); display: flex; flex-direction: column; gap: var(--kb-sp-4); max-width: 520px; width: 100%; }
-.kb-conn__row { display: flex; align-items: center; gap: var(--kb-sp-8); white-space: nowrap; min-width: 0; }
-.kb-conn__folder { color: var(--kb-muted); flex: none; width: 7.6em; overflow: hidden; text-overflow: ellipsis; }
-.kb-conn__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.kb-conn__row .kb-chip { flex: 0 1 auto; min-width: 0; }
-.kb-conn__row--inference .kb-conn__text { color: var(--kb-muted); font-style: italic; white-space: normal; }
-.kb-conn__label { font-weight: 500; }
 
 /* "Answer interrupted" card (v21). */
 .kb-interrupt {
@@ -813,82 +704,6 @@
 .kb-review__bottom .kb-perm__deny { border-top: 0; }
 .kb-review__bottom .kb-perm-done { margin: var(--kb-sp-8) var(--kb-sp-12); }
 
-/* ---- 0.3.1 P: agent question (v2-parts.html, view 1 «Rows with descriptions») ---- */
-.kb-q {
-  margin-top: var(--kb-sp-8);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-lg);
-  background: var(--kb-pane);
-  overflow: hidden;
-}
-.kb-q:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 2px; }
-.kb-q__head { display: flex; align-items: center; gap: var(--kb-sp-8); padding: var(--kb-sp-10) var(--kb-sp-12) var(--kb-sp-4); font-size: var(--t-xs); color: var(--kb-muted); }
-.kb-q__text { margin: 0; padding: 0 var(--kb-sp-12) var(--kb-sp-8); font-weight: 600; font-size: var(--t-base); line-height: 1.4; }
-.kb-q__opts { list-style: none; margin: 0; padding: 0; }
-.kb-q__opt {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--kb-sp-10);
-  width: 100%;
-  padding: var(--kb-sp-8) var(--kb-sp-12);
-  border: 0;
-  border-top: 1px solid var(--kb-line);
-  background: none;
-  color: var(--kb-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.kb-q__opt:hover:not(:disabled) { background: var(--kb-bg); }
-.kb-q__opt:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: -2px; }
-.kb-q__opt:disabled { cursor: progress; }
-.kb-q__num {
-  width: 20px;
-  height: 20px;
-  border-radius: var(--kb-r-sm);
-  border: 1px solid var(--kb-line);
-  font-size: var(--t-xs);
-  display: grid;
-  place-items: center;
-  flex: none;
-  font-variant-numeric: tabular-nums;
-  color: var(--kb-muted);
-}
-.kb-q__label { display: block; font-weight: 600; font-size: var(--t-base); }
-.kb-q__rec { font-size: var(--t-xs); color: var(--kb-muted); font-weight: 400; margin-left: var(--kb-sp-6); }
-.kb-q__desc { display: block; font-size: var(--t-sm); color: var(--kb-muted); line-height: 1.4; margin-top: 1px; }
-.kb-q__other { display: flex; align-items: center; gap: var(--kb-sp-8); padding: var(--kb-sp-8) var(--kb-sp-12); border-top: 1px solid var(--kb-line); color: var(--kb-muted); }
-.kb-q__other input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  font-size: var(--t-base);
-  padding: var(--kb-sp-4) var(--kb-sp-8);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-sm);
-  background: var(--kb-pane);
-  color: var(--kb-text);
-}
-.kb-q__other input:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 1px; }
-.kb-q__error { margin: 0; padding: var(--kb-sp-6) var(--kb-sp-12); }
-.kb-q-done {
-  margin-top: var(--kb-sp-8);
-  display: flex;
-  align-items: center;
-  gap: var(--kb-sp-8);
-  border: 1px solid var(--kb-line);
-  border-radius: var(--kb-r-md);
-  padding: var(--kb-sp-4) var(--kb-sp-6) var(--kb-sp-4) var(--kb-sp-12);
-  min-height: 36px;
-  font-size: var(--t-sm);
-  color: var(--kb-muted);
-  background: var(--kb-pane);
-  min-width: 0;
-}
-.kb-q-done b { color: var(--kb-text); font-weight: 600; }
-.kb-q-done__text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-q-done .kb-icon { flex: none; color: var(--kb-text); }
-
 /* ---- 0.3.1 P: «Waiting for you» in chat lists, the dot on the Chats rail icon ---- */
 .kb-chatwait { display: inline-flex; align-items: center; gap: var(--kb-sp-4); flex: none; font-size: var(--t-xs); font-weight: 600; color: var(--kb-text); white-space: nowrap; }
 .kb-chatwait::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--kb-warn); }
@@ -971,8 +786,6 @@
   white-space: pre-wrap;
 }
 .kb-web__domains { margin: 0; font-size: var(--t-xs); color: var(--kb-muted); overflow-wrap: anywhere; }
-.kb-knowledge { margin-bottom: var(--kb-sp-6); }
-.kb-knowledge__detail { color: var(--kb-muted); font-size: var(--t-sm); padding: var(--kb-sp-4) 0; }
 
 /* Web results v1 «Folded line + quiet rows» (2026-10-21): one line like «Looked at», quiet rows under it. */
 .kb-web-done--links { margin: var(--kb-sp-2) 0 var(--kb-sp-6); }
@@ -1004,10 +817,6 @@
 .kb-web__retry:focus-visible, .kb-web__more:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 1px; }
 .kb-web__more-row { padding: var(--kb-sp-2) 0 var(--kb-sp-2) var(--kb-sp-10); }
 .kb-web__more { color: var(--kb-muted); }
-.kb-web-chip { cursor: pointer; border: 1px solid var(--kb-line); background: var(--kb-pane); }
-.kb-web-chip:focus-visible { outline: 2px solid var(--kb-accent); outline-offset: 1px; }
-.kb-web-pop { display: flex; flex-direction: column; align-items: flex-start; gap: var(--kb-sp-8); padding: var(--kb-sp-10) var(--kb-sp-12); font-size: var(--t-sm); line-height: 1.45; }
-.kb-web-pop p { margin: 0; }
 .kb-web-note { display: block; }
 
 /* Agent, available models, and the chosen model’s reasoning scale. */

@@ -23,7 +23,7 @@ export interface OpenChat {
   bbAdoptionChoice?: AgentChoice;
   bbExpanded?: boolean;
   bbOlder?: BbChatCursor | null;
-  chat: KbChat | null;
+  chat: (KbChat & { plan?: import('../../api/bbPlan').AgentPlan }) | null;
   load: Load;
   error: string | null;
   /** List activity observed while detail was unfollowed, until its event feed catches up. */
@@ -99,6 +99,7 @@ export interface ChatsActions extends MessageQueue {
     /** The caller opens the new chat only when its draft is no longer needed (Search). */
     deferOpen?: boolean;
     draftChatId?: string | null;
+    steer?: boolean;
     recordingMaterialId?: string;
     launch?: (update: () => void) => Promise<void>;
     onDraftChatCreated?: (chatId: string) => void;

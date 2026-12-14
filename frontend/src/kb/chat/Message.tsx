@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { copyToClipboard } from '../../lib/clipboard';
 import { hermesPolicyRefusal, HERMES_POLICY_UNAVAILABLE_TEXT } from '../api/hermesPolicy';
 import type { KbAnswerBlockPart, KbAnswerFrame, KbCitation, KbMessage, KbMessageInput, KbMessagePart, KbWikiFixPart } from '../../api/kb/types.gen';
@@ -29,7 +30,7 @@ import { splitWindow, TimeWindowChip } from '../searchRules/TimeWindow';
 import { QuestionActionsRow, QuestionEditor } from './QuestionActions';
 import type { QuestionActions } from './QuestionActions';
 import { CallChip, ThoughtLine, toolCall } from './ThoughtLine';
-import { BbTurnControl } from './bbCapabilities';
+import { BbTurnControl, useBbWebSearchPhase, useBbWebSearchPrompts } from './bbCapabilities';
 import { isMemoryPart } from '../me/api';
 import type { KbMemoryPart } from '../../api/kb/types.gen';
 import { MemoryChip } from '../me/MemoryChip';
@@ -55,11 +56,10 @@ type Block =
   | { kind: 'inline'; pieces: Array<string | number>; slots: Array<InlineSlot> }
   | { kind: 'tool'; part: Extract<KbMessagePart, { type: 'tool' }> }
   | { kind: 'connection'; part: Extract<KbMessagePart, { type: 'connection' }> }
-  | { kind: 'file'; part: Extract<KbMessagePart, { type: 'file' }> }
+  | { kind: 'files'; files: Array<Extract<KbMessagePart, { type: 'file' }>> }
   | { kind: 'permission'; part: KbPermissionPart }
   | { kind: 'question'; part: KbQuestionPart }
   | { kind: 'study'; part: KbStudyPart }
-  | { kind: 'web'; part: KbWebSearchPart }
   | { kind: 'memory'; part: KbMemoryPart }
   | { kind: 'answer'; part: KbAnswerBlockPart }
   | { kind: 'fix'; part: KbWikiFixPart };
@@ -93,10 +93,17 @@ export function toBlocks(parts: ReadonlyArray<AnyMessagePart>, inlineTools = fal
       continue;
     }
     if (part.type === 'knowledge' || part.type === 'text_only') { continue; }
+    if (part.type === 'web_search') {
+      flushSpace();
+      run = null;
+      continue;
+    }
     if (part.type === 'file') {
       flushSpace();
       run = null;
-      out.push({ kind: 'file', part });
+      const previous = out.at(-1);
+      if (previous?.kind === 'files') { previous.files.push(part); }
+      else { out.push({ kind: 'files', files: [part] }); }
       continue;
     }
     if (isMemoryPart(part)) {
@@ -118,13 +125,6 @@ export function toBlocks(parts: ReadonlyArray<AnyMessagePart>, inlineTools = fal
       flushSpace();
       run = null;
       out.push({ kind: 'fix', part });
-      continue;
-    }
-    if (part.type === 'web_search') {
-      // W-2: an agent's web search is its own block, apart from the material citations.
-      flushSpace();
-      run = null;
-      out.push({ kind: 'web', part });
       continue;
     }
     if (part.type === 'connection' || part.type === 'permission' || part.type === 'question' || part.type === 'study') {
@@ -202,19 +202,28 @@ function Parts({ chatId, messageId, parts, state, inlineTools }: {
           const itemId = b.part.call_id;
           return (
             <Fragment key={itemId ? `tool:${itemId}` : i}>
-              <ul className="kb-thought__calls" data-bb-tool-call={itemId ?? ''} aria-label="Tool call">
-                <CallChip call={toolCall(b.part, state, i)} />
-              </ul>
+              {state === 'streaming' && <ul className="calls kb-bb-inline-calls" data-bb-tool-call={itemId ?? ''} aria-label="Work step">
+                <CallChip messageId={messageId} call={toolCall(b.part, state, i)} />
+              </ul>}
               {itemId && <BbTurnControl messageId={messageId} itemId={itemId} />}
             </Fragment>
           );
         }
-        if (b.kind === 'file') { return <ResultFile key={b.part.id} file={b.part} chatId={chatId} messageId={messageId} />; }
+        if (b.kind === 'files') {
+          return <div key={b.files[0]?.id} className="rf53s">
+            {b.files.map((file) => <ResultFile key={file.id} file={file} chatId={chatId} messageId={messageId} />)}
+          </div>;
+        }
         if (b.kind === 'answers') {
           const [first] = b.parts;
           return first ? <AnswerBlocks key={first.id} parts={b.parts} /> : null;
         } // P1 decision 2
-        if (b.kind === 'connection') { return <ConnectionBlock key={i} folders={b.part.folders} inference={b.part.inference} page={b.part.page} />; }
+        if (b.kind === 'connection') {
+          const { folders, inference, page } = b.part;
+          // A removed page marker also applies to its link in an older connection.
+          const removed = page && parts.some((part) => part.type === 'page' && part.page.id === page.id && part.available === false);
+          return <ConnectionBlock key={i} folders={folders} inference={inference} page={removed ? null : page} />;
+        }
         if (b.kind === 'permission') {
           const partId = b.part.id;
           return (
@@ -224,7 +233,6 @@ function Parts({ chatId, messageId, parts, state, inlineTools }: {
         }
         if (b.kind === 'question') { return <QuestionBlock key={b.part.id} chatId={chatId} part={b.part} />; }
         if (b.kind === 'study') { return <StudyInChat key={b.part.id} chatId={chatId} part={b.part} />; }
-        if (b.kind === 'web') { return <WebSearchCard key={b.part.id} chatId={chatId} part={b.part} working={state === 'streaming'} />; }
         if (b.kind === 'memory') { return <MemoryChip key={b.part.edit_id} part={b.part} />; }
         if (b.kind === 'answer') { return <AnswerBlock key={b.part.id} part={b.part} />; }
         if (b.kind === 'fix') { return <WikiFixCard key={b.part.id} chatId={chatId} part={b.part} />; }
@@ -278,7 +286,13 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
   const [copyPlay, replayCopy] = useIconPlay();
   const [regenPlay, replayRegen] = useIconPlay();
   const open = useOpenDocument();
-  const empty = !message.parts.some((p) => (inlineTools || p.type !== 'tool') && p.type !== 'knowledge' && p.type !== 'text_only');
+  const bodyId = useId();
+  const working = message.state === 'streaming';
+  const bbSearch = useBbWebSearchPrompts(message.id);
+  const bbSearchPhase = useBbWebSearchPhase(message.id);
+  // An active BB interaction is anchored to its native tool, even while the step itself is folded.
+  const inlineActivity = inlineTools && working;
+  const empty = !message.parts.some((p) => p.type !== 'tool' && p.type !== 'knowledge' && p.type !== 'text_only');
   const savedPageId = message.saved_page_id;
   const shaping = actions.busy === 'save' && !savedPageId;
   const copyAnswer = async () => {
@@ -287,8 +301,13 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
     if (ok) { replayCopy(); }
   };
   const textOnly = message.parts.some((p) => p.type === 'text_only');
-  // U1: an answer that waits for its agent's update says so instead of «Writing an answer…».
-  const waitingFor = useAgentUpdates((s) => (empty && message.state === 'streaming' ? updateWait(s.view, message.engine, message.id) : null));
+  const waitingFor = useAgentUpdates((s) => (empty && working ? updateWait(s.view, message.engine, message.id) : null));
+  const pendingSearch = message.parts.filter((part): part is KbWebSearchPart =>
+    part.type === 'web_search' && part.status === 'pending');
+  const proseStreaming = working && !bbSearch.length && !bbSearchPhase && message.parts.some((p) => p.type === 'text' && p.text.trim())
+    && !message.parts.some((p) => (p.type === 'tool' && p.status === 'running')
+      || (p.type === 'web_search' && (p.status === 'pending' || p.execution === 'running'))
+      || ((p.type === 'permission' || p.type === 'question') && p.status === 'pending'));
   const interrupted = message.state === 'interrupted' || message.state === 'failed';
   const sources = useMemo(() => indexSources(answerCitations(message.parts)), [message.parts]);
   // N7-5: «Looking at 2024–2026» on the first line becomes a chip whose menu changes the window.
@@ -307,14 +326,19 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
   }
   return (
     <article className="msg msg--asst kb-msg--assistant" data-state={message.state} data-message-id={message.id} aria-label="Answer">
-      {/* Stage 6 B3: the agent's work (thinking line, live timer, a chip per tool call) folds into
-          `N tool calls · M failed` after the answer. */}
-      <ThoughtLine message={message} inlineTools={inlineTools}
+      <ThoughtLine message={message} inlineTools={inlineActivity}
+        inlineActivityId={inlineActivity ? bodyId : undefined}
+        externalDecision={bbSearch.length > 0}
         cited={sources.list.filter((source) => source.quotes.some((cite) => cite.available)).length}
-        head={empty && message.state === 'streaming' ? waitingFor ?? 'Writing an answer…' : null} />
+        head={waitingFor ?? bbSearchPhase}
+        pendingSearch={<AnimatePresence>
+          {pendingSearch.map((part) => <WebSearchCard key={part.id} chatId={chatId} part={part} working={working} />)}
+          {bbSearch}
+        </AnimatePresence>}
+        renderSearch={(part) => <WebSearchCard chatId={chatId} part={part} working={working} inTrace />} />
       {textOnly && <TextOnlyDisclosure visible />}
-      {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}
-      <div className="kb-msg__body kb-md" {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
+      <div id={bodyId} className={`kb-msg__body kb-md${proseStreaming ? ' is-streaming' : ''}`}
+        {...quoteAttrs({ source: 'chat', id: chatId, message_id: message.id })}>
         <SourcesProvider index={sources}>
           <AnswerSelectScope messageId={message.id}>
             <DiagramFixProvider value={fixDiagram}>
@@ -326,6 +350,7 @@ export function AssistantMessage({ chatId, message, actions, frames = [], frameR
         </SourcesProvider>
       </div>
       <ChatSources index={sources} />
+      {usesGeneralKnowledge(message.parts) && <KnowledgeNotice />}
       {message.state === 'done' && <AnswerFrames chatId={chatId} frames={frames} readOnly={frameReadOnly} />}
       <NotFromSources chatId={chatId} message={message} />
       {/* P3-b: «Clear now» under the chat's last answer that read the «Unclear» marks. */}

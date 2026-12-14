@@ -20,7 +20,7 @@ afterEach(() => { vi.useRealTimers(); });
 
 const side = () => screen.getByRole('region', { name: 'Chats' });
 
-const tabOf = () => side().querySelector<HTMLElement>('[data-testid="active-tab"]')!;
+const activeRow = () => side().querySelector<HTMLElement>('.sd-row[aria-current="page"]');
 
 const thread = () => screen.getByRole('log', { name: 'Conversation' });
 
@@ -66,68 +66,66 @@ it('[feature:chat.archive] keeps archived chats searchable and read-only, then r
   expect(fake.world.chats.find((chat) => chat.id === 'c1')?.archived).toBe(false);
 });
 
-describe('The open chat runs into its window (decisions 24–25)', () => {
+describe('The open chat in the sidebar', () => {
 
-  it('switching a chat never remounts the list: the same row nodes stay, only the tab and the current class move', async () => {
+  it('switching a chat preserves the rows and moves aria-current', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });
     const first = await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
     const other = within(side()).getByRole('button', { name: /Seminar questions/ });
     const rowsBefore = [...side().querySelectorAll('[data-tab-key]')];
     await user.click(first);
-    expect(first).toHaveClass('is-current');
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c1');
+    expect(activeRow()).toBe(first);
+    expect(first).toHaveAttribute('data-tab-key', 'c1');
     await user.click(other);
     expect(first.isConnected).toBe(true);
     expect(within(side()).getByRole('button', { name: /Why is there a logarithm/ })).toBe(first);
     expect([...side().querySelectorAll('[data-tab-key]')]).toEqual(rowsBefore);
-    expect(first).not.toHaveClass('is-current');
-    expect(other).toHaveClass('is-current');
-    expect(other).toHaveAttribute('aria-current', 'page');
-    expect(side().querySelectorAll('[data-testid="active-tab"]')).toHaveLength(1);
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c7');
+    expect(first).not.toHaveAttribute('aria-current');
+    expect(activeRow()).toBe(other);
+    expect(side().querySelectorAll('.sd-row[aria-current="page"]')).toHaveLength(1);
+    expect(other).toHaveAttribute('data-tab-key', 'c7');
   });
 
-  it('only an existing chat in the centre is bridged: All chats and an expanded document do not', async () => {
+  it('only an existing chat in the centre has a current row', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld() });
     await within(side()).findByRole('button', { name: /Why is there a logarithm/ });
-    expect(tabOf()).toHaveAttribute('hidden');
+    expect(activeRow()).toBeNull();
     expect(side().querySelector('.kb-side__scroll button[aria-label="New chat"]')).toBeNull();
     await user.click(within(side()).getByRole('button', { name: /Why is there a logarithm/ }));
     act(() => services.ui.getState().openDocument({ type: 'material', id: 'm3' }));
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c1');
+    expect(activeRow()).toHaveAttribute('data-tab-key', 'c1');
     act(() => services.ui.getState().toggleDocExpanded());
-    expect(tabOf()).toHaveAttribute('hidden');
+    expect(activeRow()).toBeNull();
     act(() => services.ui.getState().toggleDocExpanded());
-    expect(tabOf()).toHaveAttribute('data-tab-for', 'c1');
+    expect(activeRow()).toHaveAttribute('data-tab-key', 'c1');
     await user.click(within(side()).getByRole('button', { name: /^All chats/ }));
-    expect(tabOf()).toHaveAttribute('hidden');
-    expect(side().querySelector('.kb-chatrow.is-current')).toBeNull();
+    expect(activeRow()).toBeNull();
   });
 
-  it('one «open chat» condition (FIX1 R5): class, aria-current and the mark agree; an expanded document closes it', async () => {
+  it('aria-current and the working mark agree when a document expands', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld() });
     await within(side()).findByRole('button', { name: /What did I miss in lecture 8/ });
     expect(side().querySelector('.kb-side__scroll button[aria-label="New chat"]')).toBeNull();
-    expect(tabOf()).toHaveAttribute('hidden');
+    expect(activeRow()).toBeNull();
     const working = within(side()).getByRole('button', { name: /What did I miss in lecture 8/ });
     await user.click(working);
-    expect(working).toHaveClass('is-current');
+    expect(activeRow()).toBe(working);
     expect(working).toHaveAttribute('aria-current', 'page');
     // The open chat shows no mark: the thread shows the work.
-    expect(within(working).queryByRole('img', { name: 'answering' })).toBeNull();
+    expect(working.querySelector('.sl53i')).toBeNull();
     act(() => services.ui.getState().openDocument({ type: 'material', id: 'm3' }));
     act(() => services.ui.getState().toggleDocExpanded());
     // The document takes the centre: no chat is open, so no row claims it and the mark is back.
-    expect(tabOf()).toHaveAttribute('hidden');
-    expect(working).not.toHaveClass('is-current');
+    expect(activeRow()).toBeNull();
     expect(working).not.toHaveAttribute('aria-current');
-    expect(within(working).getByRole('img', { name: 'answering' })).toBeInTheDocument();
+    expect(within(working).getByText('Working')).toHaveClass('sr53');
+    expect(working.querySelector('.sl53i[data-k="pulse"]')).toBeInTheDocument();
     act(() => services.ui.getState().toggleDocExpanded());
-    expect(working).toHaveClass('is-current');
-    expect(within(working).queryByRole('img', { name: 'answering' })).toBeNull();
+    expect(activeRow()).toBe(working);
+    expect(working.querySelector('.sl53i')).toBeNull();
   });
 
   it('the thread follows the direction of the switch; the title crossfades; the same chat plays nothing', async () => {
@@ -148,7 +146,7 @@ describe('The open chat runs into its window (decisions 24–25)', () => {
       played.length = 0;
       await user.click(lower);
       expect(threadMoves()).toEqual([{ opacity: 0, transform: 'translateY(12px)' }]);
-      const title = screen.getByRole('region', { name: 'Chat' }).querySelector('h1')!;
+      const title = screen.getByRole('region', { name: 'Chat' }).querySelector('.ch-head__t h2')!;
       expect(played.some((p) => p.el === title && JSON.stringify(p.frames) === JSON.stringify([{ opacity: 0 }, { opacity: 1 }]))).toBe(true);
       played.length = 0;
       await user.click(upper);
@@ -171,7 +169,7 @@ describe('Chats in the side panel', () => {
     expect(within(side()).queryByRole('button', { name: 'Find in chats' })).toBeNull();
     expect(within(side()).getByRole('button', { name: 'New chat' })).toBeInTheDocument();
     expect(within(side()).queryByRole('button', { name: 'New' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Search' }));
+    await user.click(screen.getByRole('button', { name: 'Search or ask' }));
     expect(await screen.findByRole('dialog', { name: 'Search' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull());
@@ -180,7 +178,7 @@ describe('Chats in the side panel', () => {
     expect(within(all).getByRole('searchbox', { name: 'Find in chats' })).toBeInTheDocument();
   });
 
-  it('pinned first, then by date, a few only, "All chats · N"; answering and new-answer marks are still', async () => {
+  it('pinned first, then by date, a few only, "All chats · N" with work and unread icons', async () => {
     atMidday(); // day groups (Today / Yesterday) must not depend on when the suite runs
     renderKb({ world: chatWorld() });
     const panel = side();
@@ -188,39 +186,28 @@ describe('Chats in the side panel', () => {
     expect(within(pinned).getAllByRole('button').map((b) => b.textContent)).toEqual(['Exam preparation for ML', 'Entropy across folders']);
     const today = within(panel).getByRole('region', { name: 'Today' });
     expect(within(today).getByRole('button', { name: /What did I miss in lecture 8/ })).toBeInTheDocument();
-    expect(within(today).getByRole('img', { name: 'answering' })).toBeInTheDocument();
-    expect(within(today).getByRole('img', { name: 'new answer' })).toBeInTheDocument();
+    expect(within(today).getByText('Working')).toHaveClass('sr53');
+    expect(within(today).getByText('New answer')).toHaveClass('sr53');
     expect(within(panel).getByRole('region', { name: 'Yesterday' })).toBeInTheDocument();
     expect(within(panel).getByRole('button', { name: 'All chats · 7' })).toBeInTheDocument();
-    // No blinking: the marks have no animation class.
-    expect(panel.querySelector('.kb-chatmark--answering')?.className).not.toMatch(/pulse|blink/);
+    expect(today.querySelector('.sl53i[data-k="new"] svg + b')).toBeInTheDocument();
+    expect(today.querySelector('.sl53i[data-k="pulse"] i')).toBeInTheDocument();
   });
 
-  it('U2: the sources under an answer start folded to one line; opening them is kept after a restart', async () => {
+  it('shows the sources and their inline references immediately on opening and after a restart', async () => {
     const user = userEvent.setup();
-    const first = renderKb({ world: chatWorld() });
-    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
-    let answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
-    const toggle = within(answer).getByRole('button', { name: 'Sources · 3' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(within(answer).queryByRole('group', { name: 'Sources' })).toBeNull();
-    // The footnote numbers in the text stay usable while the list is folded.
-    expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(0);
-    const before = first.fake.calls.length;
-    await user.click(toggle);
-    expect(within(answer).getByRole('group', { name: 'Sources' })).toBeInTheDocument();
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(first.fake.calls.slice(before)).toEqual([]); // folding asks nothing of the backend
-    first.unmount();
-
-    renderKb({ world: chatWorld(), keepStorage: true });
-    await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
-    answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
-    expect(within(answer).getByRole('button', { name: 'Sources · 3' })).toHaveAttribute('aria-expanded', 'true');
-    expect(within(answer).getByRole('group', { name: 'Sources' })).toBeInTheDocument();
+    for (const keepStorage of [false, true]) {
+      const view = renderKb({ world: chatWorld(), keepStorage });
+      await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
+      const answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
+      const sources = within(answer).getByRole('group', { name: 'Sources' });
+      expect(within(sources).getAllByRole('button')).toHaveLength(3);
+      expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(1);
+      view.unmount();
+    }
   });
 
-  it('opens a chat: the answer with page and source chips, the connection folded, the tool trail folded', async () => {
+  it('opens a chat with numbered sources, visible connection evidence and a folded work trail', async () => {
     const user = userEvent.setup();
     const { services } = renderKb({ world: chatWorld() });
     await user.click(await within(side()).findByRole('button', { name: /Why is there a logarithm/ }));
@@ -239,21 +226,21 @@ describe('Chats in the side panel', () => {
     await user.click(within(pop).getByRole('button', { name: /^Open at fragment/ }));
     expect(openTarget(services.ui.getState())).toMatchObject({ type: 'material', id: 'm5', seg: 3 });
     // The answer ends with its sources, each once, numbered in order of appearance (connection included).
-    await user.click(within(answer).getByRole('button', { name: 'Sources · 3' }));
     const sources = within(answer).getByRole('group', { name: 'Sources' });
     expect(within(sources).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
       'Source 1: Lecture 5', 'Source 2: Lecture 8', 'Source 3: Textbook: Information theory, ch. 2']);
     expect(screen.getByRole('complementary', { name: 'Document' })).toBeInTheDocument();
 
-    const pill = within(answer).getByRole('button', { name: /Connection · 3 folders/ });
-    expect(pill).toHaveAttribute('aria-expanded', 'false');
-    await user.click(pill);
-    const rows = within(answer).getByRole('list', { name: 'Connection across folders' });
+    const connection = within(answer).getByRole('region', { name: 'Connection across folders' });
+    const rows = within(connection).getByRole('list', { name: 'Folder evidence' });
     expect(within(rows).getByText('S = k·ln W')).toBeInTheDocument();
     // Connection rows use the answer's numbers: Lecture 5 is 1 here as in the text.
     expect(within(rows).getAllByRole('button', { name: /^Source / }).map((b) => b.textContent)).toEqual(['2', '3', '1']);
-    expect(within(rows).getByText('Agent inference:')).toBeInTheDocument();
-    expect(within(answer).getByRole('button', { name: '1 tool call' })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(connection).getByText('Agent inference')).toBeInTheDocument();
+    expect(within(connection).getByText('One formula in three disciplines')).toBeInTheDocument();
+    await user.click(within(connection).getByRole('button', { name: 'Wiki page: Entropy' }));
+    expect(openTarget(services.ui.getState())).toMatchObject({ type: 'page', id: 'p-entropy' });
+    expect(within(answer).getByRole('button', { name: /Worked.*1 step/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('a question shows the moment it is sent, before the backend answers; no copy is left after (bug 7)', async () => {
@@ -494,7 +481,6 @@ describe('Chats in the side panel', () => {
     const answer = await within(screen.getByRole('region', { name: 'Chat' })).findByRole('article', { name: 'Answer' });
     expect(within(answer).getAllByRole('button', { name: 'Source 1: Lecture 5' }).length).toBeGreaterThan(0);
     await act(async () => { await services.library.getState().forgetMaterial('m5'); });
-    await user.click(within(answer).getByRole('button', { name: /^Sources · / }));
     const sources = within(answer).getByRole('group', { name: 'Sources' });
     expect(within(sources).getByRole('button', { name: 'Source 1: Lecture 5 (no longer available)' })).toBeInTheDocument();
     await user.click(within(sources).getByRole('button', { name: /Source 1/ }));
@@ -623,6 +609,18 @@ describe('Answer text', () => {
     // Copy keeps the Markdown the agent wrote; chips become their names.
     expect(plainText(parts)).toMatch(/^Cross-entropy is \*\*Shannon entropy\*\* applied to the model’s error Entropy\./);
     expect(plainText(parts)).not.toMatch(/Read page/);
+  });
+
+  it('parts: groups consecutive files while preserving the position of text and subsequent files', () => {
+    const first = { type: 'file' as const, id: 'f1', name: 'first.csv', mime_type: 'text/csv', size: 16 };
+    const second = { ...first, id: 'f2', name: 'second.csv' };
+    const last = { ...first, id: 'f3', name: 'last.csv' };
+    const blocks = toBlocks([first, second, { type: 'text', text: 'After the comparison' }, last]);
+    expect(blocks).toEqual([
+      { kind: 'files', files: [first, second] },
+      { kind: 'inline', pieces: ['After the comparison'], slots: [] },
+      { kind: 'files', files: [last] },
+    ]);
   });
 
   it('parts: citations side by side are one claim — one slot, the space before them dropped', () => {
