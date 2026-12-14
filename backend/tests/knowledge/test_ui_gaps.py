@@ -210,8 +210,8 @@ async def test_branching_needs_a_real_message(kb_app: Any, kb_client: httpx.Asyn
     ).status_code == 404
 
 
-@gap("G11")
-async def test_notification_rules_are_kept(kb_client: httpx.AsyncClient) -> None:
+async def test_notification_rules_are_kept(kb_client: httpx.AsyncClient, kb_app: Any) -> None:
+    """[feature:notifications.rules] Muting a category leaves its events visible."""
     rules = (await kb_client.get("/kb/settings/notifications")).json()["rules"]
     assert {r["kind"] for r in rules} == {"decisions", "materials_ready", "connections", "exports"}
     changed = (
@@ -220,6 +220,15 @@ async def test_notification_rules_are_kept(kb_client: httpx.AsyncClient) -> None
     assert {r["kind"]: r["on"] for r in changed["rules"]}["connections"] is False
     again = (await kb_client.get("/kb/settings/notifications")).json()
     assert {r["kind"]: r["on"] for r in again["rules"]}["connections"] is False
+    repo = kb_app.state.runtime.kb.notification_repo
+    before = repo.counters()
+    quiet = repo.add("connections_found", "Related pages")
+    assert repo.counters() == before and repo.get(quiet.id)
+    await kb_client.put("/kb/settings/notifications", json={"kind": "connections", "on": True})
+    repo.add("connections_found", "More pages")
+    assert repo.counters()[0] == before[0] + 1
+    invalid = await kb_client.put("/kb/settings/notifications", json={"kind": "unknown", "on": True})
+    assert invalid.status_code == 422
 
 
 async def test_bookmarks_round_trip(kb_app: Any, kb_client: httpx.AsyncClient) -> None:

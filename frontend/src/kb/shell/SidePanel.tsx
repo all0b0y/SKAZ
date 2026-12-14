@@ -3,7 +3,7 @@ import { LibraryPanel } from '../library/LibraryPanel';
 import { ChatList } from '../chat/ChatList';
 import { IconButton } from '../ui';
 import { useServices } from '../state/context';
-import { NotificationsFeed } from '../notifications/Feed';
+import { NotificationRules } from '../notifications/Rules';
 import { StudyShelf } from '../study/StudyShelf';
 import { GraphSide, WikiSide } from '../wiki/WikiSide';
 import { useLayoutEffect, useRef } from 'react';
@@ -55,7 +55,8 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
   }, [section, level]);
   return (
     <SelectionHeaderProvider>
-    <section id="kb-side" className="kb-side" data-selection-surface="" data-pane="side" aria-label={TITLES[section]} style={{ width: width + GUTTER }}>
+    <section id="kb-side" className="kb-side" data-selection-surface="" data-pane="side"
+      aria-label={section === 'notifications' ? 'Notification options' : TITLES[section]} style={{ width: width + GUTTER }}>
       <SelectionHeader className="kb-head kb-head--side" heading={<h2 className="kb-side__title">{TITLES[section]}</h2>}>
         <span className="kb-head__spacer" />
         {section === 'materials' && <IconButton icon="plus" label="Add material" size="sm"
@@ -73,7 +74,7 @@ export function SidePanel({ width, onNavigate }: { width: number; onNavigate?: (
         {section === 'explore' && <ExploreSide />}
         {section === 'study' && <StudyShelf />}
         {section === 'graph' && <GraphSide />}
-        {section === 'notifications' && <NotificationsFeed />}
+        {section === 'notifications' && <NotificationRules onNavigate={onNavigate} />}
       </div>
     </section>
     </SelectionHeaderProvider>

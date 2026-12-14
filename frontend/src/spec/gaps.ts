@@ -89,10 +89,6 @@ export interface SpecFigure {
 export interface SpecDeckRequest { sources: Array<string>; count: number; kind: 'qa' | 'cloze' | 'mix'; title?: string | null }
 export interface SpecDeckPreview { title: string; cards: Array<{ front: string; back: string; kind: 'qa' | 'cloze'; source: string }> }
 
-// G11 · which events notify ------------------------------------------------------------------------------------
-export type SpecNotifyKind = 'decisions' | 'materials_ready' | 'connections' | 'exports';
-export interface SpecNotifyRules { rules: Array<{ kind: SpecNotifyKind; on: boolean }> }
-
 export interface SpecGapEndpoints {
   'GET /kb/materials/{material_id}/annotations': Endpoint<Mat, None, never, { annotations: Array<SpecAnnotation> }>;
   'POST /kb/materials/{material_id}/annotations': Endpoint<Mat, None, SpecAnnotationCreate, SpecAnnotation, 201>;
@@ -120,8 +116,6 @@ export interface SpecGapEndpoints {
 
   'POST /kb/chats/{chat_id}/messages/{message_id}/branch': Endpoint<{ chat_id: string; message_id: string }, None, { text?: string | null }, KbChat, 201>;
 
-  'GET /kb/settings/notifications': Endpoint<None, None, never, SpecNotifyRules>;
-  'PUT /kb/settings/notifications': Endpoint<None, None, { kind: SpecNotifyKind; on: boolean }, SpecNotifyRules>;
 }
 export type GapRoute = keyof SpecGapEndpoints;
 
@@ -160,7 +154,6 @@ export const GAPS = {
     routes: ['GET /kb/materials/{material_id}/figures', 'POST /kb/materials/{material_id}/figures/{figure_id}/read'] },
   G08: { title: 'New deck from chosen sources, with a preview', routes: ['POST /kb/study/decks/preview', 'POST /kb/study/decks'] },
   G10: { title: 'Branch a chat from a message', routes: ['POST /kb/chats/{chat_id}/messages/{message_id}/branch'] },
-  G11: { title: 'Choose which events notify', routes: ['GET /kb/settings/notifications', 'PUT /kb/settings/notifications'] },
 } as const satisfies Record<string, Gap>;
 export type GapId = keyof typeof GAPS;
 

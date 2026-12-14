@@ -248,7 +248,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
       r('GET /kb/materials/{material_id}/excluded'), r('POST /kb/materials/{material_id}/excluded/{seg}/restore'),
       r('POST /kb/freshness/marks/{mark_id}/act')] },
   { id: 'notifications.rules', screen: 'notifications', does: 'Choose which events notify', acts: ['nb-rule'], mockup: 's=notifications',
-    needs: [g('G11')] },
+    needs: [r('GET /kb/settings/notifications'), r('PUT /kb/settings/notifications')] },
 
   // settings ---------------------------------------------------------------------------------------------------
   { id: 'settings.general', screen: 'settings', does: 'Listening, language, wiki budget, cards per day, look',

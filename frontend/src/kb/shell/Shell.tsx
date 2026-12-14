@@ -4,6 +4,7 @@ import { RIGHT_MIN, SIDE_MIN } from '../state/prefs';
 import { AllMaterials } from '../materials/AllMaterials';
 import { ExploreSection } from '../explore';
 import { ChatCenter } from './ChatCenter';
+import { NotificationsFeed } from '../notifications/Feed';
 import { DocPanel } from './DocPanel';
 import { computeLayout, resizeLimits } from './layout';
 import { Rail } from './Rail';
@@ -57,6 +58,7 @@ export function Shell() {
   useReaderCloseFocus(appRef, right);
 
   const isExplore = section === 'explore';
+  const inbox = section === 'notifications';
   // The graph asks for a wide panel (v4/v5); it still yields to the centre minimum.
   const wanted = right?.kind === 'graph' ? Math.max(rightWidth, GRAPH_W) : rightWidth;
   const layout = computeLayout({
@@ -87,8 +89,11 @@ export function Shell() {
             />
           </>
         )}
-        <ChatCenter hidden={mobileSide || !layout.centerVisible || center === 'materials' || isExplore} />
-        {!isExplore && center === 'materials' && <AllMaterials hidden={mobileSide || !layout.centerVisible} />}
+        <ChatCenter hidden={mobileSide || !layout.centerVisible || center === 'materials' || isExplore || inbox} />
+        {inbox && !mobileSide && layout.centerVisible && <section className="kb-center kb-inbox" aria-label="Notifications">
+          <NotificationsFeed />
+        </section>}
+        {!isExplore && !inbox && center === 'materials' && <AllMaterials hidden={mobileSide || !layout.centerVisible} />}
         {isExplore && <ExploreSection hidden={mobileSide || !layout.centerVisible} />}
         {right !== null && !mobileSide && (
           <>

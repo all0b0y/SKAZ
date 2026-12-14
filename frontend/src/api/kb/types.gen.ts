@@ -1899,6 +1899,15 @@ export interface KbNotificationsRead {
   up_to_seq: number;
 }
 
+export interface KbNotifyRule {
+  kind: "decisions" | "materials_ready" | "connections" | "exports";
+  on: boolean;
+}
+
+export interface KbNotifyRules {
+  rules: Array<KbNotifyRule>;
+}
+
 /** Saved in the secret store, never returned; an empty key deletes it (as ``/keys/{provider}``). */
 export interface KbOpenAlexKeyUpdate {
   key: string;
@@ -4825,6 +4834,20 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbKeyStatus;
+    status: 200;
+  };
+  "GET /kb/settings/notifications": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbNotifyRules;
+    status: 200;
+  };
+  "PUT /kb/settings/notifications": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbNotifyRule;
+    response: KbNotifyRules;
     status: 200;
   };
   "GET /kb/settings/privacy": {

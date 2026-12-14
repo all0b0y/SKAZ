@@ -31,13 +31,14 @@ export const PAGE_KIND_ICON: Record<PageKind, IconName> = {
  * comes back to the centre if a list or the expanded document had it, and the field takes focus.
  */
 export function useAskAbout(): (ref: { type: 'page' | 'material'; id: string; title: string }) => void {
-  const { ui, composer } = useServices();
+  const { ui, composer, prefs } = useServices();
   return useCallback((ref) => {
     const s = ui.getState();
+    if (prefs.getState().section === 'notifications') { prefs.getState().set({ section: 'chats' }); }
     if (s.center !== 'chat') { s.showCenter('chat'); }
     if (s.docExpanded) { s.toggleDocExpanded(); }
     composer.getState().push([{ kind: 'mention', ref }], { focus: true });
-  }, [ui, composer]);
+  }, [ui, composer, prefs]);
 }
 
 /** Source chip of a claim: opens the material at the fragment with the exact quote marked. */

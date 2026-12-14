@@ -13,6 +13,7 @@ from collections.abc import Iterator, Sequence
 from typing import Any
 
 from ..ids import new_id, utc_now
+from ..notifications.rules import alerts
 from .database import KnowledgeDatabase
 from .records import (
     BlockRecord,
@@ -430,14 +431,15 @@ class NotificationRepository:
     def add(self, kind: str, title: str, *, body: str = "", payload: dict[str, Any] | None = None,
             requires_action: bool = False, subject: dict[str, Any] | None = None) -> NotificationRecord:
         notification_id = new_id("ntf")
+        read_at = None if alerts(SettingsRepository(self.db), kind, requires_action) else utc_now()
         subject = subject if subject is not None else _subject_of(payload)
         with self.db.write() as connection:
             connection.execute(
                 "INSERT INTO notifications(id, kind, title, body, payload, requires_action, created_at, seq, "
-                f"subject) VALUES (?, ?, ?, ?, ?, ?, ?, {_NEXT_SEQ}, ?)",
+                f"subject, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, {_NEXT_SEQ}, ?, ?)",
                 (notification_id, kind, title, body, json.dumps(payload or {}, ensure_ascii=False),
                  int(requires_action), utc_now(),
-                 json.dumps(subject, ensure_ascii=False) if subject is not None else None),
+                 json.dumps(subject, ensure_ascii=False) if subject is not None else None, read_at),
             )
         record = self.get(notification_id)
         assert record is not None

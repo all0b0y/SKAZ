@@ -20,6 +20,7 @@ from ...runtime import Runtime
 from ...schemas import SettingsUpdate
 from ..decisions.local import LocalUnavailable
 from ..errors import KnowledgeError
+from ..notifications.rules import KbNotifyRule, KbNotifyRules, rules
 from ..settings.about import about
 from ..settings.health import SettingsHealth
 from ..settings.keys import KeyChecks, KeyProvider, KeyStatus
@@ -34,6 +35,7 @@ from ..settings.speech import (
 from ..skills import SkazSkill, catalog
 from ..skills.settings import is_enabled, set_enabled
 from ..skills.status import engine_statuses
+from .deps import KbDep, kb_call
 from .schemas_settings import (
     KbAbout,
     KbKeyProvider,
@@ -68,6 +70,16 @@ SkillId = Annotated[str, Path(min_length=1, max_length=40, pattern=r"^[a-z0-9-]+
 
 def _http(error: KnowledgeError) -> HTTPException:
     return HTTPException(status_code=error.status_code, detail=error.message)
+
+
+@router.get("/notifications")
+async def notification_rules(kb: KbDep) -> KbNotifyRules:
+    return await kb_call(rules, kb.settings)
+
+
+@router.put("/notifications")
+async def notification_rule(kb: KbDep, body: KbNotifyRule) -> KbNotifyRules:
+    return await kb_call(rules, kb.settings, body)
 
 
 # -- health ---------------------------------------------------------------------

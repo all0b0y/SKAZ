@@ -1,0 +1,26 @@
+.kb-notify-rules { padding: 4px 12px; font-size: var(--t-sm); }
+.kb-notify-rules h3, .kb-notify-rules p { font-size: var(--t-xs); color: var(--kb-muted); line-height: 1.4; }
+.kb-notify-rules h3 { margin: 18px 0 4px; font-weight: 600; }
+.kb-notify-filter, .kb-notify-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.kb-notify-filter { width: 100%; min-height: 34px; padding: 5px 10px; border-radius: 8px; color: var(--kb-text); }
+.kb-notify-filter:hover, .kb-notify-filter[aria-pressed=true] { background: var(--kb-pane); }
+.kb-notify-filter[aria-pressed=true] { font-weight: 600; box-shadow: var(--kb-shadow-raise); }
+.kb-notify-option { padding-block: 10px; }
+.kb-notify-option b { font-weight: 550; }
+.kb-notify-option p { margin-top: 2px; }
+.kb-notify-rules > p { margin-top: 14px; }
+.kb-inbox .kb-feed { padding: clamp(18px, 5vw, 56px) clamp(14px, 6vw, 80px); }
+.kb-inbox .kb-feed > * { max-width: 890px; margin-inline: auto; }
+.kb-inbox h1 { font: 750 clamp(28px, 3.4vw, 42px)/1.2 var(--kb-font); letter-spacing: -.055em; }
+.kb-inbox-summary { display: flex; justify-content: space-between; align-items: center; margin: 6px 0 30px; color: var(--kb-muted); }
+.kb-inbox .kb-feed__filter .kb-seg { width: fit-content; }
+.kb-inbox .kb-note { padding: 14px 16px; gap: 12px; align-items: center; }
+.kb-inbox .kb-note + .kb-note { border-top: 1px solid var(--kb-line); border-radius: 0; }
+.kb-inbox .kb-note__icon { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.kb-inbox .kb-note__body { flex-direction: row; gap: 10px; align-items: center; flex-wrap: wrap; padding-right: 12px; }
+.kb-inbox .kb-note__main { flex: 1 1 280px; }
+.kb-inbox .kb-note__actions { gap: 8px; }
+.kb-inbox .kb-note__act:not(.is-quiet) { background: var(--kb-text); color: var(--kb-pane); padding: 4px 10px; height: auto; border-radius: 8px; }
+.kb-inbox .kb-note:hover { background: var(--kb-accent-soft); }
+.kb-inbox .kb-note:hover .kb-note__time { visibility: visible; }
+.kb-inbox .kb-subhead { margin-top: 18px; }

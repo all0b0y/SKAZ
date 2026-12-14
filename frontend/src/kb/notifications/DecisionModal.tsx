@@ -130,6 +130,7 @@ export function DecisionModal() {
     const s = current.subject;
     const title = payloadText(current.payload, s?.type === 'page' ? 'page_title' : 'material_title', current.title);
     chats.getState().open(null);
+    services.prefs.getState().set({ section: 'chats' });
     ui.getState().showCenter('chat');
     composer.getState().push([
       ...(s && s.type !== 'chat' ? [{ kind: 'mention' as const, ref: { type: s.type, id: s.id, title } }] : []),

@@ -10,15 +10,16 @@ import { pendingDecisions } from '../state/notifications';
 import { kindOf, quickAction } from './kinds';
 import { NAVIGATION_ACTIONS, runNavigation } from './navigation';
 
-type Filter = 'all' | 'decide';
+type Filter = 'all' | 'decide' | 'updates';
 
 /** Open what a notification is about: its decision window, or the subject on the right. */
 export function useOpenNotification() {
-  const { ui, chats } = useServices();
+  const { ui, chats, prefs } = useServices();
   return (n: KbNotification) => {
     if (n.requires_action && !n.resolved_at) { ui.getState().openDecision(n.id); return; }
     if (!n.subject) { return; }
     if (n.subject.type === 'chat') {
+      prefs.getState().set({ section: 'chats' });
       chats.getState().open(n.subject.id);
       ui.getState().showCenter('chat');
       return;
@@ -41,7 +42,9 @@ export function NotificationsFeed() {
   const error = useNotifications((s) => s.error);
   const library = useLibrary((s) => s.library);
   const open = useOpenNotification();
-  const [filter, setFilter] = useState<Filter>('all');
+  const filter = useNotifications((s) => s.filter);
+  const setFilter = useNotifications((s) => s.setFilter);
+  const unread = useNotifications((s) => s.unread);
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -67,7 +70,7 @@ export function NotificationsFeed() {
   if (load !== 'ready' && items.length === 0) { return <div className="kb-side__wait"><Spinner label="Loading notifications" size="sm" /></div>; }
 
   const pending = pendingDecisions(items);
-  const shown = filter === 'decide' ? pending : items;
+  const shown = filter === 'decide' ? pending : filter === 'updates' ? items.filter((n) => !n.requires_action || n.resolved_at) : items;
   const groups = groupBy(shown, (n) => dayLabel(n.created_at));
 
   const quick = async (n: KbNotification, action: string) => {
@@ -82,10 +85,15 @@ export function NotificationsFeed() {
 
   return (
     <div className="kb-side__scroll kb-feed">
+      <h1>Notifications</h1>
+      <div className="kb-inbox-summary"><span>{unread} unread</span>
+        <Button size="sm" variant="quiet" icon="check" disabled={!unread} onClick={() => void notifications.getState().markRead()}>Mark all read</Button>
+      </div>
       <div className="kb-feed__filter">
         <Segmented<Filter> label="Show" size="sm" value={filter} onChange={setFilter} options={[
           { value: 'all', label: 'All' },
-          { value: 'decide', label: <>Decide{pending.length > 0 && <b className="kb-count">{pending.length}</b>}</>, name: `Decide, ${pending.length}` },
+          { value: 'decide', label: <>Decisions{pending.length > 0 && <b className="kb-count">{pending.length}</b>}</>, name: `Decide, ${pending.length}` },
+          { value: 'updates', label: 'Updates' },
         ]} />
       </div>
       {shown.length === 0 && (
@@ -104,7 +112,7 @@ export function NotificationsFeed() {
                 return (
                   <m.li key={n.id} layout="position" className={`kb-note${n.resolved_at ? ' is-done' : ''}`} data-kind={n.kind}
                     initial={{ opacity: 0 }} animate={{ opacity: 1, transition: SPRING_SMALL }} exit={{ opacity: 0, transition: EXIT }}>
-                    <span className={`kb-note__icon kb-tone--${k.tone}`} aria-hidden="true"><Icon name={k.icon} size={13} /></span>
+                    <span className={`kb-note__icon kb-tone--${k.tone}`} aria-hidden="true" />
                     <div className="kb-note__body">
                       <button type="button" className="kb-note__main" onClick={() => open(n)}
                         aria-label={`${decide ? 'Needs a decision: ' : ''}${n.title}`} disabled={!decide && !n.subject}>

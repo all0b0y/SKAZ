@@ -20,6 +20,19 @@ const openFeed = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('Notification feed', () => {
+  it('[feature:notifications.rules] persists just the changed event and keeps decisions visible', async () => {
+    const user = userEvent.setup();
+    const { fake } = renderKb({ world: chatWorld() });
+    const feed = await openFeed(user);
+    const toggle = await screen.findByRole('switch', { name: 'New connections' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'PUT', path: '/kb/settings/notifications',
+      body: { kind: 'connections', on: true } }));
+    await user.click(screen.getByRole('switch', { name: 'Decisions' }));
+    expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeVisible();
+  });
   it('the bell counts unread; opening the feed reads it', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
@@ -43,7 +56,7 @@ describe('Notification feed', () => {
     expect(within(feed).getByText('Sources disagree in “Entropy”')).toBeInTheDocument();
   });
 
-  it('dismiss removes an item; a quick action decides in place', async () => {
+  it('[feature:notifications.feed] dismiss removes an item; a quick action decides in place', async () => {
     const user = userEvent.setup();
     const { fake } = renderKb({ world: chatWorld() });
     const feed = await openFeed(user);

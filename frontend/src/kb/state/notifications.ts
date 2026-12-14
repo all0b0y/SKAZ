@@ -7,6 +7,7 @@ import type { ActionResult, Load } from './library';
 import { longPoll } from './poll';
 
 export interface NotificationsData {
+  filter: 'all' | 'decide' | 'updates';
   /** Not dismissed, newest first (by `created_at`). */
   items: Array<KbNotification>;
   cursor: number;
@@ -17,6 +18,7 @@ export interface NotificationsData {
 }
 
 export interface NotificationsActions {
+  setFilter: (filter: NotificationsData['filter']) => void;
   /** Read the feed and keep it live (long poll). Returns stop. */
   start: () => () => void;
   refresh: () => Promise<void>;
@@ -54,6 +56,8 @@ export function createNotificationsStore(client: KbClient): NotificationsStore {
     };
     return {
       items: [],
+      filter: 'all',
+      setFilter: (filter) => set({ filter }),
       cursor: 0,
       unread: 0,
       requiresAction: 0,

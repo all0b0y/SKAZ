@@ -48,6 +48,7 @@ export interface FakeWorld {
   /** P2: the wiki block changed since a fix was proposed — «Fix in wiki» turns it stale. */
   wikiFixStale?: boolean;
   library: KbLibrary;
+  notifyRules?: KbEndpoints['GET /kb/settings/notifications']['response'];
   folders: Array<KbFolder>;
   materials: Array<KbMaterial>;
   bookmarks?: Array<KbBookmark>;
@@ -1865,6 +1866,14 @@ const ROUTES: FakeRoutes = {
   'GET /kb/search': [200, (w, { query }) => search(w, String(query.q ?? ''))],
 
   // -- settings --
+  'GET /kb/settings/notifications': [200, (w) => structuredClone(notificationRules(w))],
+  'PUT /kb/settings/notifications': [200, (w, { body }) => {
+    const data = notificationRules(w);
+    const rule = data.rules.find((r) => r.kind === body.kind);
+    if (!rule) { return fail(422, 'Unknown event.'); }
+    rule.on = body.on;
+    return structuredClone(data);
+  }],
   'GET /kb/settings/health': [200, (w) => structuredClone(w.health)],
   'POST /kb/settings/health/{problem_id}/{action_id}': [200, (w, { path }) => {
     if (path.problem_id === 'speech-soniox-consent') {
@@ -2515,4 +2524,11 @@ export function fakeNative() {
       return () => { failures.delete(listener); };
     },
   };
+}
+
+function notificationRules(world: FakeWorld) {
+  return world.notifyRules ??= { rules: [
+    { kind: 'decisions', on: true }, { kind: 'materials_ready', on: true },
+    { kind: 'connections', on: false }, { kind: 'exports', on: true },
+  ] };
 }
