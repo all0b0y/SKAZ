@@ -8,8 +8,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const bin = process.platform === 'win32' ? 'electron-vite.cmd' : 'electron-vite';
-const electronVite = path.join(root, 'node_modules', '.bin', bin);
+const electronVite = path.join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js');
 
 const args = process.argv.slice(2);
 if (args.length > 1 || args.some((arg) => !['--profile=dev', '--profile=test'].includes(arg))) {
@@ -18,7 +17,7 @@ if (args.length > 1 || args.some((arg) => !['--profile=dev', '--profile=test'].i
 const profile = args[0]?.split('=')[1] ?? process.env.SKAZ_PROFILE ?? 'dev';
 if (!['dev', 'test'].includes(profile)) { throw new Error('SKAZ_PROFILE must be dev or test.'); }
 
-const child = spawn(electronVite, ['dev'], {
+const child = spawn(process.execPath, [electronVite, 'dev'], {
   cwd: root,
   stdio: 'inherit',
   env: { ...process.env, SKAZ_PROFILE: profile },

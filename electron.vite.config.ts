@@ -45,6 +45,7 @@ export default defineConfig({
       },
     },
     server: {
+      host: process.platform === 'win32' ? '127.0.0.1' : 'localhost',
       port: 5273,
       strictPort: true,
     },
