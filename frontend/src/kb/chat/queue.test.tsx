@@ -10,7 +10,19 @@ it('[feature:chat.queue] holds follow-ups in the right chat, allows removal and 
   const world = chatWorld();
   world.hold = true;
   const { services, fake } = renderKb({ world });
-  await act(async () => { services.chats.getState().open('c1'); });
+  // Hold the real feed request until the answer completes, as a backend long poll would.
+  // An immediate empty fake response would instead start the idle polling delay.
+  const respond = fake.requestMock.getMockImplementation()!;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  fake.requestMock.mockImplementation(async (request) => {
+    if (request.path === '/kb/chats/c1/events') { await held; }
+    return respond(request);
+  });
+  await act(async () => {
+    await services.chats.getState().load('c1');
+    services.chats.getState().open('c1');
+  });
   const send = async (text: string, button: string) => {
     const editor = screen.getByRole('textbox', { name: 'Message' });
     editor.textContent = text;
@@ -29,7 +41,11 @@ it('[feature:chat.queue] holds follow-ups in the right chat, allows removal and 
   expect(queue.getByRole('button', { name: /1 Queued Next/u })).toBeVisible();
   act(() => { services.chats.getState().open('c7'); });
   expect(screen.queryByRole('region', { name: 'Queued messages' })).toBeNull();
-  act(() => { finishAnswer(fake.world, 'c1'); });
+  expect(fake.requestMock).toHaveBeenCalledWith(expect.objectContaining({ path: '/kb/chats/c1/events' }));
+  await act(async () => {
+    finishAnswer(fake.world, 'c1');
+    release();
+  });
   await waitFor(() => expect(calls()).toHaveLength(2));
   expect(calls()[1]).toMatchObject({ path: '/kb/chats/c1/messages', body: { text: 'Next' } });
   expect(services.chats.getState().currentId).toBe('c7');
