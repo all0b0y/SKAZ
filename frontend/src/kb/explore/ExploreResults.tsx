@@ -1,5 +1,7 @@
 import { useOptionalServices } from '../state/context';
-import { useEffect, useRef, useState } from 'react';
+import { stagger } from '../paper/stagger';
+import { useReducedMotion } from '../ui/motionLevel';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KbFinding, KbFindings, KbSearch } from '../../api/kb/types.gen';
 import type { ExploreClient } from '../api/explore';
 import { useInterval, useLoad } from '../document/useLoad';
@@ -37,6 +39,37 @@ const xOf = (year: number) => P + (year <= 1990 ? ((year - 1880) / 110) * .22
 const grid = Array.from({length:33}, (_,i) => Array.from({length:9}, (_,j) =>
   <circle key={i+'-'+j} cx={P+i*((W-2*P)/32)} cy={P+j*((H-2*P-6)/8)} r=".8" className="rd-grid"/>));
 
+// blocks50.js, Animated Beam. The three highlighted neighbours are
+// nearest by position on the plot. They do not imply citation links.
+function Beam({ path, order, gradient }: { path: string; order: number; gradient: string }) {
+  const base = useRef<SVGPathElement>(null);
+  const run = useRef<SVGPathElement>(null);
+  const still = useReducedMotion();
+  useLayoutEffect(() => {
+    const line = base.current, pulse = run.current;
+    if (still || !line || !pulse || !line.animate) { return; }
+    const length = line.getTotalLength?.() || 200;
+    line.style.strokeDasharray = String(length);
+    const draw = line.animate([{ strokeDashoffset: length }, { strokeDashoffset: 0 }],
+      { duration: 420, delay: order * 70, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+    pulse.style.strokeDasharray = `26 ${length}`;
+    const flow = pulse.animate([{ strokeDashoffset: 26 }, { strokeDashoffset: -length }],
+      { duration: 1700 + order * 240, delay: 300 + order * 140, iterations: Infinity, easing: 'linear' });
+    const sync = () => {
+      if (document.hidden || document.documentElement.hasAttribute('data-idle')) { flow.pause(); }
+      else { flow.play(); }
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-idle'] });
+    return () => { observer.disconnect(); draw.cancel(); flow.cancel(); line.style.strokeDasharray = ''; };
+  }, [order, path, still]);
+  return <>
+    <path ref={base} className="b50__base" d={path}/>
+    {!still && <path ref={run} className="b50__run" d={path} stroke={`url(#${gradient})`} />}
+  </>;
+}
+
 function ResultsChart({ rows, current, select, library }: {
   rows: Array<KbFinding>; current: string | null; select: (id: string) => void;
   library: Array<{id:string; title:string; year:number | null; links:number}>;
@@ -44,13 +77,40 @@ function ResultsChart({ rows, current, select, library }: {
   const max = Math.max(1, ...library.map(m => m.links), ...rows.map(f => f.wiki_refs.length));
   const undated = library.some(m => !m.year) || rows.some(f => !f.work.publication.year);
   const x = (year:number | null) => year ? Math.max(P,Math.min(W-P,xOf(year))) : P;
+  const gradient = useId();
+  const selected = rows.find(item => item.id === current);
+  const cx = x(selected?.work.publication.year ?? null);
+  const cy = H-P-(selected?.wiki_refs.length ?? 0)/max*(H-2*P);
+  // Undated items share a lane. Keep their link count on the y axis,
+  // but separate coincident dots without assigning a publication year.
+  const lanes = new Map<number, number>();
+  const dots = library.map(m => {
+    const lane = lanes.get(m.links) ?? 0;
+    if (!m.year) { lanes.set(m.links, lane + 1); }
+    return {
+      ...m, x: m.year ? x(m.year) : P + (lane % 6) * 10,
+      y: H-P-m.links/max*(H-2*P)*.78 - (m.year ? 0 : Math.floor(lane / 6) * 10),
+    };
+  });
+  const distance = (p: typeof dots[number]) => Math.hypot(p.x - cx, (p.y - cy) * .6);
+  const near = selected ? [...dots].sort((a,b) => distance(a) - distance(b)).slice(0,3) : [];
   return <section className="x-chart">
     <div className="x-chart__h"><h2>Where the results sit</h2><span className="x-legend"><i className="lg-lib"/>You have it<i className="lg-find"/>You don’t</span></div>
     <div className="x-chart__body">
       <svg className="rd-svg" viewBox="0 0 640 230" role="img" aria-label="Your library and the results by year">
         {grid}<line x1={xOf(1990)} x2={xOf(1990)} y1={P} y2={H-P} className="rd-cut"/>
-        {library.map(m => <circle key={m.id} cx={x(m.year)} cy={H-P-m.links/max*(H-2*P)*.78} r={2.4+m.links/max*2.4} className="rd-lib">
+        {dots.map(m => <circle key={m.id} cx={m.x} cy={m.y} r={2.4+m.links/max*2.4}
+          className={near.includes(m) ? 'rd-lib b50-hit' : 'rd-lib'}>
           <title>{m.title} · {m.year ?? 'Undated'}</title></circle>)}
+        {near.length > 0 && <g className="b50" pointerEvents="none" aria-hidden="true">
+          <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="80" y2="0">
+            <stop offset="0" stopColor="var(--kb-accent)" stopOpacity="0"/>
+            <stop offset=".5" stopColor="var(--kb-accent)"/>
+            <stop offset="1" stopColor="var(--kb-accent)" stopOpacity="0"/>
+          </linearGradient></defs>
+          {near.map((p,k) => <Beam key={p.id} gradient={gradient} order={k}
+            path={`M${cx},${cy} Q${(cx+p.x)/2},${Math.min(cy,p.y)-26-k*8} ${p.x},${p.y}`} />)}
+        </g>}
         {rows.map(item => {
           const year = item.work.publication.year;
           const cx = x(year), cy = H-P-item.wiki_refs.length/max*(H-2*P);
@@ -112,6 +172,21 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
     .slice(0,Math.max(1,3-searches.length)).map(p=>({query:p.title,from:p.sources.length===1?'One source in «'+p.title+'»':'From your wiki'}));
   const queries = [...new Set(searches.map((s) => s.query.trim()).filter(Boolean))].slice(0, 3-suggestions.length);
   suggestions.push(...queries.map(query=>({query,from:'Recent search'})));
+  const still = useReducedMotion();
+  const trials = suggestions.map(s => s.query).join('\n');
+  const running = searches.filter(s => s.state === 'running' || s.state === 'queued');
+  const wasRunning = useRef(false);
+  useLayoutEffect(() => {
+    if (host.current && !hidden && !still && !document.hidden) {
+      stagger(host.current, '.x-try__b', 6, .06, 4, 3);
+    }
+  }, [hidden, still, trials]);
+  useLayoutEffect(() => {
+    if (running.length) { wasRunning.current = true; return; }
+    if (!wasRunning.current || state.load !== 'ready' || !host.current) { return; }
+    wasRunning.current = false;
+    if (!hidden && !still && !document.hidden) { stagger(host.current, '.x-row', 10, .05, 10, 4); }
+  }, [running.length, state.load, hidden, still]);
   const pending = all.filter((f) => f.importing || f.state === 'importing');
   const disabled = sending || state.load === 'loading';
   const completed = searches.filter((s) => s.state === 'done').map((s) => s.id).join(',');
@@ -193,7 +268,11 @@ export function ExploreResults({ api, reportCounts, hidden, searches, run, busy,
           <kbd>J</kbd> <kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now
         </span>}
       </div>
-      {rows.length === 0 && <p className="kb-ex-muted">Nothing waiting. Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p>}
+      {running.map(search => <section key={search.id} className="x-grp b50-wait" role="status">
+        <h3 className="x-grp__h">Searching for <b>«{search.query || search.name}»</b>…</h3>
+        <span className="strip x-strip" data-fx="strip" />
+      </section>)}
+      {!running.length && rows.length === 0 && <p className="kb-ex-muted">Nothing waiting. Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p>}
       <div className="x-list" role="grid" aria-label="Papers to add">
       {state.value.groups.map((group,index)=>{
         return ['search','wiki'].map(kind=>{

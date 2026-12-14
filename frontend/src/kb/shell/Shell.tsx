@@ -58,10 +58,25 @@ export function Shell() {
   const center = useUi((s) => s.center);
   const docExpanded = useUi((s) => s.docExpanded);
   useEffect(() => {
-    const sync = () => document.documentElement.toggleAttribute('data-idle', document.hidden);
+    const root = document.documentElement;
+    let timer: number | undefined;
+    let last = -Infinity;
+    const sync = () => {
+      const now = performance.now();
+      if (!document.hidden && !root.hasAttribute('data-idle') && now - last < 1000) { return; }
+      window.clearTimeout(timer);
+      last = now;
+      root.toggleAttribute('data-idle', document.hidden);
+      if (!document.hidden) { timer = window.setTimeout(() => root.setAttribute('data-idle', ''), 45_000); }
+    };
+    const events = ['visibilitychange', 'pointermove', 'pointerdown', 'keydown', 'wheel'];
     sync();
-    document.addEventListener('visibilitychange', sync);
-    return () => document.removeEventListener('visibilitychange', sync);
+    events.forEach(type => document.addEventListener(type, sync, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      root.removeAttribute('data-idle');
+      events.forEach(type => document.removeEventListener(type, sync));
+    };
   }, []);
   const windowWidth = useWindowWidth();
   const compact = windowWidth <= 680;

@@ -5,7 +5,8 @@ import { useReducedMotion } from '../ui/motionLevel';
 import { PaperControls } from '../ui/Controls';
 import { PaperIcon } from '../paper/Icon';
 import { EngineBadge } from '../ui/EngineBadge';
-import { PaperDemo, WelcomeArt, ease, stagger } from './PaperDemo';
+import { ease, stagger } from '../paper/stagger';
+import { PaperDemo, WelcomeArt } from './PaperDemo';
 import { Button, Modal, PathText } from '../ui';
 
 import { useAgents, usePrefs, useLibrary, useServices, useSettings } from '../state/context';

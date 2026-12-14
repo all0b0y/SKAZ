@@ -15,6 +15,7 @@ import { Icon } from '../ui';
 import { exploreIssue } from './errors';
 import type { ResultCounts } from './exploreState';
 import { exploreState, watchSearches } from './exploreState';
+import { NumberTicker } from '../paper/NumberTicker';
 import { ExploreResults } from './ExploreResults';
 import { MapPage } from './MapPage';
 import { SearchPage } from './SearchPage';
@@ -276,7 +277,7 @@ export function ExploreSection({
       <div className={overview ? 'pg-in x-pg' : undefined} style={overview ? undefined : {display:'contents'}}>
       {overview && <>
         <header className="pg-head"><h1 className="pg-title">Explore</h1>
-          <div className="pg-meta"><span>Papers you don’t have yet</span>{nav.counts && <span><b>{nav.counts.all}{nav.counts.more && '+'}</b> waiting</span>}</div>
+          <div className="pg-meta"><span>Papers you don’t have yet</span>{nav.counts && <span><b><NumberTicker value={nav.counts.all} />{nav.counts.more && '+'}</b> waiting</span>}</div>
         </header>
         <ExploreSearch query={query} change={setQuery} find={find} busy={busy} />
       </>}
