@@ -1,7 +1,7 @@
 import { NumberTicker } from '../paper/NumberTicker';
 import { useReducedMotion } from '../ui/motionLevel';
 import { PaperIcon } from '../paper/Icon';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'motion/react';
 import type { KbNotification } from '../../api/kb/types.gen';
 import { Banner, Button, EmptyState, Icon, Spinner } from '../ui';
@@ -80,49 +80,55 @@ export function NotificationsFeed() {
 
   // inbox.js gives the reader 2.4 s, then fades the unread dots over
   // 900 ms. Mark only a feed the user is actually looking at.
-  const [fading, setFading] = useState(false);
-  // The API exposes an aggregate unread count, with newest items first.
-  // Never advance the global watermark automatically over a decision.
-  const logIds = JSON.stringify(items.slice(0, unread)
-    .filter(n => !n.requires_action || n.resolved_at).map(n => n.id));
-  const client = services.client;
+  const body = useRef<HTMLDivElement>(null);
+  const logIds = JSON.stringify(items.filter(n => n.read_at === null && (!n.requires_action || n.resolved_at)).map(n => n.id));
   useEffect(() => {
-    setFading(false);
-    const ids: string[] = JSON.parse(logIds);
-    if (!ids.length || filter === 'decide' || library?.state !== 'ready') { return; }
-    let timer: number;
-    const schedule = () => {
-      window.clearTimeout(timer);
-      setFading(false);
-      if (document.hidden) { return; }
-      timer = window.setTimeout(() => {
-        setFading(true);
-        timer = window.setTimeout(() => {
-          if (document.hidden) { return; }
-          const markLog = async () => {
-            for (const id of ids) {
-              const item = notifications.getState().items.find(n => n.id === id);
-              if (!item || (item.requires_action && !item.resolved_at)) { continue; }
-              try {
-                await client.call('POST /kb/notifications/{notification_id}/read', { path: { notification_id: id } });
-              } catch {
-                setRowError({ id, text: 'Couldn’t mark this update as read.' });
-              }
-            }
-            await notifications.getState().refresh();
-            setFading(false);
-          };
-          void markLog();
-        }, 900);
-      }, 2400);
+    if (filter === 'decide' || library?.state !== 'ready' || !body.current) { return; }
+    const rows = body.current.querySelectorAll<HTMLElement>('[data-unread-update]');
+    if (!rows.length) { return; }
+    const timers = new Map<Element, number>();
+    const stop = (row: Element) => {
+      window.clearTimeout(timers.get(row));
+      timers.delete(row);
+      row.classList.remove('is-fading');
     };
-    schedule();
-    document.addEventListener('visibilitychange', schedule);
+    const schedule = (row: Element) => {
+      if (document.hidden || timers.has(row)) { return; }
+      timers.set(row, window.setTimeout(() => {
+        row.classList.add('is-fading');
+        timers.set(row, window.setTimeout(async () => {
+          const id = row.getAttribute('data-unread-update');
+          if (!id || document.hidden || !row.isConnected) { return; }
+          const result = await notifications.getState().readUpdate(id);
+          if (!result.ok) {
+            stop(row);
+            setRowError({ id, text: result.error });
+          }
+        }, 900));
+      }, 2400));
+    };
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) { schedule(target); } else { stop(target); }
+      }
+    });
+    const watch = () => {
+      observer?.disconnect();
+      rows.forEach(row => {
+        stop(row);
+        if (!document.hidden) {
+          if (observer) { observer.observe(row); } else { schedule(row); }
+        }
+      });
+    };
+    watch();
+    document.addEventListener('visibilitychange', watch);
     return () => {
-      document.removeEventListener('visibilitychange', schedule);
-      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', watch);
+      observer?.disconnect();
+      rows.forEach(stop);
     };
-  }, [client, notifications, logIds, filter, library?.state]);
+  }, [notifications, logIds, filter, library?.state]);
 
   if (library?.state !== 'ready') {
     return <EmptyState icon="bell" title="No notifications" compact field>Connect the library first.</EmptyState>;
@@ -170,7 +176,7 @@ export function NotificationsFeed() {
             if(j>=0){e.preventDefault();const el=e.currentTarget.parentElement?.querySelectorAll('button')[j];el?.focus();el?.click();}
           }}>{['All','Decisions','Updates'][i]}{i===1&&pending.length>0&&<span className="n">{pending.length}</span>}</button>)}
       </div></div>
-      <div id="nb-body">
+      <div id="nb-body" ref={body}>
       {groups.map((g, i) => (
         <section key={g.label} aria-label={g.label} className={g.label === 'Needs you' ? 'nb-sec' : 'nb-sec nb-day'}>
           {g.label === 'Needs you' ? <>
@@ -194,7 +200,8 @@ export function NotificationsFeed() {
                 const count = Array.isArray(n.payload.correction_ids) ? n.payload.correction_ids.length : 0;
                 const tone = n.kind==='discrepancy'?'warn':k.tone==='r'?'danger':k.tone==='y'?'warn':'accent';
                 return (
-                  <m.li key={n.id} layout="position" className={decide?'nb-q':'nb-log__r'+(items.indexOf(n)<unread?(fading?' is-unread is-fading':' is-unread'):'')}
+                  <m.li key={n.id} layout="position" className={(decide ? 'nb-q' : 'nb-log__r') + (n.read_at === null ? ' is-unread' : '')}
+                    data-unread-update={!decide && n.read_at === null ? n.id : undefined}
                     data-open={!!isOpen} data-kind={n.kind} data-tone={resolvedLabel?'':tone}
                     initial={!still && decide && position < 6 ? { opacity: 0, y: -14 } : false}
                     animate={{ opacity: 1, y: 0, transition: decide

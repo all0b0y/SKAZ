@@ -443,6 +443,7 @@
   padding: 12px 14px 12px 18px; transition: background 200ms; }
 .nb-q + .nb-q { box-shadow: inset 0 1px 0 var(--kb-line); }
 .nb-q[data-open=true] { background: color-mix(in oklab, var(--kb-raise) 60%, transparent); }
+.nb-q:not(.is-unread) .nb-q__dot { visibility: hidden; }
 .nb-q__dot { grid-area: dot; width: 7px; height: 7px; border-radius: 50%; background: var(--kb-accent); }
 .nb-q[data-tone=warn] .nb-q__dot { background: var(--kb-warn); }
 .nb-q[data-tone=danger] .nb-q__dot { background: var(--kb-danger); }

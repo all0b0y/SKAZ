@@ -2070,6 +2070,7 @@ export interface KbNotification {
   payload: Record<string, KbJsonValue>;
   requires_action: boolean;
   created_at: string;
+  read_at: string | null;
   dismissed_at: string | null;
   seq: number;
   actions: Array<KbNotificationAction>;

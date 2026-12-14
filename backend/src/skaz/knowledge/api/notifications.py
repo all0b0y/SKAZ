@@ -45,6 +45,7 @@ def notification_view(record: NotificationRecord, actions: NotificationActions) 
         payload=record.payload,
         requires_action=record.requires_action,
         created_at=record.created_at,
+        read_at=record.read_at,
         dismissed_at=record.dismissed_at,
         seq=record.seq,
         actions=[

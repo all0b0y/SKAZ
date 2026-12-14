@@ -25,6 +25,7 @@ export interface NotificationsActions {
   dismiss: (id: string) => Promise<ActionResult>;
   resolve: (id: string, action: string, text?: string | null) => Promise<ActionResult<KbNotification>>;
   /** Everything seen so far is read: the bell counter goes to zero. */
+  readUpdate: (id: string) => Promise<ActionResult>;
   markRead: () => Promise<void>;
 }
 
@@ -117,14 +118,28 @@ export function createNotificationsStore(client: KbClient): NotificationsStore {
         }
       },
 
+      readUpdate: async (id) => {
+        const item = get().items.find(n => n.id === id);
+        if (item?.read_at !== null || (item.requires_action && !item.resolved_at)) {
+          return { ok: true, value: undefined };
+        }
+        try {
+          await client.call('POST /kb/notifications/{notification_id}/read', { path: { notification_id: id } });
+          await get().refresh();
+          return { ok: true, value: undefined };
+        } catch (error) {
+          return { ok: false, error: errorText(error) };
+        }
+      },
+
       markRead: async () => {
         const top = Math.max(0, ...get().items.map((n) => n.seq));
         if (get().unread === 0 || top === 0) { return; }
-        set({ unread: 0 });
         try {
           await client.call('POST /kb/notifications/read', { body: { up_to_seq: top } });
-        } catch {
-          /* The counter comes back with the next answer if the backend did not record it. */
+          await get().refresh();
+        } catch (error) {
+          set({ error: errorText(error) });
         }
       },
     };

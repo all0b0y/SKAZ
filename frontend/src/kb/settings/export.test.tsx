@@ -58,7 +58,7 @@ describe('Settings → Storage → Export (B20)', () => {
     world.notifications.push({
       id: 'n-export', seq: world.notificationSeq, kind: 'export_done', title: 'Export finished',
       body: '3 wiki page(s) and 2 material(s) are in “Export”.', created_at: new Date().toISOString(), dismissed_at: null,
-      requires_action: false, resolved_at: null, resolution: null, subject: null, actions: [],
+      read_at: null, requires_action: false, resolved_at: null, resolution: null, subject: null, actions: [],
       payload: { path: '/Users/me/Export', pages: 3, materials: 2 },
     });
     const showInFinder = vi.fn(async () => true);

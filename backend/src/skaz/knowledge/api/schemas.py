@@ -333,6 +333,7 @@ class KbNotification(BaseModel):
     #: "Needs a decision" group; the others are "New".
     requires_action: bool
     created_at: str
+    read_at: str | None
     dismissed_at: str | None
     #: Monotonic change cursor (``after`` of the long poll).
     seq: int

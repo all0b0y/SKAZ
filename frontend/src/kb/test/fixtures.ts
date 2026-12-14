@@ -57,7 +57,7 @@ function world(parts: Pick<FakeWorld, 'library' | 'folders' | 'materials'> & Par
     corrections: [], excluded: {}, pages: [], graph: { nodes: [], edges: [] }, jobs: [], recordings: {},
     lastFolderId: parts.folders.find((f) => f.system)?.id ?? 'inbox',
     chats: [], chatEvents: {}, listCursor: 1, listChanges: [], hold: false, pendingAnswers: {},
-    notifications: [], notificationSeq: 0, readUpTo: 0,
+    notifications: [], notificationSeq: 0,
     agents: {
       default: 'claude_code',
       favorites: [],
@@ -176,7 +176,7 @@ const cite = (material_id: string, material_title: string, seg: number, at: { st
 
 function notification(id: string, seq: number, kind: string, title: string, body: string, at: string, extra: Partial<KbNotification> = {}): KbNotification {
   return {
-    id, kind, title, body, payload: {}, requires_action: false, created_at: at, dismissed_at: null, seq, actions: [], subject: null,
+    id, kind, title, body, payload: {}, requires_action: false, created_at: at, read_at: null, dismissed_at: null, seq, actions: [], subject: null,
     resolved_at: null, resolution: null, ...extra,
   };
 }
@@ -357,13 +357,13 @@ export function chatWorld(): FakeWorld {
       requires_action: true, actions: [{ id: 'open_material', label: 'Open material', primary: false, needs_text: false }],
       subject: { type: 'material', id: 'm4', block_id: null, seg: 4 },
     }),
-    notification('n5', 3, 'connections_found', 'New connection across 3 folders', '“Entropy”: Physics · Information theory · ML', ago(120), { subject: { type: 'page', id: PAGES.entropy.id, block_id: null, seg: null } }),
+    notification('n5', 3, 'connections_found', 'New connection across 3 folders', '“Entropy”: Physics · Information theory · ML', ago(120), { read_at: ago(120), subject: { type: 'page', id: PAGES.entropy.id, block_id: null, seg: null } }),
     notification('n6', 2, 'material_ready', 'Notes ready', 'Lecture 8 — entropy', ago(125), { subject: { type: 'page', id: PAGES.notes8.id, block_id: null, seg: null } }),
-    notification('n7', 1, 'something_new', 'Textbook added to the wiki', 'Information theory, ch. 2 · 14 concepts', ago(60 * 27)),
+    notification('n7', 1, 'something_new', 'Textbook added to the wiki', 'Information theory, ch. 2 · 14 concepts', ago(60 * 27), { read_at: ago(50) }),
   ];
   const w = world({
     library: { state: 'ready', root: LIBRARY_ROOT, suggested_root: LIBRARY_ROOT, reason: null, library_id: 'lib1' },
-    folders, materials, pages, chats, chatEvents: { c1: [] }, notifications, notificationSeq: 7, readUpTo: 2,
+    folders, materials, pages, chats, chatEvents: { c1: [] }, notifications, notificationSeq: 7,
     corrections: [
       { id: 'k1', material_id: 'm1', seg: 1, before: 'Boltzmann-Adar', after: 'Boltzmann', reason: 'Name misheard', confidence: 0.54, state: 'doubtful', auto: false, created_at: ago(15), decided_at: null },
       { id: 'k2', material_id: 'm1', seg: 2, before: 'loga rithm', after: 'logarithm', reason: 'Split word', confidence: 0.61, state: 'doubtful', auto: false, created_at: ago(15), decided_at: null },

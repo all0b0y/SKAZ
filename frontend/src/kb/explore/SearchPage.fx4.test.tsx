@@ -376,7 +376,7 @@ describe('FX-1 — agent_required: a stop without silent substitutions', () => {
 
 const note = (id: string, jobId: string): KbNotification => ({
   id, kind: 'explore_finished', title: 'Search finished', body: '4 new · 2 repeat what you have',
-  payload: { job_id: jobId }, requires_action: false, created_at: '2026-11-13T10:00:00Z', dismissed_at: null,
+  payload: { job_id: jobId }, read_at: null, requires_action: false, created_at: '2026-11-13T10:00:00Z', dismissed_at: null,
   seq: 9, actions: [{ id: 'open_explore', label: 'Open in Explore', primary: true, needs_text: false }],
   subject: null, resolved_at: null, resolution: null,
 });

@@ -86,8 +86,6 @@ export interface FakeWorld {
   // Notifications (W2)
   notifications: Array<KbNotification>;
   notificationSeq: number;
-  readUpTo: number;
-  readNotifications?: Record<string, number>;
   // Settings, agents (S3, A2, D1)
   agents: KbAgents;
   /** Hermes' providers in SKAZ's folder (0.3.1 K1/K3). */
@@ -2109,15 +2107,15 @@ const ROUTES: FakeRoutes = {
     return {
       items: [...items].sort((a, b) => b.seq - a.seq),
       cursor: w.notificationSeq,
-      unread: live.filter((n) => n.seq > w.readUpTo && n.seq !== w.readNotifications?.[n.id]).length,
+      unread: live.filter((n) => n.read_at === null).length,
       requires_action: live.filter((n) => n.requires_action && !n.resolved_at).length,
     };
   }],
   'POST /kb/notifications/{notification_id}/read': [204, (w, { path }) => {
     const item = findNotification(w, path.notification_id);
-    (w.readNotifications ??= {})[item.id] = item.seq;
+    item.read_at ??= stamp(w);
   }],
-  'POST /kb/notifications/read': [204, (w, { body }) => { w.readUpTo = Math.max(w.readUpTo, body.up_to_seq); }],
+  'POST /kb/notifications/read': [204, (w, { body }) => { for (const n of w.notifications) { if (n.seq <= body.up_to_seq) { n.read_at ??= stamp(w); } } }],
   'POST /kb/notifications/{notification_id}/dismiss': [200, (w, { path }) => {
     const n = findNotification(w, path.notification_id);
     n.dismissed_at = stamp(w);
