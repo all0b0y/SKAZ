@@ -22,6 +22,29 @@ const missingCatalogGate = () => { throw new Error('No catalog gate'); };
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+it('[feature:settings.agents] checks a connected agent and makes it the default for new chats', async () => {
+  const world = accountsWorld();
+  world.agents.default = 'codex';
+  const { fake } = renderKb({ world });
+  const user = userEvent.setup();
+  const sheet = await openAccounts();
+  const hermes = within(row(sheet, 'Hermes Agent'));
+  const manage = hermes.getByRole('button', { name: 'Manage' });
+  await user.click(manage);
+  expect(manage).toHaveAttribute('aria-expanded', 'true');
+  const panel = within(hermes.getByRole('region', { name: 'Hermes Agent settings' }));
+  await user.click(panel.getByRole('button', { name: 'Make default' }));
+  expect(await panel.findByText('Default agent')).toBeVisible();
+  expect(fake.world.agents.default).toBe('hermes');
+  const checks = () => fake.calls.filter(req => req.method === 'POST' && req.path === '/kb/agents/hermes/check');
+  const before = checks().length;
+  await user.click(hermes.getByRole('button', { name: 'Check' }));
+  await waitFor(() => expect(checks()).toHaveLength(before + 1));
+  expect(await hermes.findByText('Connected.')).toBeVisible();
+  await user.click(manage);
+  expect(manage).toHaveAttribute('aria-expanded', 'false');
+});
+
 const setupHint = 'No agent is ready';
 const signedOutWorld = () => {
   const world = accountsWorld();

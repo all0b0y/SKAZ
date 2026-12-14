@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { ManageAgent } from './ManageAgent';
 import { ToolsSettings } from './ToolsSettings';
 import { NewCardsRow } from '../study/StudySettingsRow';
 import { Banner, Button, Icon, Modal, PathText, Segmented } from '../ui';
-import { usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
+import { useAgents, usePrefs, useLibrary, useServices, useSettings, useUi } from '../state/context';
 import type { SettingsSection } from '../state/ui';
 import type { ThemePref } from '../state/prefs';
 import { useProblems } from '../shell/problems';
@@ -166,6 +167,10 @@ const ENGINE_OF_ROW = new Map<string, EngineId>([
 function Row({ row }: { row: RowDef }) {
   const labelId = useId();
   const engine = ENGINE_OF_ROW.get(row.id);
+  const [managing, setManaging] = useState(false);
+  const ready = useAgents(s => engine && row.id.startsWith('agent-')
+    ? s.agents?.agents.find(a => a.id === engine && a.state === 'ready') : undefined);
+  const manageId = useId();
   const searchRow = SEARCH_ROWS.find((id) => id === row.id);
   const native = typeof window.skaz?.bbProvider === 'function';
   if (native && (row.id === 'agent-claude' || row.id === 'agent-updates' || row.id === 'skill-claude')) { return null; }
@@ -176,7 +181,12 @@ function Row({ row }: { row: RowDef }) {
         {row.hint && <div className="kb-srow__hint">{row.hint}</div>}
         {row.id === 'wiki-model' && <WikiModelNote />}
       </div>
-      <div className="kb-srow__control"><RowControl row={row} /></div>
+      <div className="kb-srow__control">
+        <RowControl row={row} />
+        {ready && <Button size="sm" variant="quiet" aria-expanded={managing} aria-controls={managing ? manageId : undefined}
+          onClick={() => setManaging(open => !open)}>{managing ? 'Close' : 'Manage'}</Button>}
+      </div>
+      {ready && managing && <ManageAgent id={manageId} agent={ready} />}
       {!native && row.id === 'agent-hermes' && <HermesProviders />}
       {searchRow && <SearchRowList id={searchRow} />}
     </div>
@@ -265,6 +275,9 @@ function SectionBody({ section }: { section: SettingsSection }) {
   const rows = visibleSearchRows(ROWS.filter((r) => r.section === section), beta);
   return (
     <>
+      {section === 'conn' && <p className="kb-settings__intro">
+        The agents that answer, the providers their models come from, and which of those the message field lists.
+      </p>}
       {section === 'storage' && <StorageBanner />}
       <HealthPlates section={section} />
       {section === 'me' && <MeIntro />}
@@ -295,6 +308,13 @@ export function SettingsModal() {
   const setSection = useUi((s) => s.setSettingsSection);
   const problems = useProblems();
   const graph = useSettings((s) => isGraphMe(s.me.value));
+  const native = typeof window.skaz?.bbProvider === 'function';
+  const sectionName = (id: SettingsSection) => {
+    if (native && id === 'conn') { return 'Agents & models'; }
+    if (native && id === 'models') { return 'Defaults'; }
+    if (id === 'me' && graph) { return 'ME Graph'; }
+    return SECTION_LABEL[id];
+  };
   const { settings, agents, client } = useServices();
   const beta = useSearchSettings(client, (s) => s.rules?.beta ?? false);
 
@@ -348,7 +368,7 @@ export function SettingsModal() {
             {results && <option value="" disabled>Search results</option>}
             {NAV.map((group) => <optgroup key={group.group} label={group.group}>
               {group.items.map((item) => <option key={item.id} value={item.id}>
-                {item.label}{flagged.has(item.id) ? ' · needs attention' : !updateSeen && item.id === 'conn' ? ' · update' : ''}
+                {sectionName(item.id)}{flagged.has(item.id) ? ' · needs attention' : !updateSeen && item.id === 'conn' ? ' · update' : ''}
               </option>)}
             </optgroup>)}
           </select>
@@ -369,7 +389,7 @@ export function SettingsModal() {
                         onClick={() => { setQuery(''); setSection(item.id); }}
                       >
                         <Icon name={item.icon} size={16} className="kb-row__icon" />
-                        <span className="kb-row__text">{item.label}</span>
+                        <span className="kb-row__text">{sectionName(item.id)}</span>
                         {tone && <span className={`kb-dot kb-dot--${tone}`} aria-label="Needs attention" role="img" />}
                         {!tone && !updateSeen && item.id === 'conn' && <span className="kb-dot kb-dot--update" aria-label="Agent update available" role="img" />}
                       </button>
@@ -401,7 +421,7 @@ export function SettingsModal() {
             </>
           ) : (
             <>
-              <h3 className="kb-settings__title">{section === 'me' && graph ? 'ME Graph' : SECTION_LABEL[section]}</h3>
+              <h3 className="kb-settings__title">{sectionName(section)}</h3>
               {section === 'me' && graph && <p className="kb-settings__intro">
                 What SKAZ knows about you and how to work with you: what you told it, and what it noticed. You see why each entry is there.
               </p>}

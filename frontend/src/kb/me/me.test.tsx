@@ -13,7 +13,7 @@ const openMe = async (user: ReturnType<typeof userEvent.setup>, title: 'Me' | 'M
   await screen.findByRole('navigation', { name: 'Sections' });
   fireEvent.keyDown(window, { key: ',', metaKey: true });
   const dialog = await screen.findByRole('dialog', { name: 'Settings' });
-  await user.click(within(dialog).getByRole('button', { name: 'Me' }));
+  await user.click(await within(dialog).findByRole('button', { name: title }));
   await within(dialog).findByRole('heading', { name: title, level: 3 });
   return dialog;
 };

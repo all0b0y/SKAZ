@@ -170,11 +170,11 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
           <IconButton ref={moreRef} icon="more" size="sm" label={`More for ${agent.name}`} aria-haspopup="menu"
             aria-expanded={menuOpen} disabled={busy === 'logout'} onClick={() => setMenuOpen((v) => !v)} />
           <Menu open={menuOpen} onClose={() => setMenuOpen(false)} anchorRef={moreRef} label={`${agent.name} account`}
-            items={moreItems(agent).map((item) => ({ ...item, onSelect: () => {
+            items={moreItems(agent, () => {
               setMenuOpen(false);
-              if (item.id === 'signout') { setConfirmOut(true); }
-              else { void act('check'); }
-            } }))} />
+              if (agent.id === 'hermes') { void act('check'); }
+              else { setConfirmOut(true); }
+            })} />
         </>
       )}
     </>
@@ -265,9 +265,9 @@ export function AgentCard({ agent, variant = 'card' }: { agent: KbAgent; variant
 
 /** ⋯ next to Check: Sign out… where SKAZ signs the agent out in its own folder (Codex, OpenCode, Claude
  *  Code); Hermes signs out per provider, so only Check again. */
-function moreItems(agent: KbAgent): Array<MenuItem> {
-  if (agent.id === 'hermes') { return [{ id: 'check', label: 'Check again', icon: 'retry', onSelect: () => {} }]; }
-  return [{ id: 'signout', label: 'Sign out…', danger: true, onSelect: () => {} }];
+function moreItems(agent: KbAgent, onSelect: () => void): Array<MenuItem> {
+  if (agent.id === 'hermes') { return [{ id: 'check', label: 'Check again', icon: 'retry', onSelect }]; }
+  return [{ id: 'signout', label: 'Sign out…', danger: true, onSelect }];
 }
 
 /** "Checked just now" / "Checked 4 min ago" / "Checking…" (minutes tick only while the window is visible). */
