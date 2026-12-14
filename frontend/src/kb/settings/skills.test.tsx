@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderKb } from '../test/renderKb';
@@ -12,6 +12,53 @@ const openSettings = async () => {
 const row = (dialog: HTMLElement, label: string) => within(dialog).getByRole('group', { name: label });
 
 describe('Settings → Tools → Skills', () => {
+  it('[feature:settings.tools] previews checked sources and adds through the privileged bridge only', async () => {
+    const user = userEvent.setup();
+    const source = 'https://example.com/mcp';
+    const ticket = { name: 'Lessons', recipient: source, kind: 'mcp' as const, check_id: 'one',
+      trust: 'unverified' as const, tools: [{ name: 'lesson_list' }] };
+    const checkToolSource = vi.fn(async () => ({ ok: true as const, status: 200, data: ticket }));
+    const connectToolSource = vi.fn(async () => ({
+      ok: true as const, status: 201, data: { ...ticket, id: 'ext-1', active: true },
+    }));
+    const { fake } = renderKb({ world: chatWorld(), bridge: { checkToolSource, connectToolSource } });
+    const sheet = within(await openSettings());
+    await user.click(sheet.getByRole('button', { name: 'Tools' }));
+    const add = await sheet.findByRole('button', { name: 'Add MCP' });
+    await waitFor(() => expect(add).toBeEnabled());
+    await user.click(add);
+    const form = within(await screen.findByRole('dialog', { name: 'Add an MCP connection' }));
+    await user.type(form.getByRole('textbox', { name: 'Command or URL' }), source);
+    await user.click(form.getByRole('button', { name: 'Check source' }));
+    expect(checkToolSource).toHaveBeenCalledWith('mcp', source);
+    expect(await form.findByText('lesson_list')).toBeVisible();
+    expect(form.getByText('Unverified publisher')).toBeVisible();
+    expect(connectToolSource).not.toHaveBeenCalled();
+    await user.click(form.getByRole('button', { name: 'Add' }));
+    expect(connectToolSource).toHaveBeenCalledWith('one');
+    expect(await sheet.findByRole('switch', { name: 'Lessons' })).toBeChecked();
+    expect(fake.calls.some(req => req.method === 'POST' && req.path.startsWith('/kb/settings/tools'))).toBe(false);
+  });
+
+  it('[feature:settings.tools] opens, refreshes, switches off and removes a saved MCP server', async () => {
+    const user = userEvent.setup();
+    const world = chatWorld();
+    world.externalTools = [{ kind: 'mcp', name: 'Lessons', id: 'ext-1', active: true,
+      recipient: 'https://example.com/mcp', tools: [{ name: 'lesson_list' }] }];
+    const { fake } = renderKb({ world });
+    const sheet = within(await openSettings());
+    await user.click(sheet.getByRole('button', { name: 'Tools' }));
+    await user.click(await sheet.findByRole('button', { name: '1 tool' }));
+    expect(sheet.getByText('lesson_list')).toBeVisible();
+    expect(fake.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/kb/settings/tools/ext-1/refresh' }));
+    await user.click(sheet.getByRole('switch', { name: 'Lessons' }));
+    await waitFor(() => expect(fake.world.externalTools?.[0]?.active).toBe(false));
+    expect(sheet.getByRole('button', { name: 'Refresh tools' })).toBeDisabled();
+    await user.click(sheet.getByRole('button', { name: 'Remove connection' }));
+    await waitFor(() => expect(fake.world.externalTools).toEqual([]));
+    expect(sheet.getByText('No connections yet')).toBeVisible();
+  });
+
   it('shows SKAZ’s own Humanizer, on by default, with a status per agent', async () => {
     const user = userEvent.setup();
     renderKb({ world: chatWorld() });

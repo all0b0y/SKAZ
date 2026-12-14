@@ -9,7 +9,7 @@ import type { BbChatRequest, BbChatResponse, BbLiveAssistantText } from './bbCha
 import type { BbProviderRequest, BbProviderResult } from './bbProviders';
 import type { BbCapabilityRequest, BbCapabilityResponse } from './bbCapabilities';
 import type { NativeAudioMeta, NativeFailure, NativeOpened, NativeSaved, NativeStopped } from './nativeLive';
-import type { KbDictation, KbExportItemsRequest, KbExportItemsResult } from './kb/types.gen';
+import type { KbCheckedSource, KbExternalItem, KbDictation, KbExportItemsRequest, KbExportItemsResult } from './kb/types.gen';
 import type {
   ClipboardImageInput,
   ClipboardImageSelection,
@@ -175,6 +175,9 @@ export interface BridgeApi {
   saveTextFile?(file: TextFileSave): Promise<{ saved: boolean; path?: string }>;
   /** Native chooser for material files (PDF, DOCX, text, images, audio, video); empty when cancelled. */
   chooseMaterialFiles?(): Promise<Array<MaterialFileChoice>>;
+  /** Null opens the native SKILL.md picker. Only main can consume the approved check. */
+  checkToolSource?(kind: 'mcp' | 'skill', source: string | null): Promise<JsonResponse<KbCheckedSource>>;
+  connectToolSource?(checkId: string): Promise<JsonResponse<KbExternalItem>>;
   /** Scoped 0.4.1 intake boundary for V2 (native picker batch, drop via webUtils, clipboard validation, selection import & HEIC preview). */
   nativeIntake?: NativeIntakeApi;
   /** Native PCM lifecycle, authenticated and bounded in Electron main. */

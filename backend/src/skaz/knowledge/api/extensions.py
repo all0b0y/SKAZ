@@ -86,7 +86,7 @@ async def list_tools(service: Ext) -> KbToolsSettings:
 
 @router.post("/settings/tools/check")
 async def check_source(body: KbCheckSource, service: Ext) -> KbCheckedSource:
-    return KbCheckedSource.model_validate(await service.check(body.kind, body.url))
+    return KbCheckedSource.model_validate(await service.check_desktop(body.kind, body.url))
 
 
 @router.post("/settings/tools", status_code=201)

@@ -11,6 +11,7 @@ import type { BackendManager } from './backend';
 import { REQUEST_TIMEOUT_MS, validateBridgeRequest } from './ipcPolicy';
 import { isTrustedFrame } from './ipcSender';
 import { readRequestFailure } from './requestFailure';
+import { toolSources } from './toolSources';
 import { kbBridgeHandlers } from './kbBridge';
 import { hashBoundedDiskFile } from './nativeIntake041/diskFingerprint';
 import { ExportFolders, openInObsidian, resolveTarget } from './libraryActions';
@@ -328,15 +329,49 @@ export function registerIpc(
     return manager.restart();
   });
 
+  const tools = toolSources((path, body) => request({ method: 'POST', path, body }));
+  function toolConsent(event: IpcMainInvokeEvent) {
+    if (!senderTrusted(event)) { return null; }
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    if (!owner) { return null; }
+    return {
+      owner: event.sender.id,
+      async chooseSkill() {
+        const result = await dialog.showOpenDialog(owner, {
+          title: 'Choose SKILL.md', properties: ['openFile'], filters: [{ name: 'Markdown', extensions: ['md'] }],
+        });
+        return !result.canceled && !owner.isDestroyed() && senderTrusted(event) ? result.filePaths[0] ?? null : null;
+      },
+      async confirm(message: string, detail: string, action: string) {
+        const result = await dialog.showMessageBox(owner, {
+          type: 'question', message, detail, buttons: ['Cancel', action], defaultId: 0, cancelId: 0,
+        });
+        return result.response === 1 && !owner.isDestroyed() && senderTrusted(event);
+      },
+    };
+  }
+  ipcMain.handle(CHANNELS.checkToolSource, (event, kind: unknown, source: unknown) => {
+    const consent = toolConsent(event);
+    return consent ? tools.check(consent, kind, source) : { ok: false, status: 0, detail: 'untrusted sender' };
+  });
+  ipcMain.handle(CHANNELS.connectToolSource, (event, checkId: unknown) => {
+    const consent = toolConsent(event);
+    return consent ? tools.connect(consent, checkId) : { ok: false, status: 0, detail: 'untrusted sender' };
+  });
+
   ipcMain.handle(CHANNELS.request, async (event, req: BridgeRequest): Promise<JsonResponse<unknown>> => {
     if (!senderTrusted(event)) { return { ok: false, status: 0, detail: 'untrusted sender' }; }
-    const handle = manager.getHandle();
-    if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
     if (!ALLOWED_METHODS.has(req.method)) {
       return { ok: false, status: 0, detail: `method not allowed: ${req.method}` };
     }
     const policyError = validateBridgeRequest(req);
     if (policyError) { return { ok: false, status: 0, detail: policyError }; }
+    return request(req);
+  });
+
+  async function request(req: BridgeRequest): Promise<JsonResponse<unknown>> {
+    const handle = manager.getHandle();
+    if (!handle) { return { ok: false, status: 0, detail: 'backend not ready' }; }
     try {
       const url = buildUrl(handle.port, req.path, req.query);
       const hasBody = req.body !== undefined && req.method !== 'GET';
@@ -355,7 +390,7 @@ export function registerIpc(
     } catch (error) {
       return { ok: false, status: 0, detail: error instanceof Error ? error.message : String(error) };
     }
-  });
+  }
 
   return native;
 }

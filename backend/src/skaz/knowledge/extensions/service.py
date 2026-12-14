@@ -9,9 +9,10 @@ import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
+from urllib.request import url2pathname
 
 from ...native_io import disk_call
 from ..chats.model import FilePart
@@ -32,6 +33,22 @@ CATALOG_TIMEOUT_S = 35
 LEGACY_SKILL_HISTORY = "external_skills.legacy_inline"
 
 
+def _local_skill(url: str) -> tuple[dict[str, Any], str]:
+    try:
+        parsed = urlsplit(url)
+        path = Path(url2pathname(parsed.path))
+        if (parsed.netloc or parsed.query or parsed.fragment or not path.is_absolute()
+                or path.name != "SKILL.md" or path.is_symlink() or not path.is_file()):
+            raise NameRejected("Select a local SKILL.md file.")
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_SKILL + 1)
+    except (OSError, ValueError) as error:
+        raise NameRejected("Could not read the selected SKILL.md.") from error
+    details, instructions = assess(raw, url, None)
+    details["publisher"] = "Local file"
+    return details, instructions
+
+
 @dataclass
 class Check:
     url: str
@@ -48,6 +65,21 @@ class Extensions:
         self.mcp_sources = MCP_SOURCES
         self._checks: dict[str, Check] = {}
         self._catalogs = KeyedLocks()
+
+    async def check_desktop(self, kind: str, url: str) -> dict[str, Any]:
+        """Only the desktop tool chooser can check local packages and selected SKILL.md files."""
+        if kind == "skill" and url.startswith("file:///"):
+            details, instructions = await disk_call(_local_skill, url)
+            return self._ticket(url, details, instructions)
+        if kind == "mcp" and url.startswith(("npx ", "uvx ")):
+            async with self.transport.session(url) as remote:
+                tools = await remote.tools()
+            return self._ticket(url, {
+                "kind": kind, "name": remote.name[:200], "recipient": url, "trust": "unverified",
+                "warning": "This package runs on your computer when its tools are read or used.",
+                "tools": tools,
+            }, "")
+        return await self.check(kind, url)
 
     async def check(self, kind: str, url: str) -> dict[str, Any]:
         address(url)

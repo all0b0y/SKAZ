@@ -38,6 +38,7 @@ type OptionalBridge = 'chooseStorageRoot' | 'getBackendStatus' | 'onBackendStatu
   | 'chooseAudioFile' | 'systemAudioSupported' | 'mediaAccess' | 'chooseExportFolder' | 'showInFinder' | 'openInObsidian'
   | 'chooseMovedFile' | 'showMaterialFile'
   | 'updateState' | 'checkForUpdates' | 'prepareUpdate' | 'cancelUpdate' | 'installUpdate' | 'onUpdateState'
+  | 'checkToolSource' | 'connectToolSource'
   | 'getCloseQuits' | 'setCloseQuits' | 'bbStatus' | 'bbChat' | 'bbProvider' | 'bbCapability' | 'bbWatch' | 'onBbChanged' | 'bbExportItems';
 
 export type KbBridge = Pick<BridgeApi, 'request'> & Partial<Pick<BridgeApi, OptionalBridge>>;

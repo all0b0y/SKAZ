@@ -176,6 +176,21 @@ class Transport:
     async def session(
         self, url: str, *, discover: bool = False, before_send: BeforeSend | None = None,
     ) -> AsyncIterator[McpSession]:
+        if url.startswith(("npx ", "uvx ")):
+            from .stdio import server
+
+            if before_send:
+                before_send()
+            async with server(url) as channel, channel._open(url, discover, before_send) as session:
+                yield session
+        else:
+            async with self._open(url, discover, before_send) as session:
+                yield session
+
+    @asynccontextmanager
+    async def _open(
+        self, url: str, discover: bool, before_send: BeforeSend | None,
+    ) -> AsyncIterator[McpSession]:
         packet = await self.request(
             url,
             payload={

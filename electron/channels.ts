@@ -27,6 +27,8 @@ export const CHANNELS = {
   prepareQuit: 'app:prepare-quit',
   quitPrepared: 'app:quit-prepared',
   // Knowledge interface bridge (API-B2 §5).
+  checkToolSource: 'kb:check-tool-source',
+  connectToolSource: 'kb:connect-tool-source',
   dictate: 'kb:dictate',
   saveTextFile: 'app:save-text-file',
   share: 'app:share',

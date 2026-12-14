@@ -14,14 +14,15 @@ export function ToolTabs({ kind, select, counts, prefix }: {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     stop();
     reduced?.addEventListener('change', stop);
+    document.addEventListener('visibilitychange', stop);
     window.addEventListener('resize', stop);
-    return () => { stop(); reduced?.removeEventListener('change', stop); window.removeEventListener('resize', stop); };
+    return () => { stop(); document.removeEventListener('visibilitychange', stop); reduced?.removeEventListener('change', stop); window.removeEventListener('resize', stop); };
   }, [level]);
 
   function move(to: ToolKind) {
     if (kind === to) { return; }
     const pill = sheet.current;
-    if (pill?.animate && level === 'full' && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+    if (!document.hidden && pill?.animate && level === 'full' && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
       const pose = new DOMMatrixReadOnly(getComputedStyle(pill).transform);
       pill.getAnimations().forEach(animation => animation.cancel());
       pill.dataset.side = to;
@@ -49,6 +50,6 @@ export function ToolTabs({ kind, select, counts, prefix }: {
         const next = event.key === 'Home' ? 'mcp' : event.key === 'End' ? 'skill' : key === 'mcp' ? 'skill' : 'mcp';
         move(next);
         document.getElementById(prefix + next)?.focus();
-      }}>{key === 'mcp' ? 'MCP' : 'Skills'} <span>{counts[index]}</span></button>)}
+      }}>{key === 'mcp' ? 'Connections' : 'Skills'} <span>{counts[index]}</span></button>)}
   </div>;
 }

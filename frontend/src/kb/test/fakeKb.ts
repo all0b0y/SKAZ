@@ -15,7 +15,7 @@ import type {
   KbMaterial, KbMaterialAdded, KbMaterialGuard, KbMaterialSummary, KbMessage, KbNotification, KbPage, KbPageRef,
   KbPageSummary, KbPrivacy, KbRef, KbRoute, KbSearchResults, KbSettingsHealth, KbSkillEngine, KbSkills, KbSpeechMaterial, KbSpeechSettings,
   KbWikiSettings, KbRecognitionSettings, KbBlockLink, KbHermesProviders, KbAgent, KbDeckView, KbStudyPart, KbStudyCard, KbStudyQuestion, KbStudyReview,
-  KbWebSearchPart, KbSearchSettings, KbJsonValue,
+  KbWebSearchPart, KbSearchSettings, KbJsonValue, KbExternalItem,
   KbBookmark, KbMaterialSavedFrame, KbRetainedAnswerFrame,
   KbPlayback, KbClip,
 } from '../../api/kb/types.gen';
@@ -44,6 +44,7 @@ export interface FakeExcluded {
 }
 
 export interface FakeWorld {
+  externalTools?: Array<KbExternalItem>;
   /** The backend's full-text index fails (L1): search answers `degraded`. */
   searchDegraded?: boolean;
   /** P2: the wiki block changed since a fix was proposed — «Fix in wiki» turns it stale. */
@@ -2207,9 +2208,26 @@ const ROUTES: FakeRoutes = {
   }],
   'GET /kb/settings/privacy': [200, (w) => structuredClone(w.privacy)],
   'GET /kb/settings/about': [200, (w) => structuredClone(w.about)],
-  'GET /kb/settings/tools': [200, w => ({ mcp: [], skills: fakeSkills(w).skills.map(s => ({
-    id: s.id, kind: 'skill' as const, name: s.name, version: s.version, built_in: true, active: s.enabled,
-  })) })],
+  'GET /kb/settings/tools': [200, w => ({
+    mcp: structuredClone(w.externalTools?.filter(item => item.kind === 'mcp') ?? []),
+    skills: [...fakeSkills(w).skills.map(s => ({
+      id: s.id, kind: 'skill' as const, name: s.name, version: s.version, built_in: true, active: s.enabled,
+    })), ...structuredClone(w.externalTools?.filter(item => item.kind === 'skill') ?? [])],
+  })],
+  'PATCH /kb/settings/tools/{item_id}': [200, (w, { path, body }) => {
+    const item = w.externalTools?.find(tool => tool.id === path.item_id) ?? fail(404, 'Tool not found.');
+    item.active = body.active;
+    return structuredClone(item);
+  }],
+  'POST /kb/settings/tools/{item_id}/refresh': [200, (w, { path }) => {
+    const item = w.externalTools?.find(tool => tool.id === path.item_id) ?? fail(404, 'Tool not found.');
+    if (!item.active) { fail(422, 'Inactive.'); }
+    return structuredClone(item);
+  }],
+  'DELETE /kb/settings/tools/{item_id}': [204, (w, { path }) => {
+    if (!w.externalTools?.some(item => item.id === path.item_id)) { fail(404, 'Tool not found.'); }
+    w.externalTools = w.externalTools?.filter(item => item.id !== path.item_id);
+  }],
   'GET /kb/settings/skills': [200, (w) => fakeSkills(w)],
   'PUT /kb/settings/skills/{skill_id}': [200, (w, { path, body }) => {
     if (path.skill_id !== 'humanizer') {

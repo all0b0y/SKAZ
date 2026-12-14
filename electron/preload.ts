@@ -26,6 +26,8 @@ type InvokeMethods = {
   [CHANNELS.nativeOpen]: BridgeApi['openNative'];
   [CHANNELS.nativeAudio]: BridgeApi['sendNativeAudio'];
   [CHANNELS.nativeEnd]: BridgeApi['endNative'];
+  [CHANNELS.checkToolSource]: BridgeApi['checkToolSource'];
+  [CHANNELS.connectToolSource]: BridgeApi['connectToolSource'];
   [CHANNELS.dictate]: BridgeApi['dictate'];
   [CHANNELS.saveTextFile]: BridgeApi['saveTextFile'];
   [CHANNELS.chooseMaterialFiles]: BridgeApi['chooseMaterialFiles'];
@@ -112,6 +114,8 @@ const api: BridgeApi = {
   request<T = unknown>(req: BridgeRequest): Promise<JsonResponse<T>> {
     return ipcRenderer.invoke(CHANNELS.request, req);
   },
+  checkToolSource: (kind, source) => invoke(CHANNELS.checkToolSource, kind, source),
+  connectToolSource: (id) => invoke(CHANNELS.connectToolSource, id),
   dictate: (wav, language) => invoke(CHANNELS.dictate, wav, language),
   saveTextFile: (file) => invoke(CHANNELS.saveTextFile, { suggested_name: file.suggested_name, text: file.text }),
   chooseMaterialFiles: () => invoke(CHANNELS.chooseMaterialFiles),
