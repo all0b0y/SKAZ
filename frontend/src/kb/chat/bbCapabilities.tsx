@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { KbMessage } from '../../api/kb/types.gen';
 import type {
   BbCapabilityRequest, BbNativeAnswer, BbNativeApprovalKind, BbNativeInteraction,
-  BbProductInteraction, BbSkill,
+  BbProductInteraction,
 } from '../../api/bbCapabilities';
 import { Button } from '../ui';
 import { useServices } from '../state/context';
@@ -72,22 +72,17 @@ interface Props {
   cursor: number | string | null;
   messages: ReadonlyArray<KbMessage>;
   children: (panel: ReactNode) => ReactNode;
-  onUseSkill?: (command: string) => void;
   hasWorkspaceArtifacts?: boolean;
 }
 
 type Snapshot = { chatId: string; native: ReadonlyArray<BbNativeInteraction>; product: ReadonlyArray<BbProductInteraction> };
 
-export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWorkspaceArtifacts, children }: Props) {
+export function BbChatCapabilities({ chatId, cursor, messages, hasWorkspaceArtifacts, children }: Props) {
   const { bridge: { bbCapability: call } } = useServices();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ chatId: string; message: string } | null>(null);
-  const [skillsOpen, setSkillsOpen] = useState(false);
-  const [skills, setSkills] = useState<{ chatId: string; rows: ReadonlyArray<BbSkill> } | null>(null);
-  const [details, setDetails] = useState<{ chatId: string; id: string; content: string } | null>(null);
-
   useEffect(() => {
     if (!call || !chatId) {return;}
     let current = true;
@@ -114,29 +109,16 @@ export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWo
     return () => { current = false; window.clearTimeout(initial); window.clearInterval(interval); };
   }, [call, chatId, cursor, refresh]);
 
-  useEffect(() => {
-    if (!call || !chatId || !skillsOpen) {return;}
-    let current = true;
-    void call({ op: 'skills.list', chatId }).then((result) => {
-      if (current && result.kind === 'skills') {setSkills({ chatId, rows: result.skills });}
-    }).catch(() => {
-      if (current) {setError({ chatId, message: 'Could not load skills.' });}
-    });
-    return () => { current = false; };
-  }, [call, chatId, refresh, skillsOpen]);
-
   if (!call || !chatId) {
     return <BbTurnContext.Provider value={noControls}>{children(null)}</BbTurnContext.Provider>;
   }
   const state = snapshot?.chatId === chatId ? snapshot : null;
-  const rows = skills?.chatId === chatId ? skills.rows : [];
   const act = async (id: string, request: BbCapabilityRequest) => {
     setBusy(id);
     setError(null);
     try {
       const result = await call(request);
-      if (request.op === 'skills.get' && result.kind === 'skill') {setDetails({ chatId, id, content: result.content });}
-      else if (result.kind === 'ok') {setRefresh((value) => value + 1);}
+      if (result.kind === 'ok') {setRefresh((value) => value + 1);}
     } catch {
       setError({ chatId, message: 'Could not complete this request. Try again.' });
       setRefresh((value) => value + 1);
@@ -215,28 +197,6 @@ export function BbChatCapabilities({ chatId, cursor, messages, onUseSkill, hasWo
       ))}
       {hasWorkspaceArtifacts && <Button size="sm" disabled={busy !== null}
         onClick={() => void act('workspace-artifact', { op: 'artifacts.save', chatId })}>Save workspace result</Button>}
-      <details onToggle={(event) => setSkillsOpen(event.currentTarget.open)}>
-        <summary>Skills</summary>
-        {skills?.chatId === chatId && rows.length === 0 && <p>No skills reported.</p>}
-        {rows.map((skill) => (
-          <article key={skill.id}>
-            <b>{skill.name}</b>
-            {skill.description && <p>{skill.description}</p>}
-            <Button size="sm" disabled={busy !== null}
-              onClick={() => void act(skill.id, { op: 'skills.get', chatId, skillId: skill.id })}>View</Button>
-            {skill.enabled !== null && <Button size="sm" disabled={busy !== null}
-              onClick={() => void act(skill.id, { op: 'skills.setEnabled', chatId, skillId: skill.id, enabled: !skill.enabled })}>
-              {skill.enabled ? 'Disable' : 'Enable'}
-            </Button>}
-            {skill.command && onUseSkill && <Button size="sm" onClick={() => {
-              if (skill.command) { onUseSkill(skill.command); }
-            }}>
-              {skill.command}
-            </Button>}
-            {details?.chatId === chatId && details.id === skill.id && <pre>{details.content}</pre>}
-          </article>
-        ))}
-      </details>
       {error?.chatId === chatId && <p className="kb-inline-error" role="alert">{error.message}</p>}
     </section>
   );

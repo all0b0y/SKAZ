@@ -25,7 +25,7 @@ it('[feature:chat.usage] reports real context capacity and compares total tokens
     return { kind: 'product', interactions: [] };
   });
   const { services: { chats } } = renderKb({ world, bridge: { bbChat, bbCapability } });
-  act(() => { chats.getState().open('c1'); });
+  await act(async () => { chats.getState().open('c1'); });
   await user.click(await screen.findByRole('button', { name: 'Context 40% full' }));
   expect(bbCapability).toHaveBeenCalledWith({ op: 'usage.get', chatId: chat.id });
   const panel = within(await screen.findByRole('dialog', { name: 'Context' }));

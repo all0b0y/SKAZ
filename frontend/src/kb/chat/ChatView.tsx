@@ -443,8 +443,7 @@ export function ChatView({ hidden }: { hidden: boolean }) {
   return (
     <BbChatCapabilities chatId={!hidden && native ? chat?.id ?? null : null} cursor={chat?.cursor ?? null} messages={messages}
       hasWorkspaceArtifacts={native && messages.some(({ parts }) => parts.some((part) =>
-        part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}
-      onUseSkill={(text) => composer.getState().push([{ kind: 'text', text }])}>{(capabilities) => (
+        part.type === 'tool' && part.status === 'done' && (part.name === 'file-change' || part.name === 'image-generation')))}>{(capabilities) => (
     <section ref={scopeRef} className="kb-center" data-pane="center" aria-label="Chat" data-chat-text-size={chatTextSize}
       hidden={hidden} {...attachments.paneHandlers}>
       <SelectionProvider chatId={currentId}>

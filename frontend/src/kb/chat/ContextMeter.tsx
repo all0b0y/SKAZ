@@ -15,6 +15,7 @@ export function ContextMeter({ chatId, cursor, onBranch }: {
 }) {
   const { bridge: { bbCapability: call } } = useServices();
   const anchor = useRef<HTMLButtonElement>(null);
+  const ready = useRef(false);
   const [open, setOpen] = useState(false);
   const [details, setDetails] = useState(false);
   const [usage, setUsage] = useState<BbUsage | null>();
@@ -22,10 +23,11 @@ export function ContextMeter({ chatId, cursor, onBranch }: {
     if (!call) { return; }
     let live = true;
     const timer = window.setTimeout(() => {
+      ready.current = true;
       void call({ op: 'usage.get', chatId }).then((result) => {
         if (live) { setUsage(result.kind === 'usage' ? result.usage : null); }
       }).catch(() => { if (live) { setUsage(null); } });
-    }, open ? 0 : 250);
+    }, open || !ready.current ? 0 : 250);
     return () => { live = false; window.clearTimeout(timer); };
   }, [call, chatId, cursor, open]);
 

@@ -27,6 +27,7 @@ import { QuickQuestions } from './QuickQuestions';
 import { openTarget } from '../state/document';
 import { extensionOf } from '../materials/addItems';
 import { ingestWhenReady } from '../materials/ingestWhenReady';
+import { ChatSkills } from '../chat/ChatSkills';
 import { ContextMeter } from '../chat/ContextMeter';
 import { AgentFix } from '../chat/AgentFix';
 import { useOpenStudy } from '../study/useStudy';
@@ -898,7 +899,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
       )}
       <div ref={composerRef} className="kb-composer" data-testid="composer" {...(canEdit ? mentionDrop.handlers : {})}>
         {nativeThread && paneActive && chatId &&
-          <ContextMeter key={chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
+          <ContextMeter key={'context:' + chatId} chatId={chatId} cursor={open?.cursor} onBranch={onBranch} />}
         {canEdit && mentionDrop.overlay}
         {selection && (
           <SelectionPanel selection={selection} onClear={clearSelection} onQuick={(ask) => void submit(ask)}
@@ -973,6 +974,7 @@ export function Composer({ chatId, placeholder, active: paneActive = true, handl
               refresh();
             }} />
           <ChatSearchButton chatId={chatId} />
+          {nativeThread && paneActive && chatId && <ChatSkills key={chatId} chatId={chatId} />}
           <span className="kb-composer__spacer" />
           {dictation.phase === 'recording' && (
             <span className="kb-dictating" role="status"><span className="kb-dictating__dot" aria-hidden="true" />Listening</span>

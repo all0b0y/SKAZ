@@ -1,0 +1,50 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import type { BbChatRequest, BbChatResponse } from '../../api/bbChat';
+import type { BbCapabilityRequest, BbCapabilityResponse } from '../../api/bbCapabilities';
+import { chatWorld } from '../test/fixtures';
+import { renderKb } from '../test/renderKb';
+
+it('[feature:chat.skills] filters tools, toggles a managed skill, reads it and inserts its command in the draft', async () => {
+  const world = chatWorld();
+  const chat = world.chats.find((row) => row.id === 'c1')!;
+  const user = userEvent.setup();
+  const bbChat = async (request: BbChatRequest): Promise<BbChatResponse> => {
+    if (request.op === 'list') { return { kind: 'list', chats: [chat], boundChatIds: [chat.id] }; }
+    if (request.op === 'queue') { return { kind: 'queue', items: [] }; }
+    return { kind: 'snapshot', source: 'bb', archived: false, older: null, chat };
+  };
+  let enabled = false;
+  const bbCapability = vi.fn(async (request: BbCapabilityRequest): Promise<BbCapabilityResponse> => {
+    if (request.op === 'skills.list') {
+      return { kind: 'skills', skills: [
+        { id: 'own', name: 'Humanizer', providers: [], scope: 'plugin', enabled,
+          command: enabled ? '/humanizer' : null, description: 'Check style' },
+        { id: 'extra', name: 'Review', providers: [], scope: 'provider-user', enabled: null,
+          command: '/review', description: 'Read changes' },
+      ] };
+    }
+    if (request.op === 'skills.get') { return { kind: 'skill', content: 'Read every sentence.' }; }
+    if (request.op === 'skills.setEnabled') { enabled = request.enabled; return { kind: 'ok' }; }
+    if (request.op === 'interactions.list') { return { kind: 'interactions', interactions: [] }; }
+    return { kind: 'product', interactions: [] };
+  });
+  const { services: { chats } } = renderKb({ world, bridge: { bbChat, bbCapability } });
+  act(() => { chats.getState().open('c1'); });
+  await user.click(await screen.findByRole('button', { name: 'Tools' }));
+  const panel = within(await screen.findByRole('dialog', { name: 'Tools' }));
+  expect(await panel.findByRole('switch', { name: 'Review' })).toBeDisabled();
+  await user.type(panel.getByRole('textbox', { name: 'Find a tool' }), 'style');
+  expect(panel.queryByRole('switch', { name: 'Review' })).toBeNull();
+  await user.click(panel.getByRole('switch', { name: 'Humanizer' }));
+  expect(bbCapability).toHaveBeenCalledWith({ op: 'skills.setEnabled', chatId: chat.id, skillId: 'own', enabled: true });
+  await waitFor(() => expect(panel.getByRole('switch', { name: 'Humanizer' })).toBeChecked());
+  await user.click(panel.getByRole('button', { name: 'View Humanizer' }));
+  expect(await screen.findByText('Read every sentence.')).toBeVisible();
+  expect(bbCapability).toHaveBeenCalledWith({ op: 'skills.get', chatId: chat.id, skillId: 'own' });
+  await user.click(screen.getByRole('button', { name: 'Back to skills' }));
+  await user.click(screen.getByRole('button', { name: 'View Humanizer' }));
+  await user.click(screen.getByRole('button', { name: 'Use /humanizer' }));
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveTextContent('/humanizer');
+});
