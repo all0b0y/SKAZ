@@ -114,6 +114,7 @@ class KbPassage(BaseModel):
     title: str
     kind: MaterialKind
     illustrated: bool
+    poorly_read: bool
     fragments: list[KbFragment]
 
 

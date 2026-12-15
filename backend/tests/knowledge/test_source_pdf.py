@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from skaz.knowledge.sources.pdf import NO_TEXT_LAYER, ONLY_HIDDEN_TEXT, PdfRejected, extract_pdf
+from skaz.knowledge.sources.pdf_layout import Run, build_lines
 from tests.knowledge.pdf_fixtures import glyph_line, line, make_pdf, rect, word_by_word
 
 BODY = (
@@ -170,6 +171,36 @@ def test_a_word_per_text_object_is_rebuilt_into_lines_and_paragraphs(spaces: boo
     ]
     # ":" is not allowed in a file name, so the title has a dash.
     assert extraction.title == "Seminar Assignment 2 - The Boardroom Dilemma"
+
+
+def test_page_73_compact_helvetica_word_gaps() -> None:
+    # Real Helvetica metrics at 12 pt leave gaps of 1.64–1.66 pt, without any space glyphs.
+    positions = [("twin", 72), ("absences", 95), ("are", 148), ("real", 167)]
+    page = b"".join(line(word, 600, x=x) for word, x in positions)
+    data = make_pdf([line("Earlier page", 600)] * 72 + [page])
+    assert [p.text for p in extract_pdf(data).paragraphs if p.page == 73] == ["twin absences are real"]
+
+
+def test_tracking_is_local_to_each_line_even_without_character_widths() -> None:
+    # Nominal half-em widths overestimate the first line and underestimate the second.
+    runs: list[Run] = []
+    for y, advance in [(600, 4.0), (580, 6.0)]:
+        x = 72.0
+        for char in "thin text here":
+            if char == " ":
+                x += 1.4
+                continue
+            runs.append(Run(char, x, y, 10, x + 5))
+            x += advance
+    assert [row.text for row in build_lines(runs)] == ["thin text here", "thin text here"]
+
+
+def test_ordinary_kerning_and_explicit_spaces_survive() -> None:
+    runs = [
+        Run("stan", 0, 0, 12, 24), Run("dard", 24.2, 0, 12, 48),
+        Run(" ", 48, 0, 12, 51), Run("type", 51, 0, 12, 75), Run(".", 75.25, 0, 12, 78),
+    ]
+    assert build_lines(runs)[0].text == "standard type."
 
 
 def test_hidden_words_are_still_removed_from_a_word_per_object_page() -> None:

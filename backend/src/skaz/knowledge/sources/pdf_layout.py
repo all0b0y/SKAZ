@@ -8,8 +8,8 @@ positions, in content-stream order (so the columns of a two-column page stay apa
 
 * a run continues the current line when its baseline is the same (within 0.45 em) and it does
   not jump back to the left;
-* a space is put between two runs when neither brings one and the gap between the end of the
-  first (its width from the font's metrics) and the start of the next is wider than 0.2 em;
+* a space is put between two runs when neither brings one and the gap stands out from the
+  letter spacing of this line, allowing for imprecise font widths;
 * a new paragraph starts when the vertical step is clearly larger than the page's usual line
   step, the font size changes, or the line starts with a bullet glyph.
 
@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 import statistics
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,7 +35,9 @@ from ..markdown.source import FragmentRole
 from .pdf_glyphs import judge, shift_text
 
 SAME_LINE_EM = 0.45
-SPACE_GAP_EM = 0.2
+# Ignore tiny positioning adjustments. Large jumps (including columns) always separate words.
+KERNING_EM = 0.06
+WIDE_GAP_EM = 0.2
 NEW_LINE_BACK_EM = 1.0
 PARAGRAPH_STEP = 1.3
 PARAGRAPH_EXTRA_EM = 0.3
@@ -216,6 +220,40 @@ def repair(runs: list[Run]) -> PageRuns:
     return PageRuns([run for run in runs if id(run) not in dropped], unreadable, decoded)
 
 
+def poorly_read(texts: Iterable[str]) -> bool:
+    """Measure word length across a page, ignoring punctuation, numbers and whitespace."""
+    letters = words = 0
+    for text in texts:
+        for word in re.finditer(r"[^\W\d_]+", text):
+            letters += word.end() - word.start()
+            words += 1
+    return letters > 14 * words
+
+
+def _line_text(runs: list[Run]) -> str:
+    gaps = [
+        (right.x - left.end) / max(left.size, right.size, 1.0)
+        if left.text and not left.text[-1].isspace() and not right.text[:1].isspace() else None
+        for left, right in itertools.pairwise(runs)
+    ]
+    measured = [gap for gap in gaps if gap is not None]
+    # For individually placed glyphs most gaps are within words. Their median absorbs
+    # both tracking and systematic errors in the fallback widths, even negative ones.
+    glyphs = sum(len(run.text) == 1 for run in runs)
+    tracking = statistics.median(measured) if measured and glyphs > len(runs) / 2 else 0.0
+    spaces = [gap for gap in measured if gap > tracking + KERNING_EM]
+    threshold = WIDE_GAP_EM
+    if spaces:
+        midpoint = (tracking + statistics.median(spaces)) / 2
+        threshold = min(WIDE_GAP_EM, max(tracking + KERNING_EM, midpoint))
+    pieces = [runs[0].text]
+    for gap, run in zip(gaps, runs[1:], strict=True):
+        if gap is not None and gap > threshold:
+            pieces.append(" ")
+        pieces.append(run.text)
+    return " ".join("".join(pieces).split())
+
+
 def build_lines(runs: list[Run]) -> list[Line]:
     lines: list[Line] = []
     current: Line | None = None
@@ -225,17 +263,12 @@ def build_lines(runs: list[Run]) -> list[Line]:
             em = max(last.size, run.size, 1.0)
             same = abs(run.y - last.y) <= SAME_LINE_EM * em and run.x >= last.end - NEW_LINE_BACK_EM * em
             if same:
-                text = current.text
-                apart = run.x - last.end > SPACE_GAP_EM * em
-                if apart and text and not text[-1].isspace() and not run.text[:1].isspace():
-                    text += " "
-                current.text = text + run.text
                 current.runs.append(run)
                 continue
-        current = Line([run], run.text)
+        current = Line([run])
         lines.append(current)
     for line in lines:
-        line.text = " ".join(line.text.split())
+        line.text = _line_text(line.runs)
     return [line for line in lines if line.text]
 
 

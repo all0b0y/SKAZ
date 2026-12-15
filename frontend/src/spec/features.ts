@@ -201,7 +201,7 @@ export const FEATURES: ReadonlyArray<Feature> = [
   { id: 'wiki.page', screen: 'wiki', does: 'Browse the wiki catalogue and read a page with its sources',
     acts: ['wk-open', 'wk-index', 'wk-kind', 'wk-cite'], mockup: 's=wiki&p=w-forgetting',
     needs: [r('GET /kb/wiki/catalog'), r('GET /kb/wiki/catalog/counts'), r('GET /kb/wiki/pages/{page_id}'), r('GET /kb/materials/{material_id}/passage'),
-      r('GET /kb/wiki/files/{name}'), r('GET /kb/wiki/pages/{page_id}/file')] },
+      r('POST /kb/materials/{material_id}/pages/{page}/read'), r('GET /kb/wiki/files/{name}'), r('GET /kb/wiki/pages/{page_id}/file')] },
   { id: 'wiki.fix', screen: 'wiki', does: 'Apply or hide a proposed fix on a page', acts: ['wk-apply', 'wk-dismiss', 'wk-fix-toggle'],
     mockup: 's=wiki&p=w-forgetting', needs: [r('PUT /kb/wiki/pages/{page_id}/blocks/{block_id}'), r('POST /kb/wiki/pages/{page_id}/blocks/{block_id}/recheck'),
       r('POST /kb/chats/{chat_id}/messages/{message_id}/wiki-fixes/{fix_id}/apply')] },

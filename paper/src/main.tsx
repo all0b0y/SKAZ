@@ -47,14 +47,13 @@ class Boundary extends Component<PropsWithChildren,{failed:boolean}> {
   }
 }
 
-function Overlays() {
-  const target = useReader();
+function Overlays({target}: {target: ReturnType<typeof useReader>}) {
   const intake = useIntake();
   return <>
     <Suspense fallback={null}><IntakeTools/></Suspense>
     {intake && <Suspense fallback={null}><Intake {...intake} onClose={closeIntake}/></Suspense>}
     {target && <Aside onClose={closeReader}>
-      <Suspense fallback={<Loading/>}><Reader key={target.kind+target.id} {...target} onClose={closeReader} aside/></Suspense>
+      <Suspense fallback={<Loading/>}><Reader key={target.citations ? 'sources' : target.kind+target.id} {...target} onClose={closeReader} aside/></Suspense>
     </Aside>}
   </>;
 }
@@ -111,7 +110,24 @@ function App() {
   useLayoutEffect(() => {
     void window.skazPaper.setPreference('glass',look.glass).catch(report);
   }, [look.glass]);
-  const [side,setSide] = useState(true);
+  const target = useReader();
+  const [sideOpen,setSide] = useState(true);
+  const [narrow,setNarrow] = useState(false);
+  const sourceOpen = s === 'chats' && !!target?.citations;
+  useLayoutEffect(() => {
+    if (!sourceOpen) {return;}
+    const media = matchMedia('(width < 1320px)');
+    const update = () => setNarrow(media.matches);
+    update();
+    media.addEventListener('change',update);
+    return () => media.removeEventListener('change',update);
+  },[sourceOpen]);
+  const folded = sourceOpen && narrow;
+  const side = sideOpen && !folded;
+  const toggleSide = useCallback(() => {
+    if (folded) {closeReader(); setSide(true);}
+    else {setSide(open => !open);}
+  },[folded]);
 
   const [search,showSearch] = useState(false);
   const [status,setStatus] = useState<BackendStatus>({phase:'starting'});
@@ -177,13 +193,13 @@ function App() {
       else if (e.code==='Comma') { showSearch(false); go('settings'); }
       else if (e.code==='KeyN' && !e.shiftKey && !e.altKey) { showSearch(false); go('chats'); }
       else if (e.code==='KeyI' && !e.shiftKey && !e.altKey) { showSearch(false); addMaterial(); }
-      else if (e.code==='Backslash') {setSide(x=>!x);}
+      else if (e.code==='Backslash') {toggleSide();}
       else {return;}
       e.preventDefault();
     };
     document.addEventListener('keydown',shortcuts);
     return () => document.removeEventListener('keydown',shortcuts);
-  },[ready,search]);
+  },[ready,search,toggleSide]);
 
   const failure = status.phase==='error'||status.phase==='stopped';
   const {data:feed} = useData(ready?'notifications:feed':null, () => get<KbNotificationFeed>('/kb/paper/notifications',{limit:1}));
@@ -204,7 +220,7 @@ function App() {
       const button=e.target.closest<HTMLButtonElement>('button[data-act]');
       if (!button || button.disabled) {return;}
       if (button.dataset.rail && isSection(button.dataset.rail)) {go(button.dataset.rail);}
-      else if (button.dataset.act==='side-toggle') {setSide(x=>!x);}
+      else if (button.dataset.act==='side-toggle') {toggleSide();}
       else if (button.dataset.act==='palette') {button.focus({preventScroll:true});showSearch(true);}
       else if (button.dataset.act==='add-material') {addMaterial();}
     };
@@ -215,7 +231,7 @@ function App() {
       controls.forEach(node=>node.removeEventListener('click',onClick));
       window.removeEventListener('paper:waiting',onWait);
     };
-  },[]);
+  },[toggleSide]);
   return <>
     {createPortal(<Recorder ready={ready}/>, recorder)}
     {ready ? <Current/> : failure || error ?
@@ -224,7 +240,7 @@ function App() {
             <button type="button" className="btn fill" onClick={()=> failure ? void api.restartBackend?.().catch(report) : reload()}>Try again</button>
           </div> : library?.state==='unavailable' ? <Recovery library={library} retry={reload}/> : <Loading/>}
       {library?.state==='not_configured' && <Suspense fallback={null}><Setup onDone={reload}/></Suspense>}
-    {ready && createPortal(<Boundary><Overlays/></Boundary>,frame)}
+    {ready && createPortal(<Boundary><Overlays target={target}/></Boundary>,frame)}
     {ready && search && <Suspense fallback={null}><Palette onClose={closeSearch}/></Suspense>}
     {createPortal(<Toast/>,frame)}
   </>;

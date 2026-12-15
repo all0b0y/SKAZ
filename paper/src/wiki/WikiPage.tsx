@@ -1,7 +1,8 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Aside, get, go, Icon, invalidate, Markdown, report, send, toast, useData, useRoute } from '../core';
-import type { KbCitation, KbMaterial, KbPage, KbPassage, KbWikiFixPart } from '../types';
-import { dateLabel, kinds, materialLabel, materialPath, pagePath, time, WIKI } from './data';
+import { get, go, Icon, invalidate, Markdown, openReader, report, send, toast, useData, useRoute } from '../core';
+import type { KbCitation, KbMaterial, KbPage, KbWikiFixPart } from '../types';
+import { groupCitations } from '../chats/citations';
+import { dateLabel, kinds, materialLabel, pagePath, time, WIKI } from './data';
 import { DeletePages, History, PersonalNote, personal } from './PageActions';
 import type { ReaderProps } from './Reader';
 import { STATUS } from './r053.js';
@@ -14,23 +15,6 @@ type Context = {
 };
 const label = (source: KbCitation) => typeof source.start_ms === 'number' ? time(source.start_ms)
   : source.page ? `p. ${source.page}` : `¶ ${source.index ?? source.seg}`;
-
-function Passage({ source, close }: { source: KbCitation; close: () => void }) {
-  const { material_id: id, seg } = source;
-  const { data, error } = useData(`materials:passage:${id}:${seg}`, () => get<KbPassage>(materialPath(id) + '/passage', { seg }));
-  const quote = source.quote || data?.fragments.find(f => f.seg === seg)?.text;
-  return <Aside onClose={close}>
-    <div className="as-head"><span className="where">{source.material_title || data?.title} · {label(source)}</span>
-      <button type="button" className="ib sm" aria-label="Close" onClick={close}><Icon name="x" /></button></div>
-    <div className="as-body">{quote && <h2 className="rd-quote">«{quote}»</h2>}
-      {error && <p role="alert">{error.message}</p>}
-      <ol className="rd-tr">{data?.fragments.map(f => <li key={f.id} className={f.seg === seg ? 'is-cited' : ''}>
-        <time>{typeof f.start_ms === 'number' ? time(f.start_ms) : f.page ? 'p. ' + f.page : '¶ ' + (f.index ?? f.seg)}</time>
-        <span>{f.text}</span></li>)}</ol>
-      <div className="rd-react"><button type="button" className="chip sm" onClick={() => go('materials', { m: id, seg })}><Icon name="external-link" />Open material</button></div>
-    </div>
-  </Aside>;
-}
 
 function Correction({ fix, shown }: { fix: Fix; shown: boolean }) {
   const [expanded, setExpanded] = useState(shown);
@@ -97,22 +81,24 @@ function Content({ page, context, seg, aside, onClose }: {
   const { p } = useRoute();
   const [open, setOpen] = useState('');
   const [editing, setEditing] = useState(false);
-  const [citation, showCitation] = useState<KbCitation>();
   const root = useRef<HTMLDivElement>(null);
   const note = page.kind === 'note';
   const descriptor = page.kind === 'deck' || page.kind === 'test' ? ['layers', page.kind, 'Study'] : kinds[page.kind];
   const blocks = page.blocks.filter(b => !personal(b));
   const citations = blocks.flatMap(b => b.citations);
+  const sourceNumbers = new Map(groupCitations(citations).map(group => [group.materialId,group.number]));
   const facts = blocks.filter(b => b.citations.length);
   // Compare only claims explicitly flagged by the discrepancy service.
   const compared = facts.filter(b => context?.disputed.includes(b.id))
     .flatMap(block => block.citations.map(source => ({source, quote:source.quote || clean(block.text)})));
   const linked = [...page.related, ...page.mentioned_in];
   const openCitation = (source: KbCitation) => aside
-    ? go('materials', { m: source.material_id, seg: source.seg }) : showCitation(source);
+    ? go('materials', { m: source.material_id, seg: source.seg })
+    : openReader('material', source.material_id, source.seg, {rows:citations,index:citations.indexOf(source)});
   const cite = (source: KbCitation) => {
-    const n = citations.indexOf(source) + 1;
-    return <button type="button" key={n} className="kb-cite" aria-label={`Source ${n}`} title={source.available ? source.material_title ?? label(source) : 'Source unavailable'}
+    const n = sourceNumbers.get(source.material_id);
+    return <button type="button" key={citations.indexOf(source)} className="kb-cite" data-material={source.material_id} data-seg={source.seg}
+      aria-label={`Source ${n}`} title={source.available ? source.material_title ?? label(source) : 'Source unavailable'}
       disabled={!source.available} onClick={() => openCitation(source)}>{n}</button>;
   };
   const dismiss = () => setOpen('');
@@ -190,7 +176,6 @@ function Content({ page, context, seg, aside, onClose }: {
     {!!context?.chats.length && <section className="wk-sec"><div className="wk-sec__h"><h2>From chats</h2></div><div className="wk-refs">
       {context.chats.map(chat => <button type="button" className="ref" key={chat.id} onClick={() => go('chats', { c: chat.id })}><Icon name="message-circle" />
         <span className="t">{chat.title}</span><span className="m">Chat</span></button>)}</div></section>}
-    {citation && <Passage source={citation} close={() => showCitation(undefined)} />}
     {open === 'deck' && <Suspense fallback={null}><NewDeck pageId={page.id} onClose={dismiss} /></Suspense>}
     {open === 'history' && <History page={page} close={dismiss} />}
     {open === 'delete' && <DeletePages ids={[page.id]} close={dismiss} onDeleted={onClose} />}

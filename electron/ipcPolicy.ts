@@ -32,6 +32,7 @@ export const REQUEST_TIMEOUT_MS = 120_000;
 interface Route {
   method: HttpMethod;
   pattern: RegExp;
+  noBody?: boolean;
 }
 
 // What the renderer (frontend/src/kb) calls. `[^/]+` is a single id/sequence segment.
@@ -65,6 +66,7 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/display$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/(?:pages\/[1-9]\d*|slides|text-regions|figures)$/ },
+  { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/pages\/[1-9]\d*\/read$/, noBody: true },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/figures\/[^/]+\/read$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/playback$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },
@@ -413,8 +415,9 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
   const pathError = validatePath(req.path);
   if (pathError) { return pathError; }
 
-  const allowed = ROUTES.some((r) => r.method === req.method && r.pattern.test(req.path));
+  const allowed = ROUTES.find((r) => r.method === req.method && r.pattern.test(req.path));
   if (!allowed) { return `method/path not allowed: ${req.method} ${req.path}`; }
+  if (allowed.noBody && req.body !== undefined) { return 'This request takes no body.'; }
   if (req.deckTag !== undefined &&
       (req.method !== 'POST' || req.path !== '/kb/study/decks' || !isDeckTag(req.deckTag))) {
     return 'Invalid deck preview tag';

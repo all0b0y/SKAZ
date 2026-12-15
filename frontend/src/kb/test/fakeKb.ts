@@ -1519,7 +1519,8 @@ const ROUTES: FakeRoutes = {
       .sort((a, b) => a.seg - b.seg).slice(0, 5);
     if (!window.some((fragment) => fragment.seg === seg)) { fail(404, 'Fragment not found in this material.'); }
     const fragments = structuredClone(window);
-    return { material_id: m.id, title: m.title, kind: m.kind, illustrated: m.origin?.display_format === 'document', fragments };
+    return { material_id: m.id, title: m.title, kind: m.kind, illustrated: m.origin?.display_format === 'document',
+      poorly_read: false, fragments };
   }],
   'PATCH /kb/materials/{material_id}': [200, (w, { path, body }) => {
     const m = findMaterial(w, path.material_id);

@@ -35,6 +35,13 @@ async def get_page(request: Request, material_id: str, page: Annotated[int, Path
     return await kb_call(pages.page_image, get_sources(request), material_id, page, width)
 
 
+@router.post("/pages/{page}/read")
+async def read_page(
+    request: Request, material_id: str, page: Annotated[int, Path(ge=1)],
+) -> pages.KbPageReading:
+    return await kb_call(pages.read_page, get_sources(request), material_id, page)
+
+
 @router.get("/slides")
 async def get_slides(request: Request, material_id: str) -> pages.KbSlides:
     return await kb_call(pages.slides, get_sources(request), material_id)

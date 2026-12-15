@@ -181,7 +181,8 @@ const headlessChatRoutes = new Set([
 ]);
 
 /** Every generic bridge route for the desktop interface. The old store also supports a headless UI. */
-const uiRoutes = new Set(sourceFiles(`${repoRoot}/frontend/src/kb`).flatMap((file) => {
+const rendererFiles = [...sourceFiles(`${repoRoot}/frontend/src/kb`), ...sourceFiles(`${repoRoot}/paper/src`)];
+const uiRoutes = new Set(rendererFiles.flatMap((file) => {
   const routes = routesIn(readFileSync(file, 'utf8'));
   return file === legacyChatStore ? routes.filter((route) => !headlessChatRoutes.has(route)) : routes;
 }));

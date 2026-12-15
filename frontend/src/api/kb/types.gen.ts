@@ -2227,6 +2227,12 @@ export interface KbPagePart {
   available?: boolean;
 }
 
+export interface KbPageReading {
+  page: number;
+  text: string;
+  poorly_read: boolean;
+}
+
 export interface KbPageRef {
   id: string;
   kind: "concept" | "note" | "folder" | "analysis" | "deck" | "test";
@@ -2299,6 +2305,7 @@ export interface KbPassage {
   title: string;
   kind: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image";
   illustrated: boolean;
+  poorly_read: boolean;
   fragments: Array<KbFragment>;
 }
 
@@ -4908,6 +4915,13 @@ export interface KbEndpoints {
     query: { width?: number };
     body: never;
     response: KbPageImage;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/pages/{page}/read": {
+    path: { material_id: string; page: number };
+    query: Record<string, never>;
+    body: never;
+    response: KbPageReading;
     status: 200;
   };
   "GET /kb/materials/{material_id}/passage": {

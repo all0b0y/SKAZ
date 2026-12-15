@@ -239,6 +239,14 @@ class MaterialRepository:
             ).fetchall()
         return [_fragment(row) for row in rows]
 
+    def page_fragments(self, material_id: str, page: int) -> list[FragmentRecord]:
+        """Seek the cited page through fragment_pages without opening other pages of the book."""
+        with self.db.read() as connection:
+            rows = connection.execute(
+                "SELECT * FROM fragments WHERE material_id=? AND page=? ORDER BY seg", (material_id, page),
+            )
+            return [_fragment(row) for row in rows]
+
     def fragments_after(self, material_id: str, after_seg: int, up_to_seg: int) -> list[FragmentRecord]:
         """Fragments with ``after_seg < seg <= up_to_seg`` (``seg`` only grows): a live tail."""
         with self.db.read() as connection:

@@ -6,6 +6,16 @@ describe('Paper selection and tool removal', () => {
   const base = '/kb/paper/tools/';
   const source = base + 'ext-0123456789ab';
 
+  it('reads one numbered page again only on an explicit request', () => {
+    const page = '/kb/materials/mat-example/pages/73/read';
+    expect(validateBridgeRequest({method:'POST', path:page})).toBeNull();
+    expect(validateBridgeRequest({method:'GET', path:page})).not.toBeNull();
+    expect(validateBridgeRequest({method:'POST', path:page, body:{}})).not.toBeNull();
+    for (const id of ['0', '-1', '1.5', '7/3', '73/read']) {
+      expect(validateBridgeRequest({method:'POST', path:page.replace('73', id)})).not.toBeNull();
+    }
+  });
+
   it('only reads the compact selection list', () => {
     expect(validateBridgeRequest({method:'GET', path:selection})).toBeNull();
     for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {

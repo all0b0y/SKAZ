@@ -135,10 +135,10 @@ studyTest('open cited claim, source and backlink without leaving the local libra
   await view.getByText('Save', {exact:true}).click();
   await expect(view.locator('.w51-note__t')).toHaveText('First observation');
   await view.locator('.wk-facts').getByLabel('Source 1').click();
-  await expect(page.locator('.as-body .is-cited')).toContainText('iris');
+  await expect(page.locator('.s54-txt .is-cited')).toContainText('iris');
   await page.locator('.as-head').getByLabel('Close').click();
   await view.locator('.wk-body').getByLabel('Source 1').click();
-  await page.locator('.as-body').getByText('Open material').click();
+  await page.locator('.s54-foot').getByText('Open material').click();
   await expect(page.locator('.rdr-title')).toHaveText('Botany notebook');
   await page.locator('.r50p__cited').getByText('Field notes').click();
   await view.getByText('Botany notebook', {exact:true}).click();
@@ -164,7 +164,7 @@ readerTest('accept or keep the wording, preserve links and compare cited claims'
   await expect(page.locator('.wk-body')).toContainText('Sample 1 covered 8 repetitions.');
   await expect(page.locator('.wk-bar')).toHaveCount(2);
   await page.locator('.wk-agree tr.row').first().press('Enter');
-  await expect(page.locator('.rd-quote')).toContainText('cycles per second');
+  await expect(page.locator('.s54-txt .is-cited mark')).toContainText('cycles per second');
   await page.locator('.as-head').getByLabel('Close').click();
   await page.locator('.wk-refs').getByText('Frequency', {exact:true}).click();
   await page.locator('.wk-refs').getByText('Periodic motion', {exact:true}).click();

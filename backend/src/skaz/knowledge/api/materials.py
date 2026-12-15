@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Annotated, Literal, cast
 
@@ -11,6 +12,7 @@ from ..corrections.model import CorrectionEntry, apply_to_text
 from ..errors import KnowledgeError, LibraryUnavailable, NotFound
 from ..markdown.source import MaterialKind
 from ..service import KnowledgeService, MaterialDetail
+from ..sources.card_window import is_stored_card
 from ..sources.material_info import (
     NOT_IN_WIKI,
     MaterialWiki,
@@ -22,6 +24,7 @@ from ..sources.material_info import (
     unreadable_pages,
     wiki_states,
 )
+from ..sources.pdf_layout import poorly_read
 from ..speech.carriers import CarrierRepository
 from ..store.records import MaterialRecord
 from ..wiki.delete import DeletePlan, PageRefView
@@ -277,6 +280,9 @@ async def read_material(material_id: str, kb: KbDep, wiki: WikiDep) -> KbMateria
     return await kb_call(_material, kb, wiki, material_id)
 
 
+_PAGE_LIMIT = 200
+
+
 def _passage(kb: KnowledgeService, material_id: str, seg: int) -> KbPassage:
     # The card and its fragment/correction rows all belong to one published index state.
     with kb.db.read() as conn:
@@ -284,19 +290,31 @@ def _passage(kb: KnowledgeService, material_id: str, seg: int) -> KbPassage:
         if record is None:
             raise NotFound('Material not found.')
         rows = kb.material_repo.window(material_id, max(1, seg - 2), min(2**63 - 1, seg + 2), limit=5)
-        if not any(f.seg == seg for f in rows):
+        target = next((f for f in rows if f.seg == seg), None)
+        if target is None:
             raise NotFound('Fragment not found in this material.')
+        poor = False
+        filename = str((record.origin or {}).get("file_name", "")).casefold()
+        if (target.page is not None and record.kind in ("pdf", "book")
+                and not filename.endswith((".pptx", ".key"))):
+            rows = kb.material_repo.page_fragments(material_id, target.page)
+            poor = poorly_read(f.text for f in rows)
+            if len(rows) > _PAGE_LIMIT:
+                index = next(i for i, f in enumerate(rows) if f.seg == seg)
+                start = max(0, min(index - _PAGE_LIMIT // 2, len(rows) - _PAGE_LIMIT))
+                rows = rows[start:start + _PAGE_LIMIT]
+        # Keep one correction lookup even for a page with many short paragraphs.
+        by_seg: dict[int, list[CorrectionEntry]] = defaultdict(list)
+        marks = ",".join("?" for _ in rows)
+        for row in conn.execute(
+            "SELECT id,seg,start,before,after,reason,confidence,state,auto,created_at,decided_at "
+            f"FROM corrections WHERE material_id=? AND seg IN ({marks}) ORDER BY seg,start",
+            (material_id, *(f.seg for f in rows)),
+        ):
+            by_seg[row["seg"]].append(CorrectionEntry.model_validate(dict(row)))
         fragments = []
         for f in rows:
-            fixes = [
-                CorrectionEntry.model_validate(dict(row))
-                for row in conn.execute(
-                    "SELECT id,seg,start,before,after,reason,confidence,state,auto,"
-                    "created_at,decided_at FROM corrections "
-                    "WHERE material_id=? AND seg=? ORDER BY start",
-                    (material_id, f.seg),
-                )
-            ]
+            fixes = by_seg[f.seg]
             text = apply_to_text(f.text, fixes)
             fragments.append(
                 KbFragment(
@@ -315,7 +333,7 @@ def _passage(kb: KnowledgeService, material_id: str, seg: int) -> KbPassage:
                 )
             )
         return KbPassage.model_validate({'material_id': record.id, 'title': record.title, 'kind': record.kind,
-            'illustrated': (record.origin or {}).get('display_format') == 'document', 'fragments': fragments})
+            'illustrated': is_stored_card(record), 'poorly_read': poor, 'fragments': fragments})
 
 
 @router.get('/{material_id}/passage')

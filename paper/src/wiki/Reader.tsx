@@ -1,14 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { addMaterial, Dialog, get, go, Icon, invalidate, openReader, Popover, report, send, toast, useData, useRoute } from '../core';
+import { addMaterial, Dialog, get, go, Icon, invalidate, Popover, report, send, toast, useData, useRoute } from '../core';
 import type { ReaderTarget } from '../shared/state';
-import { $$, esc, ic } from '../reference/core';
-import type { Material as CatalogMaterial, Page } from '../materials/catalog';
-import { position } from '../chats/model';
+import { SourcePreview } from './SourcePreview';
 import { openSource, removeMaterial, retryMaterial, useMaterialProgress } from '../materials/actions';
 import { bytes } from '../materials/catalog';
 import { halftone } from '../settings/halftone.js';
 import type { KbDraftJob, KbFigures, KbMaterial, KbPage, KbPassage } from '../types';
-import { copy, elementOf, materialLabel, materialPath, time } from './data';
+import { materialLabel, materialPath, time } from './data';
 import { storedDocument, useScanGap } from './ScanGap';
 
 const WikiPage = lazy(() => import('./WikiPage'));
@@ -167,89 +165,6 @@ function Material({ id, seg, onClose }: ReaderProps) {
   }
   if (m.kind === 'image' || /\.(pptx|key)$/i.test(m.origin?.file_name ?? '')) {return <Picture {...props} />;}
   return <Article {...props} />;
-}
-
-type Sources = NonNullable<ReaderTarget['citations']>;
-
-// chat.js readerHTML, reader-step and ask-src. Only the original icons and escaped
-// library values enter this template. Paragraph numbers stay distinct from source ordinals.
-function SourcePreview({ sources, onClose }: { sources:Sources; onClose:()=>void }) {
-  const {rows,index,chatId,answerId} = sources;
-  const citation = rows[index];
-  const id = citation?.material_id ?? '';
-  const seg = citation?.seg;
-  const root = useRef<HTMLDivElement>(null);
-  const passage = useData(citation ? 'materials:preview:' + id + ':' + seg : null,
-    () => get<KbPassage>(materialPath(id) + '/passage',{seg}));
-  const meta = useData(citation ? 'materials:paper:info:' + id : null,
-    () => get<Page<CatalogMaterial>>('/kb/paper/materials',{id,limit:1})).data?.items[0];
-  const fragments = passage.data?.fragments ?? [];
-  const hit = fragments.find(item => item.seg === seg);
-  const quote = hit ? citation?.quote?.trim() || hit.text.trim() : '';
-  const at = citation ? position(citation) : '';
-  const title = passage.data?.title ?? citation?.material_title ?? '';
-  const by = [meta?.by?.split(',')[0],meta?.year].filter(Boolean).join(', ');
-  const n = index + 1;
-  useEffect(() => {
-    const active = $$<HTMLButtonElement>('.kb-cite[data-material]').filter(button =>
-      !button.disabled && button.dataset.material === id && button.dataset.seg === String(seg) &&
-      (!answerId || (button.dataset.answerId === answerId && button.dataset.src === String(n))));
-    active.forEach(button => button.classList.add('is-active'));
-    return () => {active.forEach(button => button.classList.remove('is-active'));};
-  }, [answerId,id,seg,n]);
-  useEffect(() => {
-    root.current?.querySelector('.is-cited')?.scrollIntoView({block:'center'});
-  }, [hit,by,index]);
-  if (!citation) {return null;}
-  function readerHTML() {
-    const disabled = rows.length < 2 ? ' disabled' : '';
-    const error = passage.error?.message ?? (passage.data && !hit ? 'Source unavailable' : '');
-    return `<div class="as-head">
-        <span class="where">${esc(title)} · ${esc(at)}</span>
-        <button type="button" class="ib sm" data-act="reader-step" data-d="-1" data-tip="Previous source" data-tip-pos="below" aria-label="Previous source"${disabled}>${ic('chevron-left')}</button>
-        <button type="button" class="ib sm" data-act="reader-step" data-d="1" data-tip="Next source" data-tip-pos="below" aria-label="Next source"${disabled}>${ic('chevron-right')}</button>
-        <button type="button" class="ib sm" data-act="aside-close" data-tip="Close" data-tip-pos="below" aria-label="Close">${ic('x')}</button>
-      </div>
-      <div class="as-body">
-        ${error ? `<p role="alert">${esc(error)}</p>` : ''}
-        ${quote ? `<h2 class="rd-quote">«${esc(quote)}»</h2>` : ''}
-        <div class="rd-meta"><span>Source <b>${n}</b> of ${rows.length}</span>${by ? `<span>${esc(by)}</span>` : ''}</div>
-        <ol class="rd-tr">${fragments.map(f => {
-          const label = f.start_ms !== null ? time(f.start_ms) : f.page ? 'p. ' + f.page : '¶ ' + f.seg;
-          const mark = f === hit && quote ? f.text.indexOf(quote) : -1;
-          const text = mark < 0 ? esc(f.text) : esc(f.text.slice(0,mark)) + '<mark>' + esc(quote) + '</mark>' + esc(f.text.slice(mark+quote.length));
-          return `<li${f === hit ? ' class="is-cited"' : ''}><time>${esc(label)}</time><span>${text}</span></li>`;
-        }).join('')}</ol>
-        <div class="rd-react">
-          <button type="button" class="chip sm" data-act="ask-src" data-src="${n}"${chatId && quote ? '' : ' disabled'}>${ic('message-square-quote')}Ask about this</button>
-          <button type="button" class="chip sm" data-act="copy-quote" data-src="${n}"${quote ? '' : ' disabled'}>${ic('copy')}Copy quote</button>
-          <button type="button" class="chip sm" data-act="go" data-to="materials" data-p="m=${esc(id)}">${ic('external-link')}Open material</button>
-        </div>
-      </div>`;
-  }
-  return <div ref={root} style={{display:'contents'}} dangerouslySetInnerHTML={{__html:readerHTML()}} onClick={e => {
-    const button = elementOf(e.target)?.closest('button');
-    if (!button || button.disabled) {return;}
-    switch (button.dataset.act) {
-      case undefined: return;
-      case 'reader-step': {
-        const next = (index + Number(button.dataset.d) + rows.length) % rows.length;
-        const row = rows[next];
-        if (row) {openReader('material',row.material_id,row.seg,{...sources,index:next});}
-        break;
-      }
-      case 'aside-close': onClose(); break;
-      case 'copy-quote': void copy(quote); break;
-      case 'go': go('materials',{m:id,seg}); break;
-      case 'ask-src': {
-        if (!chatId || !quote) {return;}
-        const accepted = !window.dispatchEvent(new CustomEvent('paper:attach',{cancelable:true,
-          detail:{chatId,items:[{id,title}],quote:`«${quote}» (${at}): `}}));
-        if (accepted) {onClose();} else {toast('The message field is unavailable.');}
-        break;
-      }
-    }
-  }} />;
 }
 
 function Preview({ id, seg, kind, onClose }: ReaderProps) {

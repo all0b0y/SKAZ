@@ -13,9 +13,10 @@ from pydantic import BaseModel
 from ..errors import NotFound
 from ..store.records import MaterialRecord
 from .card_window import CardWindow, is_stored_card, open_card
-from .document_card import card_pages, render_card_section
+from .document_card import card_pages, recognize_image, render_card_section
 from .material_info import read_intake
 from .pdf import PdfRejected
+from .pdf_layout import poorly_read
 from .service import SourceService
 
 
@@ -24,6 +25,12 @@ class KbPageImage(BaseModel):
     width: int
     height: int
     image: str
+
+
+class KbPageReading(BaseModel):
+    page: int
+    text: str
+    poorly_read: bool
 
 
 class KbSlide(BaseModel):
@@ -46,9 +53,13 @@ def document(sources: SourceService, material_id: str) -> MaterialRecord:
     return record
 
 
-def _page(card: CardWindow, number: int, width: int) -> KbPageImage:
+def _verified_image(card: CardWindow, number: int) -> bytes:
     section = card_pages(card.html(number, visual=True))[0]
-    raw = render_card_section(section, number)
+    return render_card_section(section, number)
+
+
+def _page(card: CardWindow, number: int, width: int) -> KbPageImage:
+    raw = _verified_image(card, number)
     with Image.open(io.BytesIO(raw)) as image:
         image.thumbnail((width, 3200), Image.Resampling.LANCZOS)
         output = io.BytesIO()
@@ -62,6 +73,16 @@ def _page(card: CardWindow, number: int, width: int) -> KbPageImage:
 def page_image(sources: SourceService, material_id: str, page: int, width: int = 1200) -> KbPageImage:
     with open_card(sources.kb, document(sources, material_id)) as card:
         return _page(card, page, width)
+
+
+def read_page(sources: SourceService, material_id: str, page: int) -> KbPageReading:
+    """Re-read only verified visible pixels locally. Keep the source and citation IDs intact."""
+    with open_card(sources.kb, document(sources, material_id)) as card:
+        raw = _verified_image(card, page)
+    text = recognize_image(raw)
+    if not text or not text.strip():
+        raise PdfRejected("SKAZ could not read this page with local text recognition.")
+    return KbPageReading(page=page, text=text, poorly_read=poorly_read([text]))
 
 
 def slides(sources: SourceService, material_id: str) -> KbSlides:

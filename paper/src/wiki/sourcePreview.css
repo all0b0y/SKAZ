@@ -1,0 +1,15 @@
+/* D2. Keep the document, cited pages and actions fixed as the page text scrolls. */
+.as-head:has(+ .s54-p) { padding-left: 26px; }
+.s54-p { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 4px 26px 28px; }
+.s54-p h2 { flex: none; overflow-wrap: anywhere; font: 680 17px/1.35 var(--kb-font-display); letter-spacing: -.012em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.s54-p__by { margin-top: 4px; color: var(--kb-muted); font-size: 12.5px; }
+.s54-pages { display: flex; flex: none; flex-wrap: wrap; gap: 2px; margin: 14px -8px 18px; }
+.s54-pages button { height: 26px; padding: 0 8px; border-radius: 8px; color: var(--kb-muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.s54-pages button:hover { background: var(--kb-hover); color: var(--kb-text); } .s54-pages button[aria-current=true] { color: var(--kb-text); font-weight: 660; box-shadow: inset 0 -2px 0 var(--kb-text); border-radius: 0; }
+.s54-txt { overflow-y: auto; min-height: 0; white-space: pre-line; max-width: 58ch; font-size: 15px; line-height: 1.62; color: var(--kb-muted-strong); text-wrap: pretty; overflow-wrap: anywhere; }
+.s54-txt p { margin: 0 0 12px; } .s54-txt mark { color: var(--kb-text); }
+.s54-txt .pg-n { display: block; margin: 18px 0 8px; color: var(--kb-muted); font-size: 12px; font-weight: 600; }
+.s54-pages + .s54-txt > .pg-n:first-child { margin-top: 0; }
+.s54-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 22px 14px; box-shadow: inset 0 1px 0 var(--kb-line); }
+.s54-raw { margin: 0 0 14px; color: var(--kb-muted); font-size: 12.5px; line-height: 1.5; }
+.s54-p .b54-pgf .crop { padding: 16px 20px; background: #fbf8f0; color: #2b2a26; border-radius: 4px; box-shadow: 0 0 0 1px rgb(74 58 28 / .16); font: 15px/1.5 Georgia, 'Times New Roman', serif; }
