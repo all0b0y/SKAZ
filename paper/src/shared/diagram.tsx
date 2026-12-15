@@ -82,14 +82,14 @@ function fontOf(element: Element | null): string | undefined {
   return style.getPropertyValue('--pele-font').trim() || style.fontFamily || undefined;
 }
 
-type Props = {source: string; chatId?: string};
+type Props = {source: string; chatId?: string; pdfCaption?: string};
 
 export function Diagram(props: Props) {
   // Discard an earlier drawing or open viewer when its source changes.
   return <Drawing key={props.source} {...props}/>;
 }
 
-function Drawing({source, chatId}: Props) {
+function Drawing({source, chatId, pdfCaption}: Props) {
   const canvas = useRef<HTMLDivElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
   const prefix = 'paper-d' + useId().replaceAll(/[^a-zA-Z0-9]/g, '') + '-';
@@ -126,9 +126,10 @@ function Drawing({source, chatId}: Props) {
       <button type="button" ref={expand} className="ib sm kb-diagram__tools" aria-label="Open full size"
         data-tip="Open full size" onClick={open}><Icon name="expand"/></button>
       {viewing && <DiagramViewer svg={result.svg} source={source} onClose={()=>setViewing(false)}/>}
+      {pdfCaption && <figcaption className="t-meta">{pdfCaption}</figcaption>}
     </> : <>
       <p className="kb-diagram__error" role="alert">Couldn’t draw this diagram. {result.error}</p>
-      <pre aria-label="Diagram source"><code>{source}</code></pre>
+      {!pdfCaption && <pre aria-label="Diagram source"><code>{source}</code></pre>}
       {chatId && <button type="button" className="btn sm" onClick={ask}>Ask to fix</button>}
     </>)}
   </figure>;

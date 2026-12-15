@@ -5,11 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, Path, Query, Request
 from pydantic.json_schema import SkipJsonSchema
 
+from ..keyed_locks import KeyedLocks
 from ..sources import figures, pages, reader, regions
 from .deps import KbDep, kb_call
 from .sources import get_sources
 
 router = APIRouter(prefix="/kb/materials/{material_id}", tags=["kb"])
+_DIAGRAM_LOCKS = KeyedLocks()
 
 
 @router.get("/figures")
@@ -20,6 +22,38 @@ async def list_figures(request: Request, material_id: str) -> figures.KbFigures:
 @router.post("/figures/{figure_id}/read")
 async def read_figure(request: Request, material_id: str, figure_id: str) -> figures.KbFigure:
     return await kb_call(figures.read_figure, get_sources(request), material_id, figure_id)
+
+
+@router.post("/figures/{figure_id}/diagram")
+async def redraw_figure(request: Request, material_id: str, figure_id: str) -> figures.KbFigureDiagram:
+    return await _redraw(request, material_id, figure_id, None)
+
+
+@router.post("/figures/{figure_id}/regions/{region}/diagram")
+async def redraw_region(request: Request, material_id: str, figure_id: str,
+                        region: Annotated[int, Path(ge=0)]) -> figures.KbFigureDiagram:
+    return await _redraw(request, material_id, figure_id, region)
+
+
+async def _redraw(
+    request: Request, material_id: str, figure_id: str, region: int | None,
+) -> figures.KbFigureDiagram:
+    from ..agents import figure_diagram
+    from ..sources import figure_diagrams
+
+    sources = get_sources(request)
+    async with _DIAGRAM_LOCKS.hold(f"{id(sources.kb)}:{material_id}:{figure_id}:{region}"):
+        crop = await kb_call(figure_diagrams.prepare, sources, material_id, figure_id, region)
+        if isinstance(crop, figures.KbFigureDiagram):
+            return crop
+        try:
+            raw = await figure_diagram.redraw_diagram(
+                request.app.state.runtime.kb_background_agents, material_id=material_id, figure_id=figure_id,
+                page=crop.page, digest=crop.digest, png=crop.png, page_text=crop.page_text,
+            )
+        except figure_diagram.DiagramAgentError as error:
+            return figures.KbFigureDiagram.unavailable(error.message)
+        return await kb_call(figure_diagrams.complete, sources, crop, raw)
 
 
 @router.get("/text-regions")

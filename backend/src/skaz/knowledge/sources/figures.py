@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import re
 from functools import lru_cache
@@ -25,10 +26,27 @@ FigureSource = Literal["vector", "raster", "page"]
 _REGION_KINDS: dict[int, RegionKind] = {1: "picture", 8: "table", 18: "chart"}
 
 
+class KbFigureDiagram(BaseModel):
+    mermaid: str | None
+    agent: Literal["Codex"]
+    matched: int
+    total: int
+    reason: str | None
+
+    @classmethod
+    def unavailable(cls, reason: str) -> KbFigureDiagram:
+        return cls(mermaid=None, agent="Codex", matched=0, total=0, reason=reason)
+
+    @classmethod
+    def checked(cls, mermaid: str, labels: int) -> KbFigureDiagram:
+        return cls(mermaid=mermaid, agent="Codex", matched=labels, total=labels, reason=None)
+
+
 class KbPageRegion(BaseModel):
     kind: RegionKind
     rect: KbClipRect
     label: str | None
+    diagram: KbFigureDiagram | None = None
 
 
 class KbFigure(BaseModel):
@@ -39,6 +57,7 @@ class KbFigure(BaseModel):
     source: FigureSource
     regions: list[KbPageRegion]
     data: KbChartData | None
+    diagram: KbFigureDiagram | None = None
 
 
 class KbFigures(BaseModel):
@@ -47,6 +66,8 @@ class KbFigures(BaseModel):
 
 # Bump when the model, preprocessing or region interpretation changes.
 _LAYOUT_VERSION = 1
+_DIAGRAM_VERSION = 1
+_FIGURE_ID = re.compile(r"fig-([1-9]\d{0,7})-([1-9]\d{0,3})")
 _PAGE_LOCKS = KeyedThreadLocks()
 _REGIONS = TypeAdapter(list[KbPageRegion])
 
@@ -235,6 +256,39 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
     return results
 
 
+def diagram_checksum(card: CardWindow, figure_id: str, region: int, box: KbClipRect,
+                     mermaid: str, labels: int) -> bytes:
+    """Bind a checked result to the original crop, including the layout model's region ordering."""
+    fields = (card.material_id, card.digest, figure_id, str(region), str(_LAYOUT_VERSION),
+              box.model_dump_json(), str(labels), mermaid)
+    return hashlib.sha256("\0".join(fields).encode()).digest()
+
+
+def restore_diagrams(card: CardWindow, items: list[KbFigure]) -> None:
+    """One lookup per document, with no rendering, OCR or model call on a cache hit."""
+    targets: dict[tuple[str, int], KbPageRegion | KbFigure] = {}
+    for figure in items:
+        if figure.source != "page" and figure.data is None:
+            targets[figure.id, -1] = figure
+        for index, region in enumerate(figure.regions):
+            region.diagram = None
+            if figure.source == "page" and region.kind == "picture":
+                targets[figure.id, index] = region
+    if not targets:
+        return
+    with card.kb.db.read() as db:
+        rows = db.execute(
+            "SELECT figure_id,region,checksum,mermaid,labels FROM card_diagrams "
+            "WHERE material_id=? AND digest=? AND version=?",
+            (card.material_id, card.digest, _DIAGRAM_VERSION),
+        ).fetchall()
+    for fid, position, checksum, code, labels in rows:
+        target = targets.get((fid, position))
+        if (target and isinstance(code, str) and isinstance(labels, int) and labels > 0
+                and diagram_checksum(card, fid, position, target.rect, code, labels) == checksum):
+            target.diagram = KbFigureDiagram.checked(code, labels)
+
+
 def list_figures(sources: SourceService, material_id: str) -> KbFigures:
     record = sources.kb.material_repo.get(material_id)
     if not record:
@@ -242,14 +296,17 @@ def list_figures(sources: SourceService, material_id: str) -> KbFigures:
     if not is_stored_card(record):
         return KbFigures(figures=[])
     with open_card(sources.kb, record) as card:
-        return KbFigures(figures=[f for n in range(1, card.pages + 1) for f in _on_page(card, n)])
+        items = [f for n in range(1, card.pages + 1) for f in _on_page(card, n)]
+        restore_diagrams(card, items)
+        return KbFigures(figures=items)
 
 
 def read_figure(sources: SourceService, material_id: str, figure_id: str) -> KbFigure:
     record = sources.kb.material_repo.get(material_id)
-    match = re.fullmatch(r"fig-([1-9]\d{0,7})-([1-9]\d{0,3})", figure_id)
+    match = _FIGURE_ID.fullmatch(figure_id)
     if record and is_stored_card(record) and match:
         with open_card(sources.kb, record) as card:
             if found := _on_page(card, int(match[1]), figure_id):
+                restore_diagrams(card, found)
                 return found[0]
     raise NotFound("Figure not found.")

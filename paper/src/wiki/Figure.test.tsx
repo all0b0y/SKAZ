@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { send, toast } from '../core';
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { invalidate, send, toast } from '../core';
 import type { KbAxis, KbChartData, KbClipRect, KbFigure, KbMaterial } from '../types';
 import Figure, { PageSelection } from './Figure';
 
 vi.mock('../core', () => ({
-  Icon: () => null, get: vi.fn(), send: vi.fn(), toast: vi.fn(), report: vi.fn(),
+  Icon: () => null, get: vi.fn(), send: vi.fn(), toast: vi.fn(), report: vi.fn(), invalidate: vi.fn(),
   Dialog: ({ children }: { children: ReactNode }) => <div role="dialog">{children}</div>,
   useData: () => ({ data: { width: 400, height: 300, image: 'data:image/png;base64,AA==' } }),
 }));
@@ -37,6 +37,8 @@ const data: KbChartData = {
   chart: 'bar', x: axis, y: axis, check: { passed: true, max_offset: 0, unit: 'pt', marks: 1 },
   series: [{ name: 'Series 1', points: [{ x: 1, y: 1, how: 'drawing', error: null }] }],
 };
+beforeAll(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {} })));
+afterAll(() => vi.unstubAllGlobals());
 afterEach(() => vi.resetAllMocks());
 
 it('keeps the controls in a visible row after the chart and preserves keyboard comparison', () => {
@@ -126,4 +128,90 @@ it('offers area redraw only where the selected area overlaps a chart', () => {
   expect(screen.queryByText('Redraw chart')).toBeNull();
   rerender(view({ ...figure, source: 'page', regions: [{ kind: 'chart', rect, label: null }] }));
   expect(screen.getByText('Redraw chart')).toBeTruthy();
+});
+
+const diagram = { agent: 'Codex' as const, matched: 2, total: 2, reason: null,
+  mermaid: 'flowchart LR\n  N1["Input"]\n  N2{"Ready"}\n  N1 --> N2' };
+const renderImage = (value: KbFigure) =>
+  <Figure material={material} figure={value} clips={clips} pageText="Input. Ready." />;
+
+it('redraws an unclassified raster through Codex only on click, using real Pele and verified labels', async () => {
+  vi.mocked(send).mockResolvedValue(diagram);
+  const { container } = render(renderImage({ ...figure, source: 'raster' }));
+  expect(send).not.toHaveBeenCalled();
+  const button = screen.getByRole('button', { name: 'Redraw as a diagram' });
+  expect(button.closest('.f52__pic')).toBeNull();
+  expect(screen.getByText(/to Codex/)).toBeTruthy();
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(send).toHaveBeenCalledExactlyOnceWith('POST', '/kb/materials/doc/figures/fig-1-1/diagram');
+  expect(await screen.findByText('Redrawn by Codex · 2 of 2 labels found on the page')).toBeTruthy();
+  expect(container.querySelector('svg.pele')?.textContent).toContain('Input');
+  expect(container.querySelector('.f52__o image')).toBeTruthy();
+  expect(screen.queryByText('Redraw as a diagram')).toBeNull();
+  expect(invalidate).toHaveBeenCalledWith('materials:figures:doc', 'watch');
+});
+
+it('displays the saved diagram without a request and keeps the action off measured charts', async () => {
+  const { rerender, container } = render(renderImage({ ...figure, diagram }));
+  expect(await screen.findByText('Redrawn by Codex · 2 of 2 labels found on the page')).toBeTruthy();
+  expect(screen.queryByText('Redraw as a diagram')).toBeNull();
+  rerender(renderImage({ ...figure, data }));
+  expect(screen.queryByText('Redraw as a diagram')).toBeNull();
+  expect(container.querySelector('svg.pele')).toBeNull();
+  rerender(renderImage({ ...figure, source: 'raster', regions: [{ kind: 'chart', label: null, rect }] }));
+  expect(screen.queryByText('Redraw as a diagram')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('submits the original zero-based picture region, never a text, chart or table region', async () => {
+  const scan: KbFigure = { ...figure, source: 'page', regions: [
+    { kind: 'text', rect, label: null }, { kind: 'chart', rect, label: null }, { kind: 'table', rect, label: null },
+    { kind: 'picture', rect, label: null }, { kind: 'picture', rect, label: null, diagram },
+  ] };
+  vi.mocked(send).mockResolvedValue({ ...diagram, reason: 'Not all labels are on this page.', mermaid: null });
+  render(renderImage(scan));
+  expect(await screen.findByText('Redrawn by Codex · 2 of 2 labels found on the page')).toBeTruthy();
+  expect(send).not.toHaveBeenCalled();
+  const button = screen.getByRole('button', { name: 'Redraw as a diagram' });
+  expect(button.closest('.f52w__pg')).toBeNull();
+  fireEvent.click(button);
+  expect(send).toHaveBeenCalledExactlyOnceWith('POST', '/kb/materials/doc/figures/fig-1-1/regions/3/diagram');
+  expect((await screen.findByRole('alert')).textContent).toBe('Not all labels are on this page.');
+});
+
+it.each([
+  { ...diagram, matched: 1, reason: 'A label is missing.' },
+  { ...diagram, matched: 1 },
+  { ...diagram, total: 0, matched: 0 },
+  { ...diagram, mermaid: 'flowchart LR\n  N1 -->' },
+])('retains the original without showing unverified nodes or malformed source %#', async rejected => {
+  vi.mocked(send).mockResolvedValue(rejected);
+  const { container } = render(renderImage(figure));
+  fireEvent.click(screen.getByText('Redraw as a diagram'));
+  expect((await screen.findByRole('alert')).textContent).toBeTruthy();
+  expect(container.querySelector('.f52__o image')).toBeTruthy();
+  expect(container.querySelector('svg.pele, pre')).toBeNull();
+  expect(screen.queryByText(/Redrawn by Codex/)).toBeNull();
+  if (rejected.matched !== rejected.total || !rejected.total) {expect(invalidate).not.toHaveBeenCalled();}
+});
+
+it('uses the newly saved result if an earlier request was refused', async () => {
+  vi.mocked(send).mockResolvedValue({ ...diagram, mermaid: null, reason: 'No labels.' });
+  const { rerender } = render(renderImage(figure));
+  fireEvent.click(screen.getByText('Redraw as a diagram'));
+  expect(await screen.findByText('No labels.')).toBeTruthy();
+  rerender(renderImage({ ...figure, diagram }));
+  expect(screen.queryByText('Redraw as a diagram')).toBeNull();
+  expect(await screen.findByText('Redrawn by Codex · 2 of 2 labels found on the page')).toBeTruthy();
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it('does not retry an unavailable Codex on its own', async () => {
+  vi.mocked(send).mockRejectedValue(new Error('private diagnostic'));
+  const { container } = render(renderImage(figure));
+  fireEvent.click(screen.getByText('Redraw as a diagram'));
+  expect((await screen.findByRole('alert')).textContent).not.toContain('private diagnostic');
+  expect(container.querySelector('.f52__o image')).toBeTruthy();
+  expect(send).toHaveBeenCalledOnce();
 });

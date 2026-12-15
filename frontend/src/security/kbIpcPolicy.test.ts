@@ -229,7 +229,22 @@ for (const route of contract) {
 /** A concrete request path for a route template: a sample value per path parameter. */
 const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['agent', 'hermes'], ['provider', 'soniox'],
   ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1'],
-  ['collection', 'annotations']]);
+  ['collection', 'annotations'], ['figure_id', 'fig-2-3'], ['region', '0']]);
+
+it('only lets a reader request a diagram of a known figure or indexed region without a payload', () => {
+  const root = '/kb/materials/m1/figures/';
+  const figure = root + 'fig-2-3';
+  for (const part of ['', '/regions/0', '/regions/15']) {
+    const path = figure + part + '/diagram';
+    expect(validateBridgeRequest({ method: 'POST', path })).toBeNull();
+    expect(validateBridgeRequest({ method: 'GET', path })).not.toBeNull();
+    expect(validateBridgeRequest({ method: 'POST', path, body: { text: 'alternate page' } })).not.toBeNull();
+  }
+  for (const id of ['fig-0-1', 'fig-1-0', 'anything', 'fig-1-1/regions/-1', 'fig-1-1/regions/01',
+    'fig-1-1/regions/name', 'fig-1-1/path', 'fig-1-1/regions/1/extra', 'fig-123456789-2']) {
+    expect(validateBridgeRequest({ method: 'POST', path: root + id + '/diagram' }), id).not.toBeNull();
+  }
+});
 
 it('allows only positive page numbers for paper images', () => {
   for (const n of ['x1', '-2', '0', '1/other']) {

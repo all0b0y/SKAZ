@@ -1201,6 +1201,15 @@ export interface KbFigure {
   source: "vector" | "raster" | "page";
   regions: Array<KbPageRegion>;
   data: KbChartData | null;
+  diagram?: KbFigureDiagram | null;
+}
+
+export interface KbFigureDiagram {
+  mermaid: string | null;
+  agent: "Codex";
+  matched: number;
+  total: number;
+  reason: string | null;
 }
 
 export interface KbFigures {
@@ -2370,6 +2379,7 @@ export interface KbPageRegion {
   kind: "chart" | "table" | "picture" | "text";
   rect: KbClipRect;
   label: string | null;
+  diagram?: KbFigureDiagram | null;
 }
 
 export interface KbPageRegionBlock {
@@ -5054,11 +5064,25 @@ export interface KbEndpoints {
     response: KbFigures;
     status: 200;
   };
+  "POST /kb/materials/{material_id}/figures/{figure_id}/diagram": {
+    path: { material_id: string; figure_id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbFigureDiagram;
+    status: 200;
+  };
   "POST /kb/materials/{material_id}/figures/{figure_id}/read": {
     path: { material_id: string; figure_id: string };
     query: Record<string, never>;
     body: never;
     response: KbFigure;
+    status: 200;
+  };
+  "POST /kb/materials/{material_id}/figures/{figure_id}/regions/{region}/diagram": {
+    path: { material_id: string; figure_id: string; region: number };
+    query: Record<string, never>;
+    body: never;
+    response: KbFigureDiagram;
     status: 200;
   };
   "PUT /kb/materials/{material_id}/file": {

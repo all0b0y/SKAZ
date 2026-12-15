@@ -69,6 +69,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/(?:pages\/[1-9]\d*|slides|text-regions|figures)$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/pages\/[1-9]\d*\/read$/, noBody: true },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/figures\/[^/]+\/read$/ },
+  // The backend resolves the page, crop and text. The renderer supplies IDs only.
+  { method: 'POST', pattern: /^\/kb\/materials\/[A-Za-z0-9_-]+\/figures\/fig-[1-9]\d{0,7}-[1-9]\d{0,3}(?:\/regions\/(?:0|[1-9]\d*))?\/diagram$/, noBody: true },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/playback$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },
   { method: 'POST', pattern: /^\/kb\/materials\/[^/]+\/clips$/ },

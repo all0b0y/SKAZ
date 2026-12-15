@@ -1,0 +1,180 @@
+"""Verified PDF crops, page-local evidence and successful-only diagram persistence."""
+from __future__ import annotations
+
+import asyncio
+import io
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from PIL import Image
+
+from skaz.knowledge.library.library import INBOX_ID
+from skaz.knowledge.service import KnowledgeService
+from skaz.knowledge.sources import document_card, figures, pages
+from skaz.knowledge.sources.card_window import open_card
+from skaz.knowledge.sources.clips import KbClipRect
+from skaz.knowledge.sources.service import SourceService
+from skaz.knowledge.store.schema import MODULES, applied_versions, apply_schemas, card_ranges
+from tests.knowledge.chat_support import connect
+from tests.knowledge.pdf_fixtures import line, make_pdf
+
+FLOW = 'flowchart LR\nN1["Alpha"]\nN2["Beta"]\nN1 --> N2'
+
+
+def test_add_diagram_store_to_existing_card_index_and_resume_interrupted_upgrade() -> None:
+    with sqlite3.connect(":memory:") as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("CREATE TABLE materials(id TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO materials VALUES ('doc')")
+        apply_schemas(db, [card_ranges])
+        db.execute("INSERT INTO card_heads VALUES ('doc','revision','stamp',1)")
+        db.execute("INSERT INTO card_layouts VALUES ('doc',1,'revision',1,'[]')")
+        modules = [m for m in MODULES if m.NAME in ("card_ranges", "card_diagrams")]
+        for _ in range(2):
+            db.execute("DELETE FROM schema_versions WHERE name='card_diagrams'")
+            apply_schemas(db, modules)
+            assert applied_versions(db)["card_diagrams"] == 1
+            assert db.execute("SELECT digest FROM card_heads").fetchone() == ("revision",)
+            assert db.execute("SELECT regions FROM card_layouts").fetchone() == ("[]",)
+            assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.fixture
+async def document(kb_app: FastAPI, kb_client: httpx.AsyncClient, tmp_path: Path,
+                   monkeypatch: pytest.MonkeyPatch) -> tuple[SourceService, str, str]:
+    await connect(kb_client, kb_app.state.runtime)
+    sources: SourceService = kb_app.state.runtime.kb_sources
+    monkeypatch.setattr(document_card, "_ocr", lambda _image: "Alpha Beta")
+    path = tmp_path / "flow.pdf"
+    path.write_bytes(make_pdf([
+        line("Elsewhere is on another page.", 610),
+        line("The process begins here.", 700) + b"72 420 240 100 re S\n"
+        + line("Alpha", 480, x=88) + line("Beta", 480, x=228),
+    ]))
+    mid = sources.add_file(path, INBOX_ID).material_id
+    path.unlink()
+    url = f"/kb/materials/{mid}/figures"
+    [figure] = (await kb_client.get(url)).json()["figures"]
+    assert figure["source"] == "vector" and figure["page"] == 2 and figure["data"] is None
+    return sources, mid, url
+
+
+async def test_diagram_uses_one_verified_page_and_reuses_the_checked_result(
+    document: tuple[SourceService, str, str], kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources, mid, url = document
+    [original] = (await kb_client.get(url)).json()["figures"]
+    assert "diagram" in original and original["diagram"] is None
+    agent = AsyncMock(return_value=FLOW)
+    monkeypatch.setattr("skaz.knowledge.agents.figure_diagram.redraw_diagram", agent)
+    action = url + "/fig-2-1/diagram"
+    first, second = await asyncio.gather(kb_client.post(action), kb_client.post(action))
+    assert first.status_code == second.status_code == 200, first.text
+    result = first.json()
+    assert result == second.json() and result["agent"] == "Codex" and result["reason"] is None
+    assert result["matched"] == result["total"] == 2 and "Alpha" in result["mermaid"]
+    agent.assert_awaited_once()
+    assert agent.await_args is not None
+    sent = agent.await_args.kwargs
+    assert sent["page"] == 2 and sent["material_id"] == mid and sent["figure_id"] == "fig-2-1"
+    assert "The process begins here." in sent["page_text"] and "Elsewhere" not in sent["page_text"]
+    assert "Alpha" in sent["page_text"] and "Beta" in sent["page_text"]
+    with open_card(sources.kb, pages.document(sources, mid)) as card:
+        assert sent["digest"] == card.digest
+        with (
+            Image.open(io.BytesIO(pages._verified_image(card, 2))) as page,
+            Image.open(io.BytesIO(sent["png"])) as crop,
+        ):
+            assert crop.format == "PNG" and crop.width < page.width and crop.height < page.height
+            assert abs(crop.width - page.width * original["rect"]["w"]) <= 2
+    kb = sources.kb
+    with closing(KnowledgeService(kb.data_dir, documents_dir=kb.documents_dir,
+                                  documents_sandbox=kb.documents_sandbox)) as reopened:
+        reopened.start()
+        restored = figures.list_figures(SourceService(reopened), mid).figures[0].diagram
+        assert restored and restored.model_dump() == result
+    assert (await kb_client.get(url)).json()["figures"][0]["diagram"] == result
+    assert (await kb_client.post(url + "/fig-2-1/read")).json()["diagram"] == result
+    assert (await kb_client.post(action)).json() == result
+    agent.assert_awaited_once()
+    with sources.kb.db.write() as db:
+        db.execute("UPDATE card_diagrams SET digest='obsolete'")
+    assert (await kb_client.get(url)).json()["figures"][0]["diagram"] is None
+    with sources.kb.db.write() as db:
+        db.execute("DELETE FROM materials WHERE id=?", (mid,))
+        assert db.execute("SELECT count(*) FROM card_diagrams").fetchone()[0] == 0
+    assert (await kb_client.post(action)).status_code == 404
+    agent.assert_awaited_once()
+
+
+async def test_unverified_labels_never_reach_the_response_or_cache(
+    document: tuple[SourceService, str, str], kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, url = document
+    assert (await kb_client.post(url + "/fig-2-1/regions/0/diagram")).status_code == 422
+    from skaz.knowledge.agents.figure_diagram import DiagramAgentError
+
+    agent = AsyncMock(side_effect=[
+        FLOW.replace("Beta", "Elsewhere"), "", DiagramAgentError("Unavailable."), FLOW,
+    ])
+    monkeypatch.setattr("skaz.knowledge.agents.figure_diagram.redraw_diagram", agent)
+    action = url + "/fig-2-1/diagram"
+    for _ in range(3):
+        rejected = await kb_client.post(action)
+        assert rejected.status_code == 200
+        assert rejected.json()["mermaid"] is None and rejected.json()["reason"]
+        assert "Elsewhere" not in rejected.text
+        assert (await kb_client.get(url)).json()["figures"][0]["diagram"] is None
+    assert (await kb_client.post(action)).json()["matched"] == 2
+    assert agent.await_count == 4
+
+
+async def test_changed_card_during_redraw_discards_the_result(
+    document: tuple[SourceService, str, str], kb_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sources, mid, url = document
+    assert (await kb_client.post(url + "/fig-1-1/diagram")).status_code == 404
+    card = sources.kb.require().locate_material(mid) / ".skaz" / document_card.CARD_NAME
+
+    async def change(*_args: object, **_kwargs: object) -> str:
+        with card.open("ab") as file:
+            file.write(b"changed")
+        return FLOW
+
+    monkeypatch.setattr("skaz.knowledge.agents.figure_diagram.redraw_diagram", change)
+    assert (await kb_client.post(url + "/fig-2-1/diagram")).status_code == 422
+    with sources.kb.db.read() as db:
+        assert db.execute("SELECT count(*) FROM card_diagrams").fetchone()[0] == 0
+
+
+async def test_scan_uses_only_the_selected_picture_region(
+    kb_app: FastAPI, kb_client: httpx.AsyncClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await connect(kb_client, kb_app.state.runtime)
+    monkeypatch.setattr(document_card, "_ocr", lambda _image: "Alpha Beta")
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(make_pdf([b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"], image=True))
+    mid = kb_app.state.runtime.kb_sources.add_file(path, INBOX_ID).material_id
+    box = KbClipRect(x=0.25, y=0.25, w=0.5, h=0.5)
+    monkeypatch.setattr(figures, "_layout", lambda _: [
+        figures.KbPageRegion(kind="text", label=None, rect=box),
+        figures.KbPageRegion(kind="picture", label=None, rect=box),
+    ])
+    url = f"/kb/materials/{mid}/figures"
+    prefix = url + "/fig-1-1"
+    assert (await kb_client.post(prefix + "/diagram")).status_code == 422
+    assert (await kb_client.post(prefix + "/regions/0/diagram")).status_code == 422
+    assert (await kb_client.post(prefix + "/regions/4/diagram")).status_code == 404
+    agent = AsyncMock(return_value=FLOW)
+    monkeypatch.setattr("skaz.knowledge.agents.figure_diagram.redraw_diagram", agent)
+    result = await kb_client.post(prefix + "/regions/1/diagram")
+    assert result.status_code == 200 and result.json()["matched"] == 2
+    [figure] = (await kb_client.get(url)).json()["figures"]
+    assert figure["diagram"] is None and figure["regions"][0]["diagram"] is None
+    assert figure["regions"][1]["diagram"] == result.json()
+    agent.assert_awaited_once()

@@ -1,12 +1,14 @@
 import { wireWipe } from './r053.js';
-import { memo, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { Dialog, get, Icon, report, send, toast, useData } from '../core';
-import type { KbAxis, KbChartData, KbClip, KbClipRect, KbFigure, KbMaterial, KbPageImage, KbTextRegions } from '../types';
+import { Dialog, get, Icon, invalidate, report, send, toast, useData } from '../core';
+import type { KbAxis, KbChartData, KbClip, KbClipRect, KbFigure, KbFigureDiagram, KbMaterial, KbPageImage, KbTextRegions } from '../types';
 import { Area, clamp, rectStyle } from './Clips';
 import type { Clips } from './Clips';
 import { copy, materialPath } from './data';
 import { ask } from './Reader';
+
+const Diagram = lazy(async () => ({ default: (await import('../shared/diagram')).Diagram }));
 
 function useImage(id: string, page: number, width: number) {
   return useData(`reader:image:${id}:${page}:${width}`,
@@ -151,6 +153,59 @@ function csv(data: KbChartData) {
   }).join(',')).join('\n');
 }
 
+function verifiedSource(result?: KbFigureDiagram | null) {
+  if (result?.agent !== 'Codex' || result.reason || !Number.isSafeInteger(result.total)
+    || result.total <= 0 || result.matched !== result.total) {return;}
+  return result.mermaid?.trim() || undefined;
+}
+
+function useFigureDiagram(id: string, figure: KbFigure, region?: number) {
+  const description = useId();
+  const path = materialPath(id) + '/figures/' + encodeURIComponent(figure.id) +
+    (region === undefined ? '' : '/regions/' + region) + '/diagram';
+  const cached = region === undefined ? figure.diagram : figure.regions[region]?.diagram;
+  const [request, setRequest] = useState<{ path: string; result?: KbFigureDiagram; failed?: boolean }>();
+  const current = request?.path === path ? request : undefined;
+  const pending = current && !current.result && !current.failed;
+  const result = verifiedSource(cached) ? cached : current?.result ?? cached;
+  const source = verifiedSource(result);
+  const issue = current?.failed ? 'Codex could not redraw this diagram. Try again.' :
+    result && !source ? result.reason || 'Not all diagram labels were found on this page.' : null;
+  // Only this explicit click may send the selected image and page text to the agent.
+  async function draw() {
+    if (pending || source) {return;}
+    setRequest({ path });
+    try {
+      const next = await send<KbFigureDiagram>('POST', path);
+      setRequest(old => old?.path === path ? { path, result: next } : old);
+      if (verifiedSource(next)) {invalidate('materials:figures:' + id, 'watch');}
+    } catch {
+      setRequest(old => old?.path === path ? { path, failed: true } : old);
+    }
+  }
+  return {
+    control: !source && <div className="f52__diagram">
+      <button type="button" className="btn line sm" aria-describedby={description} disabled={pending}
+        onClick={() => void draw()}>Redraw as a diagram</button>
+      <span id={description} className="t-meta" role="status">
+        {pending ? 'Redrawing with Codex…' : 'Sends this image and the page text to Codex.'}
+      </span>
+    </div>,
+    output: source && result
+      ? <Suspense fallback={null}><Diagram source={source}
+          pdfCaption={`Redrawn by Codex · ${result.matched} of ${result.total} labels found on the page`} /></Suspense>
+      : issue && <p role="alert" className="t-meta">{issue}</p>,
+  };
+}
+
+function RegionDiagram({ id, figure, region }: { id: string; figure: KbFigure; region: number }) {
+  const diagram = useFigureDiagram(id, figure, region);
+  return <section>
+    <div className="f52__diagram"><b>{figure.regions[region]?.label || 'Image ' + (region + 1)}</b>{diagram.control}</div>
+    {diagram.output}
+  </section>;
+}
+
 export default function Figure({ material: m, figure, clips, pageText }: Props & { pageText: string }) {
   const [extracted, setExtracted] = useState<KbFigure>();
   const [open, setOpen] = useState(false);
@@ -160,6 +215,8 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   const busy = useRef(false);
   const words = useRef<HTMLDetailsElement>(null);
   const f = extracted ?? figure;
+  const diagram = useFigureDiagram(m.id, f);
+  const diagramEligible = f.source !== 'page' && !chartAt(f);
   const title = f.caption || `Figure · p. ${f.page}`;
   const caption = f.caption && !captionText(pageText).includes(captionText(f.caption)) ? f.caption : undefined;
   async function extract() {
@@ -176,6 +233,7 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
   const showData = async () => { if ((await extract())?.data) {setOpen(true);} };
   const save = async () => { if (await clips.add({target:{kind:'figure', figure_id:f.id}, title:title.slice(0,240)})) {setOpen(false);} };
   const actions = <>
+    {diagramEligible && diagram.control}
     {/* A raster is measured only on a manual read. The initial list has no chart data or regions for it. */}
     {(f.source === 'raster' || chartAt(f)) && <button type="button" className="r50-ib sm" aria-label="The numbers"
       data-tip={f.data ? 'The numbers' : 'Read chart values'} disabled={loading} onClick={() => void showData()}><Icon name="table" /></button>}
@@ -190,15 +248,18 @@ export default function Figure({ material: m, figure, clips, pageText }: Props &
         </div>
         <div className="f52w__pg"><PageCrop id={m.id} page={f.page} full />
           {showHits && f.regions.map(({ rect, kind, label },i) => <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(rect)}>
-            <span className="f52w__tag">{label || (kind === 'picture' ? 'image' : kind)}{kind === 'text' ? <button type="button" onClick={() => {setDetails(true); words.current?.scrollIntoView({block:'center'});}}>Read</button> : <>
+            <span className="f52w__tag">{label || (kind === 'picture' ? 'Image ' + (i + 1) : kind)}{kind === 'text' ? <button type="button" onClick={() => {setDetails(true); words.current?.scrollIntoView({block:'center'});}}>Read</button> : <>
               <button type="button" onClick={() => void clips.add({target:{kind:'area', page:f.page, slide:null, rect}, title:(label || title).slice(0,240)})}>Save</button>
               {kind === 'chart' && <button type="button" onClick={() => void showData()}>Redraw</button>}</>}</span>
           </div>)}
         </div>
+        {f.regions.map((region, i) => region.kind === 'picture' &&
+          <RegionDiagram key={i} id={m.id} figure={f} region={i} />)}
         <details ref={words} className="f52w__txt" open={details} onToggle={e => setDetails(e.currentTarget.open)}>
           <summary>Text found on this page</summary><p>{pageText}</p></details>
       </div>}
     {loading && <p className="t-meta" data-extract={f.id} role="status">Reading figure…</p>}
+    {diagramEligible && diagram.output}
     {open && <Numbers material={m} figure={f} clips={clips} close={()=>setOpen(false)} />}
   </>;
 }
