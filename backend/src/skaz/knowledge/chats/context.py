@@ -388,9 +388,11 @@ an ordinary question to that source, but respect explicit library-only or source
 _BB_TOOLS = """\
 <tools>
 You have no filesystem, shell, or unrestricted network access; use only the SKAZ tools \
-available for this turn and your planning tool (update_plan in Codex) if available.
+available for this turn and your planning tool ({planner}).
 For a task of three or more steps, keep a plan with your planning tool and update it as you go; \
 close every step before the final answer.
+If the user asks for three or more operations, call {planner} before starting, even for a short answer \
+or simple calculations. Count the requested operations even when the user does not ask for a plan.
 Choose the right tool directly:
 - Find facts, quotes, or locate sources in the library -> skaz_search FIRST (2-5 \
 distinctive keywords; shorten \
@@ -529,6 +531,7 @@ def bb_instructions(
     wiki_language: str | None,
     *,
     allow_wiki_edits: bool = True,
+    planner: str = "update_plan",
     has_folders: bool = True,
     has_science: bool = True,
     has_browser: bool = True,
@@ -545,6 +548,7 @@ def bb_instructions(
     catalogs = ("skaz_list_materials, skaz_list_folders, skaz_wiki_index" if has_folders
                 else "skaz_list_materials, skaz_wiki_index")
     tools = _BB_TOOLS.replace("{catalogs}", catalogs).replace("{max_reads}", str(MAX_LIBRARY_READS))
+    tools = tools.replace("{planner}", planner)
     web_extras = " ".join(
         piece for piece in (
             _BB_WEB_BROWSER_EXTRA if has_browser else "",

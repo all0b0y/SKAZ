@@ -2,7 +2,7 @@ import type { AgentPlan, PlanStep } from '../../frontend/src/api/bbPlan';
 import type { KbMessage } from '../../frontend/src/api/kb/types.gen';
 import { count, record } from './capabilityValues';
 import type { BbChatSdk, ChatSdkTimeline } from './chatSdk';
-import { flattened, isReservation } from './chatTimeline';
+import { flattened, isPlanCall, isReservation } from './chatTimeline';
 
 function normalize(steps: unknown, field: 'step' | 'text' = 'step'): Array<PlanStep> | undefined {
   if (!Array.isArray(steps) || !steps.length) { return undefined; }
@@ -14,6 +14,23 @@ function normalize(steps: unknown, field: 'step' | 'text' = 'step'): Array<PlanS
     const raw = item?.status;
     const status = raw === 'active' ? 'in_progress' : raw ?? 'pending';
     if (status !== 'pending' && status !== 'in_progress' && status !== 'completed' && status !== 'failed') { return undefined; }
+    result.push({ text, status });
+  }
+  return result;
+}
+
+function toolSteps(args: unknown): Array<PlanStep> | undefined {
+  const steps = record(args)?.steps;
+  if (!Array.isArray(steps) || !steps.length || steps.length > 20) { return undefined; }
+  const result: Array<PlanStep> = [];
+  let active = false;
+  for (const step of steps) {
+    const item = record(step);
+    const status = item?.status;
+    const text = typeof item?.text === 'string' ? item.text.trim() : '';
+    if (!text || [...text].length > 200 || (status !== 'pending' && status !== 'in_progress' && status !== 'completed')
+      || (active && status === 'in_progress')) { return undefined; }
+    if (status === 'in_progress') { active = true; }
     result.push({ text, status });
   }
   return result;
@@ -102,6 +119,8 @@ export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>
   for (const row of rows) {
     if (row.kind === 'work' && row.workKind === 'plan-steps') {
       keep(normalize(row.steps), row.createdAt, row.sourceSeqEnd ?? row.sourceSeqStart, row.turnId);
+    } else if (agent !== 'codex' && isPlanCall(row) && row.status !== 'failed' && row.status !== 'error') {
+      keep(toolSteps(row.toolArgs), row.createdAt, row.sourceSeqEnd ?? row.sourceSeqStart, row.turnId);
     }
   }
 

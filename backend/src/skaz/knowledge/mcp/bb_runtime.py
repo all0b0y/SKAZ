@@ -27,6 +27,7 @@ from ..permissions.wiki_tools import WIKI_TOOL_NAMES
 from ..service import KnowledgeService
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_models import BbActivate, BbBinding, BbRevoke, BbThread
+from .bb_plan import PLAN, PLANNERS
 from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
 
@@ -79,6 +80,7 @@ class BbChatMcp:
         self._me_tools: frozenset[str] = frozenset()
         self._question_tools: frozenset[str] = frozenset()
         registry = ToolRegistry(kb)
+        registry.add((PLAN,))
         registry.scope = self._tool_scope
         registry.count_context = self._count_tool_context
         registry.library_reads.persistent = self._reserve_read
@@ -197,6 +199,8 @@ class BbChatMcp:
                 self.server.revoke_run(activation_id)
                 tool_names = (frozenset(TOOL_NAMES) | self._web_tools | self._me_tools
                               | self._wiki_fix_tools | self._question_tools)
+                if PLANNERS[bound.binding.provider_id] == PLAN.name:
+                    tool_names |= {PLAN.name}
                 # The existing folder inventory is library-wide metadata. Restricted
                 # chats use the scoped material/wiki inventory instead.
                 if bound.sources is not None:

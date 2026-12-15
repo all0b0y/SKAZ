@@ -162,3 +162,27 @@ describe('BB plan edits in the conversation', () => {
     ]);
   });
 });
+
+describe('SKAZ plans in the ACP timeline', () => {
+  const active = { text: 'Compare', status: 'in_progress' };
+  const steps = [{ text: 'Read', status: 'completed' }, active, { text: 'Check', status: 'pending' }];
+  const row = { ...turn, id: 'plan-call', kind: 'work', workKind: 'tool', toolName: 'skaz.skaz_plan',
+    sourceSeqStart: 6, createdAt: 4400, toolArgs: { steps } };
+  const options = { threadId, engine: 'hermes' as const, model: null, live: true, resolveSources: async () => [] };
+  it('takes the latest plan without adding an activity line', async () => {
+    const first = { ...row, sourceSeqStart: 4, id: 'old', toolArgs: { steps: [active] } };
+    const view = timeline(first, row, text);
+    expect(await readChatPlan({ events: events() }, threadId, view, 'hermes', true)).toMatchObject({ steps, sourceSeq: 6 });
+    expect((await projectChatRows(view.rows, options))[0]?.parts).toEqual([{ type: 'text', text: text.text }]);
+  });
+  it('ignores malformed steps and other servers without losing the answer', async () => {
+    for (const invalid of [null, {}, 'oops', [], [active, active], [{ text: ' ' }], [{ text: 'Read' }],
+      [{ ...active, status: 'active' }], [{ ...active, text: 'x'.repeat(201) }], Array(21).fill(steps[0])]) {
+      const view = timeline({ ...row, toolArgs: { steps: invalid } }, text);
+      expect(await readChatPlan({ events: events() }, threadId, view, 'hermes', true)).toBeUndefined();
+      expect((await projectChatRows(view.rows, options))[0]?.parts).toEqual([{ type: 'text', text: text.text }]);
+    }
+    const other = timeline({ ...row, toolName: 'other.skaz_plan' });
+    expect(await readChatPlan({ events: events() }, threadId, other, 'hermes', true)).toBeUndefined();
+  });
+});

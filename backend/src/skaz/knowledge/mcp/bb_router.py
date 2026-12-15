@@ -34,6 +34,7 @@ from .bb_models import (
     BbTranscript,
     Identifier,
 )
+from .bb_plan import PLANNERS
 from .bb_runtime import BbChatMcp, _wall_time_ms
 
 P = ParamSpec("P")
@@ -206,6 +207,7 @@ async def activate(
         return bb_instructions(
             settings.language if settings.language_chosen else None,
             allow_wiki_edits=library_wide,
+            planner=PLANNERS[request.provider_id],
             has_folders=library_wide,
             has_science=runtime.has_science_tool,
             has_browser=has_browser,

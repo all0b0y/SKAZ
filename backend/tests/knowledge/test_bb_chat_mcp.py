@@ -460,7 +460,7 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
     assert full_instr.count(planning) == scoped_instr.count(planning) == 1
     for instructions in (full_instr, scoped_instr):
         assert "only the SKAZ tools available for this turn and your planning tool" in instructions
-        assert "update_plan" in instructions
+        assert "todowrite" in instructions
         assert "no filesystem, shell, or unrestricted network access" in instructions
     assert "<wiki_edits>" in full_instr and "<wiki_edits>" not in scoped_instr
     # Me rules only: Me itself never enters this plain grant file, it comes with each turn.
@@ -495,3 +495,34 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
     assert "<role>" not in composed and "<tools>" not in composed and "<reply_check>" in composed
     assert composed.endswith("</reply_check>")
     assert len(composed) < 600
+
+
+@pytest.mark.parametrize(("provider", "planner"), [
+    ("codex", "update_plan"), ("acp-hermes-agent", "skaz_plan"), ("acp-opencode", "todowrite"),
+])
+async def test_chat_planner_grant_and_instructions(client: httpx.AsyncClient, provider: str, planner: str) -> None:
+    fields = {**_tuple(), "provider_id": provider}
+    await _binding(client, fields, {"kind": "all"})
+    grant = (await _control(client, "activate", {**fields, "request_id": "plan"})).json()
+    args = (client, grant["grant"], fields["thread_id"])
+    tools = (await _mcp(*args, "tools/list")).json()["result"]["tools"]
+    assert ("skaz_plan" in {t["name"] for t in tools}) == (planner == "skaz_plan")
+    assert f"call {planner} before starting" in grant["instructions"]
+    for name in ("skaz_plan", "todowrite", "update_plan"):
+        assert (name in grant["instructions"]) == (name == planner)
+
+    async def publish(steps: list[Any]) -> dict[str, Any]:
+        call = {"name": "skaz_plan", "arguments": {"steps": steps}}
+        return dict((await _mcp(*args, "tools/call", call)).json())
+
+    active = {"text": "Compare", "status": "in_progress"}
+    if planner != "skaz_plan":
+        denied = await publish([active])
+        assert "error" in denied or denied["result"]["isError"]
+        return
+    done = {"text": "A" * 200, "status": "completed"}
+    ok = (await publish([done] * 18 + [active, {"text": "Review", "status": "pending"}]))["result"]
+    assert not ok["isError"] and ok["content"][0]["text"] == '{"ok":true}'
+    for bad in ([], [done] * 21, [active] * 2, [{**active, "text": " "}], [{**active, "text": "x" * 201}],
+                [{"text": "A"}], [{**active, "status": "active"}], [None]):
+        assert (await publish(bad))["result"]["isError"]

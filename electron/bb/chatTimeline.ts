@@ -217,6 +217,11 @@ function searchTerm(tool: string | undefined, args: unknown) {
   }
 }
 
+export function isPlanCall(row: RawTimelineRow): boolean {
+  return row.kind === 'work' && row.workKind === 'tool' && typeof row.toolName === 'string'
+    && /^(?:mcp__skaz__|skaz[.:]|skaz__|mcp_skaz_)?skaz_plan$/u.test(row.toolName);
+}
+
 function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string } {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
   const action = name === 'tool' ? libraryAction(row.toolName, row.status === 'running') : undefined;
@@ -233,6 +238,7 @@ function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string;
 }
 
 function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: unknown, outcomes: ReadonlyMap<string, KbMessage['state']>): KbMessage | null {
+  if (isPlanCall(row)) { return null; }
   const { id, sourceSeqStart, createdAt, kind, role, text } = row;
   if (options.threadId && row.threadId !== options.threadId) { return null; }
   if (typeof id !== 'string' || typeof sourceSeqStart !== 'number' || !Number.isSafeInteger(sourceSeqStart)
