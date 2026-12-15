@@ -1,4 +1,4 @@
-import type { BbProductInteraction } from '../../frontend/src/api/bbCapabilities';
+import type { BbProductInteraction, BbWikiCard } from '../../frontend/src/api/bbCapabilities';
 import type { KbWebLink, KbWebSearchPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbBootstrap, BbSession } from './bootstrap';
 import type { BbBackend } from './backend';
@@ -54,6 +54,21 @@ function searchLink(value: unknown): Array<KbWebLink> {
   return [{ url, title: text(link?.title) ?? url, site: parsed.hostname }];
 }
 
+function wikiCard(value: unknown): BbWikiCard | null {
+  const card = record(value);
+  const action = card?.action;
+  if (action !== 'create' && action !== 'edit' && action !== 'rename' && action !== 'delete') { return null; }
+  const changes = Array.isArray(card?.changes) ? card.changes : [];
+  return { action, newTitle: text(card?.newTitle), linkingPages: typeof card?.linkingPages === 'number' ? card.linkingPages : 0,
+    more: typeof card?.more === 'number' ? card.more : 0,
+    changes: changes.slice(0, 20).flatMap((candidate): BbWikiCard['changes'] => {
+      const change = record(candidate);
+      const op = change?.op;
+      return op === 'add' || op === 'replace' || op === 'remove'
+        ? [{ op, before: text(change?.before, 2048), after: text(change?.after, 2048) }] : [];
+    }) };
+}
+
 function productRows(value: unknown): Array<BbProductInteraction> {
   const rows = record(value)?.interactions;
   if (!Array.isArray(rows)) {throw new Error('Invalid SKAZ decisions.');}
@@ -89,6 +104,8 @@ function productRows(value: unknown): Array<BbProductInteraction> {
       decisions, undoable: item.undoable === true };
     if (typeof item.auto === 'boolean') { entry.auto = item.auto; }
     if (wikiFix) { entry.wikiFix = wikiFix; }
+    const wiki = kind === 'wiki_edit' && !wikiFix ? wikiCard(item.wiki) : null;
+    if (wiki) { entry.wiki = wiki; }
     const search = kind === 'web_search' ? record(item.webSearch) : null;
     const query = text(search?.query, 16_384);
     const engine = searchEngine(search?.engine);

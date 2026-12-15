@@ -86,6 +86,25 @@ def _wiki_detail(record: PermissionRecord) -> str | None:
     return "\n".join(lines)[:16_384] or None
 
 
+def _wiki_card(record: PermissionRecord) -> dict[str, object] | None:
+    """What the decision card needs to say in words: the action, the new title, who links here."""
+    preview = record.preview
+    if record.kind not in WIKI_KINDS or isinstance(preview.get(FIX_PREVIEW_KIND), dict):
+        return None
+    raw = preview.get("changes")
+    found = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    changes: list[dict[str, object]] = []
+    for item in found[:20]:
+        before, after = (value[:2048] if isinstance(value, str) else None
+                         for value in (item.get("before"), item.get("after")))
+        changes.append({"op": item.get("op"), "before": before, "after": after})
+    new_title = preview.get("new_title")
+    linking = preview.get("linking_pages")
+    return {"action": record.kind, "newTitle": new_title if isinstance(new_title, str) else None,
+            "linkingPages": linking if isinstance(linking, int) else 0,
+            "changes": changes, "more": max(0, len(found) - 20)}
+
+
 def _wiki(record: PermissionRecord, live: bool) -> dict[str, object]:
     decisions: list[Decision] = []
     fix = record.preview.get(FIX_PREVIEW_KIND)
@@ -106,7 +125,7 @@ def _wiki(record: PermissionRecord, live: bool) -> dict[str, object]:
         "detail": _wiki_detail(record), "effect": effect,
         "status": "cancelled" if not live and record.status == "pending" else record.status,
         "decisions": decisions, "auto": record.auto,
-        "wikiFix": _fix_fields(fix),
+        "wikiFix": _fix_fields(fix), "wiki": _wiki_card(record),
         "undoable": bool(record.undo and record.applied and record.status == "allowed"),
     }
 

@@ -58,6 +58,15 @@ export interface BbSkill {
 
 export type BbProductDecision = 'allow' | 'allow_chat' | 'deny';
 
+export interface BbWikiCard {
+  action: 'create' | 'edit' | 'rename' | 'delete';
+  newTitle: string | null;
+  linkingPages: number;
+  changes: ReadonlyArray<{ op: 'add' | 'replace' | 'remove'; before: string | null; after: string | null }>;
+  /** Changes past the first twenty. */
+  more: number;
+}
+
 interface ProductRecord {
   id: string;
   title: string;
@@ -67,6 +76,7 @@ interface ProductRecord {
   undoable: boolean;
   auto?: boolean;
   wikiFix?: { before: string; after: string; reason: string };
+  wiki?: BbWikiCard;
   webSearch?: Pick<KbWebSearchPart, 'query' | 'engine' | 'searcher' | 'science' | 'browser'>
     & Partial<Pick<KbWebSearchPart, 'links'>>;
 }

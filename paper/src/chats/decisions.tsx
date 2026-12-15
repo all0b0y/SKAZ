@@ -6,6 +6,7 @@ import type {
   BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
 } from '../types'
 import { capability } from './model'
+import { WikiChange, wikiTitle, wikiVerb } from './WikiChange'
 import type { FollowUp } from './question'
 
 export type Decisions = {
@@ -77,7 +78,8 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
   item: Approval | Exclude<BbProductInteraction, Question>; chatId: string; commit: Commit; disabled: boolean
 }) {
   const native = item.kind === 'approval'
-  const title = native ? titles[item.subject] : item.title
+  const wiki = native ? undefined : item.wiki
+  const title = native ? titles[item.subject] : wiki ? wikiTitle(wiki, item.title) : item.title
   const kind = native ? ({ command: 'command', file_change: 'file', tool_use: 'tool', plan: 'plan',
     permission_grant: 'grant' } as const)[item.subject] : 'tool'
   const card = KIND[kind]
@@ -93,7 +95,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
       {fix ? <div className="ap53__diff">
         <div className="ap53__ln" data-m="del"><i aria-hidden="true">−</i><del>{fix.before}</del></div>
         <div className="ap53__ln" data-m="add"><i aria-hidden="true">+</i><ins>{fix.after}</ins></div>
-      </div> : item.detail && <div className={'perm__query ' + (command ? 'ap53__cmd' : 'ap53__tool')}>
+      </div> : !native && item.wiki ? <WikiChange card={item.wiki} title={item.title}/> : item.detail && <div className={'perm__query ' + (command ? 'ap53__cmd' : 'ap53__tool')}>
         {command && <span className="ap53__ps" aria-hidden="true">$</span>}<span style={{ whiteSpace: 'pre-wrap' }}>{item.detail}</span>
       </div>}
       {!native && item.webSearch?.query && item.webSearch.query !== item.detail && <div className="perm__query">{item.webSearch.query}</div>}
@@ -115,7 +117,7 @@ function ApprovalCard({ item, chatId, commit, disabled }: {
         const [value, label, style, key] = row
         return <button type="button" key={d} disabled={disabled} onClick={choose} className={'btn ' + style + ' sm'}
           data-act="perm" data-v={value} data-decision={action}>
-          {label}{key && <kbd>{key}</kbd>}
+          {action === 'once' && wiki ? wikiVerb[wiki.action] : label}{key && <kbd>{key}</kbd>}
         </button>
       })}
     </div>

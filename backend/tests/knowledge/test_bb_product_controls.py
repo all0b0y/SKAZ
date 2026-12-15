@@ -74,6 +74,8 @@ async def test_bb_wiki_product_gate_and_undo(client: httpx.AsyncClient, kb_app: 
         record = await _pending(client, product, "wiki_edit")
         record_id = record["id"]
         assert "A sample explanation." in record["detail"]
+        assert record["wiki"] == {"action": "create", "newTitle": None, "linkingPages": 0, "more": 0, "changes": [
+            {"op": "add", "before": None, "after": "A sample explanation."}]}
         assert record["effect"] is None
         assert (await client.post(f"{other_product}/{record_id}/decide", headers=MAIN, json={
             "decision": "allow",

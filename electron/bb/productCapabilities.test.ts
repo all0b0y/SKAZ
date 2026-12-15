@@ -29,6 +29,22 @@ function fixture() {
   return { call: createProductBbCapabilities({ bootstrap: { getSession }, backend: { request } }), post, request, getSession };
 }
 
+describe('BB wiki cards', () => {
+  it('carries the action, the new title and the links, and drops what a card cannot show', async () => {
+    const { call, request } = fixture();
+    const wiki = { action: 'rename', newTitle: 'Цикл Карно и КПД', linkingPages: 2, more: 0, private: 'do not show',
+      changes: [{ op: 'add', before: null, after: 'Text' }, { op: 'grant', before: null, after: 'x' }] };
+    const read = request.getMockImplementation()!;
+    request.mockImplementation(async (method: string, path: string, body?: unknown) => path.endsWith('/bindings/' + chatId) ? read(method, path, body)
+      : { interactions: [{ id: interactionId, title: 'Цикл Карно', kind: 'wiki_edit', status: 'pending', decisions: ['allow', 'deny'], wiki }] });
+    const response = await call({ op: 'product.list', chatId });
+    expect(response).toMatchObject({ interactions: [{ wiki: { action: 'rename', newTitle: 'Цикл Карно и КПД', linkingPages: 2,
+      changes: [{ op: 'add', before: null, after: 'Text' }] } }] });
+    expect(JSON.stringify(response)).not.toContain('do not show');
+    expect(JSON.stringify(response)).not.toContain('grant');
+  });
+});
+
 describe('BB product questions', () => {
   it('projects a late question with no approval or undo authority', async () => {
     const { call } = fixture();
