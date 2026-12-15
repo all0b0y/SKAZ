@@ -10,6 +10,7 @@ The agent writes plain Markdown plus:
 * a fenced block ```` ```skaz-connection ```` holding JSON;
 * a fenced answer block ```` ```skaz-block ```` holding JSON (P1): its opening is reported at once
   (``BlockStart``: the chat shows a placeholder while it streams), its data when it closes.
+  Objects in JSON or unlabelled fences keep their original Markdown until validation succeeds.
 
 Text arrives in arbitrary deltas, so the parser holds back only what could
 still become a token or a fence opener, and releases everything else at once.
@@ -24,11 +25,14 @@ from typing import Literal
 OPEN, CLOSE = "⟦", "⟧"
 FENCE_INFO = "skaz-connection"
 BLOCK_FENCE_INFO = "skaz-block"
-FENCE_OPENERS = ("```" + FENCE_INFO, "```" + BLOCK_FENCE_INFO)
 MAX_TOKEN_CHARS = 1200
 MAX_FENCE_CHARS = 20_000
-_FENCE_OPEN = re.compile(r"^[ \t]{0,3}```(skaz-connection|skaz-block)[ \t]*\n", re.MULTILINE)
-_FENCE_CLOSE = re.compile(r"^[ \t]{0,3}```[ \t]*$", re.MULTILINE)
+_LIST_MARKER = r"(?:[-+*]|[0-9]{1,9}[.)])"
+_FENCE_PREFIX = rf"[ \t]{{0,12}}(?:{_LIST_MARKER}[ \t]{{1,4}})?"
+_FENCE_OPEN = re.compile(rf"^{_FENCE_PREFIX}(`{{3,}})([^`\r\n]*)\r?\n", re.MULTILINE)
+_FENCE_TAIL = re.compile(_FENCE_PREFIX + r"(?:[-+*]|[0-9]{1,9}[.)]?|`{1,2}|`{3,}[^`\n]*)?")
+_FENCE_CLOSE = re.compile(r"^[ \t]{0,12}`{3,}[ \t]*\r?$", re.MULTILINE)
+_Fence = Literal["connection", "block", "possible", "candidate", "code"]
 _MATERIAL = re.compile(r"(mat-[A-Za-z0-9-]{1,80}):(?:seg-)?([1-9]\d{0,8})(?:\|(.*))?", re.DOTALL)
 _PAGE = re.compile(r"(pg-[A-Za-z0-9-]{1,80})(?:#(c-[A-Za-z0-9-]{1,120}))?")
 _FRAME = re.compile(r"vis-[A-Za-z0-9-]{1,192}")
@@ -87,6 +91,7 @@ class BlockData:
 
     payload: str
     cut: Cut = ""
+    fallback: str | None = None  # A tentative block stays code on any validation failure.
 
 
 Output = (KnowledgeOut | TextOut | CiteToken | WebCiteToken | PageToken | FrameToken | ConnectionOut
@@ -128,9 +133,9 @@ class StreamParser:
         self._buffer = ""
         #: Whether ``_buffer`` starts at the beginning of a line (fences open only there).
         self._line_start = True
-        self._in_fence = False
-        #: The info string of the open fence (``skaz-connection`` or ``skaz-block``).
-        self._fence = FENCE_INFO
+        self._fence: _Fence | None = None
+        self._opening = ""
+        self._close = _FENCE_CLOSE
 
     def feed(self, text: str) -> list[Output]:
         self._buffer += text
@@ -148,11 +153,11 @@ class StreamParser:
             if produced is None:
                 break
             out.extend(produced)
-        if self._in_fence:
-            out.append(self._fenced(self._buffer, "unfinished"))  # resolved as a failed connection / block
+        if self._fence and self._fence != "code":
+            out.append(self._fenced(self._buffer, "unfinished"))
         elif self._buffer:
             out.append(TextOut(self._buffer.replace(OPEN, "")))
-        self._buffer, self._in_fence = "", False
+        self._buffer, self._fence = "", None
         return [item for item in out if not (isinstance(item, TextOut) and not item.text)]
 
     # -- one step ---------------------------------------------------------------
@@ -170,18 +175,34 @@ class StreamParser:
     def _step(self, *, final: bool) -> list[Output] | None:
         if not self._buffer:
             return None
-        if self._in_fence:
+        if self._fence and self._fence != "code":
             return self._fence_step(final=final)
-        fence = self._fence_start()
+        fence = self._fence_start(final=final)
         token_at = self._buffer.find(OPEN)
         if fence is not None and (token_at < 0 or fence.start() <= token_at):
+            if self._fence == "code":
+                self._fence = None
+                return self._emit_text(self._consume(fence.end() + 1))
             before = self._consume(fence.start())
-            self._consume(fence.end() - fence.start())
-            self._in_fence = True
-            self._fence = fence.group(1)
+            self._opening = self._consume(fence.end() - fence.start())
+            ticks, info = fence.groups()
+            # An ordinary code fence's closing line must not open an unlabelled JSON fence.
+            self._close = (_FENCE_CLOSE if len(ticks) == 3 else
+                           re.compile(r"^[ \t]{0,12}" + ticks + r"`*[ \t]*\r?$", re.MULTILINE))
             self._line_start = True
-            opened: list[Output] = [BlockStart()] if self._fence == BLOCK_FENCE_INFO else []
-            return (self._emit_text(before) + opened) or [TextOut("")]
+            opened = self._emit_text(before)
+            label = info.strip().lower()
+            if label == BLOCK_FENCE_INFO:
+                self._fence = "block"
+                opened.append(BlockStart())
+            elif label == FENCE_INFO:
+                self._fence = "connection"
+            elif label in ("", "json"):
+                self._fence = "possible"
+            else:
+                self._fence = "code"
+                opened.append(TextOut(self._opening))
+            return opened
         if token_at >= 0:
             if token_at > 0:
                 return self._emit_text(self._consume(token_at))
@@ -217,7 +238,10 @@ class StreamParser:
             self._consume(1)
         return [TextOut("")]
 
-    def _fence_start(self) -> re.Match[str] | None:
+    def _fence_start(self, *, final: bool) -> re.Match[str] | None:
+        if self._fence == "code":
+            close = self._close.search(self._buffer, 0 if self._line_start else 1)
+            return close if close and (final or close.end() < len(self._buffer)) else None
         for match in _FENCE_OPEN.finditer(self._buffer):
             if match.start() > 0 or self._line_start:
                 return match
@@ -229,28 +253,39 @@ class StreamParser:
         if newline < 0 and not self._line_start:
             return 0
         tail = self._buffer[newline + 1:]
-        stripped = tail.lstrip(" \t")
-        if len(tail) - len(stripped) > 3:
-            return 0
-        if any(opener.startswith(stripped) or stripped.startswith(opener) for opener in FENCE_OPENERS):
-            return len(tail)
-        return 0
+        return len(tail) if _FENCE_TAIL.fullmatch(tail) else 0
 
     def _fence_step(self, *, final: bool) -> list[Output] | None:
-        close = _FENCE_CLOSE.search(self._buffer)
+        if self._fence == "possible":
+            body = self._buffer.lstrip()
+            if not body and len(self._buffer) <= MAX_FENCE_CHARS:
+                return None
+            if body.startswith("{"):
+                self._fence = "candidate"
+                return [BlockStart()]
+            self._fence = "code"
+            return [TextOut(self._opening)]
+        close = self._close.search(self._buffer, 0 if self._line_start else 1)
         if close is None or (close.end() == len(self._buffer) and not final):
             if len(self._buffer) > MAX_FENCE_CHARS:
                 payload, self._buffer = self._buffer, ""
-                self._in_fence = False
-                return [self._fenced(payload, "too_long")]  # resolved as a failed connection / block
+                output = self._fenced(payload, "too_long")
+                self._fence = "code"
+                self._line_start = payload.endswith("\n")
+                return [output]
             return None  # wait for the closing fence; ``finish`` reports an unterminated block
         payload = self._consume(close.start())
-        self._consume(close.end() - close.start())
-        if self._buffer.startswith("\n"):
-            self._consume(1)
-        self._in_fence = False
+        closing = self._consume(close.end() - close.start() + 1)
+        output = self._fenced(payload, "too_long" if len(payload) > MAX_FENCE_CHARS else "", closing)
+        self._fence = None
         self._line_start = True
-        return [self._fenced(payload)]
+        return [output]
 
-    def _fenced(self, payload: str, cut: Cut = "") -> ConnectionOut | BlockData:
-        return BlockData(payload, cut) if self._fence == BLOCK_FENCE_INFO else ConnectionOut(payload)
+    def _fenced(self, payload: str, cut: Cut = "", closing: str = "") -> ConnectionOut | BlockData | TextOut:
+        if self._fence == "connection":
+            return ConnectionOut(payload)
+        if self._fence == "block":
+            return BlockData(payload, cut)
+        if self._fence == "candidate":
+            return BlockData(payload, cut, self._opening + payload + closing)
+        return TextOut(self._opening + payload + closing)

@@ -471,6 +471,7 @@ function startDesktop(): void {
   });
   setChatTimingSink(recordTimings);
   bbFeatures = startBbFeatures({
+    warn: message => manager.getLog().write('WARNING', 'bb', message),
     consumeTarget: (chosen) => exportTarget.consume(chosen),
     bootstrap: bbBootstrap, backend: bbBackend, profileDirectory: app.getPath('userData'),
     invalidate: (chatId, text, changes) => {

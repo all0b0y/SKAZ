@@ -30,8 +30,8 @@ from ..markdown.text import quote_in_fragment
 from ..service import KnowledgeService
 from ..sources.card_window import is_stored_card, open_card
 from ..store.records import MaterialRecord
-from .model import Part
-from .parsing import CiteToken, PageToken, WebCiteToken, parse_token
+from .model import Part, TextPart
+from .parsing import BlockData, CiteToken, PageToken, WebCiteToken, parse_token
 from .resolve import Resolver
 
 _WEB_PREFIX = "w:"
@@ -176,6 +176,13 @@ class AnswerBlocks:
     def __init__(self, kb: KnowledgeService, resolver: Resolver, chat_id: str) -> None:
         self.resolver = resolver
         self.web = ChatWebResults(kb, chat_id)
+
+    def from_fence(self, output: BlockData, block_id: str) -> BlockPart | TextPart:
+        """Only promote an ordinary code fence when the actual block and source checks pass."""
+        part = self.resolve(output.payload, block_id, output.cut)
+        if output.fallback is not None and part.state != "ready":
+            return TextPart(output.fallback)
+        return part
 
     def resolve(self, payload: str, block_id: str, cut: str = "") -> BlockPart:
         """``cut``: the fence never closed (``unfinished``) or ran too long (``too_long``)."""

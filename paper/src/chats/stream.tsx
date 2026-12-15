@@ -1,4 +1,5 @@
 import { isPageHidden } from '../shared/visibility';
+import { diagramFence } from '../shared/diagramHeader'
 import { useLayoutEffect, useRef } from 'react'
 import { mark } from '../core'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText } from '../types'
@@ -125,6 +126,38 @@ export class LiveText {
   }
 }
 
+// Only mask candidates during the stream. The final projection validates the
+// entire object and restores ordinary JSON examples that are not SKAZ blocks.
+function preview(value: string): string {
+  if (!value.includes('```')) {return value}
+  const lines = value.split('\n')
+  const shown: Array<string> = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? ''
+    const open = /^[ \t]{0,12}(?:(?:[-+*]|\d{1,9}[.)])[ \t]{1,4})?(`{3,})([^`]*)$/u.exec(line)
+    if (!open) {shown.push(line); continue}
+    const fence = open[1] ?? '```'
+    const label = open[2]?.trim().toLowerCase()
+    let end = i + 1
+    let first = ''
+    while (end < lines.length) {
+      const body = lines[end]?.trim()
+      if (body?.startsWith(fence) && /^`+$/u.test(body)) {break}
+      if (!first && body) {first = body}
+      end++
+    }
+    if (diagramFence(label, first)) {
+      shown.push('Preparing diagram…')
+    } else if (label === 'skaz-block' || ((!label || label === 'json') && first.startsWith('{'))) {
+      shown.push('Preparing block…')
+    } else {
+      shown.push(...lines.slice(i, end + 1))
+    }
+    i = end
+  }
+  return shown.join('\n')
+}
+
 export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?: BbChatMessage; stopped: boolean }) {
   const sink = useRef<HTMLSpanElement>(null)
   const caret = useRef<HTMLSpanElement>(null)
@@ -146,6 +179,8 @@ export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?
     const { parts } = projection.current
     if (cursor) {cursor.hidden = parts.size === 0}
     function extend(node: Text, value: string) {
+      if (node.data === value) {return}
+      if (!value.startsWith(node.data)) {node.data = value; return}
       const offset = node.length
       if (value.length <= offset) {return}
       // BB already supplied the cumulative string. Setting data keeps the
@@ -153,7 +188,8 @@ export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?
       if (window.getSelection()?.isCollapsed === false) {node.appendData(value.slice(offset))}
       else {node.data = value}
     }
-    function add(id: string, value: string) {
+    function add(id: string, raw: string) {
+      const value = stopped ? raw : preview(raw)
       const previous = parts.get(id)
       if (previous) {extend(previous, value); return}
       const row = document.createTextNode(value)
@@ -182,13 +218,11 @@ export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?
         }
         // Completed items may contain corrections. Earlier cumulative deltas
         // never truncate an already newer, authorized timeline fragment.
-        if (item.completedSeq !== undefined) {
-          if (node.data !== item.text) {node.data = item.text}
-        } else {extend(node, item.text)}
+        extend(node, stopped ? item.text : preview(item.text))
       }
       return true
     })
-  }, [answer, bus])
+  }, [answer, bus, stopped])
   return <div className={'kb-md' + (stopped ? '' : ' is-streaming tx-live')} style={{ whiteSpace: 'pre-wrap' }}>
     <span ref={sink} className="has-on" />{!stopped && <span ref={caret} className="tx-caret has-on" aria-hidden="true" />}
   </div>

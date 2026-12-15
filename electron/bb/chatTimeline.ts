@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
@@ -8,6 +9,7 @@ export interface BbSourceRef { material_id: string; seg: number }
 export interface BbAnswerInput { id: string; text: string; aliases?: Array<string> }
 export interface BbAnswerPresentation { id: string; parts: Array<KbMessagePart>; savedPageId: string | null }
 interface ProjectionOptions {
+  warn?: (message: string) => void;
   engine: KbMessage['engine'];
   model: string | null;
   live: boolean;
@@ -243,16 +245,33 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
 
 interface ProjectedRow { row: RawTimelineRow; message: KbMessage }
 
+// BB emits opaque SDK row keys, including punctuation that is invalid in the
+// backend MessageId. Preserve the native key for selection, grouping and retry.
+export function presentationId(id: string) {
+  if (/^[a-zA-Z0-9_.:-]{1,200}$/u.test(id) && !id.startsWith('bb-key:')) { return id; }
+  return 'bb-key:' + createHash('sha256').update(id).digest('hex');
+}
+
 async function presentCompleted(
   entries: Array<ProjectedRow>, project: NonNullable<ProjectionOptions['resolveAnswerParts']>,
+  warn?: ProjectionOptions['warn'],
 ): Promise<void> {
   let batch: Array<BbAnswerInput> = [];
   let characters = 0;
-  const byId = new Map(entries.map(({ message }) => [message.id, message]));
+  const byId = new Map<string, KbMessage>();
   const apply = async () => {
     if (!batch.length) { return; }
     const asked = new Set(batch.map(({ id }) => id));
-    const projected = await project(batch).catch((): Array<BbAnswerPresentation> => []);
+    let projected: ReadonlyArray<BbAnswerPresentation> = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        projected = await project(batch);
+        break;
+      } catch {
+        // The exception can contain the whole chat or a backend request URL.
+        warn?.(attempt ? 'Answer projection failed twice. Showing original text.' : 'Answer projection failed. Retrying once.');
+      }
+    }
     for (const presentation of projected) {
       const message = asked.has(presentation.id) ? byId.get(presentation.id) : undefined;
       if (message) {
@@ -262,6 +281,7 @@ async function presentCompleted(
       }
     }
     batch = [];
+    byId.clear();
     characters = 0;
   };
   for (const { row, message } of entries) {
@@ -269,8 +289,10 @@ async function presentCompleted(
     const part = message.parts[0];
     if (part?.type !== 'text' || !part.text.trim() || part.text.length > 200_000) { continue; }
     if (batch.length >= 64 || characters + part.text.length > 1_000_000) { await apply(); }
-    const aliases = typeof row.turnId === 'string' ? [assistantMessageId(row.turnId)] : undefined;
-    batch.push({ id: message.id, text: part.text, aliases });
+    const id = presentationId(message.id);
+    byId.set(id, message);
+    const aliases = typeof row.turnId === 'string' ? [presentationId(assistantMessageId(row.turnId))] : undefined;
+    batch.push({ id, text: part.text, aliases });
     characters += part.text.length;
   }
   await apply();
@@ -325,7 +347,7 @@ export async function projectChatRows(rows: Array<unknown>, options: ProjectionO
     const projected = message(row, options, liveTurnId, outcomes);
     return projected ? [{ row, message: projected }] : [];
   });
-  if (options.resolveAnswerParts) { await presentCompleted(entries, options.resolveAnswerParts); }
+  if (options.resolveAnswerParts) { await presentCompleted(entries, options.resolveAnswerParts, options.warn); }
   const messages = entries.map((entry) => entry.message);
   const sourcesByPart = new Map<KbMessagePart, Array<CitationMatch>>();
   const unique = new Map<string, BbSourceRef>();

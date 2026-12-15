@@ -1,7 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { projectChatRows } from './chatTimeline';
 
 const row = { turnId: 'turn-1', sourceSeqStart: 2, sourceSeqEnd: 3, createdAt: 1000 };
+
+it.each([true, false])('retries a projection once without logging answer data (recovered %s)', async recovered => {
+  const warn = vi.fn();
+  const text = 'private example';
+  const project = vi.fn().mockRejectedValueOnce(new Error(text));
+  if (recovered) { project.mockResolvedValueOnce([{ id: 'a', parts: [{type:'knowledge'}], savedPageId: null }]); }
+  else { project.mockRejectedValueOnce(new Error(text)); }
+  const messages = await projectChatRows([{...row, id:'a', kind:'conversation', role:'assistant', text}],
+    { engine:'codex', model:null, live:false, resolveSources:async () => [], resolveAnswerParts: project, warn });
+  expect(project).toHaveBeenCalledTimes(2);
+  expect(project.mock.calls[1]).toEqual(project.mock.calls[0]);
+  expect(warn).toHaveBeenCalledTimes(recovered ? 1 : 2);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(text);
+  expect(messages[0]?.parts).toEqual(recovered ? [{type:'knowledge'}] : [{type:'text',text}]);
+});
 
 describe('BB timeline', () => {
   it('distinguishes a native web request from the SKAZ permission flow, exposing only the queries', async () => {
@@ -83,6 +98,23 @@ describe('BB timeline', () => {
       expect(messages[0]?.parts).toEqual([{ type: 'text', text: 'Original question' }]);
     }
   });
+});
+
+it('projects opaque SDK fragment keys through the bounded message id contract, preserving native identities', async () => {
+  const native = ['sdk|text:one', 'sdk|text:two', 'x'.repeat(201)];
+  const messages = await projectChatRows(native.map((id, i) => ({
+    ...row, id, kind:'conversation', role:'assistant', text:'Example ' + i,
+  })), {
+    engine:'codex', model:null, live:false, resolveSources:async () => [],
+    async resolveAnswerParts(answers) {
+      if (answers.some(a => !/^[a-zA-Z0-9_.:-]{1,200}$/u.test(a.id))) { throw new Error('422'); }
+      return answers.map((a, i) => ({ id:a.id, parts:[{type:'text' as const, text:'Processed ' + i}],
+        savedPageId:a.aliases?.includes('bb-turn:turn-1') ? 'pg-example' : null })).reverse();
+    },
+  });
+  expect(messages[0]?.parts).toEqual(native.map((_, i) => ({type:'text',text:'Processed ' + i})));
+  expect(messages[0]?.saved_page_id).toBe('pg-example');
+  expect(messages[0]?.bbAssistant?.fragments.map(f => f.id)).toEqual(native);
 });
 
 it('projects only completed SDK assistant text and restores its saved page', async () => {

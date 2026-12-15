@@ -1,7 +1,8 @@
 import { parser, GFM } from '@lezer/markdown';
-import { createElement, Fragment } from 'react';
+import { createElement, Fragment, lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { mathematical } from './markdown';
+import { diagramFence } from './diagramHeader';
 
 const gfm = parser.configure(GFM);
 type Node = ReturnType<typeof gfm.parse>['topNode'];
@@ -12,7 +13,9 @@ const tags = new Map(Object.entries({
   ATXHeading5:'h5', ATXHeading6:'h6', SetextHeading1:'h1', SetextHeading2:'h2',
 }));
 const leaveOut = /^(?:EmphasisMark|StrikethroughMark|ListMark|QuoteMark|HeaderMark|LinkMark|LinkTitle|CodeMark|CodeInfo|TableDelimiter)$/;
-export default function Rich({text,inline}:{text:string;inline:boolean}) {
+const Diagram = lazy(async () => ({ default: (await import('./diagram')).Diagram }));
+
+export default function Rich({text,inline,chatId}:{text:string;inline:boolean;chatId?:string}) {
   const root = gfm.parse(text).topNode;
   const raw = (node:Node) => text.slice(node.from,node.to);
   function content(node:Node, depth:number):ReactNode {
@@ -40,7 +43,14 @@ export default function Rich({text,inline}:{text:string;inline:boolean}) {
     if (name==='HorizontalRule') {return <hr/>;}
     if (name==='InlineCode') {return <code>{raw(node).replaceAll(/^\u0060+|\u0060+$/g,'')}</code>;}
     if (name==='CodeBlock'||name==='FencedCode') {
-      return <pre><code>{node.getChildren('CodeText').map(raw).join('\n')}</code></pre>;
+      const source = node.getChildren('CodeText').map(raw).join('\n');
+      if (!inline && name==='FencedCode' && node.getChildren('CodeMark').length >= 2) {
+        const info = node.getChild('CodeInfo');
+        if (diagramFence(info ? raw(info) : undefined, source)) {
+          return <Suspense fallback={null}><Diagram source={source} chatId={chatId}/></Suspense>;
+        }
+      }
+      return <pre><code>{source}</code></pre>;
     }
     if (name==='Link' || name==='Autolink' || name==='URL') {
       const url = node.getChild('URL');

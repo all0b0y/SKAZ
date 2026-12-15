@@ -27,10 +27,6 @@ def project_answer(reader: MaterialReader, scope: SourceScope | None, chat_id: s
     for output in (*parser.feed(text), *parser.finish()):
         part: Part | None = None
         if isinstance(output, TextOut):
-            previous = parts[-1] if parts else None
-            if isinstance(previous, TextPart):
-                parts[-1] = TextPart(previous.text + output.text)
-                continue
             part = TextPart(output.text)
         elif isinstance(output, CiteToken):
             part = resolver.cite(output)
@@ -44,8 +40,11 @@ def project_answer(reader: MaterialReader, scope: SourceScope | None, chat_id: s
         elif isinstance(output, ConnectionOut):
             part = resolver.connection(output.payload)
         elif isinstance(output, BlockData):
-            ordinal += 1
-            part = blocks.resolve(output.payload, f"blk-bb-{ordinal}", output.cut)
-        if part is not None:
+            part = blocks.from_fence(output, f"blk-bb-{ordinal + 1}")
+            if not isinstance(part, TextPart):
+                ordinal += 1
+        if isinstance(part, TextPart) and parts and isinstance(parts[-1], TextPart):
+            parts[-1] = TextPart(parts[-1].text + part.text)
+        elif part is not None:
             parts.append(part)
     return tuple(parts)

@@ -20,6 +20,21 @@ function page(messages: Array<KbMessage>, earlier: boolean): BbChatResponse {
 }
 
 describe('saving an answer reads and verifies its own SDK history', () => {
+  it('uses bounded projection keys when saving a block with opaque native fragments', async () => {
+    const answer = { ...message('bb-turn:answer', 2, 'assistant', '```skaz-block\n{}\n```'), bbAssistant: {
+      turnId:'answer', beforePartial:false, fragments:[{id:'sdk|one', sourceSeqStart:2,sourceSeqEnd:2,partStart:0,partEnd:1}],
+    } };
+    const dispatch = vi.fn(async () => page([message('sdk|question', 1, 'user', 'Question'), answer], false));
+    const request = vi.fn().mockResolvedValueOnce(binding).mockResolvedValueOnce({id:'page'});
+    await bbChatContent({op:'saveAnswer',chatId:'chat',messageId:'bb-turn:answer'}, dispatch,{ request },{getSession:()=>session});
+    const safe = expect.stringMatching(/^[a-zA-Z0-9_.:-]{1,200}$/u);
+    expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/save-answer', expect.objectContaining({
+      message_id:'bb-turn:answer', aliases:[safe], messages:[
+        expect.objectContaining({message_id:safe}), expect.objectContaining({reply_to:safe}),
+      ],
+    }));
+  });
+
   it('passes only a wiki page id and the verified answer for an existing page', async () => {
     const input = {op:'saveAnswer',chatId:'chat',messageId:'a',pageId:'pg-choice'} as const;
     expect(isBbChatRequest(input)).toBe(true);

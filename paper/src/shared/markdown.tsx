@@ -61,9 +61,13 @@ export function mathematical(text:string): ReactNode {
 }
 
 const Rich = lazy(()=>import('./rich'));
-const Body = memo(function Body({text,inline}:{text:string;inline:boolean}) {
+const Body = memo(function Body({text,inline,chatId}:{text:string;inline:boolean;chatId?:string}) {
   if (!/[*_~\u0060[#<>|]|^[-+>]\s|^\d+[.)]\s|\\[([]|\n/m.test(text)) {return <>{mathematical(text)}</>;}
-  return <Suspense fallback={text}><Rich text={text} inline={inline}/></Suspense>;
+  return <Suspense fallback={/(?:\u0060{3}|~{3})/.test(text) ? null : text}>
+    <Rich text={text} inline={inline} chatId={chatId}/>
+  </Suspense>;
 });
 export const Inline = memo(function Inline({text}:{text:string}) {return <Body text={text} inline/>;});
-export const Markdown = memo(function Markdown({text,className=''}:{text:string;className?:string}) {return <div className={('kb-md '+className).trim()}><Body text={text} inline={false}/></div>;});
+export const Markdown = memo(function Markdown({text,className='',chatId}:{text:string;className?:string;chatId?:string}) {
+  return <div className={('kb-md '+className).trim()}><Body text={text} inline={false} chatId={chatId}/></div>;
+});

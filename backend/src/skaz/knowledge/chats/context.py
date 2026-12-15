@@ -101,6 +101,14 @@ result after SKAZ renders its markers. Attach a supplied citation token to each 
 and stop once the request is satisfied. Send the finished answer.
 </reply_check>"""
 
+_BLOCK_CHOICES = """\
+- "A vs B", similarities/differences, same criteria across options -> compare, not a Markdown table.
+- "What is X?" with an explanation/example -> definition; several distinct concepts -> concept_cards.
+- "How do I...?", an ordered procedure -> steps; "Why did this happen?", a causal explanation -> cause_chain.
+- Events over time -> timeline; parts/levels -> hierarchy; a term list -> glossary.
+- Trade-offs -> pros_cons; choosing an option -> verdict; conflicting sources -> disagreement.
+- Quantities -> key_numbers; comparable measured series -> chart; recorded commitments -> action_items."""
+
 INSTRUCTIONS = """\
 <role>
 You are the assistant inside SKAZ, a personal knowledge library. Help with the user's materials and \
@@ -319,12 +327,7 @@ Answer blocks: SKAZ draws ready-made blocks from your data — for lists of fact
 not a flowchart or any other diagram). Use a \
 block when the user asks for one. Default to the matching ready-made block for these intents, \
 even if the user did not say "make a block":
-- "A vs B", similarities/differences, same criteria across options -> compare, not a Markdown table.
-- "What is X?" with an explanation/example -> definition; several distinct concepts -> concept_cards.
-- "How do I...?", an ordered procedure -> steps; "Why did this happen?", a causal explanation -> cause_chain.
-- Events over time -> timeline; parts/levels -> hierarchy; a term list -> glossary.
-- Trade-offs -> pros_cons; choosing an option -> verdict; conflicting sources -> disagreement.
-- Quantities -> key_numbers; comparable measured series -> chart; recorded commitments -> action_items.
+{block_choices}
 Use only facts actually supported by the chosen basis; never invent steps, dates, owners, values or \
 quotes to fill a block. Choose one useful block before drafting; add concise prose for reasoning \
 and transitions, not a duplicate of every cell. Ordinary short answers, greetings, code and requests \
@@ -352,8 +355,8 @@ _LANGUAGE_HINT = "; when it is unclear, use the user's wiki language ({code})"
 
 BB_REPLY_CHECK = """\
 <reply_check>
-Answer only the latest user message. Respect its exact output form; return exact \
-values/JSON raw without fences. \
+Answer only the latest user message. Respect its exact output form. Return JSON without fences only \
+when explicitly requested as data. Always fence answer blocks with ```skaz-block. \
 Attach citation tokens (⟦m:id:seg|quote⟧, ⟦p:page_id⟧, ⟦w:id⟧) to source-based claims, or \
 begin with ⟦knowledge⟧ \
 for own-knowledge answers. Stop once the request is satisfied.
@@ -473,9 +476,8 @@ _BB_EVIDENCE_AND_DELIVERY = """\
 <evidence_and_delivery>
 Complete the latest user request directly when supplied input suffices. Report an external outcome (a wiki \
 change, a page read) only after a tool result shows it. Preserve literal values and case; verify \
-multi-step calculations with consistent units. Follow the user's requested format — for an \
-exact value or raw \
-JSON/payload, emit it usable as-is with no introduction, code fence, or closing comment.
+multi-step calculations with consistent units. Follow the user's requested format. Return exact values \
+without commentary. Only return unfenced JSON when the user explicitly requests JSON as data.
 Evidence & citation markers (put right after the supported sentence; never invent an id):
 - Library fragment: attach its supplied token or ⟦m:<material_id>:<seg>|<exact verbatim \
 quote >= {min_quote} chars>⟧ \
@@ -514,6 +516,10 @@ Answer blocks (```skaz-block): use when asked or for structured comparisons/list
 short answers, greetings, code, and plain-text requests plain (<= 3 \
 blocks/answer). MUST call skaz_answer_blocks with the block name(s) before writing any ```skaz-block not yet \
 fetched in this chat. Cite items without brackets (m:<id>:<seg>|<quote>, p:<page_id>) or basis="agent".
+Choose a matching block for these questions:
+{block_choices}
+Example with fictitious ids. Replace all text and citations, never copy these ids.
+{block_example}
 </formatting_and_visuals>"""
 
 
@@ -554,7 +560,8 @@ def bb_instructions(
         sections.append(_BB_ME)
     sections.extend((
         _BB_EVIDENCE_AND_DELIVERY.format(min_quote=MIN_QUOTE_CHARS),
-        _BB_VISUALS.replace("{blocks}", ", ".join(BLOCKS)),
+        _BB_VISUALS.replace("{blocks}", ", ".join(BLOCKS)).replace("{block_choices}", _BLOCK_CHOICES)
+        .replace("{block_example}", example_fence(BLOCKS["definition"])),
         f"<time_window>\n{TIME_WINDOW_RULES}\n</time_window>",
         f"<language>\nAnswer in the language of the user's question{hint}. Be concise and "
         "concrete.\n</language>",
@@ -567,6 +574,7 @@ def instructions(wiki_language: str | None, skills: Sequence[SkazSkill] = ()) ->
     hint = _LANGUAGE_HINT.format(code=escape(wiki_language, quote=False)) if wiki_language else ""
     rules = (INSTRUCTIONS.replace("{language}", hint).replace("{min_quote}", str(MIN_QUOTE_CHARS))
              .replace("{blocks}", block_index())
+             .replace("{block_choices}", _BLOCK_CHOICES)
              .replace("{block_examples}", "\n\n".join(
                  example_fence(BLOCKS[name]) for name in ("compare", "definition", "steps"))))
     return with_skills(rules, skills)

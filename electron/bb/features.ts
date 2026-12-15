@@ -14,6 +14,7 @@ import { createProductBbCapabilities } from './productCapabilities';
 import { createBbProviders } from './providers';
 
 interface FeatureOptions {
+  warn?: (message: string) => void;
   bootstrap: BbBootstrap;
   backend: BbBackend;
   profileDirectory: string;
@@ -22,9 +23,9 @@ interface FeatureOptions {
   consumeTarget: (path: string) => Promise<boolean>;
 }
 
-export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget }: FeatureOptions) {
+export function startBbFeatures({ bootstrap, backend, profileDirectory, expectedId, invalidate, consumeTarget, warn }: FeatureOptions) {
   const chats = createProductBbChatService({
-    bootstrap, backend, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
+    bootstrap, backend, warn, journalPath: path.join(profileDirectory, 'bb-chat-outbox.sqlite'),
   });
   const capabilities = createProductBbCapabilities({ bootstrap, backend });
   const providers = createBbProviders({

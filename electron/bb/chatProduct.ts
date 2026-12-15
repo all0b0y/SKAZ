@@ -19,6 +19,7 @@ import { keepSkazMcpInstructions, removeSkazMcpGrant, skazMcpGrantChange, writeS
 import type { SkazMcpGrant } from './grants';
 
 interface ProductChatOptions {
+  warn?: (message: string) => void;
   bootstrap: { getSession(): BbSession | undefined };
   backend: BbBackend;
   journalPath: string;
@@ -280,7 +281,7 @@ export function createProductBbChatService(options: ProductChatOptions) {
       }
     },
   };
-  const service = createBbChatService({ bindings, outbox: ledger, getSession() {
+  const service = createBbChatService({ bindings, outbox: ledger, warn: options.warn, getSession() {
     const session = bootstrap.getSession();
     if (!session) { return undefined; }
     if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }

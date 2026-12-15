@@ -197,7 +197,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       case 'text':
         if (/\n/.test(part.text)) {
           flush()
-          body.push(<Markdown key={index} text={part.text} />)
+          body.push(<Markdown key={index} text={part.text} chatId={writable ? chatId : undefined} />)
         } else {inline.push(<Inline text={part.text} key={index} />)}
         break
       case 'cite':
@@ -212,7 +212,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         break
       case 'connection':
         flush()
-        body.push(<Markdown key={index} text={part.inference} />)
+        body.push(<Markdown key={index} text={part.inference} chatId={writable ? chatId : undefined} />)
         break
       case 'answer_block':
         flush()

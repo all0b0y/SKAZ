@@ -1920,14 +1920,19 @@ class ChatService:
         pending = next((part for part in reversed(run.message.parts)
                         if isinstance(part, BlockPart) and part.state == "drawing"), None)
         block_id = pending.block_id if pending is not None else new_id("blk")
-        part = await disk_call(AnswerBlocks(self.kb, resolver, run.chat_id).resolve, output.payload, block_id,
-                               output.cut)
+        part = await disk_call(AnswerBlocks(self.kb, resolver, run.chat_id).from_fence, output, block_id)
         if pending is None:
             self._add_part(run, part)
         else:
             run.message = run.message.with_parts([part if item is pending else item
                                                   for item in run.message.parts])
-            self._feed(run.chat_id).emit("part_update", run.message.id, part=part)
+            if isinstance(part, TextPart):
+                # Plain code has no block id for a part_update. Replace the placeholder by snapshot.
+                self._feed(run.chat_id).emit("message", run.message.id, message=run.message)
+            else:
+                self._feed(run.chat_id).emit("part_update", run.message.id, part=part)
+        if isinstance(part, TextPart):
+            return
         try:
             await disk_call(block_usage.record, self.kb.settings, part)
         except Exception as error:  # the counter never touches the answer

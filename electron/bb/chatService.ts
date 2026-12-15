@@ -25,6 +25,7 @@ export interface BbChatSession {
 type BoundRequest = Exclude<BbChatRequest, { op: 'list' | 'send' | 'saveAnswer' | 'saveChat' | 'export' | 'deleteArchived' }>;
 
 export interface BbChatServiceOptions {
+  warn?: (message: string) => void;
   getSession: () => BbChatSession | undefined;
   bindings: BbChatBindings;
   outbox: ChatSendStore;
@@ -577,6 +578,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (interactions) { summary.waiting_for_user = interactions.some(({ status }) => status === 'pending'); }
     const completedAnswerTurns = raw ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
     const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
+      warn: options.warn,
       threadId, completedAnswerTurns, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
       live: !raw && summary.state === 'answering' && request.before === undefined,
       resolveSources: (refs) => raw ? Promise.resolve([]) : bindings.resolveSources(row, refs),

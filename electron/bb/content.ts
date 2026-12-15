@@ -4,6 +4,7 @@ import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding, BbChatTuple } from './chatBindings';
+import { presentationId } from './chatTimeline';
 
 type ContentRequest = Extract<BbChatRequest, { op: 'saveAnswer' | 'saveChat' | 'export' }>;
 type Dispatch = (request: BbChatRequest) => Promise<BbChatResponse>;
@@ -88,11 +89,15 @@ export async function bbChatContent(
       || projected.reduce((total, line) => total + line.text.length, 0) > 2_000_000) {
       return failure('This conversation exceeds the export size limit.');
     }
+    // Use the same backend ids as the live answer projection. Match the
+    // renderer selection against the original, verified SDK rows above.
+    const serialized = projected.map(line => ({ ...line, message_id: presentationId(line.message_id),
+      ...(line.reply_to && {reply_to: presentationId(line.reply_to)}) }));
     const identity = { chat_id: row.chat_id, thread_id: row.thread_id, project_id: row.project_id,
       host_id: row.host_id, provider_id: row.provider_id };
     if (request.op === 'export') {
       const file = await backend.request<VerifiedExport>('POST', '/kb/internal/bb/export',
-        { ...identity, messages: projected, format: request.format });
+        { ...identity, messages: serialized, format: request.format });
       if (bootstrap.getSession() !== session) { return failure('The active library changed.'); }
       if (file.format !== request.format) { return failure('The export format changed.'); }
       if (receiveExport && file.format === 'markdown' && /^[a-f0-9]{64}$/u.test(file.scope_revision)) {
@@ -101,12 +106,12 @@ export async function bbChatContent(
       return { kind: 'export', file_name: file.file_name, content: file.content, format: file.format };
     }
     const body: BbChatTuple & { messages: Array<Projection>; message_id?: string; aliases?: Array<string>; page_id?: string } = {
-      ...identity, messages: projected,
+      ...identity, messages: serialized,
     };
     if (answer) {
-      body.message_id = answer.message_id;
+      body.message_id = presentationId(answer.message_id);
       if (request.op === 'saveAnswer' && request.pageId) {body.page_id = request.pageId;}
-      body.aliases = aliases.get(answer.message_id) ?? [];
+      body.aliases = aliases.get(answer.message_id)?.map(presentationId) ?? [];
     }
     const page = await backend.request<KbSavedAnalysis>('POST', request.op === 'saveAnswer' ? '/kb/internal/bb/save-answer' : '/kb/internal/bb/save-chat', body);
     return { kind: 'saved', page };
