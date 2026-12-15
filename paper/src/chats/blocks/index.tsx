@@ -18,6 +18,13 @@ import Chart from './chart'
 import Quote from './quote'
 import Disagreement from './disagreement'
 import ActionItems from './action_items'
+import LineChart from './line_chart'
+import Formula from './formula'
+import DataTable from './data_table'
+import PageRegion from './page_region'
+import Moment from './moment'
+import SelfCheck from './self_check'
+import Gaps from './gaps'
 import './blocks.css'
 
 type Props = {
@@ -44,6 +51,13 @@ function Content({ block, part, refs }: Props & { block: Block }) {
     case 'quote': return <Quote block={block} {...shared} />
     case 'disagreement': return <Disagreement block={block} {...shared} />
     case 'action_items': return <ActionItems block={block} {...shared} />
+    case 'line_chart': return <LineChart block={block} {...shared} />
+    case 'formula': return <Formula block={block} {...shared} />
+    case 'data_table': return <DataTable block={block} {...shared} />
+    case 'page_region': return <PageRegion block={block} {...shared} />
+    case 'moment': return <Moment block={block} {...shared} />
+    case 'self_check': return <SelfCheck block={block} {...shared} />
+    case 'gaps': return <Gaps block={block} {...shared} />
   }
 }
 
@@ -73,7 +87,7 @@ export function AnswerBlock({ part, chatId, refs }: Props) {
   const { block, markdown } = part
   const drawing = part.state === 'drawing'
   const ready = part.state === 'ready' && block
-  const heading = block && !['verdict', 'definition', 'quote'].includes(block.kind) && block.title
+  const heading = block && !['verdict', 'definition', 'quote', 'self_check'].includes(block.kind) && block.title
   return <figure className={drawing ? 'b54 b54-gh' : 'b54'} data-block={block?.kind} aria-busy={drawing}
     style={reserved ? { minHeight: 180 } : undefined}>
     {drawing ? <>

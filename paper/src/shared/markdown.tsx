@@ -17,7 +17,7 @@ function draw() {
   if (scheduled) {requestAnimationFrame(draw);}
 }
 
-function Formula({tex, block}: {tex:string; block:boolean}) {
+export function Formula({tex, block}: {tex:string; block:boolean}) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const node = ref.current;

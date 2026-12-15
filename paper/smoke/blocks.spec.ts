@@ -2,7 +2,7 @@ import { chatTest as test, expect } from './fixture'
 import { blockExamples, setBlockWidth, showBlocks } from './showBlocks'
 import type { KbPage } from '../src/types'
 
-test('E1–E15 render checked answer blocks and keep their actions usable', async ({ app, page }) => {
+test('E1–E15 and F1–F7 render checked answer blocks and keep their actions usable', async ({ app, page }) => {
   const examples = structuredClone(blockExamples)
   // Bind the example's page reference to a real note in this disposable library.
   const source = examples.concept_cards.sources[0]
@@ -20,9 +20,12 @@ test('E1–E15 render checked answer blocks and keep their actions usable', asyn
   const answer = page.locator('.turn.is-last')
   const figure = (kind: keyof typeof examples) => answer.locator('figure.b54[data-block="' + kind + '"]')
   const figures = answer.locator('figure.b54[data-block]')
-  await expect(figures).toHaveCount(15)
-  await expect(figures.locator('.b54-acts [aria-label="Copy"]')).toHaveCount(15)
-  await expect(figures.locator('.b54-acts [aria-label="Ask about this"]')).toHaveCount(15)
+  await expect(figures).toHaveCount(22)
+  await expect(figures.locator('.b54-acts [aria-label="Copy"]')).toHaveCount(22)
+  await expect(figures.locator('.b54-acts [aria-label="Ask about this"]')).toHaveCount(22)
+  for (const kind of ['line_chart','formula','data_table','page_region','moment','self_check','gaps']) {
+    await expect(figures.and(page.locator('[data-block="' + kind + '"]'))).toHaveCount(1)
+  }
 
   await test.step('E1 · compare preserves row order and marks an empty cell', async () => {
     const { columns, rows } = examples.compare.block

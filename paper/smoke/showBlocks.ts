@@ -11,13 +11,13 @@ type Examples = { [K in Block['kind']]: KbAnswerBlockPart & { block: Extract<Blo
 function isReadySet(value: unknown): value is Examples {
   if (!value || typeof value !== 'object') {return false}
   const entries: Array<[string, unknown]> = Object.entries(value)
-  return entries.length === 15 && entries.every(([kind, part]) => !!part && typeof part === 'object'
+  return entries.length === 22 && entries.every(([kind, part]) => !!part && typeof part === 'object'
     && 'type' in part && part.type === 'answer_block' && 'state' in part && part.state === 'ready'
     && 'block' in part && !!part.block && typeof part.block === 'object' && 'kind' in part.block && part.block.kind === kind)
 }
 
 const samples: unknown = JSON.parse(readFileSync('paper/smoke/blockExamples.json', 'utf8'))
-if (!isReadySet(samples)) {throw new Error('Expected fifteen ready answer blocks')}
+if (!isReadySet(samples)) {throw new Error('Expected 22 ready answer blocks')}
 export const blockExamples = samples
 
 // Resize the surrounding column only. The actual figures keep their own

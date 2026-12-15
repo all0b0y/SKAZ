@@ -1,0 +1,6 @@
+.b54-ln g[data-current] .p { fill: var(--kb-accent); }
+.b54-ln + .b54-leg { flex-wrap: wrap; }
+.b54-ln + .b54-leg > span { min-width: 0; overflow-wrap: anywhere; }
+.b54-fm .eq, .b54-fm dl { min-width: 0; max-width: 100%; }
+.b54-fm dl { overflow-x: auto; }
+.b54-fm .paper-math .katex { font-size: 1em; }

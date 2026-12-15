@@ -66,6 +66,18 @@ async function openAnswer(parts: Array<KbMessagePart>) {
 }
 
 describe('P1b: the twelve other blocks', () => {
+  it('keeps the checked text and evidence when an older window opens a Paper block', async () => {
+    const block: BlockData = {
+      kind: 'data_table', title: null, ...it0('table'),
+      columns: [{ label: 'Minutes', kind: 'number' }], rows: [[20]],
+    };
+    expect(rendererOf(block).items(block)).toEqual([block]);
+    const { chat } = await openAnswer([part('table', block, {markdown: 'Twenty minutes.'})]);
+    const table = within(chat).getByRole('region', {name: 'Data table'});
+    expect(table).toHaveTextContent('Twenty minutes.');
+    expect(table).toHaveTextContent('Lecture 8');
+  });
+
   it('each is drawn without a type caption, and every item carries its id for selection (P2)', async () => {
     const { chat } = await openAnswer(BLOCKS.map((block, i) => part(`blk-${i}`, block)));
     for (const [i, block] of BLOCKS.entries()) {

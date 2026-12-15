@@ -39,8 +39,9 @@ function ReadyBlock({ part, block }: { part: KbAnswerBlockPart; block: BlockData
     <section ref={root} className="kb-blk" aria-label={block.title ? `${renderer.name}: ${block.title}` : renderer.name}
       data-block-id={part.id} data-kind={block.kind}>
       <BlockScopeProvider value={scope}>
-        {block.title && <div className="kb-blk__title">{block.title}</div>}
-        <div className="kb-blk__body"><View block={block} blockId={part.id} /></div>
+        {View && block.title && <div className="kb-blk__title">{block.title}</div>}
+        <div className="kb-blk__body">{View ? <View block={block} blockId={part.id} />
+          : <div style={{whiteSpace:'pre-wrap'}}>{part.markdown || block.title}</div>}</div>
         <div className="kb-blk__foot" role="group" aria-label="Sources of this block">
           {chips.map((chip) => (
             <SourceChip key={chip.key} chip={chip} lit={lit(chip)}

@@ -16,7 +16,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, TypeVar
+from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -109,6 +109,30 @@ class Checker(Protocol):
     def timed(self, index: int) -> bool:
         """Whether source ``index`` is a recording fragment with a start time."""
         ...
+
+
+@runtime_checkable
+class MediaChecker(Protocol):
+    """A resolved citation alone cannot authorize an arbitrary page or playback range."""
+
+    def page_region(self, index: int, material_id: str, page: int) -> bool: ...
+
+    def moment(self, index: int, material_id: str, start_ms: int, end_ms: int, text: str) -> bool: ...
+
+
+class MediaIn(BlockIn):
+    material_id: str = Field(pattern=r"^mat-[A-Za-z0-9-]+$", description="The cited material's ID.")
+    cite: str = Field(min_length=1, max_length=2000, description="One fragment m:<material_id>:<seg>.")
+
+    def checked(self, items: Items, test: Callable[[MediaChecker, int], bool]) -> Checked:
+        def accept(_item: ItemIn, src: list[int]) -> list[int] | None:
+            checker = items.checker
+            return src if isinstance(checker, MediaChecker) and test(checker, src[0]) else None
+
+        result = items.item(ItemIn, {"cite": self.cite}, "source", accept)
+        if result is None:
+            raise BlockError("Cite an available fragment matching this material and location.")
+        return result[0]
 
 
 def clean(text: str) -> str:

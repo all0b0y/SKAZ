@@ -299,7 +299,7 @@ export interface KbAnswerBlockPart {
   type: "answer_block";
   id: string;
   state: "drawing" | "ready" | "broken";
-  block: KbCompareBlock | KbProsConsBlock | KbVerdictBlock | KbTimelineBlock | KbStepsBlock | KbCauseChainBlock | KbDefinitionBlock | KbConceptCardsBlock | KbHierarchyBlock | KbGlossaryBlock | KbKeyNumbersBlock | KbChartBlock | KbQuoteBlock | KbDisagreementBlock | KbActionItemsBlock | null;
+  block: KbCompareBlock | KbProsConsBlock | KbVerdictBlock | KbTimelineBlock | KbStepsBlock | KbCauseChainBlock | KbDefinitionBlock | KbConceptCardsBlock | KbHierarchyBlock | KbGlossaryBlock | KbKeyNumbersBlock | KbChartBlock | KbQuoteBlock | KbDisagreementBlock | KbActionItemsBlock | KbLineChartBlock | KbFormulaBlock | KbDataTableBlock | KbPageRegionBlock | KbMomentBlock | KbSelfCheckBlock | KbGapsBlock | null;
   sources: Array<KbBlockCiteSource | KbBlockPageSource | KbBlockWebSource>;
   hidden: number;
   error: string | null;
@@ -923,6 +923,21 @@ export interface KbCorrectionCounts {
   doubtful: number;
 }
 
+export interface KbDataTableBlock {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  kind: "data_table";
+  title: string | null;
+  columns: Array<KbDataTableColumn>;
+  rows: Array<Array<string | number>>;
+}
+
+export interface KbDataTableColumn {
+  label: string;
+  kind: "text" | "number";
+}
+
 export interface KbDateWindow {
   from_date?: string | null;
   to_date?: string | null;
@@ -1290,6 +1305,21 @@ export interface KbFolderRename {
   name: string;
 }
 
+export interface KbFormulaBlock {
+  kind: "formula";
+  title: string | null;
+  tex: string;
+  symbols: Array<KbFormulaSymbol>;
+}
+
+export interface KbFormulaSymbol {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  symbol: string;
+  text: string;
+}
+
 export interface KbFragment {
   id: string;
   seg: number;
@@ -1399,6 +1429,20 @@ export interface KbFunnelStart {
   candidate_ids?: Array<string>;
   all_topics?: boolean;
   plan?: Array<KbSearchPlanItem> | null;
+}
+
+export interface KbGapItem {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  text: string;
+  query: string;
+}
+
+export interface KbGapsBlock {
+  kind: "gaps";
+  title: string | null;
+  items: Array<KbGapItem>;
 }
 
 export interface KbGlossaryBlock {
@@ -1757,6 +1801,22 @@ export interface KbLicense {
   name: string;
   license: string;
   url: string;
+}
+
+export interface KbLineChartBlock {
+  kind: "line_chart";
+  title: string | null;
+  unit: string | null;
+  x: Array<string>;
+  series: Array<KbLineSeries>;
+}
+
+export interface KbLineSeries {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  label: string;
+  values: Array<number>;
 }
 
 export interface KbLinkCheck {
@@ -2136,6 +2196,18 @@ export interface KbModelChanges {
   changes: Array<KbModelChange>;
 }
 
+export interface KbMomentBlock {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  kind: "moment";
+  title: string | null;
+  material_id: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
 export interface KbMovedFile {
   path: string;
 }
@@ -2298,6 +2370,18 @@ export interface KbPageRegion {
   kind: "chart" | "table" | "picture" | "text";
   rect: KbClipRect;
   label: string | null;
+}
+
+export interface KbPageRegionBlock {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  kind: "page_region";
+  title: string | null;
+  material_id: string;
+  page: number;
+  box: Array<number>;
+  caption: string;
 }
 
 export interface KbPageRename {
@@ -2864,6 +2948,18 @@ export interface KbSelection {
   title?: string | null;
   items: Array<KbSelectedItem>;
   intent?: "ask" | "explain" | "wrong";
+}
+
+export interface KbSelfCheckBlock {
+  id: string;
+  src: Array<number>;
+  agent: boolean;
+  kind: "self_check";
+  title: string | null;
+  question: string;
+  options: Array<string>;
+  answer: number;
+  why: string;
 }
 
 /** Send a message with non-whitespace text or saved attachments. An attachment caption may be blank. */

@@ -56,9 +56,7 @@ def _as_input(node: Any, sources: tuple[BlockSource, ...]) -> Any:
         return node
     out: dict[str, Any] = {}
     for key, value in node.items():
-        if key == "kind":
-            out["type"] = value
-        elif key not in _ITEM_KEYS and key not in _DERIVED and value is not None:
+        if key not in _ITEM_KEYS and key not in _DERIVED and value is not None:
             out[key] = _as_input(value, sources)
     if set(node) >= _ITEM_KEYS:
         cites = [_cite(sources[index]) for index in node["src"] if 0 <= index < len(sources)]
@@ -109,6 +107,8 @@ def block_agent_text(part: BlockPart) -> str:
     if data is None:
         return ""
     shown = _as_input(data, part.sources)
+    # Only the block discriminator changes. A data table's column kind stays a kind.
+    shown["type"] = shown.pop("kind")
     if data.get("kind") == "hierarchy":
         shown["nodes"] = _nested(data.get("nodes") or [], part.sources)
     if part.beside:

@@ -23,7 +23,7 @@ import type { BlockData, BlockItemData } from './sources';
  */
 interface Renderer<B extends BlockData> {
   name: string;
-  View: ComponentType<{ block: B; blockId: string }>;
+  View: ComponentType<{ block: B; blockId: string }> | null;
   /** Every drawn item, in reading order (their sources make the chip row). */
   items: (block: B) => Array<BlockItemData>;
 }
@@ -47,6 +47,15 @@ export const RENDERERS: Renderers = {
   quote: { name: 'Quote', View: QuoteBlock, items: quoteItems },
   disagreement: { name: 'Sources disagree', View: DisagreementBlock, items: disagreementItems },
   action_items: { name: 'Action items', View: ActionItemsBlock, items: actionItemsItems },
+  // Shared histories can be opened by the older reader. It uses the checked copy text
+  // and the usual source chips. Interactive views live in Paper.
+  line_chart: { name: 'Line chart', View: null, items: block => block.series },
+  formula: { name: 'Formula', View: null, items: block => block.symbols },
+  data_table: { name: 'Data table', View: null, items: block => [block] },
+  page_region: { name: 'Page region', View: null, items: block => [block] },
+  moment: { name: 'Moment', View: null, items: block => [block] },
+  self_check: { name: 'Self-check', View: null, items: block => [block] },
+  gaps: { name: 'Gaps', View: null, items: block => block.items },
 };
 
 /** The renderer of `block`, typed to it. */

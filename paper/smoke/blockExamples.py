@@ -31,6 +31,11 @@ MATERIALS = {
     for number, title in enumerate(TITLES, 1)
 }
 HISTORY, FSRS, LECTURE, LEARNING, RECALL, REVIEW = [f"m:{mid}:1" for mid in MATERIALS]
+BOOK = "mat-e54007"
+MATERIALS[BOOK] = KbCitation(
+    material_id=BOOK, material_title="Über das Gedächtnis", available=True, seg=1,
+    start_ms=None, end_ms=None, page=76, year=1885,
+)
 SOURCES: dict[str, BlockSource] = {
     **{f"m:{mid}:1": MaterialSource(mid, 1) for mid in MATERIALS},
     f"{LECTURE}|{QUOTE}": MaterialSource(LECTURE.split(":")[1], 1, QUOTE),
@@ -55,6 +60,13 @@ class ExampleSources:
     def timed(self, index: int) -> bool:
         source = self.sources[index]
         return isinstance(source, MaterialSource) and MATERIALS[source.material_id].start_ms is not None
+
+    def page_region(self, index: int, material_id: str, page: int) -> bool:
+        return self.sources[index] == MaterialSource(BOOK, 1) and material_id == BOOK and page == 76
+
+    def moment(self, index: int, material_id: str, start_ms: int, end_ms: int, text: str) -> bool:
+        return (self.sources[index] == SOURCES[LECTURE] and material_id == LECTURE.split(":")[1]
+                and (start_ms, end_ms, text) == (1_102_000, 1_120_000, QUOTE + "."))
 
 
 def citation(mid: str, seg: int, quote: str | None) -> KbCitation:
@@ -223,6 +235,23 @@ STORIES: dict[str, dict[str, Any]] = {
             {"task": "Выбрать тему для доклада", "cite": LECTURE},
         ],
     },
+    "line_chart": {"series": [
+        {**BLOCKS["line_chart"].example["series"][0], "cite": HISTORY},
+    ]},
+    "formula": {"symbols": [
+        {**row, "cite": HISTORY} for row in BLOCKS["formula"].example["symbols"]
+    ]},
+    "data_table": {"cite": HISTORY},
+    "page_region": {"material_id": BOOK, "cite": f"m:{BOOK}:1", "box": [0, 0, 1, 1]},
+    "moment": {"material_id": LECTURE.split(":")[1], "cite": LECTURE},
+    "self_check": {
+        "question": "Что сильнее всего замедляет забывание?",
+        "options": ["Прочитать главу ещё раз", "Закрыть книгу и вспомнить", "Выделить важное маркером"],
+        "answer": 1,
+        "why": "Через неделю после проверки вспомнили 56 процентов текста, после перечитывания 42.",
+        "cite": RECALL,
+    },
+    "gaps": {},
 }
 
 
@@ -237,7 +266,8 @@ def example(kind: str) -> KbAnswerBlockPart:
         beside=built.beside, link=built.link,
     )
     view = answer_block_part(part, citation, lambda *_: PAGE, lambda page_id: page_id == PAGE.id)
-    assert view.block and view.block.kind == kind and view.markdown and view.sources
+    assert view.block and view.block.kind == kind and view.markdown
+    assert bool(view.sources) == (kind != "gaps")
     assert view.hidden == (1 if kind == "compare" else 0)
     return view
 

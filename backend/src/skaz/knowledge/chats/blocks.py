@@ -23,7 +23,13 @@ from ..answer_blocks.part import (
     unfinished,
 )
 from ..answer_blocks.registry import Broken, build_block
+from ..errors import KnowledgeError
+from ..ingest.sources import IngestSource
+from ..markdown.source import Fragment
+from ..markdown.text import quote_in_fragment
 from ..service import KnowledgeService
+from ..sources.card_window import is_stored_card, open_card
+from ..store.records import MaterialRecord
 from .model import Part
 from .parsing import CiteToken, PageToken, WebCiteToken, parse_token
 from .resolve import Resolver
@@ -91,6 +97,52 @@ class BlockChecker:
 
     def timed(self, index: int) -> bool:
         return 0 <= index < len(self._timed) and self._timed[index]
+
+    def _media(self, index: int, material_id: str) -> tuple[MaterialRecord, IngestSource, Fragment] | None:
+        # Start at the citation accepted by Resolver.cite, including this chat's scope.
+        ref = self.sources[index] if 0 <= index < len(self.sources) else None
+        if not isinstance(ref, MaterialSource) or ref.material_id != material_id:
+            return None
+        record = self.resolver.kb.material_repo.get(material_id)
+        source = self.resolver.reader.source(material_id)
+        if (record is None or record.status != "ready" or source is None or source.material_id != material_id
+                or source.files.manifest.status != "ready" or source.files.manifest.kind != record.kind):
+            return None
+        fragment = source.by_seg().get(ref.seg)
+        return (record, source, fragment) if fragment is not None else None
+
+    def page_region(self, index: int, material_id: str, page: int) -> bool:
+        found = self._media(index, material_id)
+        if found is None:
+            return False
+        record, source, fragment = found
+        if fragment.page != page or not is_stored_card(record):
+            return False
+        # The image includes the whole page. No crop can prove it hides an excluded paragraph.
+        if source.excluded and any(f.seg in source.excluded and f.page in (None, page)
+                                   for f in source.files.fragments):
+            return False
+        try:
+            with open_card(self.resolver.kb, record) as card:
+                return 1 <= page <= card.pages
+        except (KnowledgeError, OSError, ValueError):
+            return False
+
+    def moment(self, index: int, material_id: str, start_ms: int, end_ms: int, text: str) -> bool:
+        found = self._media(index, material_id)
+        if found is None:
+            return False
+        record, source, fragment = found
+        if record.kind not in {"recording", "audio", "video", "video_link"}:
+            return False
+        if (fragment.start_ms is None or fragment.end_ms is None
+                or not fragment.start_ms <= start_ms < end_ms <= fragment.end_ms):
+            return False
+        if source.excluded and any(f.seg in source.excluded and (f.start_ms is None or f.start_ms < end_ms)
+                                   and (f.end_ms is None or f.end_ms > start_ms)
+                                   for f in source.files.fragments):
+            return False
+        return quote_in_fragment(text, fragment.text)
 
     def _resolve(self, ref: str) -> tuple[BlockSource, bool] | None:
         bare = ref.removeprefix(_WEB_PREFIX)
