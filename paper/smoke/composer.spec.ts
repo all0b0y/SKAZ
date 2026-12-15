@@ -46,13 +46,14 @@ test('home previews each focus, commits on click, and wraps with arrows', async 
 })
 
 test('home canvas, species, size, number and disabling the illustration', async ({ page }) => {
-  const canvas = page.locator('.h8-zoo canvas')
+  const canvas = page.locator('.h8-zoo .h8-one')
   const controls = page.getByRole('dialog',{name:'Animals',exact:true})
   const button = page.locator('.z9-open')
   await button.click()
   const enabled = controls.getByRole('switch')
   if (await enabled.getAttribute('aria-checked') === 'false') {await enabled.click()}
-  await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) => el.width)).toBeGreaterThan(300)
+  await expect(canvas).toHaveCount(7)
+  await expect.poll(() => canvas.first().evaluate((el: HTMLCanvasElement) => el.width)).toBeGreaterThan(0)
   await expect(controls.locator('[data-zoo-th]')).toHaveCount(6)
   const kinds = controls.locator('.z9-sp')
   for (const kind of await kinds.all()) {
@@ -70,7 +71,8 @@ test('home canvas, species, size, number and disabling the illustration', async 
   await expect(canvas).toHaveCount(0)
   await expect(kinds.first()).toBeDisabled()
   await enabled.click()
-  await expect(canvas).toBeVisible()
+  await expect(canvas).toHaveCount(11)
+  await expect(canvas.first()).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(controls).toHaveCount(0)
   await page.locator('.hm').click({position:{x:80,y:100}})

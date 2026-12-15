@@ -474,63 +474,45 @@ test('direct Explain submits the selected quote once and the sent quote reveals 
   await expect(page.locator('.msg--asst[data-message-id=notes-4] .kb-md.flash')).toContainText('A comparison')
 })
 
-test('moving across blank paper leaves a trail and clicking sends a ripple across several cells', async ({ page }) => {
-  // Keep the supplied drawing and the real animation clock. Choose a sparse
-  // light sheet in this temporary profile so empty grid cells are transparent.
+test('moving over the sheet needs no full canvas and a click paints a temporary ripple', async ({page}) => {
+  await page.emulateMedia({reducedMotion:'no-preference'})
   await page.evaluate(() => localStorage.setItem('paper.look', JSON.stringify({
     motion:'full',theme:'light',animals:true,zoo:['butterfly'],zooSize:'s',zooCount:'few',
   })))
   await page.reload()
   await page.bringToFront()
-  const stage = page.locator('.h8-zoo canvas')
-  await expect.poll(() => stage.evaluate((cv: HTMLCanvasElement) => cv.width)).toBeGreaterThan(300)
-  const point = await stage.evaluate((cv: HTMLCanvasElement) => {
-    const ctx = cv.getContext('2d')
-    if (!ctx) {throw new Error('Missing canvas context')}
-    const bounds = cv.getBoundingClientRect()
-    const cell = 12
-    const ratio = cv.width / cv.clientWidth
-    const image = ctx.getImageData(0,0,cv.width,cv.height)
-    const transparent = (x: number,y: number) => image.data[
-      (Math.floor(y * ratio) * cv.width + Math.floor(x * ratio)) * 4 + 3
-    ] === 0
-    // Sample the original 12 px grid. Keep the pointer clear of any animal
-    // and of the home controls, including the center's interaction margin.
-    const center = document.querySelector('.hm-center')?.getBoundingClientRect()
-    for (let y = 90; y < cv.clientHeight - 90; y += cell * 3) {
-      for (let x = 90; x < cv.clientWidth - 90; x += cell * 3) {
+  const stage = page.locator('.h8-zoo')
+  const effects = stage.locator('.h8-fx')
+  await expect(stage.locator('.h8-one')).toHaveCount(4)
+  const point = await stage.evaluate(node => {
+    const bounds = node.getBoundingClientRect()
+    const occupied = [...node.querySelectorAll('.h8-one'), ...document.querySelectorAll('.hm-center, .z9-open')]
+      .map(el => el.getBoundingClientRect())
+    // Click empty paper, far enough from a moving creature to avoid bursting it.
+    for (let y = 65; y < bounds.height - 60; y += 30) {
+      for (let x = 65; x < bounds.width - 60; x += 30) {
         const px = bounds.left + x
         const py = bounds.top + y
-        if (center && px > center.left - 60 && px < center.right + 60 && py > center.top - 60 && py < center.bottom + 60) {continue}
-        if (document.elementFromPoint(px,py) !== cv) {continue}
-        let empty = true
-        for (let i = -7; empty && i <= 7; i++) {
-          for (let j = -7; j <= 7; j++) {
-            if (!transparent(x + i * cell,y + j * cell)) {empty = false;break}
-          }
-        }
-        if (empty) {return {x,y,px,py,cell,ratio}}
+        if (occupied.every(b => px < b.left - 20 || px > b.right + 20 || py < b.top - 20 || py > b.bottom + 20)
+          && document.elementFromPoint(px,py)?.closest('.hm')) {return {x,y,px,py}}
       }
     }
     throw new Error('No empty patch on the home sheet')
   })
-  const painted = () => stage.evaluate((cv: HTMLCanvasElement, { x,y,cell,ratio }) => {
-    const ctx = cv.getContext('2d')
+  await page.mouse.move(point.px,point.py)
+  await expect(effects).toHaveCount(0)
+  await page.mouse.click(point.px,point.py)
+  await expect.poll(() => effects.evaluate((canvas: HTMLCanvasElement, {x,y}) => {
+    const ctx = canvas.getContext('2d')
     if (!ctx) {throw new Error('Missing canvas context')}
-    const side = Math.ceil(11 * cell * ratio)
-    const image = ctx.getImageData(Math.floor((x - 5.5 * cell) * ratio),Math.floor((y - 5.5 * cell) * ratio),side,side)
-    let count = 0
-    for (let i = 0; i < 11; i++) {
-      for (let j = 0; j < 11; j++) {
-        const offset = Math.floor((j + 0.5) * cell * ratio) * side + Math.floor((i + 0.5) * cell * ratio)
-        if (image.data[offset * 4 + 3]) {count++}
+    const {data} = ctx.getImageData(x - 50, y - 50, 101, 101)
+    let painted = 0
+    for (let row = 0; row <= 100; row += 10) {
+      for (let col = 0; col <= 100; col += 10) {
+        if (data[(row * 101 + col) * 4 + 3]) {painted++}
       }
     }
-    return count
-  },point)
-  await page.mouse.move(point.px,point.py)
-  await expect.poll(painted,{intervals:[16,32]}).toBe(1)
-  await page.mouse.click(point.px,point.py)
-  await expect.poll(painted,{intervals:[16,32]}).toBeGreaterThan(8)
-  await expect.poll(painted,{intervals:[32,64]}).toBe(0)
+    return painted
+  },point),{intervals:[16,32]}).toBeGreaterThan(8)
+  await expect(effects).toHaveCount(0)
 })

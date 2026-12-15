@@ -46,19 +46,25 @@ export const Animals = memo(function Animals() {
   const [anchor, open] = useState<HTMLElement | null>(null)
   const ids = selected(look.zoo).join(',')
   useEffect(() => {
-    const home = stage.current?.parentElement
-    if (!home || !look.animals) {return}
+    const sheet = stage.current
+    const home = sheet?.parentElement
+    if (!sheet || !home || !look.animals) {return}
     const ctrl = new AbortController()
     void import('./zoo.js').then(({ mount }) => {
-      if (!ctrl.signal.aborted) {mount(home, {
+      if (ctrl.signal.aborted) {return}
+      const zoo = mount(home, {
         on: true, species: ids.split(','), size: Object.hasOwn(sizes, look.zooSize) ? look.zooSize : 'm',
         count: Object.hasOwn(counts, look.zooCount) ? look.zooCount : 'some',
-      }, look.motion === 'calm', ctrl.signal)}
+      }, look.motion === 'calm', ctrl.signal)
+      if (import.meta.env.MODE === 'test' && zoo) {
+        Object.defineProperty(sheet, 'zooStats', {value:() => zoo.stats(), configurable:true})
+        ctrl.signal.addEventListener('abort', () => {Reflect.deleteProperty(sheet, 'zooStats')})
+      }
     }).catch(report)
     return () => ctrl.abort()
   }, [look.animals, ids, look.zooCount, look.zooSize, look.motion, look.theme, look.accent, look.base])
   return <>
-    <div className="h8-stage h8-zoo" aria-hidden="true" ref={stage}>{look.animals && <canvas className="h8-cv"/>}</div>
+    <div className="h8-stage h8-zoo" aria-hidden="true" ref={stage}/>
     <button type="button" className="z9-open" data-act="z9-open" aria-haspopup="dialog" aria-expanded={!!anchor}
       onClick={e => open(anchor ? null : e.currentTarget)}>Animals</button>
     {anchor && <Popover className="z9w" anchor={anchor} side="top" onClose={() => open(null)}>

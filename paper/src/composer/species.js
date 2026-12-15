@@ -14,7 +14,7 @@ SPECIES.word = { label: 'SKAZ', span: 3.6, speed: 0, flap: 0.22, vert: 0, weight
 const GLOW = { butterfly: 'rgba(110,150,230,0.2)', moth: 'rgba(190,170,140,0.14)', jelly: 'rgba(200,150,210,0.2)', dragonfly: 'rgba(110,190,180,0.16)', koi: 'rgba(230,200,200,0.12)', crane: 'rgba(230,226,215,0.12)', word: 'rgba(140,160,240,0.16)' };
 const SIZES = { s: 9, m: 13, l: 18, xl: 24 };
 const SIZE_L = [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']];
-const COUNTS = { few: 6, some: 11, many: 18 };
+const COUNTS = { few: 4, some: 7, many: 11 };   // r054: fewer on the sheet (was 6 / 11 / 18)
 const COUNT_L = [['few', 'Few'], ['some', 'Some'], ['many', 'Many']];
 
 export { SPECIES, ORDER, GLOW, SIZES, SIZE_L, COUNTS, COUNT_L };

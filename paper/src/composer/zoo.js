@@ -11,7 +11,7 @@ import { isPageHidden } from '../shared/visibility';
 import { SPECIES, GLOW, SIZES, COUNTS } from './species.js';
 
 const TAU = Math.PI * 2;
-const CELL = 12, M = 128, FR = 8;
+const CELL = 10, M = 128, FR = 8;   // r054: 12 → 10, the number of cells per animal stays
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 /* ================================================================ palettes: muted, two or three hues each, never
    orange or yellow (those belong to notifications). Dark theme lifts the same drawing toward light. */
@@ -348,7 +348,7 @@ function atlas(dpr) {
   atlasCv = canvasOf(RAMP.length * CELL * dpr, 2 * CELL * dpr);
   const c = atlasCv.getContext('2d');
   c.scale(dpr, dpr);
-  c.font = '600 9px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+  c.font = '600 7.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
   c.textAlign = 'center'; c.textBaseline = 'middle';
   RAMP.forEach((ch, i) => { c.fillStyle = '#fff'; c.fillText(ch, i * CELL + CELL / 2, CELL / 2 + 0.5); c.fillStyle = '#000'; c.fillText(ch, i * CELL + CELL / 2, CELL * 1.5 + 0.5); });
   return atlasCv;
@@ -464,16 +464,6 @@ function seeded(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
   };
 }
-/* Canvas sized to its box (layout size, so entrance transforms don't skew it), device pixels capped at 2. */
-function fit(cv) {
-  const w = Math.max(1, cv.clientWidth), h = Math.max(1, cv.clientHeight);
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const W = Math.round(w * dpr), H = Math.round(h * dpr);
-  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w, h, dpr };
-}
 /* Token colours as canvas can use them: a probe resolves light-dark() for the current theme. */
 function colours(host, map) {
   const probe = document.createElement('i');
@@ -485,138 +475,117 @@ function colours(host, map) {
   return out;
 }
 const rgbOf = (c) => (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
-const typing = (hm) => { const f = $('.cmp__field', hm); return !!f && document.activeElement === f && f.value.length > 0; };
 
 const $ = (selector, element) => element.querySelector(selector);
-const idleAfter = 3800;
-const glideInterval = 1000 / 3;
 
-// React owns the sheet lifetime. Hidden, inactive and idle sheets have no frame callbacks.
-function animation(hm, calm, signal) {
-  const life = {
-    signal,
-    last: performance.now(),
-    on(el, event, handler, options) { el.addEventListener(event, handler, { ...options, signal }); },
-    active() { return !signal.aborted && hm.isConnected && !isPageHidden() && document.hasFocus() && life.visible; },
-    visible: true,
-  };
-  function loop(L, frame, fps) {
-    let raf = 0, timer = 0, last = 0, fastUntil = 0;
-    function sleep() {
-      if (raf) {cancelAnimationFrame(raf);}
-      if (timer) {clearTimeout(timer);}
-      raf = timer = last = fastUntil = 0;
-    }
-    function queue() {
-      timer = 0;
-      if (L.active() && performance.now() - L.last < idleAfter) {raf = requestAnimationFrame(step);}
-      else {sleep();}
-    }
-    function step(now) {
-      raf = 0;
-      if (!L.active() || performance.now() - L.last >= idleAfter) {sleep(); return;}
-      if (last && now - last < 1000 / fps - 2) {raf = requestAnimationFrame(step); return;}
-      const dt = last ? Math.min(0.5, (now - last) / 1000) : 1 / fps;
-      last = now;
-      if (!frame(now / 1000, dt)) {sleep(); return;}
-      if (now < fastUntil) {raf = requestAnimationFrame(step); return;}
-      // During a quiet glide request only the next paint, without polling
-      // requestAnimationFrame at the display's refresh rate between poses.
-      const next = last + glideInterval;
-      if (next >= L.last + idleAfter) {last = 0; return;}
-      timer = setTimeout(queue, Math.max(0, next - performance.now()));
-    }
-    function wake(fastMs = 0) {
-      if (calm || !L.active()) {return;}
-      L.last = performance.now();
-      if (fastMs) {
-        fastUntil = Math.max(fastUntil, L.last + fastMs);
-        // A new interaction starts now, not at the preceding glide frame.
-        if (timer) {clearTimeout(timer); timer = 0;}
-        if (L.last - last > 100) {last = 0;}
-      }
-      if (!raf && !timer) {raf = requestAnimationFrame(step);}
-    }
-    L.on(hm, 'keydown', (event) => { if (!event.target.closest('.cmp__field')) {wake();} });
-    L.on(window, 'blur', sleep);
-    L.on(window, 'focus', () => wake());
-    L.on(document, 'paper-visibility', () => isPageHidden() ? sleep() : wake());
-    const io = new IntersectionObserver(([entry]) => {
-      L.visible = entry.isIntersecting;
-      if (L.visible) {wake();} else {sleep();}
-    });
-    io.observe(hm);
-    signal.addEventListener('abort', () => { io.disconnect(); sleep(); });
-    return { wake };
-  }
-  return { life, loop };
-}
+/* ================================================================ r054 · the sheet
+   What changed against r049–r053, and why:
+   1. Nobody watches → nobody flies. After QUIET ms without an action the animals leave over the nearest edge, one by
+      one. When the last one is out the loop stops and the canvases are released: 0 frames, 0 bytes. The frame rate is
+      never lowered while something is in the air. An action calls them back, again one by one.
+   2. Every animal has its own small canvas instead of one canvas as large as the sheet. Nothing clears or uploads the
+      empty paper around them.
+   3. An animal is drawn again only when its cells can differ: it crossed a quarter of a cell, turned, or beat a wing.
+   4. Fewer of them (COUNTS) and a smaller cell (CELL 12 → 10). SIZES are in cells and stay, so an animal has exactly as
+      many cells as before: smaller on the screen, the same detail.
+   5. The cursor no longer leaves a trail: it needed the whole sheet for every mouse move. */
+const FPS = 30;
+const QUIET = 6000;              // ms without an action before the first one leaves
+const LEAVE = [420, 900];        // ms between two departures
+const BACK = [120, 360];         // ms between two arrivals
+const FORGET = 60_000;           // ms after the last departure before the drawings are dropped too
+const own = (c) => !c.temp && c.k !== 'word';
 
-const own = (c) => !c.leave && !c.temp && c.k !== 'word';
+export function dropDrawings() { masters.clear(); fixedLines.clear(); for (const k of Object.keys(glows)) {delete glows[k];} }
 
 export function mount(hm, cfg, calm, signal) {
-    const { life: L, loop } = animation(hm, calm, signal);
-    const stage = $('.h8-zoo', hm);
-    if (!stage) {return;}
-    const cv = $('canvas', stage);
-    const center = $('.hm-center', hm);
-    if (!cv || !center) {return;}
-    const R = seeded(49);
-    let C = null, zone = { l: 0, t: 0, r: 0, b: 0 }, col = {};
-    const ptr = { x: -1e4, y: -1e4, on: false, restX: 0, restY: 0, restT: 0, movedAt: 0 };
-    const pool = [], parts = [], ripples = [], trail = [];
+    const stage = $('.h8-zoo', hm), center = $('.hm-center', hm);
+    if (!stage || !center) {return null;}
+    stage.querySelector('canvas.h8-cv')?.remove();   // r053 kept one canvas of the whole sheet here
+    const R = seeded((performance.now() * 1000) >>> 0 || 49);
+    const between = ([a, b]) => a + R() * (b - a);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    let w = 1, h = 1, zone = { l: 0, t: 0, r: 0, b: 0 }, accent = '#000';
+    const ptr = { x: -1e4, y: -1e4, on: false, restX: 0, restY: 0, restT: 0 };
+    const pool = [], parts = [], ripples = [], queue = [];
+    const stats = { frames: 0, draws: 0, skipped: 0 };
     const sizeOf = (k, jit) => SIZES[cfg.size] * SPECIES[k].span * jit;
+    const on = (el, event, handler, options) => el.addEventListener(event, handler, { ...options, signal });
 
+    /* ---------------------------------------------------------------- who is on the sheet */
     const plan = () => {
-      if (!cfg.on) {return {};}
-      const total = COUNTS[cfg.count];
-      const sum = cfg.species.reduce((s, k) => s + SPECIES[k].weight, 0) || 1;
-      const want = {};
-      cfg.species.forEach((k) => { want[k] = Math.max(1, Math.round((total * SPECIES[k].weight) / sum)); });
-      if (cfg.species.length === 1) {want[cfg.species[0]] = total;}
-      return want;
+      if (!cfg.on) {return [];}
+      const total = COUNTS[cfg.count], sum = cfg.species.reduce((s, k) => s + SPECIES[k].weight, 0) || 1;
+      const share = cfg.species.map((k) => ({ k, want: (total * SPECIES[k].weight) / sum }));
+      const out = [];
+      // Largest remainder: the sheet never holds more than COUNTS says, whatever the choice of species.
+      for (const s of share) {for (let i = 0; i < Math.floor(s.want); i += 1) {out.push(s.k);}}
+      share.sort((a, b) => (b.want % 1) - (a.want % 1));
+      for (let i = 0; out.length < total; i = (i + 1) % share.length) {out.push(share[i].k);}
+      for (let i = out.length - 1; i > 0; i -= 1) { const j = Math.floor(R() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+      return out;
+    };
+    const free = (c) => {   // best of many candidates: outside the question, as far as possible from the others
+      const m = c.size * CELL * 0.5, mz = m * 0.45;
+      let best = -1, at = { x: w / 2, y: 30 };
+      for (let t = 0; t < 48; t += 1) {
+        const x = m * 0.5 + R() * (w - m), y = m * 0.4 + R() * (h - m * 0.8);
+        if (x > zone.l - mz && x < zone.r + mz && y > zone.t - mz && y < zone.b + mz) {continue;}
+        let d = 1e9;
+        for (const o of pool) {if (o !== c && !o.leave) { const q = o.goal || o; d = Math.min(d, Math.hypot(q.x - x, (q.y - y) * 1.3)); }}
+        if (d > best) { best = d; at = { x, y }; }
+      }
+      return at;
     };
     const spawn = (k, edge) => {
       const sp = SPECIES[k], jit = 0.82 + R() * 0.34;
       const c = { k, vi: Math.floor(R() * PAL[k].length), x: 0, y: 0, vx: 0, vy: 0, h: R() * TAU, ph: R(), seed: R() * TAU, th: 0, hurry: 0,
-        jit, size: sizeOf(k, jit), enter: !!edge, leave: false, burst: null, perch: null, perched: false };
-      if (edge) {
-        const side = Math.floor(R() * 4), m = c.size * CELL * 0.7;
-        c.x = side === 0 ? -m : side === 1 ? C.w + m : R() * C.w;
-        c.y = side === 2 ? -m : side === 3 ? C.h + m : R() * C.h;
-        const a = Math.atan2(C.h / 2 - c.y, C.w / 2 - c.x); c.vx = Math.cos(a) * sp.speed * 1.6; c.vy = Math.sin(a) * sp.speed * 1.6; c.h = a;
-      } else {
-        /* best of many candidates: outside the question, inside the sheet, as far as possible from the others */
-        const m = c.size * CELL * 0.5, mz = m * 0.45;
-        let best = -1, bx = C.w / 2, by = 30;
-        for (let t = 0; t < 64; t += 1) {
-          const x = m * 0.5 + R() * (C.w - m), y = m * 0.4 + R() * (C.h - m * 0.8);
-          if (x > zone.l - mz && x < zone.r + mz && y > zone.t - mz && y < zone.b + mz) {continue;}
-          let d = 1e9;
-          for (const o of pool) {if (!o.leave) {d = Math.min(d, Math.hypot(o.x - x, (o.y - y) * 1.3));}}
-          if (d > best) { best = d; bx = x; by = y; }
-        }
-        c.x = bx; c.y = by;
-        const a = R() * TAU; c.vx = Math.cos(a) * sp.speed; c.vy = Math.sin(a) * sp.speed * sp.vert;
-      }
+        jit, size: sizeOf(k, jit), enter: !!edge, leave: false, burst: 0, perch: null, perched: false, goal: null, cv: null, ctx: null, n: 0, key: '', last: [] };
+      const at = free(c);
+      if (edge) {   // from the edge nearest to the place it is going to
+        const m = c.size * CELL * 0.7, l = at.x, r = w - at.x, t = at.y, b = h - at.y, d = Math.min(l, r, t, b);
+        c.x = d === l ? -m : d === r ? w + m : at.x; c.y = d === t ? -m : d === b ? h + m : at.y;
+        c.goal = { ...at, until: 0 };
+        const a = Math.atan2(at.y - c.y, at.x - c.x); c.vx = Math.cos(a) * sp.speed * 2; c.vy = Math.sin(a) * sp.speed * 2; c.h = a;
+      } else { c.x = at.x; c.y = at.y; const a = R() * TAU; c.vx = Math.cos(a) * sp.speed; c.vy = Math.sin(a) * sp.speed * sp.vert; }
       pool.push(c);
       return c;
     };
-    /* ---------------------------------------------------------------- r050 · the SKAZ word: rarely, for a few seconds */
-    const wordSpan = () => Math.min(clamp(SIZES[cfg.size], 11, 16) * SPECIES.word.span, (C ? C.w * 0.5 : 600) / CELL);
-    const spawnWord = (settled = false) => {
-      if (!C || pool.some((c) => c.k === 'word')) {return;}
-      const now = performance.now(), size = wordSpan(), half = size * CELL * 0.5, hh = size * CELL * 0.17;
-      const up = zone.t > hh * 2 + 28;
-      const y = up ? Math.max(hh + 8, zone.t / 2) : Math.min(C.h - hh - 8, zone.b + (C.h - zone.b) / 2);
-      const x = clamp(C.w / 2 + (R() - 0.5) * C.w * 0.22, half + 8, C.w - half - 8);
-      const wd = { k: 'word', vi: 0, x, y, y0: y, vx: 0, vy: 0, h: 0, ph: 0, seed: R() * TAU, th: 0, hurry: 0, jit: 1, size,
-        enter: false, leave: false, burst: settled ? null : now, t0: now, phase: settled ? 'hold' : 'in', still: settled };
-      pool.push(wd);
-      wordSeen = true;
-      if (settled) {return;}
-      const end = cellsOf(wd, buf, C.w, C.h);
-      for (let n = 0; n < end; n += 8) {   // the cells gather out of the air into the letters
+    const drop = (n) => { const [c] = pool.splice(n, 1); if (c.cv) { c.cv.remove(); c.cv.width = c.cv.height = 0; c.cv = c.ctx = null; } };
+
+    /* ---------------------------------------------------------------- geometry and colours */
+    const layout = () => {
+      w = Math.max(1, stage.clientWidth); h = Math.max(1, stage.clientHeight);
+      const a = stage.getBoundingClientRect(), b = center.getBoundingClientRect();
+      zone = { l: b.left - a.left - 30, t: b.top - a.top - 26, r: b.right - a.left + 30, b: b.bottom - a.top + 22 };
+      for (const c of pool) {c.key = '';}
+    };
+    const paint = () => {
+      const col = colours(stage, { bg: 'var(--kb-bg)', accent: 'var(--kb-accent)' }), [r, g, b] = rgbOf(col.bg);
+      accent = col.accent;
+      night = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
+    };
+    const inZone = (x, y, pad = 0) => x > zone.l - pad && x < zone.r + pad && y > zone.t - pad && y < zone.b + pad;
+    const veil = (x, y, low = 0.16) => {
+      const dx = Math.max(zone.l - x, 0, x - zone.r), dy = Math.max(zone.t - y, 0, y - zone.b);
+      if (dx >= 44 || dy >= 44) {return 1;}
+      let d = Math.hypot(dx, dy);
+      if (!dx && !dy) {d = -Math.min(x - zone.l, zone.r - x, y - zone.t, zone.b - y);}
+      const m = clamp((d + 26) / 70, 0, 1);
+      return low + (1 - low) * m * m * (3 - 2 * m);
+    };
+
+    /* ---------------------------------------------------------------- behaviour; the flight itself is r049's */
+    let acted = performance.now(), nextOut = 0, nextIn = 0, wordAt = Infinity;
+    const wordSpan = () => Math.min(clamp(SIZES[cfg.size], 11, 16) * SPECIES.word.span, (w * 0.5) / CELL);
+    const spawnWord = (now) => {
+      const size = wordSpan(), half = size * CELL * 0.5, hh = size * CELL * 0.17;
+      const y = zone.t > hh * 2 + 28 ? Math.max(hh + 8, zone.t / 2) : Math.min(h - hh - 8, zone.b + (h - zone.b) / 2);
+      const wd = { k: 'word', vi: 0, x: clamp(w / 2 + (R() - 0.5) * w * 0.22, half + 8, w - half - 8), y, y0: y, vx: 0, vy: 0, h: 0, ph: 0, seed: R() * TAU,
+        th: 0, hurry: 0, jit: 1, size, leave: false, burst: now, t0: now, phase: 'in', cv: null, ctx: null, n: 0, key: '', last: [] };
+      pool.push(wd); wordSeen = true;
+      const end = cellsOf(wd, buf, w, h);
+      for (let n = 0; n < end; n += 8) {
         if (buf[n + 2] !== 1) {continue;}
         const a = R() * TAU, d = 60 + R() * 220;
         parts.push({ owner: wd, x: buf[n] + Math.cos(a) * d, y: buf[n + 1] + Math.sin(a) * d * 0.6, ox: buf[n] - wd.x, oy: buf[n + 1] - wd.y,
@@ -628,85 +597,62 @@ export function mount(hm, cfg, calm, signal) {
       c.ph += dt * SPECIES.word.flap;
       if (c.phase === 'in' && age > 1.2) {c.phase = 'hold';}
       if (c.phase === 'hold') {
-        c.y = c.y0 + Math.sin(t * 1.3 + c.seed) * 3;
-        c.th = Math.sin(t * 0.9 + c.seed) * 0.025;
-        if (!c.still && age > 4.4) {c.phase = 'drift';}
-      } else if (c.phase === 'drift') {   // off it floats, like a kite let go
+        c.y = c.y0 + Math.sin(t * 1.3 + c.seed) * 3; c.th = Math.sin(t * 0.9 + c.seed) * 0.025;
+        if (age > 4.4) {c.phase = 'drift';}
+      } else if (c.phase === 'drift') {
         c.vx = Math.min(110, c.vx + dt * 46); c.vy = Math.max(-26, c.vy - dt * 8);
         c.x += c.vx * dt; c.y += c.vy * dt; c.th += (0.06 - c.th) * Math.min(1, dt);
-        if (c.x - c.size * CELL * 0.5 > C.w + 24 || c.y < -c.size * CELL * 0.3) {c.gone = true;}
+        if (c.x - c.size * CELL * 0.5 > w + 24 || c.y < -c.size * CELL * 0.3) {c.gone = true;}
       }
     };
-    /* a click on the word: it breaks into butterflies that scatter and, after a while, leave */
-    const toButterflies = (wd, now) => {
-      const cs = wd.lastCells || [];
+    const scatter = (c, owner, speed, lift, now) => {
+      const cs = c.last;
       for (let n = 0; n < cs.length; n += 4) {
-        const ox = cs[n] - wd.x, oy = cs[n + 1] - wd.y, d = Math.hypot(ox, oy) || 1, v = 120 + Math.random() * 200;
-        parts.push({ owner: null, x: cs[n], y: cs[n + 1], vx: (ox / d) * v, vy: (oy / d) * v - 40, s: colour(cs[n + 2]), a: cs[n + 3], t0: now });
+        const ox = cs[n] - c.x, oy = cs[n + 1] - c.y, d = Math.hypot(ox, oy) || 1, v = speed + Math.random() * 210;
+        parts.push({ owner, x: cs[n], y: cs[n + 1], ox, oy, vx: (ox / d) * v + (Math.random() - 0.5) * 60, vy: (oy / d) * v - lift, s: colour(cs[n + 2]), a: cs[n + 3], t0: now });
       }
-      const n = 10, cells = cs.length / 4;
+    };
+    const toButterflies = (wd, now) => {
+      scatter(wd, null, 120, 40, now);
+      const cells = wd.last.length / 4, n = 6;
       for (let i = 0; i < n; i += 1) {
-        const k = Math.floor(((i + R() * 0.8) / n) * cells) * 4, x = cs[k] ?? wd.x, y = cs[k + 1] ?? wd.y;
-        const a = Math.atan2(y - wd.y - 30, x - wd.x);
-        pool.push({ k: 'butterfly', vi: i % PAL.butterfly.length, x, y, vx: Math.cos(a) * 150, vy: Math.sin(a) * 120 - 50, h: a, ph: R(), seed: R() * TAU, th: 0,
-          hurry: 1.6, jit: 0.8 + R() * 0.2, size: SIZES[cfg.size] * 0.5, enter: false, leave: false, burst: null, perch: null, perched: false,
-          temp: true, until: now + 6500 + R() * 3500 });
+        const q = Math.floor(((i + R() * 0.8) / n) * cells) * 4, c = spawn('butterfly', false);
+        c.x = wd.last[q] ?? wd.x; c.y = wd.last[q + 1] ?? wd.y; c.vi = i % PAL.butterfly.length;
+        const a = Math.atan2(c.y - wd.y - 30, c.x - wd.x);
+        c.vx = Math.cos(a) * 150; c.vy = Math.sin(a) * 120 - 50; c.h = a; c.hurry = 1.6; c.size = SIZES[cfg.size] * 0.5;
+        c.temp = true; c.until = now + 5000 + R() * 3000;
       }
       wd.gone = true;
     };
-    /* bring the sheet in line with cfg: keep who stays, send off who's gone, fly in who's new */
-    const apply = (fromEdges = true) => {
-      const want = plan();
-      const have = {};
-      pool.forEach((c) => { if (own(c)) {have[c.k] = (have[c.k] || 0) + 1;} });
-      if (!cfg.on) {pool.forEach((c) => { if (c.k === 'word') {c.gone = true;} });}
-      pool.forEach((c) => {
-        if (!own(c)) {return;}
-        if (!want[c.k] || have[c.k] > want[c.k]) { c.leave = true; c.perch = null; c.perched = false; have[c.k] -= 1; }
-        c.size = c.size || sizeOf(c.k, c.jit);
-      });
-      for (const [k, n] of Object.entries(want)) {for (let i = have[k] || 0; i < n; i += 1) {spawn(k, fromEdges);}}
+    const comeAndGo = (now) => {
+      if (queue.length && now >= nextIn) { spawn(queue.shift(), true); nextIn = now + between(BACK); }
+      if (now - acted < QUIET || now < nextOut) {return;}
+      queue.length = 0;
+      // the one closest to an edge goes first: nobody crosses the question on the way out
+      let out = null, best = 1e9;
+      for (const c of pool) {
+        if (c.leave || c.k === 'word') {continue;}
+        const d = Math.min(c.x, w - c.x, c.y, h - c.y);
+        if (d < best) { best = d; out = c; }
+      }
+      if (out) { out.leave = true; out.goal = out.perch = null; out.perched = false; nextOut = now + between(LEAVE); }
     };
-    const layout = () => {
-      C = fit(cv);
-      const a = stage.getBoundingClientRect(), b = center.getBoundingClientRect();
-      zone = { l: b.left - a.left - 30, t: b.top - a.top - 26, r: b.right - a.left + 30, b: b.bottom - a.top + 22 };
-    };
-    const paint = () => {
-      col = colours(stage, { bg: 'var(--kb-bg)', ink: 'var(--kb-text)', accent: 'var(--kb-accent)', faint: 'var(--kb-muted)' });
-      const [r, g, b] = rgbOf(col.bg);
-      night = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.5;
-    };
-    const inZone = (x, y, pad = 0) => x > zone.l - pad && x < zone.r + pad && y > zone.t - pad && y < zone.b + pad;
-    /* r050: how much of a cell shows near the question — a soft falloff, not a hard rectangle. 1 far away, `low` deep
-       inside; the old hard edge read as a black square cutting the ripple off on the dark theme. */
-    const veil = (x, y, low = 0.16) => {
-      const dx = Math.max(zone.l - x, 0, x - zone.r), dy = Math.max(zone.t - y, 0, y - zone.b);
-      if (dx >= 44 || dy >= 44) {return 1;}
-      let d = Math.hypot(dx, dy);
-      if (!dx && !dy) {d = -Math.min(x - zone.l, zone.r - x, y - zone.t, zone.b - y);}
-      const m = clamp((d + 26) / 70, 0, 1), sm = m * m * (3 - 2 * m);
-      return low + (1 - low) * sm;
-    };
-
-    /* ---------------------------------------------------------------- behaviour */
     const step = (dt, t, slow) => {
       const now = t * 1000;
-      // a still cursor on empty paper invites the nearest butterfly to land
-      if (ptr.on && now - ptr.restT > 1000 && !inZone(ptr.x, ptr.y, 10) && !pool.some((c) => c.perch)) {
-        let best = null, bd = 1e9;
+      if (ptr.on && now - ptr.restT > 1000 && now - acted < QUIET && !inZone(ptr.x, ptr.y, 10) && !pool.some((c) => c.perch)) {
+        let best = null, bd = 900;
         for (const c of pool) {
           if (!SPECIES[c.k].perch || c.leave || c.burst) {continue;}
           const d = Math.hypot(c.x - ptr.x, c.y - ptr.y);
           if (d < bd) { bd = d; best = c; }
         }
-        if (best && bd < 900) {best.perch = { x: ptr.x + 14, y: ptr.y - 10 };}
+        if (best) {best.perch = { x: ptr.x + 14, y: ptr.y - 10 };}
       }
       for (let n = pool.length - 1; n >= 0; n -= 1) {
         const c = pool[n], sp = SPECIES[c.k];
-        if (c.k === 'word') { stepWord(c, dt, t, now); if (c.gone) {pool.splice(n, 1);} continue; }
+        if (c.k === 'word') { stepWord(c, dt, t, now); if (c.gone) {drop(n);} continue; }
         if (c.temp && !c.leave && now > c.until) {c.leave = true;}
-        c.size += (sizeOf(c.k, c.jit) - c.size) * Math.min(1, dt * (c.temp ? 1.2 : 3.5));   // size changes glide
+        c.size += (sizeOf(c.k, c.jit) - c.size) * Math.min(1, dt * (c.temp ? 1.2 : 3.5));
         if (c.perch) {
           const dx = c.perch.x - c.x, dy = c.perch.y - c.y, d = Math.hypot(dx, dy);
           if (d < 3) { c.perched = true; c.vx *= 0.5; c.vy *= 0.5; c.x += dx * 0.3; c.y += dy * 0.3; }
@@ -717,14 +663,23 @@ export function mount(hm, cfg, calm, signal) {
           continue;
         }
         c.h += (Math.sin(t * 0.7 + c.seed) * 0.9 + (R() - 0.5) * 2.4) * dt;
-        const want = sp.speed * (c.hurry > 0 ? 2.6 : 1) * slow * (c.leave ? 2.2 : 1);
-        let ax = (Math.cos(c.h) * want - c.vx) * 1.2, ay = (Math.sin(c.h) * want * sp.vert - c.vy) * 1.2;
-        if (c.k === 'jelly') {ay += (-sp.speed * 0.6 - c.vy) * 0.8;}
         const rr = c.size * CELL;
-        if (c.leave) {   // off the nearest edge
-          const ex = c.x < C.w / 2 ? -1 : 1, ey = c.y < C.h / 2 ? -1 : 1;
-          if (Math.min(c.x, C.w - c.x) < Math.min(c.y, C.h - c.y)) {ax += ex * 600;} else {ay += ey * 600;}
-        } else if (!c.enter) {
+        let vmax = sp.speed * 4, ax, ay;
+        if (c.leave) {   // off over the nearest edge, unhurried
+          const l = c.x, r = w - c.x, u = c.y, d = h - c.y, m = Math.min(l, r, u, d), v = Math.max(70, sp.speed * 2.6);
+          const tx = m === l ? -v : m === r ? v : c.vx * 0.6, ty = m === u ? -v : m === d ? v : c.vy * 0.6;
+          ax = (tx - c.vx) * 1.5; ay = (ty - c.vy) * 1.5; vmax = v * 1.3; c.hurry = Math.max(c.hurry, 0.2);
+        } else {
+          const want = sp.speed * (c.hurry > 0 ? 2.6 : 1) * slow;
+          ax = (Math.cos(c.h) * want - c.vx) * 1.2; ay = (Math.sin(c.h) * want * sp.vert - c.vy) * 1.2;
+          if (c.goal) {   // coming back to a free place
+            const dx = c.goal.x - c.x, dy = c.goal.y - c.y, d = Math.hypot(dx, dy);
+            if (d < rr * 0.5 || (c.goal.until && now > c.goal.until)) {c.goal = null;}
+            else { const v = Math.min(sp.speed * 4.5, 60 + d * 0.9); ax = ((dx / d) * v - c.vx) * 2.4; ay = ((dy / d) * v - c.vy) * 2.4; vmax = v * 1.2; c.goal.until = c.goal.until || now + 6000; }
+          } else if (c.k === 'jelly') {ay += (-sp.speed * 0.6 - c.vy) * 0.8;}
+          if (c.x > 0 && c.y > 0 && c.x < w && c.y < h) {c.enter = false;}
+        }
+        if (!c.enter && !c.leave) {
           const ex = clamp(c.x, zone.l, zone.r), ey = clamp(c.y, zone.t, zone.b);
           let dx = c.x - ex, dy = c.y - ey;
           const d = Math.hypot(dx, dy);
@@ -744,232 +699,206 @@ export function mount(hm, cfg, calm, signal) {
             const px = c.x - ptr.x, py = c.y - ptr.y, pd = Math.hypot(px, py), reach = now - ptr.restT > 700 ? 70 : 150;
             if (pd < reach) { const k = (1 - pd / reach) * 520; ax += (px / (pd || 1)) * k; ay += (py / (pd || 1)) * k; c.hurry = Math.max(c.hurry, 0.6); }
           }
-        } else if (c.x > 0 && c.y > 0 && c.x < C.w && c.y < C.h) {c.enter = false;}
+        }
         c.vx += ax * dt; c.vy += ay * dt;
-        const v = Math.hypot(c.vx, c.vy), vmax = sp.speed * (c.leave ? 6 : 4);
+        const v = Math.hypot(c.vx, c.vy);
         if (v > vmax) { c.vx *= vmax / v; c.vy *= vmax / v; }
         c.x += c.vx * dt; c.y += c.vy * dt;
-        const m = rr * 0.75 + 20;
-        if (c.leave || c.gone) { if (c.gone || c.x < -m || c.y < -m || c.x > C.w + m || c.y > C.h + m) {pool.splice(n, 1);} }
-        else if (!c.enter) {
-          if (c.x < -m) {c.x = C.w + m - 4;} else if (c.x > C.w + m) {c.x = -m + 4;}
-          if (c.y < -m) {c.y = C.h + m - 4;} else if (c.y > C.h + m) {c.y = -m + 4;}
+        const m = rr * 0.75 + 20, past = c.x < -m || c.y < -m || c.x > w + m || c.y > h + m;
+        if (past && c.leave) { drop(n); continue; }
+        if (past && !c.enter) {
+          if (c.x < -m) {c.x = w + m - 4;} else if (c.x > w + m) {c.x = -m + 4;}
+          if (c.y < -m) {c.y = h + m - 4;} else if (c.y > h + m) {c.y = -m + 4;}
         }
         c.ph += dt * sp.flap * (c.hurry > 0 ? 1.7 : 1) * (0.6 + 0.4 * slow);
         const tilt = sp.turn ? clamp(Math.atan2(c.vy, Math.abs(c.vx)), -0.5, 0.5) : 0.45 * Math.sin(t * 0.32 + c.seed) + clamp(c.vx / (sp.speed * 4), -0.3, 0.3);
         c.th += (tilt - c.th) * Math.min(1, dt * 3);
         c.hurry = Math.max(0, c.hurry - dt);
       }
-      // the burst cells: fly apart for a moment, then home in on the animal again
       for (let n = parts.length - 1; n >= 0; n -= 1) {
-        const p = parts[n], age = (now - p.t0) / 1000, owner = p.owner;
-        if (!owner) {   // cells of the word, scattering and fading
-          p.vx *= 1 - dt * 1.6; p.vy *= 1 - dt * 1.6; p.x += p.vx * dt; p.y += p.vy * dt;
-          if (age > 1.1) {parts.splice(n, 1);}
-          continue;
+        const p = parts[n], age = (now - p.t0) / 1000;
+        if (!p.owner || age < 0.42) {
+          const k = 1 - dt * (p.owner ? 2.6 : 1.6);
+          p.vx *= k; p.vy *= k; p.x += p.vx * dt; p.y += p.vy * dt;
+        } else {
+          const k = Math.min(1, dt * (4 + (age - 0.42) * 14));
+          p.x += (p.owner.x + p.ox - p.x) * k; p.y += (p.owner.y + p.oy - p.y) * k;
         }
-        if (age < 0.42) { p.vx *= 1 - dt * 2.6; p.vy *= 1 - dt * 2.6; p.x += p.vx * dt; p.y += p.vy * dt; }
-        else {
-          const tx = owner.x + p.ox, ty = owner.y + p.oy, k = Math.min(1, dt * (4 + (age - 0.42) * 14));
-          p.x += (tx - p.x) * k; p.y += (ty - p.y) * k;
-        }
-        if (age > 1.25) {parts.splice(n, 1);}
+        if (age > (p.owner ? 1.25 : 1.1)) {parts.splice(n, 1);}
       }
-      for (const c of pool) {if (c.burst && (now - c.burst) / 1000 > 1.2) {c.burst = null;}}
-      for (let n = ripples.length - 1; n >= 0; n -= 1) {if ((now - ripples[n].t0) / 1000 > 1.1) {ripples.splice(n, 1);}}
-      for (let n = trail.length - 1; n >= 0; n -= 1) {if ((now - trail[n].t0) / 1000 > 0.55) {trail.splice(n, 1);}}
+      for (const c of pool) {if (c.burst && now - c.burst > 1200) { c.burst = 0; c.key = ''; }}
+      for (let n = ripples.length - 1; n >= 0; n -= 1) {if (now - ripples[n].t0 > 1100) {ripples.splice(n, 1);}}
     };
 
-    /* ---------------------------------------------------------------- drawing */
+    /* ---------------------------------------------------------------- drawing one animal on its own canvas */
     const buf = [];
-    const glyphs = [], marks = [];
-    const draw = () => {
-      const { ctx, w, h } = C;
-      const now = performance.now();
-      ctx.clearRect(0, 0, w, h);
-      // the cursor's trail of cells (Pixel Trail)
-      if (trail.length) {ctx.fillStyle = col.faint;}
-      for (const tr of trail) { ctx.globalAlpha = 0.16 * (1 - (now - tr.t0) / 550); ctx.fillRect(tr.i * CELL + 1, tr.j * CELL + 1, CELL - 2, CELL - 2); }
-      // ripples through the grid (Background Ripple)
-      if (ripples.length) {ctx.fillStyle = col.accent;}
+    const drawOne = (c) => {
+      if (c.burst) { if (c.cv) {c.cv.style.visibility = 'hidden';} c.key = ''; return; }
+      const frame = Math.floor(((c.ph % 1) + 1) % 1 * FR) % FR, q = CELL / 4;
+      const key = `${Math.round(c.x / q)}:${Math.round(c.y / q)}:${frame}:${Math.round(c.th * 40)}:${Math.round(c.size * 4)}:${c.vx < 0 ? 1 : 0}`;
+      if (key === c.key) { stats.skipped += 1; return; }
+      c.key = key; stats.draws += 1;
+      const reach = c.size * CELL * SPECIES[c.k].reach, need = Math.ceil((reach * 2) / CELL) + 2;
+      if (!c.cv) { c.cv = document.createElement('canvas'); c.cv.className = 'h8-one'; stage.append(c.cv); c.ctx = c.cv.getContext('2d'); }
+      if (need > c.n || need < c.n - 4) {
+        c.n = need; c.cv.width = c.cv.height = need * CELL * dpr; c.cv.style.width = c.cv.style.height = `${need * CELL}px`;
+      }
+      const ox = Math.floor((c.x - reach) / CELL) * CELL, oy = Math.floor((c.y - reach) / CELL) * CELL, { ctx } = c, side = c.n * CELL;
+      ctx.setTransform(dpr, 0, 0, dpr, -ox * dpr, -oy * dpr);
+      ctx.globalAlpha = 1; ctx.clearRect(ox, oy, side, side);
+      c.cv.style.transform = `translate(${ox}px,${oy}px)`; c.cv.style.visibility = '';
+      if (night) { const g = c.size * CELL * 0.62; ctx.globalAlpha = veil(c.x, c.y, 0.25); ctx.drawImage(glowOf(c.k), c.x - g, c.y - g, g * 2, g * 2); }
+      const end = cellsOf(c, buf, w, h), seed = Math.imul(c.seed * 1000 | 0, 83_492_791), A = atlas(dpr), S = CELL * dpr, last = c.last;
+      let used = 0, fill = -1, lines = false;
+      for (let n = 0; n < end; n += 8) {
+        if (buf[n + 2] === 2) { lines = true; continue; }
+        const px = buf[n], py = buf[n + 1], r = buf[n + 3], g = buf[n + 4], b = buf[n + 5], vl = veil(px, py), a = buf[n + 6] * vl;
+        const hs = (Math.imul((px / CELL) | 0, 73_856_093) ^ Math.imul((py / CELL) | 0, 19_349_663) ^ seed) >>> 0;
+        const j = 1 + (((hs >>> 4) % 17) - 8) / 70;
+        const s = rgbKey(Math.min(255, r * j) | 0, Math.min(255, g * j) | 0, Math.min(255, b * j) | 0);
+        ctx.globalAlpha = a;
+        if (s !== fill) {ctx.fillStyle = colour(s); fill = s;}
+        ctx.fillRect(px - CELL / 2 + 1, py - CELL / 2 + 1, CELL - 2, CELL - 2);
+        last[used] = px; last[used + 1] = py; last[used + 2] = s; last[used + 3] = a; used += 4;
+        if (vl < 0.55 || hs % 9 >= 5) {continue;}
+        const up = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.6;
+        ctx.globalAlpha = a * (up ? 0.36 : 0.26);
+        ctx.drawImage(A, ((hs >>> 8) % RAMP.length) * S, up ? 0 : S, S, S, px - CELL / 2, py - CELL / 2, CELL, CELL);
+      }
+      last.length = used;
+      if (!lines) {return;}
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `600 ${CELL}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
+      for (let n = 0; n < end; n += 8) {
+        if (buf[n + 2] !== 2) {continue;}
+        const vl = veil(buf[n], buf[n + 1]);
+        if (vl <= 0.3) {continue;}
+        ctx.globalAlpha = buf[n + 6] * vl; ctx.fillStyle = rgbStr(buf[n + 3], buf[n + 4], buf[n + 5]);
+        ctx.fillText(lineChars[buf[n + 7]], buf[n], buf[n + 1] + 0.5);
+      }
+    };
+    /* the sheet-wide canvas exists only for the second in which a click sends a ripple or an animal falls apart */
+    let fx = null, fxCtx = null;
+    const drawFx = (now) => {
+      if (!ripples.length && !parts.length) { if (fx) { fx.remove(); fx.width = fx.height = 0; fx = fxCtx = null; } return; }
+      if (!fx) { fx = document.createElement('canvas'); fx.className = 'h8-fx'; stage.prepend(fx); fxCtx = fx.getContext('2d'); }
+      if (fx.width !== Math.round(w) || fx.height !== Math.round(h)) { fx.width = Math.round(w); fx.height = Math.round(h); }
+      const ctx = fxCtx;
+      ctx.globalAlpha = 1; ctx.clearRect(0, 0, w, h); ctx.fillStyle = accent;
       for (const rp of ripples) {
-        const age = (now - rp.t0) / 1000, rad = age * 560, band = 26 + age * 30, fade = 1 - age / 1.1;
-        const i0 = Math.floor((rp.x - rad - band) / CELL), i1 = Math.ceil((rp.x + rad + band) / CELL);
-        const j0 = Math.floor((rp.y - rad - band) / CELL), j1 = Math.ceil((rp.y + rad + band) / CELL);
-        for (let j = Math.max(0, j0); j <= Math.min(Math.ceil(h / CELL), j1); j += 1) {
-          for (let i = Math.max(0, i0); i <= Math.min(Math.ceil(w / CELL), i1); i += 1) {
-            const cx = i * CELL + CELL / 2, cy = j * CELL + CELL / 2;
-            const d = Math.hypot(cx - rp.x, cy - rp.y), e = (d - rad) / band;
-            if (e < -1.6 || e > 1.6) {continue;}
-            ctx.globalAlpha = 0.24 * fade * Math.exp(-e * e * 2) * veil(cx, cy, 0.3);
+        const age = (now - rp.t0) / 1000, rad = age * 560, band = 26 + age * 30, fade = 1 - age / 1.1, e2 = band * 1.6;
+        const i0 = Math.max(0, Math.floor((rp.x - rad - band) / CELL)), i1 = Math.min(Math.ceil(w / CELL), Math.ceil((rp.x + rad + band) / CELL));
+        const j0 = Math.max(0, Math.floor((rp.y - rad - band) / CELL)), j1 = Math.min(Math.ceil(h / CELL), Math.ceil((rp.y + rad + band) / CELL));
+        for (let j = j0; j <= j1; j += 1) {
+          for (let i = i0; i <= i1; i += 1) {
+            const cx = i * CELL + CELL / 2, cy = j * CELL + CELL / 2, d = Math.hypot(cx - rp.x, cy - rp.y) - rad;
+            if (d < -e2 || d > e2) {continue;}
+            ctx.globalAlpha = 0.24 * fade * Math.exp((-d * d * 2) / (band * band)) * veil(cx, cy, 0.3);
             ctx.fillRect(i * CELL + 1, j * CELL + 1, CELL - 2, CELL - 2);
           }
         }
       }
-      let glyphEnd = 0, markEnd = 0;
-      if (night) {   // a soft halo under each animal, as on a screen at night
-        for (const c of pool) {
-          if (c.burst) {continue;}
-          const R = c.size * CELL * 0.62;
-          ctx.globalAlpha = veil(c.x, c.y, 0.25);
-          ctx.drawImage(glowOf(c.k), c.x - R, c.y - R, R * 2, R * 2);
-        }
-      }
-      let fill = -1, alpha = -1;
-      for (const c of pool) {
-        if (c.burst) {continue;}
-        const end = cellsOf(c, buf, w, h);
-        c.lastCells = c.lastCells || [];
-        const seed = Math.imul(c.seed * 1000 | 0, 83_492_791);
-        const last = c.lastCells;
-        let used = 0;
-        for (let n = 0; n < end; n += 8) {
-          const px = buf[n], py = buf[n + 1], kind = buf[n + 2];
-          const r = buf[n + 3], g = buf[n + 4], b = buf[n + 5];
-          const vl = veil(px, py), behind = vl < 0.55;
-          if (kind === 2) {
-            if (vl > 0.3) {
-              glyphs[glyphEnd] = px; glyphs[glyphEnd + 1] = py; glyphs[glyphEnd + 2] = rgbKey(r, g, b);
-              glyphs[glyphEnd + 3] = buf[n + 6] * vl; glyphs[glyphEnd + 4] = buf[n + 7];
-              glyphEnd += 5;
-            }
-            continue;
-          }
-          const a = buf[n + 6] * vl;
-          const hs = (Math.imul((px / CELL) | 0, 73_856_093) ^ Math.imul((py / CELL) | 0, 19_349_663) ^ seed) >>> 0;
-          const j = 1 + (((hs >>> 4) % 17) - 8) / 70;   // a little tone noise, cell to cell, as in a mosaic
-          const s = rgbKey(Math.min(255, r * j) | 0, Math.min(255, g * j) | 0, Math.min(255, b * j) | 0);
-          if (a !== alpha) {ctx.globalAlpha = a; alpha = a;}
-          if (s !== fill) {ctx.fillStyle = colour(s); fill = s;}
-          ctx.fillRect(px - CELL / 2 + 1, py - CELL / 2 + 1, CELL - 2, CELL - 2);
-          last[used] = px; last[used + 1] = py; last[used + 2] = s; last[used + 3] = a;
-          used += 4;
-          if (behind) {continue;}
-          if (hs % 9 < 5) {
-            /* a mark a little lighter (or darker) than its cell: white or black from a ready atlas, at low alpha */
-            const up = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.6;
-            marks[markEnd] = px; marks[markEnd + 1] = py; marks[markEnd + 2] = (hs >>> 8) % RAMP.length;
-            marks[markEnd + 3] = up ? 0 : 1; marks[markEnd + 4] = a * (up ? 0.36 : 0.26);
-            markEnd += 5;
-          }
-        }
-        last.length = used;
-      }
-      // burst cells in flight
       for (const p of parts) {
-        const age = (now - p.t0) / 1000;
+        const age = (now - p.t0) / 1000, sz = CELL - 2 - Math.sin(Math.min(1, age / 1.1) * Math.PI) * 3;
         ctx.globalAlpha = Math.max(0, p.a * (p.owner ? (age < 1 ? 1 : 1 - (age - 1) * 3) : 1 - age / 1.1));
-        ctx.fillStyle = p.s;
-        const sz = CELL - 2 - Math.sin(Math.min(1, age / 1.1) * Math.PI) * 3;
-        ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz);
+        ctx.fillStyle = p.s; ctx.fillRect(p.x - sz / 2, p.y - sz / 2, sz, sz);
       }
-      const A = atlas(C.dpr), S = CELL * C.dpr;
-      for (let n = 0; n < markEnd; n += 5) {
-        ctx.globalAlpha = marks[n + 4];
-        ctx.drawImage(A, marks[n + 2] * S, marks[n + 3] * S, S, S, marks[n] - CELL / 2, marks[n + 1] - CELL / 2, CELL, CELL);
-      }
-      if (glyphEnd) {
-        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.font = '600 12px ui-monospace, "SF Mono", Menlo, Consolas, monospace';
-        fill = -1;
-        for (let n = 0; n < glyphEnd; n += 5) {
-          ctx.globalAlpha = glyphs[n + 3];
-          if (fill !== glyphs[n + 2]) {fill = glyphs[n + 2]; ctx.fillStyle = colour(fill);}
-          ctx.fillText(lineChars[glyphs[n + 4]], glyphs[n], glyphs[n + 1] + 0.5);
-        }
-      }
-      ctx.globalAlpha = 1;
     };
 
-    let wordAt = Infinity;
-    const L1 = loop(L, (t, dt) => {
-      const writing = typing(hm);
-      const entering = t >= wordAt && !writing;
-      if (entering) {wordAt = Infinity; spawnWord();}
-      // Preserve the supplied motion equations and their 100 ms maximum
-      // integration step even when several steps share one canvas paint.
-      const elapsed = entering ? Math.min(1 / 30, dt) : dt;
-      const steps = Math.ceil(elapsed / 0.1);
-      for (let i = 1; i <= steps; i += 1) {step(elapsed / steps, t - (steps - i) * elapsed / steps, writing ? 0.35 : 1);}
-      draw();
-
-      if (!cfg.on && !parts.length && !ripples.length && !pool.length) {return false;}   // r050: animals off — the loop sleeps once the last one has gone
-      return !calm;
-    }, 30);
+    /* ---------------------------------------------------------------- the loop: full rate, or nothing at all */
+    let raf = 0, timer = 0, forget = 0, prev = 0;
+    const visible = { now: true };
+    const alive = () => !signal.aborted && hm.isConnected && !isPageHidden() && document.hasFocus() && visible.now;
+    const stop = () => { cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = 0; prev = 0; };
+    const typing = () => { const f = $('.cmp__field', hm); return !!f && document.activeElement === f && f.value.length > 0; };
+    function tick(now) {
+      raf = 0;
+      if (!alive()) { stop(); return; }
+      if (prev && now - prev < 1000 / FPS - 6) { raf = requestAnimationFrame(tick); return; }   // the timer woke one refresh early
+      const dt = prev ? Math.min(0.1, (now - prev) / 1000) : 1 / FPS;
+      prev = now; stats.frames += 1;
+      const writing = typing();
+      comeAndGo(now);
+      if (now >= wordAt && !writing && now - acted < QUIET) { wordAt = Infinity; spawnWord(now); }
+      step(dt, now / 1000, writing ? 0.35 : 1);
+      for (const c of pool) {drawOne(c);}
+      drawFx(now);
+      if (!pool.length && !parts.length && !ripples.length && !queue.length) {   // everybody is out
+        stop();
+        forget = setTimeout(dropDrawings, FORGET);
+        return;
+      }
+      // Sleep between frames instead of asking for every refresh of a 60 or 120 Hz display.
+      timer = setTimeout(() => { timer = 0; raf = requestAnimationFrame(tick); }, Math.max(0, 1000 / FPS - (performance.now() - now) - 5));
+    }
+    const run = () => { if (!calm && alive() && !raf && !timer) { clearTimeout(forget); raf = requestAnimationFrame(tick); } };
+    /* a person did something: whoever is on the way out turns round, whoever is missing comes back */
+    const act = () => {
+      const now = performance.now();
+      const idle = now - acted >= QUIET || !pool.some(own);
+      acted = now;
+      if (calm || !alive()) {return;}
+      if (idle && cfg.on) {
+        for (const c of pool) {if (c.leave && own(c)) { c.leave = false; c.hurry = 0.8; }}
+        const missing = plan();
+        for (const c of pool) {if (own(c)) { const i = missing.indexOf(c.k); if (i >= 0) {missing.splice(i, 1);} }}
+        queue.splice(0, queue.length, ...missing);
+        nextIn = now;
+      }
+      run();
+    };
 
     /* ---------------------------------------------------------------- the person */
-    L.on(hm, 'pointermove', (e) => {
-      const b = stage.getBoundingClientRect(), x = (e.clientX) - b.left, y = (e.clientY) - b.top;
-      if (ptr.on && x === ptr.x && y === ptr.y) {return;}
-      const now = performance.now();
-      const moved = Math.hypot(x - ptr.restX, y - ptr.restY) > 6;
-      if (moved) {
-        ptr.restX = x; ptr.restY = y; ptr.restT = now;
-        for (const c of pool) {if (c.perch && Math.hypot(c.perch.x - x, c.perch.y - y) > 40) { c.perch = null; c.perched = false; c.hurry = 1; }}
-      }
-      if (!calm && !inZone(x, y, 0)) {
-        const i = Math.floor(x / CELL), j = Math.floor(y / CELL), last = trail.at(-1);
-        if (!last || last.i !== i || last.j !== j) { trail.push({ i, j, t0: performance.now() }); if (trail.length > 48) {trail.shift();} }
-      }
-      // Use the existing six-pixel rest radius to distinguish cursor jitter.
-      // A stream of small moves also needs immediate animation.
-      L1.wake(moved || !ptr.on || now - ptr.movedAt < 120 ? 160 : 0);
-      ptr.x = x; ptr.y = y; ptr.on = true; ptr.movedAt = now;
+    const at = (e) => { const b = stage.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; };
+    on(hm, 'pointermove', (e) => {
+      const { x, y } = at(e), now = performance.now();
+      ptr.x = x; ptr.y = y; ptr.on = true;
+      if (Math.hypot(x - ptr.restX, y - ptr.restY) <= 6) {return;}   // a trembling hand is not an action
+      ptr.restX = x; ptr.restY = y; ptr.restT = now;
+      for (const c of pool) {if (c.perch && Math.hypot(c.perch.x - x, c.perch.y - y) > 40) { c.perch = null; c.perched = false; c.hurry = 1; }}
+      act();
     }, { passive: true });
-    L.on(hm, 'pointerleave', () => { ptr.on = false; pool.forEach((c) => { c.perch = null; c.perched = false; }); });
-    L.on(hm, 'pointerdown', (e) => {
-      if (e.target.closest('.hm-center, button, a, textarea, select, .z9-open')) {return;}
-      const b = stage.getBoundingClientRect(), x = (e.clientX) - b.left, y = (e.clientY) - b.top;
-      if (calm) {return;}
+    on(hm, 'pointerleave', () => { ptr.on = false; pool.forEach((c) => { c.perch = null; c.perched = false; }); });
+    on(hm, 'keydown', (e) => { if (!e.target.closest('.cmp__field')) {act();} });   // typing neither calls them nor wakes the loop
+    on(hm, 'pointerdown', (e) => {
+      if (calm || e.target.closest('.hm-center, button, a, textarea, select')) {return;}
+      const { x, y } = at(e), now = performance.now();
+      act();
+      const wd = pool.find((c) => c.k === 'word' && !c.burst);
+      if (wd && Math.abs(x - wd.x) < wd.size * CELL * 0.47 && Math.abs(y - wd.y) < wd.size * CELL * 0.17) { toButterflies(wd, now); return; }
       let hit = null, hd = 1e9;
+      for (const c of pool) { const d = Math.hypot(c.x - x, c.y - y); if (c.k !== 'word' && !c.burst && d < c.size * CELL * 0.36 && d < hd) { hd = d; hit = c; } }
+      if (hit?.last.length) { scatter(hit, hit, 160, 0, now); hit.burst = now; hit.perch = null; hit.perched = false; hit.hurry = 1.6; return; }
+      ripples.push({ x, y, t0: now });
       for (const c of pool) {
-        const d = Math.hypot(c.x - x, c.y - y);
-        if (d < c.size * CELL * 0.36 && d < hd && !c.burst) { hd = d; hit = c; }
+        const dx = c.x - x, dy = c.y - y, d = Math.hypot(dx, dy) || 1;
+        if (d < 240) { c.vx += (dx / d) * 240; c.vy += (dy / d) * 240; c.hurry = 1.2; c.perch = null; c.perched = false; }
       }
-      const now = performance.now();
-      const wd = pool.find((c) => c.k === 'word' && !c.burst && !c.gone);
-      if (wd && Math.abs(x - wd.x) < wd.size * CELL * 0.47 && Math.abs(y - wd.y) < wd.size * CELL * 0.17) { toButterflies(wd, now); L1.wake(1300); return; }
-      if (hit && hit.k === 'word') {hit = null;}
-      if (hit && hit.lastCells?.length) {   // the animal breaks into its cells, which gather back
-        hit.burst = now; hit.perch = null; hit.perched = false; hit.hurry = 1.6;
-        const cs = hit.lastCells;
-        for (let n = 0; n < cs.length; n += 4) {
-          const ox = cs[n] - hit.x, oy = cs[n + 1] - hit.y, d = Math.hypot(ox, oy) || 1, sp = 160 + Math.random() * 220;
-          parts.push({ owner: hit, x: cs[n], y: cs[n + 1], ox, oy, vx: (ox / d) * sp + (Math.random() - 0.5) * 80, vy: (oy / d) * sp + (Math.random() - 0.5) * 80, s: colour(cs[n + 2]), a: cs[n + 3], t0: now });
-        }
-      } else {
-        ripples.push({ x, y, t0: now });
-        for (const c of pool) {
-          const dx = c.x - x, dy = c.y - y, d = Math.hypot(dx, dy);
-          if (d < 240) { c.vx += (dx / (d || 1)) * 240; c.vy += (dy / (d || 1)) * 240; c.hurry = 1.2; c.perch = null; c.perched = false; }
-        }
-      }
-      L1.wake(1300);
+    });
+    on(window, 'blur', stop);
+    on(window, 'focus', act);
+    on(document, 'visibilitychange', () => { if (isPageHidden()) {stop();} else {act();} });
+    on(document, 'paper-visibility', () => { if (isPageHidden()) {stop();} else {act();} });
+    const io = new IntersectionObserver(([entry]) => { visible.now = entry.isIntersecting; if (visible.now) {act();} else {stop();} });
+    io.observe(hm);
+    const ro = new ResizeObserver(() => { if (!signal.aborted && stage.clientWidth) { layout(); if (!raf && !timer) {for (const c of pool) {drawOne(c);}} } });
+    ro.observe(stage); ro.observe(center);
+    signal.addEventListener('abort', () => {
+      io.disconnect(); ro.disconnect(); stop(); clearTimeout(forget);
+      while (pool.length) {drop(0);}
+      parts.length = ripples.length = 0; drawFx(0);
     });
 
-    const ro = new ResizeObserver(() => {
-      if (isPageHidden() || signal.aborted || !stage.clientWidth || !stage.clientHeight) {return;}
-      // Initial observation often reports exactly the geometry drawn at mount.
-      const previous = C, bounds = zone;
-      layout();
-      if (!previous || previous.w !== C.w || previous.h !== C.h || previous.dpr !== C.dpr
-        || bounds.l !== zone.l || bounds.r !== zone.r || bounds.t !== zone.t || bounds.b !== zone.b) {draw();}
-    });
-    ro.observe(stage);
-    ro.observe(center);
-    signal.addEventListener('abort', () => {
-      ro.disconnect();
-      // Release the backing store when the home section leaves the DOM.
-      if (!cv.isConnected) {cv.width = 0; cv.height = 0;}
-    });
-    L.on(document, 'paper-visibility', () => { if (!isPageHidden()) { layout(); draw(); } });
-    paint();
-    layout();
-    apply(false);
-    draw();
-    if (!calm) {L1.wake();}
-    // Evaluate the occasional word on the next active frame. Never wake an idle sheet.
-    if (!calm && !wordSeen) {wordAt = performance.now() / 1000 + 9 + R() * 12;}
+    paint(); layout();
+    for (const k of plan()) {spawn(k, false);}
+    for (const c of pool) {drawOne(c);}
+    if (!calm) { if (!wordSeen) {wordAt = performance.now() + 3000 + R() * 2000;} run(); }
+    return {
+      /* for the storybook and the performance test: what the sheet costs right now */
+      stats: () => ({ ...stats, running: !!(raf || timer), animals: pool.length, waiting: queue.length, leaving: pool.filter((c) => c.leave).length,
+        bytes: [...stage.querySelectorAll('canvas')].reduce((n, cv) => n + cv.width * cv.height * 4, 0) }),
+      leaveNow: () => { acted = -1e9; nextOut = 0; run(); },
+      act,
+    };
 }
 export function thumbs(root, dark) {
   for (const cv of root.querySelectorAll('canvas[data-zoo-th]')) {

@@ -262,17 +262,16 @@ export async function idle(app:ElectronApplication, page:Page, sample:Sample, op
     }
     if (options.resources) {
       await page.locator('.sd-head [aria-label="New chat"]').click();
-      const canvas = page.locator('canvas.h8-cv');
-      await canvas.waitFor({state:'visible'});
-      await page.waitForFunction(() => document.hasFocus() && document.querySelector('canvas.h8-cv')?.getAttribute('width'),
+      const sheet = page.locator('.h8-zoo');
+      await sheet.waitFor({state:'visible'});
+      await page.waitForFunction(() => document.hasFocus() && document.querySelector('canvas.h8-one')?.getAttribute('width'),
         undefined, {timeout:8000});
-      const area = await canvas.boundingBox();
-      if (!area) {throw new Error('Home canvas is not visible.');}
-      const wake = (i:number) => page.mouse.move(area.x + area.width * .2 + i, area.y + area.height * .25);
+      const area = await sheet.boundingBox();
+      if (!area) {throw new Error('Home sheet is not visible.');}
+      const wake = (i:number) => page.mouse.move(area.x + area.width * .2 + i * 12, area.y + area.height * .25);
       await wake(0);
       await sleep(1000);
-      // The supplied zoo sleeps 3.8 s after the last pointer move. Keep C03
-      // active using physical pointer input solely in this separate sample.
+      // Move beyond the six-pixel rest radius before the six-second idle timeout.
       await measure('C03',async () => {
         for (let i=1; i<=4; i++) { await wake(i); await sleep(2500); }
       });

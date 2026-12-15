@@ -44,7 +44,6 @@
 .h8-stage { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .h8-stage > * { pointer-events: auto; }
 .h8-lead { position: relative; }
-.h8-cv { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .h8-credit { position: absolute; right: 18px; bottom: 12px; z-index: 1; max-width: 52ch; margin: 0; color: var(--kb-muted); font-size: 11px; line-height: 1.4;
   text-align: right; text-wrap: balance; opacity: .85; }
 .hm[data-chat] .h8-credit { display: none; }
@@ -142,7 +141,9 @@
 
 /* ---------------------------------------------------------------- 4 · creatures: ASCII animals on a faint grid (full sheet) */
 .h8-zoo { --grid: color-mix(in oklab, var(--kb-text) 5%, transparent);
-  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px); background-size: 12px 12px; }
+  background-image: linear-gradient(to right, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px); background-size: 10px 10px; }
+.h8-one { position: absolute; left: 0; top: 0; pointer-events: none; }
+.h8-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .hm[data-art=creatures] .hm-center::before { content: ''; position: absolute; z-index: -1; inset: -36px -56px; pointer-events: none;
   background: radial-gradient(closest-side, var(--kb-bg) 72%, color-mix(in oklab, var(--kb-bg) 0%, transparent)); }
 .hm[data-art=creatures] .hm-title { margin-top: 8px; }
