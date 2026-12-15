@@ -23,7 +23,6 @@
   "GET /kb/explore/findings/{finding_id}": "unplaced: saved Explore findings (api/explore.ts)",
   "GET /kb/explore/jobs": "internal: Electron backgroundJobs checks these jobs. Paper follows individual runs.",
   "GET /kb/explore/repeat-checks/{check_id}": "unplaced: repeat checks across the library (api/repeats.ts)",
-  "GET /kb/explore/runs/{run_id}/candidates": "unplaced: Explore shows findings without a separate candidate review.",
   "GET /kb/explore/searches": "internal: Search history comes from GET /kb/paper/explore/searches.",
   "GET /kb/explore/signals": "unplaced: Explore signals (api/areas.ts)",
   "GET /kb/freshness/link-checks/{check_id}": "unplaced: link checks (api/freshness.ts)",
