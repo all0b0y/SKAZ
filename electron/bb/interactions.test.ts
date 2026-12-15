@@ -144,6 +144,19 @@ describe('BB interaction history', () => {
     await expect(call({ op: 'interactions.list', chatId, afterSeq: -1 })).rejects.toThrow();
   });
 
+  it('resumes the event history without hiding pending actions or offering resolving ones', async () => {
+    const current = { ...nativeFields, payload: { ...payload, availableDecisions: ['allow_once', 'deny'] } };
+    const { sdk, interactions, call } = setup(current);
+    interactions.list.mockResolvedValue([current, { ...current, id: 'in-progress', status: 'resolving' }]);
+    sdk.threads.events.list = async query => {
+      expect(query).toMatchObject({ threadId, afterSeq: 42, types: ['system/interaction/lifecycle'] });
+      return [];
+    };
+    const result = await call({ op: 'interactions.list', chatId, afterSeq: 42 });
+    expect(interactions.list).toHaveBeenCalledWith({ threadId });
+    expect(result).toMatchObject({ throughSeq: 42, interactions: [{ id: interactionId }], resolved: [] });
+  });
+
   it('does not lose a pending approval when history is temporarily unavailable', async () => {
     const { sdk, call } = setup({ ...nativeFields, payload: { ...payload, availableDecisions: ['deny'] } });
     sdk.threads.events.list = async () => { throw new Error('Offline'); };

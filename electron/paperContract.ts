@@ -1,4 +1,9 @@
 import type { KbQuestionPart } from '../frontend/src/api/kb/types.gen';
+import type { BbLiveAssistantText } from '../frontend/src/api/bbChat';
+
+export type PaperChatChange = 'steps' | 'state' | 'interactions' | 'product' | 'plan';
+// Absence of both payloads requests reconciliation after a reconnect or a missed event.
+export type PaperChatListener = (chatId: string, text?: BbLiveAssistantText, changes?: ReadonlyArray<PaperChatChange>) => void;
 
 // Use the chat engine of the bound turn. Stored provider events have no engine field.
 export type PaperQuestion = Omit<KbQuestionPart, 'engine'> & { messageId: string };

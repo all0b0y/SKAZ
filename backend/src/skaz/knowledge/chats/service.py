@@ -607,6 +607,17 @@ class ChatService:
         chat = await self._chat(chat_id)
         return self._view(chat, await disk_call(self._waiting_chats))
 
+    async def product_changes(self, chat_id: str, after: int) -> tuple[int, bool]:
+        """Watch only SKAZ decisions on an authorized BB chat, without loading messages."""
+        feed = self._feed(chat_id)
+        await feed.wait(after, 25)
+        updates = feed.after(after)
+        # Reconcile once on attachment or cursor loss, including a decision
+        # opened between the initial read and the start of this watch.
+        return feed.cursor, updates is None or any(
+            isinstance(event.part, (PermissionPart, WebSearchPart)) for event in updates
+        )
+
     async def events(self, chat_id: str, after: int, wait: float) -> tuple[list[ChatEvent], int]:
         await self._chat(chat_id)
         feed = self._feed(chat_id)

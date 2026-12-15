@@ -57,11 +57,20 @@ async def test_bb_wiki_product_gate_and_undo(client: httpx.AsyncClient, kb_app: 
     fields, token, product = await _activate(client, "wiki")
     _, _, other_product = await _activate(client, "other-wiki")
     assert (await client.get(product)).status_code == 401
+    updates = f"{product}/changes"
+    assert (await client.get(updates)).status_code == 401
+    start = (await client.get(updates, headers=MAIN)).json()
+    assert start == {"cursor": start["cursor"], "changed": True}
+    assert start["cursor"] > 0
     args = {"title": "Verified wiki review", "kind": "concept", "blocks": [{"text": "A sample explanation."}]}
     task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", {
         "name": "skaz_wiki_create_page", "arguments": args,
     }))
     try:
+        poll = client.get(updates, params={"after": start["cursor"]}, headers=MAIN)
+        update = (await asyncio.wait_for(poll, 4)).json()
+        assert update == {"cursor": update["cursor"], "changed": True}
+        assert update["cursor"] > start["cursor"]
         record = await _pending(client, product, "wiki_edit")
         record_id = record["id"]
         assert "A sample explanation." in record["detail"]

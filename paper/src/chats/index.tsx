@@ -1,7 +1,8 @@
 import { isPageHidden } from '../shared/visibility';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Composer from '../composer'
-import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useData, useRoute } from '../core'
+import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useIncrementalData, useRoute } from '../core'
+import type { PaperChatChange } from '../../../electron/paperContract'
 import Catalog from './catalog'
 import { chatPath, chatRequest, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
@@ -18,21 +19,28 @@ function useUpdates(id: string | undefined, live: LiveText) {
     if (!id) {return}
     let disposed = false
     let liveTurn: string | undefined
-    const release = api.onBbChanged?.((changed, update) => {
+    const release = api.onBbChanged?.((changed, update, changes?: ReadonlyArray<PaperChatChange>) => {
       if (disposed || changed !== id) {return}
       if (update) {
         live.push(update)
         // The watch can be installed after the first turn/started event.
         // Reconcile once, including after a reconnect, not once per token.
-        if (liveTurn !== update.turnId) {invalidate('chats:thread:' + id)}
+        if (liveTurn !== update.turnId) {invalidate('chats:thread:' + id, 'watch')}
         liveTurn = update.turnId
         return
       }
-      // chatWatch coalesces timeline metadata. Deltas alone never request a
-      // full history or re-render the composer.
-      invalidate('chats:thread:' + id)
-      invalidate('chats:interactions:' + id)
-      invalidate('chats:product:' + id)
+      // BB serves steps, state and plan together in one authorized snapshot.
+      // SKAZ tool approvals and BB decisions have independent event sources.
+      const source = changes ? 'watch' : undefined
+      if (!changes || changes.some(change => change !== 'interactions' && change !== 'product')) {
+        invalidate('chats:thread:' + id, source)
+      }
+      if (!changes || changes.includes('interactions')) {
+        invalidate('chats:interactions:' + id, source)
+      }
+      if (!changes || changes.includes('product')) {
+        invalidate('chats:product:' + id, source)
+      }
     })
     void api.bbWatch?.(id).catch(report)
     return () => {
@@ -58,6 +66,9 @@ function Session({ id, conversation, entry, error, reload }: {
   const writable = !!id && conversation?.source === 'bb' && !conversation.archived
   const busy = writable && chat?.state === 'answering'
   const last = chat?.messages.at(-1)?.id
+  const currentLast = useRef(last)
+  useLayoutEffect(() => { currentLast.current = last }, [last])
+  const readOnly = !!id && (!conversation || conversation.archived || conversation.source === 'archive')
   // Only the foreground conversation has a watch. A cached answering
   // snapshot may already have completed while another tab was active.
   const resume = useRef(busy)
@@ -118,8 +129,8 @@ function Session({ id, conversation, entry, error, reload }: {
   const handleStop = useCallback(() => { void stop() }, [stop])
   const submit = useCallback(async (draft: Draft) => {
     if (inflight.current) {throw new Error('Already sending a message.')}
-    if (id && (!conversation || conversation.archived || conversation.source === 'archive')) {throw new Error('This chat is read-only.')}
-    const progress: Pending = { text: draft.input.text, begin: performance.now(), started: Date.now(), previous: last }
+    if (readOnly) {throw new Error('This chat is read-only.')}
+    const progress: Pending = { text: draft.input.text, begin: performance.now(), started: Date.now(), previous: currentLast.current }
     const fingerprint = JSON.stringify(draft)
     const requestId = retained.current?.fingerprint === fingerprint ? retained.current.requestId : crypto.randomUUID()
     retained.current = { fingerprint, requestId }
@@ -151,7 +162,7 @@ function Session({ id, conversation, entry, error, reload }: {
       setFrozen(false)
       throw error_
     } finally { inflight.current = false }
-  }, [id, busy, conversation, last, live])
+  }, [id, busy, readOnly, live])
 
   if (id && error && !conversation) {return <div className="ch-col"><p role="alert">{error.message}</p>
     <button type="button" className="btn line" onClick={reload}>Retry</button></div>}
@@ -173,14 +184,25 @@ function Session({ id, conversation, entry, error, reload }: {
   </>
 }
 
+function unchanged(previous: Conversation, next: Conversation) {
+  const a = previous.chat
+  const b = next.chat
+  // Server metadata and state can change independently of the timeline.
+  return previous.source === next.source && previous.archived === next.archived && previous.retryMessageId === next.retryMessageId &&
+    a.cursor === b.cursor && a.state === b.state && a.waiting_for_user === b.waiting_for_user &&
+    a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
+    a.title === b.title && a.pinned === b.pinned && a.unread === b.unread && a.model === b.model && a.effort === b.effort
+}
+
 export default function Chats() {
   const { p } = useRoute()
   const id = p.c
-  const { data, error, reload } = useData(id ? 'chats:thread:' + id : null, async () => {
+  const { data, error, reload } = useIncrementalData<Conversation>(id ? 'chats:thread:' + id : null, async (previous, source) => {
     const start = performance.now()
     if (!id) { throw new Error('Missing chat.') }
     const result = await readConversation(id)
     if (result.chat.id !== id) {throw new Error('The requested conversation could not be verified.')}
+    if (source === 'watch' && previous && unchanged(previous, result)) {return previous}
     if (result.chat.messages.length >= 300) {mark('P05', performance.now() - start)}
     return result
   })

@@ -108,19 +108,41 @@ function setup(onRelease?: () => Promise<void>) {
   return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
 }
 
-describe('BB plan steering', () => {
-  async function activeTurn() {
-    const service = setup();
-    const { request, threads, dispatch, thread } = service;
-    threads.queuedMessages.send = async () => ({ delivery: 'sent' });
-    const first = await dispatch({ ...request, mode: 'steer' });
-    if (first.kind !== 'sent') { throw new Error('Expected a running turn'); }
-    thread.status = 'active';
-    const change: BbChatSend = { ...request, mode: 'steer', chatId: first.chatId, requestId: randomUUID(),
-      input: { ...request.input, text: planMessage([{ action: 'Remove', step: 2, text: 'Optional task' }]) } };
-    return { ...service, change };
-  }
+it('starts the independent snapshot reads together and keeps the active pending state', async () => {
+  const { dispatch, request, threads, thread } = setup();
+  const sent = await dispatch(request);
+  if (sent.kind !== 'sent') { throw new Error('Expected a bound chat'); }
+  thread.status = 'active';
+  const reading = barrier();
+  const timeline = vi.fn<BbChatSdk['threads']['timeline']>().mockResolvedValue({
+    rows: [], maxSeq: 2, timelinePage: { olderCursor: null },
+  });
+  const settings = vi.fn<BbChatSdk['threads']['defaultExecutionOptions']>().mockRejectedValue(new Error('Unavailable'));
+  threads.get = async () => { await reading.wait; return thread; };
+  threads.timeline = timeline;
+  threads.defaultExecutionOptions = settings;
+  threads.interactions = { async list() { return [{ status: 'pending' }]; } };
+  const snapshot = dispatch({ op: 'snapshot', chatId: sent.chatId });
+  try {
+    await vi.waitFor(() => expect(timeline).toHaveBeenCalledOnce(), { timeout: 350 });
+    expect(settings).toHaveBeenCalledOnce();
+  } finally { reading.release(); }
+  expect(await snapshot).toMatchObject({ kind: 'snapshot', chat: { state: 'answering', waiting_for_user: true, cursor: 2 } });
+});
 
+async function activeTurn() {
+  const service = setup();
+  const { request, threads, dispatch, thread } = service;
+  threads.queuedMessages.send = async () => ({ delivery: 'sent' });
+  const first = await dispatch({ ...request, mode: 'steer' });
+  if (first.kind !== 'sent') { throw new Error('Expected a running turn'); }
+  thread.status = 'active';
+  const change: BbChatSend = { ...request, mode: 'steer', chatId: first.chatId, requestId: randomUUID(),
+    input: { ...request.input, text: planMessage([{ action: 'Remove', step: 2, text: 'Optional task' }]) } };
+  return { ...service, change };
+}
+
+describe('BB plan steering', () => {
   it('sends edits directly to the active thread once, with the private receipt and no placeholder', async () => {
     const { dispatch, change, thread, threads, trace, receipts, request } = await activeTurn();
     const send = vi.fn<BbChatSdk['threads']['send']>().mockResolvedValue({ delivery: 'sent' });

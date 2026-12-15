@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from ...native_io import disk_call
-from ..api.chats import ChatRoute, Presenter
+from ..api.chats import After, ChatRoute, Presenter
 from ..api.deps import kb_call
 from ..api.schemas_chats import KbMessagePart
 from ..chats.resolve import MaterialReader
@@ -213,6 +213,14 @@ async def list_product(chat_id: Identifier, request: Request) -> dict[str, list[
     runtime = _runtime(request)
     await _bound(runtime, chat_id)
     return {"interactions": await disk_call(_product_records, runtime, chat_id)}
+
+
+@router.get("/product/{chat_id}/changes")
+async def product_changes(chat_id: Identifier, request: Request, after: After = 0) -> dict[str, bool | int]:
+    runtime = _runtime(request)
+    await _bound(runtime, chat_id)
+    cursor, changed = await runtime.kb_chats.product_changes(chat_id, after)
+    return {"cursor": cursor, "changed": changed}
 
 
 @router.post("/product/{chat_id}/{record_id}/decide", status_code=204)

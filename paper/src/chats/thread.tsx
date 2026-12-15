@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Composer from '../composer'
 import { go, Icon, invalidate, Popover, report } from '../core'
 import type { BbChatMessage } from '../types'
@@ -19,6 +19,23 @@ type Props = {
   onSend: (draft: Draft) => Promise<void>; onStop: () => void
 }
 
+type DockProps = Pick<Props, 'onSend' | 'onStop'> & {
+  chat: Conversation['chat']; busy: boolean
+}
+// The editor consumes the model, plan and controls. Timeline fragments and
+// progress timestamps must not recreate its callbacks, queue, or text field.
+const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: DockProps) {
+  return <Composer chat={chat} home={false} busy={busy} onStop={onStop}
+    queue={<Queue id={chat.id} />} onSend={onSend} />
+}, (previous, next) => {
+  const a = previous.chat
+  const b = next.chat
+  return previous.busy === next.busy && previous.onStop === next.onStop && previous.onSend === next.onSend &&
+    a.id === b.id && a.engine === b.engine && a.model === b.model && a.effort === b.effort &&
+    a.waiting_for_user === b.waiting_for_user && a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
+    (previous.busy || (a.messages.at(-1)?.state === 'cancelled') === (b.messages.at(-1)?.state === 'cancelled'))
+})
+
 export default function Thread({ conversation, entry, live, pending, frozen, onSend, onStop }: Props) {
   const { chat, archived, retryMessageId } = conversation
   const writable = !archived && conversation.source === 'bb'
@@ -31,6 +48,10 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   const [working, setWorking] = useState(false)
   const history = useHistory(conversation, (find && scan) || overview)
   const { setFollowing, screen: threadScreen } = history
+  const submit = useCallback((draft: Draft) => {
+    setFollowing(true)
+    return onSend(draft)
+  }, [setFollowing, onSend])
   const turns = useMemo(() => asTurns(history.messages), [history.messages])
   const { decisions, questions, error } = useDecisions(conversation.source === 'bb' ? chat.id : undefined)
   const waiting = !!(decisions.native.length || decisions.product.some(item => item.status === 'pending') || chat.waiting_for_user)
@@ -217,8 +238,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
                 disabled={locked || edit.forked || (!edit.text.trim() && !edit.question.input?.attachments.length)}>Send</button>
             </div>
           </form>}
-          <Composer chat={chat} home={false} busy={answering || !!pending} onStop={onStop}
-            queue={<Queue id={id} />} onSend={draft => { setFollowing(true); return onSend(draft) }} />
+          <ChatComposer chat={chat} busy={answering || !!pending} onStop={onStop} onSend={submit} />
         </>}
     </div>
     {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}

@@ -6,6 +6,7 @@ import type { BackendManager } from '../backend';
 
 type Method = 'GET' | 'POST';
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const PRODUCT_CHANGES = /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/changes\?after=[0-9]{1,16}$/u;
 
 export class BbBackendError extends Error {
   constructor(readonly status: number, readonly code?: string) {
@@ -24,6 +25,7 @@ function permitted(method: Method, path: string): boolean {
     return /^\/kb\/internal\/bb\/adoption\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
       || path === '/kb/internal/bb/deletions'
       || path === '/kb/internal/bb/settings/humanizer'
+      || PRODUCT_CHANGES.test(path)
       || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}$/u.test(path)
       || /^\/kb\/internal\/bb\/bindings(?:\/(?:[a-zA-Z0-9_-]{1,128})|\?include_archived=(?:true|false))?$/u.test(path);
   }
@@ -39,7 +41,7 @@ function permitted(method: Method, path: string): boolean {
 }
 
 export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbBackend {
-  let pool: { port: number; token: string; agent: Agent; lifetime: AbortController } | undefined;
+  let pool: { port: number; token: string; agent: Agent; events?: Agent; lifetime: AbortController } | undefined;
   return {
     async request<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
       if (!permitted(method, path) || (method === 'GET' && body !== undefined)) {
@@ -55,7 +57,9 @@ export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbB
         const lifetime = new AbortController();
         pool = { ...handle, agent: localAgent(lifetime.signal), lifetime };
       }
-      const { agent, lifetime } = pool;
+      const { lifetime } = pool;
+      // The single foreground long poll must not occupy a regular request slot.
+      const agent = PRODUCT_CHANGES.test(path) ? pool.events ??= localAgent(lifetime.signal) : pool.agent;
       const payload = body === undefined ? undefined : JSON.stringify(body);
       const deadline = AbortSignal.any([lifetime.signal, AbortSignal.timeout(35_000), ...(signal ? [signal] : [])]);
       return new Promise<T>((resolve, reject) => {

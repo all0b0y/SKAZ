@@ -1,7 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding } from './chatBindings';
-import type { BbLiveAssistantText } from '../../frontend/src/api/bbChat';
+import type { PaperChatChange, PaperChatListener } from '../paperContract';
 import { createLiveAssistantText, LIVE_TEXT_EVENTS } from './chatLiveText';
 
 type TimingSink = (items: Array<{ metric: string; ms: number }>) => void;
@@ -130,15 +131,49 @@ type WatchSession = Pick<BbSession, 'libraryId' | 'projectId' | 'hostId'> & {
 
 function array(value: unknown): value is ReadonlyArray<unknown> { return Array.isArray(value); }
 
-function eventTypes(value: unknown, threadId: string): ReadonlyArray<unknown> {
-  if (!value || typeof value !== 'object' || !('id' in value) || value.id !== threadId || !('metadata' in value)) { return []; }
+const UPDATE_INTERVAL_MS = 500;
+const STATE_EVENTS = new Set(['turn/started', 'turn/completed', 'client/turn/rejected', 'provider/error',
+  'system/error', 'system/thread/interrupted']);
+const INTERACTION_EVENTS = new Set(['system/interaction/lifecycle', 'system/userQuestion/lifecycle', 'system/permissionGrant/lifecycle']);
+
+// SKAZ approvals can block a tool without a native BB interaction. Watch its
+// private cursor during the turn only. No event contents travel over IPC.
+async function watchProduct(backend: BbBackend, id: string, signal: AbortSignal, current: () => boolean,
+  invalidate: PaperChatListener) {
+  let after = 0;
+  while (!signal.aborted && current()) {
+    try {
+      const update = await backend.request<{ cursor: number; changed: boolean }>('GET',
+        '/kb/internal/bb/product/' + id + '/changes?after=' + after, undefined, signal);
+      if (signal.aborted || !current() || !Number.isSafeInteger(update.cursor) ||
+          update.cursor < 1 || typeof update.changed !== 'boolean') { return; }
+      after = update.cursor;
+      if (update.changed) { invalidate(id, undefined, ['product']); }
+    } catch {
+      if (signal.aborted || !current()) { return; }
+      await delay(2000, undefined, { signal }).catch(() => undefined);
+    }
+  }
+}
+
+function running(status: string) { return ['starting', 'active', 'running', 'stopping'].includes(status); }
+
+function eventMetadata(value: unknown) {
+  if (!value || typeof value !== 'object' || !('metadata' in value)) { return; }
   const meta = value.metadata;
-  return meta && typeof meta === 'object' && 'eventTypes' in meta && Array.isArray(meta.eventTypes) ? meta.eventTypes : [];
+  if (!meta || typeof meta !== 'object') { return; }
+  const state = 'statusChange' in meta && meta.statusChange;
+  const status = state && typeof state === 'object' && 'status' in state ? state.status : undefined;
+  return {
+    types: 'eventTypes' in meta && array(meta.eventTypes) ? meta.eventTypes : [],
+    waiting: 'hasPendingInteraction' in meta && typeof meta.hasPendingInteraction === 'boolean' ? meta.hasPendingInteraction : undefined,
+    status: typeof status === 'string' ? status : undefined,
+  };
 }
 
 /** One foreground native conversation. Normal updates re-read the authorized snapshot. */
 export function createBbChatWatch(bootstrap: { getSession(): WatchSession | undefined }, backend: BbBackend,
-  invalidate: (id: string, text?: BbLiveAssistantText) => void) {
+  invalidate: PaperChatListener) {
   let revision = 0;
   let active: { id: string; session: WatchSession; unsubscribe: () => void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,19 +193,44 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
     const row = await backend.request<BbChatBinding>('GET', '/kb/internal/bb/bindings/' + id);
     if (generation !== revision || bootstrap.getSession() !== session || row.chat_id !== id
       || row.archived_at_ms !== null || row.project_id !== session.projectId || row.host_id !== session.hostId || row.library_id !== session.libraryId) { return; }
-    const notify = () => {
-      if (timer || revision !== generation || bootstrap.getSession() !== session) { return; }
-      timer = setTimeout(() => {
-        timer = undefined;
-        if (revision === generation && bootstrap.getSession() === session) { invalidate(id); }
-      }, 100);
-    };
     const threadId = row.thread_id;
     const thread = await session.client.threads.get({ threadId });
     const current = () => revision === generation && bootstrap.getSession() === session;
     if (!current() || thread.id !== threadId || thread.projectId !== row.project_id || thread.providerId !== row.provider_id
       || thread.visibility === 'hidden' || typeof thread.archivedAt === 'number' || typeof thread.deletedAt === 'number') { return; }
 
+    let waiting = 'hasPendingInteraction' in thread && thread.hasPendingInteraction === true;
+    let status = thread.status;
+    let product: AbortController | undefined;
+    function watchDecisions(enabled: boolean) {
+      if (!enabled) { product?.abort(); product = undefined; }
+      else if (!product) {
+        product = new AbortController();
+        void watchProduct(backend, row.chat_id, product.signal, current, invalidate);
+      }
+    }
+    const pending = new Set<PaperChatChange>();
+    let reconcile = false;
+    let next = 0;
+    const flush = () => {
+      if (!current()) { return; }
+      clearTimeout(timer);
+      timer = undefined;
+      next = Date.now() + UPDATE_INTERVAL_MS;
+      const changes = reconcile ? undefined : [...pending];
+      pending.clear();
+      reconcile = false;
+      if (changes) { invalidate(id, undefined, changes); }
+      else { invalidate(id); }
+    };
+    const notify = (changes?: ReadonlySet<PaperChatChange>) => {
+      if (!current()) { return; }
+      if (!changes) { reconcile = true; }
+      else { for (const change of changes) { pending.add(change); } }
+      const delay = next - Date.now();
+      if (delay <= 0 || pending.has('state') || pending.has('interactions')) { flush(); }
+      else { timer ??= setTimeout(flush, delay); }
+    };
     const controller = new AbortController();
     const text = createTimedAssistantText(session.client, threadId, row.provider_id);
     let pulling = false;
@@ -205,7 +265,7 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
             invalidate(id, update);
           }
           // A completed turn is always reconciled through the normal snapshot.
-          if (changed && !update) { notify(); }
+          if (changed && !update) { notify(new Set(['state'])); }
           queued ||= rows.length === 100 && text.cursor !== cursor;
         }
       } catch {
@@ -217,14 +277,39 @@ export function createBbChatWatch(bootstrap: { getSession(): WatchSession | unde
       }
     };
     const releaseChange = session.client.subscribe({ event: 'thread:changed', threadId, callback(event) {
-      const types = eventTypes(event, threadId);
+      if (!current() || (event && typeof event === 'object' && 'id' in event && event.id !== undefined && event.id !== threadId)) { return; }
+      const metadata = eventMetadata(event);
+      if (!metadata) { notify(); return; }
+      const { types } = metadata;
       if (types.some((type) => typeof type === 'string' && LIVE_TEXT_EVENTS.includes(type))) { void pull(); }
-      if (types.length !== 1 || types[0] !== 'item/agentMessage/delta') { notify(); }
+      const changes = new Set<PaperChatChange>();
+      let inTurn: boolean | undefined;
+      if (metadata.status !== undefined && metadata.status !== status) {
+        status = metadata.status;
+        changes.add('state');
+      }
+      if (metadata.waiting !== undefined && metadata.waiting !== waiting) {
+        waiting = metadata.waiting;
+        changes.add('state');
+        changes.add('interactions');
+      }
+      for (const type of types) {
+        if (typeof type !== 'string' || type === 'item/agentMessage/delta') { continue; }
+        if (STATE_EVENTS.has(type)) { changes.add('state'); inTurn = type === 'turn/started'; }
+        else if (INTERACTION_EVENTS.has(type)) { changes.add('interactions'); }
+        else if (type === 'turn/plan/updated' || type === 'item/plan/delta') { changes.add('plan'); }
+        else { changes.add('steps'); }
+      }
+      if (metadata.status !== undefined) { watchDecisions(running(metadata.status)); }
+      else if (inTurn !== undefined) { watchDecisions(inTurn); }
+      if (changes.size) { notify(changes); }
+      else if (!types.length && metadata.waiting === undefined && metadata.status === undefined) { notify(); }
     } });
     const releaseConnection = session.client.subscribe({ event: 'realtime:connection', callback(event) {
-      if (event && typeof event === 'object' && 'state' in event && event.state === 'connected') { void pull(); }
+      if (event && typeof event === 'object' && 'state' in event && event.state === 'connected') { notify(); void pull(); }
     } });
-    active = { id, session, unsubscribe() { controller.abort(); releaseConnection(); releaseChange(); } };
+    active = { id, session, unsubscribe() { watchDecisions(false); controller.abort(); releaseConnection(); releaseChange(); } };
+    watchDecisions(running(status));
     void pull();
   }
   return { watch, stop };

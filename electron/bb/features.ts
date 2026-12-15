@@ -3,7 +3,8 @@ import { createProductBbBackground } from './background';
 import type { BbBackend } from './backend';
 import type { BbBootstrap } from './bootstrap';
 import { createBbArchivedDeletion } from './deleteArchived';
-import type { BbChatRequest, BbChatResponse, BbLiveAssistantText } from '../../frontend/src/api/bbChat';
+import type { BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
+import type { PaperChatListener } from '../paperContract';
 import { createBbBatchExport } from './batchExport';
 import { createBbChatWatch } from './chatWatch';
 import { bbChatContent } from './content';
@@ -17,7 +18,7 @@ interface FeatureOptions {
   backend: BbBackend;
   profileDirectory: string;
   expectedId: () => number | null;
-  invalidate: (id: string, text?: BbLiveAssistantText) => void;
+  invalidate: PaperChatListener;
   consumeTarget: (path: string) => Promise<boolean>;
 }
 

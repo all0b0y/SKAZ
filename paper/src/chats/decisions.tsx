@@ -1,9 +1,9 @@
 import { KIND } from './reference'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PaperQuestion } from '../../../electron/paperContract'
-import { Icon, invalidate, mark, report, useData } from '../core'
+import { Icon, invalidate, mark, report, useData, useIncrementalData } from '../core'
 import type {
-  BbCapabilityRequest, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
+  BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
 } from '../types'
 import { capability } from './model'
 
@@ -13,13 +13,28 @@ export type Decisions = {
   product: ReadonlyArray<BbProductInteraction>
 }
 
+type InteractionHistory = Extract<BbCapabilityResponse, { kind: 'interactions' }> & { questions?: ReadonlyArray<PaperQuestion> }
+
+async function readInteractions(chatId: string, previous?: InteractionHistory): Promise<InteractionHistory> {
+  const cursor = previous?.throughSeq
+  const reply = await capability({ op: 'interactions.list', chatId, ...(cursor && {afterSeq: cursor}) })
+  if (reply.kind !== 'interactions') {throw new Error('Can’t read agent decisions.')}
+  const next: InteractionHistory = reply
+  if (!previous || !cursor) {return next}
+  // BB returns the entire live set but only the new history. Never merge
+  // pending decisions, even when reading the optional event history failed.
+  const resolved = new Map(previous.resolved?.map(item => [item.part.id, item]))
+  for (const row of next.resolved ?? []) {resolved.delete(row.part.id)}
+  const questions = new Map(previous.questions?.map(item => [item.id, item]))
+  for (const row of next.questions ?? []) {questions.set(row.id, row)}
+  return {...next, throughSeq: next.throughSeq ?? cursor, resolved: [...next.resolved ?? [], ...resolved.values()],
+    questions: [...questions.values()]}
+}
+
 export function useDecisions(chatId: string | undefined) {
-  const native = useData(chatId ? 'chats:interactions:' + chatId : null, async () => {
+  const native = useIncrementalData<InteractionHistory>(chatId ? 'chats:interactions:' + chatId : null, async previous => {
     if (!chatId) { throw new Error('Missing chat.') }
-    const reply = await capability({ op: 'interactions.list', chatId })
-    if (reply.kind !== 'interactions') {throw new Error('Can’t read agent decisions.')}
-    const history: typeof reply & { questions?: ReadonlyArray<PaperQuestion> } = reply
-    return history
+    return readInteractions(chatId, previous)
   })
   const product = useData(chatId ? 'chats:product:' + chatId : null, async () => {
     if (!chatId) { throw new Error('Missing chat.') }

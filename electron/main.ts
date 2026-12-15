@@ -473,9 +473,9 @@ function startDesktop(): void {
   bbFeatures = startBbFeatures({
     consumeTarget: (chosen) => exportTarget.consume(chosen),
     bootstrap: bbBootstrap, backend: bbBackend, profileDirectory: app.getPath('userData'),
-    invalidate: (chatId, text) => {
+    invalidate: (chatId, text, changes) => {
       if (mainWindow && !mainWindow.webContents.isDestroyed()) {
-        mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text && {...text,receivedAt:Date.now()});
+        mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text && {...text,receivedAt:Date.now()}, changes);
       }
     },
     expectedId: () => mainWindow?.webContents.id ?? null,

@@ -6,7 +6,7 @@ import type {
   BbNativeInteraction, BbProductInteraction, BbProviderRequest, BbProviderResult, KbCitation, KbMaterial, KbMaterialAdded, KbMaterialSummary, KbMessageInput,
 } from '../src/types'
 
-type ProbeRequest = { op?: string; chatId?: string; action?: string; interactionId?: string }
+type ProbeRequest = { op?: string; chatId?: string; action?: string; interactionId?: string; afterSeq?: number }
 type ProbeTiming = { metric: string; ms: number }
 type ChatHarness = {
   paperBB: Array<ProbeRequest>
@@ -14,6 +14,11 @@ type ChatHarness = {
   paperChatMetrics: Array<ProbeTiming>
   paperStream: { manual: boolean }
   growAnswer(length: number, chunks: number): void
+  step?(label: string, options?: { idle?: boolean; unchanged?: boolean }): void
+  finishStep?(): void
+  interactionsChanged?(source?: 'interactions' | 'product'): void
+  holdNextSnapshot?: boolean
+  releaseSnapshot?(): void
   pumpAnswer(ms: number): Promise<{ chunks: number; duration: number }>
   resolveComparison(): void
   addCitations?: (current:KbCitation, earlier:KbCitation)=>void
@@ -198,7 +203,8 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
     })
     ipcMain.handle(channels.bbCapability, (event, input: BbCapabilityRequest): BbCapabilityResponse => {
       paperBB.push(input)
-      if (input.op === 'interactions.list') {return { kind: 'interactions', interactions: input.chatId === 'decision' ? requests : [] }}
+      if (input.op === 'interactions.list') {return { kind: 'interactions', interactions: input.chatId === 'decision' ? requests : [],
+        ...(input.chatId === 'new-question' && {throughSeq: 42}) }}
       if (input.op === 'interactions.resolve' || input.op === 'interactions.answer') {
         if (input.chatId !== 'decision' || !requests.some(row => row.id === input.interactionId)) {throw new Error('Missing request')}
         requests = requests.filter(r => r.id !== input.interactionId)
@@ -251,6 +257,27 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       const sender = event.sender
       let length = 0
       let sequence = 12
+      probe.step = (label, options) => {
+        const message = chat.messages.at(-1)
+        if (!message) {throw new Error('No active message')}
+        if (!options?.unchanged) {
+          chat.state = options?.idle ? 'idle' : 'answering'
+          message.state = 'streaming'
+          const previous = message.parts.at(-1)
+          if (previous?.type === 'tool') {previous.status = 'done'}
+          message.parts.push({type:'tool', name:'search', label, status:'running', duration_ms:null})
+          chat.cursor++
+        }
+        sender.send(channels.bbChanged, id, undefined, ['steps'])
+      }
+      probe.finishStep = () => {
+        const step = chat.messages.at(-1)?.parts.at(-1)
+        if (step?.type !== 'tool') {throw new Error('No running tool')}
+        step.status = 'done'
+        chat.cursor++
+        sender.send(channels.bbChanged, id, undefined, ['steps'])
+      }
+      probe.interactionsChanged = (source = 'interactions') => sender.send(channels.bbChanged, id, undefined, [source])
       Object.assign(probe, { growAnswer(count: number, chunks: number) {
         const message = chat.messages.at(-1)
         if (!message || count <= length || chat.state !== 'answering') {throw new Error('No active answer')}
@@ -342,8 +369,15 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
       if (request.op === 'snapshot') {
         const end = request.before?.anchorSeq ?? chat.messages.length
         const start = Math.max(0, end - 40)
-        return { kind: 'snapshot', source: 'bb', archived: !!chat.archived, chat: { ...chat, messages: chat.messages.slice(start, end) },
+        const result: Response = { kind: 'snapshot', source: 'bb', archived: !!chat.archived, chat: { ...chat, messages: chat.messages.slice(start, end) },
           older: start > 0 ? { anchorId: String(start), anchorSeq: start } : null }
+        if (probe.holdNextSnapshot) {
+          probe.holdNextSnapshot = false
+          const previous = structuredClone(result)
+          await new Promise<void>(resolve => { probe.releaseSnapshot = resolve })
+          return previous
+        }
+        return result
       }
       if (request.op === 'fork') {
         const forked = add(globalThis.crypto.randomUUID(), 'Branch of ' + chat.title)

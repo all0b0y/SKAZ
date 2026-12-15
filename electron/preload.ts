@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { CHANNELS } from './channels';
-import type { PaperDesktop } from './paperContract';
-import type { BbLiveAssistantText } from '../frontend/src/api/bbChat';
+import type { PaperChatListener, PaperDesktop } from './paperContract';
 import { createPreloadIntakeBoundary } from './nativeIntake041/preloadBoundary';
 import { systemAudioSupported } from './systemAudio';
 import type {
@@ -97,8 +96,8 @@ if (!hasFullIntake(nativeIntake)) { throw new Error('Missing native material int
 const api: BridgeApi = {
   bbExportItems: (request) => invoke(CHANNELS.bbExportItems, request),
   bbWatch: (id) => invoke(CHANNELS.bbWatch, id),
-  onBbChanged: (receive) => {
-    const listener = (_event: unknown, chatId: string, text?: BbLiveAssistantText) => receive(chatId, text);
+  onBbChanged: (receive: PaperChatListener) => {
+    const listener = (_event: unknown, ...args: Parameters<PaperChatListener>) => receive(...args);
     ipcRenderer.on(CHANNELS.bbChanged, listener);
     return () => ipcRenderer.removeListener(CHANNELS.bbChanged, listener);
   },

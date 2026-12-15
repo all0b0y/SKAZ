@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createBbBackend } from './backend';
 
@@ -16,7 +17,42 @@ describe('the private BB backend channel', () => {
       await expect(client.request('POST', path, {})).rejects.toThrow('Invalid SKAZ internal request');
     }
     await expect(client.request('GET', '/kb/internal/bb/activate')).rejects.toThrow();
+    for (const suffix of ['-1', '1&wait=0', '1#next', '../other', '1\n', '12345678901234567']) {
+      await expect(client.request('GET', '/kb/internal/bb/product/chat/changes?after=' + suffix)).rejects.toThrow();
+    }
     expect(getHandle).not.toHaveBeenCalled();
+  });
+
+  it('leaves all four request slots available while waiting for SKAZ approvals', async () => {
+    let start!: () => void;
+    let finish!: () => void;
+    const ready = new Promise<void>(resolve => { start = resolve; });
+    const released = new Promise<void>(resolve => { finish = resolve; });
+    const ordinary = new Set<ServerResponse>();
+    const server = createServer((req, res) => {
+      if (req.url?.includes('/changes?')) {
+        res.once('close', finish);
+        start();
+        return;
+      }
+      ordinary.add(res);
+      if (ordinary.size === 4) { for (const response of ordinary) { response.end('{}'); } }
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const address = server.address();
+    if (!address || typeof address === 'string') { throw new Error('Missing test TCP address.'); }
+    const handle = { port: address.port, token: crypto.randomUUID() };
+    const client = createBbBackend({ getHandle: () => handle });
+    const abort = new AbortController();
+    const waiting = client.request('GET', '/kb/internal/bb/product/chat/changes?after=42', undefined, abort.signal);
+    try {
+      await Promise.race([ready, waiting]);
+      await Promise.all(Array.from({ length: 4 }, () => client.request('GET', '/kb/library', undefined, AbortSignal.timeout(2000))));
+      expect(ordinary.size).toBe(4);
+    } finally { abort.abort(); }
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    await released;
   });
 
   it('keeps the backend credential on loopback, never follows redirects and exposes only a stable error code', async () => {

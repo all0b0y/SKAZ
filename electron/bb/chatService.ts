@@ -484,25 +484,31 @@ export function createBbChatService(options: BbChatServiceOptions) {
   async function snapshot(request: Extract<BbChatRequest, { op: 'snapshot' }>, row: BbChatBinding, conn: BbChatSession, raw = false): Promise<BbChatResponse> {
     const threads = conn.client.threads;
     const threadId = row.thread_id;
-    const thread = await threads.get({ threadId });
+    // The binding has already been authorized. None of the parallel reads is
+    // projected or returned before verifying the native thread against it.
+    const [thread, timeline, execution] = await Promise.all([
+      threads.get({ threadId }),
+      readBbChatPage(threads, threadId, request.before),
+      request.before ? undefined : threads.defaultExecutionOptions({ threadId }).catch(() => null),
+    ]);
     checkThread(row, thread);
-    const timeline = await readBbChatPage(threads, threadId, request.before);
     const summary = asSummary(thread, row);
-    if (!request.before) {
-      const execution = await threads.defaultExecutionOptions({ threadId }).catch(() => null);
-      if (execution) {
-        summary.model = execution.model;
-        summary.effort = execution.reasoningLevel;
-      }
-      if (threads.interactions && summary.state === 'answering') {
-        const interactions = await threads.interactions.list({ threadId }).catch(() => []);
-        summary.waiting_for_user ||= interactions.some(({ status }) => status === 'pending');
-      }
+    if (execution) {
+      summary.model = execution.model;
+      summary.effort = execution.reasoningLevel;
     }
-    const outcomes = raw || !active(thread) ? await readTurnOutcomes(threads, threadId, timeline).catch((error: unknown) => {
-      if (raw) { throw error; }
-      return undefined;
-    }) : undefined;
+    const latest = !raw && !request.before && row.archived_at_ms === null;
+    const [outcomes, plan, retry, interactions] = await Promise.all([
+      raw || !active(thread) ? readTurnOutcomes(threads, threadId, timeline).catch((error: unknown) => {
+        if (raw) { throw error; }
+        return undefined;
+      }) : undefined,
+      latest ? readChatPlan(threads, threadId, timeline, summary.engine, active(thread)).catch(() => undefined) : undefined,
+      latest ? retryMessage(threads, thread, timeline) : undefined,
+      !request.before && summary.state === 'answering' && thread.hasPendingInteraction === undefined
+        ? threads.interactions?.list({ threadId }).catch(() => []) : undefined,
+    ]);
+    if (interactions) { summary.waiting_for_user = interactions.some(({ status }) => status === 'pending'); }
     const completedAnswerTurns = raw ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
     const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
       threadId, completedAnswerTurns, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
@@ -520,12 +526,8 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const last = messages.filter((message) => message.role !== 'system' && message.parts.some((part) => part.type === 'text')).at(-1);
     const text = last?.parts.find((part) => part.type === 'text');
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
-    const plan = raw || request.before || row.archived_at_ms !== null ? undefined
-      : await readChatPlan(threads, threadId, timeline, summary.engine, active(thread)).catch(() => undefined);
-    const retryMessageId = raw || request.before || row.archived_at_ms !== null
-      ? undefined : (await retryMessage(threads, thread, timeline))?.messageId;
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
-      retryMessageId,
+      retryMessageId: retry?.messageId,
       chat: { ...summary, messages, cursor: timeline.maxSeq, ...(plan && { plan }) } };
   }
 
