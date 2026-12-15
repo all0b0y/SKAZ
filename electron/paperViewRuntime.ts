@@ -94,7 +94,7 @@ export class PaperReader {
         spellcheck: false,
       },
     });
-    view.setBackgroundColor('#ffffff');
+    view.setBackgroundColor('#f4f0e8');
     const contents = view.webContents;
     contents.setWindowOpenHandler(({ url }) => {
       const target = paperPopupTarget(url);

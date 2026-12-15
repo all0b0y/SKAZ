@@ -10,6 +10,7 @@ export const CHANNELS = {
   paperHidden: 'paper:hidden',
   paperPreferences: 'paper:preferences',
   paperSetPreference: 'paper:set-preference',
+  paperSetTheme: 'paper:set-theme',
   paperProject: 'paper:project',
   bbExportItems: 'bb:export-items',
   bbWatch: 'bb:watch',

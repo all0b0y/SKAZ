@@ -1,4 +1,4 @@
-import { app, clipboard, ipcMain, shell } from 'electron';
+import { app, clipboard, ipcMain, nativeTheme, shell } from 'electron';
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import { constants } from 'node:fs';
 import { appendFile, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
@@ -104,6 +104,12 @@ export function registerPaperDesktop(window:()=>BrowserWindow|null, isolated:boo
     if (!trusted(event)) {throw new Error('Invalid sender');}
     await loaded;
     return {onTop,atLogin:login()};
+  });
+  ipcMain.handle(CHANNELS.paperSetTheme, (event, source:unknown) => {
+    if (!trusted(event) || (source !== 'system' && source !== 'light' && source !== 'dark')) {
+      throw new Error('Invalid theme');
+    }
+    if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; }
   });
   ipcMain.handle(CHANNELS.paperSetPreference,async (event, name:unknown, enabled:unknown)=>{
     if (!trusted(event)||typeof enabled!=='boolean') {throw new Error('Invalid preference');}

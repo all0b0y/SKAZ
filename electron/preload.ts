@@ -20,6 +20,7 @@ type InvokeMethods = {
   [CHANNELS.paperCopy]: PaperDesktop['copyText'];
   [CHANNELS.paperPreferences]: PaperDesktop['preferences'];
   [CHANNELS.paperSetPreference]: PaperDesktop['setPreference'];
+  [CHANNELS.paperSetTheme]: PaperDesktop['setTheme'];
   [CHANNELS.paperProject]: PaperDesktop['openProject'];
   [CHANNELS.paperReadTimings]: PaperDesktop['readTimings'];
   [CHANNELS.bbExportItems]: BridgeApi['bbExportItems'];
@@ -213,6 +214,7 @@ const paper: PaperDesktop = {
   },
   preferences: () => invoke(CHANNELS.paperPreferences),
   setPreference: (key, value) => invoke(CHANNELS.paperSetPreference, key, value),
+  setTheme: source => invoke(CHANNELS.paperSetTheme, source),
   openProject: () => invoke(CHANNELS.paperProject),
   timings: (items) => ipcRenderer.send(CHANNELS.paperTimings,items,performance.timeOrigin),
   readTimings: () => invoke(CHANNELS.paperReadTimings),

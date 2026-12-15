@@ -1,13 +1,13 @@
 /* ---------------------------------------------------------------- paper and ink */
 :root {
-  --kb-rail: light-dark(#ebe9e3, #121110);
-  --kb-bg: light-dark(#f7f5f0, #1c1b19);
-  --kb-pane: light-dark(#f7f5f0, #1f1e1b);
-  --kb-raise: light-dark(#ebe8e1, #2a2926);
-  --kb-over: light-dark(#fbfaf7, #23221f);
-  --kb-text: light-dark(#2b2a26, #e6e2d9);
-  --kb-muted: light-dark(#67645d, #9c978d);
-  --kb-muted-strong: light-dark(#45433d, #cbc6bc);
+  --kb-rail: light-dark(#f4f0e8, #121110);
+  --kb-bg: light-dark(#fcfaf5, #1c1b19);
+  --kb-pane: light-dark(#fcfaf5, #1f1e1b);
+  --kb-raise: light-dark(#f3eee5, #2a2926);
+  --kb-over: light-dark(#fffdf9, #23221f);
+  --kb-text: light-dark(#2d2a25, #e6e2d9);
+  --kb-muted: light-dark(#6b655b, #9c978d);
+  --kb-muted-strong: light-dark(#49443b, #cbc6bc);
   --kb-accent: light-dark(#2e44bd, #9aa7f5);
   --kb-on-accent: light-dark(#f7f5f0, #1c1b19);
   --kb-fill: var(--kb-text);
@@ -16,7 +16,7 @@
   --kb-line-strong: color-mix(in oklab, var(--kb-text) 16%, transparent);
   --kb-ink: color-mix(in oklab, var(--kb-text) 82%, transparent);
   --ink-faint: color-mix(in oklab, var(--kb-text) 34%, transparent);
-  --edge-sheet: 0 0 0 1px light-dark(rgb(40 36 28 / .07), rgb(255 250 240 / .06));
+  --edge-sheet: 0 0 0 1px light-dark(rgb(74 58 28 / .09), rgb(255 250 240 / .06));
   --kb-measure: 64ch;
 }
 [data-base=milk] { --kb-rail: light-dark(#efeeea, #10100f); --kb-bg: light-dark(#fbfaf6, #181816); --kb-pane: light-dark(#fbfaf6, #1b1b19);
@@ -36,7 +36,11 @@
 * { scrollbar-width: none; }
 *::-webkit-scrollbar { display: none; width: 0; height: 0; }
 html[data-glass=on] { background: transparent; }
-html[data-glass=on] .kb-app { background: color-mix(in oklab, var(--kb-rail) 62%, transparent); }
+html[data-glass=on] .kb-app { background: light-dark(color-mix(in oklab, var(--kb-rail) 90%, transparent), color-mix(in oklab, var(--kb-rail) 72%, transparent)); }
+/* secondary buttons and chips: a hairline on paper instead of a grey fill */
+[data-theme=light] :is(.btn:not(.fill, .accent, .line, .ghost, .danger), .chip:not(.line, [aria-pressed=true]), .seg) { background: transparent; box-shadow: inset 0 0 0 1px var(--kb-line-strong); }
+[data-theme=light] .btn.danger { background: transparent; box-shadow: inset 0 0 0 1px var(--kb-line-strong); }
+.kb-app mark, .s54-p mark { padding: .06em 0; background: light-dark(#e6e6f6, #35365a); color: inherit; border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 html[data-glass=on] .kb-rail .kb-badge, html[data-glass=on] .kb-rail .kb-wait { box-shadow: none; }
 html[data-glass=on] .kb-tab:hover, html[data-glass=on] .sd-row:hover { background: color-mix(in oklab, var(--kb-text) 7%, transparent); }
 

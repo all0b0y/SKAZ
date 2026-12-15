@@ -104,6 +104,10 @@ function Painted() {
 function App() {
   const {s} = useRoute();
   const look = useLook();
+  const themeSource = look.systemTheme ? 'system' : look.theme;
+  useLayoutEffect(() => {
+    void window.skazPaper.setTheme(themeSource).catch(report);
+  }, [themeSource]);
   useLayoutEffect(() => {
     void window.skazPaper.setPreference('glass',look.glass).catch(report);
   }, [look.glass]);

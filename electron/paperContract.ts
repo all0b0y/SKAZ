@@ -18,6 +18,7 @@ export interface PaperDesktop {
   onHidden(change:(hidden:boolean)=>void):()=>void;
   preferences(): Promise<Record<Preference, boolean>>;
   setPreference(name: Preference | 'glass', enabled: boolean): Promise<boolean>;
+  setTheme(source: 'system' | 'light' | 'dark'): Promise<void>;
   openProject(): Promise<void>;
   timings(items: Array<Timing>): void;
   readTimings(): Promise<Array<WorkTiming> | null>;
