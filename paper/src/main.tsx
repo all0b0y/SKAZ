@@ -18,6 +18,7 @@ const screens = {
   chats: lazy(loadChats),
   materials: lazy(() => import('./materials')),
   wiki: lazy(() => import('./wiki')),
+  graph: lazy(() => import('./graph')),
   study: lazy(() => import('./study')),
   explore: lazy(() => import('./explore')),
   settings: lazy(() => import('./settings')),
@@ -123,11 +124,12 @@ function App() {
     return () => media.removeEventListener('change',update);
   },[sourceOpen]);
   const folded = sourceOpen && narrow;
-  const side = sideOpen && !folded;
+  const side = sideOpen && !folded && s !== 'graph';
   const toggleSide = useCallback(() => {
+    if (s === 'graph') {return;}
     if (folded) {closeReader(); setSide(true);}
     else {setSide(open => !open);}
-  },[folded]);
+  },[folded,s]);
 
   const [search,showSearch] = useState(false);
   const [status,setStatus] = useState<BackendStatus>({phase:'starting'});
@@ -167,7 +169,15 @@ function App() {
   },[]);
   const {data:library,error,reload,loading} = useData(status.phase==='ready'?'library':null, () => get<KbLibrary>('/kb/library'));
   const ready = status.phase==='ready' && library?.state==='ready';
-  useReopen(ready ? library.library_id : null, look.restore);
+  const libraryId = ready ? library.library_id ?? null : null;
+  useReopen(libraryId, look.restore);
+  const previousLibrary = useRef(libraryId);
+  useLayoutEffect(() => {
+    if (previousLibrary.current && previousLibrary.current !== libraryId) {
+      window.dispatchEvent(new CustomEvent('paper:library-changed', { detail: libraryId }));
+    }
+    previousLibrary.current = libraryId;
+  }, [libraryId]);
   const indexing = useRef(false);
   useEffect(() => {
     if (!ready || loading || error) {return;}
@@ -210,7 +220,11 @@ function App() {
     const panel = slot('.kb-side',app);
     panel.inert=!side;
     panel.setAttribute('aria-hidden',String(!side));
-    app.querySelector('[data-act=side-toggle]')?.setAttribute('aria-expanded',String(side));
+    const toggle = app.querySelector<HTMLButtonElement>('[data-act=side-toggle]');
+    if (toggle) {
+      toggle.disabled = s === 'graph';
+      toggle.setAttribute('aria-expanded',String(side));
+    }
     activate(s,ready,feed?.unread ?? 0);
   },[look.motion,s,fullscreen,ready,side,feed,library?.indexing]);
   useEffect(() => {

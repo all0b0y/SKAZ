@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -124,6 +124,17 @@ class KbGraphEdge(BaseModel):
 class KbGraph(BaseModel):
     nodes: list[KbGraphNode]
     edges: list[KbGraphEdge]
+
+
+class KbCompactGraph(BaseModel):
+    """Parallel node columns and edges as pairs of zero-based indexes into those columns."""
+
+    ids: list[str]
+    titles: list[str]
+    kinds: list[KbNodeKind]
+    folders: list[list[str]]
+    hubs: list[bool]
+    edges: list[Annotated[list[int], Field(min_length=2, max_length=2)]]
 
 
 KbRecognitionEngine = Literal["same_as_wiki", "off", "codex", "claude_code", "hermes", "opencode"]

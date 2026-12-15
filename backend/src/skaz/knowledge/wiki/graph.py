@@ -10,6 +10,7 @@ links written on other pages that use the affected path or title.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 from collections import defaultdict
@@ -52,6 +53,52 @@ class Node:
 class Graph:
     nodes: list[Node]
     edges: list[tuple[Edge, bool]]
+
+
+@dataclass(frozen=True)
+class CompactGraph:
+    nodes: list[Node]
+    edges: list[list[int]]
+
+
+def _nodes(
+    pages: list[sqlite3.Row], folders: dict[str, list[str]], degree: dict[str, set[str]],
+) -> list[Node]:
+    degrees = sorted((len(neighbours) for neighbours in degree.values()), reverse=True)
+    top = degrees[max(len(degrees) // 10 - 1, 0)] if degrees else 0
+    nodes = []
+    for row in pages:
+        count = len(degree[row["id"]])
+        hub = count >= HUB_DEGREE or (count >= MIN_HUB_DEGREE and count >= top)
+        nodes.append(Node(row["id"], row["kind"], row["title"], tuple(folders[row["id"]]), count, hub))
+    return nodes
+
+
+def _pages(
+    connection: sqlite3.Connection, folder_id: str | None, page_id: str | None, edges: list[Edge],
+) -> tuple[list[sqlite3.Row], dict[str, list[str]]]:
+    # Connections reads just the focal page and endpoints of its incident edges.
+    # The IN subqueries seek by primary key, even when a hub has thousands of links.
+    parameters: tuple[str, ...] = ()
+    page_filter = folder_filter = ""
+    if page_id is not None:
+        ids = {page_id}
+        for edge in edges:
+            ids.update((edge.source, edge.target))
+        parameters = (json.dumps(list(ids)),)
+        page_filter = "AND id IN (SELECT value FROM json_each(?)) "
+        folder_filter = "WHERE page_id IN (SELECT value FROM json_each(?)) "
+    folders: dict[str, list[str]] = defaultdict(list)
+    for row in connection.execute(
+        f"SELECT page_id, folder_id FROM page_folders {folder_filter}ORDER BY rowid", parameters,
+    ):
+        folders[row[0]].append(row[1])
+    rows = connection.execute(
+        # Decks and tests are study material, not knowledge pages.
+        "SELECT id, kind, title FROM pages WHERE kind NOT IN ('deck', 'test') "
+        f"{page_filter}ORDER BY title COLLATE NOCASE", parameters,
+    )
+    return [r for r in rows if folder_id is None or folder_id in folders[r["id"]]], folders
 
 
 def link_targets(text: str) -> list[str]:
@@ -157,8 +204,14 @@ class GraphIndex:
             if self._computed is not None and self._computed[0] == counter:
                 return self._computed[1]
             digest = hashlib.sha256()
-            for row in connection.execute("SELECT id, file_sha256 FROM pages ORDER BY id"):
-                digest.update(f"{row[0]}:{row[1]};".encode())
+            # A file move can break a path link without changing its bytes. Include indexed
+            # display data and folder membership in the validator as well as file hashes.
+            for row in connection.execute(
+                "SELECT id, file_sha256, rel_path, title, kind FROM pages ORDER BY id"
+            ):
+                digest.update(repr(tuple(row)).encode())
+            for row in connection.execute("SELECT page_id, folder_id FROM page_folders ORDER BY rowid"):
+                digest.update(repr(tuple(row)).encode())
             self._computed = (counter, digest.hexdigest())
             return self._computed[1]
 
@@ -227,35 +280,39 @@ class GraphIndex:
                     result.setdefault((source, dest, role), Edge(source, dest, role, source, block))
             return [result[key] for key in sorted(result)]
 
-    def graph(self, folder_id: str | None = None) -> Graph:
+    def graph(self, folder_id: str | None = None, *, page_id: str | None = None) -> Graph:
         with self.db.read() as connection:
-            edges = self.edges()
-            pages = connection.execute(
-                # Decks and tests are study material, not knowledge pages: not in the graph (0.3.1 S).
-                "SELECT id, kind, title FROM pages WHERE kind NOT IN ('deck', 'test') "
-                "ORDER BY title COLLATE NOCASE"
-            ).fetchall()
-            folders: dict[str, list[str]] = defaultdict(list)
-            for row in connection.execute("SELECT page_id, folder_id FROM page_folders ORDER BY rowid"):
-                folders[row[0]].append(row[1])
-        included = {row["id"] for row in pages if folder_id is None or folder_id in folders[row["id"]]}
+            edges = self.edges() if page_id is None else self.incident(page_id)
+            pages, folders = _pages(connection, folder_id, page_id, edges)
+        included = {row["id"] for row in pages}
         kept = [edge for edge in edges if edge.source in included and edge.target in included]
         degree: dict[str, set[str]] = defaultdict(set)
         for edge in kept:
             degree[edge.source].add(edge.target)
             degree[edge.target].add(edge.source)
-        degrees = sorted((len(neighbours) for neighbours in degree.values()), reverse=True)
-        top = degrees[max(len(degrees) // 10 - 1, 0)] if degrees else 0
-        nodes = []
-        for row in pages:
-            if row["id"] not in included:
-                continue
-            count = len(degree[row["id"]])
-            hub = count >= HUB_DEGREE or (count >= MIN_HUB_DEGREE and count >= top)
-            nodes.append(Node(row["id"], row["kind"], row["title"], tuple(folders[row["id"]]), count, hub))
         return Graph(
-            nodes, [(edge, not set(folders[edge.source]) & set(folders[edge.target])) for edge in kept]
+            _nodes(pages, folders, degree),
+            [(edge, not set(folders[edge.source]) & set(folders[edge.target])) for edge in kept],
         )
+
+    def compact(self, folder_id: str | None = None, *, page_id: str | None = None) -> CompactGraph:
+        """Skip the citation columns, per-edge models and cross-folder checks for the canvas."""
+        degree: dict[str, set[str]] = defaultdict(set)
+        pairs: list[list[int]] = []
+        with self._snapshot() as connection:
+            incident = self.incident(page_id) if page_id is not None else []
+            pages, folders = _pages(connection, folder_id, page_id, incident)
+            positions = {row["id"]: i for i, row in enumerate(pages)}
+            edges = ((e.source, e.target) for e in incident) if page_id is not None else connection.execute(
+                "SELECT src_id, dst_id FROM edges WHERE src_kind='page' AND dst_kind='page' "
+                "ORDER BY src_id, dst_id, kind"
+            )
+            for source, target in edges:
+                if source in positions and target in positions:
+                    pairs.append([positions[source], positions[target]])
+                    degree[source].add(target)
+                    degree[target].add(source)
+        return CompactGraph(_nodes(pages, folders, degree), pairs)
 
     def neighbours(self, page_id: str) -> tuple[list[str], list[str]]:
         """(related, mentioned_in): pages it links/connects to; pages linking here that aren't related."""

@@ -5,7 +5,7 @@ const SK = { S:{ s:'chats', motion:'full' } };
 const D = {unread:0};
   const RAIL = [
     ['chats', 'message-circle', 'Chats'], ['materials', 'library', 'Materials'], ['wiki', 'book-open', 'Wiki'],
-    ['explore', 'compass', 'Explore'], ['study', 'layers', 'Study'], ['notifications', 'bell', 'Notifications'],
+    ['graph', 'graph', 'Graph'], ['explore', 'compass', 'Explore'], ['study', 'layers', 'Study'], ['notifications', 'bell', 'Notifications'],
   ];
   const railItem = (id, i, l, hint = '') => `<button class="kb-rail__item" data-act="go" data-to="${id}" aria-label="${l}"
       ${id === SK.S.s ? 'aria-current="page"' : ''} data-rail="${id}">${ic(i)}

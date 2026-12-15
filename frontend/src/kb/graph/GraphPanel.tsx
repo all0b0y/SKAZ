@@ -96,7 +96,11 @@ function GraphCanvasPanel() {
   const reduceRef = useRef(reduce);
   useLayoutEffect(() => { reduceRef.current = reduce; }, [reduce]);
   const [folderId, setFolderId] = useState('');
-  const { state, reload } = useLoad<KbGraph>(`graph:${folderId}`, () => client.call('GET /kb/graph', { query: folderId ? { folder_id: folderId } : {} }));
+  const { state, reload } = useLoad<KbGraph>(`graph:${folderId}`, async () => {
+    const result = await client.call('GET /kb/graph', { query: folderId ? { folder_id: folderId } : {} });
+    if (!('nodes' in result)) { throw new Error('Expected a full graph for this view.'); }
+    return result;
+  });
   const graph = state.value;
   const revision = useLibrary((s) => s.revision);
   const seenRevision = useRef(revision);

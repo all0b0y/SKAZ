@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from ..corrections.settings import RecognitionSettings
 from ..errors import KnowledgeError
@@ -19,17 +19,15 @@ from ..wiki.note_drafts import KbDiscarded, KbDraftJob, KbSaveNote
 from ..wiki.page_ops import PageDeletePlan
 from ..wiki.service import PageDetail, WikiService
 from .deps import KbDep, kb_call
+from .graph import graph_response
 from .ingest import job_view
 from .schemas import KbBlock, KbBlockLink, KbCitation, KbPage, KbPageRef, KbPageSummary
 from .schemas_ingest import KbJob
 from .schemas_wiki2 import (
     KbBlockCreate,
     KbBlockUpdate,
-    KbEdgeKind,
+    KbCompactGraph,
     KbGraph,
-    KbGraphEdge,
-    KbGraphNode,
-    KbNodeKind,
     KbPageDeletePreview,
     KbPageFile,
     KbPageHistory,
@@ -327,33 +325,14 @@ async def check_recognition_again(material_id: str, request: Request, wiki: Wiki
         raise HTTPException(status_code=error.status_code, detail=error.message) from error
 
 
-@graph_router.get("/kb/graph")
-async def read_graph(wiki: WikiDep, folder_id: str | None = None) -> KbGraph:
-    graph = await kb_call(wiki.graph_view, folder_id)
-    return KbGraph(
-        nodes=[
-            KbGraphNode(
-                id=node.id,
-                kind=cast(KbNodeKind, node.kind),
-                title=node.title,
-                folder_ids=list(node.folder_ids),
-                degree=node.degree,
-                hub=node.hub,
-            )
-            for node in graph.nodes
-        ],
-        edges=[
-            KbGraphEdge(
-                source=edge.source,
-                target=edge.target,
-                kind=cast(KbEdgeKind, edge.kind),
-                cross_folder=cross,
-                page_id=edge.page_id,
-                block_id=edge.block_id,
-            )
-            for edge, cross in graph.edges
-        ],
-    )
+@graph_router.get("/kb/graph", response_model=KbGraph | KbCompactGraph,
+                  responses={304: {"description": "Graph unchanged"}})
+async def read_graph(
+    request: Request, wiki: WikiDep, folder_id: str | None = None,
+    page_id: str | None = None, view: Literal["full", "compact"] = "full",
+) -> Response:
+    """The library graph, or a page and its incident edges. Use compact for canvas layout."""
+    return await kb_call(graph_response, wiki, folder_id, page_id, view, request.headers.get("If-None-Match"))
 
 
 @graph_router.post("/kb/library/rescan")

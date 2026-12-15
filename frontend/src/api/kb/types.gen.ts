@@ -776,6 +776,16 @@ export interface KbClips {
   clips: Array<KbClip>;
 }
 
+/** Parallel node columns and edges as pairs of zero-based indexes into those columns. */
+export interface KbCompactGraph {
+  ids: Array<string>;
+  titles: Array<string>;
+  kinds: Array<"concept" | "note" | "analysis" | "folder">;
+  folders: Array<Array<string>>;
+  hubs: Array<boolean>;
+  edges: Array<Array<number>>;
+}
+
 export interface KbCompareBlock {
   kind: "compare";
   title: string | null;
@@ -4506,9 +4516,9 @@ export interface KbEndpoints {
   };
   "GET /kb/graph": {
     path: Record<string, never>;
-    query: { folder_id?: string | null };
+    query: { folder_id?: string | null; page_id?: string | null; view?: "full" | "compact" };
     body: never;
-    response: KbGraph;
+    response: KbGraph | KbCompactGraph;
     status: 200;
   };
   "POST /kb/imports": {

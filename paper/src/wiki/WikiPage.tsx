@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { get, go, Icon, invalidate, Markdown, openReader, report, send, toast, useData, useRoute } from '../core';
+import { closeReader, get, go, Icon, invalidate, Markdown, openReader, report, send, toast, useData, useRoute } from '../core';
 import type { KbCitation, KbMaterial, KbPage, KbWikiFixPart } from '../types';
 import { groupCitations } from '../chats/citations';
 import { dateLabel, kinds, materialLabel, pagePath, time, WIKI } from './data';
@@ -9,6 +9,7 @@ import { STATUS } from './r053.js';
 import { chatTitle } from '../chats/model';
 
 const NewDeck = lazy(() => import('../study/NewDeck'));
+const Connections = lazy(() => import('../graph/Connections'));
 type Fix = { id: string; block_id: string; chat_id: string; message_id: string; title: string; replacement: string; reason: string };
 type Context = {
   by: 'user' | 'agent'; disputed: Array<string>; fixes: Array<Fix>; chats: Array<{ id: string; title: string }>;
@@ -93,9 +94,11 @@ function Content({ page, context, seg, aside, onClose }: {
   const compared = facts.filter(b => context?.disputed.includes(b.id))
     .flatMap(block => block.citations.map(source => ({source, quote:source.quote || clean(block.text)})));
   const linked = [...page.related, ...page.mentioned_in];
-  const openCitation = (source: KbCitation) => aside
-    ? go('materials', { m: source.material_id, seg: source.seg })
-    : openReader('material', source.material_id, source.seg, {rows:citations,index:citations.indexOf(source)});
+  const openCitation = (source: KbCitation) => {
+    if (aside) {go('materials', { m: source.material_id, seg: source.seg }); return;}
+    setOpen('');
+    openReader('material', source.material_id, source.seg, {rows:citations,index:citations.indexOf(source)});
+  };
   const cite = (source: KbCitation) => {
     const n = sourceNumbers.get(source.material_id);
     return <button type="button" key={citations.indexOf(source)} className="kb-cite" data-material={source.material_id} data-seg={source.seg}
@@ -115,6 +118,12 @@ function Content({ page, context, seg, aside, onClose }: {
         <span>Updated {dateLabel(page.updated_at)}</span>{context && <span>by {context.by === 'user' ? 'you' : 'the agent'}</span>}
         <span>{page.sources.length} source{page.sources.length === 1 ? '' : 's'}</span></div>
       <div className="pg-actions">
+        {!aside && page.kind !== 'deck' && page.kind !== 'test' &&
+          <button type="button" className="ib" aria-label="Connections" title="Connections"
+            aria-expanded={open === 'connections'} onClick={() => {
+              closeReader();
+              setOpen(open === 'connections' ? '' : 'connections');
+            }}><Icon name="graph" /></button>}
         <button type="button" className="ib" aria-label="History" title="History" onClick={() => setOpen('history')}><Icon name="history" /></button>
         <button type="button" className="ib" aria-label="Make cards" title="Make cards" onClick={() => setOpen('deck')}><Icon name="layers" /></button>
         <button type="button" className="ib w51-delb" aria-label={note ? 'Delete note' : 'Delete page'} title={note ? 'Delete note…' : 'Delete page…'} onClick={() => setOpen('delete')}><Icon name="trash-2" /></button>
@@ -177,6 +186,7 @@ function Content({ page, context, seg, aside, onClose }: {
     {!!context?.chats.length && <section className="wk-sec"><div className="wk-sec__h"><h2>From chats</h2></div><div className="wk-refs">
       {context.chats.map(chat => <button type="button" className="ref" key={chat.id} onClick={() => go('chats', { c: chat.id })}><Icon name="message-circle" />
         <span className="t">{chatTitle(chat.title)}</span><span className="m">Chat</span></button>)}</div></section>}
+    {open === 'connections' && <Suspense fallback={null}><Connections id={page.id} onClose={dismiss} /></Suspense>}
     {open === 'deck' && <Suspense fallback={null}><NewDeck pageId={page.id} onClose={dismiss} /></Suspense>}
     {open === 'history' && <History page={page} close={dismiss} />}
     {open === 'delete' && <DeletePages ids={[page.id]} close={dismiss} onDeleted={onClose} />}

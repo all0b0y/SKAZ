@@ -831,9 +831,12 @@ class WikiService:
         self._refresh_index()
         self._touch()
 
-    def graph_view(self, folder_id: str | None) -> Graph:
+    def check_graph_folder(self, folder_id: str | None) -> None:
         if folder_id is not None and self.kb.folder_repo.get(folder_id) is None:
             raise NotFound("Folder not found.")
+
+    def graph_view(self, folder_id: str | None) -> Graph:
+        self.check_graph_folder(folder_id)
         return self.graph.graph(folder_id)
 
     def rescan(self) -> int:

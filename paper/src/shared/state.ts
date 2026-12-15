@@ -3,7 +3,7 @@ import type { KbCitation } from '../types';
 import { mark } from './metrics';
 import { chime, silence } from './sound';
 
-export type Section = 'chats' | 'materials' | 'wiki' | 'study' | 'explore' | 'notifications' | 'settings';
+export type Section = 'chats' | 'materials' | 'wiki' | 'graph' | 'study' | 'explore' | 'notifications' | 'settings';
 export type Route = { s: Section; p: Record<string, string> };
 export type Look = {
   theme: 'dark' | 'light'; motion: 'calm' | 'full' | 'off'; animals: boolean;

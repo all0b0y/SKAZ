@@ -17,9 +17,10 @@ export interface BridgeRequestShape {
   path: string;
   body?: unknown;
   deckTag?: unknown;
+  graphTag?: unknown;
 }
 
-export function isDeckTag(value: unknown): value is string {
+export function isDigestTag(value: unknown): value is string {
   return typeof value === 'string' && /^"[0-9a-f]{64}"$/.test(value);
 }
 
@@ -419,8 +420,12 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
   if (!allowed) { return `method/path not allowed: ${req.method} ${req.path}`; }
   if (allowed.noBody && req.body !== undefined) { return 'This request takes no body.'; }
   if (req.deckTag !== undefined &&
-      (req.method !== 'POST' || req.path !== '/kb/study/decks' || !isDeckTag(req.deckTag))) {
+      (req.method !== 'POST' || req.path !== '/kb/study/decks' || !isDigestTag(req.deckTag))) {
     return 'Invalid deck preview tag';
+  }
+  if (req.graphTag !== undefined &&
+      (req.method !== 'GET' || req.path !== '/kb/graph' || !isDigestTag(req.graphTag))) {
+    return 'Invalid graph tag';
   }
 
   if (req.body !== undefined) {

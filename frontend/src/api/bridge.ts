@@ -55,10 +55,12 @@ export interface BridgeRequest {
   body?: unknown;
   /** Opaque ETag from a deck preview, only accepted when creating that deck. */
   deckTag?: string;
+  /** If-None-Match for GET /kb/graph only. A matching 304 returns null data. */
+  graphTag?: string;
 }
 
 export type JsonResponse<T> =
-  | { ok: true; status: number; data: T; deckTag?: string; deckPageId?: string }
+  | { ok: true; status: number; data: T; deckTag?: string; deckPageId?: string; graphTag?: string }
   /** `code`: the backend's machine-readable `error_code`, when the answer has one (W-3 `web_page_unavailable`). */
   | { ok: false; status: number; detail: string; code?: string; errorData?: unknown };
 
