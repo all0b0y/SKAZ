@@ -16,6 +16,7 @@ it.each(['app_exit','new_internal_id','needs_check','decision_model_required'])(
   await act(()=>result.current.run(row.query, undefined, row))
   expect(send).toHaveBeenCalledExactlyOnceWith('POST','/kb/explore/runs/run-3/continue',{checkpoint_id:'checkpoint',revision:4})
   expect(toast).toHaveBeenCalledOnce()
+  expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatch(/^Search paused/u)
   expect(vi.mocked(toast).mock.calls[0]?.[0]).not.toContain(reason.replaceAll('_',' '))
   if (reason==='decision_model_required') {
     expect(vi.mocked(toast).mock.calls[0]?.[2]?.label).toBe('Settings')

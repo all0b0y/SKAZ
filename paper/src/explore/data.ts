@@ -145,13 +145,14 @@ export function useSearch() {
       invalidate('notifications');
       if (next.state === 'paused' || next.state === 'error') {
         const models = next.stop_reason === 'decision_model_required' || next.stop_reason === 'agent_required';
-        const message = models ? 'Choose a model to check these papers.' :
+        const status = next.state === 'paused' ? 'Search paused' : 'Search failed';
+        const hint = models ? 'Choose a model to check these papers.' :
           next.stop_reason === 'needs_check' ? 'Papers are ready to check.' :
           next.stop_reason === 'openalex_daily_limit' ? 'Daily search limit reached. Try again tomorrow.' :
           next.stop_reason === 'provider_unavailable' ? 'Search service unavailable. Try again later.' :
           next.stop_reason === 'budget' ? 'Search budget reached.' :
-          next.state === 'paused' ? 'Search paused' : 'Search failed';
-        toast(message, 'error', models ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
+          '';
+        toast(hint ? status + ' · ' + hint : status, 'error', models ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
       }
     }
   }
