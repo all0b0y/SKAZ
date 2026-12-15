@@ -230,7 +230,8 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
   const keyTime = useRef(0)
   const picker = usePicker(chat, open?.name === 'picker')
   const focus = useFocus(chat?.id,p.f ? {id:p.f,kind:'folder',title:folder || 'Folder'} : undefined)
-  const plan = usePlan(chat?.plan)
+  const currentPlan = busy && chat?.plan?.ended ? undefined : chat?.plan
+  const plan = usePlan(currentPlan, busy)
   // The text field is editable before the provider, catalog and search scope
   // have resolved. Keep that separate from having a usable sending context.
   const contextReady = Boolean(focus.ready && !focus.loading && !focus.error && !focus.saving &&
@@ -485,7 +486,8 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
     </>}
     {!home && auth}
     <div ref={cmp} className={home ? 'cmp cmp--home' : 'cmp'} data-state={state} data-context-ready={contextReady}>
-      {!home && chat?.plan && <Plan plan={chat.plan} rows={plan.rows} set={plan.set} busy={busy} waiting={!!chat.waiting_for_user}
+      {!home && chat && currentPlan && <Plan key={(currentPlan.turnId ?? '') + (busy ? ':live' : ':ended')}
+        plan={currentPlan} rows={plan.rows} set={plan.set} busy={busy} waiting={!!chat.waiting_for_user}
         stopped={!busy && chat.messages.at(-1)?.state === 'cancelled'}/>}
       {!home && chat && <Usage chatId={chat.id}/>}
       {!!draft.refs.length && <div className="cmp__mentions">{draft.refs.map((item,i) =>

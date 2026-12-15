@@ -33,6 +33,7 @@ export interface BbLiveAssistantText {
 
 export interface BbChatAssistant {
   turnId: string;
+  plan?: AgentPlan;
   fragments: Array<BbChatMessageFragment>;
   beforePartial?: boolean;
 }

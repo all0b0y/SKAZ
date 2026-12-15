@@ -33,7 +33,7 @@ export interface ChatSdkQueueItem {
   sendAt: number | null;
 }
 export interface ChatSdkTimeline {
-  pendingTodos?: { sourceSeq: number; updatedAt: number; items: Array<PlanStep> } | null;
+  pendingTodos?: { sourceSeq: number; updatedAt: number; items: Array<PlanStep>; turnId?: string | null } | null;
   rows: Array<unknown>;
   maxSeq: number;
   timelinePage: { olderCursor: { anchorSeq: number; anchorId: string } | null };

@@ -455,6 +455,13 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
     full_instr = full_act["instructions"]
     scoped_instr = scoped_act["instructions"]
     assert isinstance(full_instr, str) and 0 < len(full_instr) < 32_768
+    planning = ("For a task of three or more steps, keep a plan with your planning tool and update it "
+                "as you go; close every step before the final answer.")
+    assert full_instr.count(planning) == scoped_instr.count(planning) == 1
+    for instructions in (full_instr, scoped_instr):
+        assert "only the SKAZ tools available for this turn and your planning tool" in instructions
+        assert "update_plan" in instructions
+        assert "no filesystem, shell, or unrestricted network access" in instructions
     assert "<wiki_edits>" in full_instr and "<wiki_edits>" not in scoped_instr
     # Me rules only: Me itself never enters this plain grant file, it comes with each turn.
     assert "<me>" in full_instr and "skaz_me_edit" in full_instr
@@ -484,6 +491,7 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
         await _control(client, "compose", {**full_fields, "input": {"text": unique_msg}})
     ).json()["text"]
     assert unique_msg not in composed
+    assert planning not in composed
     assert "<role>" not in composed and "<tools>" not in composed and "<reply_check>" in composed
     assert composed.endswith("</reply_check>")
     assert len(composed) < 600

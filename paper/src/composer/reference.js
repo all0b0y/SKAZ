@@ -90,10 +90,9 @@ const live = (p) => p.steps.filter((s) => !s.rm);
 const isDone = (p) => live(p).every((s) => s.st === 'done');
 function summary(p) {
   const L = live(p);
-  if (p.stopped) {return `stopped · ${L.filter((s) => s.st === 'done').length} of ${L.length} done`;}
   if (isDone(p)) {return `done · ${L.length} of ${L.length}`;}
-  const k = L.findIndex((s) => s.st === 'run' || s.st === 'wait');
-  return `${(k < 0 ? L.filter((s) => s.st === 'done').length : k) + 1} of ${L.length}`;
+  if (p.stopped) {return `ended · ${L.filter((s) => s.st === 'done').length} of ${L.length} done`;}
+  return `${L.indexOf(nowStep(p)) + 1} of ${L.length}`;
 }
 const nowStep = (p) => live(p).find((s) => s.st === 'run' || s.st === 'wait') || live(p).find((s) => s.st === 'todo') || live(p).at(-1);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;

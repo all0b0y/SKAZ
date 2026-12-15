@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../frontend/src/api/bbChat';
 import type { KbChatSummary, KbFailure } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
+import type { AgentPlan } from '../../frontend/src/api/bbPlan';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { readChatPlan } from './chatPlan';
 import { readBbChatPage, readTurnOutcomes } from './chatPages';
@@ -12,6 +13,8 @@ import { releasingChatInput, stoppingChat } from './chatWatch';
 import { projectMaterialActivity } from './materialActivity';
 
 const HOLD_MS = 100 * 365 * 24 * 60 * 60 * 1000;
+const MAX_PLAN_CHATS = 32;
+interface PlanPage { maxSeq: number; plans: Map<string, AgentPlan> }
 const PERMISSION_MODE = 'accept-edits' as const;
 const ENGINES = { codex: 'codex', 'acp-hermes-agent': 'hermes', 'acp-opencode': 'opencode' } as const;
 
@@ -211,6 +214,7 @@ async function forkPoint(threads: BbChatSdk['threads'], threadId: string, id: st
 
 export function createBbChatService(options: BbChatServiceOptions) {
   const { getSession, bindings, outbox } = options;
+  const plansByClient = new WeakMap<BbChatSdk, Map<string, PlanPage>>();
   const pending = new Map<string, { fingerprint: string; reply: Promise<BbChatResponse> }>();
 
   const writing = new Set<string>();
@@ -565,18 +569,30 @@ export function createBbChatService(options: BbChatServiceOptions) {
       summary.effort = execution.reasoningLevel;
     }
     const latest = !raw && !request.before && row.archived_at_ms === null;
+    const key = JSON.stringify([conn.hostId, conn.projectId, conn.libraryId, row.chat_id, threadId]);
+    const cached = plansByClient.get(conn.client) ?? new Map<string, PlanPage>();
+    if (latest) { plansByClient.set(conn.client, cached); }
+    const history = new Map(latest ? cached.get(key)?.plans : undefined);
     const failures = new Map<string, KbFailure>();
     const [outcomes, plan, retry, interactions] = await Promise.all([
       raw || !active(thread) ? readTurnOutcomes(threads, threadId, timeline, failures).catch((error: unknown) => {
         if (raw) { throw error; }
         return undefined;
       }) : undefined,
-      latest ? readChatPlan(threads, threadId, timeline, summary.engine, active(thread)).catch(() => undefined) : undefined,
+      !raw ? readChatPlan(threads, threadId, timeline, summary.engine, latest && active(thread), history, options.warn) : undefined,
       latest ? retryMessage(threads, thread, timeline) : undefined,
       !request.before && summary.state === 'answering' && thread.hasPendingInteraction === undefined
         ? threads.interactions?.list({ threadId }).catch(() => []) : undefined,
     ]);
     if (interactions) { summary.waiting_for_user = interactions.some(({ status }) => status === 'pending'); }
+    if (latest && timeline.maxSeq >= (cached.get(key)?.maxSeq ?? 0)) {
+      cached.delete(key);
+      if (history.size) { cached.set(key, { maxSeq: timeline.maxSeq, plans: history }); }
+      if (cached.size > MAX_PLAN_CHATS) {
+        const first = cached.keys().next().value;
+        if (first) { cached.delete(first); }
+      }
+    }
     const completedAnswerTurns = raw ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
     const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
       warn: options.warn, failures,
@@ -586,6 +602,10 @@ export function createBbChatService(options: BbChatServiceOptions) {
       resolveAnswerParts: raw || !bindings.resolveAnswerParts ? undefined
         : (answers) => bindings.resolveAnswerParts?.(row, answers) ?? Promise.resolve([]),
     });
+    for (const { bbAssistant } of messages) {
+      const own = bbAssistant && history.get(bbAssistant.turnId);
+      if (bbAssistant && own) { bbAssistant.plan = own; }
+    }
     if (!raw && bindings.visibleActivity) {
       // Activity metadata is optional. A failed lookup must not block the answer.
       await projectMaterialActivity(threads, threadId, timeline.maxSeq, messages,
@@ -597,7 +617,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (text?.type === 'text') { summary.last_preview = text.text.slice(0, 180); }
     return { kind: 'snapshot', source: 'bb', archived: row.archived_at_ms !== null, older: timeline.timelinePage.olderCursor,
       retryMessageId: retry?.messageId,
-      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(plan && { plan }) } };
+      chat: { ...summary, messages, cursor: timeline.maxSeq, ...(latest && plan && { plan }) } };
   }
 
   async function fork(request: Extract<BbChatRequest, { op: 'fork' }>, conn: BbChatSession, bound: BbChatBinding): Promise<BbChatResponse> {

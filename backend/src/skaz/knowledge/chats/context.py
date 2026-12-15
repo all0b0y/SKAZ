@@ -388,7 +388,9 @@ an ordinary question to that source, but respect explicit library-only or source
 _BB_TOOLS = """\
 <tools>
 You have no filesystem, shell, or unrestricted network access; use only the SKAZ tools \
-available for this turn.
+available for this turn and your planning tool (update_plan in Codex) if available.
+For a task of three or more steps, keep a plan with your planning tool and update it as you go; \
+close every step before the final answer.
 Choose the right tool directly:
 - Find facts, quotes, or locate sources in the library -> skaz_search FIRST (2-5 \
 distinctive keywords; shorten \

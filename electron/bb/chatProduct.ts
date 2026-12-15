@@ -1,6 +1,7 @@
 import { chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import type { BbChatCursor, BbChatMessage } from '../../frontend/src/api/bbChat';
+import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
 import type { KbCitation } from '../../frontend/src/api/kb/types.gen';
 import { BbBackendError } from './backend';
@@ -265,9 +266,15 @@ export function createProductBbChatService(options: ProductChatOptions) {
         }
         if (!answer) { throw new BbChatError('BB_SELECTION_UNAVAILABLE', 'The selected answer is unavailable. Your draft is still here.'); }
       }
+      // A plan edit is sent separately from any accompanying user message.
+      // It may steer an active turn or resume a chat after the agent stops.
+      const { input } = request;
+      const planEdit = !input.selection && !input.mentions.length && !input.quotes.length
+        && !input.attachments.length && planChangeNote(input.text);
       try {
         const { text } = await backend.request<{ text: string }>('POST', `${BASE}/compose`, {
           ...tuple(binding), request_id: request.requestId, input: { ...request.input, context: request.context }, answer,
+          ...(planEdit && { plan_change: true }),
         });
         return text;
       } catch (error) {

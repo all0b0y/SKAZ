@@ -101,15 +101,50 @@ function setup(onRelease?: () => Promise<void>) {
     async archive() {}, async restore() {}, async resolveSources() { return []; },
   };
   let activeSession = { client: { threads }, hostId: 'host', projectId: 'project', libraryId: 'lib', workspace: '/skaz-private' };
-  const service = createBbChatService({ bindings, outbox, getSession: () => activeSession });
+  const warn = vi.fn();
+  const service = createBbChatService({ bindings, outbox, warn, getSession: () => activeSession });
   const switchLibrary = () => {
     activeSession = { ...activeSession, libraryId: 'other-lib', projectId: 'other-project' };
   };
   const request: BbChatSend = { op: 'send', requestId: randomUUID(), providerId: 'acp-hermes-agent', scope: { kind: 'all' }, context: {},
     input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
   const setQueue = (item: ChatSdkQueueItem & { threadId: string }) => { queue = item; };
-  return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
+  const reconnect = () => { activeSession = { ...activeSession, client: { threads } }; };
+  return { ...service, warn, reconnect, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
 }
+
+it('keeps the last plan on read failure only in that session and in its own answer', async () => {
+  const { dispatch, request, thread, threads, warn, reconnect } = setup();
+  const sent = await dispatch(request);
+  if (sent.kind !== 'sent') { throw new Error('Expected a bound chat'); }
+  const threadId = thread.id;
+  const answer = { threadId, turnId: 'a', kind: 'conversation', role: 'assistant', id: 'answer',
+    sourceSeqStart: 10, sourceSeqEnd: 11, createdAt: 10, text: 'First answer' };
+  const rows: Array<unknown> = [answer];
+  threads.timeline = async () => ({ rows, maxSeq: 17, timelinePage: { olderCursor: null } });
+  threads.events.list = async ({ types }) => types.includes('item/completed') ? [{
+    threadId, type: 'item/completed', scope: { kind: 'turn', turnId: 'a' }, createdAt: 4, seq: 4,
+    data: { item: { type: 'planSteps', steps: [{ step: 'Check', status: 'active' }] } },
+  }] : [];
+  const read = async () => {
+    const reply = await dispatch({ op: 'snapshot', chatId: sent.chatId });
+    if (reply.kind !== 'snapshot') { throw new Error('Expected a snapshot'); }
+    return reply.chat;
+  };
+  const original = (await read()).plan;
+  expect(original).toMatchObject({ turnId: 'a', ended: true, steps: [{ text: 'Check', status: 'pending' }] });
+  threads.events.list = async () => { throw new Error('sensitive event details'); };
+  expect((await read()).plan).toEqual(original);
+  expect(warn).toHaveBeenCalledWith(expect.stringMatching(/plan/i));
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive event details');
+  rows.push({ ...answer, id: 'second', turnId: 'b', sourceSeqStart: 14, sourceSeqEnd: 15 });
+  const next = await read();
+  expect(next.plan).toBeUndefined();
+  expect(next.messages[0]?.bbAssistant?.plan).toEqual(original);
+  expect(next.messages[1]?.bbAssistant?.plan).toBeUndefined();
+  reconnect();
+  expect((await read()).messages[0]?.bbAssistant?.plan).toBeUndefined();
+});
 
 it('restores an engine archive left behind by a refused deletion before restoring the binding', async () => {
   const { dispatch, request, threads, thread, binding, bindings } = setup();

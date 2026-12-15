@@ -99,6 +99,16 @@ async def test_bb_wiki_product_gate_and_undo(client: httpx.AsyncClient, kb_app: 
     assert runtime.kb.page_repo.get(data["page_id"]) is None
 
 
+async def _change_plan(http: httpx.AsyncClient, fields: dict[str, str]) -> None:
+    text = ('[SKAZ plan changes]\nRemove step 2 "Compare the examples"\n'
+            'Please update the plan with your planning tool and follow the revised steps.')
+    response = await _control(http, "compose", {
+        **fields, "request_id": "edit-plan", "plan_change": True, "input": {"text": text},
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["text"].endswith("</reply_check>")
+
+
 async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: Any) -> None:  # noqa: F811
     fields, token, product = await _activate(client, "me")
     declaration = "Always use short answers."
@@ -126,6 +136,8 @@ async def test_bb_me_confirmed_text_and_undo(client: httpx.AsyncClient, kb_app: 
 
     composed = await compose("authored-1", declaration)
     assert "consent_ref" not in composed and "<skaz_me_turn>" not in composed
+    # A plan edit in the same turn must leave the original words available for confirmation.
+    await _change_plan(client, fields)
     query = {"name": "skaz_me_edit", "arguments": {"text": declaration, "kind": "instruction"}}
     task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", query))
     try:
@@ -257,6 +269,7 @@ async def test_bb_wiki_fix_uses_selected_page(client: httpx.AsyncClient, kb_app:
     assert prepared.status_code == 200, prepared.text
     ref = re.search(r'review_ref="([A-Za-z0-9_-]{32})"', prepared.json()["text"])
     assert ref is not None
+    await _change_plan(client, fields)
     fix_task = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", {
         "name": "skaz_wiki_propose_fix", "arguments": {"review_ref": ref[1],
             "page_id": page_id, "block_id": block_id, "wrong": "Original test paragraph.",

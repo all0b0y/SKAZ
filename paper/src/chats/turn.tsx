@@ -2,6 +2,7 @@ import { isPageHidden } from '../shared/visibility';
 import { clock, TAGS, WorkMark } from './reference'
 import { AnswerFooter } from './SaveAnswer'
 import { tokenLabel } from '../composer/references'
+import { PlanHistory } from '../composer/Plan'
 import { Fragment, memo, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, mark, openReader, report } from '../core'
@@ -78,7 +79,7 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
 }
 
 function planLabel(plan: BbChatSnapshot['plan']) {
-  if (!plan) {return}
+  if (!plan || plan.ended) {return}
   const index = plan.steps.findIndex(step => step.status === 'in_progress')
   const step = plan.steps[index]
   if (step) {return 'Step ' + (index + 1) + ' of ' + plan.steps.length + ' · ' + step.text}
@@ -99,9 +100,10 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
     ? [steps.length, running?.id, running?.state, tool, plan?.sourceSeq, planned, textLength].join('|') : ''
   const status = useWorkStatus(live, started, activity, textAt)
   const failed = steps.filter(step => step.state === 'error').length
-  if (!live && !stopped && !steps.length && (durationMs === null || durationMs === undefined) && !children) {return null}
+  const hasDetails = !!steps.length || (!live && !!plan)
+  if (!live && !stopped && !hasDetails && (durationMs === null || durationMs === undefined) && !children) {return null}
   return <div className="th" data-open={open} data-state={live ? 'run' : 'done'}>
-    <button type="button" className="th__sum w54" onClick={() => {if (steps.length) {setOpen(!open)}}} aria-expanded={steps.length ? open : undefined}>
+    <button type="button" className="th__sum w54" onClick={() => {if (hasDetails) {setOpen(!open)}}} aria-expanded={hasDetails ? open : undefined}>
       {live && waiting ? <>
         <WorkMark waiting /><span className="th__label">Waiting for your answer</span>
       </> : live ? <LiveLine started={started} step={label} agent={agent} sending={sending} status={status} /> : <>
@@ -110,12 +112,14 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
         {!!steps.length && <><span className="dot-sep">·</span><span className="th__time tnum">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
         {!!failed && <><span className="dot-sep">·</span><span className="th__err">{failed} failed</span></>}
       </>}
-      {!!steps.length && <Icon name="chevron-down" className="chev" />}
+      {hasDetails && <Icon name="chevron-down" className="chev" />}
     </button>
     {live && !waiting && (status === 'slow' || typeof status === 'number') && onStop &&
       <button type="button" className="btn ghost sm" onClick={onStop}>Stop</button>}
     {children}
-    <div className="th__fold"><div>{open && <ol className="calls">{steps.map((step, index) => <Fragment key={index}>
+    <div className="th__fold"><div>
+      {open && !live && plan && <PlanHistory plan={plan} />}
+      {open && !!steps.length && <ol className="calls">{steps.map((step, index) => <Fragment key={index}>
       <li className="call" data-state={step.state}>
         <span className="call__ic"><Icon name={step.icon} /></span>
         <span className="call__lb">{step.open ? <button type="button" onClick={step.open}>{step.label}</button> : step.label}
@@ -193,8 +197,10 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
         state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status })
     }}
   }
+  // A later turn may have no plan or a different one. The answer owns its historical copy.
+  const tracePlan = live ? plan : turn.answers.find(row => row.bbAssistant?.plan)?.bbAssistant?.plan
   const trace = <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped}
-    durationMs={answer?.work_duration_ms} steps={steps} plan={plan}
+    durationMs={answer?.work_duration_ms} steps={steps} plan={tracePlan}
     waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
     textAt={() => live?.textAt(answer?.bbAssistant?.turnId) ?? 0}
     textLength={live && answer?.parts.reduce((length, part) => part.type === 'text' ? length + part.text.length : length, 0)}>

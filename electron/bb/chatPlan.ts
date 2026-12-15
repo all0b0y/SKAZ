@@ -1,69 +1,150 @@
 import type { AgentPlan, PlanStep } from '../../frontend/src/api/bbPlan';
+import type { KbMessage } from '../../frontend/src/api/kb/types.gen';
+import { count, record } from './capabilityValues';
 import type { BbChatSdk, ChatSdkTimeline } from './chatSdk';
-import { flattened } from './chatTimeline';
+import { flattened, isReservation } from './chatTimeline';
 
-function normalize(steps: unknown): Array<PlanStep> | undefined {
+function normalize(steps: unknown, field: 'step' | 'text' = 'step'): Array<PlanStep> | undefined {
   if (!Array.isArray(steps) || !steps.length) { return undefined; }
   const result: Array<PlanStep> = [];
-  for (const step of steps) {
-    if (!step || typeof step.step !== 'string' || !step.step.trim()) { return undefined; }
-    const status = step.status === 'active' ? 'in_progress' : step.status ?? 'pending';
-    // BB also accepts failed items. They are neither done nor editable.
-    if (status !== 'pending' && status !== 'in_progress' && status !== 'completed') { return undefined; }
-    result.push({ text: step.step, status });
+  for (const value of steps) {
+    const item = record(value);
+    const text = item?.[field];
+    if (typeof text !== 'string' || !text.trim()) { return undefined; }
+    const raw = item?.status;
+    const status = raw === 'active' ? 'in_progress' : raw ?? 'pending';
+    if (status !== 'pending' && status !== 'in_progress' && status !== 'completed' && status !== 'failed') { return undefined; }
+    result.push({ text, status });
   }
   return result;
 }
 
 function planItem(data: unknown) {
-  if (data && typeof data === 'object' && 'item' in data) {
-    const item = data.item;
-    if (item && typeof item === 'object' && 'type' in item && item.type === 'planSteps' && 'steps' in item) {
-      return item;
-    }
-  }
-  return undefined;
+  const item = record(record(data)?.item);
+  return item?.type === 'planSteps' ? item : undefined;
 }
 
-/** ACP suppresses plan items in the conversation. The underlying completed events
- * are still readable after the active-only pendingTodos snapshot disappears. */
-export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string,
-  timeline: ChatSdkTimeline, agent: AgentPlan['agent'], active = false): Promise<AgentPlan | undefined> {
-  const rows = flattened(timeline.rows, 1500, undefined, threadId);
-  const latest = [...rows].reverse().find((row) => typeof row.turnId === 'string'
-    && (row.kind === 'work' || (row.kind === 'conversation' && row.role === 'assistant')));
-  const plan = [...rows].reverse().find((row) => row.kind === 'work' && row.workKind === 'plan-steps');
-  const snapshot = timeline.pendingTodos;
-  const result = (steps: Array<PlanStep> | undefined, updated_at: unknown, sourceSeq: unknown, turnId?: unknown) => {
-    if (!steps?.length || typeof updated_at !== 'number' || !Number.isFinite(updated_at)
-      || typeof sourceSeq !== 'number' || !Number.isSafeInteger(sourceSeq) || sourceSeq > timeline.maxSeq) { return undefined; }
-    if (steps.every((step) => step.status === 'completed') && latest && latest.turnId !== turnId
-      && typeof latest.sourceSeqStart === 'number' && latest.sourceSeqStart > sourceSeq) { return undefined; }
-    return { steps, updated_at, agent, sourceSeq };
-  };
-  const seq = plan?.sourceSeqEnd ?? plan?.sourceSeqStart;
-  if (plan && (!snapshot || (typeof seq === 'number' && seq >= snapshot.sourceSeq))) {
-    return result(normalize(plan.steps), plan.createdAt, seq, plan.turnId);
+function ended(plan: AgentPlan): AgentPlan {
+  return { ...plan, ended: true, steps: plan.steps.map((step) =>
+    step.status === 'in_progress' ? { ...step, status: 'pending' } : step) };
+}
+
+interface PlanAnchor { id?: string; seq: number; question: boolean }
+
+/** A user row can arrive without a turn id and before the first assistant row.
+ * Its sequence is still a boundary for todos copied from an older turn. */
+function anchors(rows: ReturnType<typeof flattened>, timeline: ChatSdkTimeline, threadId: string): Array<PlanAnchor> {
+  const result: Array<PlanAnchor> = rows.flatMap((row) => {
+    const question = row.kind === 'conversation' && row.role === 'user' && row.initiator !== 'system'
+      && !(typeof row.text === 'string' && isReservation(row.text));
+    if (!question && row.kind !== 'work' && !(row.kind === 'conversation' && row.role === 'assistant')
+      && !(row.kind === 'system' && row.operationKind === 'reasoning')) { return []; }
+    const seq = count(row.sourceSeqStart);
+    if (seq === null || seq > timeline.maxSeq) { return []; }
+    return [{ id: typeof row.turnId === 'string' ? row.turnId : undefined, seq, question }];
+  });
+  // Empty native turns have no children and are omitted by flattened().
+  for (const entry of timeline.rows) {
+    const row = record(entry);
+    if (row?.kind !== 'turn' || row.threadId !== threadId || typeof row.turnId !== 'string'
+      || (Array.isArray(row.children) && row.children.length)) { continue; }
+    const seq = count(row.sourceSeqStart);
+    if (seq !== null && seq <= timeline.maxSeq) { result.push({ id: row.turnId, seq, question: true }); }
   }
-  if (snapshot && !snapshot.items.every((step) => step.status === 'completed')) {
-    return result(snapshot.items.map(({ text, status }) => ({ text, status })), snapshot.updatedAt, snapshot.sourceSeq);
-  }
-  // On an active thread the SDK materializes the last plan, including suppressed
-  // ACP updates. Do not scan the event log again on every text delta if absent.
-  if (active && timeline.pendingTodos === null) { return undefined; }
-  if (!timeline.maxSeq || (agent === 'codex' && !snapshot && !timeline.timelinePage.olderCursor)) { return undefined; }
-  let beforeSeq = timeline.maxSeq + 1;
+  return result.sort((a, b) => a.seq - b.seq);
+}
+
+function turnAt(boundaries: Array<PlanAnchor>, seq: number) {
+  const previous = boundaries.filter((anchor) => anchor.seq <= seq).at(-1);
+  if (previous?.id) { return previous.id; }
+  const next = boundaries.find((anchor) => anchor.seq > seq);
+  return next?.question ? undefined : next?.id;
+}
+
+/** ACP suppresses plan rows. Keep only the newest checked event for each visible turn. */
+async function readEvents(threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string, maxSeq: number,
+  receive: (steps: unknown, createdAt: unknown, seq: number, turnId: string) => boolean, target?: number) {
+  let beforeSeq = (target ?? maxSeq) + 1;
   for (let page = 0; page < 10; ++page) {
-    const events = await threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 100, beforeSeq });
+    const events = await threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 100, beforeSeq,
+      ...(target && { afterSeq: target - 1 }) });
     for (const event of events) {
-      if (event.threadId !== threadId || event.scope?.kind !== 'turn' || event.type !== 'item/completed'
-        || typeof event.seq !== 'number' || event.seq >= beforeSeq) { continue; }
+      if (event.threadId !== threadId || event.scope?.kind !== 'turn' || !event.scope.turnId || event.type !== 'item/completed'
+        || typeof event.seq !== 'number' || event.seq >= beforeSeq || (target && event.seq !== target)) { continue; }
       const item = planItem(event.data);
-      if (item) { return result(normalize(item.steps), event.createdAt, event.seq, event.scope.turnId); }
+      if (item && receive(item.steps, event.createdAt, event.seq, event.scope.turnId)) { return; }
     }
     const last = events.at(-1)?.seq;
-    if (events.length < 100 || typeof last !== 'number' || last >= beforeSeq) { break; }
+    if (target || events.length < 100 || typeof last !== 'number' || last >= beforeSeq) { break; }
     beforeSeq = last;
   }
-  return undefined;
+}
+
+export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string,
+  timeline: ChatSdkTimeline, agent: AgentPlan['agent'], active = false,
+  history = new Map<string, AgentPlan>(), warn?: (message: string) => void): Promise<AgentPlan | undefined> {
+  const outcomes = new Map<string, KbMessage['state']>();
+  const rows = flattened(timeline.rows, 1500, outcomes, threadId);
+  const boundaries = anchors(rows, timeline, threadId);
+  const latest = boundaries.at(-1);
+  const visible = new Set(boundaries.flatMap(({ id }) => id ? [id] : []));
+  const plans = new Map<string, AgentPlan>();
+  let anonymous: AgentPlan | undefined;
+  function keep(steps: Array<PlanStep> | undefined, updated_at: unknown, sourceSeq: unknown, id: unknown) {
+    if (!steps?.length || typeof updated_at !== 'number' || !Number.isFinite(updated_at)
+      || typeof sourceSeq !== 'number' || !Number.isSafeInteger(sourceSeq) || sourceSeq < 0 || sourceSeq > timeline.maxSeq) { return; }
+    const turnId = typeof id === 'string' ? id : turnAt(boundaries, sourceSeq);
+    const existing = turnId ? plans.get(turnId) : anonymous;
+    if (existing && existing.sourceSeq >= sourceSeq) { return; }
+    const plan = { steps, updated_at, agent, sourceSeq, turnId };
+    if (turnId) { plans.set(turnId, plan); } else { anonymous = plan; }
+  }
+  for (const row of rows) {
+    if (row.kind === 'work' && row.workKind === 'plan-steps') {
+      keep(normalize(row.steps), row.createdAt, row.sourceSeqEnd ?? row.sourceSeqStart, row.turnId);
+    }
+  }
+
+  const snapshot = timeline.pendingTodos;
+  const pending = normalize(snapshot?.items, 'text');
+  const known = [...plans.values(), ...history.values()].find((plan) => plan.sourceSeq === snapshot?.sourceSeq);
+  // BB maps failed to completed in pendingTodos. Prefer original steps from the
+  // matching event, without re-reading the event log on every streaming delta.
+  const needEvent = snapshot && !known && snapshot.sourceSeq > 0 && snapshot.sourceSeq <= timeline.maxSeq
+    && pending?.some((step) => step.status === 'completed');
+  const needHistory = !snapshot && !(active && snapshot === null)
+    && (agent !== 'codex' || timeline.timelinePage.olderCursor) && (!visible.size || visible.size > plans.size);
+  let failed = false;
+  if (timeline.maxSeq && (needEvent || needHistory)) {
+    try {
+      await readEvents(threads, threadId, timeline.maxSeq, (steps, createdAt, seq, id) => {
+        if (visible.has(id) || !visible.size || seq === snapshot?.sourceSeq) {
+          keep(normalize(steps), createdAt, seq, id);
+        }
+        return snapshot ? seq <= snapshot.sourceSeq : !visible.size || plans.size >= visible.size;
+      }, snapshot?.sourceSeq);
+    } catch {
+      failed = true;
+      warn?.('BB plan read failed. Keeping the last known steps for this turn.');
+    }
+  }
+  if (snapshot) {
+    const previous = known ?? [...plans.values()].find((plan) => plan.sourceSeq === snapshot.sourceSeq);
+    if (previous) { keep(previous.steps, previous.updated_at, previous.sourceSeq, previous.turnId); }
+    else { keep(pending, snapshot.updatedAt, snapshot.sourceSeq, snapshot.turnId); }
+  }
+  for (const [id, plan] of history) {
+    if (visible.has(id) && (failed || active)) { keep(plan.steps, plan.updated_at, plan.sourceSeq, id); }
+  }
+
+  history.clear();
+  let current: AgentPlan | undefined;
+  for (const plan of [...plans.values(), ...(anonymous ? [anonymous] : [])]) {
+    const id = plan.turnId;
+    const ownsTurn = !latest || (latest.id ? latest.id === id : plan.sourceSeq >= latest.seq);
+    const result = !ownsTurn || !active || (id && outcomes.has(id)) ? ended(plan) : plan;
+    if (id) { history.set(id, result); }
+    if (ownsTurn && (!current || current.sourceSeq < result.sourceSeq)) { current = result; }
+  }
+  return current;
 }

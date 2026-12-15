@@ -1,7 +1,9 @@
 import type { KbChat } from './kb/types.gen';
 
-export type PlanStep = { text: string; status: 'pending' | 'in_progress' | 'completed' };
+export type PlanStep = { text: string; status: 'pending' | 'in_progress' | 'completed' | 'failed' };
 export interface AgentPlan {
+  turnId?: string;
+  ended?: boolean;
   steps: Array<PlanStep>;
   updated_at: number;
   agent: KbChat['engine'];
@@ -37,7 +39,7 @@ export function planChangeNote(text: string): string | undefined {
   // Replace complete JSON strings before matching the grammar, so a quoted
   // instruction (even one containing a newline) cannot count as another edit.
   if (!lines.length || lines.some((line) => {
-    const fields = line.replace(/"(?:[^"\\]|\\.)+"/gu, '""');
+    const fields = line.replaceAll(/"(?:[^"\\]|\\.)+"/gu, '""');
     return !/^(?:Remove step [1-9]\d* ""|Reword step [1-9]\d* "" to ""|(?:Move step [1-9]\d*|Add) "" (?:after ""|at the start))$/u.test(fields);
   })) { return undefined; }
   const count = (verb: string) => lines.filter((line) => line.startsWith(verb + ' ')).length;

@@ -124,6 +124,7 @@ class BbCompose(BbThread):
     request_id: Identifier | None = None
     input: KbSend
     answer: BbAnswerText | None = None
+    plan_change: bool = Field(default=False, strict=True)
 
 
 class BbMessage(BbAnswerText):

@@ -12,7 +12,7 @@ const plan = { ...turn, kind: 'work', workKind: 'plan-steps', id: 'update', sour
   createdAt: 4000, steps: [{ step: 'Read', status: 'completed' }, { step: 'Count', status: 'active' }, { step: 'Check', status: 'pending' }] };
 const text = { ...turn, kind: 'conversation', role: 'assistant', id: 'prose', sourceSeqStart: 8, sourceSeqEnd: 9,
   text: 'Here is the answer.', createdAt: 7000 };
-const timeline = (...rows: unknown[]): ChatSdkTimeline => ({ rows, maxSeq: 120, timelinePage: { olderCursor: null } });
+const timeline = (...rows: Array<unknown>): ChatSdkTimeline => ({ rows, maxSeq: 120, timelinePage: { olderCursor: null } });
 const events = () => ({ list: vi.fn<BbChatSdk['threads']['events']['list']>().mockResolvedValue([]) });
 
 describe('BB chat plan', () => {
@@ -24,8 +24,8 @@ describe('BB chat plan', () => {
       { ...plan, threadId: 'different', id: 'foreign', sourceSeqEnd: 12, steps: [{ step: 'Other', status: 'active' }] },
     );
     page.pendingTodos = { sourceSeq: 3, updatedAt: 1000, items: [{ text: 'Outdated', status: 'pending' }] };
-    expect(await readChatPlan({ events: source }, threadId, page, 'codex')).toEqual({
-      agent: 'codex', updated_at: 4000, sourceSeq: 5,
+    expect(await readChatPlan({ events: source }, threadId, page, 'codex', true)).toEqual({
+      agent: 'codex', updated_at: 4000, sourceSeq: 5, turnId: turn.turnId,
       steps: [{ text: 'Read', status: 'completed' }, { text: 'Count', status: 'in_progress' }, { text: 'Check', status: 'pending' }],
     });
     expect(source.list).not.toHaveBeenCalled();
@@ -35,8 +35,9 @@ describe('BB chat plan', () => {
     const source = events();
     const items = [{ id: 'ephemeral', text: 'Extra task', status: 'in_progress' as const }];
     const page = { ...timeline(plan), pendingTodos: { sourceSeq: 6, updatedAt: 5000, items } };
-    expect(await readChatPlan({ events: source }, threadId, page, 'hermes')).toEqual({
-      agent: 'hermes', updated_at: 5000, sourceSeq: 6, steps: [{ text: 'Extra task', status: 'in_progress' }],
+    expect(await readChatPlan({ events: source }, threadId, page, 'hermes', true)).toEqual({
+      agent: 'hermes', updated_at: 5000, sourceSeq: 6, turnId: turn.turnId,
+      steps: [{ text: 'Extra task', status: 'in_progress' }],
     });
     expect(source.list).not.toHaveBeenCalled();
   });
@@ -44,7 +45,7 @@ describe('BB chat plan', () => {
   it('keeps a completed plan through its own answer and hides it on the next answer without a plan', async () => {
     const done = { ...plan, steps: [{ step: 'Read', status: 'completed' }] };
     const source = events();
-    const read = (...rows: unknown[]) => readChatPlan({ events: source }, threadId, timeline(done, ...rows), 'codex');
+    const read = (...rows: Array<unknown>) => readChatPlan({ events: source }, threadId, timeline(done, ...rows), 'codex');
     expect((await read(text))?.steps).toEqual([{ text: 'Read', status: 'completed' }]);
     expect(await read(text, { ...text, id: 'next', turnId: 'answer-b', sourceSeqStart: 10 })).toBeUndefined();
     expect(source.list).not.toHaveBeenCalled();
@@ -62,16 +63,66 @@ describe('BB chat plan', () => {
       step,
     ]);
     const result = await readChatPlan({ events: source }, threadId, timeline(text), 'opencode');
-    expect(result).toEqual({ agent: 'opencode', updated_at: 4000, sourceSeq: 14, steps: [{ text: 'Read', status: 'completed' }] });
+    expect(result).toEqual({ agent: 'opencode', updated_at: 4000, sourceSeq: 14, turnId: turn.turnId,
+      ended: true, steps: [{ text: 'Read', status: 'completed' }] });
     expect(source.list).toHaveBeenNthCalledWith(1, { threadId, order: 'desc', beforeSeq: 121, limit: 100, types: ['item/completed'] });
     expect(source.list).toHaveBeenNthCalledWith(2, expect.objectContaining({ beforeSeq: 21 }));
   });
 
-  it('does not synthesize steps from a label or a future, empty, corrupt or failed plan', async () => {
+  it('keeps failed steps alongside completed and active steps', async () => {
+    const row = { ...plan, steps: [...plan.steps, { step: 'Review', status: 'failed' }] };
+    const result = await readChatPlan({ events: events() }, threadId, timeline(row), 'codex', true);
+    expect(result?.steps.map((item) => item.status)).toEqual(['completed', 'in_progress', 'pending', 'failed']);
+  });
+
+  it.each(['completed', 'failed', 'cancelled', 'interrupted'])('ends open steps on a %s turn', async (status) => {
+    const page = timeline({ ...turn, kind: 'turn', id: 'container', status, children: [plan, text] });
+    const result = await readChatPlan({ events: events() }, threadId, page, 'codex', true);
+    expect(result?.ended).toBe(true);
+    expect(result?.steps.map((item) => item.status)).toEqual(['completed', 'pending', 'pending']);
+  });
+
+  it('hides an unfinished plan before any answer to a new question, even with stale todos', async () => {
+    const question = { ...text, id: 'q2', role: 'user', initiator: 'user', sourceSeqStart: 11, sourceSeqEnd: 11 };
+    for (const turnId of ['answer-b', null]) {
+      const page = timeline(plan, text, { ...question, turnId });
+      page.pendingTodos = { sourceSeq: 6, updatedAt: 11, items: [{ text: 'Still open', status: 'in_progress' }] };
+      expect(await readChatPlan({ events: events() }, threadId, page, 'codex', true)).toBeUndefined();
+    }
+    const page = timeline(plan, text, { ...text, id: 'b', turnId: 'answer-b', sourceSeqStart: 11 });
+    expect(await readChatPlan({ events: events() }, threadId, page, 'codex', true)).toBeUndefined();
+  });
+
+  it('uses the native status when ACP pendingTodos reports a failed item as completed', async () => {
+    const source = events();
+    const pendingTodos = { sourceSeq: 7, updatedAt: 4000, items: [
+      { text: 'Review', status: 'completed' as const }, { text: 'Count', status: 'in_progress' as const },
+    ] };
+    source.list.mockResolvedValue([{ threadId, type: 'item/completed', scope: { kind: 'turn', turnId: turn.turnId },
+      seq: 7, createdAt: 4000, data: { item: { type: 'planSteps', steps: [
+        { step: 'Review', status: 'failed' }, { step: 'Count', status: 'active' },
+      ] } } }]);
+    const result = await readChatPlan({ events: source }, threadId, { ...timeline(text), pendingTodos }, 'hermes', true);
+    expect(result?.steps.map((item) => item.status)).toEqual(['failed', 'in_progress']);
+  });
+
+  it('recognizes the next empty native turn before its conversation rows arrive', async () => {
+    const next = { ...turn, turnId: 'b', kind: 'turn', id: 'container-b', status: 'pending',
+      sourceSeqStart: 11, sourceSeqEnd: 11, children: [] };
+    expect(await readChatPlan({ events: events() }, threadId, timeline(plan, text, next), 'codex', true)).toBeUndefined();
+  });
+
+  it('keeps a pending snapshot scoped to its own turn even if newer than the question', async () => {
+    const page = timeline(text, { ...text, id: 'q2', turnId: 'b', role: 'user', initiator: 'user', sourceSeqStart: 11 });
+    page.pendingTodos = { sourceSeq: 13, updatedAt: 13, turnId: 'answer-a', items: [{ text: 'Previous', status: 'pending' }] };
+    expect(await readChatPlan({ events: events() }, threadId, page, 'hermes', true)).toBeUndefined();
+  });
+
+  it('does not synthesize steps from a label or a future, empty or corrupt plan', async () => {
     const source = events();
     for (const row of [
       text, { ...plan, steps: [] }, { ...plan, steps: [{ step: ' ', status: 'pending' }] },
-      { ...plan, steps: [{ step: 'Failed', status: 'failed' }] }, { ...plan, sourceSeqEnd: 121 },
+      { ...plan, steps: [{ step: 'Unknown', status: 'invalid' }] }, { ...plan, sourceSeqEnd: 121 },
     ]) {
       expect(await readChatPlan({ events: source }, threadId, timeline(row), 'codex')).toBeUndefined();
     }

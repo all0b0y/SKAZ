@@ -120,6 +120,25 @@ it('gives a failed turn one reason and a direct retry', () => {
   expect(retry).toHaveBeenCalledOnce()
 })
 
+it('keeps the previous plan inside its own work disclosure even when there were no tool rows', () => {
+  const answer = message([text])
+  answer.state = 'done'
+  answer.bbAssistant = { turnId: 'older', fragments: [], plan: {
+    agent: 'codex', sourceSeq: 2, updated_at: 123, turnId: 'older', ended: true,
+    steps: [{ text: 'Read', status: 'completed' }, { text: 'Compare', status: 'failed' },
+      { text: 'Summarize', status: 'in_progress' }],
+  } }
+  const { container } = render(<TurnView index={0} last={false} chatId="chat" engine="codex" writable
+    turn={{ id: 'old', answers: [answer] }} />)
+  expect(screen.queryByText('Compare')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Work/ }))
+  const fold = container.querySelector('.th__fold')
+  expect(fold?.textContent).toContain('ended · 1 of 3 done')
+  expect(fold?.textContent).toContain('failed')
+  expect([...container.querySelectorAll('.th__fold .pl53-t')].map(row => row.textContent)).toEqual(['Read', 'Compare', 'Summarize'])
+  expect(fold?.querySelector('button, [data-st=run], [data-st=wait]')).toBeNull()
+})
+
 it('keeps only the final failure and supports retry without an assistant message', () => {
   const answer = message([text])
   answer.state = 'failed'

@@ -219,6 +219,7 @@ function unchanged(previous: Conversation, next: Conversation) {
   return previous.source === next.source && previous.archived === next.archived && previous.retryMessageId === next.retryMessageId &&
     a.cursor === b.cursor && a.state === b.state && a.waiting_for_user === b.waiting_for_user &&
     a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
+    a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
     a.title === b.title && a.pinned === b.pinned && a.unread === b.unread && a.model === b.model && a.effort === b.effort
 }
 

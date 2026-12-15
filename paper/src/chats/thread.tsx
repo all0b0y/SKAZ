@@ -34,6 +34,7 @@ const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: Do
   return previous.busy === next.busy && previous.onStop === next.onStop && previous.onSend === next.onSend &&
     a.id === b.id && a.engine === b.engine && a.model === b.model && a.effort === b.effort &&
     a.waiting_for_user === b.waiting_for_user && a.plan?.sourceSeq === b.plan?.sourceSeq && a.plan?.updated_at === b.plan?.updated_at &&
+    a.plan?.turnId === b.plan?.turnId && a.plan?.ended === b.plan?.ended &&
     (previous.busy || (a.messages.at(-1)?.state === 'cancelled') === (b.messages.at(-1)?.state === 'cancelled'))
 })
 

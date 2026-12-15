@@ -159,15 +159,15 @@ async def material_activity(request: BbMaterialActivity, runtime: BbRuntime) -> 
 async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Request) -> dict[str, str]:
     app = app_request.app.state.runtime
     notes, counts = await _control(
-        compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request, app.kb_bb_wiki_fixes.note,
-        sources=app.kb_sources,
+        compose, runtime.bindings, app.kb_study, app.kb_ingest.text_layer, request,
+        review=None if request.plan_change else app.kb_bb_wiki_fixes.note, sources=app.kb_sources,
     )
-    # Invalidate unused review/consent refs from previous turns in this chat once the new turn is authorized.
-    _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
-    me = None
-    if app.kb_bb_me is not None:
-        await _control(app.kb_bb_me.register, request)
-        me = await _control(app.kb_bb_me.profile, request.chat_id)
+    # An edit steers the same request. Keep the selected wiki sources and the user's own words.
+    if not request.plan_change:
+        _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
+        if app.kb_bb_me is not None:
+            await _control(app.kb_bb_me.register, request)
+    me = await _control(app.kb_bb_me.profile, request.chat_id) if app.kb_bb_me is not None else None
     # The delivery check stays the last thing the agent reads, after every per-turn note.
     text = "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
     if request.request_id:
