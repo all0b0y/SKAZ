@@ -111,6 +111,21 @@ function setup(onRelease?: () => Promise<void>) {
   return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
 }
 
+it('restores an engine archive left behind by a refused deletion before restoring the binding', async () => {
+  const { dispatch, request, threads, thread, binding, bindings } = setup();
+  await dispatch(request);
+  const row = binding();
+  if (!row) { throw new Error('Expected a bound thread'); }
+  Object.assign(row, { archived_at_ms: 1 });
+  Object.assign(thread, { archivedAt: 2 });
+  const unarchive = vi.fn().mockResolvedValue(undefined);
+  Object.assign(threads, { unarchive });
+  const restore = vi.spyOn(bindings, 'restore');
+  expect(await dispatch({ op: 'restore', chatId: row.chat_id })).toEqual({ kind: 'done' });
+  expect(unarchive).toHaveBeenCalledExactlyOnceWith({ threadId: thread.id });
+  expect(unarchive).toHaveBeenCalledBefore(restore);
+});
+
 it('starts the independent snapshot reads together and keeps the active pending state', async () => {
   const { dispatch, request, threads, thread } = setup();
   const sent = await dispatch(request);

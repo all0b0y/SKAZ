@@ -736,6 +736,15 @@ export function createBbChatService(options: BbChatServiceOptions) {
         }
         break;
       case 'restore':
+        if (row.archived_at_ms !== null) {
+          const thread = await threads.get({ threadId });
+          checkThread(row, thread);
+          checkCurrent(conn);
+          if (typeof thread.archivedAt === 'number') {
+            if (!threads.unarchive) { return fail('BB_RESTORE_UNAVAILABLE', 'The chat engine cannot restore the archive.'); }
+            await threads.unarchive({ threadId });
+          }
+        }
         checkCurrent(conn);
         await bindings.restore(row);
         break;

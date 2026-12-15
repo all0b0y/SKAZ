@@ -149,8 +149,7 @@ export async function archiveConversation(entry: Entry, restore = false) {
   else {await chatRequest({ op, chatId: entry.id })}
 }
 
-export async function removeConversation(entry: Entry) {
-  if (!entry.archived) {await archiveConversation(entry)}
+export async function deleteArchivedConversation(entry: Entry) {
   if (entry.legacy) {await send('DELETE', chatPath(entry.id))}
   else {await chatRequest({ op: 'deleteArchived', chatId: entry.id, confirmed: true })}
 }

@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { createBbArchivedDeletion } from './deleteArchived';
 
 const row = { chat_id: 'chat', thread_id: 'thread', provider_id: 'codex', host_id: 'host', project_id: 'project',
-  library_id: 'lib', archived_at_ms: 1234 };
+  library_id: 'lib', archived_at_ms: 1 };
 const native = { id: 'thread', projectId: 'project', providerId: 'codex', archivedAt: 1234 };
 function setup(pending = [row]) {
   const get = vi.fn().mockResolvedValue(native);
+  const archive = vi.fn().mockResolvedValue(undefined);
   const remove = vi.fn().mockResolvedValue(undefined);
   const routes: Array<string> = [];
   const request = vi.fn().mockImplementation((_method: string, route: string) => {
@@ -13,10 +14,37 @@ function setup(pending = [row]) {
     if (route.endsWith('bindings/chat')) { return row; }
     return route.endsWith('/deletions') ? pending : undefined;
   });
-  const session = { projectId: 'project', libraryId: 'lib', hostId: 'host', client: { threads: { get, delete: remove } } };
-  return { get, remove, routes, service: createBbArchivedDeletion({ getSession: () => session }, { request }) };
+  const session = { projectId: 'project', libraryId: 'lib', hostId: 'host', client: { threads: { get, archive, delete: remove } } };
+  return { get, archive, remove, routes, service: createBbArchivedDeletion({ getSession: () => session }, { request }) };
 }
 describe('permanent deletion', () => {
+  it('accepts a new click on a pending SKAZ archive and verifies the engine archive before deletion', async () => {
+    const { service, get, archive, remove, routes } = setup();
+    get.mockResolvedValueOnce({ ...native, archivedAt: null });
+    expect(await service.remove('chat')).toEqual({ kind: 'done' });
+    expect(archive).toHaveBeenCalledExactlyOnceWith({ threadId: 'thread' });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(remove).toHaveBeenCalledExactlyOnceWith({ threadId: 'thread', childThreadsConfirmed: false });
+    expect(routes.at(-1)).toMatch(/deletions\/finish$/);
+  });
+  it.each(['offline', 'identity', 'archive', 'unconfirmed'])('releases the pending deletion before delete on %s', async reason => {
+    const { service, get, archive, remove, routes } = setup();
+    get.mockResolvedValue({ ...native, archivedAt: null });
+    if (reason === 'offline') { get.mockRejectedValueOnce(new Error('offline')); }
+    if (reason === 'identity') { get.mockResolvedValueOnce({ ...native, projectId: 'not ours' }); }
+    if (reason === 'archive') { archive.mockRejectedValueOnce({ status: 404 }); }
+    expect((await service.remove('chat')).kind).toBe('error');
+    expect(remove).not.toHaveBeenCalled();
+    expect(routes.at(-1)).toMatch(/deletions\/cancel$/);
+    if (reason === 'identity') { expect(archive).not.toHaveBeenCalled(); }
+  });
+  it('opening Archive never archives an engine thread or repeats a pending deletion', async () => {
+    const { service, get, archive, remove } = setup();
+    get.mockResolvedValue({ ...native, archivedAt: null });
+    await service.reconcile();
+    expect(archive).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  });
   it('always protects child threads and commits only after the native acknowledges the deletion', async () => {
     const { service, routes, remove } = setup();
     expect(await service.remove('chat')).toEqual({ kind: 'done' });

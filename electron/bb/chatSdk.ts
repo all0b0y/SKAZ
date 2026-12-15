@@ -1,3 +1,6 @@
+import type { PlanStep } from '../../frontend/src/api/bbPlan';
+import type { BbJson } from './client';
+
 // The runtime owns BBSdk construction. This is the subset used by chat.
 export interface ChatSdkPrompt { type: 'text'; text: string; visibility?: 'agent-only' }
 interface Execution {
@@ -11,6 +14,7 @@ export interface ChatSdkThread {
   providerId: string;
   title: string | null;
   visibility?: 'visible' | 'hidden';
+  archivedAt?: number | null;
   titleFallback?: string | null;
   status: string;
   createdAt: number;
@@ -29,7 +33,7 @@ export interface ChatSdkQueueItem {
   sendAt: number | null;
 }
 export interface ChatSdkTimeline {
-  pendingTodos?: { sourceSeq: number; updatedAt: number; items: Array<import('../../frontend/src/api/bbPlan').PlanStep> } | null;
+  pendingTodos?: { sourceSeq: number; updatedAt: number; items: Array<PlanStep> } | null;
   rows: Array<unknown>;
   maxSeq: number;
   timelinePage: { olderCursor: { anchorSeq: number; anchorId: string } | null };
@@ -57,6 +61,7 @@ export interface BbChatSdk {
       active: { results: Array<{ thread: ChatSdkThread }> }; archived: { results: Array<{ thread: ChatSdkThread }> };
     }>;
     get(input: ByThread): Promise<ChatSdkThread>;
+    unarchive?(input: ByThread): Promise<BbJson>;
     defaultExecutionOptions(input: ByThread): Promise<{ model: string; reasoningLevel: string } | null>;
     update(input: ByThread & { title?: string; visibility?: 'visible'; model?: string | null; reasoningLevel?: string | null }): Promise<ChatSdkThread>;
     timeline(input: ByThread & { beforeAnchorSeq?: number; beforeAnchorId?: string; includeNestedRows: boolean; segmentLimit: number }): Promise<ChatSdkTimeline>;

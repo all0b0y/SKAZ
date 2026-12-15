@@ -1,12 +1,33 @@
 import { useState } from 'react'
 import { api, Aside, Dialog, get, go, Icon, invalidate, openReader, RenameBar, report, send, toast, useData } from '../core'
 import type { KbChatExport, KbChatSearchRules, KbCitation, KbMessagePart, KbRef } from '../types'
-import { chatPath, chatRequest, copy, exportConversation, position, removeConversation } from './model'
+import { archiveConversation, chatPath, chatRequest, copy, deleteArchivedConversation, exportConversation, position } from './model'
 import type { Conversation, Entry } from './model'
 import { citationList } from './answer'
 
-export function ChangeDialog({ kind, rows, current, onClose, onRemoved }: {
-  kind: 'rename' | 'delete'; rows: Array<Entry>; current?: string; onClose: () => void; onRemoved?: () => void
+function discard(ids: Array<string>) {
+  window.dispatchEvent(new CustomEvent('paper:chats-removed', { detail: ids }))
+}
+
+function deletionFailed(row: Entry, error: unknown, prefix = '') {
+  const reason = error instanceof Error ? error.message : 'Deletion stopped.'
+  const moved = row.archived ? '' : 'Moved to Archive. '
+  toast(prefix + moved + 'Couldn’t delete it: ' + reason, 'error', {
+    label: 'Try again',
+    // The original dialog has closed. Retry only this archived chat, never the batch.
+    onClick: async () => {
+      try {
+        await deleteArchivedConversation(row)
+        discard([row.id])
+      } catch (error_) {
+        deletionFailed(row, error_)
+      } finally {invalidate('chats')}
+    },
+  })
+}
+
+export function ChangeDialog({ kind, rows, onClose, onRemoved }: {
+  kind: 'rename' | 'delete'; rows: Array<Entry>; onClose: () => void; onRemoved?: () => void
 }) {
   const first = rows[0]
   const [busy, setBusy] = useState(false)
@@ -20,23 +41,25 @@ export function ChangeDialog({ kind, rows, current, onClose, onRemoved }: {
   async function submit() {
     if (busy || !first) {return}
     const removed: Array<string> = []
+    let archived: Entry | undefined
     setBusy(true)
     try {
       for (const row of rows) {
-        await removeConversation(row)
+        if (!row.archived) {await archiveConversation(row)}
+        archived = row
+        await deleteArchivedConversation(row)
+        archived = undefined
         removed.push(row.id)
       }
       onClose()
     } catch (error) {
-      report(removed.length ? 'Deleted ' + removed.length + ' of ' + rows.length + ' chats. ' +
-        (error instanceof Error ? error.message : 'Deletion stopped.') : error)
-      if (removed.length) {onClose()}
+      const prefix = rows.length > 1 ? 'Deleted ' + removed.length + ' of ' + rows.length + ' chats. ' : ''
+      if (archived) {deletionFailed(archived, error, prefix)}
+      else {report(prefix ? prefix + (error instanceof Error ? error.message : 'Deletion stopped.') : error)}
+      if (archived || removed.length) {onClose()}
     } finally {
-      if (removed.length) {
-        onRemoved?.()
-        window.dispatchEvent(new CustomEvent('paper:chats-removed', { detail: removed }))
-        if (current && removed.includes(current)) {go('chats')}
-      }
+      if (archived || removed.length) {onRemoved?.()}
+      if (removed.length) {discard(removed)}
       invalidate('chats')
       setBusy(false)
     }

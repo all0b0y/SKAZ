@@ -241,7 +241,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}
       loading={history.hasOlder} onClose={() => setOverview(false)} />}
     {dialog === 'export' && <ExportDialog entry={entry} onClose={() => setDialog(undefined)} />}
-    {dialog === 'delete' && <ChangeDialog kind="delete" rows={[entry]} current={id} onClose={() => setDialog(undefined)} />}
+    {dialog === 'delete' && <ChangeDialog kind="delete" rows={[entry]} onClose={() => setDialog(undefined)} />}
     {writable && <Selection chatId={id} screen={threadScreen} />}
   </div>
 }

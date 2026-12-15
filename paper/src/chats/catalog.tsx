@@ -192,10 +192,12 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
     function discard(e: WindowEventMap['paper:chats-removed']) {
       const removed = e.detail
       setOpened(old => old.filter(key => !removed.includes(key)))
+      // A retry can finish after the user has switched chats.
+      if (id && removed.includes(id)) {go('chats')}
     }
     window.addEventListener('paper:chats-removed', discard)
     return () => window.removeEventListener('paper:chats-removed', discard)
-  }, [])
+  }, [id])
   function close(key: string) {
     const left = opened.filter(tab => tab !== key)
     setOpened(left)
@@ -376,7 +378,7 @@ export default function Catalog({ current }: { current?: Entry }) {
     </Side>
     {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(undefined)}><div role="menu">{actions(true)}</div></Popover>}
     <SelectionBar count={selected.length} onClose={finder.clear}>{actions(false)}</SelectionBar>
-    {change && <ChangeDialog {...change} current={current?.id} onRemoved={finder.clear}
+    {change && <ChangeDialog {...change} onRemoved={finder.clear}
       onClose={() => { if (change.kind === 'rename') {finder.clear()} setChange(undefined) }} />}
   </>
 }
