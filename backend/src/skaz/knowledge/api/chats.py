@@ -62,6 +62,7 @@ from ..service import KnowledgeService
 from ..store.database import MAX_DB_INT
 from ..study.service import StudyService
 from .chat_frames import list_answer_frames, pin_answer_frame, read_answer_frame
+from .citation_details import Details, citation_details
 from .deps import kb_call
 from .schemas import KbCitation, KbPageRef
 from .schemas_blocks import answer_block_part
@@ -185,8 +186,12 @@ class Presenter:
     def citation(self, material_id: str, seg: int, quote: str | None) -> KbCitation:
         found = self.kb.material_repo.fragment_map({(material_id, seg)}).get((material_id, seg))
         if found is None:
+            library_id = self.kb.view().library_id
+            with self.kb.db.read() as conn:
+                meta = citation_details(conn, library_id or "", {material_id}).get(material_id, Details())
             return KbCitation(material_id=material_id, seg=seg, available=False, material_title=None,
-                              start_ms=None, end_ms=None, page=None, quote=quote)
+                              start_ms=None, end_ms=None, page=None, quote=quote,
+                              deleted_at=meta.get("deleted_at"))
         fragment, title = found
         return KbCitation(material_id=material_id, seg=seg, available=True, material_title=title,
                           start_ms=fragment.start_ms, end_ms=fragment.end_ms, page=fragment.page, quote=quote)

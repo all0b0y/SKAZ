@@ -702,6 +702,11 @@ export interface KbCitation {
   page: number | null;
   quote?: string | null;
   index?: number | null;
+  deleted_at?: string | null;
+  created_at?: string | null;
+  year?: number | null;
+  by?: string | null;
+  site?: string | null;
 }
 
 export interface KbCitePart {

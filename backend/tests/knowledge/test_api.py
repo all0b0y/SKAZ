@@ -94,6 +94,7 @@ async def test_materials_pages_search_notifications(kb_app: Any, kb_client: http
         "material_id": material_id, "seg": 1, "available": True, "material_title": "Лекция 8",
         "start_ms": 0, "end_ms": 4_000, "page": None, "quote": None,  # a hand-made marker has no quote
         "index": None,  # a recording: time, no paragraph number
+        "by": None, "created_at": None, "deleted_at": None, "site": None, "year": None,
     }
     assert block["citations"][1]["available"] is False
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from ..api.citation_details import Details, citation_details
 from ..api.schemas import KbCitation
 from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs, read_excluded
 from .bb_bindings import BbChatBindings
@@ -42,18 +43,25 @@ def visible_activity(bindings: BbChatBindings, request: BbMaterialActivity) -> l
 def resolve_citations(bindings: BbChatBindings, request: BbCitations) -> list[KbCitation]:
     kb = bindings.kb
     with kb.db.read() as connection:
-        scope = bindings.resolve(connection, request, allow_archived=True).sources
+        resolved = bindings.resolve(connection, request, allow_archived=True)
+        scope = resolved.sources
         keys = dict.fromkeys(
             (ref.material_id, ref.seg)
             for ref in request.refs
             if scope is None or scope.allows(ref.material_id)
         )
         found = kb.material_repo.fragment_map(set(keys))
+        details = citation_details(connection, resolved.binding.library_id, {item for item, _ in keys})
         hidden: dict[str, frozenset[int] | None] = {}
         result: list[KbCitation] = []
         for material_id, seg in keys:
             record = found.get((material_id, seg))
+            meta = details.get(material_id, Details())
             if record is None:
+                if "deleted_at" in meta:
+                    result.append(KbCitation(material_id=material_id, seg=seg, available=False,
+                                             material_title=None, start_ms=None, end_ms=None, page=None,
+                                             deleted_at=meta["deleted_at"]))
                 continue
             if material_id not in hidden:
                 try:
@@ -65,5 +73,6 @@ def resolve_citations(bindings: BbChatBindings, request: BbCitations) -> list[Kb
                 continue
             fragment, title = record
             result.append(KbCitation(material_id=material_id, seg=seg, available=True, material_title=title,
-                                     start_ms=fragment.start_ms, end_ms=fragment.end_ms, page=fragment.page))
+                                     start_ms=fragment.start_ms, end_ms=fragment.end_ms,
+                                     page=fragment.page, **meta))
         return result

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..errors import KnowledgeError, NotFound
+from ..ids import utc_now
 from ..index import indexer
 from ..index.scanner import read_page
 from ..library.library import Library
@@ -70,8 +71,14 @@ def forget_page(db: KnowledgeDatabase, page_id: str) -> None:
         connection.execute("DELETE FROM wiki_connection_pending WHERE page_id = ?", (page_id,))
 
 
-def forget_material(db: KnowledgeDatabase, material_id: str) -> None:
+def forget_material(db: KnowledgeDatabase, material_id: str, *, library_id: str | None = None) -> None:
     with db.write() as connection:
+        if library_id is not None:
+            connection.execute(
+                "INSERT OR REPLACE INTO citation_removals(library_id, material_id, deleted_at) "
+                "VALUES (?, ?, ?)",
+                (library_id, material_id, utc_now()),
+            )
         connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
         connection.execute("DELETE FROM corrections WHERE material_id = ?", (material_id,))
         # WR1: kept wiki answers don't cascade from the rebuilt index; they go with the material.

@@ -195,6 +195,12 @@ class KbCitation(BaseModel):
     quote: str | None = None
     #: Paragraph number of an article or text (``¶ 6``) when there is no time or page (QA C13).
     index: int | None = None
+    #: Unknown for sources removed before deletion dates were recorded.
+    deleted_at: str | None = None
+    created_at: str | None = None
+    year: int | None = None
+    by: str | None = None
+    site: str | None = None
 
 
 class KbPageRef(BaseModel):

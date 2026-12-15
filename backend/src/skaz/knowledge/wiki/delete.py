@@ -261,7 +261,7 @@ def execute_delete(kb: KnowledgeService, plan: DeletePlan) -> None:
         shutil.rmtree(area, ignore_errors=True)
         raise
     shutil.rmtree(area, ignore_errors=True)
-    forget_material(kb.db, plan.material_id)
+    forget_material(kb.db, plan.material_id, library_id=library.library_id)
     for page in plan.pages:
         if page.text is None:
             forget_page(kb.db, page.ref.id)

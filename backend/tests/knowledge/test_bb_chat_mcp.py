@@ -228,6 +228,8 @@ async def test_citations_resolve_only_current_bound_sources_and_rules(
     assert response.json() == [{
         "material_id": include, "seg": 1, "available": True, "material_title": "Visible",
         "start_ms": 0, "end_ms": 1000, "page": None, "quote": None, "index": None,
+        "deleted_at": None, "year": None, "site": None, "by": None,
+        "created_at": runtime.kb.material_repo.get(include).created_at,
     }]
     hits = [*refs, {"material_id": include}, {"material_id": exclude}, {"material_id": include, "seg": 99}]
     anonymous = await client.post(f"{CONTROL}/material-activity", json={**fields, "refs": hits})
@@ -236,6 +238,33 @@ async def test_citations_resolve_only_current_bound_sources_and_rules(
     assert sorted(visible.json()) == [1, 4]
     await _control(client, "archive", fields)
     assert (await _control(client, "citations", {**fields, "refs": refs})).json() == response.json()
+
+
+async def test_removed_citation_has_a_library_scoped_date_without_preserving_source_content(
+    client: httpx.AsyncClient, kb_app: Any,
+) -> None:
+    from datetime import datetime
+
+    runtime = kb_app.state.runtime
+    folder = runtime.kb.create_folder("Reference group")
+    item = _recording(runtime.kb, folder.id, "Source title", "Sample passage")
+    fields = _tuple()
+    binding = await _binding(client, fields, {"kind": "all"})
+    refs = [{"material_id": key, "seg": 1} for key in (item, "missing", item)]
+    response = await client.delete(f"/kb/materials/{item}", headers=MAIN)
+    assert response.status_code == 200
+    removed = (await _control(client, "citations", {**fields, "refs": refs})).json()
+    assert len(removed) == 1
+    row = removed[0]
+    assert row["material_id"] == item and row["available"] is False
+    assert datetime.fromisoformat(row["deleted_at"]).tzinfo is not None
+    assert all(row[key] is None for key in ("material_title", "quote", "by", "year", "site", "created_at"))
+    with runtime.kb.db.write() as conn:
+        saved = conn.execute("SELECT * FROM citation_removals WHERE material_id=?", (item,)).fetchone()
+        assert dict(saved) == {"library_id": binding["library_id"], "material_id": item,
+                               "deleted_at": row["deleted_at"]}
+        conn.execute("UPDATE citation_removals SET library_id='other' WHERE material_id=?", (item,))
+    assert (await _control(client, "citations", {**fields, "refs": refs})).json() == []
 
 
 async def test_compose_scopes_mentions_attachments_quotes_and_verified_selection(

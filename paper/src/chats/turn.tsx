@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { go, Icon, mark, openReader, report } from '../core'
 import { useClockTick, useStepLabel } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
-import { Answer, WebLinks } from './answer'
+import { Answer, AnswerSources, WebLinks } from './answer'
 import { Requests } from './decisions';
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
@@ -192,12 +192,14 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
         {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions} onDecision={() => live?.waitForResume(engine)} />}
       </Trace>
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
-      {turn.answers.map(message => message === answer && live && message.role === 'assistant'
-        ? null : <Answer key={message.id} message={message} chatId={chatId} writable={writable} followUp={followUp} />)}
-      {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? answer : undefined} stopped={!!frozen} />}
-      {live && answer?.parts.some(part => part.type === 'answer_block') && <Answer
-        message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block') }}
-        chatId={chatId} writable={writable} />}
+      <AnswerSources messages={turn.answers} chatId={writable ? chatId : undefined}>
+        {turn.answers.map(message => message === answer && live && message.role === 'assistant'
+          ? null : <Answer key={message.id} message={message} chatId={chatId} writable={writable} followUp={followUp} />)}
+        {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? answer : undefined} stopped={!!frozen} />}
+        {live && answer?.parts.some(part => part.type === 'answer_block') && <Answer
+          message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block') }}
+          chatId={chatId} writable={writable} />}
+      </AnswerSources>
       {stopped && <div className="stopped"><Icon name="square" />Stopped — the answer above is partial.{retry && <button type="button" onClick={retry}>Retry</button>}</div>}
       {last && decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
         ? <WebLinks key={item.id} title={item.title} links={item.webSearch.links} /> : null)}

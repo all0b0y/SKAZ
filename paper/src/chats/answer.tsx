@@ -1,8 +1,10 @@
-import { Fragment, lazy, memo, Suspense, useState } from 'react';
+import { createContext, Fragment, lazy, memo, Suspense, useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { go, Inline, invalidate, Markdown, openReader, report, send } from '../core'
-import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbWebLink, KbWikiFixPart } from '../types'
-import { chatPath, engineNames, position } from './model'
+import { go, Icon, Inline, invalidate, Markdown, openReader, report, send } from '../core'
+import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
+import { chatPath, engineNames } from './model'
+import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
+import type { CitationGroup } from './citations'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
 
@@ -31,15 +33,14 @@ export function WebLinks({ links, title }: { links: Array<KbWebLink>; title: str
   </div>
 }
 
-function Basis() {
-  const [open, setOpen] = useState(false)
-  return <div className="x-note kn53" data-open={open}>
-    <div className="x-note__l"><span className="x-note__k">Basis</span>
-      <span>Part of this answer is the model’s general knowledge, not your materials.</span>
-      <button type="button" className="x-note__a" aria-expanded={open} onClick={() => setOpen(!open)}>Why</button>
-    </div>
-    <p className="kn53__more">Sentences with a number come from your materials. Web results keep their own links. The rest has no source in your library.</p>
-  </div>
+function Own() {
+  return <span className="kb-cite is-own" title="The agent’s own knowledge, not from your library">own</span>
+}
+
+function WikiCitation({ source }: { source: KbPagePart }) {
+  return <button type="button" className="kb-cite" disabled={source.available === false}
+    title={source.page.title} aria-label={source.page.title}
+    onClick={() => openReader('wiki', source.page.id, source.block_id ?? undefined)}><Icon name="book-open" /></button>
 }
 
 function Change({ part, path, writable }: { part: KbWikiFixPart; path: string; writable: boolean }) {
@@ -66,7 +67,8 @@ function Change({ part, path, writable }: { part: KbWikiFixPart; path: string; w
   </div>
 }
 
-type Cite = (citation: KbCitation, short: boolean) => ReactNode
+type Cite = (citation: KbCitation) => ReactNode
+const Citation = createContext<Cite>(() => null)
 
 function AnswerBlock({ part, cite }: { part: KbAnswerBlockPart; cite: Cite }) {
   const [reserved] = useState(part.state === 'drawing')
@@ -89,54 +91,108 @@ function RenderedBlock({ part, cite }: { part: KbAnswerBlockPart; cite: Cite }) 
     <div className="kb-table"><table><thead><tr><th />{block.columns.map((col, i) => <th key={i}>{col}</th>)}</tr></thead>
       <tbody>{block.rows.map(row => <tr key={row.id}><th>{row.label}</th>
         {row.cells.map((cell, j) => <td key={j}>{cell?.text}
-          {cell?.src.map(i => {
+          {cell?.src.map((i, index) => {
             const src = part.sources[i]
             if (!src) {return null}
-            if (src.type === 'cite') {return cite(src.citation, true)}
-            if (src.type === 'page') {return <button type="button" key={i} className="kb-cite" disabled={!src.available}
-              onClick={() => openReader('wiki', src.page.id, src.block_id ?? undefined)}>{src.page.title}</button>}
-            return <External key={i} url={src.url}>{src.site}</External>
+            if (src.type === 'cite') {
+              const previous = part.sources[cell.src[index - 1] ?? -1]
+              if (previous?.type === 'cite' && sameLocation(previous.citation, src.citation)) {return null}
+              return <Fragment key={index}>{cite(src.citation)}</Fragment>
+            }
+            if (src.type === 'page') {return <WikiCitation key={index} source={src} />}
+            return <External key={index} url={src.url}>{src.site}</External>
           })}
+          {cell?.agent && <Own />}
         </td>)}
       </tr>)}</tbody>
     </table></div>
   </>
 }
 
-const keyOf = (c:KbCitation) => JSON.stringify([c.material_id,c.seg,c.quote])
-
+// Chat overview still offers each distinct passage in the conversation.
 export function citationList(messages:Array<BbChatMessage>) {
-  const sources = new Map<string,KbCitation>()
-  for (const message of messages) {for (const part of message.parts) {
-    if (part.type === 'cite') {sources.set(keyOf(part.citation),part.citation)}
-    if (part.type === 'answer_block') {for (const src of part.sources) {
-      if (src.type === 'cite') {sources.set(keyOf(src.citation),src.citation)}
-    }}
-  }}
-  return sources
+  return new Map(citationRows(messages).map(c => [JSON.stringify([c.material_id, c.seg, c.quote]), c]))
+}
+
+const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
+
+function dateLabel(value: string | null | undefined) {
+  if (!value) {return ''}
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? dayMonth.format(time) : ''
+}
+
+function sourceInfo(c: KbCitation) {
+  if (!c.available) {
+    const date = dateLabel(c.deleted_at)
+    return 'Removed from your library' + (date ? ' on ' + date : '')
+  }
+  if (c.start_ms !== null) {return ['Recording', dateLabel(c.created_at)].filter(Boolean).join(' · ')}
+  if (c.site) {return 'Web page · ' + c.site}
+  return [c.by, c.year].filter(Boolean).join(' · ')
+}
+
+function SourceRow({ group, open }: { group: CitationGroup; open: (c: KbCitation) => void }) {
+  const [all, setAll] = useState(false)
+  const first = group.rows.find(c => c.available) ?? group.rows[0]
+  if (!first) { return null }
+  const title = first.material_title ?? 'Source unavailable'
+  const info = sourceInfo(first)
+  const locations = citedLocations(group)
+  return <li className={'s54-i' + (first.available ? '' : ' is-gone')}>
+    <b>{group.number}</b>
+    <div>
+      <button type="button" className="s54-t" disabled={!first.available} title={title} onClick={() => open(first)}>{title}</button>
+      <div className="s54-m">
+        {info && <span>{info}</span>}
+        {(all ? locations : locations.slice(0, 8)).map(c =>
+          <button type="button" key={locationLabel(c)} onClick={() => open(c)}>{locationLabel(c)}</button>)}
+        {!all && locations.length > 8 && <button type="button" onClick={() => setAll(true)}>+{locations.length - 8}</button>}
+      </div>
+    </div>
+  </li>
+}
+
+export function AnswerSources({ messages, chatId, children }: {
+  messages: Array<BbChatMessage>; chatId?: string; children: ReactNode
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const { documents, open, cite } = useMemo(() => {
+    const rows = citationRows(messages)
+    const documents = groupCitations(rows)
+    const numbers = new Map(documents.map(doc => [doc.materialId, doc.number]))
+    const answerId = messages.at(-1)?.id
+    function open(c: KbCitation) {
+      const index = rows.indexOf(c)
+      if (index >= 0 && c.available) {openReader('material', c.material_id, c.seg, { rows, index, answerId, chatId })}
+    }
+    function cite(c: KbCitation) {
+      const number = numbers.get(c.material_id)
+      const at = locationLabel(c)
+      const data = { 'data-src': number, 'data-material': c.material_id, 'data-answer-id': answerId, 'data-seg': c.seg }
+      if (!c.available) {return <span className="kb-cite is-gone" {...data} title={sourceInfo(c)}>{number}</span>}
+      return <button type="button" className="kb-cite" {...data} title={c.material_title ?? undefined}
+        aria-label={'Source ' + number + (at ? ', ' + at : '')} onClick={() => open(c)}>
+        {number}{at && <sub>{at}</sub>}
+      </button>
+    }
+    return { documents, open, cite }
+  }, [messages, chatId])
+  return <Citation.Provider value={cite}>
+    {children}
+    {documents.length > 0 && <div className="s54" data-open={expanded}>
+      <button type="button" className="s54-sum" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <Icon name="book-open" />{documents.length} {documents.length === 1 ? 'source' : 'sources'}<Icon name="chevron-down" className="chev" />
+      </button>
+      <ol className="s54-l">{expanded && documents.map(group => <SourceRow key={group.materialId} group={group} open={open} />)}</ol>
+    </div>}
+  </Citation.Provider>
 }
 
 export const Answer = memo(function Answer({ message, chatId, writable, followUp }: {
   message: BbChatMessage; chatId: string; writable: boolean; followUp?: FollowUp
 }) {
-  const sources = citationList([message])
-  const rows = [...sources.values()].filter(c => c.available)
-  // The citation index is the paragraph within the material. The reader steps through this answer.
-  const indexes = new Map(rows.map((c,index) => [keyOf(c),index]))
-  function cite(c:KbCitation,short:boolean) {
-    const key = keyOf(c)
-    const index = indexes.get(key)
-    const number = index === undefined ? '—' : index+1
-    const at = position(c)
-    const title = c.material_title ?? 'Source unavailable'
-    return <button type="button" key={key} className={short ? 'kb-cite' : 'src'} data-src={number} data-material={c.material_id}
-      data-answer-id={message.id} data-seg={c.seg} disabled={!c.available} title={title + ' · ' + at}
-      onClick={() => {
-        if (index !== undefined) {openReader('material',c.material_id,c.seg,{rows,index,answerId:message.id,chatId:writable ? chatId : undefined})}
-      }}>
-      {short ? number : <><b>{number}</b><span className="t">{title}</span><span className="m">{at}</span></>}
-    </button>
-  }
+  const cite = useContext(Citation)
   const path = chatPath(chatId) + '/messages/' + encodeURIComponent(message.id)
   const parts = message.parts
   const files = parts.filter(p => p.type === 'file')
@@ -147,7 +203,9 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
     if (!inline.length) {return}
     body.push(<p key={'p-' + body.length}>{inline.splice(0)}</p>)
   }
+  let previous: KbCitation | undefined
   function render(part: KbMessagePart, index: number) {
+    if (part.type !== 'cite' && (part.type !== 'text' || part.text.trim())) { previous = undefined }
     switch (part.type) {
       case 'tool':
       case 'permission': // Shown in the work trace.
@@ -162,14 +220,14 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         } else {inline.push(<Inline text={part.text} key={index} />)}
         break
       case 'cite':
-        inline.push(<Fragment key={index}>{cite(part.citation,true)}</Fragment>)
+        if (!sameLocation(previous, part.citation)) { inline.push(<Fragment key={index}>{cite(part.citation)}</Fragment>) }
+        previous = part.citation
         break
       case 'web_cite':
         inline.push(<External key={index} url={part.url}>{part.title}</External>)
         break
       case 'page':
-        inline.push(<button type="button" key={index} className="kb-cite" disabled={part.available === false}
-          onClick={() => openReader('wiki', part.page.id, part.block_id ?? undefined)}>{part.page.title}</button>)
+        inline.push(<WikiCitation key={index} source={part} />)
         break
       case 'connection':
         flush()
@@ -189,7 +247,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       case 'web_search':
         if (part.links.length) {notes.push(<WebLinks key={part.id} links={part.links} title={'Searched the web for «' + part.query + '»'} />)}
         break
-      case 'knowledge': notes.push(<Basis key={index} />); break
+      case 'knowledge': inline.push(<Own key={index} />); break
       case 'question':
         notes.push(<ClosedQuestion key={part.id} part={part} who={engineNames[part.engine]} send={followUp} />)
         break
@@ -202,7 +260,6 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
     {files.length > 0 && <div className="rf53s"><Suspense fallback={<div style={{ minHeight: 72 }} />}>
       {files.map(file => <ResultFile file={file} key={file.id} chatId={chatId} messageId={message.id} />)}
     </Suspense></div>}
-    {sources.size > 0 && <div className="srcs">{[...sources.values()].map(c => cite(c,false))}</div>}
     {notes}
     {message.failure && <div className="stopped" role="alert">{message.failure.message}</div>}
   </>

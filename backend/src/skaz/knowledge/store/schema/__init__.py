@@ -27,6 +27,7 @@ from . import (
     chat_context_parts,
     chat_summaries,
     chats,
+    citation_removals,
     core,
     decisions,
     explore,
@@ -100,6 +101,7 @@ MODULES: tuple[SchemaModule, ...] = (
     chat_context_parts,
     paper_reading,
     paper_wiki,
+    citation_removals,
 )
 
 _VERSIONS_SQL = """
