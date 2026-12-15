@@ -18,13 +18,14 @@ async function measure(button: Locator, action: Action) {
     const material = document.querySelector<HTMLElement>('.r50');
     const figure = el.closest<HTMLElement>('figure');
     const media = document.querySelector('video');
-    const count = document.querySelector('.m52v__pins')?.querySelectorAll('i:not(.is-draft)').length ?? 0;
+    const moments = () => Number(material?.querySelector('[data-n=mo]')?.textContent ?? 0);
+    const count = moments();
     const ready = () => {
       switch (step) {
         case 'chart': return !!figure?.querySelector('.f52__r svg[data-points="1000"]');
         case 'reading': return !!material?.querySelector('[data-extract]');
         case 'moments': return !!material?.querySelector('.m52-fr[data-k=moment]');
-        case 'save': return material?.querySelectorAll('.m52v__pins i:not(.is-draft)').length === count + 1;
+        case 'save': return moments() === count + 1;
         case 'play': return !!media && !media.paused && !media.seeking && media.readyState >= 2 &&
           media.currentTime >= 60 && media.currentTime < 72;
       }
@@ -48,38 +49,6 @@ async function measure(button: Locator, action: Action) {
   }, action);
 }
 
-async function sliderFps(page: Page) {
-  const bar = page.getByRole('slider', {name:'Time'});
-  await bar.scrollIntoViewIfNeeded();
-  const box = await bar.boundingBox();
-  if (!box) {throw new Error('Playback slider missing');}
-  const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + box.width * .05, y);
-  await page.mouse.down();
-  const recording = bar.evaluate(el => new Promise<number>((resolve,reject) => {
-    let count = 0;
-    const start = performance.now();
-    const done = () => {
-      cancelAnimationFrame(id);
-      const ms = performance.now() - start;
-      if (count < 2) {reject(new Error('Slider drag did not span two frames'));}
-      else {resolve(count * 1000 / ms);}
-    };
-    el.addEventListener('pointerup', done, {once:true});
-    const frame = () => {
-      count++;
-      if (performance.now() - start > 15_000) {reject(new Error('Slider did not receive pointerup'));}
-      else {id = requestAnimationFrame(frame);}
-    };
-    let id = requestAnimationFrame(frame);
-  }));
-  try { await page.mouse.move(box.x+box.width*.95, y, {steps:90}); }
-  finally { await page.mouse.up(); }
-  const fps = await recording;
-  if (Number(await bar.getAttribute('aria-valuenow')) < 6400) {throw new Error('Scrubbing missed the target');}
-  return fps;
-}
-
 export async function reader(page: Page, sample: (metric: string, value: number) => void): Promise<void> {
   await showInput(page, 'Offline chart document');
   const vector = page.locator('figure[data-source=vector]');
@@ -97,17 +66,17 @@ export async function reader(page: Page, sample: (metric: string, value: number)
   await page.waitForFunction(() => {
     const v = document.querySelector('video');
     return v && v.readyState >= 1 && Math.abs(v.duration - 7200) < .1 &&
-      document.querySelectorAll('.m52v__pins i').length >= 119;
+      v.controls && Number(document.querySelector('[data-n=mo]')?.textContent) >= 119;
   });
   const list = await measure(page.getByRole('tab', {name:/Moments/}), 'moments');
   sample('P26.list', list.elapsed);
   const first = page.locator('.m52-fr[data-k=moment]').first();
   const seek = await measure(first.getByLabel('Show it'), 'play');
   sample('P25', seek.elapsed);
-  await page.getByRole('button', {name:'Pause', exact:true}).click();
-  await page.getByRole('button', {name:'Save a moment'}).click();
+  await page.locator('video').evaluate(el => el.closest('video')?.pause());
+  await page.getByRole('button', {name:'Moment',exact:true}).click();
   const save = await measure(page.locator('.m52-mo').getByText('Save moment', {exact:true}), 'save');
   sample('P26.save', save.elapsed);
-  sample('P26.slider.fps', await sliderFps(page));
+  // The Chromium timeline is native UI. SKAZ no longer has a DOM slider to benchmark.
   await page.getByLabel('All materials', {exact:true}).click();
 }

@@ -47,7 +47,11 @@ export async function video(
   try {
     await cdp.send('Media.enable');
     await showInput(page, 'Offline video pattern');
-    await page.locator('.m52v__big').click();
+    await page.locator('video').evaluate(async el => {
+      const video = el.closest('video');
+      if (!video?.controls) {throw new Error('Expected native playback controls.');}
+      await video.play();
+    });
     await page.waitForFunction(() => {
       const media = document.querySelector('video');
       if (!media || media.error) {throw new Error('Failed to start C10 H.264 playback.');}
@@ -76,15 +80,6 @@ export async function video(
     sample('C10.dropped', dropped);
     sample('C10.presented_fps', (frames - dropped) * 1000 / elapsed);
   }, sample);
-  await page.locator('video').hover({position:{x:30,y:30}});
-  await page.getByRole('button', {name:'Pause', exact:true}).click();
-  const clock = () => page.evaluate(() => document.querySelector('video')?.currentTime);
-  const paused = await clock();
-  await page.getByRole('slider',{name:'Time'}).hover();
-  await page.locator('.m52v__tip canvas:not([hidden])').waitFor({state:'visible', timeout:5000});
-  const after = await clock();
-  if (paused === undefined || after === undefined || Math.abs(paused - after) > .05) {
-    throw new Error('Timeline preview changed the playback position.');
-  }
+  await page.locator('video').evaluate(el => el.closest('video')?.pause());
   await page.getByLabel('All materials', {exact:true}).click();
 }

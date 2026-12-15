@@ -172,9 +172,9 @@ async function expectDraft(page: Page, title: string, quote: string) {
   await expect.poll(() => field.inputValue()).toContain('«' + quote + '»');
 }
 
-readerTest('a moved recording keeps its transcript, relocates, seeks by key and quotes a timestamp in Ask', async ({page, app, dir}) => {
+readerTest('a moved recording keeps its transcript, relocates, seeks by transcript and quotes a timestamp in Ask', async ({page, app, dir}) => {
   // Both paths belong to this reader fixture. The native picker and Finder
-  // never open. IPC, file validation, playback and timeline keys stay real.
+  // never open. IPC, file validation, playback and transcript navigation stay real.
   const docs = join(dir,'Documents');
   const inputs = (await readdir(docs, {withFileTypes:true})).find(f => f.isDirectory() && f.name.startsWith('reader-inputs-'));
   if (!inputs) {throw new Error('Missing local reader fixtures');}
@@ -203,21 +203,11 @@ readerTest('a moved recording keeps its transcript, relocates, seeks by key and 
     return 'paperRevealed' in host && typeof host.paperRevealed === 'string' ? host.paperRevealed : '';
   })).toBe(moved);
 
-  await page.keyboard.press('Space');
+  await expect(media).toHaveJSProperty('controls',true);
+  await line.locator('.m52t__t').click();
   await expect(player).toHaveAttribute('data-playing','true');
-  await page.keyboard.press('k');
+  await media.evaluate(el => el.closest('video')?.pause());
   await expect(player).not.toHaveAttribute('data-playing','true');
-  const current = () => media.evaluate(el => el.closest('video')?.currentTime ?? -1);
-  const start = await current();
-  for (const [key, distance] of [['l',10], ['ArrowRight',20], ['j',10], ['ArrowLeft',0]] as const) {
-    await page.keyboard.press(key);
-    await expect.poll(current).toBeCloseTo(start + distance, 1);
-  }
-  await page.keyboard.press('f');
-  await expect(player).toHaveAttribute('data-fill','true');
-  await expect(line).toBeHidden();
-  await page.keyboard.press('f');
-  await expect(player).not.toHaveAttribute('data-fill','true');
   await page.keyboard.press('m');
   const still = page.locator('.m52-mo').getByRole('checkbox', {name:/No still/});
   await expect(still).toBeDisabled();

@@ -55,17 +55,17 @@ test('YouTube subscribes once and consumes the real-time event shape', () => {
   expect(sent[1]).toMatchObject({func:'addEventListener',args:['onStateChange']});
   bridge.play(false);
   bridge.seek(12_120);
-  bridge.rate(1.5);
   bridge.play(true);
-  expect(sent.slice(-4)).toMatchObject([
+  expect(sent.slice(-3)).toMatchObject([
     {event:'command',func:'pauseVideo'}, {func:'seekTo',args:[12.12,true]},
-    {func:'setPlaybackRate',args:[1.5]}, {func:'playVideo'},
+    {func:'playVideo'},
   ]);
-  expect(receive({event:'infoDelivery',info:{currentTime:12.123,playbackRate:1.5}})).toEqual({ms:12_123,rate:1.5});
+  expect(JSON.stringify(sent)).not.toContain('PlaybackRate');
+  expect(receive({event:'infoDelivery',info:{currentTime:12.123,playbackRate:1.5}})).toEqual({ms:12_123});
   expect(receive({event:'onStateChange',info:0})).toEqual({ended:true,playing:false});
 });
 
-test('Vimeo recognises ping, timing and speed, keeps the embed hash inside the frame URL', () => {
+test('Vimeo recognises ping and timing, leaves speed to the provider and keeps the hash in the frame URL', () => {
   const {link,bridge,receive,sent} = fixture(vimeo+'?h=aaabbb');
   const source = new URL(startURL(link,7234));
   expect(source.searchParams.get('h')).toBe('aaabbb');
@@ -75,12 +75,12 @@ test('Vimeo recognises ping, timing and speed, keeps the embed hash inside the f
   expect(receive({method:'ping'})).toEqual({ready:true});
   expect(sent).toContainEqual({method:'addEventListener',value:'timeupdate'});
   expect(receive({event:'timeupdate',data:{seconds:7.25,duration:80}})).toEqual({ms:7250,duration:80_000});
-  expect(receive({event:'playbackratechange',data:{playbackRate:1.5}})).toEqual({rate:1.5});
+  expect(JSON.stringify(sent)).not.toMatch(/playbackrate/i);
+  expect(receive({event:'playbackratechange',data:{playbackRate:1.5}})).toBeUndefined();
   expect(receive({event:'pause',data:{seconds:8}})).toEqual({ms:8000,playing:false});
   bridge.play(false);
   bridge.seek(5300);
-  bridge.rate(1.25);
-  expect(sent.slice(-3)).toEqual([{method:'pause'},{method:'setCurrentTime',value:5.3},{method:'setPlaybackRate',value:1.25}]);
+  expect(sent.slice(-2)).toEqual([{method:'pause'},{method:'setCurrentTime',value:5.3}]);
   expect(JSON.stringify(sent)).not.toContain('aaabbb');
 });
 
@@ -93,7 +93,6 @@ test('RUTUBE uses seconds, falls back to native speed and VK remains an iframe o
   expect(receive({type:'player:durationChange',data:{duration:92}})).toEqual({duration:92_000});
   bridge.play(false);
   bridge.seek(20_250);
-  bridge.rate(1.25);
   bridge.play(true);
   expect(sent).toEqual([{type:'player:pause',data:{}},{type:'player:setCurrentTime',data:{time:20.25}},{type:'player:play',data:{}}]);
   const unsupported = fixture(vk);
