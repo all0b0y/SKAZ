@@ -7,6 +7,7 @@ type Reference = { material_id: string; seg?: number };
 type Counter = 'found_materials' | 'read_materials';
 type Action = { name: string; label: string; counter?: Counter; refs: Array<Reference> };
 const labels = new Map([
+  ['skaz_web_search', 'Web search'], ['skaz_web_read', 'Read a web page'],
   ['skaz_search', 'Search Library'], ['skaz_grep', 'Find Matching Text'], ['skaz_neighbors', 'Explore Linked Pages'],
   ['skaz_research_status', 'Review Evidence'],
   ['skaz_list_materials', 'List Materials'], ['skaz_get_fragment', 'Read Source Passage'],

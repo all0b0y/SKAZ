@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
-import { access, lstat, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { record } from './bb/capabilityValues';
 import { hasErrorCode } from './bbRuntimePolicy';
 
 type Agent = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
@@ -27,7 +28,44 @@ export function providerLoginEnv(profile:string, id:Agent) {
 
 const quote = (value:string) => "'" + value.replaceAll("'", String.raw`'\''`) + "'";
 
-function script(profile:string, id:Agent, binary:string) {
+// BB checks auth.json in its own process before spawning the CLI. Its health check
+// must see the same SKAZ account as a new command, even without a shell profile.
+export async function codexHostHome(profile:string):Promise<string> {
+  const home = providerLoginEnv(profile,'codex').CODEX_HOME;
+  if (!home) {throw new Error('Missing Codex profile.');}
+  const key = join(dirname(home),'key-profile');
+  try {
+    if ((await lstat(key)).isDirectory() && (await lstat(join(key,'auth.json'))).isFile()) {return key;}
+  } catch (error) {
+    if (!hasErrorCode(error,'ENOENT')) {throw error;}
+  }
+  await mkdir(home,{recursive:true, mode:0o700});
+  if (!(await lstat(home)).isDirectory()) {throw new Error('Invalid Codex profile.');}
+  return home;
+}
+
+// BB can discover Hermes before the backend has written its full managed policy.
+// ACP still gets the session MCP supplied by BB.
+async function prepareHermesPolicy(directory:string):Promise<boolean> {
+  await mkdir(directory, {recursive:true,mode:0o700});
+  if (!(await lstat(directory)).isDirectory()) {return false;}
+  const file = join(directory,'config.yaml');
+  const tools = ['web','search','browser','x_search','youtube'];
+  const policy = {platform_toolsets:{acp:['no_mcp']}, agent:{coding_context:'off',disabled_toolsets:tools}};
+  try {
+    await writeFile(file,JSON.stringify(policy),{mode:0o600,flag:'wx'});
+  } catch (error) {
+    if (!hasErrorCode(error,'EEXIST') || !(await lstat(file)).isFile()) {return false;}
+    // SKAZ writes JSON (a subset of YAML). Preserve the selected model and its fallbacks.
+    const agent = record(record(JSON.parse(await readFile(file,'utf8')))?.agent);
+    const disabled = agent?.disabled_toolsets;
+    return agent?.coding_context === 'off' && Array.isArray(disabled)
+      && tools.every(tool => disabled.includes(tool));
+  }
+  return true;
+}
+
+async function script(profile:string, id:Agent, binary:string) {
   const env = providerLoginEnv(profile,id);
   const lines = ['#!/bin/sh'];
   for (const [name,value] of Object.entries(env)) {
@@ -38,7 +76,20 @@ function script(profile:string, id:Agent, binary:string) {
     const key = quote(join(profile,'data','codex','account','key-profile'));
     lines.push('case "$1" in login|logout) ;;', '  *)',
       '    if [ ! -L ' + key + ' ] && [ ! -L ' + key + '/auth.json ] && [ -f ' + key + '/auth.json ]; then',
-      '      export CODEX_HOME=' + key, '    fi ;;', 'esac');
+      '      export CODEX_HOME=' + key, '    fi ;;', 'esac',
+      // BB launches app-server, possibly with its own -c overrides. The last one wins.
+      'if [ "$1" = app-server ]; then set -- "$@" -c \'web_search="disabled"\'; fi');
+  }
+  if (id === 'acp-opencode') {
+    // Apply after accounts.json so refreshing provider keys never removes the web limits.
+    const permission = {websearch:'deny', webfetch:'deny', codesearch:'deny', browser:'deny'};
+    lines.push('export OPENCODE_DISABLE_PROJECT_CONFIG=1',
+      'export OPENCODE_CONFIG_CONTENT=' + quote(JSON.stringify({permission})));
+  }
+  if (env.HERMES_MANAGED_DIR) {
+    const ready = await prepareHermesPolicy(env.HERMES_MANAGED_DIR).catch(() => false);
+    lines.push('if [ "$1" = acp ]; then', '  policy="$HERMES_MANAGED_DIR/config.yaml"',
+      ready ? '  [ -s "$policy" ] && [ ! -L "$policy" ] || exit 1' : '  exit 1', 'fi');
   }
   return [...lines, 'exec ' + quote(binary) + ' "$@"', ''].join('\n');
 }
@@ -57,7 +108,7 @@ async function findTool(searchPath:string, name:string, wrappers:string) {
 
 // The bundled host launches providers by name. Give each its own HOME without changing
 // the host's HOME or mixing a browser login with another provider's account files.
-export async function prepareAccountTools(profile:string, searchPath:string): Promise<string> {
+export async function prepareAccountTools(profile:string, searchPath:string, only?:Agent): Promise<string> {
   const wrappers = join(profile,'bb-provider-tools','accounts');
   await mkdir(wrappers,{recursive:true,mode:0o700});
   const info = await lstat(wrappers);
@@ -65,6 +116,7 @@ export async function prepareAccountTools(profile:string, searchPath:string): Pr
     throw new Error('The agent launcher directory is not private.');
   }
   for (const [name,id] of Object.entries(agents)) {
+    if (only && only !== id) {continue;}
     const target = join(wrappers,name);
     const binary = await findTool(searchPath,name,wrappers);
     if (!binary) {await rm(target,{force:true}); continue;}
@@ -81,7 +133,7 @@ export async function prepareAccountTools(profile:string, searchPath:string): Pr
     }
     const tmp = join(wrappers,randomUUID());
     try {
-      await writeFile(tmp,script(profile,id,binary),{mode:0o700,flag:'wx'});
+      await writeFile(tmp,await script(profile,id,binary),{mode:0o700,flag:'wx'});
       await rename(tmp,target);
     } finally {await rm(tmp,{force:true});}
   }

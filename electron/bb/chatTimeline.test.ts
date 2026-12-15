@@ -4,6 +4,22 @@ import { projectChatRows } from './chatTimeline';
 const row = { turnId: 'turn-1', sourceSeqStart: 2, sourceSeqEnd: 3, createdAt: 1000 };
 
 describe('BB timeline', () => {
+  it('distinguishes a native web request from the SKAZ permission flow, exposing only the queries', async () => {
+    const messages = await projectChatRows([
+      { ...row, id: 'outside', kind: 'work', workKind: 'web-search', queries: ['latest Python', 0, 'PEP releases'],
+        resultText: 'untrusted result', status: 'completed' },
+      { ...row, id: 'read', kind: 'work', workKind: 'web-fetch', prompt: 'private prompt', status: 'completed' },
+      { ...row, id: 'inside', kind: 'work', workKind: 'tool', toolName: 'skaz_web_search',
+        toolArgs: { query: 'Python releases', extra: 'untrusted argument' }, status: 'completed' },
+    ], { engine: 'codex', model: null, live: false, resolveSources: async () => [] });
+    expect(messages.flatMap(message => message.parts)).toMatchObject([
+      { label: 'Searched the web outside SKAZ', note: 'latest Python · PEP releases' },
+      { label: 'Read a web page outside SKAZ' },
+      { label: 'Web search', note: 'Python releases' },
+    ]);
+    expect(JSON.stringify(messages)).not.toMatch(/untrusted|private prompt/);
+  });
+
   it('shows a safe activity notice for the pinned Hermes fresh-session warning', async () => {
     const system = { ...row, kind: 'system', systemKind: 'operation', operationKind: 'warning', status: 'completed' };
     const messages = await projectChatRows([

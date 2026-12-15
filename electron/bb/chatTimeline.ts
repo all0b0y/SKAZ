@@ -2,6 +2,7 @@ import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
 import { libraryAction } from './materialActivity';
+import { record as fields, text as plainText } from './capabilityValues';
 
 export interface BbSourceRef { material_id: string; seg: number }
 export interface BbAnswerInput { id: string; text: string; aliases?: Array<string> }
@@ -36,6 +37,8 @@ interface RawTimelineRow {
   operationKind?: unknown;
   workKind?: unknown;
   toolName?: unknown;
+  toolArgs?: unknown;
+  queries?: unknown;
   callId?: unknown;
   status?: unknown;
   turnId?: unknown;
@@ -173,17 +176,23 @@ export function assistantTurnSequences(rows: Array<unknown>, threadId?: string):
 }
 
 const labels = new Map([
+  ['web-search', 'Searched the web outside SKAZ'], ['web-fetch', 'Read a web page outside SKAZ'],
   ['tool', 'Used a tool'], ['command', 'Ran a command'], ['file-change', 'Changed files'],
   ['file-read', 'Read a file'], ['search', 'Searched'], ['delegation', 'Agent activity'],
   ['image-generation', 'Generated an image'], ['plan-steps', 'Updated the plan'],
 ]);
 
-function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string } {
+function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string } {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
   const action = name === 'tool' ? libraryAction(row.toolName) : undefined;
+  // BB provides queries separately from results and page contents.
+  const note = name === 'web-search' && Array.isArray(row.queries)
+    ? row.queries.slice(0, 12).map(query => plainText(query, 1024)).filter(Boolean).join(' · ')
+    : action?.name === 'skaz_web_search' ? plainText(fields(row.toolArgs)?.query, 1024) : null;
   const status = row.status === 'running' ? 'running' : (row.status === 'failed' || row.status === 'error') ? 'error'
     : row.status === 'interrupted' ? 'stopped' : row.status === 'completed' ? 'done' : 'unknown';
   return { type: 'tool', name: action?.name ?? name, label: action?.label ?? labels.get(name) ?? 'Agent activity',
+    ...(note && { note }),
     ...(name === 'command' && typeof row.command === 'string' && { command: row.command }),
     call_id: typeof row.callId === 'string' ? row.callId : id, status };
 }

@@ -9,6 +9,50 @@ import { prepareAccountTools, providerLoginEnv } from './bbAccountEnv';
 let root = '';
 afterEach(() => { if (root) {rmSync(root, { force:true, recursive:true });} });
 
+it.skipIf(process.platform === 'win32')('pins native web tools off for BB without changing accounts or sign-in', async () => {
+  root = mkdtempSync(join(tmpdir(), "web test's profile-"));
+  const bin = join(root, 'tools');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nprintf "%s\\n" "$@"', {mode:0o700});
+  writeFileSync(join(bin, 'opencode'), '#!/bin/sh\nprintf "%s" "$OPENCODE_CONFIG_CONTENT"', {mode:0o700});
+  const wrappers = await prepareAccountTools(root, bin);
+  const run = (cmd:string, ...args:Array<string>) => execFileSync(join(wrappers,cmd),args,{env:{PATH:bin},encoding:'utf8'}).trim();
+  expect(run('codex', 'login', '--device-auth')).toBe('login\n--device-auth');
+  expect(run('codex', 'app-server', '-c', 'web_search="live"').split('\n')).toEqual([
+    'app-server', '-c', 'web_search="live"', '-c', 'web_search="disabled"',
+  ]);
+  expect(run('codex', 'app-server').split('\n')).toEqual(['app-server', '-c', 'web_search="disabled"']);
+  const file = providerLoginEnv(root, 'acp-opencode').OPENCODE_CONFIG;
+  if (!file) {throw new Error('Missing accounts path');}
+  const accounts = JSON.stringify({provider:{local:{name:'Local'}}});
+  writeFileSync(file, accounts);
+  expect(JSON.parse(run('opencode', 'acp')).permission).toEqual({
+    websearch:'deny', webfetch:'deny', codesearch:'deny', browser:'deny',
+  });
+  expect(readFileSync(file,'utf8')).toBe(accounts);
+});
+
+it.skipIf(process.platform === 'win32')('keeps Hermes web tools disabled before account setup and preserves the managed routes', async () => {
+  root = mkdtempSync(join(tmpdir(),'hermes-acp-'));
+  const bin = join(root,'tools');
+  mkdirSync(bin);
+  writeFileSync(join(bin,'hermes'),'#!/bin/sh\nprintf "%s" "$HERMES_MANAGED_DIR"',{mode:0o700});
+  const wrappers = await prepareAccountTools(root, bin);
+  const run = () => execFileSync(join(wrappers,'hermes'),['acp'],{env:{PATH:bin},encoding:'utf8'});
+  const file = join(run(),'config.yaml');
+  expect(existsSync(file)).toBe(true);
+  const policy = JSON.parse(readFileSync(file,'utf8'));
+  expect(policy.platform_toolsets.acp).toEqual(['no_mcp']);
+  expect(policy.agent.coding_context).toBe('off');
+  expect(policy.agent.disabled_toolsets).toEqual(expect.arrayContaining(['web','search','browser','x_search']));
+  const full = JSON.stringify({...policy, model:{model:'example'},fallback_providers:[]});
+  writeFileSync(file,full);
+  await prepareAccountTools(root, bin);
+  expect(readFileSync(file,'utf8')).toEqual(full);
+  rmSync(file);
+  expect(() => run()).toThrow();
+});
+
 it.skipIf(process.platform === 'win32')('uses agent-specific SKAZ paths at execution time and keeps sign-in separate', async () => {
   root = mkdtempSync(join(tmpdir(), "paper's profile-"));
   const bin = join(root, 'tools');

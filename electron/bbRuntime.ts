@@ -1,5 +1,5 @@
 import { invalidateSkazMcpGrants } from './bb/grants';
-import { prepareAccountTools } from './bbAccountEnv';
+import { codexHostHome, prepareAccountTools } from './bbAccountEnv';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -277,13 +277,16 @@ export class BbRuntime {
     const providerPath = bbProviderToolsPath(path.dirname(dataDir));
     const tools = [providerPath, env.PATH || SYSTEM_PATH].join(path.delimiter);
     const wrappers = await prepareAccountTools(path.dirname(dataDir), tools);
+    const codexHome = await codexHostHome(path.dirname(dataDir));
     signal.throwIfAborted();
-    const searchPath = [wrappers, tools].join(path.delimiter);
+    // A private install can finish after startup. Only its account wrapper may expose it.
+    const searchPath = [wrappers, env.PATH || SYSTEM_PATH].join(path.delimiter);
     const child = spawn(executable, [launcher, '--data-dir', dataDir,
       '--server-bind-host', LOOPBACK, '--server-port', String(server), '--host-daemon-port', String(daemon),
       '--no-in-app-updates', '--bundled'], {
       detached: true, cwd: dataDir, stdio: 'ignore',
-      env: { ...env, PATH: searchPath, ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
+      env: { ...env, PATH: searchPath, CODEX_HOME: codexHome,
+        ELECTRON_RUN_AS_NODE: '1', BB_DATA_DIR: dataDir, BB_TELEMETRY: 'false' },
     });
     attempt.child = child;
     const exited = () => {

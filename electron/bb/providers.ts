@@ -1,4 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { prepareAccountTools } from '../bbAccountEnv';
+import { bbProviderToolsPath } from '../bbRuntime';
 import { createSignIns } from './deviceSignIn';
 import { signInProcess } from './signInProcess';
 import { BB_PROVIDER_IDS, isBbProviderRequest } from '../../frontend/src/api/bbProviders';
@@ -104,6 +106,7 @@ export function createBbProviders(options: {
       try {
         await privateInstallers[id](options.profileDirectory, signal);
         published = true;
+        await prepareAccountTools(options.profileDirectory, bbProviderToolsPath(options.profileDirectory), id);
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const [current] = await resolveStatus(context, id);
           if (current && detectedInstallation(current.status)) {

@@ -1,10 +1,16 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { prepareBbPolicy } from './bbRuntimePolicy';
+import { BB_PACKAGE_SUBDIR, BB_VERSION, prepareBbPolicy } from './bbRuntimePolicy';
+import { BbRuntime } from './bbRuntime';
+
+const launch = vi.hoisted(() => vi.fn((_cmd:string, _args:Array<string>, _options:{env:NodeJS.ProcessEnv}) => {
+  throw new Error('Captured launch');
+}));
+vi.mock('node:child_process', async original => ({ ...await original<object>(), spawn:launch }));
 
 const cleanup: Array<string> = [];
 afterEach(() => {
@@ -39,6 +45,36 @@ function readPolicy(file: string) {
 }
 
 describe('bb access policy before listening', () => {
+  it('checks provider health under the same private Codex account as app-server', async () => {
+    const { dataDir, seed } = fixture();
+    const runtimeRoot = path.dirname(seed);
+    const pkg = path.join(runtimeRoot, BB_PACKAGE_SUBDIR);
+    mkdirSync(pkg, {recursive:true});
+    writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({name:'bb-app', version:BB_VERSION}));
+    const runtime = new BbRuntime({dataDir, runtimeRoot, executable:process.execPath,
+      env:{HOME:runtimeRoot, CODEX_HOME:path.join(runtimeRoot,'unrelated'), PATH:runtimeRoot}});
+    const directory = path.join(path.dirname(dataDir),'data','codex','account');
+    const check = async (profile:string) => {
+      await expect(runtime.start()).rejects.toThrow('Captured launch');
+      expect(launch.mock.lastCall?.[2].env.CODEX_HOME).toBe(path.join(directory,profile));
+      const tools = path.join(path.dirname(dataDir),'bb-provider-tools');
+      expect(launch.mock.lastCall?.[2].env.PATH?.split(path.delimiter)).toEqual([path.join(tools,'accounts'),runtimeRoot]);
+    };
+    await check('profile');
+    mkdirSync(path.join(directory,'key-profile'), {recursive:true});
+    writeFileSync(path.join(directory,'key-profile','auth.json'), '{}');
+    await check('key-profile');
+  });
+
+  it('rejects persisted overrides of the provider login and launcher', () => {
+    const { dataDir, seed } = fixture();
+    mkdirSync(dataDir, {mode:0o700});
+    for (const key of ['CODEX_HOME','PATH']) {
+      writeFileSync(path.join(dataDir,'env.json'),JSON.stringify({env:{[key]:'other'}}));
+      expect(() => prepareBbPolicy(dataDir,seed)).toThrow(/reserved/);
+    }
+  });
+
   it('copies a seed and enforces sign-in on fresh and existing profiles', () => {
     const { dataDir, seed, database } = fixture();
     prepareBbPolicy(dataDir, seed);

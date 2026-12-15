@@ -13,7 +13,7 @@ const humanizer = {
   scope: 'plugin', pluginId: 'skaz', providers: [], filePath: '/approved/humanizer/SKILL.md',
 };
 
-function setup(payload: CapabilityValue) {
+function setup(payload: CapabilityValue, owner = providerId) {
   const interactions = {
     list: vi.fn(async () => [payload]),
     get: vi.fn(async () => payload),
@@ -40,12 +40,36 @@ function setup(payload: CapabilityValue) {
   const setHumanizerEnabled = vi.fn(async () => {});
   const call = createBbCapabilities({
     getClient: () => sdk,
-    async resolveBinding() { return { threadId, projectId: 'project', providerId, environmentId: null }; },
+    async resolveBinding() { return { threadId, projectId: 'project', providerId: owner, environmentId: null }; },
     product: { async list() { return []; }, async decide() {}, async undo() {} },
     skills: { async isHumanizerEnabled() { return false; }, setHumanizerEnabled },
   });
   return { sdk, interactions, call, setHumanizerEnabled };
 }
+
+describe('Codex MCP tool requests', () => {
+  const request = { ...nativeFields, providerId: 'codex', payload: {
+    kind: 'provider-codex/mcp-elicitation', title: 'Do not trust this title',
+    data: { kind: 'tool_approval', serverName: 'skaz', toolName: 'skaz_web_search',
+      params: [{name:'query',value:'Python versions'}, {name:'other',value:'private'}] },
+  } };
+  it.each(['deny', 'allow_once'] as const)('shows the actual SKAZ tool and passes only the explicit %s', async decision => {
+    const { interactions, call } = setup(request, 'codex');
+    const list = await call({ op:'interactions.list', chatId });
+    expect(list).toMatchObject({interactions:[{ kind:'approval', subject:'tool_use',
+      detail:'skaz_web_search', note:'Python versions', decisions:['allow_once','deny'] }]});
+    expect(JSON.stringify(list)).not.toMatch(/trust this|private/);
+    expect(interactions.resolve).not.toHaveBeenCalled();
+    await call({ op:'interactions.resolve', chatId, interactionId, decision });
+    expect(interactions.resolve).toHaveBeenCalledExactlyOnceWith({threadId, interactionId,
+      resolution:{kind:'request_answer',value:{action:decision === 'deny' ? 'decline' : 'accept'}}});
+  });
+  it('never treats a title or an unrelated server as an SKAZ tool grant', async () => {
+    const { call } = setup({...request, payload:{...request.payload,
+      data:{...request.payload.data, serverName:'not-skaz'}}}, 'codex');
+    await expect(call({ op:'interactions.resolve', chatId, interactionId, decision:'allow_once' })).rejects.toThrow();
+  });
+});
 
 describe('BB interaction history', () => {
   const subject = { kind: 'command', itemId: 'item-cmd', command: 'python count.py', cwd: '/reviews' };

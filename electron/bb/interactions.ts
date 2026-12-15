@@ -10,6 +10,7 @@ import { readBbUsage } from './usage';
 import type { PaperQuestion } from '../paperContract';
 
 type NativeResolution =
+  | { kind: 'request_answer'; value: { action: 'accept' | 'decline' } }
   | { decision: 'allow_once'; grantedPermissions: null }
   | { decision: 'deny' }
   | { kind: 'user_answer'; answers: Record<string, { selected: Array<string>; freeText?: string }> };
@@ -164,6 +165,19 @@ function approvalDetail(subject: CapabilityObject): { subject: BbNativeApprovalK
   }
 }
 
+// Codex asks permission to invoke an MCP tool before SKAZ receives its arguments.
+// A one-use reply here never grants network access or skips the SKAZ decision.
+function codexTool(payload: CapabilityObject | null, providerId: string) {
+  if (providerId !== 'codex' || payload?.kind !== 'provider-codex/mcp-elicitation') {return;}
+  const data = record(payload.data);
+  if (data?.kind !== 'tool_approval' || data.serverName !== 'skaz') {return;}
+  const tool = text(data.toolName, 100);
+  if (!tool || !/^skaz_[a-z0-9_]+$/u.test(tool)) {return;}
+  const query = Array.isArray(data.params) && tool === 'skaz_web_search'
+    ? data.params.map(record).find(field => field?.name === 'query') : undefined;
+  return { tool, query: text(query?.value, 1024) };
+}
+
 function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNativeInteraction | null {
   const row = record(value);
   if (!row || !identity(row.id) || row.threadId !== binding.threadId || row.providerId !== binding.providerId
@@ -171,6 +185,12 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNative
   const turnId = text(row.turnId, 256);
   const messageId = turnId ? `bb-turn:${turnId}` : null;
   const payload = record(row.payload);
+  const elicitation = codexTool(payload, binding.providerId);
+  if (elicitation) {
+    return { kind: 'approval', id: row.id, subject: 'tool_use', detail: elicitation.tool,
+      reason: elicitation.tool === 'skaz_web_search' ? 'Web search requires separate permission in SKAZ.' : null,
+      note: elicitation.query ?? undefined, decisions: ['allow_once', 'deny'], messageId, itemId: null };
+  }
   if (payload?.kind === 'user_question' && Array.isArray(payload.questions) && payload.questions.length <= 10) {
     const questions = payload.questions.map(question).filter((item): item is BbNativeQuestion => item !== null);
     return questions.length && questions.length === payload.questions.length && new Set(questions.map(({ id }) => id)).size === questions.length
@@ -330,7 +350,8 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
       }
       default: {
         const target = { threadId, interactionId: input.interactionId };
-        const current = normalizeNative(await sdk.threads.interactions.get(target), binding);
+        const raw = await sdk.threads.interactions.get(target);
+        const current = normalizeNative(raw, binding);
         if (!current || current.id !== input.interactionId) {throw new Error('This interaction is no longer available.');}
         let resolution: NativeResolution;
         if (input.op === 'interactions.answer') {
@@ -338,7 +359,9 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
           resolution = resolveAnswers(current.questions, input.answers);
         } else {
           if (current.kind !== 'approval' || !current.decisions.includes(input.decision)) {throw new Error('This decision is unavailable.');}
-          resolution = input.decision === 'deny' ? { decision: 'deny' } : { decision: 'allow_once', grantedPermissions: null };
+          resolution = codexTool(record(record(raw)?.payload), binding.providerId)
+            ? { kind: 'request_answer', value: { action: input.decision === 'deny' ? 'decline' : 'accept' } }
+            : input.decision === 'deny' ? { decision: 'deny' } : { decision: 'allow_once', grantedPermissions: null };
         }
         await sdk.threads.interactions.resolve({ ...target, resolution });
         return { kind: 'ok' };

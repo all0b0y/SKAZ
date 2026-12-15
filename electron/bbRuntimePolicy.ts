@@ -60,7 +60,7 @@ export function bbProcessExists(pid: number): boolean {
 }
 
 export function isBbReservedEnv(key: string): boolean {
-  return /^(BB_|ELECTRON_|DYLD_|LD_|NODE_OPTIONS$|NODE_PATH$)/u.test(key);
+  return /^(BB_|ELECTRON_|DYLD_|LD_|NODE_OPTIONS$|NODE_PATH$|CODEX_HOME$|PATH$)/u.test(key);
 }
 
 function checkProfile(dataDir: string): void {
