@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { WorkTiming } from '../../../electron/paperContract';
-import { desktop, flushTimings } from '../core';
+import { desktop, flushTimings, get } from '../core';
 import './workLog.css';
 
 const stages = new Map([
@@ -25,25 +24,53 @@ function label(metric: string) {
   return agent ? stage + ', ' + agent : stage;
 }
 
+type Row = {at:number; ms:number; name:string; outcome:string; metric?:string};
+type Attempt = {at_ms:number; elapsed_ms:number; operation:string; provider:string; outcome:string; status?:number; retrying?:boolean};
+const providers = new Map([['openrouter','OpenRouter'],['openai','OpenAI'],['groq','Groq'],['deepgram','Deepgram']]);
+
+// Render only known technical labels, never raw messages, model names or request metadata.
+function attempts({entries}:{entries:Array<Attempt>}):Array<Row> {
+  return entries.flatMap(entry => {
+    const {at_ms:at,elapsed_ms:ms,status} = entry;
+    if (!Number.isSafeInteger(at) || at < 0 || at > 8.64e15 || !Number.isFinite(ms) || ms < 0) {return [];}
+    const operation = entry.operation === 'provider audio transcription' ? 'Transcription' : 'Provider request';
+    const provider = providers.get(entry.provider);
+    const outcome = entry.retrying ? 'Retrying' : entry.outcome === 'ok' ? 'Finished' :
+      entry.outcome === 'cancelled' ? 'Cancelled' : 'Failed' +
+        (status && Number.isInteger(status) && status >= 400 && status <= 599 ? ' · ' + status : '');
+    return [{at,ms,name:provider ? operation + ', ' + provider : operation,outcome}];
+  });
+}
+
 export default function WorkLog() {
-  const [rows, setRows] = useState<Array<WorkTiming> | null>([]);
+  const [rows, setRows] = useState<Array<Row>>([]);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
     flushTimings();
-    void desktop.readTimings().then(
-      items => {if (active) {setRows(items);}},
-      () => {if (active) {setRows(null);}},
-    );
+    const timings = desktop.readTimings().then(items => items?.flatMap(({at,metric,ms}) => {
+      const name = label(metric);
+      return name ? [{at,metric,ms,name,outcome:'Finished'}] : [];
+    }));
+    const backend = get<{entries:Array<Attempt>}>('/logs',{limit:80}).then(attempts);
+    void Promise.allSettled([timings,backend]).then(([local,remote]) => {
+      if (!active) {return;}
+      const saved = local.status === 'fulfilled' ? local.value : undefined;
+      const requests = remote.status === 'fulfilled' ? remote.value : undefined;
+      setFailed(!saved || !requests);
+      setRows([...(saved ?? []),...(requests ?? [])].sort((a,b) => b.at - a.at).slice(0,80));
+    });
     return () => {active = false;};
   }, []);
-  if (!rows) {return <p role="alert" className="s51-sub">Unable to read the activity log.</p>;}
-  if (!rows.length) {return null;}
-  return <table className="m54-log" aria-label="Activity log"><tbody>
-    {rows.map(({at, metric, ms}, i) => <tr key={at + metric + i}>
+  return <>
+  {failed && <p role="alert" className="s51-sub">Unable to read the full activity log.</p>}
+  {!!rows.length && <table className="m54-log" aria-label="Activity log"><tbody>
+    {rows.map(({at, metric, ms, name, outcome}, i) => <tr key={at + name + i}>
       <td title={new Date(at).toLocaleString()}>{clock.format(at)}</td>
-      <td title={metric}>{label(metric)}</td>
-      <td>Finished</td>
+      <td title={metric}>{name}</td>
+      <td>{outcome}</td>
       <td title={ms + ' ms'}>{ms < 100 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'}</td>
     </tr>)}
-  </tbody></table>;
+  </tbody></table>}
+  </>;
 }

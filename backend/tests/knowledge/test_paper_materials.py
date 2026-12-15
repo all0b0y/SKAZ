@@ -90,6 +90,38 @@ async def test_catalog_paging(kb_client: httpx.AsyncClient, sort: str) -> None:
     assert not (await kb_client.get(CATALOG, params={"kind": "media"})).json()["items"]
 
 
+async def test_years_apply_before_paging_and_count_only_in_scope(kb_client: httpx.AsyncClient, kb_app: Any) -> None:
+    (await kb_client.post("/kb/library", json={"path": None})).raise_for_status()
+    titles = ("Reading A", "Reading B", "Reading C", "Reading D", "Other")
+    old, known, unknown, span, _ = [await _add(kb_client, title) for title in titles]
+    for mid, year in [(old, 2014), (known, 2022), (span, 2023)]:
+        (await kb_client.put(f"/kb/materials/{mid}/publication", json={"year": year})).raise_for_status()
+    with kb_app.state.runtime.kb.db.write() as conn:
+        conn.execute("DELETE FROM material_publications WHERE material_id=?", (unknown,))
+        conn.execute("UPDATE material_publications SET year_end=2028 WHERE material_id=?", (span,))
+    window = {"year_from": "2020", "year_to": "2026", "folder_id": "fld-inbox"}
+    counts = await kb_client.get("/kb/materials/publication-counts", params=window)
+    assert counts.json() == {"known": 1, "unknown": 2}
+    for section in ("known", "unknown"):
+        bucket = await kb_client.get("/kb/materials", params={**window, "date_section": section})
+        assert len(bucket.json()) == counts.json()[section]
+    params = {**window, "q": "Reading", "kind": "note", "sort": "title", "limit": "1"}
+    first = (await kb_client.get(CATALOG, params=params)).json()
+    assert first["more"] and first["unknown_count"] == 1
+    [row] = first["items"]
+    assert row["id"] == known
+    second = (await kb_client.get(CATALOG, params={**params, "after_id": known, "after_key": row["key"]})).json()
+    assert not second["more"] and [x["id"] for x in second["items"]] == [unknown]
+    excluded = (await kb_client.get(CATALOG, params={**params, "include_unknown": "false"})).json()
+    assert excluded["unknown_count"] == 1 and not excluded["more"] and excluded["items"] == [row]
+    selected = (await kb_client.get(CATALOG, params={**params, "selected": f"{old},{unknown}"})).json()
+    assert selected["unknown_count"] == 1 and [x["id"] for x in selected["items"]] == [unknown]
+    books = (await kb_client.get(CATALOG, params={**params, "kind": "documents"})).json()
+    assert books["unknown_count"] == 0 and not books["items"]
+    for invalid in ({"year_from": 1}, {"year_to": 1}, {"year_from": 2026, "year_to": 2020}):
+        assert (await kb_client.get(CATALOG, params=invalid)).status_code == 422
+
+
 async def test_reading_and_references(kb_client: httpx.AsyncClient, kb_app: Any) -> None:
     (await kb_client.post("/kb/library", json={"path": None})).raise_for_status()
     mid = await _add(kb_client, "First")

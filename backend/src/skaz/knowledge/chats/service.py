@@ -172,6 +172,7 @@ from .parsing import (
     WebCiteToken,
 )
 from .resolve import MaterialReader, Resolver
+from .saved_answers import appended_page
 from .selection import SelectionInvalid, check_selection
 from .store import RESTART_REASON, WIKI_STUDY_CHAT_ID, ChatRepository
 from .summary import ChatSummaries
@@ -2202,7 +2203,9 @@ class ChatService:
         if key not in self._committing_saves and not task.cancelling():
             task.cancel()
 
-    async def save_message(self, chat_id: str, message_id: str) -> _SaveResult:
+    async def save_message(
+        self, chat_id: str, message_id: str, destination: str | None = None,
+    ) -> _SaveResult:
         """The answer as an analysis page; a repeated (also a concurrent) save is 409 ``ALREADY_SAVED``
         naming the page the first one wrote. The notice discloses alternate use and omissions."""
         if self._closing:
@@ -2211,7 +2214,7 @@ class ChatService:
         task = self._saves.get(key)
         first = task is None
         if task is None:
-            task = asyncio.create_task(self._save_message(chat_id, message_id))
+            task = asyncio.create_task(self._save_message(chat_id, message_id, destination))
             self._saves[key] = task
 
             def settled(done: asyncio.Task[_SaveResult]) -> None:
@@ -2301,7 +2304,9 @@ class ChatService:
             raise ChatConflict(f"{limit} Wiki LLM {label}: {failure.message}", code)
         return text, label
 
-    async def _save_message(self, chat_id: str, message_id: str) -> _SaveResult:
+    async def _save_message(
+        self, chat_id: str, message_id: str, destination: str | None = None,
+    ) -> _SaveResult:
         chat = await self._chat(chat_id)
         message = await self._message(chat_id, message_id)
         if message.role != "assistant" or message.state != "done":
@@ -2311,6 +2316,8 @@ class ChatService:
         saved = await disk_call(self.kb.page_repo.get, page_id)
         if saved is None and message.saved_page_id and message.saved_page_id != page_id:
             saved = await disk_call(self.kb.page_repo.get, message.saved_page_id)
+        if saved is None:
+            saved = await disk_call(appended_page, self.kb, page_id)
         if saved is not None:
             if saved.id != message.saved_page_id:
                 async with self._parts.hold(message_id):
@@ -2338,7 +2345,8 @@ class ChatService:
                 with self.kb.writing():
                     writer = self._writer()
                     parts = writer.section_blocks(question_text, items)
-                    record = writer.save_blocks([question_text, chat.title], parts, chat_id, page_id=page_id)
+                    record = writer.save_blocks([question_text, chat.title], parts, chat_id,
+                                                page_id=page_id, destination=destination)
                 updated = replace(latest, saved_page_id=record.id)
                 self.repo.save_message(updated)
                 notice = (f"Chat model reached its limit. Shaped with Wiki LLM: {alternate}."

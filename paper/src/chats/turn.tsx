@@ -1,9 +1,10 @@
 import { isPageHidden } from '../shared/visibility';
-import { AnswerActions, clock, TAGS, WorkMark } from './reference'
+import { clock, TAGS, WorkMark } from './reference'
+import { AnswerFooter } from './SaveAnswer'
 import { tokenLabel } from '../composer/references'
 import { Fragment, memo, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { go, Icon, mark, openReader, report } from '../core'
+import { Icon, mark, openReader, report } from '../core'
 import { useClockTick, useStepLabel } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { Answer, AnswerSources, WebLinks } from './answer'
@@ -158,10 +159,11 @@ type TurnProps = {
   onStop?: () => void
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp
   turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
+  legacy?: boolean
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, live, frozen, waiting, decisions, edit, retry, questions, followUp, onStop }: TurnProps) {
+export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, questions, followUp, onStop }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
@@ -202,9 +204,9 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
       {stopped && <div className="stopped"><Icon name="square" />Stopped — the answer above is partial.{retry && <button type="button" onClick={retry}>Retry</button>}</div>}
       {last && decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
         ? <WebLinks key={item.id} title={item.title} links={item.webSearch.links} /> : null)}
-      {!live && answer && <AnswerActions i={index} retry={retry}
-        copy={() => void copy(turn.answers.map(textOf).join('\n\n')).catch(report)}
-        wiki={() => go('wiki', { p: answer.saved_page_id ?? undefined })} />}
+      {!live && answer && <AnswerFooter key={answer.id} i={index} retry={retry} chatId={chatId} answer={answer}
+        question={question} source={legacy ? 'legacy' : writable ? 'bb' : undefined}
+        copy={() => void copy(turn.answers.map(textOf).join('\n\n')).catch(report)} />}
     </div>
   </article>
 })

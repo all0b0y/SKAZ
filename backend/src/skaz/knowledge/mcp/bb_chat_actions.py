@@ -11,6 +11,7 @@ from ..chats.analysis import AnalysisRefused, AnalysisWriter, Section
 from ..chats.export import ExportFormat, export_chat
 from ..chats.model import Chat, Message, MessageInput, TextPart
 from ..chats.resolve import MaterialReader
+from ..chats.saved_answers import appended_page
 from ..chats.store import ChatRepository
 from ..ids import utc_now
 from ..ingest.protocols import TextLayer
@@ -76,9 +77,13 @@ def saved_answer_page_id(request: BbThread, message_id: str) -> str:
 
 def saved_answer_page(kb: KnowledgeService, request: BbThread, ids: Iterable[str]) -> PageRecord | None:
     for message_id in dict.fromkeys(ids):
-        saved = kb.page_repo.get(saved_answer_page_id(request, message_id))
+        key = saved_answer_page_id(request, message_id)
+        saved = kb.page_repo.get(key)
         if saved is not None and saved.kind == "analysis":
             return saved
+        appended = appended_page(kb, key)
+        if appended is not None:
+            return appended
     return None
 
 
@@ -108,17 +113,23 @@ def save(bindings: BbChatBindings, text_layer: TextLayer, request: BbTranscript)
     with kb.writing():
         current = _resolve(bindings, request)
         existing = kb.page_repo.get(page_id)
+        if existing is not None and existing.kind != "analysis":
+            raise BbBindingConflict("BB_SAVED_PAGE_MISMATCH")
         if existing is None and isinstance(request, BbSaveAnswer):
-            existing = saved_answer_page(kb, request, request.aliases)
+            existing = appended_page(kb, page_id) or saved_answer_page(kb, request, request.aliases)
         if existing is not None:
-            if existing.kind != "analysis":
-                raise BbBindingConflict("BB_SAVED_PAGE_MISMATCH")
-            return KbSavedAnalysis(id=existing.id, kind="analysis", title=existing.title, warning=None)
+            return KbSavedAnalysis.model_validate({
+                "id": existing.id, "kind": existing.kind, "title": existing.title, "warning": None,
+            })
         if current.grant_revision != resolved.grant_revision:
             raise BbBindingConflict("BB_SCOPE_CHANGED")
         titles = [sections[0].question, chat.title] if target is not None else [chat.title]
-        saved = writer.save_blocks(titles, writer.blocks(sections), chat.id, page_id=page_id)
-        return KbSavedAnalysis(id=saved.id, kind="analysis", title=saved.title, warning=writer.warning)
+        destination = request.page_id if isinstance(request, BbSaveAnswer) else None
+        saved = writer.save_blocks(titles, writer.blocks(sections), chat.id, page_id=page_id,
+                                   destination=destination)
+        return KbSavedAnalysis.model_validate({
+            "id": saved.id, "kind": saved.kind, "title": saved.title, "warning": writer.warning,
+        })
 
 
 class BbExportTranscript(BbTranscript):

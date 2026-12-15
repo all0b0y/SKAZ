@@ -406,6 +406,8 @@ class KbStudyUnclearItem(BaseModel):
     #: The deck or test it is in.
     title: str
     page_id: str | None
+    marked_at: str | None = None
+    block_id: str | None = None
 
 
 class KbStudyUnclearList(BaseModel):

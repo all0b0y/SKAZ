@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { FEATURES } from './features';
 import { GAPS } from './gaps';
 import type { GapId } from './gaps';
+import { callsRoute, paperRequests } from './paperRoutes';
 import unplaced from './unplaced-routes.json';
 
 const ROOT = resolve(__dirname, '../../..');
@@ -63,6 +64,49 @@ describe('interface spec', () => {
     const stale = Object.keys(UNPLACED).filter((r) => routesUsed.has(r) || !ROUTES.includes(r));
     expect({ removeFromUnplaced: stale }).toEqual({ removeFromUnplaced: [] });
     expect(Object.entries(UNPLACED).filter(([, why]) => !/^(unplaced|internal|dropped): \S/.test(why))).toEqual([]);
+  });
+
+  it('finds real Paper calls for every placed endpoint and flags stale exclusions', () => {
+    const renderer = files(join(ROOT, 'paper/src'), (p) => /\.tsx?$/.test(p)
+      && !/\.(test|spec|fixture|d|gen)\.tsx?$|[\\/](test|fixtures|fake|__mocks__)[\\/]/.test(p));
+    const requests = paperRequests(
+      new Map(renderer.map((file) => [file, readFileSync(file, 'utf8')])),
+      new Map(['kbBridge', 'toolSources', 'libraryActions'].map((name) =>
+        [name, readFileSync(join(ROOT, 'electron', name + '.ts'), 'utf8')])),
+    );
+    const called = new Set(ROUTES.filter((route) => callsRoute(requests, route, ROUTES)));
+    expect({
+      missingCalls: ROUTES.filter((route) => !(route in UNPLACED) && !called.has(route)),
+      removeFromUnplaced: Object.keys(UNPLACED).filter((route) => called.has(route)),
+    }).toEqual({ missingCalls: [], removeFromUnplaced: [] });
+    const needs = FEATURES.flatMap((f) => f.needs);
+    const legacy = needs.flatMap((n) => 'legacy' in n ? [n.legacy] : []);
+    expect(legacy.filter((route) => !(route in UNPLACED))).toEqual([]);
+    const outsideContract = needs.flatMap((n) => 'paper' in n ? [n.paper] : []);
+    expect(outsideContract.filter((route) => ROUTES.includes(route) || !callsRoute(requests, route, ROUTES))).toEqual([]);
+    expect(requests.has('GET /logs')).toBe(true); // J7 lives outside the generated /kb contract.
+  });
+
+  it('distinguishes dynamic requests from types, comments, unrelated functions and reserved paths', () => {
+    const requests = paperRequests(new Map([
+      ['model.ts', "export const chatPath = (id: string) => '/kb/chats/' + encodeURIComponent(id)"],
+      ['chat.ts', `import { get, send, api } from './core';
+        import { chatPath } from './model';
+        type Example = 'POST /kb/graph';
+        // get('/kb/unused')
+        function local(get: Function) { get('/kb/unused'); }
+        const ignored = '/kb/unused';
+        const url = chatPath(id) + '/messages/' + encodeURIComponent(messageId);
+        send('POST', url + '/save');
+        api.request({ method: 'GET', path: '/kb/graph' });
+        get('/kb/chats/archived');
+        const base = update ? '/kb/paper/materials/' : '/kb/materials/';
+        send(update ? 'PATCH' : 'DELETE', base + encodeURIComponent(id));
+      `],
+    ]));
+    expect(callsRoute(requests, 'GET /kb/chats/{chat_id}', ['GET /kb/chats/archived'])).toBe(false);
+    expect(requests).toEqual(new Set(['POST /kb/chats/*/messages/*/save', 'GET /kb/graph',
+      'GET /kb/chats/archived', 'PATCH /kb/paper/materials/*', 'DELETE /kb/materials/*']));
   });
 
   it.runIf(GATE)('gate: no route waits for a place in the interface', () => {

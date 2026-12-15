@@ -7,7 +7,7 @@ import type { Material } from './catalog';
 import { isElement } from '../shared/dom';
 
 // src/js/mat50.js, intake.js and screens.js
-export const KINDS = [['all', 'All'], ['pdf', 'PDF'], ['book', 'Books'], ['web', 'Web'], ['media', 'Talks'], ['note', 'Notes']] as const;
+export const KINDS = [['all', 'All'], ['documents', 'PDF and books'], ['pdf', 'PDF'], ['book', 'Books'], ['web', 'Web'], ['media', 'Talks'], ['note', 'Notes']] as const;
 export const SORTS = [['added', 'Recently added'], ['title', 'Title'], ['read', 'Reading progress'], ['cited', 'Most cited in the wiki']] as const;
 export const TONE = { pdf: 'a', book: 'b', web: 'c', media: 'd', note: 'e' } as const;
 function tone(kind: string) {

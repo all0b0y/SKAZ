@@ -156,4 +156,5 @@ class BbTranscript(BbThread):
 
 class BbSaveAnswer(BbTranscript):
     message_id: MessageId
+    page_id: Identifier | None = None
     aliases: list[MessageId] = Field(default_factory=list, max_length=1000)

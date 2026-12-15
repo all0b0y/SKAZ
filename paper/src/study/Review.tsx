@@ -6,6 +6,7 @@ import { Perch } from '../composer/Animals';
 
 import { $$, clamp, plural } from '../reference/core';
 import { DIR, grades } from './reference';
+import { MarkUnclear } from './Unclear';
 
 type Grade = KbStudyGradeIn['grade'];
 
@@ -92,6 +93,7 @@ function Flashcard({card, index, block, close, onGraded}: {
 }) {
   const calm = useLook().motion === 'calm';
   const [shown, flip] = useState(false);
+  const [unclear, mark] = useState(!!card.unclear);
   const [hint, setHint] = useState(0);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
@@ -208,7 +210,10 @@ function Flashcard({card, index, block, close, onGraded}: {
         <button type="button" className="btn fill lg" data-act="s50-flip" onClick={() => flip(true)}>Show answer<kbd>Space</kbd></button>
         <button type="button" className="btn ghost lg" data-act="s50-hint" onClick={reveal}>Hint<kbd>H</kbd></button>
       </div>}
-      <button type="button" className="rvw-ask" data-act="sm-ask-card" onClick={() => ask(block, 'Объясни карточку: «' + card.question + '»')}><Icon name="message-circle"/>Unclear? Ask about this card</button>
+      <div className="sm-ask-actions">
+        <MarkUnclear blockId={block.id} item={{id:card.id,unclear}} disabled={busy} onChange={mark}/>
+        <button type="button" className="rvw-ask" data-act="sm-ask-card" onClick={() => ask(block, 'Объясни карточку: «' + card.question + '»')}><Icon name="message-circle"/>Ask about this card</button>
+      </div>
     </div>
   </>;
 }

@@ -4,6 +4,7 @@ import type { KbStudyAnswerIn, KbStudyPart, KbStudyQuestion, KbStudyResult } fro
 import { ask, citeName, useReviewMode, useSessionKeys } from './Review';
 import NewDeck from './NewDeck';
 import { RETAKE_DAYS } from './retake';
+import { MarkUnclear } from './Unclear';
 
 import { KEY, LABEL as labels, word as summary } from './reference';
 
@@ -181,6 +182,8 @@ export default function Quiz({initial, close, onResult}: Props) {
                 q.type === 'open' ? busy ? 'The agent is reading your answer…' : 'Ask the agent to check' : 'Check'}<kbd>↵</kbd>
             </button>}
           {!immutable && <button type="button" className="btn ghost" data-act="tst-skip" disabled={busy} onClick={() => void submit(true)}>Skip</button>}
+          <MarkUnclear key={q.id} blockId={block.id} item={q} disabled={busy} onChange={unclear =>
+            set(current => ({...current,questions:current.questions.map(row => row.id === q.id ? {...row,unclear} : row)}))}/>
         </div>
       </>}
     </div>

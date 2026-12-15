@@ -192,6 +192,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
           return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
+            legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
             writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}

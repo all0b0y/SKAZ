@@ -1,3 +1,4 @@
+import type { AgentPlan } from './bbPlan';
 import type { KbChat, KbChatExport, KbChatSummary, KbChatSearchRulesUpdate, KbMessage, KbMessageInput, KbOpenContext, KbSavedAnalysis } from './kb/types.gen';
 
 export type BbChatProvider = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
@@ -37,7 +38,7 @@ export interface BbChatAssistant {
 }
 
 export type BbChatMessage = KbMessage & { bbAssistant?: BbChatAssistant };
-export type BbChatSnapshot = { plan?: import('./bbPlan').AgentPlan } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
+export type BbChatSnapshot = { plan?: AgentPlan } & Omit<KbChat, 'messages'> & { messages: Array<BbChatMessage> };
 
 export interface BbChatSend {
   op: 'send';
@@ -63,7 +64,7 @@ export type BbChatRequest = BbChatSend
   | { op: 'pin'; chatId: string; pinned: boolean }
   | { op: 'fork'; chatId: string; requestId: string; messageId?: string }
   | { op: 'queueDelete' | 'queueSend'; chatId: string; queuedId: string }
-  | { op: 'saveAnswer'; chatId: string; messageId: string }
+  | { op: 'saveAnswer'; chatId: string; messageId: string; pageId?: string }
   | { op: 'saveChat'; chatId: string }
   | { op: 'deleteArchived'; chatId: string; confirmed: true }
   | { op: 'export'; chatId: string; format: KbChatExport['format'] };

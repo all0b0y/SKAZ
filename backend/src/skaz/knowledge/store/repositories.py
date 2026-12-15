@@ -190,9 +190,9 @@ class MaterialRepository:
         where = ' WHERE ' + ' AND '.join(clauses) if clauses else ''
         with self.db.read() as conn:
             known, unknown = conn.execute(
-                "SELECT count(*) FILTER(WHERE p.year BETWEEN ? AND ?), "
+                "SELECT count(*) FILTER(WHERE p.year >= ? AND coalesce(p.year_end,p.year) <= ?), "
                 "count(*) FILTER(WHERE p.year IS NULL) FROM materials m "
-                "JOIN material_publications p ON p.material_id=m.id" + where,
+                "LEFT JOIN material_publications p ON p.material_id=m.id" + where,
                 (start, end, *values),
             ).fetchone()
         return {'known': known, 'unknown': unknown}
@@ -206,12 +206,12 @@ class MaterialRepository:
         where, params = self._scope(folder_id, kinds)
         select = self._SELECT
         if date_section is not None:
-            select += ' JOIN material_publications p ON p.material_id=m.id'
+            select += ' LEFT JOIN material_publications p ON p.material_id=m.id'
             if date_section == 'unknown':
                 where.append('p.year IS NULL')
             else:
                 assert year_from is not None and year_to is not None
-                where.append('p.year BETWEEN ? AND ?')
+                where.append('p.year >= ? AND coalesce(p.year_end,p.year) <= ?')
                 params.extend((year_from, year_to))
         if after_key is not None and after_id is not None:
             where.append(f'({col},m.id) {op} (?,?)')

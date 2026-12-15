@@ -7,7 +7,7 @@ import { changed, modify } from './actions';
 import type { Named, Removal } from './actions';
 import { useDelayed, useFolders } from './catalog';
 
-import { optionHTML, valueHTML, SORTS as sorts } from './reference';
+import { optionHTML, valueHTML, KINDS as kinds, SORTS as sorts } from './reference';
 import type { Option } from './reference';
 type PickerProps = {label: string; selected?: string; caption: string; onPick: (id: string, label: string) => void; disabled?: boolean};
 type ListProps = Omit<PickerProps, 'caption'> & {items: ReadonlyArray<Option>; children?: ReactNode; search?: ReactNode};
@@ -83,11 +83,14 @@ export function Picker({caption, selected, label, onPick, disabled}: PickerProps
     if (selected !== id) {onPick(id, name);}
   }};
   return <>
-    <button type="button" className="dd50" disabled={disabled} aria-haspopup="listbox" aria-label={label}
+    {label === 'Kind' ? <button type="button" className="chip m50t__k" aria-haspopup="listbox" aria-label={label}
+      aria-expanded={!!anchor} onClick={e => setAnchor(anchor ? null : e.currentTarget)}>
+      {caption}<Icon name="chevron-down"/>
+    </button> : <button type="button" className="dd50" disabled={disabled} aria-haspopup="listbox" aria-label={label}
       aria-expanded={!!anchor} data-act="dd50" onClick={e => setAnchor(anchor ? null : e.currentTarget)}
-      dangerouslySetInnerHTML={{__html: valueHTML(caption)}}/>
+      dangerouslySetInnerHTML={{__html: valueHTML(caption)}}/>}
     {anchor && <Popover className="dd50w" align="end" anchor={anchor} onClose={close}>
-      {label === 'Sort' ? <Options {...props} items={sorts}/> : <Folders {...props}/>}
+      {label === 'Folder' ? <Folders {...props}/> : <Options {...props} items={label === 'Kind' ? kinds : sorts}/>}
     </Popover>}
   </>;
 }

@@ -3,6 +3,7 @@ import type { ReactNode, Ref } from 'react';
 import { Icon } from '../core';
 import { materialLabel } from './data';
 import { ReaderActions } from './Reader';
+import { Freshness } from './ReadingNotices';
 import type { ViewerProps } from './Reader';
 
 type Panel = [string, string, number?];
@@ -26,6 +27,7 @@ export function MediaShell({ material: m, back, kind, tools, children, tabs, tab
         {tools}<span className="sp" /><ReaderActions material={m} />
         <button type="button" className="r50-ib" aria-pressed={side} aria-label="Side panel" onClick={() => setSide(!side)}><Icon name="panel-right" /></button>
       </div>
+      {!fill && m.kind === 'video_link' && <Freshness id={m.id} />}
       {children}
       <aside className="m52__side" aria-label={tabs.map(([,label]) => label).join(', ')} aria-hidden={!side || fill}>
         {side && !fill && <>

@@ -7,7 +7,14 @@ import sqlite3
 from ...index.keys import doi_of, search_key, url_key
 
 NAME = "lookup"
-VERSION = 1
+VERSION = 2
+
+# A saved answer on an existing page is found by its stable block id, including after a rescan.
+_SAVED = """
+CREATE INDEX IF NOT EXISTS saved_answer_blocks ON blocks(block_id, page_id)
+    WHERE block_id GLOB 'c-saved-*';
+"""
+UPGRADES = {2: _SAVED}
 
 # A stable INTEGER PRIMARY KEY keeps FTS rowids valid across VACUUM. Parent deletion
 # (including folder cascades) removes the lookup data even for non-indexer callers.
@@ -45,7 +52,7 @@ CREATE INDEX legacy_originals ON materials(created_at DESC, title COLLATE NOCASE
     WHERE json_valid(origin) AND json_extract(origin,'$.sha256') IS NULL
       AND json_extract(origin,'$.type') IN ('file','url')
       AND kind NOT IN ('recording','audio','video','video_link');
-"""
+""" + _SAVED
 
 
 def put_material(conn: sqlite3.Connection, mid: str, title: str, origin: str | None) -> None:

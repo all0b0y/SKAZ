@@ -19,13 +19,13 @@ from ..index.keys import search_key
 from ..service import KnowledgeService
 from ..sources.duplicates import find_duplicate
 from .deps import KbDep, kb_call
-from .materials import WikiDep
+from .materials import WikiDep, Year
 from .schemas_wiki2 import KbMaterialUpdate
 
 router = APIRouter(prefix="/kb/paper/materials", tags=["paper"], include_in_schema=False)
 
 Limit = Annotated[int, Query(ge=1, le=80)]
-Kind = Literal["all", "pdf", "book", "web", "media", "note"]
+Kind = Literal["all", "documents", "pdf", "book", "web", "media", "note"]
 Sort = Literal["added", "title", "read", "cited"]
 State = Literal["ready", "processing", "attention", "failed"]
 Identifier = Annotated[str | None, Query(min_length=1, max_length=128)]
@@ -56,6 +56,7 @@ class PaperMaterial(BaseModel):
 class PaperCatalog(BaseModel):
     items: list[PaperMaterial]
     more: bool
+    unknown_count: int | None = None
 
 
 class PaperStats(BaseModel):
@@ -111,6 +112,7 @@ _SORTS = {"title": "m.title COLLATE NOCASE", "read": f"coalesce({_READ},-1)",
 _SLIDES = """(lower(json_extract(m.origin,'$.file_name')) LIKE '%.pptx'
              OR lower(json_extract(m.origin,'$.file_name')) LIKE '%.key')"""
 _KINDS = {
+    "documents": f"m.kind='book' OR (m.kind='pdf' AND NOT coalesce({_SLIDES},0))",
     "pdf": f"m.kind='pdf' AND NOT coalesce({_SLIDES},0)",
     "book": "m.kind='book'",
     "web": "m.kind='web'",
@@ -155,7 +157,8 @@ def _row(row: sqlite3.Row) -> PaperMaterial:
 
 def _catalog(kb: KnowledgeService, limit: int, kind: Kind, sort: Sort, status: str | None,
              folder_id: str | None, query: str, mid: str | None, after_id: str | None,
-             key: str | int | None, selected: list[str] | None = None) -> PaperCatalog:
+             key: str | int | None, selected: list[str] | None = None,
+             years: tuple[int, int] | None = None, include_unknown: bool = True) -> PaperCatalog:
     column = _SORTS[sort]
     direction, comparison = ("ASC", ">") if sort == "title" else ("DESC", "<")
     values: dict[str, str | int | None] = {
@@ -182,6 +185,18 @@ def _catalog(kb: KnowledgeService, limit: int, kind: Kind, sort: Sort, status: s
             OR instr(lower(json_extract(m.origin,'$.authors')),:query)>0
             OR instr(lower(json_extract(m.origin,'$.url')),:query)>0
             OR instr(pub.year,:query)>0""")
+    # The public publication-counts endpoint covers whole folders. Paper's
+    # narrower filters need the same predicates as the list, before its cursor.
+    count_sql = None
+    if years:
+        if not after_id and (query or status or mid or selected or kind != "all"):
+            scope = " AND ".join(f"({clause})" for clause in [*clauses, "pub.year IS NULL"])
+            joins = _JOINS if status else "FROM materials m"
+            count_sql = (f"SELECT count(*) {joins} LEFT JOIN material_publications pub "
+                         f"ON pub.material_id=m.id WHERE {scope}")
+        values["start"], values["end"] = years
+        window = "pub.year>=:start AND coalesce(pub.year_end,pub.year)<=:end"
+        clauses.append(f"({window}) OR pub.year IS NULL" if include_unknown else window)
     if after_id:
         clauses.append(f"({column},m.id) {comparison} (:key,:after)")
     where = " WHERE " + " AND ".join(f"({clause})" for clause in clauses) if clauses else ""
@@ -204,7 +219,9 @@ def _catalog(kb: KnowledgeService, limit: int, kind: Kind, sort: Sort, status: s
     with kb.db.read() as conn:
         values["library"] = kb.require().library_id
         rows = conn.execute(sql, values).fetchall()
-    return PaperCatalog(items=[_row(row) for row in rows[:limit]], more=len(rows) > limit)
+        unknown_count = conn.execute(count_sql, values).fetchone()[0] if count_sql else None
+    return PaperCatalog(items=[_row(row) for row in rows[:limit]], more=len(rows) > limit,
+                        unknown_count=unknown_count)
 
 
 @router.get("")
@@ -220,7 +237,15 @@ async def paper_materials(
     selected: Annotated[str | None, Query(min_length=1, max_length=8192)] = None,
     after_id: Identifier = None,
     after_key: Annotated[str | None, Query(max_length=1024)] = None,
+    year_from: Year | None = None,
+    year_to: Year | None = None,
+    include_unknown: bool = True,
 ) -> PaperCatalog:
+    years = None
+    if year_from is not None or year_to is not None:
+        if year_from is None or year_to is None or year_from > year_to:
+            raise HTTPException(422, "Choose an ordered year range.")
+        years = (year_from, year_to)
     if (after_key is None) != (after_id is None):
         raise HTTPException(422, "A material cursor needs both sort key and id.")
     key: str | int | None = after_key
@@ -232,7 +257,8 @@ async def paper_materials(
     if picks and (len(picks) > 80 or any(not item or len(item) > 128 for item in picks)):
         raise HTTPException(422, "Choose up to 80 materials.")
     return await kb_call(
-        _catalog, kb, limit, kind, sort, status, folder_id, q.strip(), id, after_id, key, picks
+        _catalog, kb, limit, kind, sort, status, folder_id, q.strip(), id, after_id, key, picks,
+        years, include_unknown
     )
 
 

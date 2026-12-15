@@ -1,6 +1,38 @@
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from './fixture';
+import { CHANNELS } from '../../electron/channels';
+import type { BridgeRequest } from '../src/types';
+
+test('J7 combines /logs with local timings, newest first, without provider payloads', async ({page,app}) => {
+  const now = Date.now();
+  await page.evaluate(() => window.skazPaper.timings([{metric:'P08',ms:14}]));
+  await page.locator('.kb-rail [data-rail=settings]').click();
+  await app.evaluate(({ipcMain}, {channel,now}) => {
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel, (_event,input:BridgeRequest) => {
+      const entry = {sequence:2,at_ms:now + 1000,operation:'provider audio transcription',provider:'openrouter',
+        model:'omitted sample',attempt:1,elapsed_ms:6150,outcome:'http_error',status:503,body:'omitted sample'};
+      if (input.method === 'GET' && input.path === '/logs') {
+        return {ok:true,status:200,data:{capacity:80,dropped:0,entries:[entry,
+          {...entry,sequence:1,at_ms:now - 1000,elapsed_ms:8,provider:'omitted sample',operation:'omitted sample',outcome:'ok'},
+          {...entry,sequence:0,at_ms:1e30}]}};
+      }
+      if (input.path === '/kb/settings/privacy') {return {ok:true,status:200,data:{flows:[]}};}
+      return {ok:false,status:404,detail:'Unexpected activity request'};
+    });
+  }, {channel:CHANNELS.request,now});
+  await page.locator('#set-nav [data-v=privacy]').click();
+  const table = page.getByRole('table', {name:'Activity log'});
+  const rows = table.getByRole('row');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first().getByRole('cell')).toHaveText([
+    /^\d\d:\d\d:\d\d$/, 'Transcription, OpenRouter', 'Failed · 503', '6.2 s',
+  ]);
+  await expect(rows.nth(1)).toContainText('Sending');
+  await expect(rows.last()).toContainText('Provider request');
+  await expect(table).not.toContainText('omitted sample');
+});
 
 test('J7 shows only recent, completed P08–P15 stages in Privacy', async ({page, dir}) => {
   const file = join(dir, 'performance.jsonl');

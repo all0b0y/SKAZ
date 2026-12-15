@@ -361,6 +361,20 @@ async def test_bb_saved_projection_is_idempotent_and_export_checks_citations(
     assert rendered.status_code == 200
     assert rendered.json()["answers"][0]["savedPageId"] == saved["id"]
     assert not runtime.kb_chats.repo.messages(fields["chat_id"])
+    page_id = saved["id"]
+    path = runtime.kb.require().root / runtime.kb.page_repo.get(page_id).rel_path
+    appended = {**body, "message_id": "answer:2", "page_id": page_id, "messages": [
+        messages[0], {**messages[1], "message_id": "answer:2", "text": "A second observation."}]}
+    missing = await _control(client, "save-answer", {**appended, "page_id": "missing"})
+    assert missing.status_code == 404
+    saves = await asyncio.gather(*(_control(client, "save-answer", appended) for _ in range(2)))
+    assert all(s.status_code == 200 and s.json()["id"] == page_id for s in saves)
+    data = path.read_text()
+    assert data.count("A second observation.") == 1 and "The observation is useful." in data
+    restored = await _control(client, "project-answer-parts", {
+        **fields, "answers": [{"id": "answer:2", "text": "A second observation."}],
+    })
+    assert restored.json()["answers"][0]["savedPageId"] == page_id
     saved_chat = await _control(client, "save-chat", body)
     assert saved_chat.status_code == 200 and saved_chat.json()["id"] != saved["id"]
     invalid = [{**messages[1], "role": "system"}]

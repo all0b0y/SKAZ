@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BbChatRequest, BbChatResponse } from '../../frontend/src/api/bbChat';
 import type { KbMessage } from '../../frontend/src/api/kb/types.gen';
 import { bbChatContent } from './content';
+import { isBbChatRequest } from './chatPolicy';
 
 const session = { libraryId: 'lib', projectId: 'project', hostId: 'host' };
 const binding = { library_id: 'lib', project_id: 'project', host_id: 'host', chat_id: 'chat', thread_id: 'thread', provider_id: 'codex' };
@@ -19,6 +20,18 @@ function page(messages: Array<KbMessage>, earlier: boolean): BbChatResponse {
 }
 
 describe('saving an answer reads and verifies its own SDK history', () => {
+  it('passes only a wiki page id and the verified answer for an existing page', async () => {
+    const input = {op:'saveAnswer',chatId:'chat',messageId:'a',pageId:'pg-choice'} as const;
+    expect(isBbChatRequest(input)).toBe(true);
+    expect(isBbChatRequest({...input,pageId:'../page'})).toBe(false);
+    expect(isBbChatRequest({...input,text:'different answer'})).toBe(false);
+    const dispatch = vi.fn(async () => page([message('u',1,'user','Question'),message('a',2,'assistant','Answer')], false));
+    const request = vi.fn().mockResolvedValueOnce(binding).mockResolvedValueOnce({id:'pg-choice'});
+    await bbChatContent(input, dispatch, {request}, {getSession:() => session});
+    expect(request).toHaveBeenLastCalledWith('POST', '/kb/internal/bb/save-answer',
+      expect.objectContaining({page_id:'pg-choice',message_id:'a'}));
+  });
+
   it('sends just the issued web passage ID back for verification on save', async () => {
     const answer = message('a', 2, 'assistant', 'A checked answer.');
     answer.parts.push({ type: 'web_cite', id: 'wp-123456abcdef', title: 'Source',

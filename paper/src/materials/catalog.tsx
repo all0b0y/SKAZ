@@ -22,7 +22,7 @@ export type Material = Pick<KbMaterialSummary, 'id' | 'title' | 'kind' | 'create
   step: string | null;
 };
 export type Stats = Record<State | 'total' | 'finished' | 'cited', number> & {updated: string | null};
-export type Page<T> = {items: Array<T>; more: boolean};
+export type Page<T> = {items: Array<T>; more: boolean; unknown_count?: number | null};
 export const catalog = '/kb/paper/materials';
 export const INBOX = 'fld-inbox';
 type Source<T> = (after?: T) => Promise<Page<T>>;

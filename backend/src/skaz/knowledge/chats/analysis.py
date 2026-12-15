@@ -43,6 +43,7 @@ from ..sources.guard.detector import detect_instruction
 from ..store.records import PageRecord
 from .model import CitePart, ConnectionPart, FrameCitation, PagePart, Part, TextPart, WebCitePart
 from .resolve import MaterialReader
+from .saved_answers import append_answer
 
 TITLE_CHARS = 80
 DEFAULT_TITLE = "Analysis"
@@ -598,10 +599,12 @@ class AnalysisWriter:
         return self.save_blocks(titles, self.blocks(sections), chat_id)
 
     def save_blocks(self, titles: Sequence[str], parts: Sequence[PagePiece], chat_id: str,
-                    *, page_id: str | None = None) -> PageRecord:
+                    *, page_id: str | None = None, destination: str | None = None) -> PageRecord:
         if not any(isinstance(part, Block) for part in parts):
             raise AnalysisRefused(ONLY_UNCITED_DIAGRAMS if self.left_out_diagrams else NOTHING_TO_SAVE)
         sources = tuple(self.cited)
+        if destination is not None and page_id is not None:
+            return append_answer(self.kb, destination, page_id, parts, sources)
         folders: dict[str, None] = {}
         for material_id in sources:
             material = self.kb.material_repo.get(material_id)

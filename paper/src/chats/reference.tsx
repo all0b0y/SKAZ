@@ -28,14 +28,14 @@ export function ChatActions({find, overview, exportChat}: {
   </>
 }
 
-// js/chat.js, answerActsHTML(), with the wiki target supplied by the answer
+// js/chat.js, answerActsHTML(), with the Save to wiki action from r054 J1.
 export function AnswerActions({i, copy, retry, wiki}: {
-  i: number; copy: () => void; retry?: () => void; wiki: () => void
+  i: number; copy: () => void; retry?: () => void; wiki?: (anchor: HTMLElement) => void
 }) {
   return <div className="msg__row">
     <button type="button" onClick={copy} className="ib sm" data-act="copy-a" data-i={i} data-tip="Copy" aria-label="Copy answer"><Icon name="copy" /></button>
     {retry && <button type="button" onClick={retry} className="ib sm" data-act="retry" data-i={i} data-tip="Retry" aria-label="Retry"><Icon name="rotate-ccw" /></button>}
-    <button type="button" onClick={wiki} className="ib sm" data-act="go" data-to="wiki" data-tip="Open the wiki" aria-label="Open the wiki"><Icon name="book-open" /></button>
+    {wiki && <button type="button" onClick={event => wiki(event.currentTarget)} className="ib sm" data-act="save-answer" data-tip="Save to wiki" aria-label="Save to wiki"><Icon name="bookmark-plus" /></button>}
   </div>
 }
 

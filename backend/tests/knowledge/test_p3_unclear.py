@@ -107,9 +107,28 @@ async def test_the_agent_reads_unclear_items_in_the_chats_scope_and_cannot_chang
     # «Clear now» is the user's: the route clears what is listed and answers with the rest.
     listed = (await kb_client.get("/kb/study/unclear", params={"chat_id": ref.chat_id})).json()
     assert listed["scope"] == "folders" and [i["item_id"] for i in listed["items"]] == [first, open_q]
+    assert listed["items"][0]["marked_at"] == study.items.one(first).unclear_at
+    assert listed["items"][0]["block_id"] == block.id
+    assert all("right_answer" not in item and "source" not in item for item in listed["items"])
     left = (await kb_client.post("/kb/study/unclear/clear", params={"chat_id": ref.chat_id},
                                  json={"item_ids": [first]})).json()
     assert [i["item_id"] for i in left["items"]] == [open_q]
+
+
+async def test_unclear_screen_does_not_inherit_the_agents_limit(
+    world: Any, kb_client: httpx.AsyncClient, monkeypatch: Any  # noqa: F811
+) -> None:
+    runtime, library, _ref = world
+    study = runtime.kb_study
+    block = await _test(runtime, library)
+    ids = [q.id for q in study.questions(block)][:2]
+    await asyncio.to_thread(study.mark, block.id, ids, "unclear")
+    monkeypatch.setattr("skaz.knowledge.study.unclear.MAX_ITEMS", 1)
+    assert len(await asyncio.to_thread(unclear_items, study, [])) == 1
+    listed = (await kb_client.get("/kb/study/unclear")).json()
+    assert [entry["item_id"] for entry in listed["items"]] == ids
+    assert all(entry["marked_at"] for entry in listed["items"])
+    assert study.unclear_of(ids) == set(ids)
 
 
 async def test_the_block_view_and_the_open_context_carry_the_mark(

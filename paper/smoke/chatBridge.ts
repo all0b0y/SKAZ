@@ -387,6 +387,14 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         }
         return result
       }
+      if (request.op === 'saveAnswer') {
+        const message = chat.messages.find(row => row.role === 'assistant' && row.id === request.messageId)
+        if (!message) {throw new Error('Unknown answer')}
+        message.saved_page_id = request.pageId ?? 'pg-test-analysis'
+        return { kind: 'saved', page: { id: message.saved_page_id, kind: request.pageId ? 'note' : 'analysis',
+          title: request.pageId ? 'Агентные системы' : 'Compare these',
+          warning: request.pageId ? 'Two sentences without a source were left out.' : null } }
+      }
       if (request.op === 'fork') {
         const forked = add(globalThis.crypto.randomUUID(), chat.title)
         const index = request.messageId ? chat.messages.findIndex(m => m.id === request.messageId) : -1

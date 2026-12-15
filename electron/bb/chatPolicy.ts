@@ -7,7 +7,7 @@ const id = (value: unknown): value is string => typeof value === 'string' && var
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 interface InputRecord {
-  limit?: unknown; offset?: unknown;
+  limit?: unknown; offset?: unknown; pageId?: unknown;
   anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
   block_id?: unknown; chatId?: unknown; confirmed?: unknown; context?: unknown; every?: unknown; excluded?:
   unknown; finding_id?: unknown; folder_id?: unknown; format?: unknown; id?: unknown; includeArchived?:
@@ -109,7 +109,8 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
       return fields(value, ['op', 'chatId']);
     case 'retry': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
     case 'deleteArchived': return fields(value, ['op', 'chatId', 'confirmed']) && value.confirmed === true;
-    case 'saveAnswer': return fields(value, ['op', 'chatId', 'messageId']) && id(value.messageId);
+    case 'saveAnswer': return fields(value, ['op', 'chatId', 'messageId', 'pageId']) && id(value.messageId)
+      && (value.pageId === undefined || (typeof value.pageId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/u.test(value.pageId)));
     case 'export': return fields(value, ['op', 'chatId', 'format']) &&
       (value.format === 'markdown' || value.format === 'text' || value.format === 'quotes');
     case 'configure': return fields(value, ['op', 'chatId', 'model', 'reasoning'])

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { addMaterial, Dialog, get, go, Icon, invalidate, Popover, report, send, toast, useData, useRoute } from '../core';
 import type { ReaderTarget } from '../shared/state';
 import { SourcePreview } from './SourcePreview';
+import { Freshness } from './ReadingNotices';
 import { openSource, removeMaterial, retryMaterial, useMaterialProgress } from '../materials/actions';
 import { bytes } from '../materials/catalog';
 import { halftone } from '../settings/halftone.js';
@@ -131,6 +132,7 @@ function Failed({ m, reload, onClose }: { m: KbMaterial; reload: () => void; onC
       <span className="rdr-bar__t">{m.title}</span><div className="rdr-bar__r"><About m={m} /><ReaderActions material={m} /></div>
     </nav>
     <article className="rdr-doc"><header className="rdr-head"><p className="rdr-kicker">{materialLabel[m.kind]}</p><h1 className="rdr-title">{m.title}</h1></header>
+      <Freshness id={m.id} />
       <div className="rdr-failed">
         {!gap && <div ref={ref} className="rdr-failed__art" data-fx="halftone" aria-hidden="true" style={{position:'relative'}} />}
         <h2>SKAZ couldn’t read this {materialLabel[m.kind].toLowerCase()}</h2>

@@ -15,7 +15,7 @@ from ..markdown.page import Cite
 from ..study.activity import StudyAction, StudyActivity, StudyObserver
 from ..study.service import StudyService
 from ..study.store import StudyBlock
-from ..study.unclear import unclear_items
+from ..study.unclear import unclear_overview
 from ..wiki.jobs import JobContext
 from .ingest import job_view
 from .schemas import KbCitation
@@ -290,14 +290,10 @@ async def read_unclear(study: StudyDep, chats: ChatsDep, chat_id: str | None = N
     if chat_id is not None:
         chat = await disk_call(chats.repo.get, chat_id)
         folders = tuple(chat.folder_ids) if chat is not None else ()
-    found = await disk_call(unclear_items, study, folders, page_id)
+    found = await disk_call(unclear_overview, study, folders, page_id)
     scope: Literal["folders", "library", "page"] = (
         "page" if page_id is not None else "folders" if folders else "library")
-    return KbStudyUnclearList(scope=scope, items=[
-        KbStudyUnclearItem(item_id=item["item_id"],
-                           kind="card" if item["kind"] == "flashcard" else "question",
-                           question=item["question"], title=item["in"], page_id=item["page_id"])
-        for item in found])
+    return KbStudyUnclearList(scope=scope, items=[KbStudyUnclearItem(**item) for item in found])
 
 
 @router.post("/unclear/clear")

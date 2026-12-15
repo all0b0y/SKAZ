@@ -25,6 +25,24 @@ _ADDRESS = "https://example.org/paper?a=1"
 _CONTENT = b"the stored bytes"
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_saved_answer_index_upgrade(tmp_path: Path, partial: bool) -> None:
+    path = tmp_path / KNOWLEDGE_DB_NAME
+    db = KnowledgeDatabase(path)
+    with db.write() as conn:
+        conn.execute("UPDATE schema_versions SET version=1 WHERE name='lookup'")
+        if not partial:
+            conn.execute("DROP INDEX saved_answer_blocks")
+    db.close()
+    reopened = KnowledgeDatabase(path)
+    try:
+        with reopened.read() as conn:
+            assert conn.execute("SELECT 1 FROM sqlite_master WHERE name='saved_answer_blocks'").fetchone()
+        assert reopened.schema_versions()["lookup"] == lookup.VERSION
+    finally:
+        reopened.close()
+
+
 def _legacy_database(root: Path) -> None:
     """Populate using the schema immediately before the new module, without a file rescan."""
     db = KnowledgeDatabase(root / KNOWLEDGE_DB_NAME, modules=MODULES[:MODULES.index(lookup)])

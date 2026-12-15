@@ -1,15 +1,9 @@
-/* Keep the r050 toolbar on one line at its design width when the item
-   inspector is open. Very narrow panes wrap below the kind buttons. */
+/* J4 shares the toolbar with sorting and the list/shelf switch. */
 .m50pg { container-type: inline-size; }
+.m50pg .m50t { flex-wrap: wrap; gap: 8px; }
+.m54-years { display: inline-flex; align-items: center; gap: 9px; font-size: 13.5px; }
 .m50t .dd50 { min-width: 104px; }
-@container (max-width: 560px) {
-  .m50t { margin-right: -28px; }
-}
 @container (max-width: 500px) {
-  .m50t { flex-wrap: wrap; margin-right: 0; }
   .m50t .sp { display: none; }
-  .m50t__k { max-width: 100%; overflow-x: auto; }
-}
-@container (max-width: 455px) {
-  .m50t__k { flex-basis: 100%; }
+  .m54-years { flex-basis: 100%; }
 }

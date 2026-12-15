@@ -1,0 +1,38 @@
+import { studyTest as test, expect } from './fixture';
+
+test('J6 · only explicit Clear now removes a marked card or question from Study', async ({page}) => {
+  await expect(page.locator('.kb-app')).toHaveAttribute('data-indexing','false');
+  const study = page.locator('[data-rail=study]');
+  await study.click();
+  await page.getByText('Just 5 cards').click();
+  const mark = page.getByRole('dialog').getByRole('button', {name:'Unclear',exact:true});
+  const card = await page.locator('.s50c--top h2').innerText();
+  await mark.click();
+  await expect(mark).toHaveAttribute('aria-pressed','true');
+  await page.getByLabel('Close review').click();
+  await page.locator('.sm-tests').getByText('Garden quiz').click();
+  const question = await page.locator('.tst-q').innerText();
+  await page.getByRole('radio', {name:/Red/}).click();
+  await mark.click();
+  await expect(mark).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('radio', {name:/Red/})).toBeChecked();
+  await page.getByLabel('Close test').click();
+  const tab = page.locator('[data-act=study-unclear]');
+  await tab.click();
+  const rows = page.locator('.sm-unclear .m54-note');
+  await expect(rows).toHaveCount(2);
+  const quiz = rows.filter({hasText:question});
+  await expect(quiz).toContainText('Garden quiz · marked');
+  await quiz.getByText('Ask the agent').click();
+  await expect(page.locator('[data-rail=chats]')).toHaveAttribute('aria-current','page');
+  await study.click();
+  await tab.click();
+  await expect(rows).toHaveCount(2);
+  await rows.filter({hasText:card}).getByText('Clear now').click();
+  await expect(rows).toHaveCount(1);
+  await quiz.getByText('Clear now').click();
+  await expect(page.getByText('Nothing marked unclear.')).toBeVisible();
+  await page.getByRole('button', {name:'Overview',exact:true}).click();
+  await tab.click();
+  await expect(page.getByText('Nothing marked unclear.')).toBeVisible();
+});

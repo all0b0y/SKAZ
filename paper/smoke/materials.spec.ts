@@ -202,15 +202,19 @@ test('[perf:P29] [perf:P31] [perf:P32] page boundaries, folded search, kind, sta
   await expect(rows).toContainText('Journal 00');
   await input.fill('');
   await expect(rows).toHaveCount(40);
+  async function chooseKind(name:string) {
+    await page.getByRole('button', {name:'Kind', exact:true}).click();
+    await page.getByRole('option', {name, exact:true}).click();
+  }
   for (const name of ['PDF','Books','Web','Talks']) {
-    await page.locator('.m50t__k').getByText(name, {exact: true}).click();
+    await chooseKind(name);
     await expect(page.locator('.m50-none')).toContainText('No ' + name);
     await page.getByText('Show all kinds').click();
     await expect(rows.first()).toBeVisible();
   }
-  await page.locator('.m50t__k').getByText('Notes').click();
+  await chooseKind('Notes');
   await expect(rows).toHaveCount(40);
-  await page.locator('.m50t__k').getByText('All', {exact: true}).click();
+  await chooseKind('All');
   for (const label of ['Processing', 'Needs a look', 'Failed']) {
     const filter = page.locator('[data-act=mt-status]').filter({hasText: label});
     await filter.click();

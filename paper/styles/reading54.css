@@ -1,0 +1,13 @@
+.m54-note { display: flex; align-items: baseline; gap: 14px; padding: 12px 0; border: solid var(--kb-line); border-width: 1px 0; font-size: 14px; } .m54-note > span { flex: 1; } .m54-note small { display: block; margin-top: 2px; color: var(--kb-muted); font-size: 13px; }
+.m54-read p { margin: 0 0 14px; font-size: 16px; line-height: 1.64; } .m54-read .rep { position: relative; color: var(--kb-muted); } .m54-read .rep small { display: block; margin-top: 3px; font-size: 12.5px; } .m54-fold { display: block; width: 100%; margin: 0 0 14px; padding: 8px 0; text-align: left; color: var(--kb-muted); font-size: 13px; border: dashed var(--kb-line-strong); border-width: 1px 0; } .m54-fold:hover { color: var(--kb-text); }
+
+.m54-fresh { display: grid; gap: 18px; max-width: 720px; margin: 18px auto 0; }
+.m54-fresh .m54-note, .m54-read .m54-note { flex-wrap: wrap; text-align: left; }
+.m54-fresh .m54-note > span, .m54-read .m54-note > span { flex-basis: min(195px, 100%); overflow-wrap: anywhere; }
+.m54-read .m54-note { margin-bottom: 20px; }
+.m54-read .rdr-b > p { margin: 0 0 14px; font-size: calc(16px * var(--r50-zoom, 1)); line-height: 1.64; }
+.m54-read .rep:has(> small) { margin-bottom: 14px; }
+.m54-read .rep:has(> small) > p { margin-bottom: 0; }
+.m54-read .rep > small { overflow-wrap: anywhere; user-select: none; }
+.m52__in:has(> .m54-fresh) { grid-template-rows: 46px auto minmax(0, 1fr); }
+.m52__in > .m54-fresh { grid-column: 1 / -1; margin: 0 auto; width: min(720px, 100%); max-height: 25vh; overflow-y: auto; }

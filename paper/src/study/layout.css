@@ -1,5 +1,14 @@
 /* The deck inspector reduces the content area without changing the window width. */
 .sm-pg { container: study / inline-size; }
+.sm-unclear { max-width: 720px; }
+.sm-unclear .m54-note { border-bottom: 0; }
+.sm-unclear .m54-note > span { overflow-wrap: anywhere; }
+.sm-ask-actions { display: flex; align-items: center; gap: 14px; }
+.sm-unclear-mark[aria-pressed=true] { color: var(--kb-accent); }
+@container study (max-width: 490px) {
+  .sm-unclear .m54-note { flex-wrap: wrap; }
+  .sm-unclear .m54-note > span { flex-basis: 100%; }
+}
 @container study (max-width: 760px) {
   .sm-bento.s50b { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .s50b > .s50-now { grid-column: 1 / -1; }

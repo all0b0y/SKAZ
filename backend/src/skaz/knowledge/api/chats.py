@@ -665,10 +665,13 @@ async def edit_question(chat_id: str, message_id: str, body: KbMessageEdit, chat
 
 
 @router.post("/{chat_id}/messages/{message_id}/save")
-async def save_answer(chat_id: str, message_id: str, chats: ChatsDep) -> KbSavedAnalysis:
-    """The answer becomes an analysis page in ``Wiki/Analyses``; a second save is 409 ``ALREADY_SAVED``.
+async def save_answer(
+    chat_id: str, message_id: str, chats: ChatsDep,
+    page_id: Annotated[str | None, Query(max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")] = None,
+) -> KbSavedAnalysis:
+    """Save to a new or chosen page. A second save is 409 ``ALREADY_SAVED``.
     A diagram without material citations is left out and named in ``warning``."""
-    page_id, kind, title, warning = await chats.save_message(chat_id, message_id)
+    page_id, kind, title, warning = await chats.save_message(chat_id, message_id, page_id)
     return KbSavedAnalysis.model_validate({"id": page_id, "kind": kind, "title": title, "warning": warning})
 
 

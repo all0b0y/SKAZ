@@ -6,6 +6,7 @@ import { Dashboard, Exam, Meter, recall } from './Dashboard';
 import { collectShelf, DeckAside, useShelf } from './Shelf';
 import type { Entry } from './Shelf';
 import { retakeHint } from './retake';
+import { Unclear } from './Unclear';
 import './layout.css';
 
 const NewDeck = lazy(() => import('./NewDeck'));
@@ -70,6 +71,7 @@ export default function Study() {
   const all = [...deckShelf.rows, ...tests.rows, ...archive.rows];
   const decks = all.filter(item => item.kind === 'deck');
   const id = p.d;
+  const unclear = p.tab === 'unclear';
   const picked = all.find(item => item.page_id === id);
   if (session && id) {show(undefined);}
   const overview = () => { show(undefined); go('study'); };
@@ -79,13 +81,13 @@ export default function Study() {
     starting.current = true;
     void fetchStudy(args).then(study => {
       if (!study.total) {toast('No cards or questions are ready.'); return;}
-      if (p.d || p.review || p.test || p.block) {go('study');}
+      if (p.d || p.review || p.test || p.block || unclear) {go('study');}
       show({block:study, five:!!args.five});
     }).catch(report).finally(() => {
       starting.current = false;
       setBusy(false);
     });
-  }, [p.d,p.review,p.test,p.block]);
+  }, [p.d,p.review,p.test,p.block,unclear]);
   const start = useCallback((args:Start = {}) => {
     setBusy(true);
     begin(args);
@@ -110,14 +112,14 @@ export default function Study() {
   }, [p.review, p.test, p.block, begin]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key !== 'Enter' || e.defaultPrevented || !stats?.ready || e.isComposing || e.repeat || session || p.d ||
+      if (unclear || e.key !== 'Enter' || e.defaultPrevented || !stats?.ready || e.isComposing || e.repeat || session || p.d ||
           document.querySelector('.scrim,.pop,.rvw') || document.activeElement?.closest('input,textarea,button,[tabindex],[contenteditable=true]')) {return;}
       e.preventDefault();
       start();
     }
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
-  }, [start,stats?.ready,session,p.d]);
+  }, [start,stats?.ready,session,p.d,unclear]);
   const newDeck = () => create(true);
   function sideEntry(item:Entry) {
     const stat = byPage.get(item.page_id);
@@ -135,7 +137,9 @@ export default function Study() {
         <button type="button" className="ib" data-act="w51-deck" data-tip="New deck" data-tip-pos="below" aria-label="New deck" onClick={newDeck}><Icon name="plus"/></button>
       </div>
       <div className="sd-list" onFocusCapture={main.clear} onMouseDownCapture={main.clear}>
-        <button type="button" className="sd-row" aria-current={!p.d || undefined} onClick={overview}><Icon name="gauge"/><span className="t">Overview</span></button>
+        <button type="button" className="sd-row" aria-current={!p.d && !unclear || undefined} onClick={overview}><Icon name="gauge"/><span className="t">Overview</span></button>
+        <button type="button" className="sd-row" data-act="study-unclear" aria-current={unclear || undefined}
+          onClick={() => {side.clear(); go('study',{tab:'unclear'});}}><Icon name="circle-help"/><span className="t">Unclear</span></button>
         <div className="sd-group">Decks</div>{deckShelf.rows.map(sideEntry)}{deckShelf.tail}
         <div className="sd-group">Tests</div>{tests.rows.map(sideEntry)}{tests.tail}
         <div className="sd-group">Archived</div>{archive.rows.map(sideEntry)}{archive.tail}
@@ -146,6 +150,7 @@ export default function Study() {
         <div className="pg-meta"><Exam date={settings.data?.exam_date} today={stats?.forecast[0]?.day}/><span>{look.animals && look.zoo.length ? 'Your animals keep you company' : 'A little every day keeps the curve flat'}</span></div>
         <div className="pg-actions"><button type="button" className="btn line sm" data-act="w51-deck" onClick={newDeck}><Icon name="plus"/>New deck</button></div>
       </header>
+      {unclear ? <Unclear/> : <>
       {error && <p role="alert">{error.message}<button type="button" className="btn ghost sm" onClick={reload}>Retry</button></p>}
       {stats && <Dashboard stats={stats} pending={busy} start={five => start({five})}/>}
       <div className="pg-sec"><h2>Decks</h2><span className="t-meta">FSRS · target recall 90%</span></div>
@@ -175,6 +180,7 @@ export default function Study() {
         </button>)}
       </div>
       {tests.tail}
+      </>}
     </div></div>
     {id && !session && <DeckAside key={id} id={id} entry={picked} stats={byPage.get(id)} settings={settings.data} close={overview} pending={busy}
       start={() => start({ids:[id], practice:!byPage.get(id)?.due && !stats?.new})}/>}

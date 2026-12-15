@@ -100,11 +100,12 @@ export async function bbChatContent(
       }
       return { kind: 'export', file_name: file.file_name, content: file.content, format: file.format };
     }
-    const body: BbChatTuple & { messages: Array<Projection>; message_id?: string; aliases?: Array<string> } = {
+    const body: BbChatTuple & { messages: Array<Projection>; message_id?: string; aliases?: Array<string>; page_id?: string } = {
       ...identity, messages: projected,
     };
     if (answer) {
       body.message_id = answer.message_id;
+      if (request.op === 'saveAnswer' && request.pageId) {body.page_id = request.pageId;}
       body.aliases = aliases.get(answer.message_id) ?? [];
     }
     const page = await backend.request<KbSavedAnalysis>('POST', request.op === 'saveAnswer' ? '/kb/internal/bb/save-answer' : '/kb/internal/bb/save-chat', body);

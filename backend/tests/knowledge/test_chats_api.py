@@ -721,6 +721,30 @@ async def test_connection_blocks_need_two_real_sides(env: Env) -> None:
     assert "> **Connection across folders** (2 folders)" in exported["content"]
 
 
+async def test_save_answer_appends_once_preserving_the_chosen_page(env: Env) -> None:
+    kb, lib = env.runtime.kb, env.library
+    env.agents.scripts["codex"] = lambda _turn: text(
+        f"An additional observation ⟦m:{lib.lecture}:1|мера беспорядка системы⟧.")
+    chat = await env.chat()
+    answer = await env.answered(chat["id"], "Additional context")
+    url = f"/kb/chats/{chat['id']}/messages/{answer['id']}/save"
+    record = kb.page_repo.get(lib.concept)
+    path = kb.require().root / record.rel_path
+    original = parse_page(path.read_text())
+    saved = await env.client.post(url, params={"page_id": lib.concept})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["id"] == lib.concept
+    updated = parse_page(path.read_text())
+    assert updated.meta.kind == original.meta.kind and updated.meta.title == original.meta.title
+    assert updated.blocks()[:-1] == original.blocks()
+    assert updated.blocks()[-1].cites[0].material_id == lib.lecture
+    assert lib.lecture in updated.meta.sources
+    assert (await env.message(chat["id"], answer["id"]))["saved_page_id"] == lib.concept
+    retry = await env.client.post(url)
+    assert retry.status_code == 409 and retry.json()["saved_page_id"] == lib.concept
+    assert parse_page(path.read_text()) == updated
+
+
 async def test_save_answer_as_analysis_with_checked_quotes_only(env: Env) -> None:
     lib = env.library
     env.agents.scripts["codex"] = lambda _turn: text(

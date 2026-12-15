@@ -122,6 +122,28 @@ def _last_answer(entry: dict[str, Any], question: Question) -> str | None:
     return f"{given} ({state})"
 
 
+def unclear_overview(
+    study: StudyService, folders: Sequence[str], page_id: str | None,
+) -> list[dict[str, Any]]:
+    """All marked prompts for the user, without gathering answers, quotes or agent context."""
+    wanted = set(folders)
+    entries: list[dict[str, Any]] = []
+    for row in study.items.unclear():
+        if page_id is not None and row.page_id != page_id:
+            continue
+        resolved = _resolve(study, row)
+        if resolved is None:
+            continue
+        item, title, item_folders, _where = resolved
+        if wanted and not wanted.intersection(item_folders):
+            continue
+        entries.append({
+            "item_id": row.item_id, "kind": row.kind, "title": title, "question": item.question,
+            "page_id": row.page_id, "block_id": row.block_id, "marked_at": row.unclear_at,
+        })
+    return entries
+
+
 def unclear_items(study: StudyService, folders: Sequence[str] | None, page_id: str | None = None
                   ) -> list[dict[str, Any]]:
     """Items marked «Unclear» in ``folders`` (``None`` or empty = the whole library), oldest mark first."""

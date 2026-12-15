@@ -1,0 +1,9 @@
+.m54-map { display: grid; grid-template-columns: repeat(12, 1fr); grid-auto-rows: 74px; gap: 2px; } .m54-map button { padding: 10px 12px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; background: var(--kb-raise); border-radius: 4px; font-size: 14px; font-weight: 620; overflow: hidden; } .m54-map button:hover { background: color-mix(in oklab, var(--kb-raise), var(--kb-text) 7%); } .m54-map small { color: var(--kb-muted); font-size: 12.5px; font-weight: 500; }
+.wk-topics { max-width: 780px; }
+.wk-topics h2 { margin: 8px 0; overflow-wrap: anywhere; }
+.wk-topics h3 { margin: 16px 0 8px; }
+.wk-topics .sd-row { width: 100%; }
+.m54-map span { max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.wk-topic-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+.wk-topic-choices { overflow: auto; max-height: 40vh; margin-top: 12px; }
+.wk-topic-choices label { display: flex; gap: 8px; align-items: center; padding: 8px 0; overflow-wrap: anywhere; }

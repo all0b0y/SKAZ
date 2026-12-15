@@ -14,6 +14,8 @@ import { EditDialog, Picker } from './Controls';
 import type { Edit } from './Controls';
 import { Inspector, Row, Shelf } from './Views';
 import { PublicationPopover } from '../explore/Publication';
+import { YearFilter } from '../shared/YearFilter';
+import type { Years } from '../shared/YearFilter';
 import './materials.css';
 
 const Reader = lazy(() => import('../wiki/Reader'));
@@ -65,13 +67,19 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
   const {p} = useRoute();
   const [date, showDate] = useState<{anchor:HTMLElement; id:string}>();
   const [years, setYears] = useState(new Map<string,number|null>());
+  const from = Number(p.year_from), to = Number(p.year_to);
+  const range = Number.isInteger(from) && Number.isInteger(to) && from > 0 && from <= to && to <= 9999
+    ? {from,to} : undefined;
+  const include = p.include_unknown !== 'false';
+  const constrained = !!range || !!q;
   // Replacing the first page here would detach all subsequent pages.
   useEffect(() => {
     let changed = false;
     function updateDate({detail}:WindowEventMap['paper:publication']) {
       const {materialId,publication} = detail;
       if (!materialId) {return;}
-      changed = true;
+      if (constrained) {invalidate(queryKey);}
+      else {changed = true;}
       setYears(previous => new Map(previous).set(materialId,publication.year));
     }
     window.addEventListener('paper:publication',updateDate);
@@ -79,17 +87,25 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
       window.removeEventListener('paper:publication',updateDate);
       if (changed) {invalidate(queryKey); invalidate('materials:paper:focus:');}
     };
-  },[]);
+  },[constrained]);
   const dated = (item:Material) => years.has(item.id) ? {...item,year:years.get(item.id) ?? null} : item;
   const kind = kinds.find(([id]) => id === p.mk) ?? kinds[0];
   const sort = sorts.find(([id]) => id === p.ms) ?? sorts[0];
   const shelf = p.mv === 'shelf';
   const query = {q: q || undefined, folder_id: p.f, status: statuses.find(([id]) => id === p.st)?.[0],
-    kind: kind[0], sort: sort[0], limit: 40};
+    kind: kind[0], sort: sort[0], limit: 40,
+    year_from:range?.from, year_to:range?.to, include_unknown:range ? include : undefined};
   const key = queryKey + JSON.stringify(query);
   const load = (after?: Material, limit = query.limit) =>
     get<Page<Material>>(catalog, {...query, limit, after_key: after?.key, after_id: after?.id});
   const {items, root, hasMore, footer, failed, loading} = usePages<Material>(key, load);
+  // Folder totals come from the public index. A search, kind or status narrows
+  // the set, so use the count from the very same query as its first page.
+  const folderYears = {folder_id:p.f,year_from:range?.from,year_to:range?.to};
+  const counts = useData(range && !q && !query.status && kind[0] === 'all'
+    ? queryKey + 'counts:' + JSON.stringify(folderYears) : null,
+    () => get<{unknown:number}>('/kb/materials/publication-counts',folderYears));
+  const unknown = root?.unknown_count ?? counts.data?.unknown;
   const index = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
   const ids = useMemo(() => [...index.keys()], [index]);
   const [picked, setPicked] = useState<string | undefined>(p.sel || p.focus);
@@ -122,6 +138,13 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
     onContext: (id, e) => setMenu({anchor: e.currentTarget, id, folderMenu: false}), onCopy: copy,
   });
   const chosen = [...finder.selected];
+  function changeYears(next?:Years, withUnknown = true) {
+    finder.clear();
+    setPicked(undefined);
+    showDate(undefined);
+    update({year_from:next?.from.toString(), year_to:next?.to.toString(),
+      include_unknown:next && !withUnknown ? 'false' : undefined, focus:undefined, sel:undefined});
+  }
   const menuId = menu?.id;
   const singleId = chosen.length === 1 ? chosen[0] : undefined;
   const eventRef = useRef(finder.row);
@@ -183,17 +206,23 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
           </header>
           {!!stats?.processing && <Processing total={stats.processing}/>}
           <div className="m50t">
-            <div className="seg m50t__k" role="group" aria-label="Kind">
-              {kinds.map(([id, name]) => <button key={id} type="button" data-act="m50-kind" data-v={id} aria-pressed={kind[0] === id}
-                onClick={() => update({mk: id === 'all' ? undefined : id, focus: undefined, sel: undefined})}>{name}</button>)}
-            </div>
+            <YearFilter value={range} change={changeYears}/>
+            <Picker label="Kind" selected={kind[0]} caption={kind[1]}
+              onPick={id => update({mk: id === 'all' ? undefined : id, focus: undefined, sel: undefined})}/>
             <span className="sp"/>
+            {range && <label className="m54-years">
+              <button type="button" className="switch" role="switch" aria-checked={include}
+                aria-label="Include materials without a date" onClick={() => changeYears(range,!include)}/>
+              Include {unknown ?? '…'} without a date
+            </label>}
             <Picker label="Sort" selected={sort[0]} caption={sort[1]} onPick={ms => update({ms})}/>
             <div className="seg m50t__v" role="group" aria-label="View">
               <button type="button" data-act="m50-view" data-v="list" aria-pressed={!shelf} aria-label="List" data-tip="List" onClick={() => update({mv: undefined})}><Icon name="list"/></button>
               <button type="button" data-act="m50-view" data-v="shelf" aria-pressed={shelf} aria-label="Shelf" data-tip="Shelf" onClick={() => update({mv: 'shelf'})}><Icon name="layout-grid"/></button>
             </div>
           </div>
+          {counts.error && <p role="alert" className="t-meta">Couldn’t count materials without a date.{' '}
+            <button type="button" className="lnk" onClick={counts.reload}>Try again</button></p>}
           <div id="mt-table" hidden={shelf} onClick={event=>{
             if (!isElement(event.target)) {return;}
             const anchor = event.target.closest<HTMLButtonElement>('.mt-sub button.d');

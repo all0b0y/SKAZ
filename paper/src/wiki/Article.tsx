@@ -10,6 +10,7 @@ import { AnnotationList, markedText, useAnnotations } from './Annotations';
 import { Area, ClipCards, useClips } from './Clips';
 import { materialLabel, materialPath, useCatalog } from './data';
 import { ReaderActions } from './Reader';
+import { Freshness, useRepeats } from './ReadingNotices';
 import type { ViewerProps } from './Reader';
 import { useScanGap } from './ScanGap';
 
@@ -91,6 +92,7 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
   const figures = useData(doc ? 'materials:figures:' + m.id : null, () => get<KbFigures>(materialPath(m.id) + '/figures'));
   const meta = useData('materials:paper:info:' + m.id, () => get<Page<Material>>('/kb/paper/materials', { id: m.id, limit: 1 })).data?.items[0];
   const sheets = useMemo(() => split(m, figures.data), [m, figures.data]);
+  const { summary, known, hidden, fold, reveal } = useRepeats(m.id,m.fragments);
   const marks = useAnnotations(m, () => { setTab('ann'); setSide(true); setFilter(undefined); }, sheets);
   const scans = useScanGap(m, figures.data);
   const count = Math.max(meta?.pages ?? 0, sheets.at(-1)?.page ?? 1);
@@ -99,6 +101,7 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
   const outline = useMemo(() => m.fragments.filter(f => f.role === 'heading'), [m.fragments]);
   const jumpIndex = useCallback((i: number, fragment?: string) => {
     if (i < 0) {return;}
+    if (fragment) {reveal();}
     setCurrent(i);
     requestAnimationFrame(() => {
       const node = nodes.current.get(i);
@@ -106,7 +109,7 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
       const target = fragment ? node.querySelector(`[data-fragment="${CSS.escape(fragment)}"]`) : null;
       (target ?? node).scrollIntoView({ block: target ? 'center' : 'start' });
     });
-  }, []);
+  }, [reveal]);
   const jump = useCallback((fragment: string) => {
     jumpIndex(sheets.findIndex(s => s.fragments.some(f => f.id === fragment)), fragment);
   }, [jumpIndex, sheets]);
@@ -159,18 +162,25 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
           <p className="rdr-kicker">{materialLabel[m.kind]}{pages ? ' · ' + plural(pages,'page','pages') : ''}{(typeof meta?.read === 'number' || typeof percent === 'number') && <span className="rdr-read tnum">{Math.max(meta?.read ?? 0,percent ?? 0)}% read</span>}</p>
           <h1 className="rdr-title">{m.title}</h1>
           <p className="rdr-by">{[meta?.by, meta?.year].filter(Boolean).join(' · ')}</p>
+          <Freshness id={m.id} />
           {m.status === 'processing' && <div className="rdr-proc">Reading · the rest appears here as it is read</div>}
           {figures.error && <p className="t-meta" role="alert">{figures.error.message}</p>}
         </header>}
+        <div className={summary ? 'm54-read' : undefined}>
+        {!i && summary}
         {sheet.fragments.map((f, index) => {
+          if (hidden(f)) {return fold(sheet.fragments,index);}
+          const prior = known.get(f.seg);
           const text = markedText(f, marks.byFragment.get(f.id));
           const Tag = f.role === 'heading' ? 'h2' : f.role === 'quote' ? 'blockquote' : f.role === 'code' ? 'pre' : 'p';
-          return <div key={f.id} className="rdr-b" data-mark={index === 0 ? 'p. ' + sheet.page : undefined}>
+          return <div key={f.id} className={prior !== undefined ? 'rdr-b rep' : 'rdr-b'} data-mark={index === 0 ? 'p. ' + sheet.page : undefined}>
             {!index && <span className="rdr-mark">p. {sheet.page}</span>}
             {f.role === 'table' || (/\$\$|\\\[/.test(f.text) && !marks.byFragment.has(f.id)) ? <Markdown text={f.text} />
               : <Tag data-fragment={f.id} style={{ whiteSpace:'pre-wrap', overflowWrap:'anywhere' }}>{text}</Tag>}
+            {prior && <small>Already in «{prior}»</small>}
           </div>;
         })}
+        </div>
         {scans.first === sheet.page ? scans.gap : m.unreadable_pages?.includes(sheet.page) && <p className="t-meta">SKAZ couldn’t read this page.</p>}
         {sheet.figures.map(f => <div className="rdr-b" key={f.id}><Suspense fallback={<p className="t-meta">Reading figure…</p>}>
           <Figure material={m} figure={f} clips={clips} />

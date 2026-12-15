@@ -6,6 +6,7 @@ import type { KbPage } from '../types';
 import { copy, dateLabel, kinds, pagePath, sections, useCatalog, useWindowRows, WIKI } from './data';
 import type { Kind, PageName, Stats } from './data';
 import { DeletePages } from './PageActions';
+import { NewTopic, Topics } from './Topics';
 
 const Reader = lazy(() => import('./Reader'));
 function PageForm({ close }: { close: () => void }) {
@@ -98,7 +99,7 @@ function SideList({ query, total }: { query: string; total?: number }) {
   const win = useWindowRows(feed.rows.length, 34);
   const finder = usePageActions(feed);
   return <div className="sd-list" id="wk-list" onScroll={win.scroll}>
-    <button type="button" className="sd-row" aria-current={!p.p || undefined} onClick={() => go('wiki')}><Icon name="table" />
+    <button type="button" className="sd-row" aria-current={(!p.p && !p.topics) || undefined} onClick={() => go('wiki')}><Icon name="table" />
       <span className="t">All pages</span><span className="n">{total ?? '—'}</span>
     </button>
     <div style={{ height: win.before }} />
@@ -114,26 +115,38 @@ function SideList({ query, total }: { query: string; total?: number }) {
   </div>;
 }
 
-function Index({ kind, select, stats, total }: {
-  kind?: Kind; select: (kind?: Kind) => void; stats?: Stats; total?: number;
-}) {
+type IndexProps = {kind?: Kind; select: (kind?: Kind) => void; stats?: Stats; total?: number};
+function Header({kind,select,stats,total}: IndexProps) {
+  const {p} = useRoute();
   const [creating, setCreating] = useState(false);
-  const feed = useCatalog(kind);
-  const win = useWindowRows(feed.rows.length, 66);
-  const finder = usePageActions(feed);
-  const pending = useMemo(() => new Set(stats?.pending), [stats]);
-  return <div className="pg" onScroll={win.scroll}><div className="pg-in">
+  return <>
     <header className="pg-head"><h1 className="pg-title">Wiki</h1>
       <div className="pg-meta"><span><b>{total ?? '—'}</b> page{total === 1 ? '' : 's'}</span>
         <span><b>{stats?.citations ?? '—'}</b> citation{stats?.citations === 1 ? '' : 's'}</span>
         <span><b>{stats?.disputed ?? '—'}</b> disputed claim{stats?.disputed === 1 ? '' : 's'}</span></div>
-      <div className="pg-actions"><button type="button" className="btn line sm" onClick={() => setCreating(true)}><Icon name="plus" />New page</button></div>
+      <div className="pg-actions">{p.topics ? <NewTopic/> :
+        <button type="button" className="btn line sm" onClick={() => setCreating(true)}><Icon name="plus" />New page</button>}</div>
     </header>
     <div className="pg-bar"><div className="tabs" role="tablist" aria-label="Kinds">
-      {[undefined, ...sections].map(k => <button type="button" key={k ?? 'all'} role="tab" onClick={() => select(k)} aria-selected={k === kind}>
-        {k ? kinds[k][2] : 'All'}<span className="n">{k ? stats?.counts[k] ?? 0 : total ?? '—'}</span>
+      <button type="button" role="tab" onClick={() => select()} aria-selected={!p.topics && !kind}>
+        All pages<span className="n">{total ?? '—'}</span>
+      </button>
+      <button type="button" role="tab" onClick={() => go('wiki',{topics:1})} aria-selected={!!p.topics}>Topics</button>
+      {sections.map(k => <button type="button" key={k} role="tab" onClick={() => select(k)} aria-selected={!p.topics && k === kind}>
+        {kinds[k][2]}<span className="n">{stats?.counts[k] ?? 0}</span>
       </button>)}
     </div></div>
+    {creating && <PageForm close={() => setCreating(false)} />}
+  </>;
+}
+
+function Index(props: IndexProps) {
+  const feed = useCatalog(props.kind);
+  const win = useWindowRows(feed.rows.length, 66);
+  const finder = usePageActions(feed);
+  const pending = useMemo(() => new Set(props.stats?.pending), [props.stats]);
+  return <div className="pg" onScroll={win.scroll}><div className="pg-in">
+    <Header {...props}/>
     <div className="tbl-wrap"><table className="tbl wk-index"><thead><tr>
       <th>Page</th><th>Kind</th><th>Sources</th><th className="num">Links</th><th>Updated</th><th>By</th>
     </tr></thead><tbody>
@@ -147,7 +160,6 @@ function Index({ kind, select, stats, total }: {
       {spacer(win.after)}
     </tbody></table></div>
     <Tail feed={feed} />{finder.overlays}
-    {creating && <PageForm close={() => setCreating(false)} />}
   </div></div>;
 }
 
@@ -171,6 +183,10 @@ export default function Wiki() {
       <SideList key={query} query={query} total={total} />
     </Side>
     {p.p ? <Suspense fallback={null}><Reader kind="wiki" id={p.p} seg={p.seg} onClose={() => go('wiki')} /></Suspense>
+      : p.topics ? <div className="pg" key={p.topic}><div className="pg-in">
+        <Header select={k => {setKind(k); go('wiki');}} stats={stats.data} total={total}/>
+        <Topics id={p.topic}/>
+      </div></div>
       : <Index key={kind ?? 'all'} kind={kind} select={setKind} stats={stats.data} total={total} />}
   </>;
 }

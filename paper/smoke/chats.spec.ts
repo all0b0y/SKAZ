@@ -143,8 +143,10 @@ test('actions on an answer, work trace, source, copy, edit and overview', async 
   await page.locator('.kb-cite[data-material]').first().click()
   await expect(page.locator('.kb-app')).toHaveAttribute('data-aside', 'open')
   await page.keyboard.press('Escape')
-  await answer.getByLabel('Open the wiki').click()
-  await expect(page.locator('.ch-head')).toHaveCount(0)
+  await answer.getByLabel('Save to wiki').click()
+  await page.getByRole('button', { name: /New page.*Compare these/ }).click()
+  await expect(answer.getByRole('link', { name: 'Compare these' })).toBeVisible()
+  await expect(page.locator('.ch-head')).toBeVisible()
 })
 
 test('selection in an answer pins the source to the message field', async ({ page }) => {

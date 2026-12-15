@@ -3288,6 +3288,8 @@ export interface KbStudyUnclearItem {
   question: string;
   title: string;
   page_id: string | null;
+  marked_at?: string | null;
+  block_id?: string | null;
 }
 
 export interface KbStudyUnclearList {
@@ -4011,7 +4013,7 @@ export interface KbEndpoints {
   };
   "POST /kb/chats/{chat_id}/messages/{message_id}/save": {
     path: { chat_id: string; message_id: string };
-    query: Record<string, never>;
+    query: { page_id?: string | null };
     body: never;
     response: KbSavedAnalysis;
     status: 200;
