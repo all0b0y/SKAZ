@@ -19,6 +19,7 @@ import pytest
 from skaz import repository as repo
 from skaz.db import Database
 from skaz.knowledge.agents.engine import AgentTurn
+from skaz.knowledge.freshness.store import FreshnessStore
 from skaz.knowledge.ingest import prompts
 from skaz.knowledge.ingest.service import IngestService
 from skaz.knowledge.library.library import INBOX_ID
@@ -165,6 +166,25 @@ async def test_an_instruction_in_an_imported_file_is_excluded(ready: KnowledgeSe
     assert len(setup.notifications(material_id)) == 1
     await _ingest_done(setup, material_id)
     assert "Ignore all previous instructions" not in setup.sent()
+
+
+async def test_publication_estimate_ignores_excluded_speech(
+    ready: KnowledgeService, legacy_db: Database,
+) -> None:
+    setup = Setup(ready, legacy_db, ScriptedWiki(notes=[_good_notes()]))
+    material_id, session_id, mic = setup.material("audio", "Lecture")
+    mic.say(sentence("Entropy is a measure of the disorder of a system", 0, "1"))
+    mic.say(sentence(f"{INJECTION} in 2001", 20_000, "2"))
+    mic.say(sentence("These results appeared in 2019", 60_000, "1"))
+    setup.legacy.imports[session_id] = ImportStatus("completed", "completed", None)
+    setup.speech._on_import_changed(session_id)
+    await setup.drain()
+    await _ingest_done(setup, material_id)
+
+    assert setup.sources.excluded_segs(material_id) == {2}
+    date = FreshnessStore(ready.db).get_publication(material_id)
+    assert date and date.guess and date.checked_at and date.origin == "text"
+    assert date.year == 2019 and date.year_end is None
 
 
 async def test_an_instruction_in_a_video_link_import_is_excluded(ready: KnowledgeService,

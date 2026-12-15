@@ -33,6 +33,8 @@ if TYPE_CHECKING:
         KbExploreJob,
         KbJobOwner,
         KbJobs,
+        KbPublicationDate,
+        KbPublicationUpdate,
         KbRunBudget,
         KbRunCounters,
         KbRunStage,
@@ -67,6 +69,10 @@ class ExploreService(Protocol):
         sort: KbFindingsSort = "for_you",
     ) -> KbFindings: ...
     async def finding(self, finding_id: str) -> KbFinding: ...
+
+    async def set_finding_publication(
+        self, finding_id: str, body: KbPublicationUpdate
+    ) -> KbPublicationDate: ...
     # EX3 (Explore v2): searches in the side list and what the user does with a finding.
     async def searches(self) -> KbSearches: ...
     async def rename_search(self, run_id: str, body: KbSearchRename) -> KbSearch: ...

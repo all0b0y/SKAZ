@@ -3,6 +3,7 @@ import { memo, useMemo } from 'react';
 import type { HTMLAttributes, MutableRefObject } from 'react';
 import { Icon, addMaterial, get, go, report, toast, useLook } from '../core';
 import type { useFinder } from '../core';
+import { Publication } from '../explore/Publication';
 import { Picker } from './Controls';
 import { modify } from './actions';
 import { STUDY_KIND, WIKI_KIND } from '../reference/core';
@@ -90,7 +91,8 @@ export function Inspector({item, onOpen}: {item: Material; onOpen: () => void}) 
     }} dangerouslySetInnerHTML={{__html: paneHTML({...present(item), id: item.id, step: item.step ? stageLabel(item) : ''})}}/>
     <dl className="m50p__dl">
       <div><dt>Kind</dt><dd>{kindOf(item)[1]} · {sizeOf(item)}</dd></div>
-      <div><dt>Source</dt><dd style={{overflowWrap: 'anywhere'}}>{[item.source, item.year].filter(Boolean).join(', ') || '—'}</dd></div>
+      <div><dt>Source</dt><dd style={{overflowWrap: 'anywhere'}}>{item.source || '—'}</dd></div>
+      <div><dt>Published</dt><dd><Publication materialId={item.id} year={item.year} title={item.title} createdAt={item.created_at}/></dd></div>
       <div><dt>Reading</dt><dd>{item.read === null ? 'Not opened' : <>
         <span className="m50p__bar"><i style={{width: item.read + '%'}}/></span>{item.read}%</>}</dd></div>
       <div><dt>Added</dt><dd>{added(item.created_at)}</dd></div>

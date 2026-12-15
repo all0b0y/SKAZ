@@ -24,6 +24,8 @@ class KbPublicationIndexQuery(KbContractRequest):
 class KbPublicationIndexBatch(BaseModel):
     checked: int
     next_id: str | None
+    found: int = 0
+    remaining: int = 0
 
 
 class KbLibraryDateQuery(KbContractRequest):

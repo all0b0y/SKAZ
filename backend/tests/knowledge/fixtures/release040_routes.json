@@ -170,6 +170,16 @@
     "query": []
   },
   {
+    "area": "explore",
+    "method": "PUT",
+    "path": "/kb/explore/findings/{finding_id}/publication",
+    "name": "set_finding_publication",
+    "body": "KbPublicationUpdate",
+    "response": "KbPublicationDate",
+    "example": {"year": 2024, "month": 2, "day": 29},
+    "query": []
+  },
+  {
     "area": "areas",
     "method": "GET",
     "path": "/kb/explore/map",
@@ -297,6 +307,16 @@
     "body": null,
     "response": "KbMaterialPublication",
     "example": null,
+    "query": []
+  },
+  {
+    "area": "freshness",
+    "method": "PUT",
+    "path": "/kb/materials/{material_id}/publication",
+    "name": "update_publication",
+    "body": "KbPublicationUpdate",
+    "response": "KbPublicationDate",
+    "example": { "year": 2024 },
     "query": []
   },
   {

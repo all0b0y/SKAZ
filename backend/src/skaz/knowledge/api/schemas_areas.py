@@ -140,6 +140,7 @@ class KbAreaMaterial(BaseModel):
     material_id: str
     title: str
     kind: MaterialKind
+    created_at: str = ""
     publication: KbPublicationDate
     wiki_pages: int
     #: EX3 (UX-15): concept pages this material gave the wiki — its tile's size on the last map level.

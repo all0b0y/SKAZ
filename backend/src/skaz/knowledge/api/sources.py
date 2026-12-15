@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated, cast
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from ..errors import KnowledgeError, NotFound
+from ..freshness.protocols import FreshnessService
 from ..library.library import INBOX_ID
+from ..logsafe import error_note
 from ..sources.intake import SourceRejected
 from ..sources.links import LinkInfo, classify_offline
 from ..sources.native_intake041 import MAX_IMAGE_BYTES
@@ -108,7 +111,19 @@ async def _summary(sources: SourceService, material_id: str) -> KbMaterialSummar
     return (await kb_call(material_summaries, sources.kb, [record]))[0]
 
 
-async def _added(sources: SourceService, result: IntakeResult) -> KbMaterialAdded:
+async def _catalogue_date(request: Request, result: IntakeResult) -> None:
+    if not result.lookup_publication:
+        return
+    try:
+        service = cast(FreshnessService, request.app.state.runtime.kb_freshness)
+        await service.publication(result.material_id)
+    except Exception as error:
+        # Catalogue unavailability cannot undo an already completed local import.
+        logging.getLogger(__name__).warning("Could not resolve publication at intake: %s", error_note(error))
+
+
+async def _added(request: Request, sources: SourceService, result: IntakeResult) -> KbMaterialAdded:
+    await _catalogue_date(request, result)
     return KbMaterialAdded(
         material=await _summary(sources, result.material_id),
         excluded_count=result.excluded_count,
@@ -185,7 +200,7 @@ async def add_text(payload: KbAddText, request: Request) -> KbMaterialAdded:
     sources = get_sources(request)
     result = await kb_call(sources.add_text, payload.text, payload.folder_id, payload.title,
                            to_wiki=payload.to_wiki)
-    return await _added(sources, result)
+    return await _added(request, sources, result)
 
 
 @router.post("/kb/materials/file", status_code=201)
@@ -205,7 +220,7 @@ async def add_file(payload: KbAddFile, request: Request, response: Response) -> 
     )
     if result.existing:
         response.status_code = 200
-    return await _added(sources, result)
+    return await _added(request, sources, result)
 
 
 async def _read_bounded_image_body(request: Request) -> bytes:
@@ -248,7 +263,7 @@ async def add_clipboard_image(
     )
     if result.existing:
         response.status_code = 200
-    return await _added(sources, result)
+    return await _added(request, sources, result)
 
 
 @router.post("/kb/materials/image-preview", response_class=Response)
@@ -313,7 +328,7 @@ async def add_link(payload: KbAddLink, request: Request, response: Response) -> 
             status_code=503,
             detail=f"SKAZ couldn't use the library folder: {error.strerror or error}.",
         ) from error
-    added = await _added(sources, result)
+    added = await _added(request, sources, result)
     if result.existing:
         response.status_code = 200
     if embedded is None:
@@ -365,6 +380,8 @@ async def add_web_page(
         ) from error
     if saved.existing:
         response.status_code = 200
+    elif saved.result:
+        await _catalogue_date(request, saved.result)
     wiki = cast(WikiService, request.app.state.runtime.kb_wiki)
     return await kb_call(material_view, sources.kb, saved.material_id, wiki)
 

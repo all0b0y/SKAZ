@@ -147,6 +147,7 @@ class IntakeResult:
     existing: bool = False
     #: A saved local PDF can supply visual pages even though text extraction found no fragments.
     saved_pdf_page_count: int | None = None
+    lookup_publication: bool = False
 
 
 @dataclass(frozen=True)
@@ -788,6 +789,8 @@ class SourceService:
                 "SKAZ added the material but couldn't finish it. "
                 "It's marked as failed; delete it and try again."
             ) from error
+        # Keep the date alongside the material even when wiki ingestion is disabled.
+        lookup_publication = self.record_publication(material_id, excluded, catalogues=True)
         if not prepared.failure:
             self._emit(SourceEvent("material_ready", material_id, to_wiki=to_wiki))
         return IntakeResult(
@@ -797,7 +800,21 @@ class SourceService:
             len(excluded),
             len(prepared.findings),
             prepared.failure,
+            lookup_publication=lookup_publication,
         )
+
+    def record_publication(
+        self, material_id: str, excluded: Sequence[ExcludedFragment], *, catalogues: bool,
+    ) -> bool:
+        from ..freshness.intake import record_import
+
+        try:
+            blocked = frozenset(item.seg for item in excluded)
+            return record_import(self.kb, material_id, blocked, catalogues=catalogues)
+        except Exception as error:
+            # The document is already on disk. Leave the pending entry for a later retry.
+            log.warning("Could not index publication at intake: %s", error_note(error))
+            return False
 
     def _rollback_material(self, material_id: str, directory: Path) -> None:
         with contextlib.suppress(OSError, KnowledgeError), self.kb.writing():

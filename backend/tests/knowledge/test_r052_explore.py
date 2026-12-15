@@ -37,6 +37,8 @@ async def test_graph_counts_all_undated_materials_on_every_page(
                       html=f'<html><head><meta name="date" content="{year}-01-05"></head></html>')
     for title in ("Undated", "Unknown"):
         _add_material(kb, title=title, kind="text")
+    # The fixture writes its original HTML after import. Browsing reads only saved dates.
+    await kb_client.post("/kb/materials/publication-index", json={})
     url = "/kb/materials/by-publication"
     query = {"dates": {"unknown": "separate"}, "limit": 1}
     first = (await kb_client.post(url, json=query)).json()

@@ -37,6 +37,8 @@ async def test_date_catalog_bounds_preparation_and_can_reach_every_unknown(
     assert (await kb_client.post("/kb/materials/publication-index", json={})).json() == {
         "checked": 0,
         "next_id": None,
+        "found": 0,
+        "remaining": 0,
     }
 
     async def page(bucket: str, **cursor: str | int | bool) -> Any:

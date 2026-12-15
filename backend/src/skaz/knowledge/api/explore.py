@@ -27,7 +27,7 @@ from .schemas_explore import (
     KbSearchPlanRequest,
     KbSearchRename,
 )
-from .schemas_explore_common import KbAcknowledged, KbContinue, KbJobs
+from .schemas_explore_common import KbAcknowledged, KbContinue, KbJobs, KbPublicationDate, KbPublicationUpdate
 
 router = APIRouter(prefix="/kb", tags=["kb-explore"], route_class=ContractRoute, responses=ERROR_RESPONSES)
 
@@ -106,6 +106,13 @@ async def findings(
 @router.get("/explore/findings/{finding_id}", response_model=KbFinding)
 async def finding(finding_id: EntityPath, service: ServiceDep) -> KbFinding:
     return await service.finding(finding_id)
+
+
+@router.put("/explore/findings/{finding_id}/publication", response_model=KbPublicationDate)
+async def set_finding_publication(
+    finding_id: EntityPath, body: KbPublicationUpdate, service: ServiceDep
+) -> KbPublicationDate:
+    return await service.set_finding_publication(finding_id, body)
 
 
 # -- EX2: "Will search" plan and the funnel on view ----------------------------------------------------

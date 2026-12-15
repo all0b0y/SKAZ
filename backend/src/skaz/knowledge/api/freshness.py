@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Path, Request
 
 from ..freshness.protocols import FreshnessService
 from .contract_routes import ERROR_RESPONSES, ContractRoute, service_for
-from .schemas_explore_common import KbContinue
+from .schemas_explore_common import KbContinue, KbPublicationDate, KbPublicationUpdate
 from .schemas_freshness import (
     KbDatedMaterials,
     KbLibraryDateQuery,
@@ -32,7 +32,14 @@ EntityPath = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[a-zA-
 
 @router.get("/materials/{material_id}/publication", response_model=KbMaterialPublication)
 async def publication(material_id: EntityPath, service: ServiceDep) -> KbMaterialPublication:
-    return await service.publication(material_id)
+    return await service.publication(material_id, local_only=True)
+
+
+@router.put("/materials/{material_id}/publication", response_model=KbPublicationDate)
+async def update_publication(
+    material_id: EntityPath, body: KbPublicationUpdate, service: ServiceDep,
+) -> KbPublicationDate:
+    return await service.update_publication(material_id, body)
 
 
 @router.post("/materials/by-publication", response_model=KbDatedMaterials)

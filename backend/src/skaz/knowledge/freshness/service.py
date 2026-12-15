@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, cast
+from weakref import WeakValueDictionary
 
 from ...native_io import disk_call
 from ..api.contract_routes import ContractFailure
@@ -20,6 +21,7 @@ from ..api.schemas_explore_common import (
     KbContinue,
     KbExploreJob,
     KbPublicationDate,
+    KbPublicationUpdate,
     KbRunBudget,
     KbRunCounters,
     KbStopReason,
@@ -42,20 +44,19 @@ from ..explore.protocols import JobStore
 from ..maintenance.protocols import FreshnessMarkReader, FreshnessMarkWriter
 from ..markdown.source import MaterialKind
 from ..repeats.protocols import RepeatSummaries
-from ..science.protocols import ScienceClient, ScienceStop
+from ..science.protocols import ScienceClient, ScienceConsentRequired, ScienceStop
 from ..service import KnowledgeService
 from ..sources.fetch import SafeFetcher
+from ..sources.guard.visibility import ExclusionsUnreadable, excluded_segs
 from ..store.database import MAX_DB_INT
 from ..store.records import MaterialRecord
 from .dates import (
     UNKNOWN_PUBLICATION,
     extract_local_publication,
     extract_science_ref,
-    publication_in_window,
-    publication_sort_key,
 )
 from .links import RawLinkProbe, evaluate_observation, material_check_url, probe_link
-from .store import FreshnessStore, LinkCheckScope, LinkTarget
+from .store import RECHECK_AFTER, FreshnessStore, LinkCheckScope, LinkTarget, PublicationRow
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,7 @@ def _parse_cursor(cursor: str | None) -> int:
     if cursor is None:
         return 0
     text = cursor.strip()
-    if not text.isdigit():
+    if len(text) > 19 or not text.isascii() or not text.isdigit():
         raise NameRejected("Invalid pagination cursor.")
     value = int(text)
     if value < 0 or value > MAX_DB_INT:
@@ -124,6 +125,7 @@ class FreshnessService:
         #: The one background worker per running check, and the lock its transitions share (R2-03/04/06).
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._date_checks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._closing = False
 
     @property
@@ -199,6 +201,13 @@ class FreshnessService:
         except KnowledgeError:
             return None
 
+    def _visible_fragments(self, mid: str) -> list[str]:
+        try:
+            hidden = excluded_segs(self._kb, mid)
+        except ExclusionsUnreadable:
+            return []
+        return self._store.first_fragments(mid, excluded=hidden)
+
     def dates(self, material_ids: Sequence[str]) -> Mapping[str, KbPublicationDate]:
         """Blocking ``PublicationDates`` implementation; callers run it through ``disk_call``."""
         ids = list(dict.fromkeys(material_ids))
@@ -209,14 +218,14 @@ class FreshnessService:
         root = self._root_or_none()
         for mid in ids:
             cached = stored.get(mid)
-            if cached is not None and cached.precision != "unknown":
+            if cached is not None:
                 result[mid] = cached
                 continue
             record = self._kb.material_repo.get(mid)
             if record is None:
                 result[mid] = cached or UNKNOWN_PUBLICATION
                 continue
-            local_pub = extract_local_publication(record, root)
+            local_pub = extract_local_publication(record, root, self._visible_fragments(mid))
             if local_pub.precision != "unknown":
                 self._store.save_publication(mid, local_pub)
                 result[mid] = local_pub
@@ -230,70 +239,60 @@ class FreshnessService:
         """Blocking: the latest "Check links" answer for one material, "couldn't check" included (B6)."""
         return self._store.latest_observation(material_id)
 
-    async def publication(self, material_id: str) -> KbMaterialPublication:
+    async def publication(self, material_id: str, *, local_only: bool = False) -> KbMaterialPublication:
         await disk_call(self._ensure_ready)
         record = await disk_call(self._kb.material_repo.get, material_id)
         if record is None:
             raise NotFound("This material wasn't found.")
-        pub = await self._resolve_publication(record)
+        if local_only:
+            pub = (await disk_call(self.dates, [material_id]))[material_id]
+        else:
+            saved = await self._resolve_publication(record.id)
+            pub = saved or await disk_call(self._store.get_publication, material_id) or UNKNOWN_PUBLICATION
         return KbMaterialPublication(material_id=material_id, publication=pub)
 
+    async def update_publication(self, material_id: str, body: KbPublicationUpdate) -> KbPublicationDate:
+        def update() -> KbPublicationDate:
+            with self._kb.writing():
+                self._ensure_ready()
+                value = body.publication()
+                if not self._store.save_publication(material_id, value):
+                    raise NotFound("This material wasn't found.")
+                return value
+
+        return await disk_call(update)
+
     async def prepare_index(self, body: KbPublicationIndexQuery) -> KbPublicationIndexBatch:
-        """Only on an explicit date filter: an interruptible batch with no material payload."""
+        """Explicit Find dates action. Cursor and totals cover only eligible materials."""
         await disk_call(self._ensure_ready)
-        rows = await disk_call(self._store.pending_publications, body.after_id, body.limit + 1)
-        for mid, token in rows[:body.limit]:
-            record = await disk_call(self._kb.material_repo.get, mid)
-            if record is not None:
-                pub = await self._publication_value(record)
-                await disk_call(self._store.save_publication, mid, pub, token=token)
-        return KbPublicationIndexBatch(checked=min(len(rows), body.limit),
-                                       next_id=rows[body.limit-1][0] if len(rows) > body.limit else None)
+        rows, remaining = await disk_call(
+            self._store.publication_batch, body.after_id, body.limit, self._clock(),
+        )
+        found = 0
+        for mid, token in rows:
+            pub = await self._resolve_publication(mid, token)
+            if pub and pub.year is not None:
+                found += 1
+        return KbPublicationIndexBatch(
+            checked=len(rows), next_id=rows[-1][0] if remaining else None, found=found, remaining=remaining,
+        )
 
     async def filter_dates(self, body: KbLibraryDateQuery) -> KbDatedMaterials:
-        await disk_call(self._ensure_ready)
-        offset = _parse_cursor(body.cursor)
-        records = await disk_call(self._kb.material_repo.list_all, folder_id=body.folder_id)
+        """Opening Explore reads a single page of the local index. It never starts discovery."""
+        def read() -> KbDatedMaterials:
+            with self._kb.writing():
+                self._ensure_ready()
+                offset = _parse_cursor(body.cursor)
+                known, unknown, count, more = self._store.publication_page(body, offset)
+                extra = self._load_material_enrichment([row.id for row in (*known, *unknown)])
+                return KbDatedMaterials(
+                    unknown_count=count,
+                    materials=[self._to_area_material(row, extra) for row in known],
+                    unknown_date=[self._to_area_material(row, extra) for row in unknown],
+                    next_cursor=str(offset + body.limit) if more else None,
+                )
 
-        pubs_by_id: dict[str, KbPublicationDate] = {}
-        for record in records:
-            pubs_by_id[record.id] = await self._resolve_publication(record)
-
-        dated_matches: list[tuple[MaterialRecord, KbPublicationDate]] = []
-        unknown_matches: list[tuple[MaterialRecord, KbPublicationDate]] = []
-
-        for record in records:
-            pub = pubs_by_id[record.id]
-            if pub.precision == "unknown":
-                unknown_matches.append((record, pub))
-            elif publication_in_window(pub, body.dates):
-                dated_matches.append((record, pub))
-
-        dated_matches.sort(
-            key=lambda item: publication_sort_key(item[1], item[0].created_at),
-            reverse=True,
-        )
-        unknown_matches.sort(key=lambda item: (item[0].created_at, item[0].id), reverse=True)
-
-        page_slice = dated_matches[offset : offset + body.limit]
-        next_cursor = (
-            str(offset + body.limit) if (offset + body.limit) < len(dated_matches) else None
-        )
-        unknown_slice = unknown_matches[:MAX_PAGE_LIST] if body.dates.unknown == "separate" else []
-
-        all_ids = [r.id for r, _ in page_slice] + [r.id for r, _ in unknown_slice]
-        enrichment = await disk_call(self._load_material_enrichment, all_ids)
-
-        return KbDatedMaterials(
-            unknown_count=len(unknown_matches),
-            materials=[
-                self._to_area_material(record, pub, enrichment) for record, pub in page_slice
-            ],
-            unknown_date=[
-                self._to_area_material(record, pub, enrichment) for record, pub in unknown_slice
-            ],
-            next_cursor=next_cursor,
-        )
+        return await disk_call(read)
 
     async def check_links(self, body: KbLinkCheckStart) -> KbLinkCheck:
         """Stores the job and its scope, starts ONE tracked background worker and answers at once with the
@@ -402,38 +401,60 @@ class FreshnessService:
                     if job.state in ("running", "queued"):
                         await disk_call(self._checkpoint_and_stop, check_id, scope, "app_exit")
 
-    async def _resolve_publication(self, record: MaterialRecord) -> KbPublicationDate:
-        cached = await disk_call(self._store.get_publication, record.id)
-        if cached is not None and cached.precision != "unknown":
-            return cached
-        result = await self._lookup_publication(record)
-        if result.precision != 'unknown' or self._resolved_science is None:
-            await disk_call(self._store.save_publication, record.id, result)
-        return result
+    async def _resolve_publication(self, mid: str, expected: str | None = None) -> KbPublicationDate | None:
+        # An import and a Find dates batch can target the same source. Share just that
+        # source's lock and release it as soon as there are no more waiters.
+        async with self._date_checks.setdefault(mid, asyncio.Lock()):
+            token = await disk_call(self._store.publication_token, mid)
+            if token is None or (expected is not None and token != expected):
+                return None
+            cached = await disk_call(self._store.get_publication, mid)
+            if cached is not None and (
+                cached.origin == "user" or (cached.year is not None and not cached.guess)
+                or (cached.checked_at is not None and self._clock() - cached.checked_at < RECHECK_AFTER)
+            ):
+                return None
+            source = await disk_call(self._publication_source, mid, token)
+            if source is None:
+                return None
+            result, checked = await self._lookup_publication(*source)
+            if cached and cached.guess and result.year is None:
+                result = cached
+            if checked:
+                result = result.model_copy(update={"checked_at": self._clock()})
+            if await disk_call(self._store.save_publication, mid, result, token=token, keep_user=True):
+                return result
+            return None
 
-    async def _publication_value(self, record: MaterialRecord) -> KbPublicationDate:
-        cached = await disk_call(self._store.get_publication, record.id)
-        return (
-            cached
-            if cached is not None and cached.precision != "unknown"
-            else await self._lookup_publication(record)
-        )
+    def _publication_source(
+        self, mid: str, token: str,
+    ) -> tuple[MaterialRecord, Path | None, list[str]] | None:
+        with self._kb.writing():
+            record = self._kb.material_repo.get(mid)
+            if record is None or self._store.publication_token(mid) != token:
+                return None
+            return record, self._root_or_none(), self._visible_fragments(mid)
 
-    async def _lookup_publication(self, record: MaterialRecord) -> KbPublicationDate:
-        root = await disk_call(self._root_or_none)
+    async def _lookup_publication(
+        self, record: MaterialRecord, root: Path | None, fragments: list[str],
+    ) -> tuple[KbPublicationDate, bool]:
         science = self._resolved_science
+        checked = True
         if science is not None:
-            fragments = await disk_call(self._store.first_fragments, record.id)
             ref = await disk_call(extract_science_ref, record, root, fragments)
             if ref.doi is not None or ref.arxiv_id is not None:
                 try:
                     resolved = await science.publication(ref)
+                except ScienceConsentRequired:
+                    # With consent off there was no check to put on a 30-day cooldown.
+                    checked = False
                 except ScienceStop:
-                    resolved = UNKNOWN_PUBLICATION
-                if resolved.precision != "unknown":
-                    return resolved
+                    pass
+                else:
+                    if resolved.precision != "unknown":
+                        return resolved, True
 
-        return await disk_call(extract_local_publication, record, root)
+        return await disk_call(extract_local_publication, record, root, fragments), checked
 
     def _load_material_enrichment(
         self, material_ids: Sequence[str]
@@ -465,8 +486,7 @@ class FreshnessService:
 
     @staticmethod
     def _to_area_material(
-        record: MaterialRecord,
-        publication: KbPublicationDate,
+        record: PublicationRow,
         enrichment: tuple[
             dict[str, int],
             Mapping[str, KbReadMarkValue],
@@ -480,7 +500,8 @@ class FreshnessService:
             material_id=record.id,
             title=record.title,
             kind=cast(MaterialKind, record.kind),
-            publication=publication,
+            created_at=record.created_at,
+            publication=record.publication,
             wiki_pages=wiki_counts.get(record.id, 0),
             read_mark=read_marks.get(record.id),
             repeat_status=rep.status if rep is not None else "not_checked",

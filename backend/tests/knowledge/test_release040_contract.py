@@ -124,8 +124,9 @@ def test_schema_append_is_idempotent_and_preserves_existing_database(existing: b
     apply_schemas(connection)
     versions = applied_versions(connection)
     # EX2 step 0: areas v2 (own topics), EX3 S4: areas v3 (why a topic has no OpenAlex label);
-    # explore is at v2; the other 0.4.0 modules are at v1.
-    expected = {"areas": 3, "explore": 2}
+    # Explore v3 indexes publication corrections across searches.
+    expected = {"areas": 3, "explore": 3, "freshness": 2}
+    assert connection.execute("PRAGMA index_info(explore_findings_work)").fetchone()[2] == "work_id"
     assert all(versions[area] == expected.get(area, 1) for area in AREAS)
     if existing:
         assert connection.execute("SELECT value FROM settings WHERE key='c0_sentinel'").fetchone() == (
@@ -145,6 +146,17 @@ def test_schema_append_is_idempotent_and_preserves_existing_database(existing: b
             "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
         ).fetchone()
     connection.close()
+
+
+def test_publication_correction_index_upgrades_v2_and_retries_an_interrupted_upgrade() -> None:
+    with sqlite3.connect(":memory:") as db:
+        apply_schemas(db)
+        db.execute("DROP INDEX explore_findings_work")
+        for _ in range(2):
+            db.execute("UPDATE schema_versions SET version=2 WHERE name='explore'")
+            apply_schemas(db)
+            assert applied_versions(db)["explore"] == 3
+            assert db.execute("PRAGMA index_info(explore_findings_work)").fetchone()[2] == "work_id"
 
 
 def test_checkpoint_work_is_unique_and_read_marks_are_one_per_target() -> None:

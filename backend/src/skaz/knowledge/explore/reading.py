@@ -19,6 +19,7 @@ from ..api.schemas_explore import (
 from ..api.schemas_science import KbScienceText
 from ..chats.model import MessageInput
 from ..errors import KnowledgeError
+from ..freshness.store import FreshnessStore
 from ..library.library import INBOX_ID
 from ..markdown.source import Origin
 from ..science.protocols import (
@@ -248,7 +249,11 @@ class ReadingDesk:
                 raise KnowledgeError(prepared.failure)
             result = await self.sources.add_prepared(prepared, folder_id, to_wiki=to_wiki)
             material_id = result.material_id
-        await disk_call(self.store.set_material, finding.id, material_id)
+        publication = await disk_call(self.store.set_material, finding.id, material_id)
+        if publication is not None:
+            await disk_call(
+                FreshnessStore(self.kb.db).save_publication, material_id, publication, keep_user=True
+            )
         await disk_call(self.store.update_details, finding.id, {
             "imported_content": content, "text_available": content, "importing": False,
         })

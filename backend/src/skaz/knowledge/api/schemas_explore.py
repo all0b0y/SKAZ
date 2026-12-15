@@ -17,6 +17,7 @@ from .schemas_explore_common import (
     KbExplorePageRef,
     KbJobs,  # noqa: F401 (the manifest finds each route's response model here)
     KbMaterialRef,
+    KbPublicationDate,  # noqa: F401 (route response for the contract manifest)
     KbReadMarkValue,
 )
 from .schemas_science import SCIENCE_TOPIC_CHARS, KbScienceWork

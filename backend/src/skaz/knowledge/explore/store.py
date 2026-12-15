@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..api.schemas_explore import KbFindingOrigin
+from ..api.schemas_explore_common import KbPublicationDate
+from ..errors import NotFound
 from ..ids import new_id, utc_now_ms
 from ..store.database import KnowledgeDatabase
 
@@ -268,7 +270,21 @@ class ExploreStore:
     ) -> str:
         """One finding per work and run; a second add of the same work returns the first one."""
         finding_id = new_id("finding")
+        created_at = utc_now_ms()
         with self.db.write() as connection:
+            # The search has already consulted the catalogue. Keep that result, even if
+            # undated, unless another search recorded an explicit user correction.
+            work = details.get("work")
+            if work and work.get("publication"):
+                saved = connection.execute(
+                    "SELECT json_extract(details_json,'$.work.publication') FROM explore_findings"
+                    " WHERE work_id=? AND json_extract(details_json,'$.work.publication.origin')='user'"
+                    " LIMIT 1",
+                    (work_id,),
+                ).fetchone()
+                publication = json.loads(saved[0]) if saved else dict(work["publication"])
+                publication["checked_at"] = publication.get("checked_at") or created_at
+                details = {**details, "work": {**work, "publication": publication}}
             connection.execute(
                 "INSERT OR IGNORE INTO explore_findings(id, run_id, task_id, area_id, work_id, channel,"
                 " label,"
@@ -284,7 +300,7 @@ class ExploreStore:
                     reason,
                     json.dumps(list(theses), ensure_ascii=False),
                     json.dumps(dict(details), ensure_ascii=False),
-                    utc_now_ms(),
+                    created_at,
                 ),
             )
             row = connection.execute(
@@ -368,11 +384,33 @@ class ExploreStore:
             ).fetchall()
         return {str(row[0]): int(row[1]) for row in rows}
 
-    def set_material(self, finding_id: str, material_id: str) -> None:
+    def set_finding_publication(self, finding_id: str, publication: KbPublicationDate) -> bool:
+        """Apply an edit across searches. After import, the material owns the date."""
         with self.db.write() as connection:
+            row = connection.execute(
+                "SELECT work_id FROM explore_findings WHERE id=?", (finding_id,)
+            ).fetchone()
+            if row is None:
+                raise NotFound("This finding wasn't found.")
+            if connection.execute(
+                "SELECT 1 FROM explore_findings WHERE work_id=? AND material_id IS NOT NULL", (row[0],)
+            ).fetchone():
+                return False
             connection.execute(
-                "UPDATE explore_findings SET material_id = ? WHERE id = ?", (material_id, finding_id)
+                "UPDATE explore_findings SET details_json=json_set(details_json,'$.work.publication',"
+                " json(?)) WHERE work_id=?",
+                (publication.model_dump_json(), row[0]),
             )
+            return True
+
+    def set_material(self, finding_id: str, material_id: str) -> KbPublicationDate | None:
+        """Return the latest date, including any correction made while downloading the paper."""
+        with self.db.write() as connection:
+            row = connection.execute(
+                "UPDATE explore_findings SET material_id = ? WHERE id = ?"
+                " RETURNING json_extract(details_json,'$.work.publication')", (material_id, finding_id)
+            ).fetchone()
+            return KbPublicationDate.model_validate_json(row[0]) if row and row[0] else None
 
     def update_details(self, finding_id: str, changes: Mapping[str, Any]) -> None:
         with self.db.write() as connection:
@@ -381,7 +419,11 @@ class ExploreStore:
             ).fetchone()
             if row is None:
                 return
-            details = {**json.loads(row[0]), **changes}
+            current = json.loads(row[0])
+            details = {**current, **changes}
+            if "work" in changes and current.get("work", {}).get("publication", {}).get("origin") == "user":
+                # A delayed access check may hold an older work snapshot.
+                details["work"] = {**changes["work"], "publication": current["work"]["publication"]}
             connection.execute(
                 "UPDATE explore_findings SET details_json = ? WHERE id = ?",
                 (json.dumps(details, ensure_ascii=False), finding_id),

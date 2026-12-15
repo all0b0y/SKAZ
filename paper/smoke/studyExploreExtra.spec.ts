@@ -169,7 +169,7 @@ test('quiz multiline draft survives navigation and skipped answers can be discus
 test('Explore opens a ring with Space, copies a range, gates bulk Add and undoes bulk dismissal', async ({page, app}) => {
   const copied = await captureCopy(app);
   await open(page, 'explore');
-  await page.locator('.rd-find').first().press('Space');
+  await page.locator('.x54-c circle.find').first().press('Space');
   await expect(page.locator('.x-row.is-open')).toContainText('Observing Blue light');
   // Capture the renderer intent, never launch the OS browser or follow the fixture DOI.
   await page.evaluate(() => {
@@ -268,7 +268,7 @@ test('offline Explore consent, retry, checkpoint continuation and deduplicated b
       if (method === 'GET' && path === '/kb/materials/offline-receipt') {
         return {ok:false,status:404,detail:'Offline receipt no longer available'};
       }
-      if (path === '/kb/materials/by-publication') {return {...success,data:{materials:[]}};}
+      if (path === '/kb/materials/by-publication') {return {...success,data:{materials:[],unknown_date:[],unknown_count:0,next_cursor:null}};}
       if (path === '/kb/paper/notifications') {return {...success,data:{items:[],cursor:0,unread:0,requires_action:0}};}
       return {ok:false,status:404,detail:'Outside the offline Explore fixture'};
     });

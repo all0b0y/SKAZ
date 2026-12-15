@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 NAME = 'library_access'
-VERSION = 4
+VERSION = 5
 
 _SECTION_INDEXES = """
 CREATE INDEX IF NOT EXISTS wiki_section_title ON pages(kind,title COLLATE NOCASE,id);
@@ -29,7 +29,37 @@ CREATE TRIGGER IF NOT EXISTS publication_changed AFTER UPDATE OF stamp ON materi
 CREATE TRIGGER IF NOT EXISTS publication_gone AFTER DELETE ON materials BEGIN
  DELETE FROM material_publications WHERE material_id=old.id; END;
 """
-UPGRADES = {2: _SECTION_INDEXES, 3: _FOLDER_ORDER, 4: _DATE_QUEUE}
+_DATE_EDITS = """
+-- The material index can be rebuilt from scratch or switched to another library.
+-- Only explicit user choices survive this, keyed by the library they belong to.
+CREATE TABLE IF NOT EXISTS publication_overrides(
+ library_id TEXT NOT NULL, material_id TEXT NOT NULL, year INTEGER, month INTEGER,
+ publication_date TEXT, precision TEXT NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(library_id, material_id)
+) WITHOUT ROWID;
+DROP TRIGGER IF EXISTS publication_new;
+DROP TRIGGER IF EXISTS publication_changed;
+DROP TRIGGER IF EXISTS publication_gone;
+CREATE TRIGGER publication_new AFTER INSERT ON materials BEGIN
+ INSERT OR REPLACE INTO material_publications
+   (material_id,year,month,publication_date,precision,origin,updated_at,checked_at)
+ SELECT p.material_id,p.year,p.month,p.publication_date,p.precision,'user',p.updated_at,p.updated_at
+ FROM publication_overrides p JOIN library_state s ON p.library_id=s.library_id
+ WHERE p.material_id=new.id;
+ INSERT OR REPLACE INTO publication_pending VALUES(new.id,hex(randomblob(16)));
+END;
+CREATE TRIGGER publication_changed AFTER UPDATE OF stamp ON material_access
+ WHEN old.stamp IS NOT NULL AND old.stamp IS NOT new.stamp BEGIN
+ DELETE FROM material_publications WHERE material_id=new.id AND origin<>'user';
+ INSERT OR REPLACE INTO publication_pending VALUES(new.id,hex(randomblob(16)));
+END;
+CREATE TRIGGER publication_gone AFTER DELETE ON materials BEGIN
+ DELETE FROM material_publications WHERE material_id=old.id;
+END;
+-- Previously completed unknowns can be retried after the cooldown.
+INSERT OR IGNORE INTO publication_pending SELECT id,hex(randomblob(16)) FROM materials;
+"""
+UPGRADES = {2: _SECTION_INDEXES, 3: _FOLDER_ORDER, 4: _DATE_QUEUE, 5: _DATE_EDITS}
 
 # One transaction: an interrupted upgrade leaves either the v5 FTS table or the complete new one.
 # Keep the indexed source row IDs intact. No original file, citation, chat or wiki is rewritten.
@@ -91,4 +121,5 @@ COMMIT;
     + _SECTION_INDEXES
     + _FOLDER_ORDER
     + _DATE_QUEUE
+    + _DATE_EDITS
 )

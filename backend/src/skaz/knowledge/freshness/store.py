@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -14,12 +14,13 @@ from ..api.schemas_explore_common import (
     KbCheckpoint,
     KbPublicationDate,
 )
-from ..api.schemas_freshness import KbLinkObservation
+from ..api.schemas_freshness import KbLibraryDateQuery, KbLinkObservation
 from ..ids import utc_now
 from ..store.database import KnowledgeDatabase
 
 KbPublicationPrecision = Literal["day", "month", "year", "unknown"]
-KbPublicationOrigin = Literal["openalex", "arxiv", "crossref", "page", "unknown"]
+KbPublicationOrigin = Literal["openalex", "arxiv", "crossref", "page", "unknown", "file", "text", "user"]
+RECHECK_AFTER = timedelta(days=30)
 KbLinkOutcome = Literal["ok", "suspected_gone", "confirmed_gone", "could_not_check"]
 
 
@@ -45,6 +46,15 @@ def _format_iso_datetime(value: datetime | None) -> str | None:
         return None
     utc_dt = value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
     return utc_dt.isoformat().replace("+00:00", "Z")
+
+
+@dataclass(frozen=True, slots=True)
+class PublicationRow:
+    id: str
+    title: str
+    kind: str
+    created_at: str
+    publication: KbPublicationDate
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +90,8 @@ class FreshnessStore:
             for chunk in _chunks(ids):
                 marks = ",".join("?" * len(chunk))
                 rows = conn.execute(
-                    f"SELECT material_id, year, publication_date, month, precision, origin, evidence_url "
+                    f"SELECT material_id, year, publication_date, month, precision, origin, evidence_url, "
+                    f"checked_at, guess, year_end "
                     f"FROM material_publications WHERE material_id IN ({marks})",
                     tuple(chunk),
                 ).fetchall()
@@ -89,30 +100,47 @@ class FreshnessStore:
         return result
 
     def pending_publications(self, after_id: str | None, limit: int) -> list[tuple[str, str]]:
+        return self.publication_batch(after_id, limit, datetime.now(UTC))[0]
+
+    def publication_token(self, material_id: str) -> str | None:
         with self._db.read() as conn:
-            return [
-                (r[0], r[1])
-                for r in conn.execute(
-                    "SELECT id,token FROM publication_pending WHERE id>? ORDER BY id LIMIT ?",
-                    (after_id or "", limit),
-                )
-            ]
+            row = conn.execute("SELECT token FROM publication_pending WHERE id=?", (material_id,)).fetchone()
+        return str(row[0]) if row else None
+
+    def publication_batch(
+        self, after_id: str | None, limit: int, now: datetime,
+    ) -> tuple[list[tuple[str, str]], int]:
+        with self._db.read() as conn:
+            rows = conn.execute(
+                "SELECT q.id,q.token,count(*) OVER () FROM publication_pending q "
+                "LEFT JOIN material_publications p ON p.material_id=q.id "
+                "WHERE q.id>? AND (p.material_id IS NULL OR (p.origin <> 'user' "
+                "AND (p.precision='unknown' OR p.guess=1) "
+                "AND (p.checked_at IS NULL OR julianday(p.checked_at)<=julianday(?)))) "
+                "ORDER BY q.id LIMIT ?",
+                (after_id or "", _format_iso_datetime(now - RECHECK_AFTER), limit),
+            ).fetchall()
+        return [(r[0], r[1]) for r in rows], rows[0][2] - len(rows) if rows else 0
 
     def save_publication(
-        self, material_id: str, publication: KbPublicationDate, *, token: str | None = None
-    ) -> None:
+        self, material_id: str, publication: KbPublicationDate, *, token: str | None = None,
+        keep_user: bool = False,
+    ) -> bool:
         pub_date = publication.date.isoformat() if publication.date is not None else None
         now = utc_now()
+        checked = _format_iso_datetime(publication.checked_at)
         with self._db.write() as conn:
-            # An edited or replaced source gets a new token while a lookup is in flight.
+            if not conn.execute("SELECT 1 FROM materials WHERE id=?", (material_id,)).fetchone():
+                return False
+            # An edited, deleted or replaced source gets a new token during a lookup.
             if token is not None and not conn.execute(
-                'DELETE FROM publication_pending WHERE id=? AND token=?', (material_id, token)
-            ).rowcount:
-                return
-            conn.execute(
+                "SELECT 1 FROM publication_pending WHERE id=? AND token=?", (material_id, token)
+            ).fetchone():
+                return False
+            changed = conn.execute(
                 "INSERT INTO material_publications ("
-                "material_id, year, publication_date, month, precision, origin, evidence_url, updated_at"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "material_id,year,publication_date,month,precision,origin,evidence_url,updated_at,"
+                "checked_at,guess,year_end) VALUES (?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(material_id) DO UPDATE SET "
                 "year = excluded.year, "
                 "publication_date = excluded.publication_date, "
@@ -120,7 +148,11 @@ class FreshnessStore:
                 "precision = excluded.precision, "
                 "origin = excluded.origin, "
                 "evidence_url = excluded.evidence_url, "
-                "updated_at = excluded.updated_at",
+                "updated_at = excluded.updated_at, checked_at = excluded.checked_at, "
+                "guess = excluded.guess, year_end = excluded.year_end "
+                "WHERE (material_publications.origin <> 'user' OR (excluded.origin='user' AND NOT ?)) "
+                "AND (excluded.origin='user' OR material_publications.year IS NULL "
+                "OR (excluded.year IS NOT NULL AND (NOT excluded.guess OR material_publications.guess)))",
                 (
                     material_id,
                     publication.year,
@@ -130,8 +162,72 @@ class FreshnessStore:
                     publication.origin,
                     publication.evidence_url,
                     now,
+                    checked,
+                    publication.guess,
+                    publication.year_end,
+                    keep_user,
                 ),
             )
+            if not changed.rowcount:
+                return False
+            if publication.origin == "user":
+                conn.execute(
+                    "INSERT OR REPLACE INTO publication_overrides "
+                    "SELECT library_id,?,?,?,?,?,? FROM library_state WHERE id=1",
+                    (material_id, publication.year, publication.month, pub_date,
+                     publication.precision, checked or now),
+                )
+            if publication.origin != "user" and (publication.precision == "unknown" or publication.guess):
+                conn.execute("INSERT OR REPLACE INTO publication_pending VALUES(?,hex(randomblob(16)))",
+                             (material_id,))
+            else:
+                conn.execute("DELETE FROM publication_pending WHERE id=?", (material_id,))
+            return True
+
+    def publication_page(
+        self, query: KbLibraryDateQuery, offset: int,
+    ) -> tuple[list[PublicationRow], list[PublicationRow], int, bool]:
+        """Page both shelves with one cursor. Only the visible rows need material data."""
+        scope = "FROM materials m LEFT JOIN material_publications p ON p.material_id=m.id WHERE "
+        values: tuple[str, ...] = ()
+        if query.folder_id is not None:
+            scope += "m.folder_id=? AND "
+            values = (query.folder_id,)
+        select = "SELECT m.id,m.title,m.kind,m.created_at,p.* " + scope
+        known = select + "p.year IS NOT NULL "
+        params = values
+        # A partial date matches only when its entire possible range is in the window.
+        if query.dates.from_date:
+            known += "AND coalesce(p.publication_date,printf('%04d-%02d-01',p.year,coalesce(p.month,1)))>=? "
+            params += (query.dates.from_date.isoformat(),)
+        if query.dates.to_date:
+            known += (
+                "AND coalesce(p.publication_date,CASE WHEN p.month<12 THEN "
+                "date(printf('%04d-%02d-01',p.year,p.month+1),'-1 day') "
+                "ELSE printf('%04d-12-31',coalesce(p.year_end,p.year)) END)<=? "
+            )
+            params += (query.dates.to_date.isoformat(),)
+        known += ("ORDER BY p.year DESC,p.month DESC,p.publication_date DESC,m.created_at DESC,m.id DESC "
+                  "LIMIT ? OFFSET ?")
+
+        def entry(row: sqlite3.Row) -> PublicationRow:
+            pub = self._row_to_publication(row) if row["material_id"] is not None else KbPublicationDate(
+                year=None, date=None, precision="unknown", origin="unknown", evidence_url=None,
+            )
+            return PublicationRow(row["id"], row["title"], row["kind"], row["created_at"], pub)
+
+        with self._db.read() as conn:
+            rows = conn.execute(known, (*params, query.limit + 1, offset)).fetchall()
+            count = conn.execute("SELECT count(*) " + scope + "p.year IS NULL", values).fetchone()[0]
+            unknown = []
+            more = len(rows) > query.limit
+            if query.dates.unknown == "separate" and offset < count:
+                unknown = [entry(row) for row in conn.execute(
+                    select + "p.year IS NULL ORDER BY m.created_at DESC,m.id DESC LIMIT ? OFFSET ?",
+                    (*values, query.limit, offset),
+                )]
+                more |= count > offset + query.limit
+        return [entry(row) for row in rows[:query.limit]], unknown, count, more
 
     def wiki_page_counts(self, material_ids: Sequence[str]) -> dict[str, int]:
         ids = list(dict.fromkeys(material_ids))
@@ -150,11 +246,14 @@ class FreshnessStore:
                     counts[str(row["material_id"])] = int(row["cnt"])
         return counts
 
-    def first_fragments(self, material_id: str, *, limit: int = 5) -> list[str]:
+    def first_fragments(
+        self, material_id: str, *, excluded: frozenset[int] = frozenset(), limit: int = 5,
+    ) -> list[str]:
         with self._db.read() as conn:
             rows = conn.execute(
-                "SELECT text FROM fragments WHERE material_id = ? ORDER BY ordinal ASC, seg ASC LIMIT ?",
-                (material_id, limit),
+                "SELECT text FROM fragments WHERE material_id = ? AND seg NOT IN (SELECT value FROM "
+                "json_each(?)) ORDER BY ordinal ASC, seg ASC LIMIT ?",
+                (material_id, json.dumps(list(excluded)), limit),
             ).fetchall()
         return [str(row["text"]) for row in rows if row["text"]]
 
@@ -283,6 +382,9 @@ class FreshnessStore:
             precision=precision,
             origin=origin,
             evidence_url=evidence_url,
+            checked_at=_parse_iso_datetime(row["checked_at"]),
+            guess=bool(row["guess"]),
+            year_end=row["year_end"],
         )
 
     @staticmethod

@@ -7,12 +7,13 @@ import re
 import zipfile
 import zlib
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from lxml import etree  # type: ignore[import-untyped]
 
+from ...freshness.file_dates import file_date_fields
 from ...markdown.source import FragmentRole
 from ..fragments import Paragraph, sanitize_title
 from ..guard import Finding, clean_invisible
@@ -59,6 +60,7 @@ class DocxExtraction:
     hidden_runs_removed: int
     table_count: int
     failure: str | None = None
+    file_dates: dict[str, str] = field(default_factory=dict)
 
 
 def _validate_zip_entries(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
@@ -259,26 +261,24 @@ def _table_text(tbl_el: etree._Element) -> tuple[str, int]:
     return "\n".join([header, separator, *body]), hidden_count
 
 
-def _extract_title(
+def _core_fields(
     archive: zipfile.ZipFile,
     entries: dict[str, zipfile.ZipInfo],
     *,
     budget: int,
-) -> tuple[str | None, int]:
+) -> tuple[str | None, dict[str, str], int]:
     core_info = entries.get("docProps/core.xml")
     if core_info is None:
-        return None, budget
+        return None, {}, budget
     try:
         core_root, budget = _read_zip_xml(archive, core_info, budget_remaining=budget)
     except SourceRejected:
-        return None, budget
-    title_el = core_root.find(_dc("title"))
-    if title_el is None or not title_el.text:
-        return None, budget
-    raw_title = title_el.text.strip()
-    if _UNTITLED_DOCX.match(raw_title):
-        return None, budget
-    return sanitize_title(raw_title), budget
+        return None, {}, budget
+    raw_title = (core_root.findtext(_dc("title")) or "").strip()
+    title = sanitize_title(raw_title) if raw_title and not _UNTITLED_DOCX.match(raw_title) else None
+    dates = file_date_fields(core_root.findtext(_dc("date")),
+                             core_root.findtext("{http://purl.org/dc/terms/}created"))
+    return title, dates, budget
 
 
 def extract_docx(source: Path | bytes | BinaryIO) -> DocxExtraction:
@@ -293,7 +293,7 @@ def extract_docx(source: Path | bytes | BinaryIO) -> DocxExtraction:
             _ct_root, budget = _read_zip_xml(
                 archive, entries["[Content_Types].xml"], budget_remaining=budget
             )
-            title, budget = _extract_title(archive, entries, budget=budget)
+            title, dates, budget = _core_fields(archive, entries, budget=budget)
             doc_root, budget = _read_zip_xml(
                 archive, entries["word/document.xml"], budget_remaining=budget
             )
@@ -344,6 +344,7 @@ def extract_docx(source: Path | bytes | BinaryIO) -> DocxExtraction:
     failure = None if paragraphs else "This DOCX file has no readable text."
     return DocxExtraction(
         title=title,
+        file_dates=dates,
         paragraphs=paragraphs,
         findings=findings,
         hidden_runs_removed=hidden_runs_removed,

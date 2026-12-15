@@ -25,29 +25,46 @@ export type Recent = Pick<KbSearch,'id'|'query'|'state'|'checkpoint_id'|'checkpo
 type RecentPage = {items:Array<Recent>; next_id:string | null};
 const recent = (after_id?:string) => get<RecentPage>('/kb/paper/explore/searches', {after_id, limit:36});
 
-type Extra<Page,Item> = {first:Page; items:Array<Item>; cursor: string | null};
+type Prefix<Page,Item> = {first:Page; items:Array<Item>; cursor: string | null; depth:number};
 function usePages<Page, Item extends {id:string}>(key:string, read:(cursor?:string)=>Promise<Page>,
     rows:(page:Page)=>Array<Item>, after:(page:Page)=>string|null) {
-  const first = useData(key, () => read());
-  const [extra, set] = useState<Extra<Page,Item>>();
+  // Refresh a search atomically at its current depth. Never publish just the
+  // first page in the middle of a longer list.
+  const depth = useRef(1);
+  const first = useData<Prefix<Page,Item>>(key, async () => {
+    const data = await read();
+    const combined = new Map(rows(data).map(item => [item.id,item]));
+    let cursor = after(data);
+    let count = 1;
+    while (cursor && count < depth.current) {
+      const page = await read(cursor);
+      for (const item of rows(page)) {combined.set(item.id,item);}
+      cursor = after(page);
+      count++;
+    }
+    return {first:data,items:[...combined.values()],cursor,depth:count};
+  });
+  const [extra, set] = useState<Prefix<Page,Item>>();
   const [failure, fail] = useState<{first:Page; error:Error}>();
-  const error = failure && failure.first === first.data ? failure.error : undefined;
+  const error = failure && failure.first === first.data?.first ? failure.error : undefined;
   const marker = useRef<HTMLDivElement>(null);
-  const current = first.data && first.data === extra?.first ? extra : undefined;
-  const items = current?.items ?? (first.data ? rows(first.data) : []);
-  const cursor = current ? current.cursor : first.data && after(first.data);
+  const current = first.data && first.data.first === extra?.first ? extra : first.data;
+  const items = current?.items ?? [];
+  const cursor = current?.cursor;
   useEffect(() => {
-    const data = first.data, el = marker.current;
-    if (!data || !el || !cursor || first.loading || error) {return;}
+    const el = marker.current;
+    if (!current || !el || !cursor || first.loading || error) {return;}
+    const data = current.first;
     let active = true;
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(e => e.isIntersecting)) {return;}
       observer.disconnect();
       void read(cursor).then(page => {
         if (!active) {return;}
-        const before = current?.items ?? rows(data);
+        const before = current.items;
         const known = new Set(before.map(f => f.id));
-        set({first:data, items:[...before, ...rows(page).filter(f => !known.has(f.id))], cursor:after(page)});
+        depth.current = current.depth + 1;
+        set({first:data, items:[...before, ...rows(page).filter(f => !known.has(f.id))], cursor:after(page),depth:depth.current});
       }, (error_:unknown) => {
         if (active) {fail({first:data, error:error_ instanceof Error ? error_ : new Error('Could not load more results.')});}
       });
@@ -55,7 +72,7 @@ function usePages<Page, Item extends {id:string}>(key:string, read:(cursor?:stri
     observer.observe(el);
     return () => { observer.disconnect(); active = false; };
   }, [cursor, first.data, first.loading, current, error, read, rows, after]);
-  return {items, cursor, marker, data:first.data, loading:first.loading, error:first.error || error,
+  return {items, cursor, marker, data:current?.first, loading:first.loading, error:first.error || error,
     reload: () => {fail(undefined); first.reload();}};
 }
 
@@ -65,14 +82,28 @@ const searchRows = (page:RecentPage) => page.items;
 
 export function useFindings() {
   const page = usePages('explore:results', load, collect, afterResults);
-  const counts = page.data?.origin_counts;
+  const [totals, setTotals] = useState<{first:KbFindings; counts:KbFindings['origin_counts']}>();
+  const revision = useRef(0);
+  const counts = totals?.first === page.data ? totals?.counts ?? page.data?.origin_counts : page.data?.origin_counts;
+  function recount() {
+    const first = page.data;
+    if (!page.cursor || !first) {return;}
+    // A work may also occur in unloaded groups. Only ask for totals, leaving
+    // mounted rows, pagination and selection untouched.
+    const request = ++revision.current;
+    void get<KbFindings>('/kb/explore/findings',{limit:1}).then(result => {
+      if (request === revision.current) {setTotals({first,counts:result.origin_counts});}
+    },report);
+  }
   async function all(signal:AbortSignal) {
     if (page.loading || !page.data) {throw new Error('Wait for the results to load.');}
     if (page.error) {throw page.error;}
-    const items = [...page.items];
+    const fresh = revision.current && page.cursor ? await load() : undefined;
+    const items = fresh ? collect(fresh) : [...page.items];
+    const expected = fresh?.origin_counts ?? counts;
     const ids = new Set(items.map(item => item.id));
     const seen = new Set<string>();
-    let cursor = page.cursor;
+    let cursor = fresh ? fresh.next_cursor : page.cursor;
     const changed = 'Explore results changed. Reload and try again.';
     while (cursor) {
       signal.throwIfAborted();
@@ -80,7 +111,7 @@ export function useFindings() {
       seen.add(cursor);
       const next = await load(cursor);
       signal.throwIfAborted();
-      for (const [key,count] of Object.entries(counts ?? {})) {
+      for (const [key,count] of Object.entries(expected ?? {})) {
         if (next.origin_counts?.[key] !== count) {throw new Error(changed);}
       }
       for (const item of collect(next)) {
@@ -90,12 +121,12 @@ export function useFindings() {
       }
       cursor = next.next_cursor;
     }
-    if (ids.size !== items.length || (counts?.all !== undefined && items.filter(item => !item.importing).length !== counts.all)) {
+    if (ids.size !== items.length || (page.cursor && expected?.all !== undefined && items.filter(item => !item.importing).length !== expected.all)) {
       throw new Error(changed);
     }
     return items;
   }
-  return {...page, counts, all};
+  return {...page, counts, all, recount};
 }
 
 export function useSearch() {
@@ -108,7 +139,8 @@ export function useSearch() {
   function update(next: KbFunnelRun) {
     set(next);
     if (!running(next)) {
-      invalidate('explore:');
+      invalidate('explore:results');
+      invalidate('explore:recent');
       invalidate('notifications');
       if (next.state === 'paused' || next.state === 'error') {
         const models = next.stop_reason === 'decision_model_required' || next.stop_reason === 'agent_required';

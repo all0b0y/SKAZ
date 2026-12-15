@@ -16,6 +16,19 @@ describe('Paper selection and tool removal', () => {
     }
   });
 
+  it.each(['materials', 'explore/findings'])('limits publication edits to a single %s ID', (area) => {
+    const path = `/kb/${area}/record-1/publication`;
+    expect(validateBridgeRequest({method:'PUT', path, body:{year:2024}})).toBeNull();
+    expect(validateBridgeRequest({method:'PUT', path, body:{none:true}})).toBeNull();
+    for (const method of ['POST', 'DELETE', 'PATCH']) {
+      expect(validateBridgeRequest({method, path})).not.toBeNull();
+    }
+    for (const id of ['', 'a/b', 'a.b', 'x'.repeat(129)]) {
+      expect(validateBridgeRequest({method:'PUT', path:path.replace('record-1', id)})).not.toBeNull();
+    }
+    expect(validateBridgeRequest({method:'PUT', path:path + '/extra'})).not.toBeNull();
+  });
+
   it('only reads the compact selection list', () => {
     expect(validateBridgeRequest({method:'GET', path:selection})).toBeNull();
     for (const method of ['POST', 'PATCH', 'PUT', 'DELETE']) {

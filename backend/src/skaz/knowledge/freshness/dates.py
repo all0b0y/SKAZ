@@ -23,8 +23,9 @@ from ..science.protocols import ScienceRef
 from ..sources.duplicates import doi_of
 from ..sources.html import decode_html
 from ..store.records import MaterialRecord
+from .file_dates import file_date_fields
 
-KbPublicationOrigin = Literal["openalex", "arxiv", "crossref", "page", "unknown"]
+KbPublicationOrigin = Literal["openalex", "arxiv", "crossref", "page", "file", "text", "user", "unknown"]
 
 UNKNOWN_PUBLICATION = KbPublicationDate(
     year=None,
@@ -93,6 +94,7 @@ _PUBLICATION_META_KEYS = (
     "dc.date.issued",
     "dcterms.issued",
     "dc.date",
+    "dc:date",
     "datepublished",
     "pubdate",
     "publishdate",
@@ -351,11 +353,26 @@ def _json_ld_dates(node: Any) -> list[str]:
     return found
 
 
+def _text_years(fragments: Sequence[str]) -> KbPublicationDate:
+    """A local hint, not a declaration. Exclude years inside identifiers and web links."""
+    text = " ".join(fragment[:4096] for fragment in fragments[:5])
+    text = re.sub(r"https?://\S+|\b10\.\d{4,9}/\S+|\barxiv:\s*\S+", "", text, flags=re.I)
+    latest = date.today().year
+    years = [int(year) for year in re.findall(r"(?<![\w./])(?:1[5-9]\d\d|20\d\d)\b(?!\.\d)", text)
+             if int(year) <= latest]
+    if not years:
+        return UNKNOWN_PUBLICATION
+    first, last = min(years), max(years)
+    return KbPublicationDate(year=first, year_end=last if first != last else None, date=None,
+                             precision="year", origin="text", guess=True, evidence_url=None)
+
+
 def extract_local_publication(
     record: MaterialRecord,
     library_root: Path | None,
+    fragments_text: Sequence[str] = (),
 ) -> KbPublicationDate:
-    """Extract publication date from explicit origin publication fields or saved HTML page metadata.
+    """Prefer declarations to estimates from the file or the first visible paragraphs.
 
     Never uses ``created_at`` or ``fetched_at`` (import timestamps are not publication dates).
     """
@@ -374,9 +391,21 @@ def extract_local_publication(
             if parsed is not None:
                 return parsed
 
+    if published := _page_publication(record, library_root, evidence_url):
+        return published
+    for key, raw in file_date_fields(origin.get("dc:date"), origin.get("CreationDate")).items():
+        parsed = parse_partial_date(raw, origin="file")
+        if parsed:
+            return parsed.model_copy(update={"guess": key == "CreationDate"})
+    return _text_years(fragments_text)
+
+
+def _page_publication(
+    record: MaterialRecord, library_root: Path | None, evidence_url: str | None,
+) -> KbPublicationDate | None:
     doc = _read_original_html(record, library_root)
     if doc is None:
-        return UNKNOWN_PUBLICATION
+        return None
 
     meta_by_key: dict[str, str] = {}
     for element in doc.iter("meta"):
@@ -420,7 +449,7 @@ def extract_local_publication(
             if parsed is not None:
                 return parsed
 
-    return UNKNOWN_PUBLICATION
+    return None
 
 
 def publication_bounds(pub: KbPublicationDate) -> tuple[date, date] | None:
@@ -432,7 +461,7 @@ def publication_bounds(pub: KbPublicationDate) -> tuple[date, date] | None:
     if pub.precision == "month" and pub.month is not None:
         last_day = calendar.monthrange(pub.year, pub.month)[1]
         return date(pub.year, pub.month, 1), date(pub.year, pub.month, last_day)
-    return date(pub.year, 1, 1), date(pub.year, 12, 31)
+    return date(pub.year, 1, 1), date(pub.year_end or pub.year, 12, 31)
 
 
 def publication_in_window(pub: KbPublicationDate, window: KbDateWindow) -> bool:

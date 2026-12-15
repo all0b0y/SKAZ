@@ -46,6 +46,7 @@ from pypdf.generic import (
 )
 
 from ..errors import KnowledgeError
+from ..freshness.file_dates import file_date_fields
 from .fragments import Paragraph, sanitize_title
 from .guard import Finding, clean_invisible, strip_invisible
 from .guard.findings import visible_repr
@@ -664,6 +665,7 @@ class PdfExtraction:
     #: Set when the PDF can't give any text; the material is created as ``failed`` with this reason.
     failure: str | None = None
     scan_pages: tuple[int, ...] = ()
+    file_dates: dict[str, str] = field(default_factory=dict)
 
 
 _HYPHENATED = re.compile(r"(\w)-$")
@@ -705,6 +707,29 @@ def _paragraphs(text: str) -> list[tuple[int, str]]:
     if current:
         paragraphs.append((block, current))
     return paragraphs
+
+
+def _metadata_dates(reader: PdfReader) -> dict[str, str]:
+    """Read the original before conversion. pypdf's dc_date fills absent days with 1."""
+    creation = None
+    try:
+        if info := reader.metadata:
+            creation = info.get("/CreationDate")
+    except (PyPdfError, AttributeError, TypeError, ValueError):
+        pass
+    try:
+        xmp = reader.xmp_metadata
+        if xmp:
+            for node in xmp.get_element("", "http://purl.org/dc/elements/1.1/", "date"):
+                items = node.getElementsByTagNameNS("*", "li") if node.nodeType == node.ELEMENT_NODE else ()
+                for item in items or (node,):
+                    if item.firstChild:
+                        fields = file_date_fields(item.firstChild.nodeValue, None)
+                        if fields:
+                            return fields
+    except (PyPdfError, AttributeError, TypeError, ValueError, RecursionError):
+        pass
+    return file_date_fields(None, creation)
 
 
 def _metadata_title(reader: PdfReader) -> str | None:
@@ -832,4 +857,5 @@ def extract_pdf(data: bytes) -> PdfExtraction:
     failure = None
     if not any_visible:
         failure = ONLY_HIDDEN_TEXT if any_hidden else NO_TEXT_LAYER
-    return PdfExtraction(title, paragraphs, findings, len(reader.pages), failure, tuple(scan_pages))
+    return PdfExtraction(title, paragraphs, findings, len(reader.pages), failure, tuple(scan_pages),
+                         _metadata_dates(reader))

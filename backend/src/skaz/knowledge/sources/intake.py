@@ -180,6 +180,8 @@ def prepare_text_file(data: bytes, file_name: str, *, origin: Origin) -> Prepare
 def prepare_pdf(data: bytes, *, origin: Origin, fallback: str, original: Original) -> Prepared:
     extraction, card = build_card(data, fallback)
     kind: MaterialKind = "book" if extraction.page_count >= BOOK_PAGES else "pdf"
+    # A freshly rendered presentation PDF describes the conversion time, not the source.
+    converted = Path(origin.file_name or "").suffix.lower() in PRESENTATION_EXTENSIONS
     return Prepared(
         kind=kind,
         title=extraction.title,
@@ -187,6 +189,7 @@ def prepare_pdf(data: bytes, *, origin: Origin, fallback: str, original: Origina
         fragments=to_fragments(extraction.paragraphs),
         findings=flag_instructions(extraction.findings),
         origin=origin.model_copy(update={
+            **({} if converted else extraction.file_dates),
             "sha256": (origin.model_extra or {}).get("sha256") or sha256(data).hexdigest(),
             "stored_sha256": sha256(card).hexdigest(),
             "display_format": "document",

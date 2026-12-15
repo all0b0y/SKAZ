@@ -19,7 +19,7 @@ from skaz.knowledge.api.schemas_explore_common import (
     KbMaterialRef,
     KbPublicationDate,
 )
-from skaz.knowledge.api.schemas_freshness import KbLibraryDateQuery, KbLinkCheckStart
+from skaz.knowledge.api.schemas_freshness import KbLibraryDateQuery, KbLinkCheckStart, KbPublicationIndexQuery
 from skaz.knowledge.api.schemas_repeats import KbMaterialRepeats
 from skaz.knowledge.areas.protocols import AreaDirectory
 from skaz.knowledge.errors import KnowledgeError, NotFound
@@ -364,6 +364,8 @@ async def test_filter_dates_window_unknown_modes_folder_pagination_and_enrichmen
         repeat_summaries=repeats,
     )
 
+    # These fixtures write original.html *after* creating their materials. Index them explicitly.
+    await svc.prepare_index(KbPublicationIndexQuery())
     # 1. Full 2024-2025 window with unknown="exclude" in folder_a
     res_excl = await svc.filter_dates(
         KbLibraryDateQuery(

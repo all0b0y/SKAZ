@@ -328,6 +328,7 @@ export interface KbAreaMaterial {
   material_id: string;
   title: string;
   kind: "recording" | "audio" | "video" | "video_link" | "pdf" | "book" | "web" | "text" | "docx" | "image";
+  created_at?: string;
   publication: KbPublicationDate;
   wiki_pages: number;
   concepts?: number;
@@ -2426,18 +2427,30 @@ export interface KbPublicationDate {
   date: string | null;
   month?: number | null;
   precision: "day" | "month" | "year" | "unknown";
-  origin: "openalex" | "arxiv" | "crossref" | "page" | "unknown";
+  origin: "openalex" | "arxiv" | "crossref" | "page" | "file" | "text" | "user" | "unknown";
   evidence_url: string | null;
+  checked_at?: string | null;
+  guess?: boolean;
+  year_end?: number | null;
 }
 
 export interface KbPublicationIndexBatch {
   checked: number;
   next_id: string | null;
+  found?: number;
+  remaining?: number;
 }
 
 export interface KbPublicationIndexQuery {
   after_id?: string | null;
   limit?: number;
+}
+
+export interface KbPublicationUpdate {
+  year?: number | null;
+  month?: number | null;
+  day?: number | null;
+  none?: boolean;
 }
 
 /** Exactly one: the index of an option, or the user's own answer. */
@@ -4234,6 +4247,13 @@ export interface KbEndpoints {
     response: KbFindingImported;
     status: 200;
   };
+  "PUT /kb/explore/findings/{finding_id}/publication": {
+    path: { finding_id: string };
+    query: Record<string, never>;
+    body: KbPublicationUpdate;
+    response: KbPublicationDate;
+    status: 200;
+  };
   "PUT /kb/explore/findings/{finding_id}/read-mark": {
     path: { finding_id: string };
     query: Record<string, never>;
@@ -4953,6 +4973,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: never;
     response: KbMaterialPublication;
+    status: 200;
+  };
+  "PUT /kb/materials/{material_id}/publication": {
+    path: { material_id: string };
+    query: Record<string, never>;
+    body: KbPublicationUpdate;
+    response: KbPublicationDate;
     status: 200;
   };
   "GET /kb/materials/{material_id}/read-mark": {

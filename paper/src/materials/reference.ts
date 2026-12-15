@@ -56,9 +56,11 @@ function readingHTML(m: Model) {
 export function materialRow(m: Model) {
   const [icon, kind] = kindInfo(m.kind);
   const status = statusHTML(m);
+  const year = `<button type="button" class="d" aria-haspopup="dialog">${esc(m.year ?? 'No date')}</button>`;
+  const by = m.by || (!m.venue && !m.year ? kind : '');
   return `<td><div class="mt-material"><span class="mt-kind" title="${kind}">${ic(icon)}</span><div class="mt-copy">
       <div class="mt-titleline"><span class="mt-name">${esc(m.title)}</span>${status}</div>
-      <div class="mt-sub">${[m.by, m.year, m.venue].flatMap(part => part ? [esc(part)] : []).join(' · ') || kind}</div>
+      <div class="mt-sub">${[esc(by), year, esc(m.venue)].filter(Boolean).join(' · ')}</div>
     </div></div></td>
     <td class="mt-size">${esc(m.size)}</td>
     <td>${readingHTML(m)}</td>

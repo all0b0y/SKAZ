@@ -10,7 +10,7 @@ import sqlite3
 from collections.abc import Callable
 
 NAME = "explore"
-VERSION = 2
+VERSION = 3
 
 SQL = """
 CREATE TABLE IF NOT EXISTS explore_jobs (
@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS explore_findings (
     UNIQUE(run_id, work_id)
 );
 CREATE INDEX IF NOT EXISTS explore_findings_scope ON explore_findings(task_id, area_id, created_at);
+CREATE INDEX IF NOT EXISTS explore_findings_work ON explore_findings(work_id);
 CREATE TABLE IF NOT EXISTS explore_readings (
     id TEXT PRIMARY KEY,
     finding_id TEXT NOT NULL REFERENCES explore_findings(id) ON DELETE CASCADE,
@@ -94,4 +95,9 @@ def _v2(connection: sqlite3.Connection) -> None:
     )
 
 
-UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2}
+def _v3(connection: sqlite3.Connection) -> None:
+    """Look up manual publication corrections by work when a new search finds it again."""
+    connection.execute("CREATE INDEX IF NOT EXISTS explore_findings_work ON explore_findings(work_id)")
+
+
+UPGRADES: dict[int, Callable[[sqlite3.Connection], None]] = {2: _v2, 3: _v3}

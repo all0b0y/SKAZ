@@ -68,6 +68,7 @@ from ..api.schemas_explore_common import (
     KbJobSummary,
     KbMaterialRef,
     KbPublicationDate,
+    KbPublicationUpdate,
     KbReadMarkValue,
     KbRunBudget,
     KbRunCounters,
@@ -79,6 +80,7 @@ from ..areas.protocols import AreaDirectory, SignalRecorder
 from ..decisions.protocol import ChoiceAnswer, ChoiceQuestion, DecisionLayer
 from ..errors import KnowledgeError, NotFound
 from ..freshness.protocols import PublicationDates
+from ..freshness.store import FreshnessStore
 from ..ids import utc_now_ms
 from ..permissions.search_rules import ActiveRules
 from ..science.protocols import (
@@ -439,6 +441,13 @@ class ExploreFunnel:
         self._ensure_ready()
         row = await disk_call(self._finding_row, finding_id)
         return (await disk_call(self._findings_of, [row]))[0]
+
+    async def set_finding_publication(self, finding_id: str, body: KbPublicationUpdate) -> KbPublicationDate:
+        self._ensure_ready()
+        publication = body.publication()
+        if not await disk_call(self.store.set_finding_publication, finding_id, publication):
+            raise ContractFailure(409, "conflict")
+        return publication
 
     def new_by_area(self) -> dict[str, int]:
         """Blocking: findings not opened, dismissed or added, per area (the tile's «+N», EX3)."""
@@ -1475,6 +1484,9 @@ class ExploreFunnel:
         material_marks = self.directory.read_marks([row.material_id for row in rows if row.material_id])
         states = self.store.work_states(list(dict.fromkeys(row.work_id for row in rows)))
         added = self.store.materials_of_works(list(dict.fromkeys(row.work_id for row in rows)))
+        publications = FreshnessStore(self.kb.db).get_publications(
+            [*added.values(), *(row.material_id for row in rows if row.material_id)]
+        )
         findings = []
         for row in rows:
             mark: KbReadMarkValue | None
@@ -1483,6 +1495,14 @@ class ExploreFunnel:
             else:
                 mark = self._finding_mark(row.id).value
             details = row.details
+            material_id = row.material_id or added.get(row.work_id)
+            work = details["work"]
+            publication = publications.get(material_id) if material_id else None
+            if publication and (
+                publication.origin == "user"
+                or (publication.year is not None and work["publication"]["origin"] != "user")
+            ):
+                work = {**work, "publication": publication}
             findings.append(
                 KbFinding.model_validate(
                     {
@@ -1494,7 +1514,7 @@ class ExploreFunnel:
                         "area_id": row.area_id,
                         "channel": row.channel,
                         "label": row.label,
-                        "work": details["work"],
+                        "work": work,
                         "area_path": details.get("area_path") or [],
                         "reason": row.reason,
                         "wiki_refs": details.get("wiki_refs") or [],
@@ -1503,7 +1523,7 @@ class ExploreFunnel:
                         "shared_source_count": int(details.get("shared_source_count") or 0),
                         "repeat_hint": details.get("repeat_hint"),
                         "read_mark": mark,
-                        "material_id": row.material_id or added.get(row.work_id),
+                        "material_id": material_id,
                         "text_available": details.get("text_available") or "unchecked",
                         "created_at": row.created_at,
                         **_reading_facts(row, states.get(row.work_id), added.get(row.work_id)),
@@ -1623,6 +1643,8 @@ class ExploreFunnel:
             findings.sort(key=lambda finding: _neg_date(finding.work.publication))
         elif view.sort == "cited":
             findings.sort(key=lambda finding: -finding.work.cited_by_count)
+        if view.year_from is not None or view.year_to is not None:
+            findings.sort(key=lambda finding: finding.work.publication.year is None)
         page = findings[offset : offset + limit]
         job = self.job_store.get(run_id)
         return KbFindings(
@@ -1665,11 +1687,12 @@ class FindingsView:
             return False
         if self.free_only and finding.access != "open":
             return False
-        year = finding.work.publication.year
-        if self.year_from is not None and (year is None or year < self.year_from):
-            return False
-        if self.year_to is not None and (year is None or year > self.year_to):
-            return False
+        publication = finding.work.publication
+        if publication.year is not None:
+            if self.year_from is not None and (publication.year_end or publication.year) < self.year_from:
+                return False
+            if self.year_to is not None and publication.year > self.year_to:
+                return False
         return not self.types or type_group(finding.work.publication_type) in self.types
 
 

@@ -1,0 +1,14 @@
+/* ================================================================ H · Explore with and without dates */
+.x54-c { position: relative; } .x54-c svg { display: block; width: 100%; height: auto; overflow: visible; } .x54-c text { fill: var(--kb-muted); font: 12px var(--kb-font); font-variant-numeric: tabular-nums; } .x54-c .ax { stroke: var(--kb-line-strong); } .x54-c .gr { stroke: var(--kb-line); }
+.x54-c .lib { fill: var(--kb-text); } .x54-c .est { fill: var(--kb-bg); stroke: var(--kb-text); stroke-width: 1.5; stroke-dasharray: 2 1.6; } .x54-c .find { fill: var(--kb-bg); stroke: var(--kb-accent); stroke-width: 2; } .x54-c .non { fill: var(--kb-muted); } .x54-c .non.find { fill: var(--kb-bg); } .x54-c [data-n] { cursor: pointer; } .x54-c [data-n]:hover, .x54-c [data-n].on { stroke: var(--kb-accent); stroke-width: 3; }
+.x54-c .band { stroke: var(--kb-line-strong); stroke-width: 5; stroke-linecap: round; }
+.x54-leg { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 14px 0 0; color: var(--kb-muted); font-size: 12.5px; } .x54-leg span { display: inline-flex; align-items: center; gap: 7px; } .x54-leg i { width: 9px; height: 9px; border-radius: 50%; background: var(--kb-text); } .x54-leg i.f { background: none; box-shadow: inset 0 0 0 2px var(--kb-accent); } .x54-leg i.e { background: none; border: 1.5px dashed var(--kb-text); } .x54-leg i.n { background: var(--kb-muted); }
+.x54-say { min-height: 21px; margin-top: 10px; font-size: 14px; } .x54-say b { font-weight: 640; } .x54-say span { color: var(--kb-muted); }
+.x54-job { display: flex; align-items: center; gap: 12px; padding: 12px 0; border: solid var(--kb-line); border-width: 1px 0; font-size: 14px; } .x54-job span { flex: 1; } .x54-job small { color: var(--kb-muted); font-size: 13px; } .x54-job progress { width: 120px; height: 3px; appearance: none; border: 0; background: var(--kb-line-strong); border-radius: 2px; overflow: hidden; } .x54-job progress::-webkit-progress-bar { background: transparent; } .x54-job progress::-webkit-progress-value { background: var(--kb-text); }
+.x54-c .total { font: 660 24px var(--kb-font-display); fill: var(--kb-text); }
+.x54-c [role=button] { cursor: pointer; }
+.x54-c [role=button]:focus-visible { outline-offset: 3px; }
+.x54-say { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x54-undated { overflow-y: auto; max-height: 60vh; }
+.x54-undated li { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--kb-line); }
+.x54-undated .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }

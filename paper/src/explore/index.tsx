@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, get, go, Icon, invalidate, report, SelectionBar, send, Side, toast, useData, useFinder, useLook, useRoute } from '../core';
-import type { KbAreaMap, KbDiscussion, KbFinding, KbFindingImported, KbMentions, KbScienceSettings } from '../types';
+import type { KbAreaMap, KbDiscussion, KbFinding, KbFindingImported, KbMentions, KbPublicationDate, KbScienceSettings } from '../types';
+import { YearFilter, dateWindow, labelYears } from '../shared/YearFilter';
+import type { Years } from '../shared/YearFilter';
+import { Publication } from './Publication';
 import { Chart } from './Radar';
 import { reason, useFindings, useSearch } from './data';
 import type { Group } from './data';
 
 import { clamp } from '../reference/core';
-import { filters, relDots } from './reference';
+import { filters } from './reference';
 type Action = {query: string; pageId?: string; recentId?:string} | {add: Array<KbFinding>; scope?:object};
 type Filter = (typeof filters)[number][0];
 
@@ -18,17 +21,29 @@ function distinctWorks(items:Array<KbFinding>) {
   }
   return works;
 }
-function groupFindings(items:Array<KbFinding>, filter:Filter, hidden:ReadonlySet<string>) {
+function groupFindings(items:Array<KbFinding>, filter:Filter, hidden:ReadonlySet<string>, years:Years|undefined,
+    revisions: ReadonlyMap<string,KbPublicationDate>) {
   const groups = new Map<string, { kind:Group; items:Array<KbFinding> }>();
+  const undated = new Map<string, { kind:Group; items:Array<KbFinding> }>();
   for (const kind of ['search','chat','wiki','library'] as const) {
     if (filter !== 'all' && filter !== kind) {continue;}
     for (const item of items) {
       if (hidden.has(item.work.id) || reason(item) !== kind) {continue;}
       const key = kind + ':' + (kind === 'search' ? item.run_id : kind === 'chat' ? item.origin.chat_id || item.run_id : '');
-      if (!groups.has(key)) {groups.set(key, {kind, items:[]});}
-      groups.get(key)?.items.push(item);
+      const saved = revisions.get(item.work.id);
+      const publication = saved ?? item.work.publication;
+      const year = publication.year;
+      if (years && year && (year > years.to || (publication.year_end ?? year) < years.from)) {continue;}
+      const bucket = years && !year ? undated : groups;
+      if (!bucket.has(key)) {bucket.set(key, {kind, items:[]});}
+      bucket.get(key)?.items.push(saved ? {...item,work:{...item.work,publication}} : item);
     }
   }
+  const last = [...groups.keys()].at(-1);
+  undated.forEach((group,key) => {
+    if (key === last && key === undated.keys().next().value) {groups.get(key)?.items.push(...group.items);}
+    else {groups.set('undated:' + key,group);}
+  });
   return groups;
 }
 
@@ -73,17 +88,14 @@ function Paper({item, open, added, busy, add, skip, row}: {
   const x = item.work;
   const url = external(item);
   const links = [...item.wiki_refs, ...item.cites_materials];
-  const by = x.authors[0] ? x.authors[0] + (x.authors.length > 1 ? ' et al.' : '') : null;
   const why = item.origin.note || item.reason;
-  const score = item.relevance;
-  return <div className={'x-row' + (open ? ' is-open' : '') + (added ? ' is-added' : '')} data-id={item.id} role="row" aria-selected={open || row['aria-selected'] === true}>
+  return <div className={'x-row x54-r' + (open ? ' is-open' : '') + (added ? ' is-added' : '')} data-id={item.id} role="row" aria-selected={open || row['aria-selected'] === true}>
+    <Publication materialId={item.material_id ?? undefined} findingId={item.id} publication={x.publication} title={x.title} createdAt={item.created_at}/>
     <button type="button" className="x-row__main" data-act="x-sel" data-id={item.id} aria-expanded={open} {...row}>
-      <span style={{display:'contents'}} dangerouslySetInnerHTML={{__html:relDots(score ?? null)}}/>
-      <span className="x-row__t"><b>{x.title}</b><small>{[x.venue, x.publication.year, by].filter(Boolean).join(' · ')}</small></span>
-      <span className="x-row__why">{why}</span>
+      <span className="x-row__t"><b>{x.title}</b><span className="w">{why}</span></span>
     </button>
     <span className="x-row__acts">{added || busy ? <span className="mst" data-tone="accent"><i aria-hidden="true"/>{busy ? 'Adding…' : added}</span> :
-      <><button type="button" className="btn fill sm" data-act="x-add" data-id={item.id} onClick={add}>Add</button>
+      <><button type="button" className="btn sm" data-act="x-add" data-id={item.id} onClick={add}>Add</button>
         <button type="button" className="btn ghost sm" data-act="x-skip" data-id={item.id} onClick={skip}>Not now</button></>}</span>
     <div className="x-row__fold"><div>{open && <div className="x-detail">
       <p className="x-short"><span>In short</span>{item.new_line || x.abstract || item.theses[0]?.text || why}</p>
@@ -126,6 +138,9 @@ export default function Explore() {
   const search = useSearch();
   const input = useRef<HTMLInputElement>(null);
   const [filter, show] = useState<Filter>(filters.find(([id]) => id === p.tab)?.[0] ?? 'all');
+  const [years, setYears] = useState<Years>();
+  const dates = useMemo(() => years && dateWindow(years),[years]);
+  const [revisions, revise] = useState(new Map<string,KbPublicationDate>());
   const [sel, select] = useState<string>();
   const [imports, setImports] = useState(new Map<string,string>());
   const added = new Set(results.items.filter(f => imports.has(f.work.id)).map(f => f.id));
@@ -136,13 +151,23 @@ export default function Explore() {
   const sent = useRef('');
   const pending = useRef(new Set<string>());
   useEffect(() => () => invalidate('explore:results'), []);
-  const groups = groupFindings(results.items,filter,hidden);
+  useEffect(() => {
+    function update(event:WindowEventMap['paper:publication']) {
+      const {findingId,publication} = event.detail;
+      const match = results.items.find(item => item.id === findingId);
+      if (match) {revise(before => new Map(before).set(match.work.id,publication));}
+    }
+    window.addEventListener('paper:publication',update);
+    return () => window.removeEventListener('paper:publication',update);
+  },[results.items]);
+  const groups = groupFindings(results.items,filter,hidden,years,revisions);
   const names = new Map(search.searches.map(s => [s.id, s.query]));
   const visible = [...groups.values()].flatMap(g => g.items);
+  const undated = visible.filter(item => !item.work.publication.year).length;
   const byId = new Map(visible.map(item => [item.id,item]));
   const ids = visible.map(x => x.id);
-  const scope = useMemo(() => ({first:results.data,filter,hidden,imports,loading:results.loading,error:results.error}),
-    [results.data,filter,hidden,imports,results.loading,results.error]);
+  const scope = useMemo(() => ({first:results.data,filter,hidden,imports,years,revisions,loading:results.loading,error:results.error}),
+    [results.data,filter,hidden,imports,years,revisions,results.loading,results.error]);
   const latest = useCurrent(scope);
   function resolve(keys:Iterable<string>):Array<KbFinding> {
     const items:Array<KbFinding> = [];
@@ -155,8 +180,8 @@ export default function Explore() {
   }
   const rows = useFinder<KbFinding>({
     ids,
-    all:{scope, load:results.data?.next_cursor || results.loading || results.error ? async signal => {
-      const all = groupFindings(await results.all(signal),filter,hidden);
+    all:{scope, load:results.cursor || results.loading || results.error ? async signal => {
+      const all = groupFindings(await results.all(signal),filter,hidden,years,revisions);
       return new Map([...all.values()].flatMap(group => group.items.map(item => [item.id,item] as const)));
     } : undefined},
     onOpen:id => choose(id, false),
@@ -174,8 +199,8 @@ export default function Explore() {
   function count(kind:Filter) {
     const key = kind === 'wiki' ? 'wiki_gap' : kind;
     const matches = (item:KbFinding) => kind === 'all' || reason(item) === kind;
-    const cleared = results.items.filter(f => matches(f) && (hidden.has(f.work.id) || added.has(f.id))).length;
-    return Math.max(0, (counts?.[key] ?? results.items.filter(matches).length) - cleared);
+    if (results.cursor && counts?.[key] !== undefined) {return counts[key];}
+    return results.items.filter(f => matches(f) && !f.importing && !hidden.has(f.work.id) && !added.has(f.id)).length;
   }
   function choose(id: string, scroll: boolean, force = false) {
     const next = !force && sel === id ? undefined : id;
@@ -194,7 +219,7 @@ export default function Explore() {
       done.forEach(f => next.delete(f.work.id));
       return next;
     });
-    invalidate('explore:results');
+    if (done.length) {results.recount();}
     if (error) {report(error);}
   }
   async function skip(items:Array<KbFinding>) {
@@ -211,12 +236,12 @@ export default function Explore() {
       if (done.length) {
         const works = new Set(done.map(f => f.work.id));
         setHidden(before => new Set([...before, ...works]));
+        results.recount();
         select(id => id && works.has(byId.get(id)?.work.id ?? '') ? undefined : id);
         toast(error ?? 'Hidden across Explore', error ? 'error' : 'info', {label:'Undo',onClick:() => undo(done)});
       } else if (error) {report(error);}
     } finally {
       targets.forEach(item => pending.current.delete(item.work.id));
-      invalidate('explore:results');
     }
   }
   async function add(items: Array<KbFinding>) {
@@ -245,7 +270,7 @@ export default function Explore() {
       targets.forEach(item => pending.current.delete(item.work.id));
       setBusy(before => new Set([...before].filter(id => !targets.has(id))));
       if (completed) {invalidate('materials');}
-      if (targets.size > 1 || results.cursor) {invalidate('explore:results');}
+      if (completed) {results.recount();}
     }
   }
   async function request(action:Action, grant = false) {
@@ -335,9 +360,11 @@ export default function Explore() {
         <button className="btn fill" type="submit" disabled={authorizing}>Search</button>
       </form>
       <Suggestions run={run}/>
-      <Chart findings={visible} added={added} sel={sel} select={id => choose(id,true)}/>
+      <Chart findings={visible} added={added} sel={sel} select={id => choose(id,true)} dates={dates}/>
       <div className="x-tri">
-        <div className="x-tri__bar"><h2>Results</h2><span className="x-keys"><kbd>J</kbd><kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now</span></div>
+        <div className="x-tri__bar"><h2>Results</h2>
+          <YearFilter value={years} change={next => {rows.clear(); setYears(next);}}/>
+          <span className="x-keys"><kbd>J</kbd><kbd>K</kbd> move <kbd>A</kbd> add <kbd>X</kbd> not now</span></div>
         <div className="x-list" role="grid" aria-label="Papers to add">
           {search.pending && <section className="x-grp" role="status"><h3 className="x-grp__h">Searching for <b>«{search.pending}»</b>…</h3><span className="strip x-strip"/></section>}
           {[...groups].map(([key,{kind, items}]) => {
@@ -361,6 +388,10 @@ export default function Explore() {
             <div className="empty"><div className="empty__art" aria-hidden="true"/><h3>Nothing waiting</h3><p>Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p></div>}
           <div ref={results.marker} style={{height:1}} aria-hidden="true"/>
         </div>
+        {years && undated > 0 && <button type="button" className="b54-more" style={{marginTop:12}}
+          onClick={() => {rows.clear(); setYears(undefined);}}>
+          {labelYears(years)} is on. {undated} {undated === 1 ? 'result has no date and is' : 'results have no date and are'} shown last
+        </button>}
       </div>
     </div></div>
     <SelectionBar count={rows.selected.size} onClose={rows.clear}>

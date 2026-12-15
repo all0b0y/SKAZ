@@ -311,7 +311,7 @@ class SpeechService:
         await self._project(carrier.material_id, carrier.session_id, final=True)
         await disk_call(self.projector.write_translation, carrier.material_id, carrier.session_id)
         # The whole material (also speech appended before a crash): ready only once it is checked.
-        await disk_call(self.guard.rescan, carrier.material_id)
+        report = await disk_call(self.guard.rescan, carrier.material_id)
         if set_error:
             await disk_call(self.carriers.set_error, carrier.material_id, reason)
         error = reason if set_error else carrier.attempt_error
@@ -319,6 +319,10 @@ class SpeechService:
         empty = record is None or record.fragment_count == 0
         status: MaterialStatus = "failed" if error and empty else "ready"
         await self._set_status(carrier.material_id, status)
+        if status == "ready" and not was_ready:
+            # Speech estimates stay local, and only guarded fragments may contribute.
+            await disk_call(self.guard.record_publication, carrier.material_id, report.excluded,
+                            catalogues=False)
         # Once per finish: an explicit Stop after the stream already settled changes nothing.
         if status == "ready" and not was_ready and \
                 await disk_call(self.legacy.recording_state, carrier.session_id) != "paused":

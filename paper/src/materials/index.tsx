@@ -13,6 +13,7 @@ import { HalftoneSymbol, Halftone } from './Halftone';
 import { EditDialog, Picker } from './Controls';
 import type { Edit } from './Controls';
 import { Inspector, Row, Shelf } from './Views';
+import { PublicationPopover } from '../explore/Publication';
 import './materials.css';
 
 const Reader = lazy(() => import('../wiki/Reader'));
@@ -62,6 +63,24 @@ type BrowserProps = {q: string; folder?: KbFolder; stats?: Stats; setMenu: (menu
 
 function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserProps) {
   const {p} = useRoute();
+  const [date, showDate] = useState<{anchor:HTMLElement; id:string}>();
+  const [years, setYears] = useState(new Map<string,number|null>());
+  // Replacing the first page here would detach all subsequent pages.
+  useEffect(() => {
+    let changed = false;
+    function updateDate({detail}:WindowEventMap['paper:publication']) {
+      const {materialId,publication} = detail;
+      if (!materialId) {return;}
+      changed = true;
+      setYears(previous => new Map(previous).set(materialId,publication.year));
+    }
+    window.addEventListener('paper:publication',updateDate);
+    return () => {
+      window.removeEventListener('paper:publication',updateDate);
+      if (changed) {invalidate(queryKey); invalidate('materials:paper:focus:');}
+    };
+  },[]);
+  const dated = (item:Material) => years.has(item.id) ? {...item,year:years.get(item.id) ?? null} : item;
   const kind = kinds.find(([id]) => id === p.mk) ?? kinds[0];
   const sort = sorts.find(([id]) => id === p.ms) ?? sorts[0];
   const shelf = p.mv === 'shelf';
@@ -130,7 +149,8 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
     fn();
   }
   const visible = !chosen.length && selected;
-  const rows = items.map(item => <Row key={item.id} item={item} finder={eventRef} shelf={shelf}
+  const editing = date && index.get(date.id);
+  const rows = items.map(item => <Row key={item.id} item={dated(item)} finder={eventRef} shelf={shelf}
     picked={chosen.length ? finder.selected.has(item.id) : picked === item.id}/>);
   return <>
     <div className="mt50w" data-view={shelf ? 'shelf' : 'list'} data-pane={visible ? '1' : ''}
@@ -174,7 +194,12 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
               <button type="button" data-act="m50-view" data-v="shelf" aria-pressed={shelf} aria-label="Shelf" data-tip="Shelf" onClick={() => update({mv: 'shelf'})}><Icon name="layout-grid"/></button>
             </div>
           </div>
-          <div id="mt-table" hidden={shelf}>
+          <div id="mt-table" hidden={shelf} onClick={event=>{
+            if (!isElement(event.target)) {return;}
+            const anchor = event.target.closest<HTMLButtonElement>('.mt-sub button.d');
+            const id = anchor?.closest<HTMLElement>('tr[data-id]')?.dataset.id;
+            if (anchor && id) {showDate(date?.anchor === anchor ? undefined : {anchor,id});}
+          }}>
             {!shelf && !!items.length && <div className="mt-table-wrap"><table className="tbl mt-table">
               <thead><tr><th>Material</th><th>Size</th><th>Reading</th><th className="num">Wiki</th><th>Added</th></tr></thead>
               <tbody>{rows}</tbody>
@@ -189,9 +214,11 @@ function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserP
         </div>
       </div>
       <aside key={visible ? visible.id : ''} className="m50p" aria-label="Selected material" aria-live="polite">
-        {visible ? <Inspector item={visible} onOpen={() => open(visible.id)}/> : stats && <div className="m50p__empty" dangerouslySetInnerHTML={{__html: emptyPaneHTML(stats)}}/>}
+        {visible ? <Inspector item={dated(visible)} onOpen={() => open(visible.id)}/> : stats && <div className="m50p__empty" dangerouslySetInnerHTML={{__html: emptyPaneHTML(stats)}}/>}
       </aside>
     </div>
+    {date && editing && !shelf && <PublicationPopover anchor={date.anchor} materialId={editing.id}
+      title={editing.title} createdAt={editing.created_at} onClose={()=>showDate(undefined)}/>}
     {menu && menuId && !menu.folderMenu && <Popover anchor={menu.anchor} role="menu" onClose={() => setMenu(null)}>
       <button type="button" className="mi" onClick={() => action(() => open(menuId))}>Open</button>
       {chosen.length === 1 && <button type="button" className="mi" onClick={() => action(() => rename(menuId))}>Rename</button>}

@@ -107,7 +107,7 @@ def prepare_docx_selection(validated: ValidatedTrustedFile) -> NativeIntakePrepa
         raise SourceRejected("This file doesn't exist any more or can't be opened.") from error
     fragments = tuple(to_fragments(extraction.paragraphs))
     findings = tuple(flag_instructions(extraction.findings))
-    origin = _file_origin(validated)
+    origin = _file_origin(validated, **extraction.file_dates)
     return NativeIntakePrepared(
         kind="docx",
         title=extraction.title,

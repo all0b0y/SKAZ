@@ -21,10 +21,15 @@ test('origin filters, chart, selection, dismissal and restore', async ({ page })
   await side.getByText('From chats', { exact: true }).click();
   await expect(page.locator('.x-row')).toContainText('Spring flowers');
   await side.getByText('Your search', { exact: true }).click();
-  // The axis starts in 1880. Clamp the dot, keep the original year in its title.
-  await expect(page.locator('.rd-find title')).toHaveText('Observing Blue light · 1859');
-  await expect(page.locator('.rd-find circle.core')).toHaveAttribute('cx', '18.0');
-  await page.locator('.rd-find').first().click();
+  // Clamp original years before 1880, or use the added date on a sparse axis.
+  const point = page.locator('.x54-c circle.find');
+  await expect(point.locator('title')).toHaveText('Observing Blue light · 1859');
+  const x = Number(await point.getAttribute('cx'));
+  if (await page.locator('.x54-c').getByText('When you added them').count()) {
+    expect(x).toBeGreaterThanOrEqual(46);
+    expect(x).toBeLessThanOrEqual(606);
+  } else {expect(x).toBe(46);}
+  await point.click();
   await expect(page.locator('.x-row.is-open')).toContainText('Field notes about Blue light');
   await expect(page.locator('.x-row.is-open [data-act=x-external]')).toContainText('doi.org');
   await page.locator('.x-row__main').first().click();
@@ -71,7 +76,7 @@ test('Finder actions, keyboard chart selection and chat attribution', async ({pa
   const actions = page.getByRole('toolbar', {name:'Selection actions'});
   await expect(actions).toContainText('2 selected');
   await actions.getByLabel('Clear selection').click();
-  await page.locator('.rd-find').first().press('Enter');
+  await page.locator('.x54-c circle.find').first().press('Enter');
   await expect(page.locator('.x-row.is-open')).toHaveCount(1);
   await page.locator('.x-grp[data-g=chat] .x-a').click();
   await expect(page.locator('[data-rail=chats]')).toHaveAttribute('aria-current','page');
@@ -136,7 +141,7 @@ test('Select all follows Explore cursors without mounting rows and changes only 
       if (input.path === '/kb/explore/map') {return success({worth_closing:[]});}
       if (input.path === '/kb/paper/mentions') {return success({chats:[],pages:[]});}
       if (input.path === '/kb/paper/explore/searches') {return success({items:[],next_id:null});}
-      if (input.path === '/kb/materials/by-publication') {return success({materials:[]});}
+      if (input.path === '/kb/materials/by-publication') {return success({materials:[],unknown_date:[],unknown_count:0,next_cursor:null});}
       return {ok:false,status:404,detail:'Outside the offline Explore selection fixture'};
     });
   }, {source,channel:CHANNELS.request});
@@ -186,6 +191,29 @@ test('Select all follows Explore cursors without mounting rows and changes only 
   await expect(search).toContainText('59');
   await expect(rows.first()).toBeVisible();
   expect((await writes()).sort()).toEqual(works.flatMap(id => ['dismiss:'+id,'restore:'+id]).sort());
+
+  // Page two must remain mounted while another row is hidden and restored.
+  const query = page.getByRole('searchbox', {name:'Find new sources about'});
+  await query.fill('unsent words');
+  await rows.nth(23).scrollIntoViewIfNeeded();
+  const active = page.locator('.x-row[data-id=f52]');
+  await active.locator('.x-row__main').click();
+  const original = await active.evaluateHandle(element => element);
+  const skip = page.locator('.x-row[data-id=f54] [data-act=x-skip]');
+  await skip.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+  await expect(skip).toBeInViewport();
+  const scroll = () => page.locator('.x-pg').evaluate(el => el.closest('.pg')?.scrollTop ?? 0);
+  const top = await scroll();
+  expect(top).toBeGreaterThan(0);
+  await skip.click();
+  await expect(search).toContainText('58');
+  await page.getByText('Undo', {exact:true}).last().click();
+  await expect(search).toContainText('59');
+  await expect(active).toHaveClass(/is-open/);
+  expect(await original.evaluate(el => el.isConnected)).toBe(true);
+  expect(await scroll()).toBeGreaterThanOrEqual(top - 80);
+  await expect(query).toHaveValue('unsent words');
+  await original.dispose();
 });
 
 test('ask opens a paper discussion', async ({ page }) => {
@@ -210,7 +238,7 @@ test('import receipts distinguish abstracts and links without contacting a publi
         return {ok:true,status:200,data:{material_id:'receipt',content:receipts.shift(),importing:false}};
       }
       if (input.path === '/kb/materials/by-publication') {
-        return {ok:true,status:200,data:{materials:[]}};
+        return {ok:true,status:200,data:{materials:[],unknown_date:[],unknown_count:0,next_cursor:null}};
       }
       return {ok:false,status:404,detail:'Outside the offline receipt fixture'};
     });

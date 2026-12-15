@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -64,11 +64,18 @@ class KbPublicationDate(BaseModel):
     date: date | None
     month: Annotated[int, Field(ge=1, le=12)] | None = None
     precision: Literal["day", "month", "year", "unknown"]
-    origin: Literal["openalex", "arxiv", "crossref", "page", "unknown"]
+    origin: Literal["openalex", "arxiv", "crossref", "page", "file", "text", "user", "unknown"]
     evidence_url: str | None
+    checked_at: datetime | None = None
+    guess: bool = False
+    year_end: Annotated[int, Field(ge=1, le=9999)] | None = None
 
     @model_validator(mode="after")
     def precise_date(self) -> KbPublicationDate:
+        if self.year_end is not None and (
+            self.precision != "year" or self.year is None or self.year_end < self.year
+        ):
+            raise ValueError("A range needs an ordered pair of years")
         if self.precision == "unknown":
             if self.year is not None or self.date is not None or self.month is not None:
                 raise ValueError("Unknown publication dates must not contain invented components")
@@ -86,6 +93,33 @@ class KbPublicationDate(BaseModel):
         elif self.precision == "year" and self.month is not None:
             raise ValueError("Year precision must not invent a month")
         return self
+
+
+class KbPublicationUpdate(KbContractRequest):
+    year: Annotated[int, Field(strict=True, ge=1, le=9999)] | None = None
+    month: Annotated[int, Field(strict=True, ge=1, le=12)] | None = None
+    day: Annotated[int, Field(strict=True, ge=1, le=31)] | None = None
+    none: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def one_date_or_none(self) -> KbPublicationUpdate:
+        if self.none and self.model_fields_set == {"none"}:
+            return self
+        if self.year is None or "none" in self.model_fields_set:
+            raise ValueError("Enter a year or choose no date")
+        if self.day is not None:
+            if self.month is None:
+                raise ValueError("A day needs a month")
+            date(self.year, self.month, self.day)
+        return self
+
+    def publication(self) -> KbPublicationDate:
+        day = date(self.year, self.month, self.day) if self.year and self.month and self.day else None
+        return KbPublicationDate(
+            origin="user", year=self.year, month=self.month, date=day, checked_at=datetime.now(UTC),
+            precision="unknown" if self.none else "day" if day else "month" if self.month else "year",
+            evidence_url=None,
+        )
 
 
 class KbRunBudget(BaseModel):
