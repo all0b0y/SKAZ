@@ -127,6 +127,19 @@ def test_timeline_takes_dates_or_the_time_of_a_cited_recording() -> None:
     assert data["events"][1]["src"] == [2, 1]  # the recording first: its start is the event's time
 
 
+def test_explicitly_undated_event_keeps_its_place_without_inventing_a_timecode() -> None:
+    data, hidden, _ = _build({"type": "timeline", "events": [
+        {"when": "1998", "title": "First edition", "cite": "m:mat-doc:1"},
+        {"when": None, "title": "Undated note", "cite": "m:mat-doc:2"},
+        {"when": None, "title": "Missing source", "cite": "m:missing:1"},
+        {"when": "2014", "title": "Revised edition", "cite": "m:mat-doc:3"},
+    ]})
+    assert hidden == 1
+    assert [(event["id"], event["when"]) for event in data["events"]] == [
+        ("e1", "1998"), ("e2", None), ("e4", "2014")]
+    assert data["events"][1]["src"] == [1]
+
+
 def test_steps_and_ids_stay_unique() -> None:
     data, hidden, _ = _build({"type": "steps", "steps": [
         {"id": "a", "title": "Таймаут", "cite": "m:mat-rec:1"},

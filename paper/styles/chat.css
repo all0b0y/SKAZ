@@ -119,10 +119,10 @@
 .msg__acts { position: absolute; top: 4px; right: 0; display: flex; gap: 2px; opacity: 0; transition: opacity 140ms; }
 .msg--user:hover .msg__acts, .msg__acts:focus-within { opacity: 1; }
 .kb-md { max-width: var(--kb-measure); margin-top: 2px; font-size: 16.5px; line-height: 1.66; text-wrap: pretty; }
-.kb-md p { margin: 0 0 12px; }
-.kb-md ul { margin: 0 0 12px; padding-left: 22px; }
-.kb-md li { margin: 6px 0; }
-.kb-md strong { font-weight: 680; }
+.kb-md p:where(:not(.b54 *)) { margin: 0 0 12px; }
+.kb-md ul:where(:not(.b54 *)) { margin: 0 0 12px; padding-left: 22px; }
+.kb-md li:where(:not(.b54 *)) { margin: 6px 0; }
+.kb-md strong:where(:not(.b54 *)) { font-weight: 680; }
 .kb-md.is-streaming::after { content: ''; }
 .kb-md.is-streaming::after, .tx-caret { display: inline-block; background: var(--kb-accent);
   width: 2px; height: 1.1em; margin-left: 3px; vertical-align: -.2em; border-radius: 1px; }

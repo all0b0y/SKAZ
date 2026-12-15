@@ -4,7 +4,7 @@ import { chatTest as test, expect } from './fixture'
 declare global {
   interface Window {
     stopObservingText(): Array<number>
-    stopWatchingBlocks(): number
+    stopWatchingBlocks(): { shift: number; frames: Array<string> }
   }
 }
 
@@ -385,22 +385,41 @@ test('coalesces BB bursts and preserves the reading position [perf:P16] [perf:P1
 
 test('ten comparison tables keep the answer in place [perf:P20] [perf:P21] [perf:P22]', async ({ page, app }) => {
   await page.locator('.sd-list').getByText('Comparison tables').click()
-  await expect(page.locator('.turn .kb-table')).toHaveCount(10)
-  await expect(page.getByLabel('Drawing answer')).toBeInViewport()
+  await expect(page.locator('.turn .b54')).toHaveCount(10)
+  const drawing = page.locator('figure.b54-gh[aria-busy=true]')
+  await expect(drawing).toBeInViewport()
+  await expect(drawing.locator('i')).toHaveCount(3)
+  expect(await drawing.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
   await page.evaluate(() => {
     let shift = 0
     const observer = new PerformanceObserver(records => {
       for (const item of records.getEntries()) {if ('value' in item && typeof item.value === 'number') {shift += item.value}}
     })
     observer.observe({ type: 'layout-shift' })
-    Object.assign(window, { stopWatchingBlocks() { observer.disconnect(); return shift } })
+    const frames: Array<string> = []
+    let id = 0
+    function sample() {
+      const last = document.querySelector('.turn .b54:last-of-type')
+      const frame = last?.matches('.b54-gh') && last.querySelectorAll('i').length === 3
+        ? 'drawing' : last?.querySelectorAll('td').length === 2 && last.querySelector('.b54-acts') ? 'ready' : 'partial'
+      if (frame !== frames.at(-1)) {frames.push(frame)}
+      id = requestAnimationFrame(sample)
+    }
+    sample()
+    Object.assign(window, { stopWatchingBlocks() {
+      cancelAnimationFrame(id)
+      observer.disconnect()
+      return { shift, frames }
+    } })
   })
   const end = page.getByText('End of comparison')
   const top = await end.evaluate(el => el.getBoundingClientRect().top)
   await app.evaluate(() => globalThis.paperChatHarness.resolveComparison())
-  await expect(page.locator('.turn .kb-table table')).toHaveCount(10)
+  await expect(page.locator('.turn .b54 table')).toHaveCount(10)
   await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)) }))
-  const shift = await page.evaluate(() => window.stopWatchingBlocks())
+  const { shift, frames } = await page.evaluate(() => window.stopWatchingBlocks())
+  expect(frames).toEqual(['drawing', 'ready'])
+  await test.info().attach('P21', { body: JSON.stringify({ shift, frames }), contentType: 'application/json' })
   expect(shift).toBeLessThanOrEqual(0.05)
   expect(Math.abs(await end.evaluate(el => el.getBoundingClientRect().top) - top)).toBeLessThan(3)
 })

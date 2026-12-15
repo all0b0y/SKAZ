@@ -154,7 +154,7 @@ class Items:
              accept: Callable[[ItemT, list[int]], list[int] | None] | None = None,
              ) -> tuple[Checked, ItemT] | None:
         """``raw`` as a drawn item (its text fields cleaned), or ``None`` (counted hidden). ``accept`` may
-        reorder the sources or refuse the item (a timeline event without a date needs a recording)."""
+        reorder the sources or refuse the item (an implicit timecode needs a recording)."""
         try:
             item = model.model_validate(raw)
         except ValidationError:

@@ -1,0 +1,1381 @@
+{
+  "compare": {
+    "type": "answer_block",
+    "id": "blk-compare",
+    "state": "ready",
+    "block": {
+      "kind": "compare",
+      "title": "Два алгоритма повторения",
+      "columns": [
+        "SM-2",
+        "FSRS"
+      ],
+      "rows": [
+        {
+          "id": "r1",
+          "label": "Что хранит о карточке",
+          "cells": [
+            {
+              "id": "r1c1",
+              "src": [
+                0
+              ],
+              "agent": false,
+              "text": "Фактор лёгкости и число удачных повторов"
+            },
+            {
+              "id": "r1c2",
+              "src": [
+                1
+              ],
+              "agent": false,
+              "text": "Трудность, стабильность и вероятность вспомнить"
+            }
+          ]
+        },
+        {
+          "id": "r2",
+          "label": "Первые интервалы",
+          "cells": [
+            {
+              "id": "r2c1",
+              "src": [
+                0
+              ],
+              "agent": false,
+              "text": "1 и 6 дней"
+            },
+            {
+              "id": "r2c2",
+              "src": [
+                1
+              ],
+              "agent": false,
+              "text": "Из подобранных параметров"
+            }
+          ]
+        },
+        {
+          "id": "r3",
+          "label": "Подстройка под человека",
+          "cells": [
+            {
+              "id": "r3c1",
+              "src": [
+                0
+              ],
+              "agent": false,
+              "text": "Нет"
+            },
+            {
+              "id": "r3c2",
+              "src": [
+                1
+              ],
+              "agent": false,
+              "text": "По истории ответов"
+            }
+          ]
+        },
+        {
+          "id": "r4",
+          "label": "Нагрузка в день",
+          "cells": [
+            null,
+            {
+              "id": "r4c2",
+              "src": [
+                1
+              ],
+              "agent": false,
+              "text": "Зависит от нужной точности"
+            }
+          ]
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54001",
+          "seg": 1,
+          "available": true,
+          "material_title": "История интервальных повторений",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 1,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 1,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Два алгоритма повторения**\n\n|  | SM-2 | FSRS |\n| --- | --- | --- |\n| Что хранит о карточке | Фактор лёгкости и число удачных повторов [История интервальных повторений · p. 1] | Трудность, стабильность и вероятность вспомнить [Обозначения FSRS · p. 2] |\n| Первые интервалы | 1 и 6 дней [История интервальных повторений · p. 1] | Из подобранных параметров [Обозначения FSRS · p. 2] |\n| Подстройка под человека | Нет [История интервальных повторений · p. 1] | По истории ответов [Обозначения FSRS · p. 2] |\n| Нагрузка в день | — | Зависит от нужной точности [Обозначения FSRS · p. 2] |"
+  },
+  "pros_cons": {
+    "type": "answer_block",
+    "id": "blk-pros_cons",
+    "state": "ready",
+    "block": {
+      "kind": "pros_cons",
+      "title": "Перейти на FSRS посреди семестра",
+      "pros": [
+        {
+          "id": "p1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Считает интервалы по твоим ответам"
+        },
+        {
+          "id": "p2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Можно задать нужную точность"
+        },
+        {
+          "id": "p3",
+          "src": [],
+          "agent": true,
+          "text": "История сохраняется"
+        }
+      ],
+      "cons": [
+        {
+          "id": "c1",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "text": "Первые дни интервалы непривычно длинные"
+        },
+        {
+          "id": "c2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "На короткой истории подстройка слабая"
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54003",
+          "seg": 1,
+          "available": true,
+          "material_title": "Лекция 4",
+          "start_ms": 1102000,
+          "end_ms": 1120000,
+          "page": null,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": 2025,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Перейти на FSRS посреди семестра**\n\nPros:\n\n- Считает интервалы по твоим ответам [Обозначения FSRS · p. 2]\n- Можно задать нужную точность [Обозначения FSRS · p. 2]\n- История сохраняется [Agent’s knowledge]\n\nCons:\n\n- Первые дни интервалы непривычно длинные [Лекция 4 · 18:22]\n- На короткой истории подстройка слабая [Обозначения FSRS · p. 2]"
+  },
+  "verdict": {
+    "type": "answer_block",
+    "id": "blk-verdict",
+    "state": "ready",
+    "block": {
+      "kind": "verdict",
+      "title": null,
+      "verdict": {
+        "id": "v",
+        "src": [
+          0
+        ],
+        "agent": false,
+        "text": "Переходи сейчас, но экзаменационную колоду оставь на старых интервалах до сессии.",
+        "reason": "До экзамена три недели, а подстройка заметно помогает только после нескольких сотен ответов."
+      }
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Verdict:** Переходи сейчас, но экзаменационную колоду оставь на старых интервалах до сессии. — До экзамена три недели, а подстройка заметно помогает только после нескольких сотен ответов. [Обозначения FSRS · p. 2]"
+  },
+  "timeline": {
+    "type": "answer_block",
+    "id": "blk-timeline",
+    "state": "ready",
+    "block": {
+      "kind": "timeline",
+      "title": "Как появились интервалы",
+      "events": [
+        {
+          "id": "e1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "when": "1885",
+          "title": "Эббингауз публикует кривую забывания",
+          "text": "Опыты на себе, слоги без смысла."
+        },
+        {
+          "id": "e2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "when": "1987",
+          "title": "SM-2 в первой версии SuperMemo",
+          "text": "Интервал умножается на фактор лёгкости."
+        },
+        {
+          "id": "e3",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "when": null,
+          "title": "Заметка о коробке Лейтнера",
+          "text": "В файле нет ни даты, ни автора."
+        },
+        {
+          "id": "e4",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "when": "2006",
+          "title": "Обзор Cepeda и коллег",
+          "text": "Сотни сравнений распределённых и слитных занятий."
+        },
+        {
+          "id": "e5",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "when": "2023",
+          "title": "FSRS входит в Anki",
+          "text": null
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54001",
+          "seg": 1,
+          "available": true,
+          "material_title": "История интервальных повторений",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 1,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Как появились интервалы**\n\n- 1885 — **Эббингауз публикует кривую забывания**: Опыты на себе, слоги без смысла. [История интервальных повторений · p. 1]\n- 1987 — **SM-2 в первой версии SuperMemo**: Интервал умножается на фактор лёгкости. [История интервальных повторений · p. 1]\n- **Заметка о коробке Лейтнера**: В файле нет ни даты, ни автора. [История интервальных повторений · p. 1]\n- 2006 — **Обзор Cepeda и коллег**: Сотни сравнений распределённых и слитных занятий. [Обозначения FSRS · p. 2]\n- 2023 — **FSRS входит в Anki** [Обозначения FSRS · p. 2]"
+  },
+  "steps": {
+    "type": "answer_block",
+    "id": "blk-steps",
+    "state": "ready",
+    "block": {
+      "kind": "steps",
+      "title": "Как перенести колоду",
+      "steps": [
+        {
+          "id": "s1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "title": "Сделай копию колоды",
+          "text": "File → Export, вместе с расписанием."
+        },
+        {
+          "id": "s2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "title": "Включи FSRS в настройках колоды",
+          "text": null
+        },
+        {
+          "id": "s3",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "title": "Нажми «Optimize»",
+          "text": "Нужна история хотя бы из нескольких сотен ответов."
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Как перенести колоду**\n\n1. **Сделай копию колоды**: File → Export, вместе с расписанием. [Обозначения FSRS · p. 2]\n2. **Включи FSRS в настройках колоды** [Обозначения FSRS · p. 2]\n3. **Нажми «Optimize»**: Нужна история хотя бы из нескольких сотен ответов. [Обозначения FSRS · p. 2]"
+  },
+  "cause_chain": {
+    "type": "answer_block",
+    "id": "blk-cause_chain",
+    "state": "ready",
+    "block": {
+      "kind": "cause_chain",
+      "title": "Почему зубрёжка обманывает",
+      "nodes": [
+        {
+          "id": "n1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "Cause",
+          "text": "Материал читают подряд несколько раз"
+        },
+        {
+          "id": "n2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "Mechanism",
+          "text": "Текст узнаётся всё легче, и кажется, что он выучен"
+        },
+        {
+          "id": "n3",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "label": "Result",
+          "text": "Через неделю вспоминается меньше, чем после одной проверки"
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54004",
+          "seg": 1,
+          "available": true,
+          "material_title": "Желательные трудности",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 4,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54005",
+          "seg": 1,
+          "available": true,
+          "material_title": "Roediger и Karpicke, 2006",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 5,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Почему зубрёжка обманывает**\n\n1. **Cause:** Материал читают подряд несколько раз [Желательные трудности · p. 4]\n2. **Mechanism:** Текст узнаётся всё легче, и кажется, что он выучен [Желательные трудности · p. 4]\n3. **Result:** Через неделю вспоминается меньше, чем после одной проверки [Roediger и Karpicke, 2006 · p. 5]"
+  },
+  "definition": {
+    "type": "answer_block",
+    "id": "blk-definition",
+    "state": "ready",
+    "block": {
+      "kind": "definition",
+      "title": null,
+      "term": "Стабильность",
+      "also": [
+        "stability",
+        "S"
+      ],
+      "definition": {
+        "id": "def",
+        "src": [
+          0
+        ],
+        "agent": false,
+        "text": "Срок, за который вероятность вспомнить карточку падает со 100 до 90 процентов."
+      },
+      "example": {
+        "id": "ex",
+        "src": [],
+        "agent": true,
+        "text": "Стабильность 12 дней: если повторить на двенадцатый день, шанс вспомнить около девяноста процентов."
+      }
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Стабильность** (stability, S): Срок, за который вероятность вспомнить карточку падает со 100 до 90 процентов. [Обозначения FSRS · p. 2]\n\n*Example:* Стабильность 12 дней: если повторить на двенадцатый день, шанс вспомнить около девяноста процентов. [Agent’s knowledge]"
+  },
+  "concept_cards": {
+    "type": "answer_block",
+    "id": "blk-concept_cards",
+    "state": "ready",
+    "block": {
+      "kind": "concept_cards",
+      "title": "Понятия из этого ответа",
+      "cards": [
+        {
+          "id": "k1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "name": "Желательные трудности",
+          "text": "Усилие при вспоминании замедляет занятие, но укрепляет память."
+        },
+        {
+          "id": "k2",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "name": "Эффект проверки",
+          "text": "Вспомнить полезнее, чем перечитать."
+        },
+        {
+          "id": "k3",
+          "src": [
+            2
+          ],
+          "agent": false,
+          "name": "Интервальный эффект",
+          "text": "То же время, разбитое на дни, даёт больше."
+        },
+        {
+          "id": "k4",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "name": "Иллюзия знания",
+          "text": "Знакомый текст кажется выученным."
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "page",
+        "page": {
+          "id": "pg-7a8b9c",
+          "kind": "concept",
+          "title": "Желательные трудности"
+        },
+        "block_id": null,
+        "available": true
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54005",
+          "seg": 1,
+          "available": true,
+          "material_title": "Roediger и Karpicke, 2006",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 5,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54004",
+          "seg": 1,
+          "available": true,
+          "material_title": "Желательные трудности",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 4,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Понятия из этого ответа**\n\n- **Желательные трудности**: Усилие при вспоминании замедляет занятие, но укрепляет память. [Желательные трудности]\n- **Эффект проверки**: Вспомнить полезнее, чем перечитать. [Roediger и Karpicke, 2006 · p. 5]\n- **Интервальный эффект**: То же время, разбитое на дни, даёт больше. [Желательные трудности · p. 4]\n- **Иллюзия знания**: Знакомый текст кажется выученным. [Roediger и Karpicke, 2006 · p. 5]"
+  },
+  "hierarchy": {
+    "type": "answer_block",
+    "id": "blk-hierarchy",
+    "state": "ready",
+    "block": {
+      "kind": "hierarchy",
+      "title": "Что входит в долговременную память",
+      "nodes": [
+        {
+          "id": "n1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Долговременная память",
+          "note": null,
+          "depth": 0
+        },
+        {
+          "id": "n1-1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Явная",
+          "note": null,
+          "depth": 1
+        },
+        {
+          "id": "n1-1-1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Семантическая",
+          "note": "факты и понятия",
+          "depth": 2
+        },
+        {
+          "id": "n1-1-2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Эпизодическая",
+          "note": "события",
+          "depth": 2
+        },
+        {
+          "id": "n1-2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Неявная",
+          "note": null,
+          "depth": 1
+        },
+        {
+          "id": "n1-2-1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Навыки",
+          "note": null,
+          "depth": 2
+        },
+        {
+          "id": "n1-2-1-1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Двигательные",
+          "note": null,
+          "depth": 3
+        },
+        {
+          "id": "n1-2-2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Прайминг",
+          "note": null,
+          "depth": 2
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54005",
+          "seg": 1,
+          "available": true,
+          "material_title": "Roediger и Karpicke, 2006",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 5,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Что входит в долговременную память**\n\n- Долговременная память [Roediger и Karpicke, 2006 · p. 5]\n  - Явная [Roediger и Karpicke, 2006 · p. 5]\n    - Семантическая — факты и понятия [Roediger и Karpicke, 2006 · p. 5]\n    - Эпизодическая — события [Roediger и Karpicke, 2006 · p. 5]\n  - Неявная [Roediger и Karpicke, 2006 · p. 5]\n    - Навыки [Roediger и Karpicke, 2006 · p. 5]\n      - Двигательные [Roediger и Karpicke, 2006 · p. 5]\n    - Прайминг [Roediger и Karpicke, 2006 · p. 5]"
+  },
+  "glossary": {
+    "type": "answer_block",
+    "id": "blk-glossary",
+    "state": "ready",
+    "block": {
+      "kind": "glossary",
+      "title": "Обозначения FSRS",
+      "terms": [
+        {
+          "id": "g1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "D",
+          "text": "Трудность карточки, от 1 до 10"
+        },
+        {
+          "id": "g2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "S",
+          "text": "Стабильность, в днях"
+        },
+        {
+          "id": "g3",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "R",
+          "text": "Вероятность вспомнить сейчас"
+        },
+        {
+          "id": "g4",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Интервал",
+          "text": "Время между повторениями"
+        },
+        {
+          "id": "g5",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Карточка",
+          "text": "Один вопрос и ответ"
+        },
+        {
+          "id": "g6",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Колода",
+          "text": "Набор карточек"
+        },
+        {
+          "id": "g7",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Попытка",
+          "text": "Один ответ на вопрос"
+        },
+        {
+          "id": "g8",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Оценка",
+          "text": "Насколько легко дался ответ"
+        },
+        {
+          "id": "g9",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "История",
+          "text": "Последовательность ответов"
+        },
+        {
+          "id": "g10",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Забывание",
+          "text": "Ответ не удалось вспомнить"
+        },
+        {
+          "id": "g11",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Подсказка",
+          "text": "Часть ответа на обратной стороне"
+        },
+        {
+          "id": "g12",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Повторение",
+          "text": "Возвращение к знакомой карточке"
+        },
+        {
+          "id": "g13",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Расписание",
+          "text": "План следующих повторений"
+        },
+        {
+          "id": "g14",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Нагрузка",
+          "text": "Число карточек на день"
+        },
+        {
+          "id": "g15",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Срок",
+          "text": "Дата следующего повторения"
+        },
+        {
+          "id": "g16",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Параметры",
+          "text": "Числа, от которых зависят интервалы"
+        },
+        {
+          "id": "g17",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "term": "Подстройка",
+          "text": "Подбор параметров по истории ответов"
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54002",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обозначения FSRS",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 2,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Обозначения FSRS**\n\n- **D**: Трудность карточки, от 1 до 10 [Обозначения FSRS · p. 2]\n- **S**: Стабильность, в днях [Обозначения FSRS · p. 2]\n- **R**: Вероятность вспомнить сейчас [Обозначения FSRS · p. 2]\n- **Интервал**: Время между повторениями [Обозначения FSRS · p. 2]\n- **Карточка**: Один вопрос и ответ [Обозначения FSRS · p. 2]\n- **Колода**: Набор карточек [Обозначения FSRS · p. 2]\n- **Попытка**: Один ответ на вопрос [Обозначения FSRS · p. 2]\n- **Оценка**: Насколько легко дался ответ [Обозначения FSRS · p. 2]\n- **История**: Последовательность ответов [Обозначения FSRS · p. 2]\n- **Забывание**: Ответ не удалось вспомнить [Обозначения FSRS · p. 2]\n- **Подсказка**: Часть ответа на обратной стороне [Обозначения FSRS · p. 2]\n- **Повторение**: Возвращение к знакомой карточке [Обозначения FSRS · p. 2]\n- **Расписание**: План следующих повторений [Обозначения FSRS · p. 2]\n- **Нагрузка**: Число карточек на день [Обозначения FSRS · p. 2]\n- **Срок**: Дата следующего повторения [Обозначения FSRS · p. 2]\n- **Параметры**: Числа, от которых зависят интервалы [Обозначения FSRS · p. 2]\n- **Подстройка**: Подбор параметров по истории ответов [Обозначения FSRS · p. 2]"
+  },
+  "key_numbers": {
+    "type": "answer_block",
+    "id": "blk-key_numbers",
+    "state": "ready",
+    "block": {
+      "kind": "key_numbers",
+      "title": "Обзор распределённых занятий",
+      "numbers": [
+        {
+          "id": "k1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "value": "317",
+          "unit": "опытов",
+          "label": "в обзоре"
+        },
+        {
+          "id": "k2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "value": "839",
+          "unit": null,
+          "label": "сравнений"
+        },
+        {
+          "id": "k3",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "value": "184",
+          "unit": null,
+          "label": "статьи"
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54006",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обзор Cepeda, 2006",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 6,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Обзор распределённых занятий**\n\n- **317 опытов**: в обзоре [Обзор Cepeda, 2006 · p. 6]\n- **839**: сравнений [Обзор Cepeda, 2006 · p. 6]\n- **184**: статьи [Обзор Cepeda, 2006 · p. 6]"
+  },
+  "chart": {
+    "type": "answer_block",
+    "id": "blk-chart",
+    "state": "ready",
+    "block": {
+      "kind": "chart",
+      "title": "Сколько вспомнили из текста",
+      "unit": "%",
+      "alt_label": "Перечитывание",
+      "bars": [
+        {
+          "id": "b1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "5 минут",
+          "value": 75.0,
+          "display": "75",
+          "alt": false
+        },
+        {
+          "id": "b2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "5 минут",
+          "value": 81.0,
+          "display": "81",
+          "alt": true
+        },
+        {
+          "id": "b3",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "2 дня",
+          "value": 68.0,
+          "display": "68",
+          "alt": false
+        },
+        {
+          "id": "b4",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "2 дня",
+          "value": 54.0,
+          "display": "54",
+          "alt": true
+        },
+        {
+          "id": "b5",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "1 неделя",
+          "value": 56.0,
+          "display": "56",
+          "alt": false
+        },
+        {
+          "id": "b6",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "label": "1 неделя",
+          "value": 42.0,
+          "display": "42",
+          "alt": true
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54005",
+          "seg": 1,
+          "available": true,
+          "material_title": "Roediger и Karpicke, 2006",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 5,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Сколько вспомнили из текста**\n\n|  | Value, % | Source |\n| --- | --- | --- |\n| 5 минут | 75 | [Roediger и Karpicke, 2006 · p. 5] |\n| 5 минут † | 81 | [Roediger и Karpicke, 2006 · p. 5] |\n| 2 дня | 68 | [Roediger и Karpicke, 2006 · p. 5] |\n| 2 дня † | 54 | [Roediger и Karpicke, 2006 · p. 5] |\n| 1 неделя | 56 | [Roediger и Karpicke, 2006 · p. 5] |\n| 1 неделя † | 42 | [Roediger и Karpicke, 2006 · p. 5] |\n\n† Перечитывание"
+  },
+  "quote": {
+    "type": "answer_block",
+    "id": "blk-quote",
+    "state": "ready",
+    "block": {
+      "kind": "quote",
+      "title": null,
+      "quote": {
+        "id": "q",
+        "src": [
+          0
+        ],
+        "agent": false,
+        "text": "Вспоминать труднее, чем перечитывать, и именно поэтому это работает",
+        "who": "Лектор"
+      }
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54003",
+          "seg": 1,
+          "available": true,
+          "material_title": "Лекция 4",
+          "start_ms": 1102000,
+          "end_ms": 1120000,
+          "page": null,
+          "quote": "Вспоминать труднее, чем перечитывать, и именно поэтому это работает",
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": 2025,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "> Вспоминать труднее, чем перечитывать, и именно поэтому это работает\n>\n> — Лектор [Лекция 4 · 18:22]"
+  },
+  "disagreement": {
+    "type": "answer_block",
+    "id": "blk-disagreement",
+    "state": "ready",
+    "block": {
+      "kind": "disagreement",
+      "title": "Какой интервал лучше",
+      "sides": [
+        {
+          "id": "d1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "text": "Лучший интервал растёт вместе со сроком, на который нужно запомнить."
+        },
+        {
+          "id": "d2",
+          "src": [
+            1
+          ],
+          "agent": false,
+          "text": "Растущие интервалы не лучше равных, если общее время одинаково."
+        }
+      ],
+      "agree": {
+        "id": "agree",
+        "src": [
+          0,
+          1
+        ],
+        "agent": false,
+        "text": "любой перерыв лучше занятий подряд."
+      }
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54006",
+          "seg": 1,
+          "available": true,
+          "material_title": "Обзор Cepeda, 2006",
+          "start_ms": null,
+          "end_ms": null,
+          "page": 6,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": null,
+          "by": null,
+          "site": null
+        }
+      },
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54003",
+          "seg": 1,
+          "available": true,
+          "material_title": "Лекция 4",
+          "start_ms": 1102000,
+          "end_ms": 1120000,
+          "page": null,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": 2025,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**Sources disagree: Какой интервал лучше**\n\n- Лучший интервал растёт вместе со сроком, на который нужно запомнить. [Обзор Cepeda, 2006 · p. 6]\n- Растущие интервалы не лучше равных, если общее время одинаково. [Лекция 4 · 18:22]\n\n*They agree:* любой перерыв лучше занятий подряд. [Обзор Cepeda, 2006 · p. 6] [Лекция 4 · 18:22]"
+  },
+  "action_items": {
+    "type": "answer_block",
+    "id": "blk-action_items",
+    "state": "ready",
+    "block": {
+      "kind": "action_items",
+      "title": "После семинара",
+      "tasks": [
+        {
+          "id": "t1",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "task": "Пересчитать таблицу интервалов",
+          "owner": null,
+          "owner_is_you": true,
+          "due": "18 Dec"
+        },
+        {
+          "id": "t2",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "task": "Прислать разметку опыта",
+          "owner": "Марина",
+          "owner_is_you": false,
+          "due": "20 Dec"
+        },
+        {
+          "id": "t3",
+          "src": [
+            0
+          ],
+          "agent": false,
+          "task": "Выбрать тему для доклада",
+          "owner": null,
+          "owner_is_you": false,
+          "due": null
+        }
+      ]
+    },
+    "sources": [
+      {
+        "type": "cite",
+        "citation": {
+          "material_id": "mat-e54003",
+          "seg": 1,
+          "available": true,
+          "material_title": "Лекция 4",
+          "start_ms": 1102000,
+          "end_ms": 1120000,
+          "page": null,
+          "quote": null,
+          "index": null,
+          "deleted_at": null,
+          "created_at": null,
+          "year": 2025,
+          "by": null,
+          "site": null
+        }
+      }
+    ],
+    "hidden": 0,
+    "error": null,
+    "raw": null,
+    "beside": false,
+    "link": null,
+    "markdown": "**После семинара**\n\n- [ ] Пересчитать таблицу интервалов (You, due 18 Dec) [Лекция 4 · 18:22]\n- [ ] Прислать разметку опыта (Марина, due 20 Dec) [Лекция 4 · 18:22]\n- [ ] Выбрать тему для доклада [Лекция 4 · 18:22]"
+  }
+}

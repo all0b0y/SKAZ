@@ -5,6 +5,8 @@ import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPag
 import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
 import type { CitationGroup } from './citations'
+import { AnswerBlock } from './blocks'
+import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
 
@@ -67,45 +69,24 @@ function Change({ part, path, writable }: { part: KbWikiFixPart; path: string; w
   </div>
 }
 
-type Cite = (citation: KbCitation) => ReactNode
+type Cite = (citation: KbCitation, captioned?: boolean) => ReactNode
 const Citation = createContext<Cite>(() => null)
 
-function AnswerBlock({ part, cite }: { part: KbAnswerBlockPart; cite: Cite }) {
-  const [reserved] = useState(part.state === 'drawing')
-  if (reserved) {return <div style={{ display: 'flow-root', minHeight: 180 }}>
-    {part.state === 'drawing'
-      ? <div className="kb-table" aria-busy="true" aria-label="Drawing answer" style={{ height: 160 }} />
-      : <RenderedBlock part={part} cite={cite} />}
-  </div>}
-  return <RenderedBlock part={part} cite={cite} />
-}
-
-function RenderedBlock({ part, cite }: { part: KbAnswerBlockPart; cite: Cite }) {
-  const block = part.block
-  if (part.state === 'broken') {return <p className="t-meta">{part.error ?? 'This block could not be displayed.'}</p>}
-  // The reference has comparison tables and prose. Use the backend's checked
-  // Markdown for formats without their own design in the reference.
-  if (block?.kind !== 'compare') {return part.markdown ? <Markdown text={part.markdown} /> : <p>{block?.title}</p>}
-  return <>
-    {block.title && <p><strong>{block.title}</strong></p>}
-    <div className="kb-table"><table><thead><tr><th />{block.columns.map((col, i) => <th key={i}>{col}</th>)}</tr></thead>
-      <tbody>{block.rows.map(row => <tr key={row.id}><th>{row.label}</th>
-        {row.cells.map((cell, j) => <td key={j}>{cell?.text}
-          {cell?.src.map((i, index) => {
-            const src = part.sources[i]
-            if (!src) {return null}
-            if (src.type === 'cite') {
-              const previous = part.sources[cell.src[index - 1] ?? -1]
-              if (previous?.type === 'cite' && sameLocation(previous.citation, src.citation)) {return null}
-              return <Fragment key={index}>{cite(src.citation)}</Fragment>
-            }
-            if (src.type === 'page') {return <WikiCitation key={index} source={src} />}
-            return <External key={index} url={src.url}>{src.site}</External>
-          })}
-          {cell?.agent && <Own />}
-        </td>)}
-      </tr>)}</tbody>
-    </table></div>
+function evidenceFor(part: KbAnswerBlockPart, cite: Cite) {
+  return ({ src = [], agent }: Evidence) => <>
+    {src.map((i, index) => {
+      const source = part.sources[i]
+      if (!source) {return null}
+      if (source.type === 'cite') {
+        const previous = part.sources[src[index - 1] ?? -1]
+        if (previous?.type === 'cite' && sameLocation(previous.citation, source.citation)) {return null}
+        const captioned = index === 0 && part.block?.kind === 'quote'
+        return <Fragment key={index}>{cite(source.citation, captioned)}</Fragment>
+      }
+      if (source.type === 'page') {return <WikiCitation key={index} source={source} />}
+      return <External key={index} url={source.url}>{source.site}</External>
+    })}
+    {agent && <Own />}
   </>
 }
 
@@ -166,14 +147,14 @@ export function AnswerSources({ messages, chatId, children }: {
       const index = rows.indexOf(c)
       if (index >= 0 && c.available) {openReader('material', c.material_id, c.seg, { rows, index, answerId, chatId })}
     }
-    function cite(c: KbCitation) {
+    function cite(c: KbCitation, captioned = false) {
       const number = numbers.get(c.material_id)
       const at = locationLabel(c)
       const data = { 'data-src': number, 'data-material': c.material_id, 'data-answer-id': answerId, 'data-seg': c.seg }
       if (!c.available) {return <span className="kb-cite is-gone" {...data} title={sourceInfo(c)}>{number}</span>}
       return <button type="button" className="kb-cite" {...data} title={c.material_title ?? undefined}
         aria-label={'Source ' + number + (at ? ', ' + at : '')} onClick={() => open(c)}>
-        {number}{at && <sub>{at}</sub>}
+        {number}{at && !captioned && <sub>{at}</sub>}
       </button>
     }
     return { documents, open, cite }
@@ -235,7 +216,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
         break
       case 'answer_block':
         flush()
-        body.push(<AnswerBlock key={part.id} part={part} cite={cite} />)
+        body.push(<AnswerBlock key={part.id} part={part} refs={evidenceFor(part, cite)} chatId={writable ? chatId : undefined} />)
         break
       case 'study':
         notes.push(<div className="x-note" key={index}><div className="x-note__l"><span className="x-note__k">Study</span>
