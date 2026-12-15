@@ -13,6 +13,7 @@ import {endurance, navigation} from './navigation';
 import {reader} from './reader';
 import {video} from './video';
 import {monitor} from './resources';
+import {canInspectPeer, measureTransport} from './transport';
 
 type Series = Record<string,Array<number>>;
 const samples: Series={};
@@ -36,8 +37,9 @@ function flags(){
   }});
   const rounds=Number(v.rounds??(v.ci?'5':'20')),rate=Number(v.rate);
   if(!Number.isInteger(rounds)||rounds<1||rounds>1000||![1,4].includes(rate)){throw Error('Use --rounds 1..1000 and --rate 1|4');}
-  const stages=['startup','navigation','chat','reader','idle','backend','memory','stress','video'];
+  const stages=['startup','navigation','chat','reader','idle','backend','memory','stress','video','transport'];
   const selected=v.only?.split(',')??stages.filter(stage=>{
+    if(stage==='transport'){return canInspectPeer && rate===1;}
     if(stage==='memory'){return v.long&&!v.ci&&rate===1;}
     if(stage==='stress'){return v.stress;}
     if(stage==='video'){return !!v.ffmpeg&&!v.ci&&rate===1;}
@@ -111,6 +113,7 @@ export async function run(){
     'I01.frames':0,'I02.frequent_timers':0,'I03.requests':2,'I04.frames':0,'I04.animation_callbacks':0,
     'P05.snapshots':1,'P16.max_per_frame':1,'P17.ratio':2,'P19.follow_px':3,'P19.drift_px':3,
     'P21':.05,'P07.idle.renders':1,'P07.streaming.renders':1,
+    'transport.connections':4,
   }));
   const host={cpu:cpus()[0]?.model,cores:cpus().length,ramGiB:totalmem()/2**30,platform:process.platform,
     rate,power:power(),start:new Date().toISOString()};
@@ -180,6 +183,7 @@ export async function run(){
     await script(dir,'video_seed.py',[resolve(opts.ffmpeg)]);
     await session('library',dir,rate,(app,page)=>video(app,page,sample));
   }));
+  await stage('transport',()=>measureTransport(sample));
   await stage('chat',async()=>{
     for(let i=0;i<(opts.long||ci?1:Math.min(rounds,5));i++){
       await temporary('chat',dir=>session('chat',dir,rate,(app,page)=>stream(app,page,sample,opts)));

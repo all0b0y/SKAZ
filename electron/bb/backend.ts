@@ -1,6 +1,7 @@
 // Trusted Electron main client for SKAZ-owned state and grants. This is never exposed over preload.
-import { request as httpRequest } from 'node:http';
+import type { Agent } from 'node:http';
 import { record } from './capabilityValues';
+import { localAgent, requestLocal } from './localHttp';
 import type { BackendManager } from '../backend';
 
 type Method = 'GET' | 'POST';
@@ -38,22 +39,32 @@ function permitted(method: Method, path: string): boolean {
 }
 
 export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbBackend {
+  let pool: { port: number; token: string; agent: Agent; lifetime: AbortController } | undefined;
   return {
     async request<T>(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
       if (!permitted(method, path) || (method === 'GET' && body !== undefined)) {
         throw new Error('Invalid SKAZ internal request.');
       }
       const handle = manager.getHandle();
+      if (pool && (pool.port !== handle?.port || pool.token !== handle?.token)) {
+        pool.lifetime.abort();
+        pool = undefined;
+      }
       if (!handle) { throw new Error('SKAZ backend is unavailable.'); }
+      if (!pool) {
+        const lifetime = new AbortController();
+        pool = { ...handle, agent: localAgent(lifetime.signal), lifetime };
+      }
+      const { agent, lifetime } = pool;
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const deadline = AbortSignal.timeout(35_000);
+      const deadline = AbortSignal.any([lifetime.signal, AbortSignal.timeout(35_000), ...(signal ? [signal] : [])]);
       return new Promise<T>((resolve, reject) => {
-        const req = httpRequest({
-          hostname: '127.0.0.1', port: handle.port, path, method, agent: false,
+        requestLocal({
+          hostname: '127.0.0.1', port: handle.port, path, method, agent,
           headers: { Authorization: `Bearer ${handle.token}`, ...(payload !== undefined && {
             'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
-          }) }, signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
-        }, (response) => {
+          }) }, signal: deadline,
+        }, payload, (response) => {
           const status = response.statusCode ?? 0;
           const success = status >= 200 && status < 300;
           const limit = success ? MAX_RESPONSE_BYTES : 8192;
@@ -82,9 +93,7 @@ export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbB
               }
             } catch { reject(success ? new Error('Invalid SKAZ internal response.') : new BbBackendError(status)); }
           });
-        });
-        req.on('error', reject);
-        req.end(payload);
+        }, reject);
       });
     },
   };

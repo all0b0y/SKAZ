@@ -1,10 +1,10 @@
-import { request as httpRequest } from 'node:http';
-import { createConnection } from 'node:net';
-import type { Socket } from 'node:net';
+import type { Agent } from 'node:http';
+import { Socket } from 'node:net';
 import WebSocket from 'ws';
 import type { RawData } from 'ws';
 import { assertBbPeer } from '../bbRuntime';
 import type { BbRuntimeHandle } from '../bbRuntime';
+import { boundedRequests, localAgent, requestLocal } from './localHttp';
 
 const CONNECT_MS = 3500;
 const REQUEST_MS = 90_000;
@@ -39,11 +39,10 @@ export function checkedBbUrl(base: string, target: string, protocol: 'http:' | '
   return url;
 }
 
-async function ownedConnection(handle: BbRuntimeHandle, url: URL, signal: AbortSignal): Promise<Socket> {
+async function ownedConnection(handle: BbRuntimeHandle, url: URL, signal: AbortSignal, socket = new Socket()): Promise<Socket> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(CONNECT_MS)]);
   deadline.throwIfAborted();
   const port = Number(url.port);
-  const socket = createConnection({ host: '127.0.0.1', port });
   const abortConnect = () => { socket.destroy(new Error('The private bb connection was cancelled')); };
   deadline.addEventListener('abort', abortConnect, { once: true });
   // Keep an error handler while socket inspection is in progress, before HTTP/ws takes ownership.
@@ -52,6 +51,7 @@ async function ownedConnection(handle: BbRuntimeHandle, url: URL, signal: AbortS
     await new Promise<void>((resolve, reject) => {
       socket.once('connect', resolve);
       socket.once('error', reject);
+      socket.connect({ host: '127.0.0.1', port });
     });
     await assertBbPeer(socket, port, handle.groupPid, deadline);
     deadline.throwIfAborted();
@@ -86,54 +86,44 @@ async function readPostBody(request: Request): Promise<Buffer | undefined> {
   } finally { reader.releaseLock(); }
 }
 
-async function sendRequest(handle: BbRuntimeHandle, signal: AbortSignal,
-                           input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
-  const request = new Request(input, init);
-  const url = checkedBbUrl(handle.baseUrl, request.url, 'http:');
-  const deadline = AbortSignal.any([signal, request.signal, AbortSignal.timeout(REQUEST_MS)]);
-  deadline.throwIfAborted();
-  const bytes = await readPostBody(request);
-  const socket = await ownedConnection(handle, url, deadline);
-  try {
-    const headers = new Headers(request.headers);
-    for (const header of ['host', 'connection', 'transfer-encoding', 'content-length', 'proxy-authorization', 'cookie', 'accept-encoding']) {
-      headers.delete(header);
-    }
-    headers.set('authorization', `Bearer ${handle.token}`);
-    if (bytes) { headers.set('content-length', String(bytes.length)); }
-    return await new Promise<Response>((resolve, reject) => {
-      const req = httpRequest({ hostname: '127.0.0.1', port: Number(url.port), path: url.pathname + url.search,
-        method: request.method, headers: Object.fromEntries(headers), signal: deadline, createConnection: () => socket,
-      }, (incoming) => {
-        const status = incoming.statusCode ?? 0;
-        if (status < 200 || (status >= 300 && status < 400 && status !== 304)) {
-          incoming.resume();
-          reject(new Error('The private bb response was not an accepted HTTP response'));
-          return;
-        }
-        const chunks: Array<Buffer> = [];
-        let size = 0;
-        incoming.on('error', reject);
-        incoming.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > MAX_BODY_BYTES) { incoming.destroy(new Error('The bb SDK response body is too large')); }
-          else { chunks.push(chunk); }
-        });
-        incoming.once('end', () => {
-          try {
-            const responseHeaders = new Headers();
-            for (const [key, value] of Object.entries(incoming.headers)) {
-              if (value !== undefined) { responseHeaders.set(key, Array.isArray(value) ? value.join(', ') : value); }
-            }
-            const empty = status === 204 || status === 205 || status === 304 || request.method === 'HEAD';
-            resolve(new Response(empty ? null : Buffer.concat(chunks, size), { status, headers: responseHeaders }));
-          } catch (error) { reject(error); }
-        });
+function sendRequest(handle: BbRuntimeHandle, deadline: AbortSignal, agent: Agent, request: Request,
+                     url: URL, bytes: Buffer | undefined): Promise<Response> {
+  const headers = new Headers(request.headers);
+  for (const header of ['host', 'connection', 'transfer-encoding', 'content-length', 'proxy-authorization', 'cookie', 'accept-encoding']) {
+    headers.delete(header);
+  }
+  headers.set('authorization', `Bearer ${handle.token}`);
+  if (bytes) { headers.set('content-length', String(bytes.length)); }
+  return new Promise<Response>((resolve, reject) => {
+    requestLocal({ hostname: '127.0.0.1', port: Number(url.port), path: url.pathname + url.search,
+      method: request.method, headers: Object.fromEntries(headers), signal: deadline, agent,
+    }, bytes, (incoming) => {
+      const status = incoming.statusCode ?? 0;
+      if (status < 200 || (status >= 300 && status < 400 && status !== 304)) {
+        incoming.destroy();
+        reject(new Error('The private bb response was not an accepted HTTP response'));
+        return;
+      }
+      const chunks: Array<Buffer> = [];
+      let size = 0;
+      incoming.on('error', reject);
+      incoming.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_BODY_BYTES) { incoming.destroy(new Error('The bb SDK response body is too large')); }
+        else { chunks.push(chunk); }
       });
-      req.once('error', reject);
-      req.end(bytes);
-    });
-  } finally { socket.destroy(); }
+      incoming.once('end', () => {
+        try {
+          const responseHeaders = new Headers();
+          for (const [key, value] of Object.entries(incoming.headers)) {
+            if (value !== undefined) { responseHeaders.set(key, Array.isArray(value) ? value.join(', ') : value); }
+          }
+          const empty = status === 204 || status === 205 || status === 304 || request.method === 'HEAD';
+          resolve(new Response(empty ? null : Buffer.concat(chunks, size), { status, headers: responseHeaders }));
+        } catch (error) { reject(error); }
+      });
+    }, reject);
+  });
 }
 
 function dataText(data: RawData): string {
@@ -191,10 +181,44 @@ function createSocket(handle: BbRuntimeHandle, session: AbortSignal, address: st
 }
 
 export function createBbTransport(handle: BbRuntimeHandle, session: AbortSignal): BbTransport {
-  const signal = AbortSignal.any([handle.signal, session]);
+  const origin = { ...handle };
+  const invalid = new AbortController();
+  const signal = AbortSignal.any([origin.signal, session, invalid.signal]);
+  const current = () => {
+    if (handle.baseUrl !== origin.baseUrl || handle.groupPid !== origin.groupPid || handle.signal !== origin.signal) {
+      invalid.abort(new Error('The private bb runtime changed'));
+    }
+    return signal;
+  };
+  const agent = localAgent(signal);
+  const dispatch = boundedRequests();
+  // This is the only path from HTTP to a fresh socket. Returning a Socket here
+  // would let Node flush the pending Authorization header before inspection.
+  agent.createConnection = (_options, done) => {
+    if (!done) { throw new Error('Private bb requires asynchronous connection verification'); }
+    const socket = new Socket();
+    const verified = ownedConnection(origin, new URL(origin.baseUrl), current(), socket).then(() => {
+      current().throwIfAborted();
+    });
+    void verified.then(() => done(null, socket), (error: unknown) => {
+      socket.destroy();
+      done(error instanceof Error ? error : new Error('Private bb inspection failed'), socket);
+    });
+    return undefined;
+  };
   return {
-    baseUrl: handle.baseUrl,
-    fetch: (input, init) => sendRequest(handle, signal, input, init),
-    websocket: (address) => createSocket(handle, signal, address),
+    baseUrl: origin.baseUrl,
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      const deadline = AbortSignal.any([current(), request.signal, AbortSignal.timeout(REQUEST_MS)]);
+      const url = checkedBbUrl(origin.baseUrl, request.url, 'http:');
+      return dispatch(deadline, async () => {
+        const bytes = await readPostBody(request);
+        current().throwIfAborted();
+        deadline.throwIfAborted();
+        return sendRequest(origin, deadline, agent, request, url, bytes);
+      });
+    },
+    websocket: (address) => createSocket(origin, current(), address),
   };
 }

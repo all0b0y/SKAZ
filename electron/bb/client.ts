@@ -115,7 +115,7 @@ export interface BbSdk extends BbProviderSdk, BbCapabilitySdk {
   subscribe(args: BbEventSubscription): () => void;
 }
 
-export interface BbClient extends BbSdk { close(): void }
+export interface BbClient extends BbSdk { close(): void; warmup?(): Promise<void> }
 
 function hasPinnedExports(value: unknown): value is BbSdk {
   if (!value || typeof value !== 'object' || !('subscribe' in value) || typeof value.subscribe !== 'function') {
@@ -135,7 +135,8 @@ export async function createBbClient(handle: BbRuntimeHandle, library: AbortSign
   if (!loaded || typeof loaded !== 'object' || !('BBSdk' in loaded) || typeof loaded.BBSdk !== 'function') {
     throw new Error('The bundled bb SDK export is missing');
   }
-  const sdk: unknown = Reflect.construct(loaded.BBSdk, [createBbTransport(handle, signal)]);
+  const transport = createBbTransport(handle, signal);
+  const sdk: unknown = Reflect.construct(loaded.BBSdk, [transport]);
   if (!hasPinnedExports(sdk)) { throw new Error('The bundled bb SDK contract is incompatible'); }
   const active = new Set<() => void>();
   const releaseAll = () => {
@@ -144,8 +145,16 @@ export async function createBbClient(handle: BbRuntimeHandle, library: AbortSign
   };
   signal.addEventListener('abort', releaseAll, { once: true });
   const { projects, hosts, system, plugins, providers, terminals, threads, skills, environments } = sdk;
+  let warming: Promise<void> | undefined;
   return {
     projects, hosts, system, plugins, providers, terminals, threads, skills, environments,
+    warmup() {
+      warming ??= transport.fetch(transport.baseUrl + '/health', { signal: AbortSignal.timeout(3500) })
+        .then((response) => {
+          if (!response.ok) { throw new Error('The private bb runtime is unavailable'); }
+        }).finally(() => { warming = undefined; });
+      return warming;
+    },
     subscribe(args) {
       signal.throwIfAborted();
       const release = sdk.subscribe(args);
