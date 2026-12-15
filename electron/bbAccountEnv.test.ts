@@ -32,6 +32,20 @@ it.skipIf(process.platform === 'win32')('pins native web tools off for BB withou
   expect(readFileSync(file,'utf8')).toBe(accounts);
 });
 
+it.skipIf(process.platform === 'win32').each([
+  ['codex-cli 0.175.0', true], ['codex-cli 0.146.0', true], ['codex-cli 1.0.0', true],
+  ['codex-cli 0.145.0', false], ['unknown', false],
+])('gives %s a plan only when it knows the setting', async (version, plan) => {
+  root = mkdtempSync(join(tmpdir(), 'codex-plan-'));
+  const bin = join(root, 'tools');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = --version ]; then echo "' + version + '"; else printf "%s\\n" "$@"; fi', {mode:0o700});
+  const wrappers = await prepareAccountTools(root, bin);
+  const run = (...args:Array<string>) => execFileSync(join(wrappers,'codex'),args,{env:{PATH:bin},encoding:'utf8'}).trim().split('\n');
+  expect(run('app-server')).toEqual(['app-server', '-c', 'web_search="disabled"', ...plan ? ['-c', 'tools.update_plan.enabled=true'] : []]);
+  expect(run('login')).toEqual(['login']);
+});
+
 it.skipIf(process.platform === 'win32')('keeps Hermes web tools disabled before account setup and preserves the managed routes', async () => {
   root = mkdtempSync(join(tmpdir(),'hermes-acp-'));
   const bin = join(root,'tools');

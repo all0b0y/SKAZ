@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -65,6 +66,16 @@ async function prepareHermesPolicy(directory:string):Promise<boolean> {
   return true;
 }
 
+// Codex had a plan in every session until 0.145. Version 0.146 made it a setting, and later
+// versions turned it off. An older Codex refuses to start with a setting it does not know.
+async function planSetting(binary:string):Promise<string> {
+  const text = await new Promise<string>(done => {
+    execFile(binary,['--version'],{timeout:5000,encoding:'utf8'},(error,stdout) => done(error ? '' : stdout));
+  });
+  const [,major=0,minor=0] = (/\b(\d+)\.(\d+)\.\d+/u.exec(text) ?? []).map(Number);
+  return major > 0 || minor >= 146 ? " -c 'tools.update_plan.enabled=true'" : '';
+}
+
 async function script(profile:string, id:Agent, binary:string) {
   const env = providerLoginEnv(profile,id);
   const lines = ['#!/bin/sh'];
@@ -78,7 +89,7 @@ async function script(profile:string, id:Agent, binary:string) {
       '    if [ ! -L ' + key + ' ] && [ ! -L ' + key + '/auth.json ] && [ -f ' + key + '/auth.json ]; then',
       '      export CODEX_HOME=' + key, '    fi ;;', 'esac',
       // BB launches app-server, possibly with its own -c overrides. The last one wins.
-      'if [ "$1" = app-server ]; then set -- "$@" -c \'web_search="disabled"\'; fi');
+      'if [ "$1" = app-server ]; then set -- "$@" -c \'web_search="disabled"\'' + await planSetting(binary) + '; fi');
   }
   if (id === 'acp-opencode') {
     // Apply after accounts.json so refreshing provider keys never removes the web limits.
