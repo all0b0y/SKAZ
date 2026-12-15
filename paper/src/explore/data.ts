@@ -1,0 +1,150 @@
+import { useEffect, useRef, useState } from 'react';
+import { get, go, invalidate, report, send, toast, useData } from '../core';
+import type { KbFinding, KbFindings, KbFunnelRun, KbSearch } from '../types';
+
+export type Group = 'search' | 'chat' | 'wiki' | 'library';
+export const running = ({state}: Pick<KbSearch,'state'>) => state === 'running' || state === 'queued';
+export function reason(item: KbFinding): Group {
+  return item.origin.kind === 'wiki_gap' ? 'wiki' : item.origin.kind;
+}
+async function load(cursor?:string) {
+  const page = await get<KbFindings>('/kb/explore/findings', {cursor, limit:36});
+  // The endpoint also returns dismissed works and papers already added. A page
+  // of those is valid, an empty page in a continuation is not.
+  if ((cursor || page.next_cursor) && (!page.groups.some(group => group.findings.length)
+      || cursor === page.next_cursor)) {
+    throw new Error('Could not load all findings. Try again.');
+  }
+  return page;
+}
+function collect(page?: KbFindings) {
+  return page?.groups.flatMap(group => group.findings).filter(item => item.state !== 'dismissed' && !item.material_id) ?? [];
+}
+
+export type Recent = Pick<KbSearch,'id'|'query'|'state'|'checkpoint_id'|'checkpoint_revision'>;
+type RecentPage = {items:Array<Recent>; next_id:string | null};
+const recent = (after_id?:string) => get<RecentPage>('/kb/paper/explore/searches', {after_id, limit:36});
+
+type Extra<Page,Item> = {first:Page; items:Array<Item>; cursor: string | null};
+function usePages<Page, Item extends {id:string}>(key:string, read:(cursor?:string)=>Promise<Page>,
+    rows:(page:Page)=>Array<Item>, after:(page:Page)=>string|null) {
+  const first = useData(key, () => read());
+  const [extra, set] = useState<Extra<Page,Item>>();
+  const [failure, fail] = useState<{first:Page; error:Error}>();
+  const error = failure && failure.first === first.data ? failure.error : undefined;
+  const marker = useRef<HTMLDivElement>(null);
+  const current = first.data && first.data === extra?.first ? extra : undefined;
+  const items = current?.items ?? (first.data ? rows(first.data) : []);
+  const cursor = current ? current.cursor : first.data && after(first.data);
+  useEffect(() => {
+    const data = first.data, el = marker.current;
+    if (!data || !el || !cursor || first.loading || error) {return;}
+    let active = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(e => e.isIntersecting)) {return;}
+      observer.disconnect();
+      void read(cursor).then(page => {
+        if (!active) {return;}
+        const before = current?.items ?? rows(data);
+        const known = new Set(before.map(f => f.id));
+        set({first:data, items:[...before, ...rows(page).filter(f => !known.has(f.id))], cursor:after(page)});
+      }, (error_:unknown) => {
+        if (active) {fail({first:data, error:error_ instanceof Error ? error_ : new Error('Could not load more results.')});}
+      });
+    }, {rootMargin:'240px 0px'});
+    observer.observe(el);
+    return () => { observer.disconnect(); active = false; };
+  }, [cursor, first.data, first.loading, current, error, read, rows, after]);
+  return {items, cursor, marker, data:first.data, loading:first.loading, error:first.error || error,
+    reload: () => {fail(undefined); first.reload();}};
+}
+
+const afterResults = (page:KbFindings) => page.next_cursor;
+const afterSearches = (page:RecentPage) => page.next_id;
+const searchRows = (page:RecentPage) => page.items;
+
+export function useFindings() {
+  const page = usePages('explore:results', load, collect, afterResults);
+  const counts = page.data?.origin_counts;
+  async function all(signal:AbortSignal) {
+    if (page.loading || !page.data) {throw new Error('Wait for the results to load.');}
+    if (page.error) {throw page.error;}
+    const items = [...page.items];
+    const ids = new Set(items.map(item => item.id));
+    const seen = new Set<string>();
+    let cursor = page.cursor;
+    const changed = 'Explore results changed. Reload and try again.';
+    while (cursor) {
+      signal.throwIfAborted();
+      if (seen.has(cursor)) {throw new Error(changed);}
+      seen.add(cursor);
+      const next = await load(cursor);
+      signal.throwIfAborted();
+      for (const [key,count] of Object.entries(counts ?? {})) {
+        if (next.origin_counts?.[key] !== count) {throw new Error(changed);}
+      }
+      for (const item of collect(next)) {
+        if (ids.has(item.id)) {throw new Error(changed);}
+        ids.add(item.id);
+        items.push(item);
+      }
+      cursor = next.next_cursor;
+    }
+    if (ids.size !== items.length || (counts?.all !== undefined && items.filter(item => !item.importing).length !== counts.all)) {
+      throw new Error(changed);
+    }
+    return items;
+  }
+  return {...page, counts, all};
+}
+
+export function useSearch() {
+  const searches = usePages('explore:recent', recent, searchRows, afterSearches);
+  const [job, set] = useState<KbFunnelRun>();
+  const [beginning, start] = useState('');
+  const active = job && running(job) ? job : searches.items.find(running);
+  const [failed, fail] = useState<string>();
+  const locked = useRef(false);
+  function update(next: KbFunnelRun) {
+    set(next);
+    if (!running(next)) {
+      invalidate('explore:');
+      invalidate('notifications');
+      if (next.state === 'paused' || next.state === 'error') {
+        const models = next.stop_reason === 'decision_model_required' || next.stop_reason === 'agent_required';
+        const message = (next.state === 'paused' ? 'Search paused' : 'Search failed') +
+          (next.stop_reason ? ' · ' + next.stop_reason.replaceAll('_',' ') : '');
+        toast(message, 'error', models ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
+      }
+    }
+  }
+  useEffect(() => {
+    if (!active || active.id === failed || (job && active.id === job.id && !running(job))) {return;}
+    let live = true;
+    const id = setTimeout(() => {
+      void get<KbFunnelRun>('/kb/explore/runs/' + active.id).then(result => {
+        if (live) {update(result);}
+      }, (error:unknown) => { if (live) { fail(active.id); report(error); } });
+    }, 1500);
+    return () => { live = false; clearTimeout(id); };
+  }, [active, failed, job]);
+
+  async function run(query: string, pageId?: string, recentId?:string) {
+    if (locked.current || !query) {return;}
+    locked.current = true;
+    fail(undefined);
+    start(query);
+    try {
+      const match = searches.items.find(search => search.id === recentId && search.query === query &&
+        search.state === 'paused' && search.checkpoint_id && typeof search.checkpoint_revision === 'number');
+      const next = match ? await send<KbFunnelRun>('POST', '/kb/explore/runs/' + match.id + '/continue',
+        {checkpoint_id:match.checkpoint_id, revision:match.checkpoint_revision}) :
+        await send<KbFunnelRun>('POST', '/kb/explore/runs',
+          {query, channels:['search'], origin:pageId ? {kind:'wiki_gap', page_id:pageId} : undefined});
+      update(next);
+      if (running(next)) {searches.reload();}
+    } catch (error) { report(error); }
+    finally { start(''); locked.current = false; }
+  }
+  return { searches:searches.items, history:searches, run, pending:beginning || (active && active.id !== failed ? active.query : ''), job };
+}

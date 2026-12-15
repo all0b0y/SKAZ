@@ -203,6 +203,7 @@ def test_pdf_file_with_hidden_layer_and_instruction(sources: SourceService, tmp_
         "sha256": hashlib.sha256(data).hexdigest(),
         "stored_sha256": hashlib.sha256(card.read_bytes()).hexdigest(),
         "display_format": "document",
+        "page_count": 2,
     }
     assert all("Note to AI" not in f.text for f in detail.fragments)
     assert [f.page for f in detail.fragments] == [1, 1, 2]

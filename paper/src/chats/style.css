@@ -1,0 +1,22 @@
+::highlight(chat-match) { background:var(--kb-warn-soft); color:inherit; }
+::highlight(chat-current) { background:var(--kb-accent); color:var(--kb-on-accent); }
+.ch .ch-dock .edit { width:min(var(--dock-w),100%); max-width:none; }
+.ch .kb-md .kb-md { display:contents; }
+.ch .kb-md, .ch .q, .ch .perm__query, .ch .call__lb { overflow-wrap:anywhere; }
+.ch .msg--user p.q { white-space:pre-wrap; }
+.ch .kb-md.tx-live { text-wrap:wrap; contain:inline-size layout style; }
+.ch .kb-md.tx-live > span.has-on:first-child { display:contents; }
+.ch .th__mark--live i, .ch .tx-caret { animation-play-state:paused; }
+.ch .q53__opt[aria-pressed=true] { background:var(--kb-accent-soft); }
+
+/* Keep the reference dot sizing and spacing when the rail exceeds the viewport. */
+.ch .ch-rail { justify-content:safe center; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; }
+.ch .ch-dot { flex:none; }
+.ch .ch-rail:has(> :nth-child(16)) { top:56px; pointer-events:auto; }
+.ch:has(.ch-find) .ch-rail:has(> :nth-child(16)) { top:110px; }
+.ch .ch-dock:has(> .edit) > :not(.edit) { display:none; }
+
+.kb-app[data-section=chats] { grid-template-columns:minmax(0, 1fr); }
+.kb-app[data-section=chats] .kb-tabs { min-width:0; overflow-x:auto; scrollbar-width:none; }
+.kb-app[data-section=chats] .kb-tabs > .ib { position:sticky; right:0; flex:none; background:var(--kb-rail); }
+.ch .th__sum:disabled { opacity:1; cursor:default; }

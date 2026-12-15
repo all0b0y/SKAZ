@@ -31,6 +31,8 @@ MCP_SOURCES: frozenset[str] = frozenset()
 MAX_FILE = 8 * 1024 * 1024
 CATALOG_TIMEOUT_S = 35
 LEGACY_SKILL_HISTORY = "external_skills.legacy_inline"
+PAPER_UNDO_SECONDS = 15.0
+PAPER_UNDO_LIMIT = 8
 
 
 def _local_skill(url: str) -> tuple[dict[str, Any], str]:
@@ -65,6 +67,8 @@ class Extensions:
         self.mcp_sources = MCP_SOURCES
         self._checks: dict[str, Check] = {}
         self._catalogs = KeyedLocks()
+        # The event loop owns these short-lived snapshots. No source or credential goes to Paper.
+        self._removals: dict[str, tuple[sqlite3.Row, asyncio.TimerHandle]] = {}
 
     async def check_desktop(self, kind: str, url: str) -> dict[str, Any]:
         """Only the desktop tool chooser can check local packages and selected SKILL.md files."""
@@ -228,9 +232,13 @@ class Extensions:
         return self.get(ident)
 
     def remove(self, ident: str) -> None:
+        self._delete_row(ident)
+
+    def _delete_row(self, ident: str) -> sqlite3.Row:
         with self.kb.db.write() as db:
-            removed = db.execute(
-                "DELETE FROM external_tools WHERE id=? RETURNING kind,details", (ident,)
+            removed: sqlite3.Row | None = db.execute(
+                "DELETE FROM external_tools WHERE id=? "
+                "RETURNING rowid AS position,id,kind,url,details,instructions,active", (ident,)
             ).fetchone()
             if removed is None:
                 raise NotFound("This connection or skill is unavailable.")
@@ -238,6 +246,47 @@ class Extensions:
                 db.execute(
                     "INSERT OR IGNORE INTO settings(key,value) VALUES(?, 'true')", (LEGACY_SKILL_HISTORY,)
                 )
+            return removed
+
+    def _discard_removal(self, undo_id: str) -> None:
+        _, expiry = self._removals.pop(undo_id)
+        expiry.cancel()
+
+    async def remove_for_paper(self, ident: str) -> str:
+        loop = asyncio.get_running_loop()
+        undo_id = secrets.token_urlsafe(24)
+        row = await disk_call(self._delete_row, ident)
+        if len(self._removals) >= PAPER_UNDO_LIMIT:
+            self._discard_removal(next(iter(self._removals)))
+        expiry = loop.call_later(PAPER_UNDO_SECONDS, self._discard_removal, undo_id)
+        self._removals[undo_id] = (row, expiry)
+        return undo_id
+
+    async def undo_removal(self, ident: str, undo_id: str) -> None:
+        pending = self._removals.get(undo_id)
+        if pending is None or pending[0]["id"] != ident:
+            raise NotFound("This undo is no longer available.")
+        row, expiry = pending
+        deadline = expiry.when()
+        # Claim before yielding so concurrent requests cannot reuse the same authorization.
+        self._discard_removal(undo_id)
+        if asyncio.get_running_loop().time() >= deadline:
+            raise NotFound("This undo is no longer available.")
+        await disk_call(self._restore_row, row)
+
+    def _restore_row(self, row: sqlite3.Row) -> None:
+        # SQLite may have reused the last rowid. Only the display position can change.
+        # Keep the original id and let both uniqueness constraints protect newer installs.
+        try:
+            with self.kb.db.write() as db:
+                db.execute(
+                    "INSERT INTO external_tools(rowid,id,kind,url,details,instructions,active) VALUES("
+                    "CASE WHEN EXISTS(SELECT 1 FROM external_tools WHERE rowid=:position) "
+                    "THEN NULL ELSE :position END, :id,:kind,:url,:details,:instructions,:active)",
+                    dict(row),
+                )
+        except sqlite3.IntegrityError:
+            raise NameTaken("This connection or skill has already been added.") from None
 
     def skill_session_state(self) -> tuple[frozenset[str], bool]:
         """Availability and evidence of installs made when all active skills went into the prompt."""

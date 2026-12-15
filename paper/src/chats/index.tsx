@@ -1,0 +1,195 @@
+import { isPageHidden } from '../shared/visibility';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import Composer from '../composer'
+import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useData, useRoute } from '../core'
+import Catalog from './catalog'
+import { chatPath, chatRequest, readConversation } from './model';
+import type { Conversation, Draft, Entry } from './model';
+import { LiveText } from './stream'
+import Thread from './thread'
+import { PendingTurn } from './turn';
+import type { Pending } from './turn';
+import './style.css'
+
+let handoff: { id: string; pending: Pending } | undefined
+
+function useUpdates(id: string | undefined, live: LiveText) {
+  useEffect(() => {
+    if (!id) {return}
+    let disposed = false
+    let liveTurn: string | undefined
+    const release = api.onBbChanged?.((changed, update) => {
+      if (disposed || changed !== id) {return}
+      if (update) {
+        live.push(update)
+        // The watch can be installed after the first turn/started event.
+        // Reconcile once, including after a reconnect, not once per token.
+        if (liveTurn !== update.turnId) {invalidate('chats:thread:' + id)}
+        liveTurn = update.turnId
+        return
+      }
+      // chatWatch coalesces timeline metadata. Deltas alone never request a
+      // full history or re-render the composer.
+      invalidate('chats:thread:' + id)
+      invalidate('chats:interactions:' + id)
+      invalidate('chats:product:' + id)
+    })
+    void api.bbWatch?.(id).catch(report)
+    return () => {
+      disposed = true
+      release?.()
+      live.reset()
+      void api.bbWatch?.(null).catch(() => undefined)
+    }
+  }, [id, live])
+}
+
+function Session({ id, conversation, entry, error, reload }: {
+  id?: string; conversation?: Conversation; entry?: Entry; error: Error | null; reload: () => void
+}) {
+  const [live] = useState(() => new LiveText())
+  const [pending, setPending] = useState<Pending | undefined>(() => id && handoff?.id === id ? handoff.pending : undefined)
+  const [frozen, setFrozen] = useState(false)
+  const mounted = useRef(true)
+  const retained = useRef<{ fingerprint: string; requestId: string }>()
+  const inflight = useRef(false)
+  const stopAfterSend = useRef(false)
+  const chat = conversation?.chat
+  const writable = !!id && conversation?.source === 'bb' && !conversation.archived
+  const busy = writable && chat?.state === 'answering'
+  const last = chat?.messages.at(-1)?.id
+  // Only the foreground conversation has a watch. A cached answering
+  // snapshot may already have completed while another tab was active.
+  const resume = useRef(busy)
+  useEffect(() => {
+    if (resume.current) { resume.current = false; reload() }
+  }, [reload])
+  useLayoutEffect(() => { if (pending) {live.begin(pending)} }, [pending, live])
+  useUpdates(writable ? id : undefined, live)
+  useLayoutEffect(() => {
+    mounted.current = true
+    if (handoff?.id === id) {handoff = undefined}
+    return () => { mounted.current = false }
+  }, [id])
+  // During the gap before the native user message arrives, keep the
+  // optimistic row and leave the previous answer intact.
+  if (conversation && pending && (last !== pending.previous || chat?.waiting_for_user || error)) {
+    setPending(undefined)
+  }
+  if (frozen && !busy && !pending) { setFrozen(false) }
+  const priorBusy = useRef(busy)
+  useEffect(() => {
+    if (priorBusy.current !== busy) {
+      if (!busy) {
+        live.reset()
+        const reply = chat?.messages.at(-1)
+        if (!frozen && !chat?.waiting_for_user && reply?.role === 'assistant' && reply.state === 'done') {notifyResult()}
+      }
+      priorBusy.current = busy
+      invalidate('chats:catalog')
+      if (id) {
+        invalidate('chats:queue:' + id)
+        invalidate('chats:usage:' + id)
+      }
+    }
+  }, [busy, id, live, chat, frozen])
+  useEffect(() => {
+    if (!id || !chat?.unread || conversation?.archived) {return}
+    const update = writable ? chatRequest({ op: 'markRead', chatId: id }) : send('POST', chatPath(id) + '/read')
+    void update.then(() => invalidate('chats:catalog')).catch(report)
+  }, [id, chat?.unread, writable, conversation?.archived])
+  const stop = useCallback(async () => {
+    if ((!id && !inflight.current) || frozen) {return}
+    const start = performance.now()
+    live.freeze()
+    setFrozen(true)
+    requestAnimationFrame(() => { if (!isPageHidden()) {mark('P14', performance.now() - start)} })
+    if (!id || (inflight.current && !busy)) {
+      stopAfterSend.current = true
+      return
+    }
+    try {
+      await chatRequest({ op: 'stop', chatId: id })
+      setPending(undefined)
+      if (!busy) { live.reset(); setFrozen(false) }
+      invalidate('chats')
+    } catch (error_) { live.reset(); setFrozen(false); report(error_) }
+  }, [id, frozen, busy, live])
+  const handleStop = useCallback(() => { void stop() }, [stop])
+  const submit = useCallback(async (draft: Draft) => {
+    if (inflight.current) {throw new Error('Already sending a message.')}
+    if (id && (!conversation || conversation.archived || conversation.source === 'archive')) {throw new Error('This chat is read-only.')}
+    const progress: Pending = { text: draft.input.text, begin: performance.now(), started: Date.now(), previous: last }
+    const fingerprint = JSON.stringify(draft)
+    const requestId = retained.current?.fingerprint === fingerprint ? retained.current.requestId : crypto.randomUUID()
+    retained.current = { fingerprint, requestId }
+    inflight.current = true
+    stopAfterSend.current = false
+    if (!busy) { setPending(progress); live.reset() }
+    try {
+      const result = await chatRequest({ ...draft, op: 'send', chatId: id, requestId })
+      if (result.kind !== 'sent') {throw new Error('The chat service did not accept the message.')}
+      if (result.delivery === 'uncertain') {
+        invalidate('chats')
+        throw Object.assign(new Error('Delivery is unconfirmed. Retry the same draft to check its status.'), { retain: true })
+      }
+      retained.current = undefined
+      if (stopAfterSend.current) {
+        await chatRequest({ op: 'stop', chatId: result.chatId }).catch(report)
+      }
+      // An idle send is also queued while BB drains the prepared input.
+      // Keep the work line until the official snapshot confirms a turn.
+      if (stopAfterSend.current) {setPending(undefined)}
+      if (mounted.current && id !== result.chatId) {
+        if (!stopAfterSend.current) {handoff = { id: result.chatId, pending: progress }}
+        go('chats', { c: result.chatId })
+      }
+      invalidate('chats')
+    } catch (error_) {
+      if (error_ && typeof error_ === 'object' && 'retain' in error_ && !error_.retain) {retained.current = undefined}
+      setPending(undefined)
+      setFrozen(false)
+      throw error_
+    } finally { inflight.current = false }
+  }, [id, busy, conversation, last, live])
+
+  if (id && error && !conversation) {return <div className="ch-col"><p role="alert">{error.message}</p>
+    <button type="button" className="btn line" onClick={reload}>Retry</button></div>}
+  if (conversation && entry && (conversation.archived || conversation.source === 'archive' || chat?.messages.length || busy || (pending && writable))) {
+    return <Thread conversation={conversation} entry={entry} onSend={submit} onStop={handleStop} frozen={frozen}
+      live={live} pending={pending && pending.previous === last && !chat?.waiting_for_user ? pending : undefined} />
+  }
+  if (id && !conversation && !pending) {return <div className="ch-col" role="status">Loading chat…</div>}
+  return <>
+    <div style={{ display: pending ? 'none' : 'contents' }}>
+      <Composer home chat={chat} busy={false} onSend={submit} onStop={handleStop} />
+    </div>
+    {pending && <div className="ch" data-head="shown">
+      <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} /></div></div>
+      <div className="ch-dock">
+        <button type="button" className="btn line sm" disabled={frozen} onClick={handleStop}><Icon name="square" />{frozen ? 'Stopping…' : 'Stop'}</button>
+      </div>
+    </div>}
+  </>
+}
+
+export default function Chats() {
+  const { p } = useRoute()
+  const id = p.c
+  const { data, error, reload } = useData(id ? 'chats:thread:' + id : null, async () => {
+    const start = performance.now()
+    if (!id) { throw new Error('Missing chat.') }
+    const result = await readConversation(id)
+    if (result.chat.id !== id) {throw new Error('The requested conversation could not be verified.')}
+    if (result.chat.messages.length >= 300) {mark('P05', performance.now() - start)}
+    return result
+  })
+  const current = useMemo<Entry | undefined>(() => data && {
+    ...data.chat, archived: data.archived, legacy: data.source === 'archive',
+  }, [data])
+  useEffect(() => { if (data && error) {toast(error.message, 'error')} }, [data, error])
+  return <>
+    <Catalog current={current} />
+    <Session key={id ?? 'home'} id={id} conversation={data} entry={current} error={error} reload={reload} />
+  </>
+}

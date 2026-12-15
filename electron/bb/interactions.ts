@@ -7,6 +7,7 @@ import type { CapabilityObject, CapabilityValue } from './capabilityValues';
 import { readBbSkill, readBbSkills, setBbSkillEnabled } from './skills';
 import type { BbSkillPolicy, BbSkillSdk } from './skills';
 import { readBbUsage } from './usage';
+import type { PaperQuestion } from '../paperContract';
 
 type NativeResolution =
   | { decision: 'allow_once'; grantedPermissions: null }
@@ -135,7 +136,7 @@ function question(value: unknown): BbNativeQuestion | null {
 function requestedAccess(subject: CapabilityObject): string | null {
   const permissions = record(subject.permissions);
   const files = record(permissions?.fileSystem);
-  const lines: string[] = [];
+  const lines: Array<string> = [];
   for (const key of ['read', 'write'] as const) {
     const paths = files?.[key];
     if (Array.isArray(paths)) {
@@ -204,11 +205,52 @@ function resolvedApproval(event: CapabilityObject, binding: BbCapabilityBinding)
     messageId: turnId ? `bb-turn:${turnId}` : null, itemId: text(subject?.itemId, 256) } };
 }
 
+// Only project display labels from confirmed turns. A free-text reply can be
+// followed by a normal chat message, never another resolve on the closed request.
+function questionHistory(event: CapabilityObject, binding: BbCapabilityBinding): Array<PaperQuestion> {
+  const row = record(record(event.data)?.interaction);
+  const payload = record(row?.payload);
+  const origin = record(row?.origin);
+  const scope = record(event.scope);
+  const turn = scope?.kind === 'turn' && text(scope.turnId, 256);
+  if (!row || !identity(row.id) || !turn || origin?.kind !== 'provider' || origin.providerId !== binding.providerId
+    || (row.status !== 'resolved' && row.status !== 'interrupted') || payload?.kind !== 'user_question'
+    || !Array.isArray(payload.questions) || payload.questions.length > 10) { return []; }
+  const resolution = record(row.resolution);
+  const answers = resolution?.kind === 'user_answer' ? record(resolution.answers) : null;
+  const cancelled = row.status === 'interrupted';
+  if (!cancelled && !answers) { return []; }
+  const result: Array<PaperQuestion> = [];
+  for (const candidate of payload.questions) {
+    const q = question(candidate);
+    if (!q) { continue; }
+    const reply = answers && Object.hasOwn(answers, q.id) ? record(answers[q.id]) : null;
+    const selected = reply?.selected;
+    const free = q.allowFreeText && !!text(reply?.freeText);
+    let answer: string | null = null;
+    if (!cancelled) {
+      if (!Array.isArray(selected) || selected.length > (q.multiSelect ? 4 : 1)
+        || new Set(selected).size !== selected.length || (!selected.length && !free)) { continue; }
+      const labels = selected.map(value => q.options.find(o => o.value === value)?.label);
+      if (labels.some(label => !label)) { continue; }
+      answer = labels.join(', ') || null;
+    }
+    result.push({
+      type: 'question', id: row.id + ':' + q.id, messageId: 'bb-turn:' + turn, question: q.prompt,
+      options: !cancelled && !answer && !q.multiSelect
+        ? q.options.map(o => ({ label: o.label, description: o.description ?? '', recommended: false })) : [],
+      allow_other: q.allowFreeText, answer, status: cancelled ? 'cancelled' : answer ? 'answered' : 'superseded',
+    });
+  }
+  return result;
+}
+
 /** interactions.list returns only pending/resolving rows. The server appends
  * system/interaction/lifecycle atomically when the provider confirms a decision.
  * Fetch only that event type and resume after the last observed sequence. */
 async function approvalHistory(sdk: BbCapabilitySdk, binding: BbCapabilityBinding, afterSeq = 0) {
   const resolved = new Map<string, BbResolvedApproval>();
+  const questions = new Map<string, PaperQuestion>();
   let throughSeq = afterSeq;
   for (;;) {
     const start = throughSeq;
@@ -224,10 +266,12 @@ async function approvalHistory(sdk: BbCapabilitySdk, binding: BbCapabilityBindin
       throughSeq = Math.max(throughSeq, seq);
       const approval = resolvedApproval(event, binding);
       if (approval) { resolved.set(approval.part.id, approval); }
+      else { for (const item of questionHistory(event, binding)) { questions.set(item.id, item); } }
     }
     if (events.length < 100 || throughSeq === start) { break; }
   }
-  return { resolved: [...resolved.values()].reverse(), throughSeq };
+  return { resolved: [...resolved.values()].reverse(), throughSeq,
+    ...(questions.size && { questions: [...questions.values()] }) };
 }
 
 function resolveAnswers(questions: ReadonlyArray<BbNativeQuestion>, supplied: ReadonlyArray<BbNativeAnswer>): NativeResolution {

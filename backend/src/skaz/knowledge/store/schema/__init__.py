@@ -38,6 +38,8 @@ from . import (
     lookup,
     maintenance,
     material_activity,
+    paper_reading,
+    paper_wiki,
     repeats,
     research,
     science,
@@ -96,6 +98,8 @@ MODULES: tuple[SchemaModule, ...] = (
     chat_branches,
     wiki_retirement,
     chat_context_parts,
+    paper_reading,
+    paper_wiki,
 )
 
 _VERSIONS_SQL = """

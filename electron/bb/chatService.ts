@@ -8,6 +8,7 @@ import { readBbChatPage, readTurnOutcomes } from './chatPages';
 import type { ChatSendRecord, ChatSendStore } from './chatOutbox';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread, ChatSdkTimeline } from './chatSdk';
 import { isReservation, projectChatRows, timelineMessageIdentities } from './chatTimeline';
+import { releasingChatInput, stoppingChat } from './chatWatch';
 import { projectMaterialActivity } from './materialActivity';
 
 const HOLD_MS = 100 * 365 * 24 * 60 * 60 * 1000;
@@ -55,7 +56,7 @@ function asSummary(thread: ChatSdkThread, binding: BbChatBinding): KbChatSummary
   const title = thread.title && thread.title !== pendingTitle(binding.chat_id) ? thread.title : binding.title;
   return {
     id: binding.chat_id, title, pinned: thread.pinnedAt !== null, engine: ENGINES[binding.provider_id],
-    model: binding.model, effort: null, discuss_finding: binding.discuss_finding,
+    model: binding.model, effort: null, discuss_finding: binding.discuss_finding, archived: binding.archived_at_ms !== null,
     created_at: created, updated_at: updated, last_preview: '', recording_material_id: scope.kind === 'session' ? scope.material_id : binding.recording_material_id ?? null,
     folder_ids: scope.kind === 'group' ? [scope.folder_id] : [], state: active(thread) ? 'answering' : 'idle',
     unread: (thread.latestAttentionAt ?? 0) > (thread.lastReadAt ?? 0), waiting_for_user: thread.hasPendingInteraction === true,
@@ -331,6 +332,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
         }
         row.phase = 'sent';
       } else {
+        const began = performance.now();
         const prepared = await bindings.compose?.(bound, request);
         await bindings.authorize(bound);
         checkCurrent(conn);
@@ -343,6 +345,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
         row.phase = 'sending';
         outbox.save(row);
         try {
+          releasingChatInput(conn.client, threadId, began, false);
           const delivered = await threads.send({ threadId, input, permissionMode: PERMISSION_MODE, mode: 'steer' });
           row.phase = delivered.delivery;
         } catch { return result(row, 'uncertain'); }
@@ -388,6 +391,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       checkBinding(bound, conn);
     }
     checkThread(bound, thread);
+    const began = performance.now();
     const prepared = await bindings.compose?.(bound, request);
     const target = { threadId, queuedMessageId: row.queuedId };
     const item = (await threads.queuedMessages.list({ threadId })).find((entry) => entry.id === target.queuedMessageId);
@@ -406,10 +410,12 @@ export function createBbChatService(options: BbChatServiceOptions) {
     try {
       if (request.mode === 'steer') {
         await threads.queuedMessages.update({ ...target, expectedUpdatedAt: item.updatedAt, input });
+        releasingChatInput(conn.client, threadId, began, false);
         const delivered = await threads.queuedMessages.send({ ...target, mode: 'steer' });
         row.phase = delivered.delivery;
       } else {
         // BB atomically replaces the held payload and schedules a drain when its send time is cleared.
+        releasingChatInput(conn.client, threadId, began, !active(thread));
         await threads.queuedMessages.update({ ...target, expectedUpdatedAt: item.updatedAt, input, sendAt: null });
         row.phase = 'queued';
       }
@@ -419,7 +425,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     } catch { return result(row, 'uncertain'); }
   }
 
-  async function list(request: Extract<BbChatRequest, { op: 'list' }>): Promise<BbChatResponse> {
+  async function list(request: Extract<BbChatRequest, { op: 'list' }> & {limit?:number;offset?:number}): Promise<BbChatResponse> {
     const bound = await bindings.list();
     if (!bound.length) { return { kind: 'list', chats: [], boundChatIds: [] }; }
     const conn = session();
@@ -440,6 +446,24 @@ export function createBbChatService(options: BbChatServiceOptions) {
       const result = await threads.search({ query, limitPerGroup: 100 });
       for (const match of [...result.active.results, ...result.archived.results]) { add(match.thread, true); }
     }
+    // BB orders the project list by recency. Apply ownership before counting
+    // offsets so hidden or foreign threads cannot leak into a page.
+    if (!query && request.limit) {
+      const start = request.offset ?? 0;
+      let offset = 0;
+      const size = Math.min(100, request.limit + 1);
+      while (matches.size < byThread.size && matches.size <= start+request.limit) {
+        const page = await threads.list({ projectId:conn.projectId, includeHidden:true, limit:size, offset });
+        checkCurrent(conn);
+        const count = matches.size;
+        for (const thread of page) { add(thread,false); }
+        offset += page.length;
+        if (page.length<size || (count===matches.size && offset>byThread.size+10_000)) {break;}
+      }
+      const result = {kind:'list' as const,chats:[...matches.values()].slice(start,start+request.limit),
+        total:matches.size, boundChatIds:bound.map(row=>row.chat_id)};
+      return result;
+    }
     // The native full-text search is global and capped. Check the owned titles independently.
     const ids = [...byThread.keys()].filter((id) => !matches.has(id));
     for (let i = 0; i < ids.length; i += 100) {
@@ -448,6 +472,12 @@ export function createBbChatService(options: BbChatServiceOptions) {
     }
     checkCurrent(conn);
     const chats = [...matches.values()];
+    if (request.limit) {
+      const offset=request.offset ?? 0;
+      const result = {kind:'list' as const,chats:chats.slice(offset,offset+request.limit),
+        total:chats.length,boundChatIds:bound.map(row=>row.chat_id)};
+      return result;
+    }
     return { kind: 'list', chats, boundChatIds: bound.map(({ chat_id }) => chat_id) };
   }
 
@@ -594,7 +624,14 @@ export function createBbChatService(options: BbChatServiceOptions) {
       return fork(request, conn, row);
     }
     switch (request.op) {
-      case 'stop': await threads.stop({ threadId }); break;
+      case 'stop': {
+        const finish = stoppingChat(conn.client, threadId, row.provider_id);
+        try {
+          const stopped = await threads.stop({ threadId });
+          finish?.(stopped?.status);
+        } catch (error) { finish?.(); throw error; }
+        break;
+      }
       case 'retry': {
         const thread = await threads.get({ threadId });
         checkThread(row, thread);

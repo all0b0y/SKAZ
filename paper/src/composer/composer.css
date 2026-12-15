@@ -1,0 +1,16 @@
+/* A reader alongside the thread can leave less room than the three prompts. */
+.ch-dock .pinbar {
+  container: pinbar / inline-size;
+  flex-wrap: wrap;
+}
+@container pinbar (max-width: 600px) {
+  .pinbar .pinbar__what { flex-basis: calc(100% - 34px); }
+  .pinbar .pinbar__q { order: 1; }
+}
+
+/* The slide reader also uses .sl. Its two-column grid cannot hold slash commands. */
+.pop.slw .sl {
+  display: block;
+  margin: 0;
+  padding: 0;
+}

@@ -52,6 +52,7 @@ export function registerIpc(
   expectedId: ExpectedWebContentsId,
   onNativeFailure?: (failure: NativeFailure) => void,
   onExportSelection?: (path: string | null) => Promise<void>,
+  onMutation?: (route: string) => void,
 ): NativeLiveClient {
   const native = new NativeLiveClient(() => manager.getHandle(), onNativeFailure);
   const senderTrusted = (event: IpcMainInvokeEvent): boolean =>
@@ -387,6 +388,7 @@ export function registerIpc(
       if (!res.ok) { return { ok: false, status: res.status, ...(await readRequestFailure(res)) }; }
       const text = await res.text();
       const data = text.length > 0 ? (JSON.parse(text) as unknown) : null;
+      if (req.method !== 'GET') {onMutation?.(req.path);}
       if (req.path === '/kb/study/decks/preview') {
         const deckTag = res.headers.get('ETag');
         if (isDeckTag(deckTag)) { return { ok: true, status: res.status, data, deckTag }; }

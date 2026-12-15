@@ -8,7 +8,6 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
-import numpy as np
 from PIL import Image, ImageFilter
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -21,9 +20,13 @@ from .drawing import OVERLAY_VERSION, KbChartData, Label, Stroke, read_chart
 from .regions import pdf_rect, recognize, rect
 from .service import SourceService
 
+RegionKind = Literal["chart", "table", "picture", "text"]
+FigureSource = Literal["vector", "raster", "page"]
+_REGION_KINDS: dict[int, RegionKind] = {1: "picture", 8: "table", 18: "chart"}
+
 
 class KbPageRegion(BaseModel):
-    kind: Literal["chart", "table", "picture", "text"]
+    kind: RegionKind
     rect: KbClipRect
     label: str | None
 
@@ -33,7 +36,7 @@ class KbFigure(BaseModel):
     page: int
     rect: KbClipRect
     caption: str | None
-    source: Literal["vector", "raster", "page"]
+    source: FigureSource
     regions: list[KbPageRegion]
     data: KbChartData | None
 
@@ -85,6 +88,8 @@ def _model() -> Any:
 
 
 def _layout(image: Image.Image) -> list[KbPageRegion]:
+    import numpy as np
+
     small = image.convert("RGB").resize((480, 480), Image.Resampling.BILINEAR)
     pixels = np.asarray(small, dtype=np.float32) / 255
     pixels -= [0.485, 0.456, 0.406]
@@ -101,13 +106,15 @@ def _layout(image: Image.Image) -> list[KbPageRegion]:
     for cls, score, x, y, r, b in boxes[: int(count.item())].tolist():
         area = rect(x / w, y / h, (r - x) / w, (b - y) / h)
         if score >= 0.3 and area:
-            kind = {1: "picture", 8: "table", 18: "chart"}.get(int(cls), "text")
+            kind: RegionKind = _REGION_KINDS.get(int(cls), "text")
             output.append(KbPageRegion(kind=kind, rect=area, label=None))
     return sorted(output, key=lambda hit: (hit.rect.y, hit.rect.x))
 
 
 def _raster_data(image: Image.Image, page: int) -> KbChartData | None:
     """Measure separated bars or a continuous coloured trace, ignoring text and neutral grid lines."""
+    import numpy as np
+
     w, h = image.size
     labels: list[Label] = []
     rgb = np.asarray(image.convert("RGB"))
@@ -201,7 +208,7 @@ def _on_page(card: CardWindow, n: int, requested: str | None = None) -> list[KbF
         box = pdf_rect(figure.attrib["data-box"], width, height)
         if not box:
             continue
-        source = "page" if whole else "vector" if figure.get("data-vector") else "raster"
+        source: FigureSource = "page" if whole else "vector" if figure.get("data-vector") else "raster"
         regions: list[KbPageRegion] = []
         chart = figure.get("data-chart")
         data = KbChartData.model_validate_json(chart) if chart else None

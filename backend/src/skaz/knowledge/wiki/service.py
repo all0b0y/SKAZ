@@ -861,7 +861,7 @@ class WikiService:
             try:
                 # A scan that left out unreadable entries (iCloud still syncing) tries again (QA E9).
                 await disk_call(self.kb.retry_unreadable)
-                if await disk_call(self.watcher.poll):
+                if await disk_call(self.watcher.check):
                     await disk_call(self.graph.refresh)
                 await self.tick()
             except asyncio.CancelledError:
@@ -895,6 +895,7 @@ class WikiService:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._loop_task
             self._loop_task = None
+        await disk_call(self.watcher.close)
         for task in list(self._post_tasks):
             task.cancel()
         if self._post_tasks:

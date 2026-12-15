@@ -247,6 +247,15 @@ class KnowledgeService:
             self._library, self._reason, self._indexing = library, None, True
         return True
 
+    def small_startup_index(self) -> bool:
+        """Bounded probe: let a small library reconcile Finder edits before first paint."""
+        with self.db.read() as db:
+            row = db.execute(
+                "SELECT EXISTS(SELECT 1 FROM pages LIMIT 1 OFFSET 128) "
+                "OR EXISTS(SELECT 1 FROM materials LIMIT 1 OFFSET 128)"
+            ).fetchone()
+            return not row[0]
+
     def rescan(self, *, verify_manifests: ManifestVerification = True) -> None:
         stored = self._stored
         if stored is not None:

@@ -149,12 +149,16 @@ export class BbBootstrap {
   private session?: ActiveSession;
   private pending?: Promise<void>;
   private timer?: ReturnType<typeof setInterval>;
+  private revision = 0;
+  private checked = false;
 
   constructor(options: BootstrapOptions) { this.options = options; }
 
   start(): void {
     if (this.timer || this.lifetime.signal.aborted) { return; }
-    this.timer = setInterval(() => { void this.refresh(); }, RETRY_MS);
+    this.timer = setInterval(() => {
+      if (!this.checked || !this.currentState() || this.phase==='failed') { void this.refresh(); }
+    }, RETRY_MS);
     this.timer.unref();
     void this.refresh();
   }
@@ -172,6 +176,18 @@ export class BbBootstrap {
     if (!current) { return undefined; }
     const active = this.getSession();
     return { client: current.client, hostId: current.handle.hostId, projectId: active?.projectId, workspace: active?.workspace };
+  }
+
+  /** A successful connect/retry or a backend restart invalidates the session
+   * immediately. Never issue a library request on each idle retry tick. */
+  libraryChanged(): void {
+    const revision = ++this.revision;
+    this.checked = false;
+    this.dropSession();
+    this.setPhase('waiting');
+    const refresh = () => { if (revision===this.revision) {void this.refresh();} };
+    if (this.pending) {void this.pending.then(refresh);}
+    else {refresh();}
   }
 
   refresh(): Promise<void> {
@@ -240,13 +256,18 @@ export class BbBootstrap {
       this.runtime = runtime;
     }
 
-    const library = libraryView(await this.options.readLibrary(signal));
+    const revision = this.revision;
+    const reply = await this.options.readLibrary(signal);
+    if (revision!==this.revision) {return;}
+    const library = libraryView(reply);
+    this.checked = !!reply;
     if (!library) {
       this.dropSession();
       this.setPhase('waiting');
       return;
     }
     library.root = await realpath(library.root);
+    if (revision!==this.revision) {return;}
     if (this.session?.value.libraryId === library.id && this.session.root === library.root) { return; }
     this.dropSession();
     this.setPhase('starting');
@@ -259,13 +280,15 @@ export class BbBootstrap {
     const workspace = await workspaceFor(library, this.options.documentsPath, handle.dataDir);
     const projectId = await workspaceProject(client, handle.hostId, workspace);
     const current = libraryView(await this.options.readLibrary(signal));
+    if (revision!==this.revision) {return;}
     if (current?.id !== library.id || await realpath(current.root) !== library.root) {
+      this.checked = false;
       this.setPhase('waiting');
       return;
     }
     if (this.currentState() !== runtime) { throw new Error('The bb launcher changed before the workspace was ready'); }
     const sessionClient = await makeClient(handle, signal);
-    if (signal.aborted || this.currentState() !== runtime) {
+    if (signal.aborted || revision!==this.revision || this.currentState() !== runtime) {
       sessionClient.close();
       return;
     }

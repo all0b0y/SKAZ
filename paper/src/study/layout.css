@@ -1,0 +1,18 @@
+/* The deck inspector reduces the content area without changing the window width. */
+.sm-pg { container: study / inline-size; }
+@container study (max-width: 760px) {
+  .sm-bento.s50b { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .s50b > .s50-now { grid-column: 1 / -1; }
+  .sm-card__h { flex-wrap: wrap; }
+  .sm-pg .tbl-wrap { overflow-x: auto; }
+}
+@container study (max-width: 565px) {
+  .sm-bento.s50b { grid-template-columns: minmax(0, 1fr); }
+  .sm-pg .s50-now__acts { flex-wrap: wrap; }
+  .sm-pg .sm-fc { column-gap: 3px; }
+  .sm-pg .pg-sec { flex-wrap: wrap; }
+}
+@container (max-width: 270px) {
+  .sm-pg .s50-now__acts { flex-wrap: wrap; padding-right: 0; }
+  .sm-pg .s50-now__pet { display: none; }
+}

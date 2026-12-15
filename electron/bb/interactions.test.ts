@@ -59,6 +59,36 @@ describe('BB interaction history', () => {
     } },
   };
 
+  it('shows confirmed question history only for its turn, without replaying a resolution or revealing typed text', async () => {
+    const { sdk, call, interactions } = setup(null);
+    const prompt = { id: 'topic', prompt: 'Topic?', multiSelect: false, required: true, allowFreeText: true,
+      options: [{ value: 'plants', label: 'Trees', description: 'Botany' }, { value: 'history', label: 'History' }] };
+    const event = (id: string, selected: Array<string>, freeText?: string, status = 'resolved') => ({
+      ...lifecycle, data: { interaction: { ...lifecycle.data.interaction, id, status,
+        payload: { kind: 'user_question', questions: [prompt] },
+        resolution: { kind: 'user_answer', answers: { topic: { selected, freeText } } },
+      } },
+    });
+    const foreign = event('other', ['plants']);
+    foreign.data.interaction.origin = { ...foreign.data.interaction.origin, providerId: 'other' };
+    sdk.threads.events.list = async () => [
+      event('one', ['plants']), event('one', ['plants']), event('two', [], 'Private answer'),
+      event('cancelled', [], undefined, 'interrupted'), event('unknown', ['unknown']),
+      event('busy', [], 'waiting', 'resolving'), event('invalid', ['plants', 'history']),
+      { ...event('elsewhere', ['plants']), threadId: 'elsewhere' }, { ...event('unbound', ['plants']), scope: { kind: 'thread' } },
+      foreign,
+    ];
+    const report = await call({ op: 'interactions.list', chatId });
+    expect(report).toMatchObject({ interactions: [], resolved: [], throughSeq: 42, questions: [
+      { id: 'one:topic', messageId: 'bb-turn:turn-exact', question: 'Topic?', status: 'answered', answer: 'Trees', options: [] },
+      { id: 'two:topic', status: 'superseded', allow_other: true, answer: null, options: [
+        { label: 'Trees', description: 'Botany' }, { label: 'History' }] },
+      { id: 'cancelled:topic', status: 'cancelled', options: [] },
+    ] });
+    expect(JSON.stringify(report)).not.toContain('Private answer');
+    expect(interactions.resolve).not.toHaveBeenCalled();
+  });
+
   it.each(['allow_once', 'deny'] as const)('recovers %s after restarting with only the stored BB event', async (decision) => {
     const request = { ...nativeFields, payload: { ...payload, availableDecisions: ['allow_once', 'deny'] } };
     const before = setup(request);

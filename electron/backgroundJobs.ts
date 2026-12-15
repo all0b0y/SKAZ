@@ -69,12 +69,17 @@ export class BackgroundJobs<Reply = unknown, Timer = ReturnType<typeof setInterv
   private blockId: number | null = null;
   private timer: Timer | null = null;
   private polling = false;
+  private idleTicks = 0;
 
   constructor(private readonly deps: BackgroundJobsDeps<Reply, Timer>) {}
 
   start(): void {
     if (this.timer !== null) { return; }
-    this.timer = this.deps.setInterval(() => { void this.poll(); }, POLL_MS);
+    this.timer = this.deps.setInterval(() => {
+      // Check active work promptly. Mutations also call poll directly. Cold
+      // background work such as a scheduled weekly check gets one idle look per minute.
+      if (this.holdingAwake || ++this.idleTicks>=4) {void this.poll();}
+    }, POLL_MS);
     void this.poll();
   }
 
@@ -87,6 +92,7 @@ export class BackgroundJobs<Reply = unknown, Timer = ReturnType<typeof setInterv
 
   async poll(): Promise<void> {
     if (this.polling) { return; }
+    this.idleTicks = 0;
     this.polling = true;
     try {
       const jobs = parseJobs(await this.deps.getJson('/kb/explore/jobs'));

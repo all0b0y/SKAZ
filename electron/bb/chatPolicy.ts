@@ -7,6 +7,7 @@ const id = (value: unknown): value is string => typeof value === 'string' && var
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 interface InputRecord {
+  limit?: unknown; offset?: unknown;
   anchorId?: unknown; anchorSeq?: unknown; as_global?: unknown; attachments?: unknown; before?: unknown;
   block_id?: unknown; chatId?: unknown; confirmed?: unknown; context?: unknown; every?: unknown; excluded?:
   unknown; finding_id?: unknown; folder_id?: unknown; format?: unknown; id?: unknown; includeArchived?:
@@ -94,7 +95,9 @@ export function isBbChatRequest(value: unknown): value is BbChatRequest {
       && (value.mode === undefined || value.mode === 'auto' || value.mode === 'steer');
   }
   if (value.op === 'list') {
-    return fields(value, ['op', 'search', 'includeArchived']) && (value.search === undefined || text(value.search, 500))
+    return fields(value, ['op', 'search', 'includeArchived','limit','offset']) && (value.search === undefined || text(value.search, 500))
+      && ((value.limit===undefined && value.offset===undefined) ||
+        (count(value.limit) && value.limit>0 && value.limit<=100 && count(value.offset) && value.offset<=1_000_000))
       && (value.includeArchived === undefined || typeof value.includeArchived === 'boolean');
   }
   if (!id(value.chatId)) { return false; }

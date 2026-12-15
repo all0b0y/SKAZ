@@ -1,0 +1,321 @@
+import { WORD, miniMark } from './reference'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { bbList, get, go, Icon, invalidate, Popover, report, SelectionBar, Side, Titlebar, useData, useFinder, useLook } from '../core'
+import type { KbArchivedChats, KbChatSummary } from '../types'
+import { archiveConversation, copy, day, exportConversation } from './model'
+import type { Entry } from './model'
+import { ChangeDialog } from './dialogs'
+
+const PAGE = 36
+type Cursor = { offset: number | null; legacy: KbChatSummary | null | undefined; archive: number | null }
+type Page = { rows: Array<Entry>; next: Cursor | null; bound: Set<string>; warning?: Error }
+const start: Cursor = { offset: 0, legacy: undefined, archive: PAGE }
+
+// Scrolling retains the loaded prefix for rendering. Select All collects the
+// remaining summaries separately, using the existing BB and local API limits.
+async function loadPage(search: string, previous?: Page, collect = false): Promise<Page> {
+  const pos = previous?.next ?? start
+  const prefix = collect ? [] : previous?.rows ?? []
+  if (pos.offset === null && pos.legacy === null && pos.archive !== null) {
+    // The archive takes a prefix only. Grow it geometrically when collecting
+    // all entries and avoid adding earlier archived rows again on scroll.
+    const limit = collect ? Math.max(500, pos.archive) : pos.archive
+    const { chats } = await get<KbArchivedChats>('/kb/chats/archived', { limit })
+    const bound = previous?.bound ?? new Set<string>()
+    const rows = chats.slice(collect ? 0 : limit - PAGE).filter(c => !bound.has(c.id))
+      .map(c => ({ ...c, archived: true, legacy: true }))
+    return { rows: [...prefix, ...rows], bound, warning: previous?.warning,
+      next: chats.length === limit ? { ...pos, archive: collect ? limit * 2 : limit + PAGE } : null }
+  }
+  const localLimit = collect ? 500 : PAGE
+  let warning = previous?.warning
+  const [bb, local] = await Promise.all([
+    pos.offset === null ? null : bbList({ offset: pos.offset, limit: collect ? 100 : PAGE, includeArchived: true, search: search || undefined })
+      .catch((error: unknown) => { warning = error instanceof Error ? error : new Error('Can’t load agent chats.'); return null }),
+    pos.legacy === null ? [] : get<Array<KbChatSummary>>('/kb/chats', {
+      q: search || undefined, legacy_only: true, limit: localLimit, paged: true,
+      after_key: pos.legacy?.updated_at, after_id: pos.legacy?.id,
+    }),
+  ])
+  const bound = new Set([...(previous?.bound ?? []), ...(bb?.boundChatIds ?? [])])
+  const rows = [...prefix, ...local.filter(c => !bound.has(c.id)).map(c => ({ ...c, legacy: true })), ...(bb?.chats ?? [])]
+  if (bb && !bb.chats.length && ((pos.offset ?? 0) > 0 || bb.total > 0)) {warning = new Error('The chat list changed. Reload and try again.')}
+  const received = (pos.offset ?? 0) + (bb?.chats.length ?? 0)
+  const offset = bb && bb.chats.length && received < bb.total ? received : null
+  const legacy = local.length === localLimit ? local.at(-1) : null
+  const archive = search ? null : pos.archive
+  return { rows, bound, warning, next: offset === null && legacy === null && archive === null ? null : { offset, legacy, archive } }
+}
+
+function useCatalog(query: string) {
+  const { data: first, error, reload } = useData('chats:catalog:' + query, () => loadPage(query))
+  const [result, setResult] = useState<{ first: Page; page: Page }>()
+  const current = result?.first === first ? result?.page ?? first : first
+  const end = useRef<HTMLDivElement>(null)
+  const [failed, setFailure] = useState<{ page: Page; reason: Error }>()
+  const failure = failed && failed.page === current ? failed.reason : undefined
+  useEffect(() => {
+    const target = end.current
+    if (!target || !first || !current?.next || failure) {return}
+    let disposed = false
+    const observer = new IntersectionObserver(records => {
+      if (!records[0]?.isIntersecting) {return}
+      observer.disconnect()
+      void loadPage(query, current).then(page => {
+        if (!disposed) {setResult({ first, page })}
+      }, (error: unknown) => {
+        if (!disposed) { setFailure({ page: current, reason: error instanceof Error ? error : new Error('Can’t load chats.') }) }
+      })
+    }, { root: target.parentElement, rootMargin: '200px' })
+    observer.observe(target)
+    return () => { disposed = true; observer.disconnect() }
+  }, [first, current, query, failure])
+  return { first, end, page: current, error: error ?? failure ?? current?.warning, reload: () => { setFailure(undefined); reload() } }
+}
+
+function ordered(entries: Map<string, Entry>, query: string, current?: Entry) {
+  if (current && (!query || entries.has(current.id))) {entries.set(current.id, current)}
+  return [...entries.values()].sort((a, b) => Number(!!a.archived) - Number(!!b.archived)
+    || Date.parse(b.updated_at) - Date.parse(a.updated_at))
+}
+
+async function collectAll(query: string, page: Page, current: Entry | undefined, signal: AbortSignal) {
+  const entries = new Map(page.rows.map(row => [row.id, row]))
+  let batch = page
+  while (batch.next) {
+    signal.throwIfAborted()
+    const archivePrefix = batch.next.offset === null && batch.next.legacy === null
+    batch = await loadPage(query, batch, true)
+    signal.throwIfAborted()
+    if (batch.warning) {throw batch.warning}
+    for (const row of batch.rows) {
+      if (!archivePrefix && entries.has(row.id)) {throw new Error('The chat list changed. Reload and try again.')}
+      entries.set(row.id, row)
+    }
+  }
+  return new Map(ordered(entries, query, current).map(row => [row.id, row]))
+}
+
+async function copyChats(rows: Array<Entry>) {
+  const content: Array<string> = []
+  let length = 0
+  for (let i = 0; i < rows.length; i += 4) {
+    const items = await Promise.all(rows.slice(i, i + 4).map(row => exportConversation(row, 'markdown')))
+    for (const item of items) {
+      length += item.content.length + (content.length ? 2 : 0)
+      // Same character limit as paperCopy in the desktop process.
+      if (length > 4_194_304) {throw new Error('Too much text for the clipboard. Select fewer chats.')}
+      content.push(item.content)
+    }
+  }
+  await copy(content.join('\n\n'))
+}
+
+const openChat = (c: string) => go('chats', { c })
+const storageKey = 'paper.openChatIds'
+let tabs: Array<string> | undefined
+const names = new Map<string, string>()
+function initialTabs(restore: boolean) {
+  if (tabs) {return tabs}
+  try {
+    const ids: unknown = restore ? JSON.parse(localStorage.getItem(storageKey) ?? '[]') : []
+    if (Array.isArray(ids)) {return ids.filter((id): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id)).slice(-40)}
+  } catch { /* Storage can be unavailable in private windows. */ }
+  return []
+}
+
+function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; bound?: Set<string> }) {
+  const { restore } = useLook()
+  const [opened, setOpened] = useState<Array<string>>(() => initialTabs(restore))
+  const strip = useRef<HTMLDivElement>(null)
+  const id = current?.id
+  if (id && !opened.includes(id)) { setOpened([...opened, id]) }
+  useEffect(() => {
+    const row = strip.current
+    const target = row?.querySelector<HTMLElement>('[aria-selected=true]')
+    if (!row || !target) {return}
+    const reveal = () => {
+      const area = row.getBoundingClientRect()
+      const tab = target.getBoundingClientRect()
+      if (tab.left < area.left) {row.scrollLeft -= area.left - tab.left}
+      else if (tab.right > area.right - 32) {row.scrollLeft += tab.right - area.right + 32}
+    }
+    const observer = new ResizeObserver(reveal)
+    observer.observe(row)
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [id, opened])
+  useEffect(() => {
+    tabs = opened
+    for (const key of names.keys()) {if (!opened.includes(key)) {names.delete(key)}}
+    try {
+      if (restore) {localStorage.setItem(storageKey, JSON.stringify(opened))}
+      else {localStorage.removeItem(storageKey)}
+    } catch { /* Keep this window’s tabs in memory. */ }
+  }, [opened, restore])
+  useEffect(() => {
+    function discard(e: WindowEventMap['paper:chats-removed']) {
+      const removed = e.detail
+      setOpened(old => old.filter(key => !removed.includes(key)))
+    }
+    window.addEventListener('paper:chats-removed', discard)
+    return () => window.removeEventListener('paper:chats-removed', discard)
+  }, [])
+  function close(key: string) {
+    const left = opened.filter(tab => tab !== key)
+    setOpened(left)
+    if (key === id) {go('chats', { c: left[Math.max(0, opened.indexOf(key) - 1)] })}
+  }
+  const byId = new Map(rows.map(row => [row.id, row]))
+  if (current) {byId.set(current.id, current)}
+  return <Titlebar><div ref={strip} className="kb-tabs" role="tablist" aria-label="Open chats">
+    {opened.map(key => {
+      const row = byId.get(key)
+      if (row) {names.set(key, row.title)}
+      const title = row?.title ?? names.get(key) ?? (bound?.has(key) ? 'Chat' : undefined)
+      if (!title) {return null}
+      return <button type="button" className="kb-tab" role="tab" key={key} aria-selected={id === key} onClick={() => openChat(key)}
+        onAuxClick={e => { if (e.button === 1) {close(key)} }}>
+        {title.startsWith('Branch of ') && <Icon name="git-branch" className="br" />}
+        {row?.state === 'answering' && <i className="wait" />}<span>{title}</span>
+        <span className="x" role="button" aria-label={'Close ' + title} tabIndex={0}
+          onClick={e => { e.stopPropagation(); close(key) }}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); close(key) } }}>
+          <Icon name="x" />
+        </span>
+      </button>
+    })}
+    <button type="button" className="ib sm" data-tip="New chat" data-tip-pos="below" aria-label="New chat" onClick={() => go('chats')}><Icon name="plus" /></button>
+  </div></Titlebar>
+}
+
+function status(entry: Entry, active: boolean) {
+  if (entry.waiting_for_user) {return 'waiting'}
+  if (active) {return undefined}
+  return entry.state === 'answering' ? 'answering' : entry.unread ? 'new' : undefined
+}
+
+type Change = { kind: 'rename' | 'delete'; rows: Array<Entry> }
+export default function Catalog({ current }: { current?: Entry }) {
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  const [change, setChange] = useState<Change>()
+  const [menu, setMenu] = useState<{ row: Entry; anchor: HTMLElement }>()
+  const [working, setWorking] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(search.trim()), 125)
+    return () => window.clearTimeout(timer)
+  }, [search])
+  const { first, page, end, error, reload } = useCatalog(query)
+  const rows = useMemo(() => ordered(new Map(page?.rows.map(row => [row.id, row])), query, current), [page, current, query])
+  const ids = useMemo(() => rows.map(row => row.id), [rows])
+  const stale = query !== search.trim()
+  const finder = useFinder<Entry>({
+    ids, onOpen: openChat,
+    all: { scope: first, retainVisible: true, load: page?.next || error || !page || stale ? async signal => {
+      if (error) {throw error}
+      if (!page || stale) {throw new Error('Wait for the chat list to load.')}
+      return collectAll(query, page, current, signal)
+    } : undefined },
+    onRename: id => ask('rename', choose(new Set([id]))),
+    onDelete: keys => ask('delete', choose(new Set(keys))),
+    onCopy: keys => {
+      const entries = choose(new Set(keys))
+      if (working || !entries.length) {return}
+      setWorking(true)
+      void copyChats(entries).catch(report).finally(() => setWorking(false))
+    },
+    onContext: (id, e) => {
+      const row = rows.find(c => c.id === id)
+      if (row) {setMenu({ row, anchor: e.currentTarget })}
+    },
+  })
+  function choose(keys: ReadonlySet<string>): Array<Entry> {
+    if (!keys.size || stale) {return []}
+    const candidates = finder.records ? [...finder.records.values()] : rows
+    const items = candidates.filter(row => keys.has(row.id))
+    return items.length === keys.size ? items : []
+  }
+  const selected = choose(finder.selected)
+  const targets = menu ? finder.selected.has(menu.row.id) ? selected : [menu.row] : selected
+  const restore = !!targets.length && targets.every(row => row.archived)
+  function ready(entries: Array<Entry>) {
+    if (working || stale || !entries.length) {return false}
+    if (entries.some(row => !row.archived && (row.state === 'answering' || row.waiting_for_user))) {
+      report('Stop active chats or remove them from the selection first.')
+      return false
+    }
+    return true
+  }
+  function ask(kind: Change['kind'], entries: Array<Entry>) {
+    setMenu(undefined)
+    if (!working && entries.length && (kind === 'rename' || ready(entries))) {setChange({ kind, rows: entries })}
+  }
+  async function archive() {
+    setMenu(undefined)
+    if (!ready(targets)) {return}
+    const pending = targets.filter(row => !!row.archived === restore)
+    let completed = 0
+    setWorking(true)
+    try {
+      for (const row of pending) {
+        await archiveConversation(row, restore)
+        completed++
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? ' ' + error.message : ''
+      report((restore ? 'Restore' : 'Archive') + ' stopped after ' + completed + ' of ' + pending.length + ' chats.' + detail)
+    } finally {
+      setWorking(false)
+      finder.clear()
+      invalidate('chats')
+    }
+  }
+  function actions(context: boolean) {
+    const cls = context ? 'mi' : 'btn ghost sm'
+    return <>
+      {targets.length === 1 && !targets[0]?.archived && <button type="button" className={cls} disabled={working} onClick={() => ask('rename', targets)}><Icon name="pencil" />Rename</button>}
+      <button type="button" className={cls} disabled={working} onClick={() => void archive()}>
+        <Icon name={restore ? 'archive-restore' : 'archive'} />{restore ? 'Restore' : 'Archive'}
+      </button>
+      <button type="button" className={cls + ' danger'} disabled={working} onClick={() => ask('delete', targets)}><Icon name="trash-2" />Delete permanently</button>
+    </>
+  }
+  const groups = rows.map(row => row.archived ? 'Archived' : day(row.updated_at))
+  return <>
+    <Tabs current={current} rows={rows} bound={page?.bound} />
+    <Side>
+      <div className="sd-head"><h2>Chats</h2>
+        <button type="button" className="ib" data-tip="New chat" data-tip-pos="below" aria-label="New chat" onClick={() => go('chats')}><Icon name="square-pen" /></button>
+      </div>
+      <label className="field sd-search"><Icon name="search" /><input type="search" placeholder="Search chats" aria-label="Search chats"
+        value={search} maxLength={300} onChange={e => { finder.clear(); setSearch(e.target.value) }} /></label>
+      <div className="sd-list" key={query}>
+        {rows.map((row, i) => {
+          const label = groups[i]
+          const header = groups[i - 1] !== label
+          const active = row.id === current?.id
+          const state = status(row, active)
+          return <Fragment key={row.id}>
+            {header && <div className="sd-group">{label}</div>}
+            <button type="button" {...finder.row(row.id)} className="sd-row" aria-current={active || undefined} data-st53={state} data-chat-id={row.id}>
+              {state === 'answering' ? miniMark : state ? <span className="sl53i" data-k={state === 'waiting' ? 'wait' : 'new'} aria-hidden="true">
+                {state === 'new' ? <><Icon name="message-circle" /><b /></> : <i />}
+              </span> : <Icon name={row.title.startsWith('Branch of ') ? 'git-branch' : 'message-circle'} />}
+              <span className="t">{row.title}</span>
+              {state && <span className="sr53">{WORD[state]}</span>}
+              {row.archived && <span className="n">archived</span>}
+            </button>
+          </Fragment>
+        })}
+        {page?.next && <div style={{ height: 1 }} ref={end} />}
+        {error ? <button type="button" className="sd-foot" onClick={reload}>Retry · {error.message}</button>
+          : page && !page.next && !rows.length && <div className="sd-foot">No chats match.</div>}
+      </div>
+    </Side>
+    {menu && <Popover anchor={menu.anchor} onClose={() => setMenu(undefined)}><div role="menu">{actions(true)}</div></Popover>}
+    <SelectionBar count={selected.length} onClose={finder.clear}>{actions(false)}</SelectionBar>
+    {change && <ChangeDialog {...change} current={current?.id} onRemoved={finder.clear}
+      onClose={() => { if (change.kind === 'rename') {finder.clear()} setChange(undefined) }} />}
+  </>
+}

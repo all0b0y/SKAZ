@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { CHANNELS } from './channels';
+import type { PaperDesktop } from './paperContract';
 import type { BbLiveAssistantText } from '../frontend/src/api/bbChat';
 import { createPreloadIntakeBoundary } from './nativeIntake041/preloadBoundary';
 import { systemAudioSupported } from './systemAudio';
@@ -16,6 +17,10 @@ import type {
 } from '../frontend/src/api/bridge';
 
 type InvokeMethods = {
+  [CHANNELS.paperCopy]: PaperDesktop['copyText'];
+  [CHANNELS.paperPreferences]: PaperDesktop['preferences'];
+  [CHANNELS.paperSetPreference]: PaperDesktop['setPreference'];
+  [CHANNELS.paperProject]: PaperDesktop['openProject'];
   [CHANNELS.bbExportItems]: BridgeApi['bbExportItems'];
   [CHANNELS.bbWatch]: BridgeApi['bbWatch'];
   [CHANNELS.bbStatus]: BridgeApi['bbStatus'];
@@ -85,7 +90,7 @@ const nativeIntake = createPreloadIntakeBoundary({
 });
 if (!hasFullIntake(nativeIntake)) { throw new Error('Missing native material intake channels.'); }
 
-// The only object exposed to the renderer. Context isolation is on and node
+// Narrow objects exposed to the renderer. Context isolation is on and node
 // integration is off, so this is the entire trusted surface. No token, no port,
 // no filesystem, no shell — just the narrow backend request channels and status.
 
@@ -192,3 +197,21 @@ if (process.platform === 'darwin') {
 }
 
 contextBridge.exposeInMainWorld('skaz', api);
+const paper: PaperDesktop = {
+  copyText: text => invoke(CHANNELS.paperCopy, text),
+  onHidden(change) {
+    const handler = (_event: Electron.IpcRendererEvent, hidden: boolean) => change(hidden);
+    ipcRenderer.on(CHANNELS.paperHidden, handler);
+    return () => ipcRenderer.removeListener(CHANNELS.paperHidden, handler);
+  },
+  onSession(ready) {
+    const changed = () => ready();
+    ipcRenderer.on(CHANNELS.paperSession, changed);
+    return () => ipcRenderer.removeListener(CHANNELS.paperSession, changed);
+  },
+  preferences: () => invoke(CHANNELS.paperPreferences),
+  setPreference: (key, value) => invoke(CHANNELS.paperSetPreference, key, value),
+  openProject: () => invoke(CHANNELS.paperProject),
+  timings: (items) => ipcRenderer.send(CHANNELS.paperTimings,items,performance.timeOrigin),
+};
+contextBridge.exposeInMainWorld('skazPaper', paper);

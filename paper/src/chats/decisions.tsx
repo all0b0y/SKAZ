@@ -1,0 +1,197 @@
+import { KIND } from './reference'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { PaperQuestion } from '../../../electron/paperContract'
+import { Icon, invalidate, mark, report, useData } from '../core'
+import type {
+  BbCapabilityRequest, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
+} from '../types'
+import { capability } from './model'
+
+export type Decisions = {
+  native: ReadonlyArray<BbNativeInteraction>
+  resolved: ReadonlyArray<BbResolvedApproval>
+  product: ReadonlyArray<BbProductInteraction>
+}
+
+export function useDecisions(chatId: string | undefined) {
+  const native = useData(chatId ? 'chats:interactions:' + chatId : null, async () => {
+    if (!chatId) { throw new Error('Missing chat.') }
+    const reply = await capability({ op: 'interactions.list', chatId })
+    if (reply.kind !== 'interactions') {throw new Error('Can’t read agent decisions.')}
+    const history: typeof reply & { questions?: ReadonlyArray<PaperQuestion> } = reply
+    return history
+  })
+  const product = useData(chatId ? 'chats:product:' + chatId : null, async () => {
+    if (!chatId) { throw new Error('Missing chat.') }
+    const reply = await capability({ op: 'product.list', chatId })
+    if (reply.kind !== 'product') {throw new Error('Can’t read chat permissions.')}
+    return reply
+  })
+  const questions = useMemo(() => {
+    const byMessage = new Map<string, Array<PaperQuestion>>()
+    for (const q of native.data?.questions ?? []) {
+      const current = byMessage.get(q.messageId)
+      if (current) {current.push(q)}
+      else {byMessage.set(q.messageId, [q])}
+    }
+    return byMessage
+  }, [native.data])
+  return {
+    questions,
+    decisions: { native: native.data?.interactions ?? [], resolved: native.data?.resolved ?? [],
+      product: product.data?.interactions ?? [] },
+    error: native.error ?? product.error,
+  }
+}
+
+const titles = {
+  command: 'Run a command?', file_change: 'Change a file?', tool_use: 'Use a tool?',
+  plan: 'Approve the plan?', permission_grant: 'Give access?',
+}
+type Approval = Extract<BbNativeInteraction, { kind: 'approval' }>
+type Question = Extract<BbNativeInteraction, { kind: 'question' }>
+type Commit = (request: BbCapabilityRequest) => void
+
+function ApprovalCard({ item, chatId, commit, disabled }: {
+  item: Approval | BbProductInteraction; chatId: string; commit: Commit; disabled: boolean
+}) {
+  const native = item.kind === 'approval'
+  const title = native ? titles[item.subject] : item.title
+  const kind = native ? ({ command: 'command', file_change: 'file', tool_use: 'tool', plan: 'plan',
+    permission_grant: 'grant' } as const)[item.subject] : 'tool'
+  const card = KIND[kind]
+  const command = native && item.subject === 'command'
+  const reason = native ? item.reason : item.wikiFix?.reason
+  const fix = !native && item.wikiFix
+  const buttons = item.decisions
+  return <div className="perm perm--act" role="group" aria-label={title} data-kind={kind} data-live="">
+    <div className="perm__main">
+      <div className="perm__eyebrow"><span className="perm__live" aria-hidden="true" />{card.eyebrow}</div>
+      <b className="perm__title">{title}</b>
+      {reason && <p className="perm__why">{reason}</p>}
+      {fix ? <div className="ap53__diff">
+        <div className="ap53__ln" data-m="del"><i aria-hidden="true">−</i><del>{fix.before}</del></div>
+        <div className="ap53__ln" data-m="add"><i aria-hidden="true">+</i><ins>{fix.after}</ins></div>
+      </div> : item.detail && <div className={'perm__query ' + (command ? 'ap53__cmd' : 'ap53__tool')}>
+        {command && <span className="ap53__ps" aria-hidden="true">$</span>}<span style={{ whiteSpace: 'pre-wrap' }}>{item.detail}</span>
+      </div>}
+      {!native && item.webSearch?.query && item.webSearch.query !== item.detail && <div className="perm__query">{item.webSearch.query}</div>}
+      {native && item.note && <small className="perm__note">{item.note}</small>}
+    </div>
+    <div className="perm__acts">
+      {[...buttons].sort((a, b) => Number(b === 'deny') - Number(a === 'deny') || Number(b === 'allow_chat') - Number(a === 'allow_chat')).map(d => {
+        const deny = d === 'deny'
+        const chat = d === 'allow_chat'
+        const choose = () => {
+          if (native && (d === 'allow_once' || deny)) {commit({ op: 'interactions.resolve', chatId, interactionId: item.id, decision: d })}
+          if (!native && d !== 'allow_once') {commit({ op: 'product.decide', chatId, interactionId: item.id, decision: d })}
+        }
+        const action = deny ? 'deny' : chat ? 'chat' : 'once'
+        // A provider can offer a stricter one-use grant than the mock card.
+        // Never translate that into broad consent for the whole chat.
+        const row = card.acts.find(option => option[0] === action) ?? KIND.tool.acts.find(option => option[0] === action)
+        if (!row) {return null}
+        const [value, label, style, key] = row
+        return <button type="button" key={d} disabled={disabled} onClick={choose} className={'btn ' + style + ' sm'}
+          data-act="perm" data-v={value} data-decision={action}>
+          {label}{key && <kbd>{key}</kbd>}
+        </button>
+      })}
+    </div>
+  </div>
+}
+
+function QuestionCard({ item, chatId, agent, commit, disabled }: {
+  item: Question; chatId: string; agent: string; commit: Commit; disabled: boolean
+}) {
+  const [values, setValues] = useState<Record<string, BbNativeAnswer>>({})
+  const direct = item.questions.length === 1 && !item.questions[0]?.multiSelect
+  const valid = item.questions.every(q => !q.required || values[q.id]?.selected.length || values[q.id]?.freeText?.trim())
+  const answer = (answers: Array<BbNativeAnswer>) => commit({ op: 'interactions.answer', chatId, interactionId: item.id, answers })
+  return <form onSubmit={e => { e.preventDefault(); if (valid) {answer(Object.values(values))} }}>
+    {item.questions.map(q => {
+      const current = values[q.id]
+      const selected = current?.selected ?? []
+      function pick(value: string) {
+        const next = q.multiSelect ? selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value] : [value]
+        const choice = { questionId: q.id, selected: next }
+        if (direct) {answer([choice])}
+        else {setValues({ ...values, [q.id]: choice })}
+      }
+      return <section className="q53" tabIndex={0} key={q.id} onKeyDown={event => {
+        if (event.target !== event.currentTarget || event.repeat || event.nativeEvent.isComposing ||
+          event.metaKey || event.altKey || event.ctrlKey || disabled || !/^[1-9]$/.test(event.key)) { return }
+        const option = q.options[Number(event.key) - 1]
+        if (option) {
+          event.preventDefault()
+          event.stopPropagation()
+          pick(option.value)
+        }
+      }} aria-label={agent + ' asks ' + q.prompt} data-live="">
+        <div className="q53__eyebrow is-live"><span className="perm__live" aria-hidden="true" />{agent} is waiting for your answer</div>
+        <b className="q53__title">{q.prompt}</b>
+        <ol className="q53__opts" aria-label="Options">{q.options.map((o, index) => <li key={o.value}>
+          <button type="button" className="q53__opt" disabled={disabled} aria-pressed={selected.includes(o.value)}
+            aria-keyshortcuts={String(index + 1)} onClick={() => pick(o.value)}>
+            <kbd className="q53__n">{selected.includes(o.value) ? <Icon name="check" /> : index + 1}</kbd>
+            <span className="q53__t"><span className="q53__l">{o.label}</span>{o.description && <span className="q53__d">{o.description}</span>}</span>
+          </button>
+        </li>)}</ol>
+        {q.allowFreeText && <label className="q53__other"><Icon name="pencil" />
+          <input type="text" disabled={disabled} placeholder="Other answer…" aria-label="Other answer" maxLength={2000}
+            value={current?.freeText ?? ''} onChange={e => setValues({ ...values,
+              [q.id]: { questionId: q.id, selected: [], freeText: e.target.value },
+            })} /><kbd>↵</kbd></label>}
+        {q.options.length > 1 && <p className="q53__hint">1–{q.options.length} to pick · the agent waits</p>}
+      </section>
+    })}
+    <button className="btn fill sm" type="submit" hidden={direct} disabled={disabled || !valid}>Send</button>
+  </form>
+}
+
+export function Requests({ decisions, chatId, agent, onDecision }: {
+  decisions: Decisions; chatId: string; agent: string; onDecision: () => (() => void) | undefined
+}) {
+  const [sending, setSending] = useState(false)
+  const [handled, setHandled] = useState<Array<string>>([])
+  const holder = useRef<HTMLDivElement>(null)
+  const pending = [...decisions.native, ...decisions.product.filter(item => item.status === 'pending')]
+    .filter(item => !handled.includes(item.id))
+  async function commit(request: BbCapabilityRequest) {
+    if (sending || !('interactionId' in request)) {return}
+    const began = performance.now()
+    const cancel = onDecision()
+    setSending(true)
+    try {
+      await capability(request)
+      mark('P15', performance.now() - began)
+      setHandled(old => [...old, request.interactionId])
+      invalidate('chats')
+      if (request.op === 'product.decide') {invalidate('wiki')}
+    } catch (error) { cancel?.(); report(error) } finally { setSending(false) }
+  }
+  useEffect(() => {
+    if (!pending.length || sending) {return}
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) {return}
+      const target = document.activeElement ?? document.body
+      if (target.closest('.q53') || document.querySelector('[role="dialog"], [role="menu"], .pop') || target.closest('button,input,textarea,[contenteditable=true],.pl53-in')) {return}
+      const group = holder.current?.firstElementChild
+      const selector = e.key === 'Enter' ? '[data-decision="once"]' : e.key.toLowerCase() === 'n' ? '[data-decision="deny"]'
+        : /^[1-4]$/.test(e.key) ? '[aria-keyshortcuts="' + e.key + '"]' : ''
+      const button = selector && group?.querySelector<HTMLButtonElement>(selector)
+      if (!button || button.disabled) {return}
+      e.preventDefault()
+      e.stopPropagation()
+      button.click()
+    }
+    document.addEventListener('keydown', key, true)
+    return () => document.removeEventListener('keydown', key, true)
+  }, [pending.length, sending])
+  if (!pending.length) {return null}
+  return <div ref={holder} className="th__ask">
+    {pending.map(item => item.kind === 'question'
+      ? <QuestionCard key={item.id} item={item} chatId={chatId} agent={agent} disabled={sending} commit={request => void commit(request)} />
+      : <ApprovalCard key={item.id} item={item} chatId={chatId} disabled={sending} commit={request => void commit(request)} />)}
+  </div>
+}

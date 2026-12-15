@@ -4,5 +4,6 @@ import { defineConfig } from 'oxlint';
 export default defineConfig({
   extends: [cloudflare],
   env: cloudflare.env,
-  ignorePatterns: cloudflare.ignorePatterns,
+  // The byte-for-byte third-party UMD distribution is supplied with the Paper reference.
+  ignorePatterns: [...(cloudflare.ignorePatterns ?? []), 'paper/src/reference/vendor/motion.umd.js'],
 });

@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 #: The startup library scan runs in the background; the app waits this long for a small library
 #: before it starts answering (``/health``), never for the whole scan of a large one.
 STARTUP_SCAN_WAIT_S = 1.0
+LARGE_SCAN_GRACE_S = 0.6
 
 
 def _log_scan_failure(task: asyncio.Task[None]) -> None:
@@ -52,17 +53,34 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        stopping = asyncio.Event()
+
+        async def reconcile(*, defer: bool) -> None:
+            if defer:
+                # The durable index is already available. Reserve the first
+                # request burst for health, library and the visible section
+                # before walking many thousands of files in the disk worker.
+                try:
+                    await asyncio.wait_for(stopping.wait(), timeout=LARGE_SCAN_GRACE_S)
+                    return
+                except TimeoutError:
+                    pass
+            if not stopping.is_set():
+                await disk_call(runtime.kb.rescan, verify_manifests=False)
+
         try:
             # Reopen the connected knowledge library (never creates one) and rescan it in the
             # background: the app answers meanwhile and the library says "indexing" (Electron
             # gives the backend 30 s to answer /health; a large library takes longer to scan).
             if await disk_call(runtime.kb.open_connected):
+                wait_for_edits = await disk_call(runtime.kb.small_startup_index)
                 scan = asyncio.create_task(
-                    disk_call(runtime.kb.rescan, verify_manifests=False), name="kb-startup-scan",
+                    reconcile(defer=not wait_for_edits), name="kb-startup-scan",
                 )
                 scan.add_done_callback(_log_scan_failure)
                 app.state.kb_startup_scan = scan
-                await asyncio.wait({scan}, timeout=STARTUP_SCAN_WAIT_S)
+                if wait_for_edits:
+                    await asyncio.wait({scan}, timeout=STARTUP_SCAN_WAIT_S)
             runtime.kb_auto_ingest.bind_loop(asyncio.get_running_loop())
             # Materials queued for the wiki when SKAZ last closed continue by themselves.
             runtime.kb_ingest.resume()
@@ -86,6 +104,7 @@ def create_app(
             await runtime.kb_maintenance.on_start()
             yield
         finally:
+            stopping.set()
             if runtime.kb_me_migration is not None:
                 await runtime.kb_me_migration
             # Agents and llama-server first, then the wiki services, within Electron's grace.

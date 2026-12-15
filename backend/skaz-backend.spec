@@ -15,6 +15,8 @@ hiddenimports = [
     # Uvicorn/Starlette resolve their protocol implementations by string name,
     # so the static analyser never sees these imports.
     *collect_submodules("uvicorn"),
+    # Native observer implementation depends on the target operating system.
+    *collect_submodules("watchdog.observers"),
     "websockets",
     "websockets.legacy",
     "websockets.asyncio",

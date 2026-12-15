@@ -74,6 +74,25 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PUT', pattern: /^\/kb\/materials\/[^/]+\/file$/ },
   { method: 'GET', pattern: /^\/kb\/materials\/[^/]+\/passage$/ },
   { method: 'GET', pattern: /^\/kb\/notifications$/ },
+  { method: 'POST', pattern: /^\/kb\/notifications\/[^/]+\/read$/ },
+  { method: 'GET', pattern: /^\/kb\/paper\/(?:mentions|search|study\/section)$/ },
+  { method: 'GET', pattern: /^\/kb\/paper\/language$/ },
+  { method: 'PUT', pattern: /^\/kb\/paper\/language$/ },
+  { method: 'GET', pattern: /^\/kb\/paper\/notifications$/ },
+  { method: 'POST', pattern: /^\/kb\/paper\/notifications\/read-updates$/ },
+  { method: 'POST', pattern: /^\/kb\/paper\/notifications\/[^/]+\/(?:undo|keep)$/ },
+  { method: 'GET', pattern: /^\/kb\/paper\/explore\/searches$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/paper\/dismiss$/ },
+  { method: 'POST', pattern: /^\/kb\/paper\/study\/decks\/[^/]+\/cards$/ },
+  { method: 'GET', pattern: /^\/kb\/paper\/materials(?:\/stats|\/[^/]+\/refs)?$/ },
+  { method: 'POST', pattern: /^\/kb\/paper\/materials\/duplicate$/ },
+  { method: 'PATCH', pattern: /^\/kb\/paper\/materials\/[^/]+$/ },
+  { method: 'PUT', pattern: /^\/kb\/paper\/materials\/[^/]+\/progress$/ },
+  { method: 'DELETE', pattern: /^\/kb\/paper\/materials\/[^/]+\/(?:clips|annotations)\/[^/]+$/ },
+  { method: 'POST', pattern: /^\/kb\/paper\/materials\/[^/]+\/(?:clips|annotations)\/[^/]+\/restore$/ },
+  { method: 'GET', pattern: /^\/kb\/wiki\/paper(?:\/(?:stats|context|selection))?$/ },
+  { method: 'POST', pattern: /^\/kb\/wiki\/paper\/note$/ },
+  { method: 'PUT', pattern: /^\/kb\/wiki\/paper\/note$/ },
   // Package 2, U2 (chat, composer, ⌘K, notifications, settings, first launch). Ids are one segment;
   // engines and key providers are fixed lists. No route here takes a file path except the composer's
   // "+" (POST /kb/materials/file, /kb/imports), whose path comes from the native chooser and is
@@ -125,6 +144,8 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PATCH', pattern: /^\/kb\/settings\/tools\/[^/]+$/ },
   { method: 'POST', pattern: /^\/kb\/settings\/tools\/[^/]+\/refresh$/ },
   { method: 'DELETE', pattern: /^\/kb\/settings\/tools\/[^/]+$/ },
+  { method: 'DELETE', pattern: /^\/kb\/paper\/tools\/ext-[a-f0-9]{12}$/ },
+  { method: 'POST', pattern: /^\/kb\/paper\/tools\/ext-[a-f0-9]{12}\/undo$/ },
   { method: 'GET', pattern: /^\/kb\/chats\/[^/]+\/messages\/[^/]+\/files\/[^/]+$/ },
   { method: 'GET', pattern: /^\/kb\/settings\/skills$/ },
   { method: 'PUT', pattern: /^\/kb\/settings\/skills\/[a-z0-9-]+$/ },
@@ -334,7 +355,7 @@ const ROUTES: ReadonlyArray<Route> = [
 
 /**
  * The legacy `PUT /settings` takes every app setting, consent and provider choice included. The
- * renderer only sets the recording options (kb/recording/recordingStore.ts `setOptions`); consent,
+ * renderer only sets recording options here. Consent,
  * keys and providers have their own routes and dialogs. Anything else in the body is refused here,
  * in the main process (final review M5).
  */
@@ -406,12 +427,14 @@ export function validateBridgeRequest(req: BridgeRequestShape): string | null {
     } catch {
       return 'request body is not JSON-serializable';
     }
-    // Pasted materials have no product length cap. Chat accepts 100,000 characters;
+    // Pasted materials have no product length cap. Chats and notes accept 100,000 characters;
     // JSON may escape each of them to six characters. Keep other routes bounded.
     const chatInput = req.method === 'POST' && req.path === '/kb/chats/visual-preflight';
+    const noteInput = ((req.method === 'POST' || req.method === 'PUT') && req.path === '/kb/wiki/paper/note')
+      || (req.method === 'POST' && req.path === '/kb/wiki/notes');
     const maxChars = req.method === 'POST' && req.path === '/kb/materials/text'
       ? Infinity
-      : chatInput
+      : chatInput || noteInput
         ? 1_000_000
         : MAX_JSON_BODY_CHARS;
     if (serialized.length > maxChars) {

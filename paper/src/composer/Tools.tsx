@@ -1,0 +1,212 @@
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { api, get, go, Icon, invalidate, Popover, report, send, useData } from '../core'
+import { animateDetails, fitHeight } from './reference.js'
+import type { BbSkill, KbExternalItem, KbToolsSettings } from '../types'
+
+type Tool = Pick<BbSkill,'name'|'description'|'enabled'|'command'|'id'> & {
+  key: string, origin: string, native?: BbSkill, item?: KbExternalItem, builtin?: boolean
+}
+interface Options { anchor: HTMLElement, chatId?: string, close: () => void, insert: (command: string) => void }
+
+function useTools(chatId?: string) {
+  const sources = useData('settings:skills', () => get<KbToolsSettings>('/kb/settings/tools'))
+  const skills = useData(chatId ? 'settings:skills:bb:' + chatId : null, async () => {
+    if (!chatId) {return []}
+    const reply = await api.bbCapability?.({op:'skills.list',chatId})
+    if (reply?.kind !== 'skills') {throw new Error('Agent skills are unavailable.')}
+    return reply.skills
+  })
+  const rows = useMemo(() => {
+    const result: Array<Tool> = []
+    const names = new Set<string>()
+    for (const native of skills.data ?? []) {
+      result.push({...native, key:'bb:' + native.id, native, origin:native.scope, builtin:native.scope === 'bb-builtin'})
+      if (native.scope === 'plugin') {names.add(native.name)}
+    }
+    const add = (item: KbExternalItem) => {
+      if (item.kind === 'skill' && names.has(item.name)) {return}
+      const title = localStorage.getItem('paper.toolName.' + item.id) || item.name
+      result.push({item, id:item.id,key:item.kind + ':' + item.id,name:title,enabled:item.active, builtin:item.built_in,
+        origin:item.built_in ? 'Built into SKAZ' : item.publisher || item.recipient || item.name,
+        description:item.warning || item.publisher || item.recipient ||
+          (item.id === 'humanizer' ? 'Writes like a person. Used only in ordinary chat replies.' : item.name),
+        command:null})
+    }
+    sources.data?.skills.forEach(add)
+    sources.data?.mcp.forEach(add)
+    return result
+  }, [skills.data,sources.data])
+  return { rows, loading:sources.loading || skills.loading, error:sources.error ?? skills.error }
+}
+
+export function Slash({ anchor, close, chatId, query, insert, field }: Options & {query: string, field: HTMLTextAreaElement}) {
+  const { rows, loading, error } = useTools(chatId)
+  const commands = rows.filter(r => r.command && r.enabled !== false && r.command.toLowerCase().startsWith('/' + query.toLowerCase()))
+  const [selected, set] = useState(0)
+  const current = Math.min(selected, Math.max(0, commands.length-1))
+  const list = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const event = (e: KeyboardEvent) => {
+      if (e.isComposing || !['Enter','Tab','ArrowDown','ArrowUp'].includes(e.key)) {return}
+      const command = commands[current]?.command
+      if (!command && !loading) {return}
+      e.preventDefault()
+      e.stopPropagation()
+      if (!command) {return}
+      if (e.key === 'Enter' || e.key === 'Tab') {insert(command)}
+      else {
+        const i = (current + (e.key === 'ArrowDown' ? 1 : -1) + commands.length) % commands.length
+        set(i)
+        list.current?.querySelectorAll('button')[i]?.scrollIntoView({block:'nearest'})
+      }
+    }
+    field.addEventListener('keydown', event)
+    return () => field.removeEventListener('keydown', event)
+  })
+  return <Popover anchor={anchor} side="top" className="slw" onClose={close}>
+    <div ref={list} className="sl" role="listbox" aria-label="Skill commands">
+      <div className="pop__sec">Skills</div>
+      {commands.length ? commands.map((s,i) =>
+        <button type="button" key={s.key} className={'mi' + (i === current ? ' is-hl' : '')} role="option" aria-selected={i === current}
+          data-act="slash-pick" data-cmd={s.command} onMouseDown={e => e.preventDefault()} onClick={() => s.command && insert(s.command)}>
+          <Icon name="wand-sparkles"/><span className="t"><mark>/{query}</mark>{s.command?.slice(query.length + 1)}
+            <small>{s.name} · {s.description}</small></span>{i === current && <kbd>↵</kbd>}</button>)
+        : <div className="mi" aria-disabled="true"><span className="t">{error?.message ?? (loading ? 'Loading…' : chatId ? 'No skill starts with that' : 'Agent commands are available in an active chat.')}</span></div>}
+    </div>
+  </Popover>
+}
+
+export function Tools({ anchor, close, chatId, insert }: Options) {
+  const [query, search] = useState('')
+  const [selected, select] = useState(-1)
+  const [opened, open] = useState('')
+  const [pending, setPending] = useState<Tool | null>(null)
+  const [limit, setLimit] = useState(40)
+  const box = useRef<HTMLDivElement>(null)
+  const {rows,loading,error} = useTools(chatId)
+  // The refreshed catalog can reach React before the save promise's final
+  // state update. Unlock keyboard and pointer together with the new checkmark.
+  const saving = !!pending && rows.some(row => row.key === pending.key && row.enabled === pending.enabled)
+  const result = rows.filter(r => [r.name,r.command,r.description,...(r.item?.tools?.map(t => t.name) ?? [])].join(' ')
+    .toLowerCase().includes(query.trim().toLowerCase()))
+  const list = result.slice(0,limit)
+  const selectedRow = list[selected]
+  const detail = rows.find(row => row.key === opened)
+  const detailKey = detail?.key
+  const mcp = detail?.item?.kind === 'mcp'
+  const source = useData(chatId && detail?.native ? 'settings:skills:source:' + chatId + ':' + detail.id : null, async () => {
+    if (!chatId || !detail?.native) {return undefined}
+    const reply = await api.bbCapability?.({op:'skills.get', chatId, skillId:detail.id})
+    if (reply?.kind !== 'skill') {throw new Error('The agent did not provide instructions.')}
+    return reply.content
+  })
+  const toggle = async (item: Tool) => {
+    if (saving || typeof item.enabled !== 'boolean') {return}
+    setPending(item)
+    try {
+      if (item.native && chatId) {
+        const response = await api.bbCapability?.({op:'skills.setEnabled', chatId, skillId:item.id, enabled:!item.enabled})
+        if (response?.kind !== 'ok') {throw new Error('This skill is managed by the agent.')}
+      } else if (item.item) {
+        await send('PATCH','/kb/settings/tools/' + encodeURIComponent(item.id), {active: !item.enabled})
+      }
+      invalidate('settings:skills')
+    } catch (error_) { report(error_) }
+    finally { setPending(null) }
+  }
+  useLayoutEffect(() => {
+    const el = box.current
+    const active = el?.querySelector<HTMLElement>('[data-pane=' + (detailKey ? 'sheet' : 'list') + ']')
+    if (!active || !el) {return}
+    el.querySelectorAll<HTMLElement>('.s9__pane').forEach(p => {p.inert = p !== active})
+    active.querySelector<HTMLElement>('input,button')?.focus({preventScroll:true})
+    if (detailKey) {animateDetails(active)}
+    const update = () => fitHeight(el,true)
+    fitHeight(el,!!el.style.height)
+    const observer = new ResizeObserver(update)
+    observer.observe(active)
+    return () => observer.disconnect()
+  }, [detailKey])
+  useLayoutEffect(() => {
+    const line = box.current?.querySelector<HTMLElement>('.s9__hl')
+    const row = box.current?.querySelector<HTMLElement>('.s9__row[aria-selected=true]')
+    if (!line) {return}
+    line.style.opacity = row ? '1' : '0'
+    if (row) {
+      line.style.height = row.offsetHeight + 'px'
+      line.style.transform = 'translateY(' + row.offsetTop + 'px)'
+      row.scrollIntoView({block:'nearest'})
+    }
+  }, [selected, query, rows])
+  const sw = (row: Tool) => <button type="button" className="switch" role="switch" data-act="skill-toggle" data-id={row.id}
+    aria-label={row.name} aria-checked={row.enabled === true} disabled={typeof row.enabled !== 'boolean' || saving}
+    onClick={e => {e.stopPropagation(); void toggle(row)}}/>
+  const manage = () => go('settings', {tab:'skills',tt:mcp ? undefined : 'skills'})
+  return <Popover anchor={anchor} side="top" label="Tools" className="skw s9w" onClose={close}>
+    <div ref={box} className="s9" data-view={detail ? 'sheet' : 'list'} onKeyDown={e => {
+      if (e.nativeEvent.isComposing) {return}
+      if (detail) {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); open('') }
+      } else if (list.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault()
+        select(((selected < 0 && e.key === 'ArrowUp' ? 0 : selected) + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length)
+      } else if (selectedRow && e.target === box.current?.querySelector('input')) {
+        if (e.key === 'Enter') {e.preventDefault();open(selectedRow.key)}
+        else if (e.key === ' ' && !query) {e.preventDefault();void toggle(selectedRow)}
+      }
+    }}>
+      <div className="s9__track">
+        <section className="s9__pane" data-pane="list" aria-label="Tools">
+          <div className="s9__head"><label className="s9__q"><Icon name="search"/>
+            <input data-role="s9-q" placeholder="Find a tool" aria-label="Find a tool" autoComplete="off" spellCheck={false}
+              value={query} onChange={e => {search(e.target.value);select(0);setLimit(40)}}/></label>
+            <button type="button" className="s9__man" onClick={manage}>Manage</button></div>
+          <div className="s9__list" role="listbox" aria-label="Tools" onPointerLeave={() => {
+            if (document.activeElement !== box.current?.querySelector('input')) {select(-1)}
+          }} onScroll={e => {
+            const node=e.currentTarget
+            if (result.length > limit && node.scrollTop + node.clientHeight >= node.scrollHeight - 80) {setLimit(limit + 40)}
+          }}>
+            <span className="s9__hl" aria-hidden="true"/>
+            <div data-role="s9-rows">{list.map((row,i) => {
+              const connection = row.item?.kind === 'mcp'
+              const count = row.item?.tools?.length ?? 0
+              return <Fragment key={row.key}>
+                {(!i || connection && list[i-1]?.item?.kind !== 'mcp') && <div className="s9__g">{connection ? 'Connections · MCP' : 'Skills'}</div>}
+                <div className="s9__row" role="option" aria-selected={i === selected} data-act="s9-open" data-id={row.id}
+                  data-on={row.enabled === true} onPointerMove={() => select(i)} onClick={() => open(row.key)}>
+                  <span className="s9__t"><b>{row.name}{row.command && <code>{row.command}</code>}</b>
+                    <small>{typeof row.enabled !== 'boolean' ? 'Status not reported by the agent' : <>{connection && count + (count === 1 ? ' tool · ' : ' tools · ')}{row.description}</>}</small></span>
+                  {sw(row)}<span className="s9__chev" aria-hidden="true"><Icon name="chevron-right"/></span>
+                </div>
+              </Fragment>
+            })}
+            {error && <p className="s9__none" role="alert">{error.message}</p>}
+            {!list.length && !error && <p className="s9__none">{loading ? 'Loading…' : 'No tool matches «' + query + '»'}</p>}</div>
+          </div>
+          <div className="s9__foot"><span><kbd>↑</kbd><kbd>↓</kbd> choose</span><span><kbd>↵</kbd> open</span><span><kbd>Space</kbd> on or off</span></div>
+        </section>
+        <section className="s9__pane" data-pane="sheet" aria-label="Skill details" data-role="s9-sheet">
+          {detail && <div className="s9s">
+            <div className="s9s__top"><button type="button" className="ib sm" data-act="s9-back" aria-label={mcp ? 'Back to tools' : 'Back to skills'}
+              onClick={() => open('')}><Icon name="arrow-left"/></button><b>{detail.name}</b><span className="sp"/>
+              {(mcp || detail.builtin) && <span className="st">{mcp ? 'MCP' : 'Built in'}</span>}</div>
+            <p className="s9s__d">{detail.description}</p>
+            <dl className="s9s__grid">
+              {detail.command && <><dt>Command</dt><dd><code>{detail.command}</code></dd></>}
+              <dt>Status</dt><dd>{sw(detail)}<span data-role="s9-state">{typeof detail.enabled !== 'boolean' ? 'Not reported by the agent' :
+                mcp ? detail.enabled ? 'Active · each chat still asks before it acts' : 'Inactive' : detail.enabled ? 'On for new chats' : 'Off'}</span></dd>
+              {mcp ? <><dt>Runs</dt><dd><code>{detail.item?.recipient}</code></dd><dt>Tools</dt>
+                <dd style={{flexWrap:'wrap'}}>{detail.item?.tools?.map(t => <code key={t.name} title={t.description}>{t.name}</code>)}</dd></>
+                : <><dt>Comes from</dt><dd>{detail.origin}</dd></>}
+            </dl>
+            {!!detail.native && <div className="s9s__src"><span>SKILL.md</span><pre>{source.error?.message ?? source.data ?? 'Loading…'}</pre></div>}
+            <div className="s9s__foot"><button type="button" className="btn ghost sm" onClick={manage}>Edit in Settings</button><span className="sp"/>
+              {detail.command && <button type="button" className="btn fill sm" data-act="skill-use" data-cmd={detail.command}
+                onClick={() => detail.command && insert(detail.command)}>Use {detail.command}</button>}</div>
+          </div>}
+        </section>
+      </div>
+    </div>
+  </Popover>
+}

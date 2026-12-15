@@ -8,12 +8,13 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import numpy as np
-import pypdfium2.raw as raw
-from numpy.typing import NDArray
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    import numpy as np
+    from numpy.typing import NDArray
 
 Point = tuple[float, float]
 Box = tuple[float, float, float, float]
@@ -67,6 +68,8 @@ class KbChartData(BaseModel):
 
 def paths(obj: Any, height: float) -> list[Stroke]:
     """Preserve subpaths separately. Bézier controls are not data points."""
+    import pypdfium2.raw as raw  # type: ignore[import-untyped]
+
     size = raw.FPDFPath_CountSegments(obj)
     if not 0 < size <= 8192:
         return []
@@ -300,6 +303,8 @@ def _raster_error(
     Use horizontal runs through the bars and dots. For a trace, every occupied column
     must contain a single run of ink centred on the interpolated polyline.
     """
+    import numpy as np
+
     edges = np.diff(ink.T if chart == "line" else ink, axis=1, prepend=False, append=False)
     if np.count_nonzero(edges) > 500_000:  # bound the working set for dense or noisy scans
         return None

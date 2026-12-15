@@ -1,0 +1,242 @@
+import { plural } from '../reference/core';
+import { PAPER_TOOLS } from './r053.js';
+import { Tools } from './Tools';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { get, go, Icon, Markdown, useData } from '../core';
+import type { Material, Page } from '../materials/catalog';
+import type { KbAnnotation, KbClip, KbFigure, KbFigures, KbFragment, KbMaterial } from '../types';
+import { AnnotationList, markedText, useAnnotations } from './Annotations';
+import { Area, ClipCards, useClips } from './Clips';
+import { materialLabel, materialPath, useCatalog } from './data';
+import { ReaderActions } from './Reader';
+import type { ViewerProps } from './Reader';
+import { useScanGap } from './ScanGap';
+
+const Figure = lazy(() => import('./Figure'));
+const PageCrop = lazy(() => import('./Figure').then(module => ({ default: module.PageCrop })));
+const PageSelection = lazy(() => import('./Figure').then(module => ({ default: module.PageSelection })));
+type Sheet = { page: number; fragments: Array<KbFragment>; figures: Array<KbFigure> };
+function split(m: KbMaterial, figures?: KbFigures) {
+  const sheets = new Map<number, Sheet>();
+  function sheet(page: number) {
+    const current = sheets.get(page);
+    if (current) {return current;}
+    const created:Sheet = {page, fragments: [], figures: []};
+    sheets.set(page, created);
+    return created;
+  }
+  let n = 1, chars = 0;
+  for (const f of m.fragments) {
+    if (typeof f.page === 'number') {n = f.page;}
+    else if (chars > 5500 || (sheets.get(n)?.fragments.length ?? 0) >= 60) { n++; chars = 0; }
+    sheet(n).fragments.push(f);
+    chars += f.text.length;
+  }
+  figures?.figures.forEach(f => sheet(f.page).figures.push(f));
+  m.unreadable_pages?.forEach(p => sheet(p));
+  if (!sheets.size) {sheet(1);}
+  return [...sheets.values()].sort((a,b) => a.page - b.page);
+}
+
+function Info({ m, meta, percent, pages }: { m: KbMaterial; meta?: Material; percent?: number; pages?: number }) {
+  const links = useCatalog(undefined, '', m.id);
+  const fields: Array<[string, ReactNode]> = [
+    ['Title', m.title], ['Authors', meta?.by], ['Year', meta?.year], ['Source', meta?.source ?? m.origin?.file_name ?? m.origin?.url],
+    ['Length', pages ? plural(pages,'page','pages') : plural(m.fragment_count,'passage','passages')],
+    ['Read', percent !== undefined || typeof meta?.read === 'number' ? Math.max(percent ?? 0, meta?.read ?? 0) + '%' : 'Not opened'],
+  ];
+  return <>
+    <h3 className="r50p__h">Info</h3>
+    <dl className="r50p__info">{fields.map(([name, value]) => <div key={name}><dt>{name}</dt><dd style={{ overflowWrap:'anywhere' }}>{value ?? '—'}</dd></div>)}</dl>
+    <h3 className="r50p__h">Cited in</h3>
+    <ul className="r50p__cited">
+      {links.rows.map(p => <li key={p.id}><button type="button" onClick={() => go('wiki', { p: p.id })}>{p.title}</button></li>)}
+      {!links.rows.length && !links.loading && <li className="r50-none">{links.error || 'Not in the wiki yet'}</li>}
+    </ul><div ref={links.tail} style={{height:1}} />
+  </>;
+}
+
+function SheetView({ sheet, index, active, register, children }: {
+  sheet: Sheet; index: number; active: boolean; register: (el: HTMLElement | null, i: number) => void; children: ReactNode;
+}) {
+  const el = useRef<HTMLElement | null>(null);
+  const [height, setHeight] = useState(700);
+  useEffect(() => {
+    if (!active || !el.current) {return;}
+    const target = el.current;
+    const observer = new ResizeObserver(() => setHeight(target.offsetHeight));
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [active]);
+  return <section ref={node => { el.current = node; register(node, index); }} className="r50p__sheet" data-page={'p. ' + sheet.page}
+    style={{ position:'relative', height: active ? undefined : height }}>
+    {active && children}
+  </section>;
+}
+
+export default function Article({ material: m, back, progress, seg }: ViewerProps) {
+  const [side, setSide] = useState(true);
+  const [info, setInfo] = useState(true);
+  const [tab, setTab] = useState<'ann' | 'toc'>('ann');
+  const [filter, setFilter] = useState<KbAnnotation['color']>();
+  const [zoom, setZoom] = useState(100);
+  const [current, setCurrent] = useState(0);
+  const [percent, setPercent] = useState<number>();
+  const [focus, setFocus] = useState<string>();
+  const view = useRef<HTMLElement>(null);
+  const nodes = useRef(new Map<number, HTMLElement>());
+  const clips = useClips(m.id);
+  const doc = m.origin?.display_format === 'document' || m.kind === 'pdf';
+  const figures = useData(doc ? 'materials:figures:' + m.id : null, () => get<KbFigures>(materialPath(m.id) + '/figures'));
+  const meta = useData('materials:paper:info:' + m.id, () => get<Page<Material>>('/kb/paper/materials', { id: m.id, limit: 1 })).data?.items[0];
+  const sheets = useMemo(() => split(m, figures.data), [m, figures.data]);
+  const marks = useAnnotations(m, () => { setTab('ann'); setSide(true); setFilter(undefined); }, sheets);
+  const scans = useScanGap(m, figures.data);
+  const count = Math.max(meta?.pages ?? 0, sheets.at(-1)?.page ?? 1);
+  // The catalog's page count comes from passages, excluding trailing scans.
+  const pages = doc || meta?.pages ? count : undefined;
+  const outline = useMemo(() => m.fragments.filter(f => f.role === 'heading'), [m.fragments]);
+  const jumpIndex = useCallback((i: number, fragment?: string) => {
+    if (i < 0) {return;}
+    setCurrent(i);
+    requestAnimationFrame(() => {
+      const node = nodes.current.get(i);
+      if (!node) {return;}
+      const target = fragment ? node.querySelector(`[data-fragment="${CSS.escape(fragment)}"]`) : null;
+      (target ?? node).scrollIntoView({ block: target ? 'center' : 'start' });
+    });
+  }, []);
+  const jump = useCallback((fragment: string) => {
+    jumpIndex(sheets.findIndex(s => s.fragments.some(f => f.id === fragment)), fragment);
+  }, [jumpIndex, sheets]);
+  function show(clip: KbClip) {
+    const t = clip.target;
+    const index = sheets.findIndex(s => (t.kind === 'figure' && s.figures.some(f => f.id === t.figure_id)) || (t.kind === 'area' && s.page === t.page));
+    if (t.kind === 'area') {
+      marks.setTool('area');
+      setFocus(clip.id);
+    } else if (t.kind === 'figure' && marks.tool === 'area') {marks.setTool('select');}
+    jumpIndex(index);
+    if (t.kind === 'figure') {requestAnimationFrame(() => {
+      nodes.current.get(index)?.querySelector(`[data-f="${CSS.escape(t.figure_id)}"]`)?.scrollIntoView({block:'center'});
+    });}
+  }
+  useEffect(() => {
+    if (!seg) {return;}
+    const fragment = m.fragments.find(f => f.id === seg || String(f.seg) === seg);
+    if (!fragment) {return;}
+    const frame = requestAnimationFrame(() => jump(fragment.id));
+    return () => cancelAnimationFrame(frame);
+  }, [seg, m.fragments, jump]);
+  useEffect(() => {
+    const root = view.current;
+    if (!root) {return;}
+    let observer: IntersectionObserver | undefined;
+    const resize = new ResizeObserver(() => {
+      observer?.disconnect();
+      const height = root.clientHeight;
+      observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {if (entry.isIntersecting) {
+          const index = Number(entry.target.getAttribute('data-sheet-index'));
+          if (Number.isFinite(index)) {setCurrent(index);}
+        }}
+      }, { root, rootMargin:'-' + Math.floor(height * .3) + 'px 0px -' + Math.floor(height * .6) + 'px 0px' });
+      nodes.current.forEach((node, i) => { node.dataset.sheetIndex = String(i); observer?.observe(node); });
+    });
+    resize.observe(root);
+    return () => { resize.disconnect(); observer?.disconnect(); };
+  }, [sheets]);
+  function body(sheet: Sheet, i: number) {
+    if (doc && marks.tool === 'area') {return <>
+      <Suspense fallback={null}><PageSelection m={m} page={sheet.page} figures={sheet.figures} clips={clips}
+        focus={clips.rows.find(c=>c.id === focus)} clear={()=>setFocus(undefined)} /></Suspense>
+      <footer>p. {sheet.page}</footer>
+    </>;}
+    return <>
+      <div className="r50p__txt">
+        {!i && <header className="rdr-head">
+          <p className="rdr-kicker">{materialLabel[m.kind]}{pages ? ' · ' + plural(pages,'page','pages') : ''}{(typeof meta?.read === 'number' || typeof percent === 'number') && <span className="rdr-read tnum">{Math.max(meta?.read ?? 0,percent ?? 0)}% read</span>}</p>
+          <h1 className="rdr-title">{m.title}</h1>
+          <p className="rdr-by">{[meta?.by, meta?.year].filter(Boolean).join(' · ')}</p>
+          {m.status === 'processing' && <div className="rdr-proc">Reading · the rest appears here as it is read</div>}
+          {figures.error && <p className="t-meta" role="alert">{figures.error.message}</p>}
+        </header>}
+        {sheet.fragments.map((f, index) => {
+          const text = markedText(f, marks.byFragment.get(f.id));
+          const Tag = f.role === 'heading' ? 'h2' : f.role === 'quote' ? 'blockquote' : f.role === 'code' ? 'pre' : 'p';
+          return <div key={f.id} className="rdr-b" data-mark={index === 0 ? 'p. ' + sheet.page : undefined}>
+            {!index && <span className="rdr-mark">p. {sheet.page}</span>}
+            {f.role === 'table' || (/\$\$|\\\[/.test(f.text) && !marks.byFragment.has(f.id)) ? <Markdown text={f.text} />
+              : <Tag data-fragment={f.id} style={{ whiteSpace:'pre-wrap', overflowWrap:'anywhere' }}>{text}</Tag>}
+          </div>;
+        })}
+        {scans.first === sheet.page ? scans.gap : m.unreadable_pages?.includes(sheet.page) && <p className="t-meta">SKAZ couldn’t read this page.</p>}
+        {sheet.figures.map(f => <div className="rdr-b" key={f.id}><Suspense fallback={<p className="t-meta">Reading figure…</p>}>
+          <Figure material={m} figure={f} clips={clips} />
+        </Suspense></div>)}
+      </div>
+      <footer>p. {sheet.page}{!i && ' · ' + m.title.split(':')[0]}</footer>
+      {!doc && marks.tool === 'area' && <Area material={m} clips={clips} onSaveText={marks.saveArea} />}
+    </>;
+  }
+  const size: CSSProperties & {'--rdr-size': string; '--r50-zoom':number} = {'--rdr-size':'15.5px', '--r50-zoom':zoom / 100};
+  return <div className="pg rdr-pg r50 r50--paper" data-id={m.id}>
+    <div className="rdr r50p" data-font="serif" data-noside={!side || undefined} data-noctx={!info || undefined} data-tool={marks.tool}
+      style={size}>
+      <div className="r50p__tb" role="toolbar" aria-label="Reader tools">
+        <button type="button" className="r50-ib" onClick={back} aria-label="All materials"><Icon name="arrow-left" /></button>
+        <button type="button" className="r50-ib" aria-label="Annotations" aria-pressed={side} onClick={() => setSide(!side)}><Icon name="panel-left" /></button>
+        <span className="r50p__sep" />
+        <div className="r50p__zoom">
+          <button type="button" className="r50-ib" aria-label="Zoom out" disabled={zoom <= 70} onClick={() => setZoom(zoom - 10)}><Icon name="minus" /></button>
+          <b className="tnum">{zoom}%</b><button type="button" className="r50-ib" aria-label="Zoom in" disabled={zoom >= 160} onClick={() => setZoom(zoom + 10)}><Icon name="plus" /></button>
+        </div><span className="r50p__pg tnum"><b>{sheets[current]?.page ?? 1}</b> / {count}</span><span className="r50p__sep" />
+        <Tools tools={PAPER_TOOLS} value={marks.tool} set={value => { setFocus(undefined); marks.setTool(value); }} />
+        <button type="button" className="r50p__col" aria-label="Colour" onClick={e => marks.setPalette(marks.palette ? undefined : e.currentTarget)}><i data-c={marks.color} /><Icon name="chevron-down" /></button>
+        <span className="sp" /><ReaderActions material={m} />
+        <button type="button" className="r50-ib" aria-label="Info" aria-pressed={info} onClick={() => setInfo(!info)}><Icon name="panel-right" /></button>
+      </div>
+      <aside className="r50p__side" aria-label="Annotations" aria-hidden={!side}>
+        {side && <>
+          <div className="r50-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === 'ann'} onClick={() => setTab('ann')}>Annotations</button>
+            <button type="button" role="tab" aria-selected={tab === 'toc'} onClick={() => setTab('toc')}>Outline</button>
+          </div>
+          {tab === 'ann' ? <AnnotationList marks={marks} jump={jump} filter={filter} setFilter={setFilter} /> :
+            <div className="r50p__anns"><ol className="r50-toc">
+              {outline.length ? outline.map(f => <li key={f.id}><button type="button" onClick={() => jump(f.id)}><span className="t">{f.text}</span><span className="m tnum">{f.page}</span></button></li>)
+                : sheets.map((s, i) => <li key={s.page}><button type="button" onClick={() => jumpIndex(i)}><span className="t">Page {s.page}</span></button></li>)}
+            </ol></div>}
+          <section className="f52-side"><h3 className="r50p__h">Figures &amp; areas <span className="tnum">{clips.rows.length || ''}</span></h3>
+            <ClipCards clips={clips} show={show} empty="Save a figure from its bar, or draw an area with the area tool."
+              thumbnail={clip => {
+                const t = clip.target;
+                const f = t.kind === 'figure' ? figures.data?.figures.find(x => x.id === t.figure_id) : undefined;
+                const page = t.kind === 'area' ? t.page : f?.page;
+                return page ? <Suspense fallback={null}><PageCrop id={m.id} page={page} rect={t.kind === 'area' ? t.rect : f?.rect} /></Suspense> : null;
+              }} />
+          </section>
+        </>}
+      </aside>
+      <main className="r50p__view" ref={view} onScroll={e => {
+        const el = e.currentTarget;
+        const value = Math.min(100, Math.round((el.scrollTop + el.clientHeight) * 100 / Math.max(1, el.scrollHeight)));
+        setPercent(previous => Math.max(previous ?? 0,value)); progress(value);
+      }}>
+        <div className="r50p__pages" onMouseUp={e => marks.selection(e.currentTarget)} onClick={marks.click}
+          onKeyUp={e => { if (e.key === 'Shift') {marks.selection(e.currentTarget);} }}>
+          {sheets.map((sheet,i) => {
+            const active = Math.abs(i - current) <= 2;
+            return <SheetView key={sheet.page} index={i} active={active} sheet={sheet}
+              register={(el,i) => { if (el) {nodes.current.set(i, el);} else {nodes.current.delete(i);} }}>
+              {active ? body(sheet, i) : null}
+            </SheetView>;
+          })}
+        </div>
+      </main>
+      <aside className="r50p__ctx" aria-label="Info" aria-hidden={!info}>{info && <Info m={m} meta={meta} percent={percent} pages={pages} />}</aside>
+      {marks.overlays}
+    </div>
+  </div>;
+}

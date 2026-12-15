@@ -193,7 +193,9 @@ export class BackendManager {
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
       }
-      await delay(HEALTH_INTERVAL_MS);
+      // Avoid adding a full 300 ms to the common warm launch path.
+      const elapsed = Date.now() - (deadline - HEALTH_TIMEOUT_MS);
+      await delay(elapsed >= 600 && elapsed < 2400 ? 55 : HEALTH_INTERVAL_MS);
     }
     throw new Error(`backend did not become healthy within ${HEALTH_TIMEOUT_MS}ms (${lastError})`);
   }
@@ -202,12 +204,12 @@ export class BackendManager {
     if (this.handle && this.status.phase === 'ready') { return this.handle; }
     this.setStatus({ phase: 'starting' });
 
+    this.userPath ??= readLoginShellPath();
     const port = await findFreePort();
     const token = randomBytes(32).toString('hex');
     const handle: BackendHandle = { port, token };
 
     const { command, args } = this.resolveSpawn(port);
-    this.userPath ??= readLoginShellPath();
     const userPath = await this.userPath;
     this.log.write('INFO', 'app', userPath ? 'login shell PATH read' : 'login shell PATH unavailable; standard folders only');
     // In a packaged app `repoRoot` points inside app.asar, which is a virtual

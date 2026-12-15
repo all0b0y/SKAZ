@@ -1,0 +1,173 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { api, Dialog, get, go, Icon, invalidate, report, toast, useData } from '../core';
+import type { KbDeckPreview, KbDeckRequest, KbJob, KbMaterial, KbMentions, KbPageRef } from '../types';
+
+import { MAT_KIND, STUDY_KIND, WIKI_KIND } from '../reference/core';
+import { counts, kinds } from './reference';
+
+type Source = { id: string; title: string; kind: string; icon: string };
+type Props = {
+  onClose: () => void;
+  pageId?: string;
+  materialId?: string;
+  misses?: { id: string; title: string };
+};
+
+function fromPage(page: KbPageRef): Source {
+  const [icon, kind] = WIKI_KIND[page.kind] ?? STUDY_KIND[page.kind] ?? ['book-open', page.kind];
+  return { id: page.id, title: page.title, kind, icon };
+}
+
+async function sourceFor(id: string, page: boolean): Promise<Source> {
+  if (page) {
+    const [item] = await get<Array<KbPageRef>>('/kb/wiki/catalog', { ids: id, limit: 1 });
+    if (!item) {throw new Error('That page is no longer available.');}
+    return fromPage(item);
+  }
+  const source = await get<{items:Array<Pick<KbMaterial,'title' | 'kind'>>}>('/kb/paper/materials', {id, limit:1});
+  if (!source.items[0]) {throw new Error('That material is no longer available.');}
+  const {title,kind} = source.items[0];
+  const [icon, label] = MAT_KIND[kind === 'recording' ? 'audio' : kind === 'video_link' ? 'link' : kind] ?? ['file-text','Material'];
+  return { id, title, kind:label, icon };
+}
+
+async function preview(body: KbDeckRequest) {
+  const reply = await api.request<KbDeckPreview>({method: 'POST', path: '/kb/study/decks/preview', body});
+  if (!reply.ok) {throw new Error(reply.detail);}
+  if (!reply.deckTag) {throw new Error('The deck preview could not be verified. Preview it again.');}
+  return { ...reply.data, tag: reply.deckTag };
+}
+
+async function create(body: KbDeckRequest, deckTag: string) {
+  const reply = await api.request<KbJob>({method: 'POST', path: '/kb/study/decks', deckTag, body});
+  if (!reply.ok) {throw new Error(reply.detail);}
+  let job = reply.data;
+  const deadline = Date.now() + 60_000;
+  while (job.state === 'running' || job.state === 'queued') {
+    if (Date.now() > deadline) {throw new Error('Still saving the deck. Check Study before trying again.');}
+    await new Promise<void>(resolve => { setTimeout(resolve, 500); });
+    job = await get<KbJob>('/kb/jobs/' + job.id);
+  }
+  if (job.state !== 'done') {throw new Error(job.error || 'The deck could not be saved.');}
+  invalidate('study');
+  invalidate('wiki');
+  invalidate('materials:paper:');
+  return { id: reply.deckPageId || job.material_id, cards: job.progress.blocks_written };
+}
+
+function useQuietValue<T>(value: T, ms: number) {
+  const [quiet, setQuiet] = useState(value);
+  useEffect(() => {
+    if (quiet === value) {return;}
+    const id = setTimeout(() => setQuiet(value), ms);
+    return () => clearTimeout(id);
+  }, [quiet, value, ms]);
+  return quiet;
+}
+
+export default function NewDeck({ onClose, materialId, pageId, misses }: Props) {
+  const initialId = pageId || materialId;
+  const initial = useData(initialId ? 'study:source:' + initialId : null, () => sourceFor(initialId ?? '', !!pageId));
+  const [selected, setSelected] = useState<Array<Source> | undefined>(misses && [{ ...misses, kind: 'Test', icon: 'list-checks' }]);
+  const sources = useMemo(() => selected ?? (initial.data ? [initial.data] : []), [initial.data, selected]);
+  const [count, setCount] = useState<number | null>(misses ? null : 20);
+  const [kind, setKind] = useState<KbDeckRequest['kind']>('qa');
+  const [name, setName] = useState<string>();
+  const [query, setQuery] = useState('');
+  const [saving, setSaving] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const q = useQuietValue(query.trim(), 120);
+  const matches = useData(!misses && q === query.trim() ? 'study:mentions:' + q : null,
+    () => get<KbMentions>('/kb/paper/mentions', {q, limit: 12}));
+  const suggestions = [
+    ...(matches.data?.pages ?? []).filter(p => !['deck', 'test'].includes(p.kind)).map(fromPage),
+    ...(matches.data?.materials ?? []).map(({id, title}) => ({ id, title, kind: 'Material', icon: 'file-text' })),
+  ].filter(x => !sources.some(s => s.id === x.id)).slice(0, q ? 6 : 4);
+  const body = useMemo(() => ({ sources: sources.map(s => s.id), count, kind }), [sources, count, kind]);
+  // Renaming uses the same server preview. Only source, size or kind changes regenerate cards.
+  const settled = useQuietValue(body, 500);
+  const plan = useData(sources.length && settled === body ? 'study:preview:' + JSON.stringify(body) : null,
+    () => preview(body));
+  const title = name ?? (misses ? misses.title + ' · Misses' : sources[0]?.title ?? '');
+  const error = initial.error || matches.error || plan.error;
+  function add(item: Source) {
+    setSelected([...sources, item]);
+    if (!title) {setName(item.title);}
+    setQuery('');
+    input.current?.focus();
+  }
+  async function save() {
+    if (!plan.data || saving || plan.loading) {return;}
+    setSaving(true);
+    try {
+      const result = await create({ ...body, title: title.trim() || null }, plan.data.tag);
+      onClose();
+      toast('«' + (title.trim() || plan.data.title) + '» is ready · ' + result.cards + ' cards to check', 'ok',
+        result.id ? {label: 'Open', onClick: () => go('study', {d: result.id ?? undefined})} : undefined);
+    } catch (error_) {
+      report(error_);
+      setSaving(false);
+      plan.reload();
+    }
+  }
+  return <Dialog custom className="w51ndw" title="New deck" onClose={() => { if (!saving) {onClose();} }}>
+    <div className="w51nd">
+      <header className="w51nd__h"><h3>New deck</h3><button type="button" className="ib" disabled={saving} onClick={onClose} aria-label="Close"><Icon name="x"/></button></header>
+      <div className="w51nd__b" style={{ maxHeight: 'calc(100vh - 190px)', overflow: 'auto' }}>
+        <div className="w51nd__f">
+          <label className="w51nd__l" htmlFor="nd-source">Make it from</label>
+          <div className="w51nd__src">
+            {sources.map(item => <span className="w51nd__chip" key={item.id}>
+              <Icon name={item.icon}/><span>{item.title}</span>
+              {!misses && <button type="button" data-act="w51-nd-rm" data-id={item.id} aria-label={'Remove ' + item.title} disabled={saving} onClick={() => setSelected(sources.filter(x => x.id !== item.id))}><Icon name="x"/></button>}
+            </span>)}
+            {!misses && <label className="w51nd__q"><Icon name="at-sign"/>
+              <input ref={input} data-role="nd-q" id="nd-source" autoFocus={!initialId} autoComplete="off" disabled={saving || initial.loading}
+                placeholder={sources.length ? 'Add another page or material' : 'A wiki page, a note or a material'}
+                aria-label="Add a source" value={query} maxLength={200} onChange={e => setQuery(e.target.value)}
+                onKeyDown={event => {
+                  if (event.nativeEvent.isComposing) {return;}
+                  if (event.key === 'Enter' && suggestions[0]) { event.preventDefault(); add(suggestions[0]); }
+                  if (event.key === 'Backspace' && !query) {setSelected(sources.slice(0, -1));}
+                }}/>
+            </label>}
+          </div>
+          {!misses && <div className="w51nd__sg" role="listbox" aria-label="Suggestions">
+            {suggestions.map(item => <button type="button" key={item.id} role="option" data-act="w51-nd-add" data-id={item.id} aria-selected={false} disabled={saving} onClick={() => add(item)}>
+              <Icon name={item.icon}/><span className="t">{item.title}</span><small>{item.kind}</small>
+            </button>)}
+            {!suggestions.length && matches.data && <p className="t-meta">Nothing matches.</p>}
+          </div>}
+          <label className="w51nd__l" htmlFor="nd-name">Name</label>
+          <input data-role="nd-name" id="nd-name" className="w51nd__name" value={title} onChange={e => setName(e.target.value)}
+            maxLength={200} disabled={saving} placeholder="Named after the first source" aria-label="Deck name"/>
+          <div className="w51nd__row">
+            <div><label className="w51nd__l">Cards</label>
+              <div className="seg set-seg" role="radiogroup" aria-label="How many">{counts.map(([n, label]) =>
+                <button type="button" key={label} role="radio" disabled={saving} data-act="w51-nd-n" data-v={n} aria-checked={count === (n || null)} onClick={() => setCount(n || null)}>{label}</button>)}</div>
+            </div>
+            <div><label className="w51nd__l">Kind</label>
+              <div className="seg set-seg" role="radiogroup" aria-label="Kind">{kinds.map(([id, label]) =>
+                <button type="button" key={id} role="radio" disabled={saving || (!!misses && id !== 'qa')} data-act="w51-nd-k" data-v={id} aria-checked={kind === id} onClick={() => setKind(id)}>{label}</button>)}</div>
+            </div>
+          </div>
+        </div>
+        <aside className="w51nd__pv" aria-label="Preview"><div className="w51nd__pvh"><b>Preview</b>
+          <span className="t-meta">{sources.length ? 'A few of the cards' : 'Choose a source'}</span></div>
+          <div className="w51nd__cards" aria-live="polite">
+            {error ? <p className="w51nd__none" role="alert">{error.message}
+              <button type="button" className="btn ghost sm" onClick={(initial.error ? initial : matches.error ? matches : plan).reload}>Retry</button></p>
+              : plan.data ? plan.data.cards.map((card, i) => <div key={i} className="w51nd__c"><b>{card.front}</b><small>{card.back}</small></div>)
+              : <p className="w51nd__none">{sources.length ? 'Writing cards…' : 'The cards appear here as soon as there is something to make them from.'}</p>}
+          </div>
+        </aside>
+      </div>
+      <footer className="dialog__foot w51nd__ft"><span className="t-meta">You check each card before it is kept.</span><span className="sp"/>
+        <button type="button" className="btn ghost" disabled={saving} onClick={onClose}>Cancel</button>
+        <button type="button" className="btn fill" data-act="w51-nd-go" disabled={!plan.data?.cards.length || plan.loading || !!plan.error || saving} onClick={() => void save()}>
+          {saving ? <><Icon name="loader-circle" className="spin"/>Writing cards</> : 'Make ' + (count ? count + ' cards' : 'the cards')}
+        </button>
+      </footer>
+    </div>
+  </Dialog>;
+}

@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { get, useData } from '../core';
+import { kindInfo, paperKind } from './reference';
+import type { Model } from './reference';
+import type { KbFolder, KbMaterialSummary } from '../types';
+import type { Named } from './actions';
+
+export type State = 'ready' | 'processing' | 'attention' | 'failed';
+export type Material = Pick<KbMaterialSummary, 'id' | 'title' | 'kind' | 'created_at' | 'folder_id' | 'folder_name'> & {
+  key: string;
+  status: State;
+  by: string | null;
+  source: string | null;
+  year: number | null;
+  size: number | null;
+  count: number;
+  pages: number | null;
+  duration: number | null;
+  read: number | null;
+  wiki: number;
+  progress: number | null;
+  step: string | null;
+};
+export type Stats = Record<State | 'total' | 'finished' | 'cited', number> & {updated: string | null};
+export type Page<T> = {items: Array<T>; more: boolean};
+export const catalog = '/kb/paper/materials';
+export const INBOX = 'fld-inbox';
+type Source<T> = (after?: T) => Promise<Page<T>>;
+
+// The next page belongs to a specific first-page snapshot. A filter change or
+// invalidation immediately detaches it, including any late network completion.
+export function usePages<T extends {id: string}>(key: string, load: Source<T>) {
+  const first = useData(key, () => load());
+  const [tail, setTail] = useState<{root: Page<T>; page: Page<T>}>();
+  const [issue, setIssue] = useState<{root: Page<T>; message: string}>();
+  const pending = useRef<Page<T>>();
+  const root = first.data;
+  const current = useRef(root);
+
+  const page = root && tail?.root === root ? tail.page : root;
+  const items = useMemo(() => page?.items ?? [], [page]);
+  const next = useRef(load);
+  useLayoutEffect(() => {
+    current.current = root;
+    next.current = load;
+    return () => {current.current = undefined;};
+  }, [root, load]);
+  const more = useCallback(() => {
+    const last = page?.items.at(-1);
+    if (!root || current.current !== root || !page?.more || !last || pending.current === root) {return;}
+    pending.current = root;
+    setIssue(undefined);
+    void next.current(last).then(result => {
+      if (current.current !== root) {return;}
+      const ids = new Set(page.items.map(row => row.id));
+      const rows = result.items.filter(row => !ids.has(row.id));
+      if (result.more && !rows.length) {throw new Error('Couldn’t load the next page.');}
+      setTail({root, page: {items: [...page.items, ...rows], more: result.more}});
+    }).catch((error: unknown) => {
+      if (current.current === root) {setIssue({root, message: error instanceof Error ? error.message : 'Couldn’t load more.'});}
+    }).finally(() => { if (pending.current === root) {pending.current = undefined;} });
+  }, [page, root]);
+  const issueText = issue && issue.root === root ? issue.message : null;
+  const footer = first.error || issueText
+    ? <p className="t-meta" role="alert">{first.error?.message ?? issueText} <button type="button" className="lnk" onClick={first.error ? first.reload : more}>Try again</button></p>
+    : page?.more ? <NextPage onVisible={more} /> : null;
+  return {items, root, hasMore: !!page?.more, footer, loading: first.loading, failed: !!first.error, reload: first.reload};
+}
+
+// Keep the scroll cursor separate. Select All only retains the names and IDs
+// used by Finder actions, even when the remaining result spans many pages.
+export async function collectMaterials(items: Array<Material>, signal: AbortSignal,
+  load: (after: Material, limit: number) => Promise<Page<Material>>) {
+  const found = new Map<string, Named>();
+  const incomplete = 'Couldn’t select all materials. Try again.';
+  let page: Page<Material> = {items, more: true};
+  for (;;) {
+    signal.throwIfAborted();
+    const last = page.items.at(-1);
+    if (!last || typeof page.more !== 'boolean') {throw new Error(incomplete);}
+    for (const {id, title} of page.items) {
+      if (!id || found.has(id)) {throw new Error(incomplete);}
+      found.set(id, {id, title});
+    }
+    if (!page.more) {return found;}
+    page = await load(last, 80);
+  }
+}
+
+function NextPage({onVisible}: {onVisible: () => void}) {
+  const marker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {onVisible();}
+    }, {rootMargin: '220px 0px'});
+    if (marker.current) {observer.observe(marker.current);}
+    return () => observer.disconnect();
+  }, [onVisible]);
+  return <div ref={marker} aria-hidden="true" style={{height: 1}} />;
+}
+
+export function useFolders(q = '') {
+  return usePages<KbFolder>('folders:paper:' + q, async after => {
+    const rank = after?.id === INBOX ? 0 : after?.id === 'fld-explore' ? 1 : after?.system ? 2 : 3;
+    const rows = await get<Array<KbFolder>>('/kb/folders', {
+      limit: 41, q: q || undefined, after_key: after?.name, after_id: after?.id, after_rank: after ? rank : undefined,
+    });
+    return {items: rows.slice(0, 40), more: rows.length > 40};
+  });
+}
+
+export function useFolder(id: string | undefined, folders: Array<KbFolder>) {
+  const found = folders.find(x => x.id === id);
+  const {data} = useData(id && !found ? 'folders:paper:id/' + id : null,
+    () => get<Array<KbFolder>>('/kb/folders', {id}));
+  return found ?? data?.[0];
+}
+
+export function useDelayed(value: string) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (value === settled) {return;}
+    const timer = window.setTimeout(() => setSettled(value), 85);
+    return () => clearTimeout(timer);
+  }, [value, settled]);
+  return settled;
+}
+
+export function kindOf(row: Material) { return kindInfo(paperKind(row)); }
+export function present(item: Material): Model {
+  return {
+    ...item, kind: paperKind(item), read: item.read === null ? null : item.read / 100,
+    by: item.by || '', venue: item.source || '', size: sizeOf(item), added: added(item.created_at),
+    progress: item.progress === null ? null : item.progress / 100,
+  };
+}
+export function bytes(n: number) {
+  if (n >= 1024 ** 3) {return (n / 1024 ** 3).toFixed(1) + ' GB';}
+  if (n >= 1024 ** 2) {return (n / 1024 ** 2).toFixed(1) + ' MB';}
+  return Math.max(1, Math.round(n / 1024)) + ' KB';
+}
+export function sizeOf(row: Material) {
+  if (row.duration) {return Math.ceil(row.duration / 60_000) + ' min';}
+  if (row.pages) {
+    const slides = kindOf(row)[1] === 'Slides';
+    return row.pages + (row.pages === 1 ? (slides ? ' slide' : ' p.') : (slides ? ' slides' : ' pp.'));
+  }
+  if (row.size) {return bytes(row.size);}
+  return row.count ? row.count + (row.count === 1 ? ' fragment' : ' fragments') : '—';
+}
+const monthDay = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric'});
+const weekday = new Intl.DateTimeFormat('en-US', {weekday: 'short'});
+const longDay = new Intl.DateTimeFormat('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
+const day = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+export function added(raw: string) {
+  const date = new Date(raw);
+  if (!Number.isFinite(date.getTime())) {return '—';}
+  const now = new Date();
+  const gap = (day(now) - day(date)) / 86_400_000;
+  if (!gap) {return 'Today';}
+  if (gap === 1) {return 'Yesterday';}
+  if (gap > 1 && gap < 7) {return weekday.format(date);}
+  if (gap >= 7 && gap < 14) {return 'Last week';}
+  return (now.getFullYear() === date.getFullYear() ? monthDay : longDay).format(date);
+}
+
+export function stageLabel(row: Material) {
+  if (row.status === 'failed') {return 'Couldn’t read';}
+  if (row.status === 'attention') {return 'Needs a look';}
+  if (row.status === 'ready') {return 'Ready';}
+  if (!row.step) {return 'Reading';}
+  const step = row.step.replaceAll('_', ' ');
+  return step.slice(0, 1).toUpperCase() + step.slice(1);
+}

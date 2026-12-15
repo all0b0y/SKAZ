@@ -1,0 +1,230 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Composer from '../composer'
+import { go, Icon, invalidate, Popover, report } from '../core'
+import type { BbChatMessage } from '../types'
+import { Queue, Selection, WebGrant } from './controls'
+import { useDecisions } from './decisions'
+import { ChangeDialog, ExportDialog, Overview } from './dialogs'
+import { branchInput, editedInput, editNotice } from './edit'
+import { FindBar, useHistory } from './history'
+import { archiveConversation, asTurns, branch, chatRequest, day, textOf } from './model';
+import type { Conversation, Draft, Entry } from './model';
+import type { LiveText } from './stream'
+import { PendingTurn, TurnView } from './turn';
+import type { Pending } from './turn';
+import { ChatActions } from './reference'
+
+type Props = {
+  conversation: Conversation; entry: Entry; pending?: Pending; live: LiveText; frozen: boolean
+  onSend: (draft: Draft) => Promise<void>; onStop: () => void
+}
+
+export default function Thread({ conversation, entry, live, pending, frozen, onSend, onStop }: Props) {
+  const { chat, archived, retryMessageId } = conversation
+  const writable = !archived && conversation.source === 'bb'
+  const [find, setFind] = useState(false)
+  const [scan, setScan] = useState(false)
+  const [overview, setOverview] = useState(false)
+  const [dialog, setDialog] = useState<'export' | 'delete'>()
+  const [menu, setMenu] = useState<HTMLElement>()
+  const [edit, setEdit] = useState<{ question: BbChatMessage; text: string; error?: string; forked?: boolean }>()
+  const [working, setWorking] = useState(false)
+  const history = useHistory(conversation, (find && scan) || overview)
+  const { setFollowing, screen: threadScreen } = history
+  const turns = useMemo(() => asTurns(history.messages), [history.messages])
+  const { decisions, questions, error } = useDecisions(conversation.source === 'bb' ? chat.id : undefined)
+  const waiting = !!(decisions.native.length || decisions.product.some(item => item.status === 'pending') || chat.waiting_for_user)
+  const answering = writable && (chat.state === 'answering' || waiting)
+  const locked = !!pending || answering || working
+  const followUp = useCallback(async (value: string) => {
+    if (!writable || locked || edit) {throw new Error('This chat is busy or read-only.')}
+    setFollowing(true)
+    await onSend({ input: { text: 'Answer to the question: ' + value, attachments: [], mentions: [], quotes: [] }, context: {} })
+  }, [writable, locked, edit, setFollowing, onSend])
+  const mounted = useRef(true)
+  const id = chat.id
+  const openBranch = useCallback(async (messageId?: string) => {
+    if (!writable || locked) {return}
+    setWorking(true)
+    try {
+      const c = await branch(id, messageId)
+      invalidate('chats:catalog')
+      if (mounted.current) {go('chats', { c })}
+    } catch (error_) { report(error_) } finally { setWorking(false) }
+  }, [writable, locked, id])
+
+  useEffect(() => {
+    mounted.current = true
+    function key(e: KeyboardEvent) {
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.code !== 'KeyF' || document.querySelector('.scrim')) {return}
+      e.preventDefault()
+      setFind(true)
+      setFollowing(false)
+      threadScreen.current?.querySelector<HTMLInputElement>('.ch-find input')?.select()
+    }
+    function fork() { void openBranch() }
+    document.addEventListener('keydown', key)
+    window.addEventListener('paper:branch', fork)
+    return () => {
+      mounted.current = false
+      document.removeEventListener('keydown', key)
+      window.removeEventListener('paper:branch', fork)
+    }
+  }, [openBranch, setFollowing, threadScreen])
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('paper:waiting', { detail: waiting }))
+    return () => { window.dispatchEvent(new CustomEvent('paper:waiting', { detail: false })) }
+  }, [waiting])
+  function toggleFind() {
+    setMenu(undefined)
+    setFollowing(false)
+    setFind(!find)
+    setScan(false)
+  }
+  async function archive() {
+    setMenu(undefined)
+    setWorking(true)
+    try {
+      await archiveConversation(entry, archived)
+      invalidate('chats')
+    } catch (error_) { report(error_) } finally { setWorking(false) }
+  }
+  const last = turns.at(-1)
+  function editLast() {
+    if (edit || !last?.question || !writable || locked) {return}
+    setEdit({ question: last.question, text: textOf(last.question) })
+  }
+  async function retry() {
+    if (locked) {return}
+    if (!retryMessageId) { editLast(); return }
+    setWorking(true)
+    try {
+      await chatRequest({ op: 'retry', chatId: id, messageId: retryMessageId })
+      invalidate('chats')
+    } catch (error_) { report(error_) } finally { setWorking(false) }
+  }
+  async function sendEdit() {
+    if (!edit || edit.forked || !writable || locked || (!edit.text.trim() && !edit.question.input?.attachments.length)) {return}
+    const question = last?.question
+    if (!question || question.id !== edit.question.id || JSON.stringify(question.input) !== JSON.stringify(edit.question.input)) {
+      setEdit({ ...edit, error: 'The question changed. Check the latest message before editing again.' })
+      return
+    }
+    setWorking(true)
+    let target: string | undefined
+    try {
+      const prepared = await editedInput(chat, question, edit.text.trim(), history.messages)
+      if (!mounted.current) {return}
+      // BB only accepts immutable native turns. Fork at the preceding answer
+      // when available, otherwise include the initial question as context.
+      target = await branch(id, turns.at(-2)?.answers.at(-1)?.id ?? question.id)
+      if (!mounted.current || !target || target === id) {throw new Error('Couldn’t verify the new branch.')}
+      const input = await branchInput(chat, target, prepared)
+      if (!mounted.current) {return}
+      const result = await chatRequest({ op: 'send', requestId: crypto.randomUUID(), chatId: target, input, context: {} })
+      if (result.kind !== 'sent' || result.chatId !== target || result.delivery === 'uncertain') {
+        throw new Error('Delivery is unconfirmed. Check the branch before sending again.')
+      }
+      setEdit(undefined)
+      if (mounted.current) {go('chats', { c: target })}
+    } catch (error_) {
+      // Navigating with a plain prompt would drop the structured draft.
+      const reason = error_ instanceof Error ? error_.message : 'Couldn’t send the edited question.'
+      if (mounted.current) {setEdit({ ...edit, error: reason, forked: !!target })}
+    } finally {
+      if (target) {invalidate('chats:catalog')}
+      setWorking(false)
+    }
+  }
+
+  const count = turns.length
+  const meta = day(chat.updated_at) + (count ? ' · ' + count + (history.hasOlder ? '+' : '') + (count === 1 ? ' answer' : ' answers') : '')
+  const controls = <>
+    <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
+      onClick={e => setMenu(menu ? undefined : e.currentTarget)}><Icon name="ellipsis" /></button>
+    {menu && <Popover anchor={menu} onClose={() => setMenu(undefined)} align="end" role="menu" label="Chat actions">
+      {writable && <button type="button" className="mi" disabled={locked} onClick={() => { setMenu(undefined); void openBranch() }}>
+        <Icon name="git-branch" /><span className="t">Branch chat<small>Continue in a copy, this one stays</small></span></button>}
+      <button type="button" className="mi" onClick={toggleFind}><Icon name="search" /><span className="t">Find in chat</span><kbd>⌘F</kbd></button>
+      <button type="button" className="mi" onClick={() => { setMenu(undefined); setDialog('export') }}><Icon name="share" /><span className="t">Export</span></button>
+      <div className="hr" />
+      <button type="button" className="mi" disabled={locked} onClick={() => void archive()}>
+        <Icon name={archived ? 'archive-restore' : 'archive'} /><span className="t">{archived ? 'Restore chat' : 'Archive chat'}</span></button>
+      <button type="button" className="mi danger" disabled={locked} onClick={() => { setMenu(undefined); setDialog('delete') }}>
+        <Icon name="trash-2" /><span className="t">Delete permanently</span></button>
+    </Popover>}
+  </>
+  return <div className="ch" data-head="shown" ref={threadScreen}>
+    <header className="ch-head" onFocus={e => { if (e.currentTarget.parentElement) {e.currentTarget.parentElement.dataset.head = 'shown'} }}>
+      <div className="ch-head__t"><h2>{chat.title}</h2><span className="ch-meta">{meta}{writable && <WebGrant id={id} />}</span></div>
+      {!archived && count > 0 && <ChatActions find={toggleFind} overview={() => setOverview(!overview)}
+        branch={writable ? () => void openBranch() : undefined} disabled={locked} exportChat={() => setDialog('export')} />}
+      {controls}
+    </header>
+    {find && <FindBar scroll={history.scroll} revision={history.messages.length} onScan={setScan}
+      loading={scan && history.hasOlder} onClose={toggleFind} />}
+    <div className="ch-scroll" ref={history.scroll} onScroll={history.onScroll} onKeyDown={history.keyScroll}
+      onFocus={e => { if (e.target.closest('.q53:not([data-live])')) {setFollowing(false)} }}>
+      <div className="ch-col">
+        {history.failure ? <button type="button" className="btn line sm" onClick={history.retry}>Retry · {history.failure}</button>
+          : history.hasOlder ? <div className="t-meta" role="status">Earlier messages</div>
+            : <header className="ch-hero">
+              <h1 className="t-poster">{chat.title}</h1>
+              <div className="ch-meta">{meta}{archived && <span className="st" data-tone="warn"><Icon name="archive" />Archived</span>}</div>
+              {chat.branch_of && <div className="ch-lineage"><Icon name="git-branch" />Branched from
+                <button type="button" onClick={() => go('chats', { c: chat.branch_of?.id })}>{chat.branch_of.title}</button> after message {chat.branch_of.seq}. The original is untouched.</div>}
+            </header>}
+        {turns.map((turn, index) => {
+          const latest = turn === last && !pending
+          return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
+            writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen}
+            questions={questions.get(turn.answers.at(-1)?.id ?? '')}
+            followUp={latest && writable && !locked && !edit ? followUp : undefined}
+            decisions={latest || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId)) ? decisions : undefined}
+            branch={message => void openBranch(message)} edit={latest && writable && !locked ? editLast : undefined}
+            retry={latest && writable && !locked && (turn.question || retryMessageId) ? () => void retry() : undefined} />
+        })}
+        {pending && <PendingTurn pending={pending} frozen={frozen} />}
+        {!last && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={0} last writable chatId={id} engine={chat.engine}
+          live={live} frozen={frozen} decisions={decisions} branch={message => void openBranch(message)} />}
+        {waiting && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
+      </div>
+    </div>
+    <div className="ch-rail" aria-label="Answers" hidden={count < 2} ref={history.rail}>
+      {count > 1 && turns.map((turn, index) => <button type="button" key={turn.id} className="ch-dot" aria-label={'Answer ' + (index + 1)}
+        onClick={() => history.jump(index)}><i /></button>)}
+    </div>
+    <div ref={history.dock} className="ch-dock" data-compact={writable ? 'false' : undefined} data-away="false"
+      onFocus={e => { if (writable) {e.currentTarget.dataset.compact = 'false'} }}
+      onClick={e => {
+        if ([...e.currentTarget.querySelectorAll('.cmp-latest')].some(button => e.nativeEvent.composedPath().includes(button))) {history.jump()}
+        else if (writable) {e.currentTarget.dataset.compact = 'false'}
+      }}>
+      {archived ? <div className="arch">
+        <Icon name="archive" /><span className="t"><b>This chat is archived</b><small>It stays in search. Restore it to keep asking.</small></span>
+        <button type="button" className="btn ghost sm" onClick={() => setDialog('delete')}>Delete</button>
+        <button type="button" className="btn fill sm" disabled={working} onClick={() => void archive()}><Icon name="archive-restore" />Restore</button>
+      </div> : !writable ? <div className="arch"><Icon name="archive" /><span className="t"><b>This chat is read-only</b></span></div>
+        : <>
+          {edit && <form className="edit" onSubmit={e => { e.preventDefault(); void sendEdit() }}>
+            <textarea autoFocus aria-label="Edit message" aria-describedby="edit-info" readOnly={working} value={edit.text}
+              onChange={e => setEdit({ ...edit, text: e.target.value, error: edit.forked ? edit.error : undefined })}
+              onKeyDown={e => { if (e.key === 'Escape' && !working) {setEdit(undefined)} }} />
+            {edit.error && <div role="alert" className="t-meta">{edit.error}{edit.forked && ' A branch was created. Your draft is still here.'}</div>}
+            <div className="edit__foot"><span id="edit-info">{editNotice(edit.question.input)}</span>
+              <button type="button" className="btn ghost sm" data-act="edit-cancel" disabled={working} onClick={() => setEdit(undefined)}>Cancel</button>
+              <button type="submit" className="btn fill sm" data-act="edit-send"
+                disabled={locked || edit.forked || (!edit.text.trim() && !edit.question.input?.attachments.length)}>Send</button>
+            </div>
+          </form>}
+          <Composer chat={chat} home={false} busy={answering || !!pending} onStop={onStop}
+            queue={<Queue id={id} />} onSend={draft => { setFollowing(true); return onSend(draft) }} />
+        </>}
+    </div>
+    {overview && <Overview conversation={{ ...conversation, chat: { ...chat, messages: history.messages } }}
+      loading={history.hasOlder} onClose={() => setOverview(false)} />}
+    {dialog === 'export' && <ExportDialog entry={entry} onClose={() => setDialog(undefined)} />}
+    {dialog === 'delete' && <ChangeDialog kind="delete" rows={[entry]} current={id} onClose={() => setDialog(undefined)} />}
+    {writable && <Selection chatId={id} screen={threadScreen} />}
+  </div>
+}

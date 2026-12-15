@@ -17,10 +17,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from html import escape
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
-import pypdfium2 as pdfium  # type: ignore[import-untyped]
-import pypdfium2.raw as raw  # type: ignore[import-untyped]
 from lxml import etree  # type: ignore[import-untyped]
 from PIL import Image
 
@@ -28,6 +26,9 @@ from . import drawing
 from .fragments import Paragraph
 from .guard import clean_invisible
 from .pdf import PdfExtraction, PdfRejected, extract_pdf, open_pdf, pdf_raster_inputs
+
+if TYPE_CHECKING:
+    import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
 CARD_NAME = "material.html"
 MAX_CARD_BYTES = 64 * 1024 * 1024
@@ -88,6 +89,9 @@ def _bitmap(page: pdfium.PdfPage) -> Image.Image:
 def _render_page(
     display: bytes, comparisons: Sequence[bytes]
 ) -> tuple[VisualPage, Image.Image | None, list[tuple[Box, bool]]]:
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw  # type: ignore[import-untyped]
+
     with _PDFIUM_LOCK, pdfium.PdfDocument(display) as doc:
         page = doc[0]
         width, height = page.get_size()
@@ -195,6 +199,8 @@ def _encode_page(
 def _visual_pages(
     data: bytes, text_task: Future[PdfExtraction], work: ThreadPoolExecutor
 ) -> tuple[list[VisualPage], dict[int, str | None]]:
+    import pypdfium2 as pdfium
+
     reader = open_pdf(data)
     pages: list[VisualPage] = []
     recognized: dict[int, str | None] = {}

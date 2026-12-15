@@ -145,6 +145,22 @@ def test_view_says_indexing_during_a_scan_and_never_waits_for_it(service: Knowle
     assert service.view().indexing is False
 
 
+async def test_large_startup_index_is_served_before_disk_walk(
+        app: Any, api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    kb = app.state.runtime.kb
+    assert kb.small_startup_index()
+    monkeypatch.setattr(kb, "small_startup_index", lambda: False)
+    monkeypatch.setattr("skaz.app.LARGE_SCAN_GRACE_S", 30.0)
+    scanned = threading.Event()
+    monkeypatch.setattr(kb, "rescan", lambda **kwargs: scanned.set())
+    async with app.router.lifespan_context(app):
+        response = await api.get("/kb/library")
+        assert response.status_code == 200 and response.json()["indexing"] is True
+        assert not scanned.is_set()
+    await asyncio.wait_for(app.state.kb_startup_scan, 1)
+    assert not scanned.is_set()
+
+
 async def test_startup_scan_runs_in_the_background_and_the_library_says_indexing(
         app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()

@@ -1,0 +1,312 @@
+import { isPageHidden } from '../shared/visibility';
+import { isElement } from '../shared/dom';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
+import { Icon, Popover, SelectionBar, Side, addMaterial, get, go, invalidate, report, toast, useData, useFinder, useRoute } from '../core';
+import type { KbFolder } from '../types';
+import { copyTitles, modify, requestRemoval } from './actions';
+import type { Named } from './actions';
+import { added, catalog, collectMaterials, kindOf, stageLabel, useDelayed, useFolder, useFolders, usePages } from './catalog';
+import type { Material, Page, Stats } from './catalog';
+import { emptyPaneHTML, KINDS as kinds, SORTS as sorts, statuses } from './reference';
+import { HalftoneSymbol, Halftone } from './Halftone';
+import { EditDialog, Picker } from './Controls';
+import type { Edit } from './Controls';
+import { Inspector, Row, Shelf } from './Views';
+import './materials.css';
+
+const Reader = lazy(() => import('../wiki/Reader'));
+type Menu = {anchor: HTMLElement; id?: string; folder?: KbFolder; folderMenu: boolean};
+type Change = (edits: Record<string, string | undefined>) => void;
+const queryKey = 'materials:paper:list:';
+const dragType = 'application/x-skaz-materials';
+
+function Processing({total}: {total: number}) {
+  const {data, reload, error} = useData('materials:paper:busy',
+    () => get<Page<Material>>(catalog, {status: 'processing', limit: 12}));
+  const previous = useRef<Array<string>>();
+  useEffect(() => {
+    if (!data || error) {return;}
+    const ids = data.items.map(item => item.id);
+    const removed = previous.current?.some(id => !ids.includes(id));
+    previous.current = ids;
+    if (removed || data.items.length < Math.min(total, 12)) {
+      invalidate('materials:paper:stats');
+      invalidate(queryKey);
+      invalidate('wiki');
+    }
+    if (!data.items.length) {return;}
+    let timer = 0;
+    function schedule() {
+      clearTimeout(timer);
+      if (!isPageHidden()) {timer = window.setTimeout(reload, 3500);}
+    }
+    schedule();
+    document.addEventListener('paper-visibility', schedule);
+    return () => { clearTimeout(timer); document.removeEventListener('paper-visibility', schedule); };
+  }, [data, error, reload, total]);
+  if (!data?.items.length) {return null;}
+  return <section className="m50b" aria-label="SKAZ is reading"><h3 className="m50b__h">SKAZ is reading</h3>
+    <ul className="m50b__l">{data.items.map(item => <li className="m50b__o" key={item.id} data-id={item.id}>
+      <span className="m50b__k"><Icon name={kindOf(item)[0]}/></span>
+      <span className="t"><b>{item.title}</b><small>{stageLabel(item)}</small></span>
+      <span className="m50b__bar"><i style={{width: (item.progress ?? 0) + '%'}}/></span>
+      <span className="tnum m50b__p">{item.progress === null ? '—' : item.progress + '%'}</span>
+    </li>)}</ul>
+    {data.more && <button type="button" className="lnk" onClick={() => go('materials', {st: 'processing'})}>Processing · {total}</button>}
+  </section>;
+}
+
+type BrowserProps = {q: string; folder?: KbFolder; stats?: Stats; setMenu: (menu: Menu | null) => void; menu: Menu | null;
+  edit: (action: Edit) => void; update: Change; drag: (items: Array<string>) => void};
+
+function Browser({q, folder, stats, update, menu, setMenu, edit, drag}: BrowserProps) {
+  const {p} = useRoute();
+  const kind = kinds.find(([id]) => id === p.mk) ?? kinds[0];
+  const sort = sorts.find(([id]) => id === p.ms) ?? sorts[0];
+  const shelf = p.mv === 'shelf';
+  const query = {q: q || undefined, folder_id: p.f, status: statuses.find(([id]) => id === p.st)?.[0],
+    kind: kind[0], sort: sort[0], limit: 40};
+  const key = queryKey + JSON.stringify(query);
+  const load = (after?: Material, limit = query.limit) =>
+    get<Page<Material>>(catalog, {...query, limit, after_key: after?.key, after_id: after?.id});
+  const {items, root, hasMore, footer, failed, loading} = usePages<Material>(key, load);
+  const index = useMemo(() => new Map(items.map(item => [item.id, item])), [items]);
+  const ids = useMemo(() => [...index.keys()], [index]);
+  const [picked, setPicked] = useState<string | undefined>(p.sel || p.focus);
+  const focus = p.focus || p.sel;
+  const {data: focused} = useData(focus && !index.has(focus) && picked === focus ? 'materials:paper:focus:' + focus : null,
+    () => get<Page<Material>>(catalog, {id: focus, limit: 1}));
+  const selected = picked && (index.get(picked) ?? (focus === picked && focused?.items[0]));
+  function withMaterials(keys: Array<string>, apply: (rows: Array<Named>) => void) {
+    const rows: Array<Named> = [];
+    for (const id of keys) {
+      const row = index.get(id) ?? finder.records?.get(id);
+      if (!row) {
+        finder.clear();
+        report('The list changed. Select the materials again.');
+        return;
+      }
+      rows.push(row);
+    }
+    if (rows.length) {apply(rows);}
+  }
+  const open = (id: string) => update({m: id, focus: undefined, sel: undefined});
+  const rename = (id: string) => withMaterials([id], materials => edit({op: 'rename', materials}));
+  const move = (keys: Array<string>) => withMaterials(keys, materials => edit({op: 'move', materials}));
+  const remove = (keys: Array<string>) => withMaterials(keys, materials =>
+    requestRemoval(materials, () => { finder.clear(); setPicked(undefined); }));
+  const copy = (keys: Array<string>) => withMaterials(keys, copyTitles);
+  const finder: ReturnType<typeof useFinder<Named>> = useFinder<Named>({
+    all: {scope: root, load: hasMore ? signal => collectMaterials(items, signal, load) : undefined},
+    ids, onOpen: setPicked, onDoubleClick: open, onPreview: setPicked, onRename: rename, onMove: move, onDelete: remove,
+    onContext: (id, e) => setMenu({anchor: e.currentTarget, id, folderMenu: false}), onCopy: copy,
+  });
+  const chosen = [...finder.selected];
+  const menuId = menu?.id;
+  const singleId = chosen.length === 1 ? chosen[0] : undefined;
+  const eventRef = useRef(finder.row);
+  useLayoutEffect(() => {
+    eventRef.current = id => {
+      const row = finder.row(id);
+      return {...row, onKeyDown(e) {
+        const mod = e.metaKey || e.ctrlKey;
+        if (mod && (e.code === 'KeyO' || e.key === 'ArrowDown' || e.key === 'Enter')) {
+          e.preventDefault();
+          open(id);
+          return;
+        }
+        if (e.key === 'Escape') {setPicked(undefined);}
+        row.onKeyDown?.(e);
+        if (!e.shiftKey && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+          const next = document.activeElement?.getAttribute('data-row');
+          if (next && index.has(next)) {setPicked(next);}
+        }
+      }};
+    };
+  });
+  function action(fn: () => void) {
+    setMenu(null);
+    fn();
+  }
+  const visible = !chosen.length && selected;
+  const rows = items.map(item => <Row key={item.id} item={item} finder={eventRef} shelf={shelf}
+    picked={chosen.length ? finder.selected.has(item.id) : picked === item.id}/>);
+  return <>
+    <div className="mt50w" data-view={shelf ? 'shelf' : 'list'} data-pane={visible ? '1' : ''}
+      onDragStart={e => {
+        if (finder.isPending()) {
+          e.preventDefault();
+          drag([]);
+          report('Wait for the selection to finish.');
+          return;
+        }
+        if (!isElement(e.target)) {return;}
+        const id = e.target.closest<HTMLElement>('[data-row]')?.dataset.row;
+        if (!id) {return;}
+        const items = finder.selected.has(id) ? chosen : [id];
+        drag(items);
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(dragType, String(items.length));
+      }} onDragEnd={() => drag([])}>
+      <div className="pg" onClick={e => {
+        if (!isElement(e.target)) {return;}
+        if (e.target.closest('button,input,[data-row],.m50s__it')) {return;}
+        finder.clear();
+        setPicked(undefined);
+      }}>
+        <div className="pg-in m50pg">
+          {(shelf || visible) && <HalftoneSymbol cover/>}
+          <header className="pg-head"><h1 className="pg-title">{folder?.name || 'All materials'}</h1>
+            {stats && <div className="pg-meta">{stats.total} {stats.total === 1 ? 'material' : 'materials'} · {stats.ready} ready{stats.updated &&
+              <> · updated {added(stats.updated) === 'Today' ? 'today' : added(stats.updated)}</>}</div>}
+          </header>
+          {!!stats?.processing && <Processing total={stats.processing}/>}
+          <div className="m50t">
+            <div className="seg m50t__k" role="group" aria-label="Kind">
+              {kinds.map(([id, name]) => <button key={id} type="button" data-act="m50-kind" data-v={id} aria-pressed={kind[0] === id}
+                onClick={() => update({mk: id === 'all' ? undefined : id, focus: undefined, sel: undefined})}>{name}</button>)}
+            </div>
+            <span className="sp"/>
+            <Picker label="Sort" selected={sort[0]} caption={sort[1]} onPick={ms => update({ms})}/>
+            <div className="seg m50t__v" role="group" aria-label="View">
+              <button type="button" data-act="m50-view" data-v="list" aria-pressed={!shelf} aria-label="List" data-tip="List" onClick={() => update({mv: undefined})}><Icon name="list"/></button>
+              <button type="button" data-act="m50-view" data-v="shelf" aria-pressed={shelf} aria-label="Shelf" data-tip="Shelf" onClick={() => update({mv: 'shelf'})}><Icon name="layout-grid"/></button>
+            </div>
+          </div>
+          <div id="mt-table" hidden={shelf}>
+            {!shelf && !!items.length && <div className="mt-table-wrap"><table className="tbl mt-table">
+              <thead><tr><th>Material</th><th>Size</th><th>Reading</th><th className="num">Wiki</th><th>Added</th></tr></thead>
+              <tbody>{rows}</tbody>
+            </table></div>}
+          </div>
+          {shelf && <Shelf folderId={p.f}>{rows}</Shelf>}
+          {!items.length && !failed && !loading && (kind[0] === 'all'
+            ? <div className="empty"><HalftoneSymbol/><div className="empty__art" data-fx="halftone" aria-hidden="true"><Halftone/></div>
+              <h3>No materials found</h3><p>Try another search or choose a different folder or status.</p></div>
+            : <p className="m50-none">No {kind[1]} here. <button type="button" className="lnk" onClick={() => update({mk: undefined})}>Show all kinds</button></p>)}
+          {footer}
+        </div>
+      </div>
+      <aside key={visible ? visible.id : ''} className="m50p" aria-label="Selected material" aria-live="polite">
+        {visible ? <Inspector item={visible} onOpen={() => open(visible.id)}/> : stats && <div className="m50p__empty" dangerouslySetInnerHTML={{__html: emptyPaneHTML(stats)}}/>}
+      </aside>
+    </div>
+    {menu && menuId && !menu.folderMenu && <Popover anchor={menu.anchor} role="menu" onClose={() => setMenu(null)}>
+      <button type="button" className="mi" onClick={() => action(() => open(menuId))}>Open</button>
+      {chosen.length === 1 && <button type="button" className="mi" onClick={() => action(() => rename(menuId))}>Rename</button>}
+      <button type="button" className="mi" onClick={() => action(() => copy(chosen))}>Copy</button>
+      <button type="button" className="mi" onClick={() => action(() => move(chosen))}>Move to folder…</button>
+      <button type="button" className="mi danger" onClick={() => action(() => remove(chosen))}>Remove…</button>
+    </Popover>}
+    <SelectionBar count={chosen.length} onClose={finder.clear}>
+      {singleId && <button type="button" className="btn ghost sm" onClick={() => rename(singleId)}>Rename</button>}
+      <button type="button" className="btn ghost sm" onClick={() => move(chosen)}>Move</button>
+      <button type="button" className="btn ghost sm" onClick={() => copy(chosen)}>Copy</button>
+      <button type="button" className="btn ghost sm" onClick={() => remove(chosen)}>Remove</button>
+    </SelectionBar>
+  </>;
+}
+
+export default function Materials() {
+  const {p} = useRoute();
+  const [search, setSearch] = useState({source: p.q, value: p.q ?? ''});
+  if (search.source !== p.q) {setSearch({source: p.q, value: p.q ?? ''});}
+  const query = search.value;
+  const q = useDelayed(query.trim());
+  const folders = useFolders();
+  const folder = useFolder(p.f, folders.items);
+  const stats = useData('materials:paper:stats', () => get<Stats>(catalog + '/stats'));
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const drag = useRef<Array<string>>([]);
+  useEffect(() => {
+    function keyboard(e: KeyboardEvent) {
+      if (!e.defaultPrevented && (e.metaKey || e.ctrlKey) && e.shiftKey && e.code === 'KeyN'
+          && !document.querySelector('.scrim,.pop,.paper-rename')) {
+        e.preventDefault();
+        setEdit({op: 'create'});
+      }
+    }
+    window.addEventListener('keydown', keyboard);
+    return () => window.removeEventListener('keydown', keyboard);
+  }, []);
+  const update: Change = edits => go('materials', {...p, q: query || undefined, ...edits});
+  function showFolder(e: MouseEvent<HTMLElement>, row?: KbFolder) {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({anchor: e.currentTarget, folder: row, folderMenu: true});
+  }
+  function editFolder(action: Edit) {
+    setMenu(null);
+    setEdit(action);
+  }
+  function navigate(edits: Record<string, string | undefined>) {
+    update({m: undefined, seg: undefined, t: undefined, focus: undefined, sel: undefined, ...edits});
+  }
+  return <>
+    <Side>
+      <div className="sd-head"><h2>Materials</h2>
+        <button type="button" className="ib" data-act="add-material" data-tip="Add material" data-tip-pos="below" aria-label="Add material" onClick={() => addMaterial(p.f)}>
+          <Icon name="plus"/>
+        </button>
+      </div>
+      <label className="field sd-search"><Icon name="search"/><input type="search" placeholder="Search materials"
+        aria-label="Search materials" maxLength={255} value={query} onChange={e => {
+          setSearch({source: p.q, value: e.target.value});
+          if (p.m) {navigate({q: e.target.value});}
+        }}/></label>
+      <div className="sd-list" onContextMenu={e => showFolder(e)}>
+        <div className="sd-group" onContextMenu={e => showFolder(e)}>Folders</div>
+        <button type="button" className="sd-row" data-act="mt-folder" data-id="all" aria-current={!p.f ? 'true' : undefined}
+          onClick={() => navigate({f: undefined, st: undefined})}><Icon name="library"/><span className="t">All</span><span className="n">{stats.data?.total}</span></button>
+        {folders.items.map(row => <button type="button" key={row.id} className="sd-row" data-act="mt-folder" data-id={row.id}
+          aria-current={p.f === row.id ? 'true' : undefined} onClick={() => navigate({f: row.id})}
+          onContextMenu={e => showFolder(e, row)} onKeyDown={e => {
+            if (row.system) {return;}
+            if (e.key === 'F2' || e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+              e.preventDefault();
+              editFolder({op: 'rename-folder', folder: row});
+            } else if ((e.metaKey || e.ctrlKey) && e.key === 'Backspace' && !row.material_count) {
+              e.preventDefault();
+              editFolder({op: 'delete-folder', folder: row});
+            }
+          }}
+          onDragOver={e => {
+            if (!drag.current.length || !e.dataTransfer.types.includes(dragType)) {return;}
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+          }}
+          onDrop={e => {
+            if (!drag.current.length || !e.dataTransfer.types.includes(dragType)) {return;}
+            e.preventDefault();
+            void modify(drag.current, {folder_id: row.id}).then(() => toast(`Moved to «${row.name}»`)).catch(report);
+            drag.current = [];
+          }}>
+          <Icon name="folder-open"/><span className="t">{row.name}</span><span className="n">{row.material_count}</span>
+        </button>)}
+        {folders.footer}
+        <div className="sd-group">Status</div>
+        {statuses.map(([id, label, icon]) => <button type="button" key={id} className="sd-row" data-act="mt-status" data-id={id}
+          aria-current={p.st === id ? 'true' : undefined} onClick={() => navigate({st: p.st === id ? undefined : id})}>
+          <Icon name={icon}/><span className="t">{label}</span><span className="n">{stats.data?.[id]}</span>
+        </button>)}
+      </div>
+    </Side>
+    {p.m ? <Suspense fallback={null}><Reader key={p.m} kind="material" id={p.m} seg={p.seg} onClose={() => navigate({})}/></Suspense>
+      : <Browser key={JSON.stringify([q,p.f,p.st,p.mk,p.ms,p.focus,p.sel])} q={q} stats={stats.data}
+        folder={folder} menu={menu} setMenu={setMenu} drag={rows => {drag.current = rows;}} update={update} edit={setEdit}/>}
+    {menu?.folderMenu && <Popover anchor={menu.anchor} role="menu" onClose={() => setMenu(null)}>
+      <button type="button" className="mi" onClick={() => editFolder({op: 'create'})}>New folder</button>
+      {menu.folder && !menu.folder.system && <>
+        <button type="button" className="mi" onClick={() => editFolder({op: 'rename-folder', folder: menu.folder})}>Rename</button>
+        <button type="button" className="mi danger" disabled={!!menu.folder.material_count} aria-disabled={!!menu.folder.material_count}
+          onClick={() => editFolder({op: 'delete-folder', folder: menu.folder})}>Remove…</button>
+      </>}
+    </Popover>}
+    {edit && <EditDialog action={edit} onClose={() => setEdit(null)} onDone={() => {
+      if (edit.op === 'delete-folder' && edit.folder?.id === p.f) {navigate({f: undefined});}
+      setEdit(null);
+    }}/>}
+  </>;
+}

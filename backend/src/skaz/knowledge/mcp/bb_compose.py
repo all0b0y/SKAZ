@@ -8,6 +8,7 @@ from dataclasses import replace
 from ...visual_transport041.runtime import derive_visual_intent
 from ..agents.context_parts import ContextKind
 from ..api.chats import to_input
+from ..chats.answer_language import answer_language_note
 from ..chats.context import ContextBuilder
 from ..chats.model import Message, MessageInput, Quote, Selection
 from ..chats.resolve import MaterialReader
@@ -142,6 +143,7 @@ def compose(
         chat, given, lookup, scope, include_user_text=False, counts=counts,
     )
     notes = (
+        answer_language_note(kb),
         "The user chose text-only. No images were supplied." if given.text_only else "",
         rules_instructions(rules.active(chat.id)),
         sources_note(rules.chat(chat.id), title),

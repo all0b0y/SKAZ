@@ -63,6 +63,11 @@ class KbSetToolActive(BaseModel):
     active: bool
 
 
+class PaperToolUndo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    undo_id: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+
+
 class KbLocalResultFile(BaseModel):
     id: str
     name: str
@@ -109,6 +114,16 @@ async def refresh_tools(item_id: str, service: Ext) -> KbExternalItem:
 @router.delete("/settings/tools/{item_id}", status_code=204)
 async def remove_source(item_id: str, service: Ext) -> None:
     await disk_call(service.remove, item_id)
+
+
+@router.delete("/paper/tools/{item_id}", include_in_schema=False)
+async def remove_paper_tool(item_id: str, service: Ext) -> PaperToolUndo:
+    return PaperToolUndo(undo_id=await service.remove_for_paper(item_id))
+
+
+@router.post("/paper/tools/{item_id}/undo", status_code=204, include_in_schema=False)
+async def undo_paper_tool_removal(item_id: str, body: PaperToolUndo, service: Ext) -> None:
+    await service.undo_removal(item_id, body.undo_id)
 
 
 @router.get("/chats/{chat_id}/messages/{message_id}/files/{file_id}")

@@ -17,7 +17,7 @@ from ..sources.service import GuardReport, IntakeResult, SourceService, location
 from ..sources.web_page import WebPageUnavailable
 from ..speech.service import SpeechInvalid, SpeechService, SpeechView
 from ..wiki.service import WikiService
-from .deps import kb_call
+from .deps import kb_call, kb_file_import
 from .materials import material_summaries, material_view
 from .schemas import KbMaterial, KbMaterialSummary
 from .schemas_sources import (
@@ -192,7 +192,7 @@ async def add_text(payload: KbAddText, request: Request) -> KbMaterialAdded:
 async def add_file(payload: KbAddFile, request: Request, response: Response) -> KbMaterialAdded:
     """201 = a new material; 200 = the same file is already in the library (N2, ``already_in_library``)."""
     sources = get_sources(request)
-    result = await kb_call(
+    result = await kb_file_import(
         sources.add_file,
         payload.path,
         payload.folder_id,

@@ -190,6 +190,7 @@ def prepare_pdf(data: bytes, *, origin: Origin, fallback: str, original: Origina
             "sha256": (origin.model_extra or {}).get("sha256") or sha256(data).hexdigest(),
             "stored_sha256": sha256(card).hexdigest(),
             "display_format": "document",
+            "page_count": extraction.page_count,
         }),
         extractor="pdf",
         original=Original(CARD_NAME, data=card),

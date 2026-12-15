@@ -1,0 +1,249 @@
+import { wireWipe } from './r053.js';
+import { memo, useMemo, useRef, useState } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { Dialog, get, Icon, report, send, toast, useData } from '../core';
+import type { KbAxis, KbChartData, KbClip, KbClipRect, KbFigure, KbMaterial, KbPageImage, KbTextRegions } from '../types';
+import { Area, clamp, rectStyle } from './Clips';
+import type { Clips } from './Clips';
+import { copy, materialPath } from './data';
+import { ask } from './Reader';
+
+function useImage(id: string, page: number, width: number) {
+  return useData(`reader:image:${id}:${page}:${width}`,
+    () => get<KbPageImage>(materialPath(id) + '/pages/' + page, { width }));
+}
+
+export function PageCrop({ id, page, rect, full = false }: { id: string; page: number; rect?: KbClipRect; full?: boolean }) {
+  const { data, error } = useImage(id, page, full ? 1250 : 360);
+  if (!data) {return <div style={{ aspectRatio:'1.6' }} className="t-meta">{error?.message ?? 'Loading…'}</div>;}
+  const r = rect ?? { x: 0, y: 0, w: 1, h: 1 };
+  return <svg className="f52-svg" viewBox={[r.x * data.width, r.y * data.height, r.w * data.width, r.h * data.height].join(' ')}
+    role="img" aria-label={'Original · p. ' + page}>
+    <image width={data.width} height={data.height} href={data.image} />
+  </svg>;
+}
+
+function transform(axis: KbAxis, values: Array<number|string>, zero = false) {
+  if (axis.scale === 'category' || values.some(v => typeof v === 'string')) {
+    const order = new Map([...new Set([...axis.ticks.map(t => t.value), ...values])].map((v,i) => [v, i]));
+    return (v: string|number) => ((order.get(v) ?? 0) + .5) / order.size;
+  }
+  const numbers = values.flatMap(value => {
+    const x = Number(value);
+    return Number.isFinite(x) && (axis.scale !== 'log' || x > 0) ? [x] : [];
+  });
+  const map = (v: number) => axis.scale === 'log' ? Math.log(Math.max(Number.EPSILON, v)) : v;
+  if (zero && axis.scale !== 'log') {numbers.push(0);}
+  const low = map(axis.min ?? numbers.reduce((a,b) => Math.min(a,b), numbers[0] ?? 0));
+  const high = map(axis.max ?? numbers.reduce((a,b) => Math.max(a,b), numbers[0] ?? 1));
+  return (v: number|string) => high === low ? .5 : clamp((map(Number(v)) - low) / (high - low));
+}
+// figs52.js fig2Redrawn / fig3Redrawn. Project real ticks and values to the original page bounds.
+const Chart = memo(function Chart({ data }: { data: KbChartData }) {
+  const points = data.series.flatMap(s => s.points);
+  if (!points.length) {return null;}
+  const x = transform(data.x, points.map(p => p.x));
+  const y = transform(data.y, points.map(p => p.y), data.chart === 'bar');
+  const X = (v: number|string) => 600 * x(v);
+  const Y = (v: number|string) => 320 * (1 - y(v));
+  const base = Y(data.y.ticks.at(-1)?.value ?? 0);
+  const width = Math.min(42, 350 / points.length);
+  return <svg className="f52-svg f52-ours" style={{ height:'100%', background:'var(--kb-pane)' }} viewBox="0 0 600 320" preserveAspectRatio="none" data-points={points.length} role="img" aria-label={data.chart}>
+    <rect className="f52-bg" width={600} height={320} />
+    <g className="f52-grid">{data.y.ticks.map((t,i) =>
+      <path key={i} d={`M${X(data.x.ticks[0]?.value ?? 0)} ${Y(t.value)}H600`} />)}</g>
+    <g className="f52-ax">
+      {data.y.ticks.map((t,i) =>
+        <text key={i} x={Math.max(14,X(data.x.ticks[0]?.value ?? 0)-6)} y={clamp(Y(t.value)+3,10,310)} textAnchor="end">{t.label}</text>)}
+      {data.x.ticks.map((t,i) => <text key={i} x={clamp(X(t.value),6,594)} y={Math.min(315, base+18)} textAnchor="middle">{t.label}</text>)}
+      <text x={310} y={313} textAnchor="middle">{data.x.label}</text>
+      <text transform="translate(14 150) rotate(-90)" textAnchor="middle">{data.y.label}</text>
+    </g>
+    <line className="f52-base" x1={X(data.x.ticks[0]?.value ?? 0)} x2={600} y1={base} y2={base} />
+    {data.series.map((s,i) => {
+      const color = i % 2 ? 'var(--kb-accent)' : 'var(--kb-muted-strong)';
+      const keyX = 52 + i * 492 / data.series.length;
+      return <g key={i} className={i % 2 ? 'f52-s2' : 'f52-s1'} fill={color}>
+        <g className="f52-key">
+          <circle className={i % 2 ? 'f52-k2' : 'f52-k1'} cx={keyX} cy={20} r={i % 2 ? 4.5 : 4} />
+          <text x={keyX+12} y={24}>{s.name}</text>
+        </g>
+        {data.chart === 'line' && <polyline fill="none" stroke={color} strokeWidth={3} strokeLinecap="round" strokeDasharray="0 7"
+          points={s.points.map(p => X(p.x) + ',' + Y(p.y)).join(' ')} />}
+        {(data.chart !== 'line' || points.length < 200) && s.points.map((p,j) => data.chart === 'bar' ?
+          <rect key={j} className={i || j ? 'f52-bar is-on' : 'f52-bar'} rx={3} x={X(p.x) + width * (i - data.series.length / 2)}
+            width={width} y={Math.min(base,Y(p.y))} height={Math.abs(base - Y(p.y))}>
+            <title>{s.name} · {p.x}: {p.y}</title>
+          </rect> :
+          <circle key={j} cx={X(p.x)} cy={Y(p.y)} r={points.length > 200 ? 1.5 : i % 2 ? 4.5 : 4}>
+            <title>{s.name} · {p.x}: {p.y}</title>
+          </circle>)}
+      </g>;
+    })}
+  </svg>;
+});
+
+type View = 'orig' | 'ours' | 'cmp';
+type Props = { material: KbMaterial; figure: KbFigure; clips: Clips };
+function Compare({ figure, id, big, actions, extract }: {
+  figure: KbFigure; id: string; big?: boolean; actions?: ReactNode; extract?: () => Promise<KbFigure | undefined>;
+}) {
+  const [view, setView] = useState<View>(big && figure.data ? 'cmp' : 'orig');
+  async function change(choice: View) {
+    if (choice === 'orig' || figure.data || (await extract?.())?.data) {setView(choice);}
+  }
+  const tabs = <div className={'seg f52__seg' + (big ? ' f52__seg--big' : '')}>
+    {(['orig','ours','cmp'] as const).map((v,i) => <button type="button" key={v} onClick={() => void change(v)} aria-pressed={view === v}>{['Original','Redrawn','Compare'][i]}</button>)}
+  </div>;
+  const cut: CSSProperties & {'--cut':string} = {'--cut':'50%'};
+  return <figure className={big ? 'f52 f52--big' : 'rdr-fig f52'} ref={wireWipe} data-f={figure.id} data-source={figure.source} data-view={view} style={cut}>
+    <div className="f52__pic">
+      <div className="f52__o"><PageCrop id={id} page={figure.page} rect={figure.rect} full /></div>
+      <div className="f52__r">{view !== 'orig' && figure.data && <Chart data={figure.data} />}</div>
+      <button type="button" className="f52__wipe" aria-label="Drag to compare"><i /></button>
+    </div>
+    {big ? tabs : <><div className="f52__bar" role="toolbar" aria-label="Figure">{tabs}{actions}</div>
+      <figcaption>{figure.caption || 'Figure · p. ' + figure.page}<span>{figure.source === 'vector' ? 'drawn in the PDF' : 'picture'}</span></figcaption></>}
+  </figure>;
+}
+
+function DataTable({ data }: { data: KbChartData }) {
+  const [limit, setLimit] = useState(50);
+  const rows = useMemo(() => data.series.flatMap(s => s.points.map(p => ({ ...p, name:s.name }))), [data]);
+  return <div className="f52d__data">
+    <p className="f52d__ok"><Icon name={data.check.passed ? 'check' : 'info'} /><span>
+      {data.check.passed ? `${data.check.marks} marks checked · maximum offset ${Number(data.check.max_offset.toPrecision(3))} ${data.check.unit}` : 'The drawing could not be verified against the original.'}
+    </span></p>
+    <div className="tbl-wrap" onScroll={e => {
+      const el = e.currentTarget;
+      if (el.scrollTop + el.clientHeight > el.scrollHeight - 200 && limit < rows.length) {setLimit(limit + 50);}
+    }} style={{ maxHeight:'40vh', overflow:'auto' }}>
+      <table className="tbl f52d__tbl"><thead><tr><th>Series</th><th>{data.x.label || 'X'}</th><th className="num">{data.y.label || 'Y'}</th><th>How</th></tr></thead>
+        <tbody>{rows.slice(0,limit).map((row, i) => <tr key={i}><td>{row.name}</td><td>{row.x}</td>
+          <td className="num tnum">{row.y}{typeof row.error === 'number' && ' ± ' + row.error}</td><td className="f52d__how">{row.how}</td></tr>)}</tbody>
+      </table>
+    </div>
+    <dl className="f52d__key"><div><dt>From the drawing</dt><dd>the chart’s own coordinates in the PDF</dd></div>
+      <div><dt>Printed on the chart</dt><dd>the number written on it, used as written</dd></div>
+      <div><dt>Measured</dt><dd>read from the picture. ± is how far off it can be</dd></div></dl>
+  </div>;
+}
+
+function csv(data: KbChartData) {
+  const rows = [['Series',data.x.label || 'X', data.y.label || 'Y','How','Error'],
+    ...data.series.flatMap(s => s.points.map(p => [s.name, p.x, p.y, p.how, p.error ?? '']))];
+  return rows.map(row => row.map(c => {
+    const value = typeof c === 'string' && /^[=\-+@\t\r]/.test(c) ? "'" + c : String(c);
+    return '"' + value.replaceAll('"','""') + '"';
+  }).join(',')).join('\n');
+}
+
+export default function Figure({ material: m, figure, clips }: Props) {
+  const [extracted, setExtracted] = useState<KbFigure>();
+  const [open, setOpen] = useState(false);
+  const [showHits, setHits] = useState(true);
+  const [loading,setLoading] = useState(false);
+  const [details,setDetails] = useState(false);
+  const busy = useRef(false);
+  const words = useRef<HTMLDetailsElement>(null);
+  const f = extracted ?? figure;
+  const title = f.caption || `Figure · p. ${f.page}`;
+  const text = m.fragments.filter(fragment => fragment.page === f.page).map(fragment => fragment.text).join('\n');
+  async function extract() {
+    if (f.data) {return f;}
+    if (busy.current) {return;}
+    busy.current = true; setLoading(true);
+    try {
+      const result = await readFigure(m.id, f);
+      setExtracted(result);
+      return result;
+    } catch (error) { report(error); }
+    finally { busy.current = false; setLoading(false); }
+  }
+  const showData = async () => { if ((await extract())?.data) {setOpen(true);} };
+  const save = async () => { if (await clips.add({target:{kind:'figure', figure_id:f.id}, title:title.slice(0,240)})) {setOpen(false);} };
+  const actions = <>
+    <button type="button" className="r50-ib sm" aria-label="The numbers" disabled={loading} onClick={() => void showData()}><Icon name="table" /></button>
+    <button type="button" className="r50-ib sm" aria-label="Save this figure" onClick={() => void save()}><Icon name="bookmark-plus" /></button>
+  </>;
+  return <>
+    {loading && <p className="t-meta" style={{position:'absolute', zIndex:3, background:'var(--kb-pane)', padding:4}} data-extract={f.id} role="status">Reading figure…</p>}
+    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} actions={actions} /> :
+      <div className="f52w" data-hits={showHits ? 'on' : 'off'}>
+        <div className="f52w__note"><Icon name="image" /><div><b>This page was kept as one picture</b>
+          <p>Save a region on its own, or select any area.</p></div>
+          <label className="f52w__sw"><input type="checkbox" checked={showHits} onChange={e => setHits(e.target.checked)} /> Show what was found</label>
+        </div>
+        <div className="f52w__pg"><PageCrop id={m.id} page={f.page} full />
+          {showHits && f.regions.map(({ rect, kind, label },i) => <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(rect)}>
+            <span className="f52w__tag">{label || kind}{kind === 'text' ? <button type="button" onClick={() => {setDetails(true); words.current?.scrollIntoView({block:'center'});}}>Read</button> : <>
+              <button type="button" onClick={() => void clips.add({target:{kind:'area', page:f.page, slide:null, rect}, title:(label || title).slice(0,240)})}>Save</button>
+              {kind === 'chart' && <button type="button" onClick={() => void showData()}>Redraw</button>}</>}</span>
+          </div>)}
+        </div>
+        <details ref={words} className="f52w__txt" open={details} onToggle={e => setDetails(e.currentTarget.open)}>
+          <summary>Text found on this page</summary><p>{text}</p></details>
+      </div>}
+    {open && <Numbers material={m} figure={f} clips={clips} close={()=>setOpen(false)} />}
+  </>;
+}
+
+function Numbers({ material:m, figure:f, clips, close }: Props & {close:()=>void}) {
+  if (!f.data) {return null;}
+  const title = f.caption || `Figure · p. ${f.page}`;
+  async function save() {
+    if (await clips.add({target:{kind:'figure', figure_id:f.id}, title:title.slice(0,240)})) {close();}
+  }
+  return <Dialog hideTitle title={title} className="f52dw" onClose={close}>
+      <div className="f52d"><header className="f52d__h"><div><b>{title}</b><span>{m.title} · p. {f.page}</span></div>
+        <button type="button" className="r50-ib" aria-label="Close" onClick={close}><Icon name="x" /></button></header>
+        <div className="f52d__b"><div className="f52d__chart"><Compare big figure={f} id={m.id} />
+          <p className="f52d__src">{f.source} · p. {f.page}</p></div><DataTable data={f.data} /></div>
+        <footer className="f52d__f"><button type="button" className="btn ghost sm" onClick={() => { if (f.data) {void copy(csv(f.data));} }}><Icon name="copy" />Copy as table</button>
+          <span className="sp" /><button type="button" className="btn line sm" onClick={() => ask(m, `${title} (p. ${f.page})`)}>Ask about it</button>
+          <button type="button" className="btn fill sm" autoFocus onClick={() => void save()}><Icon name="bookmark-plus" />Save figure</button></footer>
+      </div>
+    </Dialog>;
+}
+
+async function readFigure(id: string, figure: KbFigure) {
+  if (figure.data) {return figure;}
+  const result = await send<KbFigure>('POST', materialPath(id) + '/figures/' + encodeURIComponent(figure.id) + '/read');
+  if (!result.data) {toast('No chart values could be read from this picture.');}
+  return result;
+}
+
+function intersects(a: KbClipRect, b: KbClipRect) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// figs52.js areaMenu resolves the first chart under the rectangle. Use the persisted page
+// coordinates so the same selection continues to work after zoom or a reader layout change.
+export function PageSelection({ m, page, figures, clips, focus, clear }: {
+  m:KbMaterial; page:number; figures:Array<KbFigure>; clips:Clips; focus?:KbClip; clear:()=>void;
+}) {
+  const regions = useData('reader:regions:' + m.id + ':' + page,
+    () => get<KbTextRegions>(materialPath(m.id) + '/text-regions', {page}));
+  const [selected, select] = useState<KbFigure>();
+  const [reading, setReading] = useState<string>();
+  function redraw(area:KbClipRect) {
+    if (reading) {return;}
+    const chart = figures.find(f => f.source === 'page'
+      ? f.regions.some(region => region.kind === 'chart' && intersects(area, region.rect))
+      : intersects(area, f.rect));
+    if (!chart) {return;}
+    return () => {
+      if (chart.data) {select(chart); return;}
+      setReading(chart.id);
+      void readFigure(m.id, chart).then(select,report).finally(()=>setReading(undefined));
+    };
+  }
+  return <div style={{position:'relative'}} onPointerDownCapture={clear}>
+    <PageCrop id={m.id} page={page} full />
+    {focus?.target.kind === 'area' && focus.target.page === page && <div className="m52-area" style={rectStyle(focus.target.rect)} />}
+    <Area material={m} clips={clips} page={page} redraw={redraw}
+      text={r => regions.data?.regions.flatMap(hit => intersects(hit.rect,r) ? [hit.text] : []).join(' ') ?? ''} />
+    {reading && <p className="t-meta" style={{position:'absolute', top:0}} data-extract={reading} role="status">Reading figure…</p>}
+    {selected?.data && <Numbers material={m} figure={selected} clips={clips} close={()=>select(undefined)} />}
+  </div>;
+}

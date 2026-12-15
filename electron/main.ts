@@ -28,6 +28,8 @@ import { registerCloseQuitsIpc, showFirstCloseHint, startTray } from './trayRunt
 import { PaperReader, registerPaperReaderIpc } from './paperViewRuntime';
 import { trayStatus } from './trayStatus';
 import { BackgroundJobs } from './backgroundJobs';
+import { registerPaperDesktop, recordTimings } from './paperDesktop';
+import { setChatTimingSink } from './bb/chatWatch';
 import type { BackendStatus } from '../frontend/src/api/bridge';
 
 protocol.registerSchemesAsPrivileged([{
@@ -35,7 +37,7 @@ protocol.registerSchemesAsPrivileged([{
 }]);
 
 // electron-vite injects ELECTRON_RENDERER_URL in dev.
-const RENDERER_DEV_URL = process.env.ELECTRON_RENDERER_URL;
+const RENDERER_DEV_URL = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
 const isDev = Boolean(RENDERER_DEV_URL);
 
 const thisDir =
@@ -80,6 +82,10 @@ if (smokePath) {
   if (realpathSync(app.getPath('userData')) !== realpathSync(smokePath)) {
     throw new Error('Smoke profile was not isolated by the launch wrapper.');
   }
+  const documents = path.join(smokePath, 'Documents');
+  mkdirSync(documents, { recursive:true, mode:0o700 });
+  app.setPath('documents', documents);
+  app.setPath('sessionData', smokePath);
 } else {
   const userData = customPath ? path.resolve(customPath) : PROFILE.userData;
   if (!customPath && PROFILE.name === 'default') { migrateLegacyProfile(app.getPath('home'), userData); }
@@ -114,12 +120,24 @@ const manager = new BackendManager({
   createBrowserDriver,
   onStatus: (status: BackendStatus) => {
     mainWindow?.webContents.send(CHANNELS.statusEvent, status);
+    if(status.phase==='ready') {
+      bbBootstrap.libraryChanged();
+      bbBootstrap.start();
+      // Prioritize the first foreground read over the background job list.
+      // New jobs still trigger an immediate poll from registerIpc.
+      setTimeout(() => {
+        if (manager.getStatus().phase === 'ready') {void backgroundJobs?.poll();}
+      }, 750).unref();
+    }
   },
 });
 
 let bbFeatures: ReturnType<typeof startBbFeatures> | undefined;
 const bbBackend = createBbBackend(manager);
 const bbBootstrap = new BbBootstrap({
+  onStatus: status => {
+    if (status.phase==='ready') {mainWindow?.webContents.send(CHANNELS.paperSession);}
+  },
   startRuntime: () => bb.start(),
   currentRuntime: () => bb.getHandle(),
   readLibrary: async (signal) => manager.getHandle() ? bbBackend.request('GET', '/kb/library', undefined, signal) : undefined,
@@ -139,7 +157,7 @@ function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
   hiddenToTray = false;
   if (mainWindow.isMinimized()) { mainWindow.restore(); }
-  mainWindow.show();
+  setWindowVisible(mainWindow, true);
   mainWindow.focus();
 }
 
@@ -149,10 +167,10 @@ function hideMainWindowToTray(): void {
   hiddenToTray = true;
   // Hiding a full screen window on macOS leaves its empty black Space behind: leave full screen first.
   if (win.isFullScreen()) {
-    win.once('leave-full-screen', () => { if (hiddenToTray && !win.isDestroyed()) { win.hide(); } });
+    win.once('leave-full-screen', () => { if (hiddenToTray && !win.isDestroyed()) { setWindowVisible(win, false); } });
     win.setFullScreen(false);
   } else {
-    win.hide();
+    setWindowVisible(win, false);
   }
 }
 
@@ -199,7 +217,7 @@ const quitController = new QuitController({
     }
   },
   quit: () => app.quit(),
-  hideWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.hide(); } },
+  hideWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { setWindowVisible(mainWindow, false); } },
   showWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { showMainWindow(); } },
   relaunch: () => app.relaunch(),
   closeToTray: () => trayBehavior.onWindowClose(),
@@ -286,6 +304,28 @@ function hardenSession(): void {
   });
 }
 
+function syncWindowVisibility(win: BrowserWindow): void {
+  if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+    win.webContents.send(CHANNELS.paperHidden, win.isMinimized() || !win.isVisible());
+  }
+}
+
+// macOS can suppress show/hide notifications when the entire desktop is
+// occluded. Query the actual native state after our own transitions too.
+function setWindowVisible(win: BrowserWindow, visible: boolean): void {
+  if (visible) {win.show();} else {win.hide();}
+  syncWindowVisibility(win);
+}
+
+function reportVisibility(win: BrowserWindow): void {
+  const send = () => syncWindowVisibility(win);
+  win.on('show', send);
+  win.on('hide', send);
+  win.on('minimize', send);
+  win.on('restore', send);
+  win.webContents.on('did-finish-load', send);
+}
+
 /** Tell the page whether its window is in full screen (no traffic lights then), now and on every change. */
 function reportFullScreen(win: BrowserWindow): void {
   const send = (): void => { if (!win.webContents.isDestroyed()) { win.webContents.send(CHANNELS.fullScreen, win.isFullScreen()); } };
@@ -316,8 +356,11 @@ function createWindow(): void {
     },
   });
 
-  mainWindow.once('ready-to-show', () => mainWindow?.show());
+  mainWindow.once('ready-to-show', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {setWindowVisible(mainWindow, true);}
+  });
   reportFullScreen(mainWindow);
+  reportVisibility(mainWindow);
 
   // Block navigation away from the app and any new windows. Only hand safe
   // http/https links to the OS browser; never local/custom schemes from content.
@@ -403,12 +446,16 @@ if (!ownsInstance) {
 function startDesktop(): void {
   if (!ownsInstance || offerMoveToApplications()) { return; }
   hardenSession();
+  // The renderer reads the current phase in addition to listening for updates.
+  manager.start().catch((error: unknown) => {
+    process.stderr.write(`[main] backend failed to start: ${error instanceof Error ? error.message : String(error)}\n`);
+  });
   if (process.platform === 'darwin' && !app.isPackaged) { app.dock?.setIcon(APP_ICON); }
   // macOS gates microphone access at the OS level, on top of Chromium's own
   // permission handler. Without this call TCC never shows its dialog, the
   // renderer's getUserMedia fails, and device labels stay empty so the picker
   // can only show "Microphone 1". Asking while already granted is a no-op.
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && !smokePath) {
     systemPreferences.askForMediaAccess('microphone').catch((error: unknown) => {
       process.stderr.write(`[main] microphone access request failed: ${error instanceof Error ? error.message : String(error)}\n`);
     });
@@ -418,12 +465,18 @@ function startDesktop(): void {
     if (mainWindow && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(CHANNELS.nativeFailure, failure);
     }
-  }, (chosen) => exportTarget.remember(chosen));
+  }, (chosen) => exportTarget.remember(chosen), route=>{
+    if (route==='/kb/library' || route==='/kb/library/retry') {bbBootstrap.libraryChanged();}
+    if (route.startsWith('/kb/explore/') || route.startsWith('/kb/maintenance/')) {void backgroundJobs?.poll();}
+  });
+  setChatTimingSink(recordTimings);
   bbFeatures = startBbFeatures({
     consumeTarget: (chosen) => exportTarget.consume(chosen),
     bootstrap: bbBootstrap, backend: bbBackend, profileDirectory: app.getPath('userData'),
     invalidate: (chatId, text) => {
-      if (mainWindow && !mainWindow.webContents.isDestroyed()) { mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text); }
+      if (mainWindow && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send(CHANNELS.bbChanged, chatId, text && {...text,receivedAt:Date.now()});
+      }
     },
     expectedId: () => mainWindow?.webContents.id ?? null,
   });
@@ -435,6 +488,7 @@ function startDesktop(): void {
     })) { return; }
     rendererSave.acknowledge(id, saved);
   });
+  const setRecording = registerPaperDesktop(() => mainWindow, Boolean(smokePath || customPath));
   ipcMain.on(CHANNELS.captureState, (event, payload: unknown) => {
     const trusted = isTrustedFrame({
       senderId: event.sender.id,
@@ -445,6 +499,7 @@ function startDesktop(): void {
     const validated = validateCaptureState(payload);
     if (validated) {
       captureState = validated;
+      setRecording(validated.recorderState==='recording' || validated.recorderState==='paused');
       trayStatus.set('capture', captureStatusLine(validated));
     }
   });
@@ -487,14 +542,6 @@ function startDesktop(): void {
   });
   backgroundJobs.start();
   createWindow();
-
-  // Start the backend after the window exists so status events reach the UI.
-  manager.start().catch((error: unknown) => {
-    // Status is already set to 'error' inside the manager; log for the operator.
-    process.stderr.write(`[main] backend failed to start: ${error instanceof Error ? error.message : String(error)}\n`);
-  });
-
-  bbBootstrap.start();
 
   app.on('activate', () => {
     // A Dock click while the hidden window is still shutting down reaches THIS process on macOS.

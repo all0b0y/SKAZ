@@ -3,6 +3,13 @@
 // backend-status event.
 
 export const CHANNELS = {
+  paperTimings: 'paper:timings',
+  paperCopy: 'paper:copy',
+  paperSession: 'paper:session-ready',
+  paperHidden: 'paper:hidden',
+  paperPreferences: 'paper:preferences',
+  paperSetPreference: 'paper:set-preference',
+  paperProject: 'paper:project',
   bbExportItems: 'bb:export-items',
   bbWatch: 'bb:watch',
   bbChanged: 'bb:changed',
