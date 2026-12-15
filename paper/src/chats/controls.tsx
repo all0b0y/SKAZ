@@ -76,8 +76,12 @@ export function Selection({ chatId, screen }: { chatId: string; screen: RefObjec
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     function hide() { setPin(undefined) }
+    function begin(event: PointerEvent) {
+      if (!panel.current || !event.composedPath().includes(panel.current)) {hide()}
+    }
     function select(e: MouseEvent) {
       if (panel.current && e.composedPath().includes(panel.current)) {return}
+      if (e.buttons !== 0) {return hide()}
       const root = screen.current
       const selection = window.getSelection()
       const slice = selection?.rangeCount ? selection.getRangeAt(0).cloneContents() : undefined
@@ -86,13 +90,16 @@ export function Selection({ chatId, screen }: { chatId: string; screen: RefObjec
       const md = selection?.anchorNode?.parentElement?.closest('.ch-col .kb-md')
       const messageId = md?.closest<HTMLElement>('.msg--asst')?.dataset.messageId
       if (!root || !selection?.rangeCount || !md || !messageId || !md.contains(selection.focusNode) || text.length < 4) {return hide()}
-      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      const range = selection.getRangeAt(0)
+      const backwards = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset
+      const rect = range.getBoundingClientRect()
       const bounds = root.getBoundingClientRect()
       const scale = bounds.width / root.offsetWidth || 1
       const source = (selection.anchorNode?.parentElement?.closest('p,li') ?? md).querySelector<HTMLElement>('.kb-cite[data-material]')
       const index = Number(md.closest<HTMLElement>('.turn')?.dataset.i)
       setPin({ index, text, messageId, left: Math.max(12, Math.min((rect.left + rect.width / 2 - bounds.left) / scale - 160, root.offsetWidth - 350)),
-        top: Math.max(64, (rect.top - bounds.top) / scale - 46),
+        top: backwards ? Math.min(root.offsetHeight - 42, (rect.bottom - bounds.top) / scale + 8)
+          : Math.max(64, (rect.top - bounds.top) / scale - 46),
         cite: source?.dataset.material ? { kind: 'material', id: source.dataset.material, seg: source.dataset.seg } : undefined })
     }
     function show(event: WindowEventMap['paper:pin-show']) {
@@ -104,10 +111,12 @@ export function Selection({ chatId, screen }: { chatId: string; screen: RefObjec
       text?.classList.add('flash')
       window.setTimeout(() => text?.classList.remove('flash'), 1400)
     }
+    document.addEventListener('pointerdown', begin, true)
     document.addEventListener('mouseup', select)
     document.addEventListener('scroll', hide, true)
     window.addEventListener('paper:pin-show', show)
     return () => {
+      document.removeEventListener('pointerdown', begin, true)
       document.removeEventListener('mouseup', select)
       document.removeEventListener('scroll', hide, true)
       window.removeEventListener('paper:pin-show', show)

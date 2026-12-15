@@ -172,6 +172,53 @@ test('selection in an answer pins the source to the message field', async ({ pag
   await expect(page.locator('.pinbar')).toHaveCount(0)
 })
 
+test('dragging upwards across an earlier toolbar selects only paragraphs two through four', async ({ page }) => {
+  const lines = [
+    'Four stages of a reading session.',
+    'Choose a passage and read it carefully.',
+    'Compare the two main ideas in the text.',
+    'Write a short summary of what you learned.',
+  ]
+  await page.locator('.cmp--home .cmp__field').fill(lines.join('\n\n'))
+  await page.locator('.cmp--home .cmp-go').click()
+  const paragraphs = page.locator('.turn.is-last .msg--asst .kb-md p')
+  await expect(paragraphs).toHaveCount(4)
+  await paragraphs.nth(2).scrollIntoViewIfNeeded()
+  const points = await paragraphs.evaluateAll(rows => rows.map(row => {
+    const range = document.createRange()
+    range.selectNodeContents(row)
+    const rect = range.getBoundingClientRect()
+    return { left:rect.left + 1, right:rect.right - 1, y:rect.top + rect.height / 2 }
+  }))
+  const [,second,third,fourth] = points
+  if (!second || !third || !fourth) {throw new Error('Missing answer paragraphs')}
+  const tools = page.getByRole('toolbar', {name:'Selection'})
+  await page.mouse.move(third.left,third.y)
+  await page.mouse.down()
+  await page.mouse.move(third.left + 120,third.y,{steps:8})
+  await page.mouse.up()
+  await expect(tools).toBeVisible()
+  const previous = await tools.boundingBox()
+  if (!previous) {throw new Error('Missing toolbar')}
+  await page.mouse.move(fourth.right,fourth.y)
+  await page.mouse.down()
+  await expect(tools).toBeHidden({ timeout:1000 })
+  await page.mouse.move(previous.x + previous.width / 2, previous.y + previous.height / 2,{steps:12})
+  await expect(tools).toBeHidden()
+  await page.mouse.move(second.left,second.y,{steps:8})
+  await page.mouse.up()
+  await expect(tools).toBeVisible()
+  const selection = await page.evaluate(() => {
+    const selected = window.getSelection()!
+    return {text:selected.toString().replaceAll(/\s+/g,' ').trim(),bottom:selected.getRangeAt(0).getBoundingClientRect().bottom}
+  })
+  expect(selection.text).toBe(lines.slice(1).join(' '))
+  await expect(tools).toHaveCSS('user-select','none')
+  expect((await tools.boundingBox())?.y).toBeGreaterThanOrEqual(selection.bottom)
+  await tools.getByText('Focus on this').click()
+  await expect(page.locator('.pinbar')).toContainText('Choose a passage')
+})
+
 test('editing replaces the only open tab under its old title and archives the original after sending', async ({ page, app }) => {
   await page.locator('.sd-list').getByText('Reading notes').click()
   const tabs = page.getByRole('tablist', { name: 'Open chats' })
