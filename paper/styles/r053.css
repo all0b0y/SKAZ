@@ -111,46 +111,12 @@
 .wb53-pop p.m { color: var(--kb-muted); font-size: 12.5px; }
 .wb53-pop__a { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--kb-line); }
 
-/* ================================================================ work effects · «Ход работы» */
-/* r052 keeps its pulse and shimmer; every other variant drops the shimmer for plain muted text */
-
-/* butterfly: the canvas overflows the 22 px dot slot a little and sits centred on it */
-
-/* raster: nine dots, a slow diagonal wave; finished steps stay inked */
-
-/* edge: the dot is still; a glint runs along the context edge of the message field */
-.wk-still i { width: 7px; height: 7px; border-radius: 50%; background: var(--kb-muted-strong); animation: none !important; }
-.th[data-state=waiting] .wk-still i { background: var(--kb-accent); }
-html[data-wk=edge][data-working=run] .cx-edge__t { overflow: hidden; }
-html[data-wk=edge][data-working=run] .cx-edge__t::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 34%;
-  background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--kb-over) 92%, transparent) 50%, transparent); }
-[data-theme=dark][data-wk=edge][data-working=run] .cx-edge__t::after { background: linear-gradient(90deg, transparent, rgb(255 255 255 / .75) 50%, transparent); }
-html[data-wk=edge][data-working=run] .cmp { box-shadow: var(--edge-line), 0 -1px 0 0 color-mix(in oklab, var(--kb-accent) 0%, transparent); }
-[data-motion=calm] .cx-edge__t::after { display: none; }
-
-/* pen: the dot is an ink drop that breathes; each step is written in, an ink stroke draws under it */
-html[data-wk=pen] .th__label { position: relative; }
-html[data-wk=pen] .th[data-state=run] .th__label.pen-go::after { content: ''; position: absolute; left: 0; right: 0; bottom: -3px; height: 1.5px; border-radius: 2px;
-  background: var(--kb-text); transform-origin: left; animation: wkstroke 1.6s cubic-bezier(.3, 0, .2, 1) forwards; }
-@keyframes wkstroke { 0% { transform: scaleX(0); opacity: .9; } 60% { transform: scaleX(1); opacity: .5; } 100% { transform: scaleX(1); opacity: 0; } }
-[data-motion=calm] .th__label.pen-go::after { display: none; }
-
-/* the check after the run: a small settle for every new variant (r052 unchanged) */
-html:not([data-wk=r052]) .th[data-state=done] .th__mark { animation: wkdone 360ms var(--ease) both; }
-@keyframes wkdone { from { scale: .6; opacity: 0; } }
-[data-motion=calm] .th__mark { animation: none !important; }
-
 /* ================================================================ text effects · «Текст» */
 /* every new variant lets the answer grow line by line (the app streams; nothing is laid out in advance) */
 .kb-md.is-streaming[class*=tx-] .w:not(.on) { display: none; }
 .kb-md.is-streaming[class*=tx-] > :not(.has-on), .kb-md.is-streaming[class*=tx-] li:not(.has-on) { display: none; }
 .kb-md.is-streaming[class*=tx-]::after { display: none; }
 .kb-md[class*=tx-] .w.on { opacity: 1; transition: none; }
-
-/* caret: the app today — chunks with a caret after the last word */
-.tx-caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: -0.16em; background: var(--kb-accent); border-radius: 1px;
-  animation: caret 900ms steps(2) infinite; }
-[data-motion=calm] .tx-caret { animation: none; }
 
 /* ink: soaks in from a blur and grey */
 .kb-md.tx-ink .w.on { animation: wkink 520ms cubic-bezier(.2, .7, .2, 1) both; }
@@ -171,34 +137,4 @@ html:not([data-wk=r052]) .th[data-state=done] .th__mark { animation: wkdone 360m
 
 /* ================================================================ chats in the side list · «Список чатов» */
 .sr53 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.sd-row[data-st53] { position: relative; }
-.sd-row[data-st53=new] .t, .sd-row[data-st53=finishing] .t { color: var(--kb-text); }
-
-/* dots: three with a wave while it works, an accent dot when it waits for you, an ink dot for a new answer */
-/* finishing, once: the outer dots slide into the middle one, which becomes the «new» dot */
-
-/* word and dot */
-
-/* the chat's icon becomes the mark of «Ход работы» */
-.sl53i { position: relative; flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
-.sl53i[data-k=pulse] i { width: 7px; height: 7px; border-radius: 50%; background: var(--kb-accent); }
-[data-motion=full] .sl53i[data-k=pulse] i { }
-.sl53i[data-k=still] i { width: 7px; height: 7px; border-radius: 50%; background: var(--kb-muted-strong); }
-.sl53i[data-k=pen] i { width: 7px; height: 7px; border-radius: 50% 50% 50% 0; rotate: -45deg; background: var(--kb-text); }
-[data-motion=full] .sl53i[data-k=pen] i { }
-.sl53i[data-k=raster] { display: grid; grid-template-columns: repeat(3, 2.5px); grid-auto-rows: 2.5px; gap: 2px; place-content: center; }
-.sl53i[data-k=raster] i { width: 2.5px; height: 2.5px; border-radius: 50%; background: var(--kb-muted); opacity: .3; }
-[data-motion=full] .sl53i[data-k=raster] i { }
-.sl53i[data-k=raster] i:nth-child(2), .sl53i[data-k=raster] i:nth-child(4) { animation-delay: .12s; }
-.sl53i[data-k=raster] i:nth-child(3), .sl53i[data-k=raster] i:nth-child(5), .sl53i[data-k=raster] i:nth-child(7) { animation-delay: .24s; }
-.sl53i[data-k=raster] i:nth-child(6), .sl53i[data-k=raster] i:nth-child(8) { animation-delay: .36s; }
-.sl53i[data-k=raster] i:nth-child(9) { animation-delay: .48s; }
-.sl53i[data-k=wait] i { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-accent); }
-[data-motion=full] .sl53i[data-k=wait] i { }
-.sl53i[data-k=new] .i { color: var(--kb-muted); }
-.sl53i[data-k=new] b { position: absolute; top: -1px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--kb-text); box-shadow: 0 0 0 2px var(--kb-side); }
-
-/* a line under the title: it runs while the chat works, holds in accent while it waits, the title turns bold for a new answer */
-.sd-row[data-st53] .t { position: relative; }
-.sl53u { position: absolute; left: 0; right: 0; bottom: 0; height: 1.5px; border-radius: 2px; overflow: hidden; }
-html[data-sl=trace] .sd-row[data-st53=new] .t, html[data-sl=trace] .sd-row[data-st53=finishing] .t { font-weight: 650; }
+.sd-row[data-st53=new] .t { font-weight: 660; color: var(--kb-text); }

@@ -1,7 +1,6 @@
 import { isPageHidden } from '../shared/visibility';
-import { useEffect, useLayoutEffect, useRef } from 'react'
-import { mark, useLook } from '../core'
-import { sampleActivity } from './activity'
+import { useLayoutEffect, useRef } from 'react'
+import { mark } from '../core'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText } from '../types'
 
 type TimedText = BbLiveAssistantText & { eventAt?: number; contextMs?: number; dispatchedAt?: number }
@@ -126,11 +125,6 @@ export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?
   const sink = useRef<HTMLSpanElement>(null)
   const caret = useRef<HTMLSpanElement>(null)
   const projection = useRef<{ key: string; parts: Map<string, Text> }>()
-  const { motion } = useLook()
-  useEffect(() => {
-    // The supplied 900 ms steps(2) caret changes opacity four times per cycle.
-    if (caret.current && motion === 'full') {return sampleActivity(caret.current, 225)}
-  }, [motion, stopped])
   useLayoutEffect(() => {
     const element = sink.current
     if (!element) {return}

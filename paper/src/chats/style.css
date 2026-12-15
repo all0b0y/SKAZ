@@ -6,7 +6,6 @@
 .ch .msg--user p.q { white-space:pre-wrap; }
 .ch .kb-md.tx-live { text-wrap:wrap; contain:inline-size layout style; }
 .ch .kb-md.tx-live > span.has-on:first-child { display:contents; }
-.ch .th__mark--live i, .ch .tx-caret { animation-play-state:paused; }
 .ch .q53__opt[aria-pressed=true] { background:var(--kb-accent-soft); }
 
 /* Keep the reference dot sizing and spacing when the rail exceeds the viewport. */
@@ -19,4 +18,3 @@
 .kb-app[data-section=chats] { grid-template-columns:minmax(0, 1fr); }
 .kb-app[data-section=chats] .kb-tabs { min-width:0; overflow-x:auto; scrollbar-width:none; }
 .kb-app[data-section=chats] .kb-tabs > .ib { position:sticky; right:0; flex:none; background:var(--kb-rail); }
-.ch .th__sum:disabled { opacity:1; cursor:default; }

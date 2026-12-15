@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Composer from '../composer'
 import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, useIncrementalData, useRoute } from '../core'
 import type { PaperChatChange } from '../../../electron/paperContract'
+import { useTurnHandoff } from './activity'
 import Catalog from './catalog'
 import { chatPath, chatRequest, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
@@ -64,8 +65,13 @@ function Session({ id, conversation, entry, error, reload }: {
   const stopAfterSend = useRef(false)
   const chat = conversation?.chat
   const writable = !!id && conversation?.source === 'bb' && !conversation.archived
-  const busy = writable && chat?.state === 'answering'
-  const last = chat?.messages.at(-1)?.id
+  const tail = chat?.messages.at(-1)
+  const last = tail?.id
+  const acknowledged = pending && pending.previous !== last && tail?.role === 'user' && tail.state === 'done'
+  const intermediate = writable && !frozen && !error && !conversation.retryMessageId &&
+    chat?.state === 'idle' && !chat.waiting_for_user && (tail?.state === 'streaming' || acknowledged)
+  const handoffActive = useTurnHandoff(intermediate ? last : undefined, reload)
+  const busy = writable && (chat?.state === 'answering' || handoffActive)
   const currentLast = useRef(last)
   useLayoutEffect(() => { currentLast.current = last }, [last])
   const readOnly = !!id && (!conversation || conversation.archived || conversation.source === 'archive')
@@ -84,7 +90,7 @@ function Session({ id, conversation, entry, error, reload }: {
   }, [id])
   // During the gap before the native user message arrives, keep the
   // optimistic row and leave the previous answer intact.
-  if (conversation && pending && (last !== pending.previous || chat?.waiting_for_user || error)) {
+  if (conversation && pending && !handoffActive && (last !== pending.previous || chat?.waiting_for_user || error)) {
     setPending(undefined)
   }
   if (frozen && !busy && !pending) { setFrozen(false) }
@@ -167,7 +173,8 @@ function Session({ id, conversation, entry, error, reload }: {
   if (id && error && !conversation) {return <div className="ch-col"><p role="alert">{error.message}</p>
     <button type="button" className="btn line" onClick={reload}>Retry</button></div>}
   if (conversation && entry && (conversation.archived || conversation.source === 'archive' || chat?.messages.length || busy || (pending && writable))) {
-    return <Thread conversation={conversation} entry={entry} onSend={submit} onStop={handleStop} frozen={frozen}
+    const visible = handoffActive ? { ...conversation, chat: { ...conversation.chat, state: 'answering' as const } } : conversation
+    return <Thread conversation={visible} entry={entry} onSend={submit} onStop={handleStop} frozen={frozen}
       live={live} pending={pending && pending.previous === last && !chat?.waiting_for_user ? pending : undefined} />
   }
   if (id && !conversation && !pending) {return <div className="ch-col" role="status">Loading chat…</div>}

@@ -2,6 +2,7 @@
 // templates here. Attribute spelling and event bindings are for React. No
 // review switches, example conversations, sample files, or scripted runs.
 import { Icon } from '../core'
+import { useClockTick } from './activity'
 
 // js/chat53.js, decision cards, result file kinds and sidebar state marks
 export const KIND = {
@@ -12,7 +13,7 @@ export const KIND = {
     grant: { eyebrow: 'Needs your decision', acts: [['deny', 'Deny', 'ghost', 'N'], ['chat', 'Allow in this chat', 'fill', '↵']] },
   } as const;
 export const RF_KIND = { csv: 'Table', png: 'Chart', ics: 'Calendar', md: 'Text', json: 'Data' } as const;
-export const WORD = { answering: 'Working', waiting: 'Waiting for you', finishing: 'Done', new: 'New answer' } as const;
+export const WORD = { answering: 'Working', waiting: 'Needs you', new: 'New answer' } as const;
 export const clock = (n: number) => (n < 60 ? `${n} s` : `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`);
 export const TAGS = { once: ['Allowed once', 'ok'], chat: ['Allowed in this chat', 'ok'], deny: ['Denied', 'danger'] } as const;
 
@@ -48,6 +49,9 @@ export function PinActions({choose}: {choose: (action?: "explain" | "where") => 
   </>
 }
 
-// js/chat53.js, miniMark() and js/chat.js, thoughtLiveHTML()
-export const miniMark = <span className="sl53i" data-k="pulse" aria-hidden="true"><i></i></span>
-export const liveMark = <span className="th__mark th__mark--live"><i></i></span>
+// r054-paper/src/js/lib.js, dial() and ICON.wait.
+export function WorkMark({ small, waiting }: { small?: boolean; waiting?: boolean }) {
+  useClockTick(!waiting)
+  const mark = waiting ? 'w54-wait' : 'w54-dial'
+  return <span className={mark + (small ? ' sm' : '')} aria-hidden="true"><i /></span>
+}

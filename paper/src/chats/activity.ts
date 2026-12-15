@@ -1,35 +1,80 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { isPageHidden } from '../shared/visibility'
 
-// Keep the supplied pulse and caret keyframes. Sampling the paused animation
-// avoids asking Chromium to composite the window at 60 Hz for a single dot.
-// The clock shares the pulse timer and still reports whole seconds.
-export function sampleActivity(node: HTMLElement, cadence: number, clock?: () => void) {
-  let visible = false
-  let disposed = false
-  let timer: number | undefined
-  const start = performance.now()
-  function update() {
-    window.clearInterval(timer)
-    if (disposed || !visible || isPageHidden()) {return}
-    const [animation] = node.getAnimations()
-    if (!animation && !clock) {return}
-    const tick = () => {
-      if (animation) {animation.currentTime = performance.now() - start}
-      clock?.()
-    }
+type Tick = (now: number) => void
+const listeners = new Set<Tick>()
+let timer: number | undefined
+
+function tick() {
+  if (isPageHidden()) {return}
+  const now = Date.now()
+  // A single inherited value advances all hands, including the sidebar.
+  document.documentElement.style.setProperty('--s', String(Math.floor(now / 1000) % 60))
+  for (const update of listeners) {update(now)}
+}
+
+function visibility() {
+  window.clearInterval(timer)
+  if (!isPageHidden() && listeners.size) {
     tick()
-    timer = window.setInterval(tick, animation ? cadence : 1000)
+    timer = window.setInterval(tick, 1000)
   }
-  const observer = new IntersectionObserver(entries => {
-    visible = !!entries.at(-1)?.isIntersecting
-    update()
+}
+
+export function useClockTick(active: boolean, update?: Tick) {
+  const latest = useRef(update)
+  useLayoutEffect(() => {latest.current = update})
+  useLayoutEffect(() => {
+    if (!active) {return}
+    const callback: Tick = now => latest.current?.(now)
+    listeners.add(callback)
+    if (listeners.size === 1) {
+      document.addEventListener('paper-visibility', visibility)
+      visibility()
+    } else if (!isPageHidden()) {callback(Date.now())}
+    return () => {
+      listeners.delete(callback)
+      if (!listeners.size) {
+        window.clearInterval(timer)
+        document.removeEventListener('paper-visibility', visibility)
+      }
+    }
+  }, [active])
+}
+
+// Do not queue every short step. When the current label has been legible
+// for long enough, show the latest available one, even if it already ended.
+export function useStepLabel(step?: string) {
+  const [label, setLabel] = useState<string>()
+  const shownAt = useRef(0)
+  const next = useRef(step)
+  const show = useCallback(() => {
+    const now = performance.now()
+    if (!next.current || next.current === label || (label && now - shownAt.current < 1200)) {return}
+    shownAt.current = now
+    setLabel(next.current)
+  }, [label])
+  useLayoutEffect(() => {
+    if (step) {next.current = step}
+    show()
+  }, [step, show])
+  useClockTick(true, show)
+  return label
+}
+
+// A timeline row can arrive before its matching thread status. Allow one
+// watch cycle to reconcile them. In case of a lost event, read once more
+// and let the server's idle state win instead of trapping the user in Stop.
+export function useTurnHandoff(messageId: string | undefined, reload: () => void) {
+  const [expired, setExpired] = useState<string>()
+  const since = useRef(0)
+  const pending = !!messageId && messageId !== expired
+  useLayoutEffect(() => {since.current = performance.now()}, [messageId])
+  useClockTick(pending, () => {
+    if (performance.now() - since.current >= 1000) {
+      setExpired(messageId)
+      reload()
+    }
   })
-  observer.observe(node)
-  document.addEventListener('paper-visibility', update)
-  return () => {
-    disposed = true
-    observer.disconnect()
-    window.clearInterval(timer)
-    document.removeEventListener('paper-visibility', update)
-  }
+  return pending
 }

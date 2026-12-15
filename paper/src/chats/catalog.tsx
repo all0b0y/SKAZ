@@ -1,4 +1,4 @@
-import { WORD, miniMark } from './reference'
+import { WORD, WorkMark } from './reference'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { bbList, get, go, Icon, invalidate, Popover, report, SelectionBar, Side, Titlebar, useData, useFinder, useLook } from '../core'
 import type { KbArchivedChats, KbChatSummary } from '../types'
@@ -191,8 +191,8 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
 
 function status(entry: Entry, active: boolean) {
   if (entry.waiting_for_user) {return 'waiting'}
-  if (active) {return undefined}
-  return entry.state === 'answering' ? 'answering' : entry.unread ? 'new' : undefined
+  if (entry.state === 'answering') {return 'answering'}
+  return !active && entry.unread ? 'new' : undefined
 }
 
 type Change = { kind: 'rename' | 'delete'; rows: Array<Entry> }
@@ -299,11 +299,10 @@ export default function Catalog({ current }: { current?: Entry }) {
           return <Fragment key={row.id}>
             {header && <div className="sd-group">{label}</div>}
             <button type="button" {...finder.row(row.id)} className="sd-row" aria-current={active || undefined} data-st53={state} data-chat-id={row.id}>
-              {state === 'answering' ? miniMark : state ? <span className="sl53i" data-k={state === 'waiting' ? 'wait' : 'new'} aria-hidden="true">
-                {state === 'new' ? <><Icon name="message-circle" /><b /></> : <i />}
-              </span> : <Icon name={row.title.startsWith('Branch of ') ? 'git-branch' : 'message-circle'} />}
+              {state === 'answering' || state === 'waiting' ? <WorkMark small waiting={state === 'waiting'} />
+                : <Icon name={row.title.startsWith('Branch of ') ? 'git-branch' : 'message-circle'} />}
               <span className="t">{row.title}</span>
-              {state && <span className="sr53">{WORD[state]}</span>}
+              {state && <span className="n">{WORD[state]}</span>}
               {row.archived && <span className="n">archived</span>}
             </button>
           </Fragment>

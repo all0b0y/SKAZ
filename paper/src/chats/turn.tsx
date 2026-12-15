@@ -1,10 +1,10 @@
 import { isPageHidden } from '../shared/visibility';
-import { AnswerActions, clock, liveMark, TAGS } from './reference'
+import { AnswerActions, clock, TAGS, WorkMark } from './reference'
 import { tokenLabel } from '../composer/references'
 import { Fragment, memo, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { go, Icon, mark, openReader, report, useLook } from '../core'
-import { sampleActivity } from './activity'
+import { go, Icon, mark, openReader, report } from '../core'
+import { useClockTick, useStepLabel } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { Answer, WebLinks } from './answer'
 import { Requests } from './decisions';
@@ -25,22 +25,26 @@ function duration(ms: number) {
 
 function Clock({ started }: { started: number }) {
   const time = useRef<HTMLSpanElement>(null)
-  const { motion } = useLook()
-  useLayoutEffect(() => {
+  useClockTick(true, now => {
     const node = time.current
-    const dot = node?.parentElement?.querySelector<HTMLElement>('.th__mark--live i')
-    if (!node || !dot) {return}
-    // Own just the text in the empty span. Reuse the pulse tick and keep
-    // elapsed time independent of React renders and timer throttling.
-    let displayed = -1
-    function tick() {
-      const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000))
-      if (seconds !== displayed && node) {displayed = seconds; node.textContent = clock(seconds)}
-    }
-    tick()
-    return sampleActivity(dot, 200, tick)
-  }, [started, motion])
+    if (!node) {return}
+    const seconds = Math.max(0, Math.floor((now - started) / 1000))
+    const text = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    if (!node.firstChild) {node.textContent = text}
+    else if (node.firstChild.nodeValue !== text) {node.firstChild.nodeValue = text}
+  })
   return <span ref={time} className="th__time tnum" />
+}
+
+function LiveLine({ step, agent, sending, started }: {
+  step?: string; agent?: string; sending?: boolean; started: number
+}) {
+  const label = useStepLabel(step)
+  return <>
+    <WorkMark />
+    <span className="th__label">{label ?? (sending ? 'Sending' : agent ? 'Starting ' + agent : 'Starting')}</span>
+    {!sending && <><span className="dot-sep">·</span><Clock started={started} /></>}
+  </>
 }
 
 type Step = { icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped'; tag?: string; note?: string;
@@ -67,23 +71,21 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   return rows
 }
 
-export function Trace({ started, live, stopped, steps, durationMs, children, waiting, starting }: {
-  started: number; live: boolean; stopped?: boolean; steps: Array<Step>; durationMs?: number | null; children?: ReactNode; waiting?: boolean; starting?: boolean
+export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending }: {
+  started: number; live: boolean; stopped?: boolean; steps: Array<Step>; durationMs?: number | null; children?: ReactNode; waiting?: boolean; agent?: string; sending?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const running = steps.find(step => step.state === 'run')
+  const running = steps.find(step => step.state === 'run') ?? steps.at(-1)
   const failed = steps.filter(step => step.state === 'error').length
   if (!live && !stopped && !steps.length && (durationMs === null || durationMs === undefined) && !children) {return null}
   return <div className="th" data-open={open} data-state={live ? 'run' : 'done'}>
-    <button type="button" className="th__sum" disabled={!steps.length} onClick={() => setOpen(!open)} aria-expanded={steps.length ? open : undefined}>
-      {live ? <>
-        {liveMark}
-        <span className="th__label">{waiting ? 'Waiting for you' : running?.label ?? (starting ? 'Starting' : 'Working')}</span>
-        <span className="dot-sep">·</span><Clock started={started} />
-      </> : <>
-        <span className="th__mark"><Icon name={stopped ? 'square' : 'check'} /></span>
-        {typeof durationMs === 'number' ? <span>{stopped ? 'Stopped after' : 'Worked for'} {duration(durationMs)}</span> : <span>{stopped ? 'Stopped' : 'Work'}</span>}
-        {!!steps.length && <><span className="dot-sep">·</span><span>{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
+    <button type="button" className="th__sum w54" onClick={() => {if (steps.length) {setOpen(!open)}}} aria-expanded={steps.length ? open : undefined}>
+      {live && waiting ? <>
+        <WorkMark waiting /><span className="th__label">Waiting for your answer</span>
+      </> : live ? <LiveLine started={started} step={running?.label} agent={agent} sending={sending} /> : <>
+        <span className="th__mark"><Icon name={stopped ? 'square' : failed ? 'x' : 'check'} /></span>
+        <span className="th__label">{typeof durationMs === 'number' ? (stopped ? 'Stopped after ' : 'Worked for ') + duration(durationMs) : stopped ? 'Stopped' : 'Work'}</span>
+        {!!steps.length && <><span className="dot-sep">·</span><span className="th__time tnum">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
         {!!failed && <><span className="dot-sep">·</span><span className="th__err">{failed} failed</span></>}
       </>}
       {!!steps.length && <Icon name="chevron-down" className="chev" />}
@@ -140,10 +142,10 @@ function Question({ message, edit, branch }: { message: BbChatMessage; edit?: ()
 type TurnProps = {
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp
   turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
-  live?: LiveText; frozen?: boolean; decisions?: Decisions; branch: (messageId: string) => void; edit?: () => void; retry?: () => void
+  live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; branch: (messageId: string) => void; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, live, frozen, decisions, branch, edit, retry, questions, followUp }: TurnProps) {
+export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, live, frozen, waiting, decisions, branch, edit, retry, questions, followUp }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
@@ -167,7 +169,8 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
     {question && <Question message={question} edit={edit} branch={!last && writable ? () => branch(question.id) : undefined} />}
     <div className="msg msg--asst" data-message-id={answer?.id}>
-      <Trace started={started} live={!!live && !frozen} stopped={stopped} durationMs={answer?.work_duration_ms} steps={steps} waiting={pending}>
+      <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped} durationMs={answer?.work_duration_ms} steps={steps}
+        waiting={last && !!live && !stopped && waiting}>
         {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions} onDecision={() => live?.waitForResume(engine)} />}
       </Trace>
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
@@ -187,7 +190,7 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
   </article>
 })
 
-export type Pending = { text: string; begin: number; started: number; shownMs?: number; previous?: string }
+export type Pending = { text: string; begin: number; started: number; shownMs?: number; previous?: string; agent?: string; sending?: boolean }
 
 export function PendingTurn({ pending, frozen }: { pending: Pending; frozen?: boolean }) {
   useLayoutEffect(() => {
@@ -200,6 +203,6 @@ export function PendingTurn({ pending, frozen }: { pending: Pending; frozen?: bo
   }, [pending])
   return <article className="turn is-last is-live">
     <div className="msg msg--user"><p className="q">{pending.text}</p></div>
-    <div className="msg msg--asst"><Trace started={pending.started} starting live={!frozen} stopped={frozen} steps={[]} /></div>
+    <div className="msg msg--asst"><Trace started={pending.started} agent={pending.agent} sending={pending.sending} live={!frozen} stopped={frozen} steps={[]} /></div>
   </article>
 }

@@ -198,7 +198,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
           return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
-            writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen}
+            writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}
             followUp={latest && writable && !locked && !edit ? followUp : undefined}
             decisions={latest || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId)) ? decisions : undefined}
@@ -207,7 +207,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         })}
         {pending && <PendingTurn pending={pending} frozen={frozen} />}
         {!last && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={0} last writable chatId={id} engine={chat.engine}
-          live={live} frozen={frozen} decisions={decisions} branch={message => void openBranch(message)} />}
+          live={live} frozen={frozen} waiting={waiting} decisions={decisions} branch={message => void openBranch(message)} />}
         {waiting && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
       </div>
     </div>

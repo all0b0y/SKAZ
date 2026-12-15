@@ -125,10 +125,9 @@
 .kb-md ul { margin: 0 0 12px; padding-left: 22px; }
 .kb-md li { margin: 6px 0; }
 .kb-md strong { font-weight: 680; }
-.kb-md.is-streaming::after { content: ''; display: inline-block; width: 8px; height: 16px; margin-left: 2px; vertical-align: -2px;
-  background: var(--kb-accent); animation: caret 900ms steps(2) infinite; }
-@keyframes caret { 50% { opacity: 0; } }
-[data-motion=calm] .kb-md.is-streaming::after { animation: none; }
+.kb-md.is-streaming::after { content: ''; }
+.kb-md.is-streaming::after, .tx-caret { display: inline-block; background: var(--kb-accent);
+  width: 2px; height: 1.1em; margin-left: 3px; vertical-align: -.2em; border-radius: 1px; }
 .kb-cite { display: inline-grid; place-items: center; min-width: 19px; height: 19px; padding: 0 5px; margin: 0 1px; transform: translateY(-1px);
   border-radius: 999px; background: var(--kb-accent-soft); color: var(--kb-accent); font: 700 11.5px/1 var(--kb-font); transition: background-color 120ms, color 120ms; }
 .kb-cite:hover { background: var(--kb-accent-mid); }
@@ -140,10 +139,14 @@
   color: var(--kb-muted); font-size: 13px; transition: background-color 120ms, color 120ms; }
 .th__sum:hover { background: var(--kb-hover); color: var(--kb-text); }
 .th__mark { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 99px; background: var(--kb-raise); color: var(--kb-muted-strong); --is: 13px; }
-.th__mark--live { background: transparent; }
-.th__mark--live i { width: 9px; height: 9px; border-radius: 50%; background: var(--kb-accent); animation: pulse 1.2s ease-in-out infinite; }
-@keyframes pulse { 50% { transform: scale(1.5); opacity: .55; } }
-[data-motion=calm] .th__mark--live i { animation: none; }
+.w54-dial { width: 22px; height: 22px; display: grid; place-items: center; flex: none; }
+.w54-dial::before { content: ''; grid-area: 1 / 1; width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--kb-accent); }
+.w54-dial i { grid-area: 1 / 1; width: 1.5px; height: 5px; margin-bottom: 5px; border-radius: 1px; background: var(--kb-accent); transform-origin: 50% 100%; transform: rotate(calc(var(--s, 0) * 6deg)); }
+.w54-dial.sm { width: 16px; height: 16px; } .w54-dial.sm::before { width: 11px; height: 11px; } .w54-dial.sm i { height: 4px; margin-bottom: 4px; }
+.th__sum.w54 { max-width: 100%; }
+.th__sum.w54 .th__label { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w54-wait { width: 22px; height: 22px; display: grid; place-items: center; flex: none; } .w54-wait i { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-accent); }
+.w54-wait.sm { width: 16px; height: 16px; }
 .dot-sep { opacity: .5; }
 .th__err { color: var(--kb-danger); }
 .th .chev { --is: 14px; transition: rotate 140ms var(--ease); }
