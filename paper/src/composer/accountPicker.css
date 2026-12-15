@@ -17,3 +17,16 @@
 .p54-picker__failed .p54-picker__mark { opacity: .5; }
 .p54-picker__failed .b54-more { margin: 0; color: var(--kb-muted); font-size: 13px; }
 .p54-picker__failed .b54-more:hover { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Which providers this agent may use: one quiet line, open on demand, next to the models it filters. */
+.p54-picker .pk-src { margin-bottom: 4px; padding-bottom: 4px; box-shadow: inset 0 -1px 0 var(--kb-line); }
+.pk-src .mi > .i { color: var(--kb-muted); transition: rotate 140ms var(--ease); }
+.pk-src[data-open] .mi > .i { rotate: 180deg; }
+.p54-picker .pk-src[data-open] ~ .pk-models { max-height: min(220px, 30vh); }
+.pk-src__n { color: var(--kb-muted); font-size: 12.5px; }
+.pk-src > [role=group] { max-height: min(216px, 30vh); overflow: auto; padding: 2px 0 4px; }
+.pk-src__r { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 10px; }
+.pk-src__r .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pk-src__r[data-off] :is(.t, .p54-picker__mark) { opacity: .55; }
+.pk-src .switch[aria-checked=true] { background: var(--kb-text); }
+.pk-btn .pk-btn__m { max-width: 190px; }

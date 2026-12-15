@@ -302,7 +302,7 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
     if (!picker.ready || !picker.enabled || picker.blocked) {
       const button = cmp.current?.querySelector<HTMLButtonElement>('.pk-btn')
       if (button) {panel({name:'picker',anchor:button})}
-      if (picker.blocked) {toast('This provider is disabled in Settings.')}
+      if (picker.blocked) {toast('This provider is off. Choose another model or turn it on here.')}
       else if (picker.error) {report(picker.error)}
       return
     }
@@ -505,7 +505,7 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
         <button type="button" className="cmp-skills" data-act="skills" aria-expanded={open?.name === 'tools'} aria-haspopup="dialog" onClick={e => toggle('tools',e.currentTarget)}><Icon name="wrench"/><span>Tools</span></button>
         <span className="sp"/>
         {!home && latest('bar')}
-        <button type="button" className="pk-btn" data-act="picker" aria-expanded={open?.name === 'picker'} aria-haspopup="dialog" aria-label="Agent, model and reasoning" onClick={e => toggle('picker',e.currentTarget)}>
+        <button type="button" className="pk-btn" data-act="picker" aria-expanded={open?.name === 'picker'} aria-haspopup="dialog" aria-label="Agent, model and reasoning" data-tip={picker.via} onClick={e => toggle('picker',e.currentTarget)}>
           <ChoiceLabel picker={picker}/></button>
         <button type="button" className="cmp-go" data-act="send" aria-label={GO[state][1]} aria-disabled={state === 'idle' || barred || undefined}
           onClick={() => { if (state === 'running') {onStop();} else if (!barred) {void send()} }}><Icon name={GO[state][0]}/></button>

@@ -20,6 +20,20 @@ export function routeName(engine: BbProviderEngine, id: string) {
   return engine
 }
 
+// Hermes sends "Provider · Model" and OpenCode "Provider/Model". The picker names a provider once,
+// above its models, so the prefix only hides the model's own name.
+export function modelName(engine: BbProviderEngine, {id, displayName}: Pick<BbProviderModel, 'id' | 'displayName'>) {
+  const name = displayName || id
+  if (engine === 'codex') {return name}
+  const route = routeName(engine, id)
+  const mark = engine === 'hermes' ? ' · ' : '/'
+  const at = name.indexOf(mark)
+  const bare = name === id && route !== engine ? id.slice(route.length + 1) || id
+    : at > 0 && name.slice(at + mark.length).trim() || name
+  // Hermes can include the same route twice, e.g. OpenRouter · openrouter/pareto-code.
+  return bare.toLowerCase().startsWith(route.toLowerCase() + '/') ? bare.slice(route.length + 1) || bare : bare
+}
+
 export function modelList(engine: BbProviderEngine, models: Array<BbProviderModel>, prefs?: KbBbPickerPrefs) {
   const seen = new Map<string, number>()
   const kept = new Map<string, Set<string>>()
@@ -31,7 +45,7 @@ export function modelList(engine: BbProviderEngine, models: Array<BbProviderMode
     if (!kept.has(key) && prefs?.provider_models[key]) {kept.set(key, new Set(prefs.provider_models[key]))}
     const selected = kept.get(key)?.has(model.id) ?? prefs?.models[engine + '::' + model.id] ?? (count < 50)
     const active = prefs?.providers[key] !== false
-    return { ...model, provider, active, selected, visible: active && selected }
+    return { ...model, displayName: modelName(engine, model), provider, active, selected, visible: active && selected }
   })
 }
 

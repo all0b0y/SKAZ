@@ -8,10 +8,13 @@ import { agentLabels, useAccounts } from '../settings/accounts'
 import type { Account, AccountList } from '../settings/accounts'
 import { PROVIDER_LABELS } from '../settings/paperObjects'
 import { effortNames, notes } from './paper'
-import { accountProvider, engines, isEngine, modelList, routeName } from './models'
+import { accountProvider, engines, isEngine, modelList, modelName, routeName } from './models'
 import './accountPicker.css'
 
 const providerNames = new Map<string,string>(PROVIDER_LABELS.map(([id,label]) => [id,label]))
+const zen = providerNames.get('zen')
+if (zen) {providerNames.set('opencode-zen', zen)}
+providerNames.set('opencode-go', 'OpenCode Go')
 const Setup = lazy(async () => ({default: (await import('../settings/AgentSetup')).AgentSetup}))
 const knownEffort = (level:string): level is keyof typeof effortNames => Object.hasOwn(effortNames,level)
 const effortName = (s: string) => knownEffort(s) ? effortNames[s] : s.charAt(0).toUpperCase() + s.slice(1)
@@ -37,7 +40,7 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean) {
   const list = useMemo(() => modelList(engine, models.data ?? [], prefs.data), [engine, models.data, prefs.data])
   const active = selected ? list.find(m => m.id === selected) : list.find(m => m.isDefault && m.active)
   const model = active?.id ?? selected ?? null
-  const display = active?.displayName || model || engines[engine].name
+  const display = active?.displayName || (model ? modelName(engine,{id:model,displayName:model}) : engines[engine].name)
   const existing = picked ? picked.effort : chat ? chat.effort : last?.effort
   const efforts = active?.reasoning ?? []
   const effort = active ? (existing && efforts.includes(existing) ? existing : active.defaultReasoning || efforts[0] || null) : existing || null
@@ -64,7 +67,15 @@ export function usePicker(chat: BbChatSnapshot | undefined, open: boolean) {
     }).finally(() => { if (pending.current === write) {wait(false)} })
     pending.current = write
   }
-  return { status, prefs: prefs.data, error: prefs.error ?? status.error, enabled, none: !!status.data && !status.data.some(ready),
+  const setProviders = async (routes: Array<string>, value: boolean) => {
+    const changes = routes.map(provider => ({kind:'provider', engine, provider, value}))
+    await send('PATCH', '/kb/agents/prefs/models', {changes, catalog:{[engine]:list.map(m => m.id)}})
+    invalidate('agents:prefs')
+  }
+  // The button shows the model alone; the route behind it is one hover away.
+  const route = model && accountProvider(engine, active ?? {id:model,routeProviderId:null})
+  const via = [agentLabels[engine], display, route && route !== engine && engine !== 'codex' && (providerNames.get(route) ?? route)].filter(Boolean).join(' · ')
+  return { status, setProviders, via, prefs: prefs.data, error: prefs.error ?? status.error, enabled, none: !!status.data && !status.data.some(ready),
     models, available, engine, providerId, model, display, effort, efforts, change, list, saving, blocked,
     loading: prefs.loading || status.loading || models.loading,
     existing: !!chat, ready: !!prefs.data && !!status.data }
@@ -100,6 +111,8 @@ function accountsFor(data: AccountList | undefined, engine: BbProviderEngine) {
 export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HTMLElement, close:()=>void}) {
   const [setup, show] = useState<BbProviderEngine | '*'>()
   const [choosing, choose] = useState(false)
+  const [sources, showSources] = useState(false)
+  const [switching, setSwitching] = useState(false)
   const accounts = useAccounts()
   const [limit, setLimit] = useState(50)
   const [older, showOlder] = useState(false)
@@ -108,20 +121,24 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
   const slider: CSSProperties & {'--n':number,'--i':number} = {'--n':efforts.length,'--i':index}
   const {assigned, failed, match} = accountsFor(accounts.data, engine)
   const grouped = new Map<string, {label:string; provider:string; rows:Array<BbProviderModel>; order:number}>()
-  const hidden = new Set<string>()
+  const nameOf = (provider:string) => accounts.data?.providers.find(item => item.id === provider)?.label ||
+    providerNames.get(provider) || (provider === engine ? agentLabels[engine] : provider.replace(/^custom:/,''))
+  const providers = new Map<string, {label:string; routes:Set<string>; on:boolean}>()
   let total = 0, excluded = 0
   for (const entry of list) {
-    if (!entry.active) { hidden.add(entry.provider); continue }
     const provider = accountProvider(engine,entry)
     const account = match(provider)
+    const known = providers.get(provider) ?? {label:account?.label || nameOf(provider), routes:new Set<string>(), on:false}
+    known.routes.add(entry.provider)
+    known.on ||= entry.active
+    providers.set(provider,known)
+    if (!entry.active) {continue}
     if (account === null) {continue}
     if (!entry.visible && entry.id !== model && !older) { excluded++; continue }
     if (++total > limit) {continue}
     const key = account?.id ?? 'route:' + provider
-    const label = account?.label || accounts.data?.providers.find(item => item.id === provider)?.label ||
-      providerNames.get(provider) || (provider === engine ? agentLabels[engine] : provider)
     if (!grouped.has(key)) {
-      grouped.set(key,{label, provider:account?.provider ?? provider, rows:[], order:account ? assigned.indexOf(account) : assigned.length})
+      grouped.set(key,{label:known.label, provider:account?.provider ?? provider, rows:[], order:account ? assigned.indexOf(account) : assigned.length})
     }
     grouped.get(key)?.rows.push(entry)
   }
@@ -135,6 +152,30 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
     if (favorite) {close()}
     else { setLimit(50); showOlder(false) }
   }
+  const on = [...providers.values()].filter(item => item.on).length
+  const toggle = async (id: string, value: boolean) => {
+    const item = providers.get(id)
+    if (!item || switching) {return}
+    const routes = [...item.routes]
+    const current = list.find(m => m.id === model)
+    // A chat must not stay on a model the user has just switched off.
+    const free = list.filter(m => m.visible && !item.routes.has(m.provider) && match(accountProvider(engine,m)) !== null)
+    const next = !value && current && item.routes.has(current.provider) ? free.find(m => m.isDefault) ?? free[0] : undefined
+    const use = (m: typeof next) => m && p.change({engine,model:m.id,
+      effort:effort && m.reasoning.includes(effort) ? effort : m.defaultReasoning || m.reasoning[0] || null})
+    setSwitching(true)
+    try {
+      await p.setProviders(routes,value)
+      use(next)
+      if (!value) {
+        toast(item.label + ' is off' + (next ? ' · now using ' + next.displayName : ''), 'info', {label:'Undo', onClick:async () => {
+          await p.setProviders(routes,true)
+          if (next) {use(current)}
+        }})
+      }
+    } catch (error) {report(error)}
+    finally {setSwitching(false)}
+  }
   const selectEffort = (v: string) => p.change({engine,model,effort:v})
   const favorites = prefs?.favorites.filter(f => {
     if (!isEngine(f.engine) || !agents.includes(f.engine) ||
@@ -143,9 +184,9 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
     const provider = item ? accountProvider(f.engine, item) : accountProvider(f.engine, {id:f.model, routeProviderId:null})
     return accountsFor(accounts.data,f.engine).match(provider) !== null
   }) ?? []
-  function settings(account?: string) {
+  function settings(account: string) {
     close()
-    go('settings',account ? {tab:'ai',account} : {tab:'ai',row:'pv-hide',agent:engine})
+    go('settings',{tab:'ai',account})
   }
   return <Popover anchor={anchor} side="top" className={setup ? "pk" : "pk p54-picker"} label="Agent, model and reasoning" onClose={close}>
     {setup ? <div className="pk50-sheet">
@@ -176,12 +217,23 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
       {!!favorites.length && <div className="pk-favs"><span className="pk-favs__l">Favorites</span>{favorites.map((f,i) => {
         const key = f.engine
         if (!isEngine(key)) {return null}
-        const title = (engine === key && list.find(m => m.id === f.model)?.displayName) || f.model
+        const title = (engine === key && list.find(m => m.id === f.model)?.displayName) || modelName(key,{id:f.model,displayName:f.model})
         const reason = prefs?.last_choices[key]?.effort
         return <button type="button" className="pk-fav" key={key + f.model} data-act="pk-fav" data-i={i} aria-pressed={key === engine && f.model === model}
           disabled={p.existing && key !== engine} data-tip={engines[key].name + ' · ' + title} onClick={() => start(key,f.model)}>
           <Brand name={key}/><b>{short(title)}</b>{reason && <span>{effortName(reason)}</span>}</button>
       })}</div>}
+      {providers.size > 1 && <div className="pk-src" data-open={sources || undefined}>
+        <button type="button" className="mi" aria-expanded={sources} onClick={() => showSources(!sources)}>
+          <span className="t">Providers</span><span className="pk-src__n tnum">{on} of {providers.size} on</span><Icon name="chevron-down"/></button>
+        {sources && <div role="group" aria-label="Providers">{[...providers].map(([id,item]) =>
+          <div className="pk-src__r" key={id} data-off={!item.on || undefined}>
+            <span className="p54-picker__mark"><ProviderMark id={id}/></span><span className="t">{item.label}</span>
+            <span title={item.on && on === 1 ? 'One provider has to stay on' : undefined}>
+              <button type="button" className="switch sm" role="switch" aria-label={item.label} aria-checked={item.on}
+                disabled={switching || (item.on && on === 1)} onClick={() => void toggle(id,!item.on)}/></span>
+          </div>)}</div>}
+      </div>}
       <div className="pk-models" role="group" aria-label="Model" data-agent={engine} key={engine}
         onScroll={e => {
           const x = e.currentTarget
@@ -203,11 +255,9 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
           (p.models.loading || p.status.loading ? 'Loading…' : 'No models available.')}</p>}
         {total > limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => setLimit(limit+50)}>{total-limit} older</button>}
         {excluded > 0 && total <= limit && <button type="button" className="pk-more" data-act="pk-more" onClick={() => {setLimit(limit + 50);showOlder(true)}}>{excluded} older</button>}
-        {!!hidden.size && <button type="button" className="pk-more pk-hidden" onClick={() => settings()}>
-          {hidden.size + (hidden.size === 1 ? ' provider' : ' providers') + ' hidden · Settings'}</button>}
       </div>
       <div className="hr"/>
-      {failed.map(account => <button type="button" className="mi p54-picker__failed" key={account.id} onClick={() => settings(account.id)}>
+      {failed.filter(account => providers.get(account.provider)?.on !== false).map(account => <button type="button" className="mi p54-picker__failed" key={account.id} onClick={() => settings(account.id)}>
         <span className="p54-picker__mark"><ProviderMark id={account.provider}/></span><span className="t">{account.label}<small>{account.kind === 'key' ? 'Key refused' :
           account.kind === 'signin' ? 'Sign in' : 'Connection failed'}</small></span>
         <span className="b54-more">Fix</span></button>)}

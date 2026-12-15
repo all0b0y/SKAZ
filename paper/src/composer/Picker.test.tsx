@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { BbProviderModel, BbProviderEngine } from '../types';
 import type { Account, AccountList } from '../settings/accounts';
-import { go, send } from '../core';
+import { go, send, toast } from '../core';
 import { Picker, usePicker } from './Picker';
-import { accountProvider } from './models';
+import { accountProvider, modelName } from './models';
 
 const model = (id:string, displayName = id): BbProviderModel => ({
   id, displayName, routeProviderId:null, isDefault:false, reasoning:[], defaultReasoning:null,
@@ -23,13 +23,14 @@ const catalog = [
   model('ollama:qwen3:14b','qwen3:14b'),model('openrouter:kimi','Kimi K3'),
   model('deepseek:chat','DeepSeek Chat'),model('custom:private:other','Other model'),
 ];
-const prefs = { default:'hermes', last_choices:{hermes:{model:'openrouter:kimi'}}, providers:{},
+const switches: Record<string,boolean> = {};
+const prefs = { default:'hermes', last_choices:{hermes:{model:'openrouter:kimi'}}, providers:switches,
   provider_models:{}, models:{}, hidden_agents:[], favorites:[] };
 
 vi.mock('../core', () => ({
   Brand: () => null, Icon: () => null,
   Popover: ({children}: {children:ReactNode}) => <div>{children}</div>,
-  go:vi.fn(), send:vi.fn(), report:vi.fn(), invalidate:vi.fn(),
+  go:vi.fn(), send:vi.fn(), report:vi.fn(), invalidate:vi.fn(), toast:vi.fn(),
   useData:(key:string) => ({data: key === 'agents:prefs' ? prefs : key === 'settings:accounts' ? accounts :
     key === 'agents:statuses' ? ['acp-hermes-agent','acp-opencode','codex'].map(id => ({id, enabled:true, health:'ready'})) : catalog}),
 }));
@@ -99,4 +100,48 @@ it('keeps a usable fallback for a refused account on the same provider', () => {
     accounts.accounts.pop();
     accounts.agents.hermes.pop();
   }
+});
+
+it.each<[BbProviderEngine,string,string,string]>([
+  ['hermes','openai-codex:gpt-6.2-sol','ChatGPT or Codex Subscription · GPT-6.2 Sol','GPT-6.2 Sol'],
+  ['hermes','openrouter:openai/gpt-6.2-sol','openrouter:openai/gpt-6.2-sol','openai/gpt-6.2-sol'],
+  ['hermes','openrouter:openrouter/pareto-code','OpenRouter · openrouter/pareto-code','pareto-code'],
+  ['hermes','openrouter:z-ai/glm-5','OpenRouter · z-ai/glm-5','z-ai/glm-5'],
+  ['hermes','custom:lab:qwen3:14b','qwen3:14b','qwen3:14b'],
+  ['opencode','opencode/gpt-6.2-sol','OpenCode / GPT-6.2 Sol','GPT-6.2 Sol'],
+  ['hermes','openrouter:openai/gpt-6.2-sol','OpenRouter · openai/gpt-6.2-sol','openai/gpt-6.2-sol'],
+  ['opencode','anthropic/claude-sonnet-5-5','Anthropic/Claude Sonnet 5.5','Claude Sonnet 5.5'],
+  ['opencode','openrouter/moonshotai/kimi-k3','openrouter/moonshotai/kimi-k3','moonshotai/kimi-k3'],
+  ['codex','gpt-6.2-sol','GPT-6.2 Sol','GPT-6.2 Sol'],
+])('names a %s model without its provider', (engine,id,displayName,expected) => {
+  expect(modelName(engine,{id,displayName})).toBe(expected);
+});
+
+it('switches a provider off next to the models, leaves its model, and undoes both', async () => {
+  render(<Open/>);
+  fireEvent.click(screen.getByRole('button',{name:/^Providers/}));
+  const list = screen.getByRole('group',{name:'Providers'});
+  expect(within(list).getAllByRole('switch').map(s => s.getAttribute('aria-label'))).toEqual(['Ollama','Main','DeepSeek','private']);
+  await act(async () => {fireEvent.click(within(list).getByRole('switch',{name:'Main'}));});
+  const off = {changes:[{kind:'provider',engine:'hermes',provider:'openrouter',value:false}],catalog:{hermes:catalog.map(m => m.id)}};
+  expect(send).toHaveBeenCalledWith('PATCH','/kb/agents/prefs/models',off);
+  expect(send).toHaveBeenCalledWith('PUT','/kb/chats/last-choice',{engine:'hermes',model:'ollama:qwen3:14b',effort:null});
+  const [message,,undo] = vi.mocked(toast).mock.lastCall!;
+  expect(message).toBe('Main is off · now using qwen3:14b');
+  vi.mocked(send).mockClear();
+  await act(async () => {await undo!.onClick();});
+  expect(send).toHaveBeenCalledWith('PATCH','/kb/agents/prefs/models',{...off,changes:[{...off.changes[0],value:true}]});
+  expect(send).toHaveBeenCalledWith('PUT','/kb/chats/last-choice',{engine:'hermes',model:'openrouter:kimi',effort:null});
+});
+
+it('keeps the last provider on and hides the models and the failures of the others', () => {
+  Object.assign(switches,{'hermes::ollama':false,'hermes::deepseek':false,'hermes::custom:private':false});
+  try {
+    render(<Open/>);
+    expect(screen.queryByRole('button',{name:'qwen3:14b'})).toBeNull();
+    expect(screen.queryByRole('button',{name:/Key refused/})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:/Providers.*1 of 4 on/}));
+    expect((screen.getByRole('switch',{name:'Main'}) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('switch',{name:'Ollama'}) as HTMLButtonElement).disabled).toBe(false);
+  } finally {for (const key of Object.keys(switches)) {delete switches[key];}}
 });
