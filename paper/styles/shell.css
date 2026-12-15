@@ -1,5 +1,6 @@
 /* ================================================================ app shell */
-.kb-app { position: fixed; inset: var(--rv-h) 0 0 0; display: grid; grid-template-rows: var(--kb-titlebar-h) minmax(0, 1fr);
+.kb-app { position: fixed; inset: var(--rv-h) 0 0 0; display: grid; grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--kb-titlebar-h) minmax(0, 1fr);
   background: var(--kb-rail); color: var(--kb-text); font: 13px/1.45 var(--kb-font); overflow: hidden; isolation: isolate;
   --side-cur: var(--side-w); --aside-cur: 0px; }
 .kb-app[data-side=closed] { --side-cur: 0px; }
