@@ -10,9 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from ...native_io import disk_call
 from ..api.chats import After, ChatRoute, Presenter
 from ..api.deps import kb_call
-from ..api.schemas_chats import KbMessagePart
+from ..api.schemas_chats import KbMessagePart, KbQuestionAnswer
 from ..chats.resolve import MaterialReader
-from ..permissions.store import GRANTABLE, PermissionRecord
+from ..permissions.questions import LATE
+from ..permissions.store import GRANTABLE, PermissionRecord, QuestionRecord
 from ..permissions.web_search import WebSearchRecord
 from ..skills.settings import is_enabled, set_enabled
 from .bb_artifacts import BbArtifactRead, read_artifact
@@ -165,6 +166,22 @@ def _is_me(record: PermissionRecord) -> bool:
     return record.kind == "mcp_call" and isinstance(record.preview.get(PREVIEW_KIND), str)
 
 
+def _question(runtime: Runtime, record: QuestionRecord) -> dict[str, object]:
+    late = record.status == "superseded"
+    status = "pending" if late else record.status
+    if status == "pending" and not late and runtime.kb_bb_mcp.product_ref(record.run_id) is None:
+        status = "cancelled"
+    options = [{"value": str(i), "label": option.label, "description": option.description}
+               for i, option in enumerate(record.options)]
+    return {
+        "id": record.id, "kind": "question", "title": record.question, "detail": None,
+        "status": status, "effect": None, "decisions": [], "undoable": False,
+        "late": late, "answer": record.answer,
+        "questions": [{"id": record.id, "prompt": record.question, "options": options,
+                       "multiSelect": False, "allowFreeText": True, "required": True}],
+    }
+
+
 def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
     with runtime.kb.db.read() as connection:
         rows = connection.execute(
@@ -178,15 +195,23 @@ def _product_records(runtime: Runtime, chat_id: str) -> list[dict[str, object]]:
             SELECT w.id, 'web' AS source, w.status, w.created_at FROM web_search_requests w
             JOIN bb_chat_activations a ON a.id = w.run_id AND a.chat_id = w.chat_id
             WHERE w.chat_id = ?
+            UNION ALL
+            SELECT q.id, 'question' AS source, q.status, q.created_at FROM agent_questions q
+            JOIN bb_chat_activations a ON a.id = q.run_id AND a.chat_id = q.chat_id
+            WHERE q.chat_id = ?
             )
             SELECT entry_id, source FROM chat_records
-            ORDER BY (status = 'pending') DESC, created_at DESC, entry_id DESC LIMIT 100
+            ORDER BY (status IN ('pending', 'superseded')) DESC, created_at DESC, entry_id DESC LIMIT 100
             """,
-            (chat_id, chat_id),
+            (chat_id, chat_id, chat_id),
         ).fetchall()
     result = []
     for row in rows:
-        if row["source"] == "permission":
+        if row["source"] == "question":
+            question = runtime.kb_questions.store.question(row["entry_id"])
+            if question is not None and question.chat_id == chat_id:
+                result.append(_question(runtime, question))
+        elif row["source"] == "permission":
             permission = runtime.kb_permissions.store.permission(row["entry_id"])
             if permission is None or permission.chat_id != chat_id:
                 continue
@@ -221,6 +246,33 @@ async def product_changes(chat_id: Identifier, request: Request, after: After = 
     await _bound(runtime, chat_id)
     cursor, changed = await runtime.kb_chats.product_changes(chat_id, after)
     return {"cursor": cursor, "changed": changed}
+
+
+@router.post("/product/{chat_id}/{record_id}/answer")
+async def answer_product(chat_id: Identifier, record_id: Identifier, body: KbQuestionAnswer,
+                         request: Request) -> dict[str, str]:
+    runtime = _runtime(request)
+    await _bound(runtime, chat_id)
+    mcp = runtime.kb_bb_mcp
+    question = await kb_call(runtime.kb_questions.get, record_id)
+    if question.chat_id != chat_id or not await disk_call(mcp.owns_activation, question.run_id, chat_id):
+        raise HTTPException(status_code=404, detail="This question is unavailable.")
+    if question.status == "superseded":
+        # The MCP call has finished. Never send via the legacy chat service or revive that grant.
+        # Return the validated answer to the desktop to send through normal BB dispatch.
+        try:
+            await kb_call(mcp.bindings.resolve_chat, chat_id)
+        except BbBindingConflict as error:
+            raise HTTPException(status_code=409, detail=error.code) from error
+        chosen = runtime.kb_questions.choice(question, body.option_index, body.text)
+        return {"kind": "message", "text": LATE.format(answer=chosen)}
+    ref = await disk_call(mcp.product_ref, question.run_id)
+    if question.status != "pending" or ref is None or ref.chat_id != chat_id:
+        raise HTTPException(status_code=409, detail="This question has expired.")
+    await runtime.kb_questions.answer(
+        record_id, option_index=body.option_index, text=body.text, live_only=True,
+    )
+    return {"kind": "ok"}
 
 
 @router.post("/product/{chat_id}/{record_id}/decide", status_code=204)

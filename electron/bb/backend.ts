@@ -32,7 +32,7 @@ function permitted(method: Method, path: string): boolean {
   return method === 'POST' && (
     /^\/kb\/internal\/bb\/(?:bind|scope|archive|restore|activate|revoke|citations|material-activity|compose|project-answer-parts|export|export-items|save-answer|save-chat)$/u.test(path)
     || path === '/kb/internal/bb/settings/humanizer'
-    || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/(?:decide|undo)$/u.test(path)
+    || /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9_-]{1,128}\/(?:decide|undo|answer)$/u.test(path)
     || /^\/kb\/internal\/bb\/deletions\/(?:prepare|cancel|finish)$/u.test(path)
     || path === '/kb/internal/bb/artifacts/read'
     || path === '/kb/internal/bb/background/claim'

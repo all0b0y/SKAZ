@@ -66,6 +66,9 @@ async def undo_permission(permission_id: str, editor: EditorDep, request: Reques
 
 @router.post("/questions/{question_id}/answer")
 async def answer_question(question_id: str, body: KbQuestionAnswer,
-                          questions: QuestionsDep) -> KbQuestionPart:
+                          questions: QuestionsDep, request: Request) -> KbQuestionPart:
+    prior = await kb_call(questions.get, question_id)
+    if await kb_call(request.app.state.runtime.kb_bb_mcp.owns_activation, prior.run_id, prior.chat_id):
+        raise HTTPException(status_code=404, detail="This question is available in the agent chat.")
     record = await questions.answer(question_id, option_index=body.option_index, text=body.text)
     return await kb_call(question_part, record)

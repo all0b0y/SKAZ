@@ -23,6 +23,17 @@ describe('the private BB backend channel', () => {
     expect(getHandle).not.toHaveBeenCalled();
   });
 
+  it('only permits a question answer on the bound product POST route', async () => {
+    const getHandle = vi.fn();
+    const client = createBbBackend({ getHandle });
+    const path = '/kb/internal/bb/product/chat-id/q-id/answer';
+    await expect(client.request('GET', path)).rejects.toThrow('Invalid SKAZ internal request');
+    await expect(client.request('POST', path + '?other=chat')).rejects.toThrow('Invalid SKAZ internal request');
+    expect(getHandle).not.toHaveBeenCalled();
+    await expect(client.request('POST', path, { option_index: 0 })).rejects.toThrow('SKAZ backend is unavailable');
+    expect(getHandle).toHaveBeenCalledOnce();
+  });
+
   it('leaves all four request slots available while waiting for SKAZ approvals', async () => {
     let start!: () => void;
     let finish!: () => void;

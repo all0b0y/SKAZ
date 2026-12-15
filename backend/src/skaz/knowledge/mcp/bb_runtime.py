@@ -18,6 +18,7 @@ from ..agents.tools import TOOL_NAMES, ResultNarrowing, SkazTool, ToolContext, T
 from ..chats.wiki_fix import FIX_TOOL
 from ..errors import LibraryUnavailable, NotFound
 from ..me.prompt import EDIT_TOOL
+from ..permissions.ask_tool import ASK_TOOL
 from ..permissions.source_scope import Narrowing, refuse_args
 from ..permissions.store import RunRef
 from ..permissions.web_read import WEB_READ_TOOL
@@ -76,6 +77,7 @@ class BbChatMcp:
         self._wiki_fix_tools: frozenset[str] = frozenset()
         self._web_tools: frozenset[str] = frozenset()
         self._me_tools: frozenset[str] = frozenset()
+        self._question_tools: frozenset[str] = frozenset()
         registry = ToolRegistry(kb)
         registry.scope = self._tool_scope
         registry.count_context = self._count_tool_context
@@ -110,6 +112,12 @@ class BbChatMcp:
     @property
     def has_science_tool(self) -> bool:
         return "skaz_science_search" in self._web_tools
+
+    def register_ask_tool(self, tool: SkazTool) -> None:
+        if tool.name != ASK_TOOL:
+            raise ValueError("Unexpected BB question tool.")
+        self.server.registry.add((tool,))
+        self._question_tools = frozenset({tool.name})
 
     def register_me_tool(self, tool: SkazTool) -> None:
         if tool.name != EDIT_TOOL:
@@ -187,7 +195,8 @@ class BbChatMcp:
             live = self._sessions.get(activation_id)
             if live is None or self._tokens.resolve(live.grant) is None:
                 self.server.revoke_run(activation_id)
-                tool_names = frozenset(TOOL_NAMES) | self._web_tools | self._me_tools | self._wiki_fix_tools
+                tool_names = (frozenset(TOOL_NAMES) | self._web_tools | self._me_tools
+                              | self._wiki_fix_tools | self._question_tools)
                 # The existing folder inventory is library-wide metadata. Restricted
                 # chats use the scoped material/wiki inventory instead.
                 if bound.sources is not None:
@@ -298,6 +307,13 @@ class BbChatMcp:
             return False
         if row["read_message_id"] != message_id:
             chat_id = row["chat_id"]
+            # A timed-out question stays actionable until a new message actually dispatches.
+            # Merely composing, queueing or failing to deliver must leave its card intact.
+            connection.execute(
+                "UPDATE agent_questions SET status = 'cancelled' WHERE chat_id = ? AND status = 'superseded' "
+                "AND run_id IN (SELECT id FROM bb_chat_activations WHERE chat_id = ?)",
+                (chat_id, chat_id),
+            )
             key = chat_id, message_id.lower()
             counts = self._turn_sizes.get(key) or Counter()
             if counts:

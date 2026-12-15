@@ -209,6 +209,7 @@ class Runtime:
         self.kb_study.judge = make_judge(self.kb, lambda: self.kb_background_agents)
         #: SKAZ's own question tool for agents whose native one can't work with SKAZ (Q-A1).
         self.kb_tools.add((ask_tool(self.kb_questions, self.kb_chats.run_ref),))
+        self.kb_bb_mcp.register_ask_tool(ask_tool(self.kb_questions, self.kb_bb_mcp.product_ref, bb=True))
         self._wire_web_tools()
         #: P2: «Fix in wiki» — the agent's checked proposal after «That’s wrong», written only on the
         #: user's click, as the user's own edit.

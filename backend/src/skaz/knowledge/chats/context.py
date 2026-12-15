@@ -399,6 +399,9 @@ do NOT dump long files unbounded before searching).
 - Read a wiki page (and get block_ids before edits) -> skaz_read_page; related wiki pages -> skaz_neighbors.
 - Latest minutes of a live/recorded audio or video -> skaz_recent_speech.
 - External/current web info -> skaz_web_search -> skaz_web_read on returned URLs before citing.
+- If the user asks you to ask a question or you cannot choose correctly without the user's answer, \
+call skaz_ask_user instead of writing a question in text. Ask one question at a time with 2–4 options. \
+If it times out, end the turn and wait for the next user message.
 - Structured visual block -> skaz_answer_blocks FIRST to fetch its exact JSON schema.
 - Optional gap/quote tracker for large multi-source work -> skaz_research_status (never required).
 Budget & grounding: shared ceiling of {max_reads} library calls per message; stop once supported. Titles and \

@@ -6,6 +6,7 @@ import type {
   BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
 } from '../types'
 import { capability } from './model'
+import type { FollowUp } from './question'
 
 export type Decisions = {
   native: ReadonlyArray<BbNativeInteraction>
@@ -64,11 +65,16 @@ const titles = {
   plan: 'Approve the plan?', permission_grant: 'Give access?',
 }
 type Approval = Extract<BbNativeInteraction, { kind: 'approval' }>
-type Question = Extract<BbNativeInteraction, { kind: 'question' }>
+type Question = Extract<BbNativeInteraction | BbProductInteraction, { kind: 'question' }>
 type Commit = (request: BbCapabilityRequest) => void
 
+export function needsAnswer(decisions: Decisions) {
+  return decisions.native.length > 0 || decisions.product.some(item =>
+    item.status === 'pending' && (item.kind !== 'question' || !item.late))
+}
+
 function ApprovalCard({ item, chatId, commit, disabled }: {
-  item: Approval | BbProductInteraction; chatId: string; commit: Commit; disabled: boolean
+  item: Approval | Exclude<BbProductInteraction, Question>; chatId: string; commit: Commit; disabled: boolean
 }) {
   const native = item.kind === 'approval'
   const title = native ? titles[item.subject] : item.title
@@ -122,7 +128,21 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
   const [values, setValues] = useState<Record<string, BbNativeAnswer>>({})
   const direct = item.questions.length === 1 && !item.questions[0]?.multiSelect
   const valid = item.questions.every(q => !q.required || values[q.id]?.selected.length || values[q.id]?.freeText?.trim())
-  const answer = (answers: Array<BbNativeAnswer>) => commit({ op: 'interactions.answer', chatId, interactionId: item.id, answers })
+  const late = 'late' in item && item.late
+  function answer(answers: Array<BbNativeAnswer>) {
+    if (disabled) {return}
+    if (!('late' in item)) {
+      commit({ op: 'interactions.answer', chatId, interactionId: item.id, answers })
+      return
+    }
+    const choice = answers[0]
+    const text = choice?.freeText?.trim()
+    const selected = choice?.selected[0]
+    if (text) {commit({op:'product.answer', chatId, interactionId:item.id, text})}
+    else if (selected !== undefined) {
+      commit({op:'product.answer', chatId, interactionId:item.id, optionIndex:Number(selected)})
+    }
+  }
   return <form onSubmit={e => { e.preventDefault(); if (valid) {answer(Object.values(values))} }}>
     {item.questions.map(q => {
       const current = values[q.id]
@@ -142,8 +162,9 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
           event.stopPropagation()
           pick(option.value)
         }
-      }} aria-label={agent + ' asks ' + q.prompt} data-live="">
-        <div className="q53__eyebrow is-live"><span className="perm__live" aria-hidden="true" />{agent} is waiting for your answer</div>
+      }} aria-label={agent + ' asks ' + q.prompt} data-live={late ? undefined : ''}>
+        {late ? <div className="q53__eyebrow">{agent} asked · your pick goes to {agent} as a new message</div>
+          : <div className="q53__eyebrow is-live"><span className="perm__live" aria-hidden="true" />{agent} is waiting for your answer</div>}
         <b className="q53__title">{q.prompt}</b>
         <ol className="q53__opts" aria-label="Options">{q.options.map((o, index) => <li key={o.value}>
           <button type="button" className="q53__opt" disabled={disabled} aria-pressed={selected.includes(o.value)}
@@ -157,15 +178,16 @@ function QuestionCard({ item, chatId, agent, commit, disabled }: {
             value={current?.freeText ?? ''} onChange={e => setValues({ ...values,
               [q.id]: { questionId: q.id, selected: [], freeText: e.target.value },
             })} /><kbd>↵</kbd></label>}
-        {q.options.length > 1 && <p className="q53__hint">1–{q.options.length} to pick · the agent waits</p>}
+        {q.options.length > 1 && <p className="q53__hint">1–{q.options.length} to pick · {late ? 'your next message also answers it' : 'the agent waits'}</p>}
       </section>
     })}
     <button className="btn fill sm" type="submit" hidden={direct} disabled={disabled || !valid}>Send</button>
   </form>
 }
 
-export function Requests({ decisions, chatId, agent, onDecision }: {
+export function Requests({ decisions, chatId, agent, onDecision, sendMessage }: {
   decisions: Decisions; chatId: string; agent: string; onDecision: () => (() => void) | undefined
+  sendMessage?: FollowUp
 }) {
   const [sending, setSending] = useState(false)
   const [handled, setHandled] = useState<Array<string>>([])
@@ -175,10 +197,16 @@ export function Requests({ decisions, chatId, agent, onDecision }: {
   async function commit(request: BbCapabilityRequest) {
     if (sending || !('interactionId' in request)) {return}
     const began = performance.now()
-    const cancel = onDecision()
+    const source = pending.find(item => item.id === request.interactionId)
+    const cancel = source && 'late' in source && source.late ? undefined : onDecision()
     setSending(true)
     try {
-      await capability(request)
+      const response = await capability(request)
+      if (response.kind === 'message') {
+        cancel?.()
+        if (!sendMessage) {throw new Error('This chat is busy or read-only.')}
+        await sendMessage(response.text)
+      }
       mark('P15', performance.now() - began)
       setHandled(old => [...old, request.interactionId])
       invalidate('chats')
@@ -193,7 +221,7 @@ export function Requests({ decisions, chatId, agent, onDecision }: {
       if (target.closest('.q53') || document.querySelector('[role="dialog"], [role="menu"], .pop') || target.closest('button,input,textarea,[contenteditable=true],.pl53-in')) {return}
       const group = holder.current?.firstElementChild
       const selector = e.key === 'Enter' ? '[data-decision="once"]' : e.key.toLowerCase() === 'n' ? '[data-decision="deny"]'
-        : /^[1-4]$/.test(e.key) ? '[aria-keyshortcuts="' + e.key + '"]' : ''
+        : /^[1-9]$/.test(e.key) ? '[aria-keyshortcuts="' + e.key + '"]' : ''
       const button = selector && group?.querySelector<HTMLButtonElement>(selector)
       if (!button || button.disabled) {return}
       e.preventDefault()

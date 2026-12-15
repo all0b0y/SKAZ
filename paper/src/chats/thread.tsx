@@ -4,7 +4,7 @@ import { go, Icon, invalidate, Popover, report } from '../core'
 import type { BbChatMessage } from '../types'
 import { replaceEditedTab } from './catalog'
 import { Queue, Selection, WebGrant } from './controls'
-import { useDecisions } from './decisions'
+import { needsAnswer, useDecisions } from './decisions'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { editedInput, editNotice, inputForCopy } from './edit'
 import { FindBar, useHistory } from './history'
@@ -55,14 +55,14 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   }, [setFollowing, onSend])
   const turns = useMemo(() => asTurns(history.messages), [history.messages])
   const { decisions, questions, error } = useDecisions(conversation.source === 'bb' ? chat.id : undefined)
-  const waiting = !!(decisions.native.length || decisions.product.some(item => item.status === 'pending') || chat.waiting_for_user)
-  const answering = writable && (chat.state === 'answering' || waiting)
+  const waiting = needsAnswer(decisions)
+  const answering = writable && (chat.state === 'answering' || !!chat.waiting_for_user || waiting)
   const locked = !!pending || answering || working
-  const followUp = useCallback(async (value: string) => {
-    if (!writable || locked || edit) {throw new Error('This chat is busy or read-only.')}
-    setFollowing(true)
-    await onSend({ input: { text: 'Answer to the question: ' + value, attachments: [], mentions: [], quotes: [] }, context: {} })
-  }, [writable, locked, edit, setFollowing, onSend])
+  const sendMessage = useCallback(async (text: string) => {
+    if (!writable || pending || working || edit) {throw new Error('This chat is busy or read-only.')}
+    await submit({ input: { text, attachments: [], mentions: [], quotes: [] }, context: {} })
+  }, [writable, pending, working, edit, submit])
+  const followUp = useCallback((value: string) => sendMessage('Answer to the question: ' + value), [sendMessage])
   const mounted = useRef(true)
   const id = chat.id
   useLayoutEffect(() => {
@@ -197,6 +197,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}
             followUp={latest && writable && !locked && !edit ? followUp : undefined}
+            sendMessage={latest && writable ? sendMessage : undefined}
             decisions={latest || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId)) ? decisions : undefined}
             edit={latest && writable && !locked ? editLast : undefined}
             retry={latest && writable && !locked && (turn.question || retryMessageId) ? () => void retry() : undefined} />
@@ -204,8 +205,8 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         {pending && <PendingTurn pending={pending} frozen={frozen} onStop={onStop} />}
         {!last && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={0} last writable chatId={id} engine={chat.engine}
           onStop={onStop}
-          live={live} frozen={frozen} waiting={waiting} decisions={decisions} />}
-        {waiting && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
+          live={live} frozen={frozen} waiting={waiting} decisions={decisions} sendMessage={sendMessage} />}
+        {(waiting || chat.waiting_for_user) && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
       </div>
     </div>
     <div className="ch-rail" aria-label="Answers" hidden={count < 2} ref={history.rail}>

@@ -58,12 +58,10 @@ export interface BbSkill {
 
 export type BbProductDecision = 'allow' | 'allow_chat' | 'deny';
 
-export interface BbProductInteraction {
+interface ProductRecord {
   id: string;
-  kind: 'web_search' | 'wiki_edit' | 'me_edit';
   title: string;
   detail: string | null;
-  status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone';
   effect: 'pending' | 'applied' | 'failed' | null;
   decisions: ReadonlyArray<BbProductDecision>;
   undoable: boolean;
@@ -73,7 +71,18 @@ export interface BbProductInteraction {
     & Partial<Pick<KbWebSearchPart, 'links'>>;
 }
 
+export type BbProductInteraction = ProductRecord & (
+  | { kind: 'web_search' | 'wiki_edit' | 'me_edit'; status: 'pending' | 'allowed' | 'denied' | 'cancelled' | 'undone' }
+  | { kind: 'question'; status: 'pending' | 'answered' | 'cancelled'; questions: ReadonlyArray<BbNativeQuestion>;
+      late: boolean; answer: string | null });
+
+export type BbProductAnswer = { op: 'product.answer'; chatId: string; interactionId: string } & (
+  | { optionIndex: number; text?: never } | { text: string; optionIndex?: never });
+
+export type BbAnswerResult = { kind: 'ok' } | { kind: 'message'; text: string };
+
 export type BbCapabilityRequest =
+  | BbProductAnswer
   | { op: 'interactions.list'; chatId: string; afterSeq?: number }
   | { op: 'interactions.resolve'; chatId: string; interactionId: string; decision: BbNativeDecision }
   | { op: 'interactions.answer'; chatId: string; interactionId: string; answers: ReadonlyArray<BbNativeAnswer> }
@@ -93,4 +102,4 @@ export type BbCapabilityResponse =
   | { kind: 'skills'; skills: ReadonlyArray<BbSkill> }
   | { kind: 'skill'; content: string }
   | { kind: 'product'; interactions: ReadonlyArray<BbProductInteraction> }
-  | { kind: 'ok' };
+  | BbAnswerResult;

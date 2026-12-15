@@ -616,7 +616,7 @@ class ChatService:
         # Reconcile once on attachment or cursor loss, including a decision
         # opened between the initial read and the start of this watch.
         return feed.cursor, updates is None or any(
-            isinstance(event.part, (PermissionPart, WebSearchPart)) for event in updates
+            isinstance(event.part, (PermissionPart, WebSearchPart, QuestionPart)) for event in updates
         )
 
     async def events(self, chat_id: str, after: int, wait: float) -> tuple[list[ChatEvent], int]:

@@ -41,7 +41,7 @@ function setup(payload: CapabilityValue, owner = providerId) {
   const call = createBbCapabilities({
     getClient: () => sdk,
     async resolveBinding() { return { threadId, projectId: 'project', providerId: owner, environmentId: null }; },
-    product: { async list() { return []; }, async decide() {}, async undo() {} },
+    product: { async list() { return []; }, async decide() {}, async undo() {}, async answer() { return { kind: 'ok' }; } },
     skills: { async isHumanizerEnabled() { return false; }, setHumanizerEnabled },
   });
   return { sdk, interactions, call, setHumanizerEnabled };
@@ -68,6 +68,79 @@ describe('Codex MCP tool requests', () => {
     const { call } = setup({...request, payload:{...request.payload,
       data:{...request.payload.data, serverName:'not-skaz'}}}, 'codex');
     await expect(call({ op:'interactions.resolve', chatId, interactionId, decision:'allow_once' })).rejects.toThrow();
+  });
+});
+
+const freeReply = (questionId: string, freeText: string) => ({ op: 'interactions.answer', chatId, interactionId,
+  answers: [{ questionId, selected: [], freeText }] });
+
+describe('pending BB questions', () => {
+  const question = { id: 'pick', prompt: 'Choose a subject', multiSelect: false, allowFreeText: false };
+
+  it.each([2, 4, 6])('keeps a question with %i choices and ignores extra fields', async size => {
+    const options = Array.from({ length: size }, (_, n) => ({ label: 'Choice ' + n, value: String(n) }));
+    const { call, interactions } = setup({ ...nativeFields, payload: { kind: 'user_question',
+      questions: [{ ...question, options, unfamiliar: 'do not echo' }] } });
+    const response = await call({ op: 'interactions.list', chatId });
+    expect(response).toMatchObject({ interactions: [{ kind: 'question', questions: [{ ...question, options }] }] });
+    expect(JSON.stringify(response)).not.toContain('do not echo');
+    await call({ op: 'interactions.answer', chatId, interactionId,
+      answers: [{ questionId: 'pick', selected: [String(size - 1)] }] });
+    expect(interactions.resolve).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the original prompt and offers text for a malformed question', async () => {
+    const { call, interactions } = setup({ ...nativeFields, payload: { kind: 'user_question', questions: [
+      { id: question.id, prompt: question.prompt, options: 'unknown', allowFreeText: true },
+    ] } });
+    expect(await call({ op: 'interactions.list', chatId })).toMatchObject({ interactions: [{
+      kind: 'question', questions: [{ id: 'pick', prompt: question.prompt, allowFreeText: true, options: [] }],
+    }] });
+    await call(freeReply('pick', 'Two'));
+    expect(interactions.resolve).toHaveBeenCalledWith({ threadId, interactionId, resolution: {
+      kind: 'user_answer', answers: { pick: { selected: [], freeText: 'Two' } },
+    } });
+  });
+
+  it('uses a message for a missing question id, never inventing an SDK resolution', async () => {
+    const { call, interactions } = setup({ ...nativeFields, payload: { kind: 'user_question', questions: [
+      { question: question.prompt },
+    ] } });
+    expect(await call({ op: 'interactions.list', chatId })).toMatchObject({ interactions: [{
+      kind: 'question', questions: [{ id: interactionId, prompt: question.prompt, allowFreeText: true }],
+    }] });
+    expect(await call(freeReply(interactionId, 'Two'))).toEqual({ kind: 'message', text: 'Answer to the question: Two' });
+    expect(interactions.resolve).not.toHaveBeenCalled();
+  });
+
+  it('uses an ordinary message only after verifying the interrupted interaction belongs to this chat', async () => {
+    const old = { ...nativeFields, status: 'interrupted', payload: { kind: 'user_question',
+      questions: [{ ...question, allowFreeText: true }] } };
+    const { call, interactions } = setup(old);
+    expect(await call(freeReply('pick', 'One'))).toEqual({ kind: 'message', text: 'Answer to the question: One' });
+    expect(interactions.resolve).not.toHaveBeenCalled();
+    for (const change of [{ status: 'resolved' }, { threadId: 'elsewhere' }, { providerId: 'codex' }]) {
+      await expect(setup({ ...old, ...change }).call(freeReply('pick', 'One'))).rejects.toThrow();
+    }
+  });
+
+  it('does not duplicate an answer when a conflicting resolution already succeeded', async () => {
+    const pending = { ...nativeFields, payload: { kind: 'user_question',
+      questions: [{ ...question, allowFreeText: true }] } };
+    const { call, interactions } = setup(pending);
+    interactions.get.mockResolvedValueOnce(pending).mockResolvedValueOnce({ ...pending, status: 'resolved' });
+    interactions.resolve.mockRejectedValueOnce({ status: 409 });
+    await expect(call(freeReply('pick', 'One'))).rejects.toThrow();
+  });
+
+  it('returns a label for a declined answer and refuses to repeat an uncertain network response', async () => {
+    const { call, interactions } = setup({ ...nativeFields, payload: { kind: 'user_question', questions: [
+      { ...question, options: [{ label: 'First', value: 'f' }, { label: 'Second', value: 's' }] },
+    ] } });
+    const reply = { op: 'interactions.answer', chatId, interactionId, answers: [{ questionId: 'pick', selected: ['s'] }] };
+    interactions.resolve.mockRejectedValueOnce({ status: 400 }).mockRejectedValueOnce(new Error('Offline'));
+    expect(await call(reply)).toEqual({ kind: 'message', text: 'Answer to the question: Second' });
+    await expect(call(reply)).rejects.toThrow('Offline');
   });
 });
 

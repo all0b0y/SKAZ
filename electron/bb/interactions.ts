@@ -1,5 +1,5 @@
 import type {
-  BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeApprovalKind,
+  BbAnswerResult, BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeApprovalKind, BbProductAnswer,
   BbNativeDecision, BbNativeInteraction, BbNativeQuestion, BbProductDecision, BbProductInteraction, BbResolvedApproval,
 } from '../../frontend/src/api/bbCapabilities';
 import { count, keys, record, text } from './capabilityValues';
@@ -38,6 +38,7 @@ export interface BbCapabilitySdk extends BbSkillSdk {
 }
 
 export interface BbProductCapabilities {
+  answer(request: BbProductAnswer): Promise<BbAnswerResult>;
   list(chatId: string): Promise<ReadonlyArray<BbProductInteraction>>;
   decide(chatId: string, interactionId: string, decision: BbProductDecision): Promise<void>;
   undo(chatId: string, interactionId: string): Promise<void>;
@@ -99,6 +100,14 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
     if (identity(input.interactionId)) {
       const interactionId = input.interactionId;
       const target = [...base, 'interactionId'];
+      if (op === 'product.answer') {
+        const optionIndex = count(input.optionIndex);
+        if (keys(input, [...target, 'optionIndex']) && optionIndex !== null && optionIndex < 4) {
+          return { op, chatId, interactionId, optionIndex };
+        }
+        const reply = text(input.text, 10_000);
+        if (keys(input, [...target, 'text']) && reply) { return { op, chatId, interactionId, text: reply }; }
+      }
       if (op === 'product.undo' && keys(input, target)) {return { op, chatId, interactionId };}
       if (op === 'interactions.resolve' && nativeDecision(input.decision) && keys(input, [...target, 'decision'])) {
         return { op, chatId, interactionId, decision: input.decision };
@@ -115,12 +124,13 @@ export function parseBbCapabilityRequest(candidate: unknown): BbCapabilityReques
   throw new Error('Invalid agent capability request.');
 }
 
-function question(value: unknown): BbNativeQuestion | null {
+export function question(value: unknown): BbNativeQuestion | null {
   const question = record(value);
   const id = text(question?.id, 256);
   const prompt = text(question?.prompt);
   if (!question || !id || !prompt || typeof question.multiSelect !== 'boolean'
-    || typeof question.allowFreeText !== 'boolean' || (question.options !== undefined && !Array.isArray(question.options))) {return null;}
+    || typeof question.allowFreeText !== 'boolean' || (question.options !== undefined &&
+      (!Array.isArray(question.options) || question.options.length > 10))) {return null;}
   const options = Array.isArray(question.options) ? question.options.flatMap((value) => {
     const option = record(value);
     const id = text(option?.value);
@@ -129,7 +139,9 @@ function question(value: unknown): BbNativeQuestion | null {
     if (!id || !label) { return []; }
     return [description === null ? { value: id, label } : { value: id, label, description }];
   }) : [];
-  if (options.length > 4 || (!question.allowFreeText && !options.length)) {return null;}
+  if ((Array.isArray(question.options) && options.length !== question.options.length)
+    || new Set(options.map(option => option.value)).size !== options.length
+    || (!question.allowFreeText && !options.length)) {return null;}
   return { id, prompt, options, multiSelect: question.multiSelect, required: question.required !== false,
     allowFreeText: question.allowFreeText };
 }
@@ -178,7 +190,27 @@ function codexTool(payload: CapabilityObject | null, providerId: string) {
   return { tool, query: text(query?.value, 1024) };
 }
 
-function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNativeInteraction | null {
+function pendingQuestions(payload: CapabilityObject, interactionId: string) {
+  const rows = Array.isArray(payload.questions) && payload.questions.length ? payload.questions : [payload];
+  const questions = rows.length <= 10 ? rows.map(question).filter((q): q is BbNativeQuestion => !!q) : [];
+  if (questions.length === rows.length && new Set(questions.map(q => q.id)).size === rows.length) {
+    return { questions };
+  }
+  // Keep the original prompt, never provider metadata or a partially parsed choice list.
+  const prompts = rows.slice(0, 10).map(value => {
+    const row = record(value);
+    return text(row?.prompt, 16_384) ?? text(row?.question) ?? text(row?.text) ?? text(value);
+  }).filter(Boolean);
+  const prompt = prompts.join('\n') || text(payload.prompt) || text(payload.title) || 'Your answer';
+  const row = rows.length === 1 ? record(rows[0]) : null;
+  const id = text(row?.id, 256);
+  const fallback: BbNativeQuestion = { id: id ?? interactionId, prompt, allowFreeText: true,
+    options: [], multiSelect: false, required: true };
+  // An interaction id can key the form, but can never replace a question id in the provider protocol.
+  return { questions: [fallback], messageOnly: !id || row?.allowFreeText === false };
+}
+
+function normalizeNative(value: unknown, binding: BbCapabilityBinding): (BbNativeInteraction & { messageOnly?: boolean }) | null {
   const row = record(value);
   if (!row || !identity(row.id) || row.threadId !== binding.threadId || row.providerId !== binding.providerId
     || row.status !== 'pending') {return null;}
@@ -191,10 +223,8 @@ function normalizeNative(value: unknown, binding: BbCapabilityBinding): BbNative
       reason: elicitation.tool === 'skaz_web_search' ? 'Web search requires separate permission in SKAZ.' : null,
       note: elicitation.query ?? undefined, decisions: ['allow_once', 'deny'], messageId, itemId: null };
   }
-  if (payload?.kind === 'user_question' && Array.isArray(payload.questions) && payload.questions.length <= 10) {
-    const questions = payload.questions.map(question).filter((item): item is BbNativeQuestion => item !== null);
-    return questions.length && questions.length === payload.questions.length && new Set(questions.map(({ id }) => id)).size === questions.length
-      ? { id: row.id, kind: 'question', questions, messageId, itemId: null } : null;
+  if (payload?.kind === 'user_question') {
+    return { id: row.id, kind: 'question', ...pendingQuestions(payload, row.id), messageId, itemId: null };
   }
   const subject = record(payload?.subject);
   const detail = subject && approvalDetail(subject);
@@ -316,6 +346,7 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
   return async (candidate: unknown): Promise<BbCapabilityResponse> => {
     const input = parseBbCapabilityRequest(candidate);
     const binding = await deps.resolveBinding(input.chatId);
+    if (input.op === 'product.answer') {return deps.product.answer(input);}
     if (input.op === 'product.list') {return { kind: 'product', interactions: await deps.product.list(input.chatId) };}
     if (input.op === 'product.decide') {
       await deps.product.decide(input.chatId, input.interactionId, input.decision);
@@ -351,12 +382,43 @@ export function createBbCapabilities(deps: BbCapabilitiesDependencies) {
       default: {
         const target = { threadId, interactionId: input.interactionId };
         const raw = await sdk.threads.interactions.get(target);
-        const current = normalizeNative(raw, binding);
+        const row = record(raw);
+        const interrupted = input.op === 'interactions.answer' && row?.status === 'interrupted';
+        const current = normalizeNative(interrupted ? { ...row, status: 'pending' } : raw, binding);
         if (!current || current.id !== input.interactionId) {throw new Error('This interaction is no longer available.');}
         let resolution: NativeResolution;
         if (input.op === 'interactions.answer') {
           if (current.kind !== 'question') {throw new Error('This interaction is not a question.');}
           resolution = resolveAnswers(current.questions, input.answers);
+          if (!current.messageOnly && !interrupted) {
+            try {
+              await sdk.threads.interactions.resolve({ ...target, resolution });
+              return { kind: 'ok' };
+            } catch (error) {
+              // A declined or expired question can still receive an ordinary message.
+              // Never duplicate an uncertain network response.
+              const status = record(error)?.status;
+              if (status !== 400 && status !== 404 && status !== 409) {throw error;}
+              if (status === 409) {
+                // A concurrent answer may have won. Only retry an expired question as a message.
+                const latest = record(await sdk.threads.interactions.get(target));
+                if (latest?.status !== 'interrupted' || latest.id !== current.id || latest.threadId !== threadId
+                  || latest.providerId !== binding.providerId) {throw error;}
+              }
+            }
+          }
+          const latest = await deps.resolveBinding(input.chatId);
+          if (latest.threadId !== threadId || latest.providerId !== binding.providerId || latest.projectId !== binding.projectId) {
+            throw new Error('The active chat changed.');
+          }
+          const lines = input.answers.map(answer => {
+            const q = current.questions.find(item => item.id === answer.questionId);
+            const labels = answer.selected.map(value => q?.options.find(item => item.value === value)?.label);
+            return [...labels, answer.freeText].filter(Boolean).join(', ');
+          });
+          const reply = text(lines.join('\n'), 10_000);
+          if (!reply) {throw new Error('A reply is required.');}
+          return { kind: 'message', text: 'Answer to the question: ' + reply };
         } else {
           if (current.kind !== 'approval' || !current.decisions.includes(input.decision)) {throw new Error('This decision is unavailable.');}
           resolution = codexTool(record(record(raw)?.payload), binding.providerId)

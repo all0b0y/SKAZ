@@ -157,13 +157,13 @@ function Question({ message, edit }: { message: BbChatMessage; edit?: () => void
 
 type TurnProps = {
   onStop?: () => void
-  questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp
+  questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
   turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
   legacy?: boolean
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, questions, followUp, onStop }: TurnProps) {
+export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, questions, followUp, sendMessage, onStop }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
@@ -188,9 +188,10 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
     {question && <Question message={question} edit={edit} />}
     <div className="msg msg--asst" data-message-id={answer?.id}>
       <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped} durationMs={answer?.work_duration_ms} steps={steps}
-        waiting={last && !!live && !stopped && waiting} onStop={onStop}
+        waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
         answered={() => !!live?.hasText(answer?.bbAssistant?.turnId) || !!answer?.parts.some(part => part.type === 'text' && !!part.text)}>
-        {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions} onDecision={() => live?.waitForResume(engine)} />}
+        {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions}
+          sendMessage={sendMessage} onDecision={() => live?.waitForResume(engine)} />}
       </Trace>
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
       <AnswerSources messages={turn.answers} chatId={writable ? chatId : undefined}>

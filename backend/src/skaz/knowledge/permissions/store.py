@@ -186,8 +186,13 @@ class ControlStore:
 
     # -- questions --------------------------------------------------------------
 
-    def add_question(self, record: QuestionRecord) -> None:
+    def add_question(self, record: QuestionRecord, *, single: bool = False) -> bool:
         with self.db.write() as connection:
+            if single and connection.execute(
+                "SELECT 1 FROM agent_questions WHERE run_id = ? AND status IN ('pending', 'superseded')",
+                (record.run_id,),
+            ).fetchone():
+                return False
             connection.execute(
                 "INSERT INTO agent_questions(id, chat_id, message_id, run_id, engine, question, options, "
                 "status, answer, created_at, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -196,6 +201,7 @@ class ControlStore:
                          "recommended": option.recommended} for option in record.options]),
                  record.status, record.answer, record.created_at, record.answered_at),
             )
+            return True
 
     def question(self, question_id: str) -> QuestionRecord | None:
         with self.db.read() as connection:

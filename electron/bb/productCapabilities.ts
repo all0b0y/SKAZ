@@ -4,7 +4,7 @@ import type { BbBootstrap, BbSession } from './bootstrap';
 import type { BbBackend } from './backend';
 import { saveWorkspaceArtifact } from './artifacts';
 import { record, text } from './capabilityValues';
-import { createBbCapabilities, parseBbCapabilityRequest } from './interactions';
+import { createBbCapabilities, parseBbCapabilityRequest, question } from './interactions';
 import type { BbCapabilityBinding } from './interactions';
 
 const ROOT = '/kb/internal/bb';
@@ -45,7 +45,7 @@ function searchEngine(value: unknown): KbWebSearchPart['engine'] | null {
   return value === 'codex' || value === 'claude_code' || value === 'hermes' || value === 'opencode' ? value : null;
 }
 
-function searchLink(value: unknown): KbWebLink[] {
+function searchLink(value: unknown): Array<KbWebLink> {
   const link = record(value);
   const url = text(link?.url);
   if (!url || !URL.canParse(url)) { return []; }
@@ -64,8 +64,17 @@ function productRows(value: unknown): Array<BbProductInteraction> {
     const kind = item?.kind;
     const status = item?.status;
     const effect = item?.effect;
-    if (!item || !id || !/^[A-Za-z0-9_-]+$/u.test(id) || !title
-      || (kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit')
+    if (!item || !id || !/^[A-Za-z0-9_-]+$/u.test(id) || !title) {return [];}
+    if (kind === 'question') {
+      if (status !== 'pending' && status !== 'answered' && status !== 'cancelled') {return [];}
+      const parsed = Array.isArray(item.questions) && item.questions.length === 1 ? question(item.questions[0]) : null;
+      // A choice crosses IPC as an index. Never renumber bad/missing options.
+      const card = parsed && parsed.options.length <= 4 && parsed.options.every((o, i) => o.value === String(i))
+        ? parsed : { id, prompt: title, options: [], multiSelect: false, required: true, allowFreeText: true };
+      return [{ id, kind, title, status, detail: null, effect: null, decisions: [], undoable: false,
+        questions: [card], late: item.late === true, answer: text(item.answer, 10_000) }];
+    }
+    if ((kind !== 'web_search' && kind !== 'wiki_edit' && kind !== 'me_edit')
       || (status !== 'pending' && status !== 'allowed' && status !== 'denied' && status !== 'cancelled' && status !== 'undone')
       || !Array.isArray(item.decisions)) {return [];}
     const decisions = item.decisions.filter((d): d is 'allow' | 'allow_chat' | 'deny' =>
@@ -128,6 +137,17 @@ export function createProductBbCapabilities({ bootstrap, backend }: {
         },
       },
       product: {
+        answer: async ({ chatId, interactionId, text: reply, optionIndex }) => {
+          assertSession(bootstrap, session);
+          const body = optionIndex === undefined ? { text: reply } : { option_index: optionIndex };
+          const result = record(await backend.request<unknown>('POST',
+            ROOT + '/product/' + chatId + '/' + interactionId + '/answer', body));
+          assertSession(bootstrap, session);
+          if (result?.kind === 'ok') { return { kind: 'ok' }; }
+          const message = text(result?.text, 10_100);
+          if (result?.kind === 'message' && message) { return { kind: 'message', text: message }; }
+          throw new Error('The question could not be answered.');
+        },
         list: async (chatId) => {
           assertSession(bootstrap, session);
           return productRows(await backend.request<unknown>('GET', ROOT + '/product/' + chatId));
