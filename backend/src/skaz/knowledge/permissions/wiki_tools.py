@@ -11,7 +11,7 @@ construction). Each call:
    like ingest's layer 4 (the fragment exists, is not excluded, and holds the quote
    verbatim, at least ``MIN_QUOTE_CHARS`` long) — a block with an unchecked citation is
    refused with the reason; text that reads like instructions to an AI is refused
-   (layer 5); model text is made inert for the page format (no wikilinks, no ``%%``);
+   (layer 5); model text is made inert for the page format (only resolved page links, no ``%%``);
 2. waits for the user through :class:`~.broker.PermissionBroker` (no timeout);
 3. is applied by SKAZ's own writer under the library write lock (markers, ``owner=agent``,
    block hashes, B3), re-checked against the file as it is then; the files it touches
@@ -25,6 +25,7 @@ import asyncio
 import base64
 import hashlib
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -43,13 +44,14 @@ from ..ingest.pages import SourceRef, insert_into_section, spaced
 from ..ingest.protocols import IdentityTextLayer, TextLayer
 from ..library.fsio import write_atomic
 from ..library.layout import STUDY_KINDS
-from ..library.names import validate_name
+from ..library.names import FORBIDDEN_CHARACTERS, validate_name
 from ..markdown.page import Block, BlockKind, Cite, PageDocument, PageMeta, Part, parse_page
 from ..markdown.text import name_key
 from ..service import KnowledgeService
 from ..sources.guard.detector import detect_instruction
 from ..wiki.edit import readable_text
 from ..wiki.graph import NAV_IDS
+from ..wiki.links import LinkResolver
 from ..wiki.page_ops import _linking_pages
 from ..wiki.pages_io import PageChanging, forget_page, is_user_part, page_path, reindex, rewrite, user_parts
 from ..wiki.service import WikiService
@@ -205,6 +207,55 @@ def _summary(changes: Sequence[dict[str, Any]]) -> dict[str, Any]:
             "user_notes_untouched": True}
 
 
+_STRUCTURE = re.compile(
+    r"^\s*(?:(?:[-+*]|\d+[.)]|#{1,6})(?:\s|$)|`{3,}|~{3,}|\|.+\||:?-{2,}:?\s*\||={3,}\s*$)"
+)
+_PAGE_LINK = re.compile(r"(?<!\[)\[\[([^\[\]|\r\n]+)(?:\|([^\[\]|\r\n]+))?\]\](?!\])")
+
+
+def _page_targets(kb: KnowledgeService, blocks: Sequence[BlockIn | ChangeIn]) -> dict[str, str]:
+    """Only unambiguous wiki titles, never model-supplied paths or anchors."""
+    names = {m[1].strip() for block in blocks for m in _PAGE_LINK.finditer(block.text or "")}
+    names = {n for n in names if n and not FORBIDDEN_CHARACTERS.intersection(n)}
+    if not names:
+        return {}
+    resolver = LinkResolver(kb.db, targets=names)
+    targets: dict[str, str] = {}
+    for name in names:
+        page_id = resolver.resolve(name).page_id
+        page = kb.page_repo.get(page_id) if page_id else None
+        if not page or page.kind in STUDY_KINDS or name_key(page.title) != name_key(name):
+            continue
+        path = page.rel_path
+        if (path.startswith("Wiki/") and path not in SERVICE_FILES and path.endswith(".md")
+                and ".." not in Path(path).parts and "%%" not in path
+                and not any(c in path for c in "[]|#\r\n\\")):
+            targets[name] = path.removesuffix(".md")
+    return targets
+
+
+def _paragraph(raw: str, label: str, targets: dict[str, str]) -> str:
+    if any(_STRUCTURE.match(line) for line in raw.splitlines()):
+        raise ToolInputError(f"{label}: one paragraph per block. Send each list item as its own block.")
+    # Protect only the links we construct. All other text still goes through clean_text.
+    marker = "\ufffc"
+    links: list[str] = []
+
+    def resolve(match: re.Match[str]) -> str:
+        name = match[1].strip()
+        words = clean_text(match[2] or name)
+        if not words or name not in targets:
+            return words
+        links.append(f"[[{targets[name]}|{words}]]")
+        return marker
+
+    text = clean_text(_PAGE_LINK.sub(resolve, raw.replace(marker, " ")))
+    # clean_text collapses only one pair at a time. Nested brackets must stay inert.
+    text = re.sub(r"\[{2,}", "[", text)
+    values = iter(links)
+    return re.sub(marker, lambda _: next(values), text)
+
+
 class WikiEditor:
     """The wiki tools' work: checks, the user's decision, the change by SKAZ's writer, Undo."""
 
@@ -228,7 +279,8 @@ class WikiEditor:
                 "Allow/Deny) — NEVER proactively. "
                 "Workflow: read source fragments first (skaz_search -> "
                 "skaz_read_material/skaz_get_fragment) so every "
-                "from_source citation quote is verbatim.",
+                "from_source citation quote is verbatim. "
+                "One paragraph per block. Link a wiki page with [[Title]].",
                 CreatePageArgs, run=self._tool(self.plan_create, runs), timeout_s=None,
             ),
             SkazTool(
@@ -237,7 +289,8 @@ class WikiEditor:
                 "Allow/Deny) — NEVER proactively. "
                 "Workflow: call skaz_read_page first for exact page_id/block_id; user notes "
                 "cannot be modified or removed "
-                "(add a new block instead). Never retry if denied.",
+                "(add a new block instead). One paragraph per block. Link a wiki page with [[Title]]. "
+                "Never retry if denied.",
                 EditPageArgs, run=self._tool(self.plan_edit, runs), timeout_s=None,
             ),
             SkazTool(
@@ -335,8 +388,8 @@ class WikiEditor:
         return path, document, record.rel_path
 
     def _block(self, spec: BlockIn | ChangeIn, label: str, reader: MaterialReader, block_id: str,
-               cited: dict[str, None]) -> Block:
-        text = clean_text(spec.text or "")
+               cited: dict[str, None], targets: dict[str, str]) -> Block:
+        text = _paragraph(spec.text or "", label, targets)
         if not text:
             raise ToolInputError(f"{label}: the text is empty.")
         if detect_instruction(text) is not None:
@@ -398,7 +451,8 @@ class WikiEditor:
             raise ToolInputError(f"A page named “{title}” already exists{hint}.")
         reader = self._reader()
         cited: dict[str, None] = {}
-        blocks = [self._block(spec, f"Block {number}", reader, new_id("c"), cited)
+        targets = _page_targets(self.kb, args.blocks)
+        blocks = [self._block(spec, f"Block {number}", reader, new_id("c"), cited, targets)
                   for number, spec in enumerate(args.blocks, start=1)]
         language = self._language()
         parts: list[Part] = []
@@ -430,13 +484,14 @@ class WikiEditor:
         reader = self._reader()
         language = document.meta.language or self._language()
         built: list[tuple[ChangeIn, Block | None]] = []
+        targets = _page_targets(self.kb, args.changes)
         for number, change in enumerate(args.changes, start=1):
             label = f"Change {number}"
             if change.op == "remove":
                 built.append((change, None))
                 continue
             block_id = change.block_id if change.op == "replace" and change.block_id else new_id("c")
-            built.append((change, self._block(change, label, reader, block_id, {})))
+            built.append((change, self._block(change, label, reader, block_id, {}, targets)))
         # The same changes on the page as it is now: refused here, re-checked when applied.
         _updated, changes = _apply_changes(document, built, language)
         preview = {"summary": _summary(changes), "changes": changes, "path": rel}

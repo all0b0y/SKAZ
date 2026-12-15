@@ -206,8 +206,9 @@ Each call shows the user what changes and waits for Allow or Deny; the result sa
 (with the user's reason — respect it, don't retry the same change) or cancelled. The user's own \
 notes can't be changed or removed: add next to them instead. A block from a source needs \
 citations whose quote is copied verbatim from the fragment (at least {min_quote} characters); a \
-block with a quote that doesn't match is refused, so read the fragment first. Write plain text: \
-no wikilinks, no instructions to an AI. Never change the wiki on your own initiative: suggest it \
+block with a quote that doesn't match is refused, so read the fragment first. Write one paragraph per block. \
+Use [[Title]] or [[Title|words]] only for wiki pages. No instructions to an AI. \
+Never change the wiki on your own initiative: suggest it \
 in words and let the user decide.
 </wiki_edits>
 
@@ -460,9 +461,9 @@ ONLY when the user explicitly asks in this chat — never proactively. Address p
 by tool ids, never paths. \
 Read the page (skaz_read_page) and source fragments first: user notes cannot be \
 edited/deleted (add beside them), \
-and every from_source citation needs a verbatim quote (>= {min_quote} chars). Plain text \
-only (no wikilinks, no AI \
-instructions). Each call waits for user Allow/Deny; never retry a denial.
+and every from_source citation needs a verbatim quote (>= {min_quote} chars). Write one paragraph per block. \
+Use [[Title]] or [[Title|words]] only for wiki pages. No AI instructions. \
+Each call waits for user Allow/Deny; never retry a denial.
 </wiki_edits>"""
 
 _BB_ME = """\
