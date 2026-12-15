@@ -156,6 +156,7 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
         focus={clips.rows.find(c=>c.id === focus)} clear={()=>setFocus(undefined)} /></Suspense>
       <footer>p. {sheet.page}</footer>
     </>;}
+    const pageText = sheet.figures.length ? sheet.fragments.filter(f => !hidden(f)).map(f => f.text).join('\n') : '';
     return <>
       <div className="r50p__txt">
         {!i && <header className="rdr-head">
@@ -183,7 +184,7 @@ export default function Article({ material: m, back, progress, seg }: ViewerProp
         </div>
         {scans.first === sheet.page ? scans.gap : m.unreadable_pages?.includes(sheet.page) && <p className="t-meta">SKAZ couldn’t read this page.</p>}
         {sheet.figures.map(f => <div className="rdr-b" key={f.id}><Suspense fallback={<p className="t-meta">Reading figure…</p>}>
-          <Figure material={m} figure={f} clips={clips} />
+          <Figure material={m} figure={f} clips={clips} pageText={pageText} />
         </Suspense></div>)}
       </div>
       <footer>p. {sheet.page}{!i && ' · ' + m.title.split(':')[0]}</footer>

@@ -85,14 +85,27 @@ const Chart = memo(function Chart({ data }: { data: KbChartData }) {
 
 type View = 'orig' | 'ours' | 'cmp';
 type Props = { material: KbMaterial; figure: KbFigure; clips: Clips };
-function Compare({ figure, id, big, actions, extract }: {
+function chartAt(figure: KbFigure, area: KbClipRect = figure.rect) {
+  return (!!figure.data && intersects(area, figure.rect)) ||
+    figure.regions.some(region => region.kind === 'chart' && intersects(area, region.rect));
+}
+
+function captionText(value: string) {
+  // Match whole words across line wraps, without treating "Fig. 1" as "Fig. 10".
+  const text = value.normalize('NFKC').replaceAll('\u00ad', '').replaceAll(/(\p{L})[-‐]\s*\n\s*(?=\p{L})/gu, '$1')
+    .replaceAll(/[\s.,:;!?()]+/gu, ' ').trim();
+  return ' ' + text + ' ';
+}
+
+function Compare({ figure, id, big, actions, extract, caption }: {
+  caption?: string;
   figure: KbFigure; id: string; big?: boolean; actions?: ReactNode; extract?: () => Promise<KbFigure | undefined>;
 }) {
   const [view, setView] = useState<View>(big && figure.data ? 'cmp' : 'orig');
   async function change(choice: View) {
     if (choice === 'orig' || figure.data || (await extract?.())?.data) {setView(choice);}
   }
-  const tabs = <div className={'seg f52__seg' + (big ? ' f52__seg--big' : '')}>
+  const tabs = chartAt(figure) && <div className={'seg f52__seg' + (big ? ' f52__seg--big' : '')}>
     {(['orig','ours','cmp'] as const).map((v,i) => <button type="button" key={v} onClick={() => void change(v)} aria-pressed={view === v}>{['Original','Redrawn','Compare'][i]}</button>)}
   </div>;
   const cut: CSSProperties & {'--cut':string} = {'--cut':'50%'};
@@ -100,10 +113,10 @@ function Compare({ figure, id, big, actions, extract }: {
     <div className="f52__pic">
       <div className="f52__o"><PageCrop id={id} page={figure.page} rect={figure.rect} full /></div>
       <div className="f52__r">{view !== 'orig' && figure.data && <Chart data={figure.data} />}</div>
-      <button type="button" className="f52__wipe" aria-label="Drag to compare"><i /></button>
+      <button type="button" className="f52__wipe" hidden={view !== 'cmp'} aria-label="Drag to compare"><i /></button>
     </div>
     {big ? tabs : <><div className="f52__bar" role="toolbar" aria-label="Figure">{tabs}{actions}</div>
-      <figcaption>{figure.caption || 'Figure · p. ' + figure.page}<span>{figure.source === 'vector' ? 'drawn in the PDF' : 'picture'}</span></figcaption></>}
+      {caption && <figcaption>{caption}</figcaption>}</>}
   </figure>;
 }
 
@@ -125,7 +138,7 @@ function DataTable({ data }: { data: KbChartData }) {
     </div>
     <dl className="f52d__key"><div><dt>From the drawing</dt><dd>the chart’s own coordinates in the PDF</dd></div>
       <div><dt>Printed on the chart</dt><dd>the number written on it, used as written</dd></div>
-      <div><dt>Measured</dt><dd>read from the picture. ± is how far off it can be</dd></div></dl>
+      <div><dt>Measured</dt><dd>read from the chart. ± is how far off it can be</dd></div></dl>
   </div>;
 }
 
@@ -138,7 +151,7 @@ function csv(data: KbChartData) {
   }).join(',')).join('\n');
 }
 
-export default function Figure({ material: m, figure, clips }: Props) {
+export default function Figure({ material: m, figure, clips, pageText }: Props & { pageText: string }) {
   const [extracted, setExtracted] = useState<KbFigure>();
   const [open, setOpen] = useState(false);
   const [showHits, setHits] = useState(true);
@@ -148,7 +161,7 @@ export default function Figure({ material: m, figure, clips }: Props) {
   const words = useRef<HTMLDetailsElement>(null);
   const f = extracted ?? figure;
   const title = f.caption || `Figure · p. ${f.page}`;
-  const text = m.fragments.filter(fragment => fragment.page === f.page).map(fragment => fragment.text).join('\n');
+  const caption = f.caption && !captionText(pageText).includes(captionText(f.caption)) ? f.caption : undefined;
   async function extract() {
     if (f.data) {return f;}
     if (busy.current) {return;}
@@ -163,27 +176,29 @@ export default function Figure({ material: m, figure, clips }: Props) {
   const showData = async () => { if ((await extract())?.data) {setOpen(true);} };
   const save = async () => { if (await clips.add({target:{kind:'figure', figure_id:f.id}, title:title.slice(0,240)})) {setOpen(false);} };
   const actions = <>
-    <button type="button" className="r50-ib sm" aria-label="The numbers" disabled={loading} onClick={() => void showData()}><Icon name="table" /></button>
+    {/* A raster is measured only on a manual read. The initial list has no chart data or regions for it. */}
+    {(f.source === 'raster' || chartAt(f)) && <button type="button" className="r50-ib sm" aria-label="The numbers"
+      data-tip={f.data ? 'The numbers' : 'Read chart values'} disabled={loading} onClick={() => void showData()}><Icon name="table" /></button>}
     <button type="button" className="r50-ib sm" aria-label="Save this figure" onClick={() => void save()}><Icon name="bookmark-plus" /></button>
   </>;
   return <>
-    {loading && <p className="t-meta" style={{position:'absolute', zIndex:3, background:'var(--kb-pane)', padding:4}} data-extract={f.id} role="status">Reading figure…</p>}
-    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} actions={actions} /> :
+    {f.source !== 'page' ? <Compare figure={f} id={m.id} extract={extract} actions={actions} caption={caption} /> :
       <div className="f52w" data-hits={showHits ? 'on' : 'off'}>
-        <div className="f52w__note"><Icon name="image" /><div><b>This page was kept as one picture</b>
+        <div className="f52w__note"><Icon name="image" /><div><b>This page was kept as one image</b>
           <p>Save a region on its own, or select any area.</p></div>
           <label className="f52w__sw"><input type="checkbox" checked={showHits} onChange={e => setHits(e.target.checked)} /> Show what was found</label>
         </div>
         <div className="f52w__pg"><PageCrop id={m.id} page={f.page} full />
           {showHits && f.regions.map(({ rect, kind, label },i) => <div key={i} className="f52w__hit" data-k={kind} style={rectStyle(rect)}>
-            <span className="f52w__tag">{label || kind}{kind === 'text' ? <button type="button" onClick={() => {setDetails(true); words.current?.scrollIntoView({block:'center'});}}>Read</button> : <>
+            <span className="f52w__tag">{label || (kind === 'picture' ? 'image' : kind)}{kind === 'text' ? <button type="button" onClick={() => {setDetails(true); words.current?.scrollIntoView({block:'center'});}}>Read</button> : <>
               <button type="button" onClick={() => void clips.add({target:{kind:'area', page:f.page, slide:null, rect}, title:(label || title).slice(0,240)})}>Save</button>
               {kind === 'chart' && <button type="button" onClick={() => void showData()}>Redraw</button>}</>}</span>
           </div>)}
         </div>
         <details ref={words} className="f52w__txt" open={details} onToggle={e => setDetails(e.currentTarget.open)}>
-          <summary>Text found on this page</summary><p>{text}</p></details>
+          <summary>Text found on this page</summary><p>{pageText}</p></details>
       </div>}
+    {loading && <p className="t-meta" data-extract={f.id} role="status">Reading figure…</p>}
     {open && <Numbers material={m} figure={f} clips={clips} close={()=>setOpen(false)} />}
   </>;
 }
@@ -209,7 +224,7 @@ function Numbers({ material:m, figure:f, clips, close }: Props & {close:()=>void
 async function readFigure(id: string, figure: KbFigure) {
   if (figure.data) {return figure;}
   const result = await send<KbFigure>('POST', materialPath(id) + '/figures/' + encodeURIComponent(figure.id) + '/read');
-  if (!result.data) {toast('No chart values could be read from this picture.');}
+  if (!result.data) {toast('No chart values could be read from this figure.');}
   return result;
 }
 
@@ -228,9 +243,7 @@ export function PageSelection({ m, page, figures, clips, focus, clear }: {
   const [reading, setReading] = useState<string>();
   function redraw(area:KbClipRect) {
     if (reading) {return;}
-    const chart = figures.find(f => f.source === 'page'
-      ? f.regions.some(region => region.kind === 'chart' && intersects(area, region.rect))
-      : intersects(area, f.rect));
+    const chart = figures.find(f => chartAt(f, area));
     if (!chart) {return;}
     return () => {
       if (chart.data) {select(chart); return;}

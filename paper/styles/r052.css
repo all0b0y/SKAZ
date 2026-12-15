@@ -187,9 +187,8 @@ html[data-glass] .sd-row:is([aria-current=true], [aria-current=page]):hover,
 .f52__wipe::before { content: ''; position: absolute; left: 11px; top: 0; bottom: 0; width: 2px; background: var(--kb-accent); }
 .f52__wipe i { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px; border-radius: 50%; background: var(--kb-bg); box-shadow: 0 0 0 2px var(--kb-accent), 0 2px 6px rgb(0 0 0 / .2); }
 .f52__wipe:focus-visible i { box-shadow: 0 0 0 2px var(--kb-accent), 0 0 0 5px var(--kb-accent-line); }
-.f52__bar { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px; background: var(--kb-over); box-shadow: var(--edge-ink); opacity: 0;
-  transform: translateY(-3px); transition: opacity 140ms, transform 140ms var(--e50); font-family: var(--kb-font); }
-.f52:hover .f52__bar, .f52:focus-within .f52__bar, .f52[data-view=cmp] .f52__bar { opacity: 1; transform: none; }
+.f52__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; margin-top: 8px; font-family: var(--kb-font); }
+.f52__bar .f52__seg { margin-right: auto; max-width: 100%; flex-wrap: wrap; }
 .f52__seg { padding: 2px; }
 .f52__seg button { height: 24px; padding: 0 8px; font-size: 11.5px; }
 .f52--big .f52__seg--big { justify-content: center; margin: 10px auto 0; width: max-content; }
