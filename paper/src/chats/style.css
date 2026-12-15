@@ -16,5 +16,3 @@
 .ch .ch-dock:has(> .edit) > :not(.edit) { display:none; }
 
 .kb-app[data-section=chats] { grid-template-columns:minmax(0, 1fr); }
-.kb-app[data-section=chats] .kb-tabs { min-width:0; overflow-x:auto; scrollbar-width:none; }
-.kb-app[data-section=chats] .kb-tabs > .ib { position:sticky; right:0; flex:none; background:var(--kb-rail); }

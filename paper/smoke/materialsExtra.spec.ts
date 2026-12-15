@@ -261,11 +261,11 @@ test('idle recording folder and keyboard microphone choice reach Record instead 
       throw new Error('Unexpected microphone selection');
     };
   });
-  const button = page.locator('.rec-opt');
+  const button = page.locator('.kb-rec').getByRole('button', {name:'Record',exact:true});
   const options = page.getByRole('dialog', {name:'Recording options'});
   await button.click();
   await options.getByRole('radio', {name:/Survey recordings/}).click();
-  await expect(button).toContainText('Survey recordings');
+  await expect(button).toHaveText('');
   await expect(options.locator('.recp__into')).toHaveText('Survey recordings');
   const mic = options.locator('[data-act=rec-mic]');
   await mic.press('Space');
@@ -287,5 +287,5 @@ test('idle recording folder and keyboard microphone choice reach Record instead 
   await page.getByRole('button', {name:'Record instead'}).click();
   await expect(page.locator('.toast')).toContainText('Survey microphone is offline');
   await expect(page.locator('.kb-rec')).toHaveAttribute('data-state', 'idle');
-  await expect(page.locator('.rec-go')).toBeEnabled();
+  await expect(button).toBeEnabled();
 });

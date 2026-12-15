@@ -60,8 +60,9 @@ test('Subtle signals completed imports, Off and live capture suppress cues', asy
   const body = page.locator('body');
   await add(page, 'Short field note');
   await expect(body).toHaveAttribute('data-cues','1');
-  await page.locator('.rec-go').click();
   const rec=page.locator('.kb-rec');
+  await rec.getByRole('button',{name:'Record',exact:true}).click();
+  await page.locator('.recp [data-act=rec-start]').click();
   await expect(rec).toHaveAttribute('data-state','on');
   await expect(rec.locator('.rec-clock')).not.toHaveText('00:00');
   await add(page, 'Second field note');

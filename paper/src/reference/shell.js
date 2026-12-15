@@ -42,12 +42,11 @@ const D = {unread:0};
   }
   function titlebarHTML() {
     return `<div class="kb-lights" aria-hidden="true"><i></i><i></i><i></i></div>
-      <button class="ib" data-act="side-toggle" data-tip="Panel" data-tip-pos="below" aria-label="Toggle panel">${ic('panel-left')}</button>
+      <button type="button" class="ib" data-act="side-toggle" data-tip="Toggle panel" data-tip-pos="below" aria-label="Toggle panel">${ic('panel-left')}</button>
       <div class="kb-titlebar__mid" id="tb-mid"></div>
       <div class="kb-titlebar__right">
-        <button class="kb-find" data-act="palette" aria-label="Search or ask (⌘K)">${ic('search')}<span>Search or ask</span><kbd>⌘K</kbd></button>
+        <button type="button" class="ib kb-find" data-act="palette" aria-label="Search or ask ⌘K" data-tip="Search or ask ⌘K" data-tip-pos="below">${ic('search')}</button>
         <div class="kb-rec" id="kb-rec"></div>
-        <button class="btn sm pill kb-addmat" data-act="add-material">${ic('plus')}Material</button>
       </div>`;
   }
   function frame() {
@@ -78,7 +77,7 @@ export function activate(section,ready,unread) {
     if(item.dataset.rail === section) {item.setAttribute('aria-current','page');}
     else {item.removeAttribute('aria-current');}
   }
-  for(const item of $$('.kb-titlebar .kb-find,.kb-titlebar .kb-addmat')) {item.disabled=!ready;}
+  $('.kb-titlebar .kb-find').disabled=!ready;
   const item=$('[data-rail="notifications"]',rail);
   if(D.unread!==unread) {
     D.unread=unread;

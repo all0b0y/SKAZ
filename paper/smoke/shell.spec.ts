@@ -29,7 +29,18 @@ test('rail, title bar, command shortcuts, keyboard focus and recovery [perf:P04]
   await where(page,'settings');
   await page.keyboard.press(mod+'+n');
   await where(page,'chats');
-  for(const open of [()=>page.keyboard.press(mod+'+i'),()=>page.locator('.kb-addmat').click()]){
+  const bar=page.locator('.kb-titlebar__right');
+  await expect(bar.locator('button')).toHaveCount(2);
+  await expect(bar.getByRole('button',{name:'Search or ask ⌘K'})).toHaveText('');
+  await expect(bar.getByRole('button',{name:'Record'})).toHaveText('');
+  await page.locator('.cmp [data-act=attach]').click();
+  await page.getByRole('tab',{name:'New material'}).click();
+  await expect(page.locator('.a9-drop')).toBeVisible();
+  await page.keyboard.press('Escape');
+  for(const open of [()=>page.keyboard.press(mod+'+i'),async()=>{
+    await page.locator('[data-rail=materials]').click();
+    await page.locator('.sd-head').getByLabel('Add material').click();
+  }]){
     await open();
     await expect(page.locator('.scrim')).toContainText('Add material');
     await page.keyboard.press('Escape');

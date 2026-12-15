@@ -1,5 +1,5 @@
 import { WORD, WorkMark } from './reference'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { bbList, get, go, Icon, invalidate, Popover, report, SelectionBar, Side, Titlebar, useData, useFinder, useLook } from '../core'
 import type { KbArchivedChats, KbChatSummary } from '../types'
 import { archiveConversation, copy, day, exportConversation } from './model'
@@ -124,27 +124,42 @@ function initialTabs(restore: boolean) {
   return []
 }
 
+function MoreTabs({ hidden, anchor, close }: { hidden: Array<string>; anchor: HTMLElement; close: () => void }) {
+  // Restored IDs can exceed the first 36 summaries. Fetch only for an open menu.
+  const missing = hidden.some(key => !names.has(key))
+  const { data } = useData(missing ? 'chats:tabs:next' : null,
+    () => bbList({ offset: PAGE, limit: 100, includeArchived: true }), true)
+  const titles = new Map(data?.chats.map(row => [row.id, row.title]))
+  return <Popover anchor={anchor} align="end" role="menu" label="More tabs" className="t54-tab-list" onClose={close}>
+    {hidden.map((key, index) => <button type="button" role="menuitem" className="mi" key={key} autoFocus={index === 0}
+      onClick={() => { close(); openChat(key) }} onKeyDown={e => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') {return}
+        e.preventDefault()
+        const items = e.currentTarget.parentElement?.querySelectorAll('button')
+        items?.[(index + (e.key === 'ArrowDown' ? 1 : -1) + hidden.length) % hidden.length]?.focus()
+      }}>
+      <span className="t">{names.get(key) ?? titles.get(key) ?? 'Chat ' + (index + 1)}</span>
+    </button>)}
+  </Popover>
+}
+
 function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; bound?: Set<string> }) {
   const { restore } = useLook()
   const [opened, setOpened] = useState<Array<string>>(() => initialTabs(restore))
   const strip = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const [menu, setMenu] = useState<HTMLElement | null>(null)
   const id = current?.id
   if (id && !opened.includes(id)) { setOpened([...opened, id]) }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const row = strip.current
-    const target = row?.querySelector<HTMLElement>('[aria-selected=true]')
-    if (!row || !target) {return}
-    const reveal = () => {
-      const area = row.getBoundingClientRect()
-      const tab = target.getBoundingClientRect()
-      if (tab.left < area.left) {row.scrollLeft -= area.left - tab.left}
-      else if (tab.right > area.right - 32) {row.scrollLeft += tab.right - area.right + 32}
-    }
-    const observer = new ResizeObserver(reveal)
+    if (!row) {return}
+    const measure = () => setWidth(row.clientWidth)
+    measure()
+    const observer = new ResizeObserver(measure)
     observer.observe(row)
-    observer.observe(target)
     return () => observer.disconnect()
-  }, [id, opened])
+  }, [])
   useEffect(() => {
     tabs = opened
     for (const key of names.keys()) {if (!opened.includes(key)) {names.delete(key)}}
@@ -168,25 +183,53 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
   }
   const byId = new Map(rows.map(row => [row.id, row]))
   if (current) {byId.set(current.id, current)}
+  for (const key of opened) {
+    const row = byId.get(key)
+    if (row) {names.set(key, row.title)}
+  }
+  const keys = opened.filter(key => names.has(key) || bound?.has(key))
+  // A2: each minimum includes the following 2px gap. Reserve the 28px
+  // plus and only budget for the more button when tabs would overflow.
+  const free = width - 28 - (id ? 148 - 96 : 0)
+  const limit = free >= keys.length * 98 ? keys.length : Math.max(1, Math.floor((free - 92) / 98))
+  const visible = keys.slice(0, limit)
+  if (id && !visible.includes(id)) {visible[limit - 1] = id}
+  const hidden = keys.filter(key => !visible.includes(key))
+  if (menu && !hidden.length) {setMenu(null)}
+  useEffect(() => {
+    function switchTab(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) ||
+        event.altKey || event.shiftKey || !/^Digit[1-9]$/.test(event.code) || document.querySelector('.scrim')) {return}
+      const key = opened[Number(event.code.at(-1)) - 1]
+      if (key) {event.preventDefault(); setMenu(null); openChat(key)}
+    }
+    document.addEventListener('keydown', switchTab)
+    return () => document.removeEventListener('keydown', switchTab)
+  }, [opened])
   return <Titlebar><div ref={strip} className="kb-tabs" role="tablist" aria-label="Open chats">
-    {opened.map(key => {
+    {visible.map(key => {
       const row = byId.get(key)
-      if (row) {names.set(key, row.title)}
-      const title = row?.title ?? names.get(key) ?? (bound?.has(key) ? 'Chat' : undefined)
-      if (!title) {return null}
-      return <button type="button" className="kb-tab" role="tab" key={key} aria-selected={id === key} onClick={() => openChat(key)}
+      const title = names.get(key) ?? 'Chat'
+      return <div className="kb-tab" role="tab" key={key} title={title} aria-label={title} aria-selected={id === key}
+        tabIndex={0} onClick={() => openChat(key)} onKeyDown={e => {
+          if (e.target !== e.currentTarget) {return}
+          if (e.key === 'Enter' || e.key === ' ') {e.preventDefault(); openChat(key)}
+          if (e.key === 'Delete') {e.preventDefault(); close(key)}
+        }}
         onAuxClick={e => { if (e.button === 1) {close(key)} }}>
         {title.startsWith('Branch of ') && <Icon name="git-branch" className="br" />}
-        {row?.state === 'answering' && <i className="wait" />}<span>{title}</span>
-        <span className="x" role="button" aria-label={'Close ' + title} tabIndex={0}
-          onClick={e => { e.stopPropagation(); close(key) }}
-          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); e.preventDefault(); close(key) } }}>
+        {row?.state === 'answering' && <i className="wait" />}<span className="t">{title}</span>
+        <button type="button" className="x" aria-label={'Close ' + title} onClick={e => { e.stopPropagation(); close(key) }}>
           <Icon name="x" />
-        </span>
-      </button>
+        </button>
+      </div>
     })}
+    {!!hidden.length && <button type="button" className="t54-more" aria-haspopup="menu" aria-expanded={!!menu}
+      aria-label={hidden.length + ' more tabs'} onClick={e => setMenu(menu ? null : e.currentTarget)}>
+      {hidden.length} more<Icon name="chevron-down" />
+    </button>}
     <button type="button" className="ib sm" data-tip="New chat" data-tip-pos="below" aria-label="New chat" onClick={() => go('chats')}><Icon name="plus" /></button>
-  </div></Titlebar>
+  </div>{menu && <MoreTabs anchor={menu} hidden={hidden} close={() => setMenu(null)} />}</Titlebar>
 }
 
 function status(entry: Entry, active: boolean) {

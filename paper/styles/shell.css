@@ -6,31 +6,30 @@
 .kb-app[data-side=closed] { --side-cur: 0px; }
 .kb-app[data-aside=open] { --aside-cur: var(--aside-w); }
 
-.kb-titlebar { position: relative; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 0 10px 0 16px; }
+.kb-titlebar { position: relative; z-index: 6; display: flex; align-items: center; gap: 2px; padding: 0 10px 0 16px; }
 .kb-lights { display: flex; gap: 8px; margin-right: 12px; }
 .kb-lights i { width: 12px; height: 12px; border-radius: 50%; background: color-mix(in oklab, var(--kb-text) 16%, transparent); }
 .kb-titlebar__mid { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; height: 100%;
-  padding-left: max(0px, calc(var(--kb-rail-w) + var(--side-cur) - 118px)); transition: padding-left var(--spring); }
-.kb-titlebar__right { display: flex; align-items: center; gap: 6px; }
-.kb-tab { height: 30px; max-width: 240px; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; flex: none;
+  padding-left: 6px; overflow: hidden; }
+.kb-titlebar__right { display: flex; align-items: center; gap: 2px; }
+.kb-tabs { flex: 1; }
+.kb-tab { height: 30px; max-width: 220px; min-width: 96px; display: flex; align-items: center; gap: 6px; padding: 0 4px 0 11px; flex: 0 1 220px;
   border-radius: calc(10px * var(--sqk)); corner-shape: squircle; color: var(--kb-muted); font-size: 12.5px; font-weight: 540;
   transition: background-color 140ms, color 140ms; }
-.kb-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-tab span.t { overflow: hidden; white-space: nowrap; flex: 1; text-overflow: clip; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent); }
 .kb-tab:hover { background: var(--kb-hover); color: var(--kb-text); }
-.kb-tab[aria-selected=true] { background: var(--kb-bg); color: var(--kb-text); box-shadow: var(--edge-sheet); }
+.kb-tab[aria-selected=true] { flex-shrink: .35; min-width: 148px; background: var(--kb-bg); color: var(--kb-text); box-shadow: var(--edge-sheet); }
+.kb-tab:not(:hover, [aria-selected=true]) .x { display: none; }
 .kb-tab .x { --is: 13px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; opacity: 0; transition: opacity 120ms; }
 .kb-tab:hover .x, .kb-tab[aria-selected=true] .x { opacity: .7; }
 .kb-tab .x:hover { background: var(--kb-hover); opacity: 1; }
 .kb-tab .br { --is: 13px; color: var(--kb-muted); }
 .kb-tab .wait { width: 7px; height: 7px; border-radius: 50%; background: var(--kb-warn); flex: none; }
-.kb-recpill { height: 30px; display: inline-flex; align-items: center; border-radius: 999px; background: var(--kb-raise); font-size: 12.5px; }
-.kb-recpill > * { height: 100%; display: inline-flex; align-items: center; gap: 7px; padding: 0 11px; border-radius: 999px; --is: 14px; }
-.kb-recpill > *:hover { background: var(--kb-hover); }
-.kb-recpill .sep { width: 1px; height: 14px; padding: 0; background: var(--kb-line-strong); border-radius: 0; }
+.t54-more { height: 30px; padding: 0 9px; display: inline-flex; align-items: center; gap: 4px; border-radius: 10px; color: var(--kb-muted); font-size: 12.5px; font-weight: 560; flex: none; --is: 13px; }
+.t54-more:hover { background: var(--kb-hover); color: var(--kb-text); }
+.t54-tab-list { max-height: min(440px, 80vh); overflow-y: auto; overscroll-behavior: contain; }
+.t54-tab-list .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .kb-recdot { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-rec); flex: none; }
-[data-motion=full] .kb-recdot { }
-.kb-recpill[data-paused=true] .kb-recdot { background: var(--kb-muted); animation: none; }
-@keyframes rec { 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--kb-rec) 18%, transparent); } }
 
 .kb-body { display: grid; grid-template-columns: var(--kb-rail-w) var(--side-cur) minmax(0, 1fr) var(--aside-cur); min-height: 0;
   transition: grid-template-columns var(--spring); }
@@ -141,39 +140,13 @@
 .ref .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; }
 .ref .m { color: var(--kb-muted); flex: none; }
 :root { interpolate-size: allow-keywords; }
-.kb-titlebar__right { gap: 8px; }
-.kb-find { height: 30px; width: 236px; display: inline-flex; align-items: center; gap: 8px; padding: 0 6px 0 11px; border-radius: 999px; flex: none;
-  background: var(--kb-bg); color: var(--kb-muted); box-shadow: var(--edge-line); font-size: 12.5px; --is: 15px; transition: box-shadow 140ms, color 140ms, width 140ms var(--ease); }
-.kb-find span { flex: 1; text-align: left; }
-.kb-find kbd { background: var(--kb-raise); }
-.kb-find:hover { color: var(--kb-text); box-shadow: var(--edge-ink); }
-@media (max-width: 1240px) { .kb-find { width: 170px; } }
 
-/* record: idle split pill (flat dots that wake on hover) → live ink pill with a dot-matrix meter */
-.kb-rec { display: inline-flex; align-items: center; height: 30px; border-radius: 999px; flex: none; box-shadow: var(--edge-line); background: var(--kb-bg);
-  transition: background-color 140ms, box-shadow 140ms, width 140ms var(--ease); width: auto; overflow: hidden; }
-.kb-rec[data-state=idle]:hover { box-shadow: var(--edge-ink); }
-.rec-go { height: 100%; display: inline-flex; align-items: center; gap: 8px; padding: 0 10px 0 11px; font-size: 12.5px; font-weight: 620; color: var(--kb-text); }
-.rec-opt { height: 100%; max-width: 168px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px 0 10px; color: var(--kb-muted-strong); font-size: 12px; font-weight: 560; --is: 12px; box-shadow: inset 1px 0 0 var(--kb-line); }
-.rec-opt .t, .rec-to .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.rec-opt .i, .rec-to .i { flex: none; opacity: .7; }
-.rec-to { max-width: 132px; height: 22px; display: inline-flex; align-items: center; gap: 3px; padding: 0 6px 0 8px; border-radius: 99px; color: color-mix(in oklab, var(--kb-on-fill) 78%, transparent); font-size: 12px; font-weight: 560; --is: 11px; box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--kb-on-fill) 22%, transparent); }
-.rec-to:hover { color: var(--kb-on-fill); background: color-mix(in oklab, var(--kb-on-fill) 14%, transparent); }
-.rec-opt:hover { color: var(--kb-text); background: var(--kb-hover); }
-.rec-wave { position: relative; display: inline-flex; align-items: center; gap: 2px; height: 14px; padding-left: 11px; }
-.rec-wave::before { content: ''; position: absolute; left: 0; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--kb-rec); }
-.rec-wave i { width: 3px; height: 3px; border-radius: 3px; background: var(--kb-muted); transition: height 140ms var(--ease), background-color 140ms; }
-.kb-rec[data-state=on], .kb-rec[data-state=paused] { background: var(--kb-fill); color: var(--kb-on-fill); box-shadow: none; }
-.rec-live { display: inline-flex; align-items: center; gap: 8px; height: 100%; padding: 0 4px 0 11px; }
-.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-rec); flex: none; }
-[data-motion=full] .kb-rec[data-state=on] .rec-dot { animation: rec 1.6s ease-in-out infinite; }
-.kb-rec[data-state=paused] .rec-dot { background: color-mix(in oklab, var(--kb-on-fill) 45%, transparent); }
-@keyframes rec { 50% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--kb-rec) 30%, transparent); } }
-.rec-meter { width: 65px; height: 20px; color: var(--kb-on-fill); display: block; }
-.rec-clock { font-size: 12.5px; font-weight: 640; min-width: 38px; }
-.rec-ib { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 99px; --is: 13px; color: inherit; }
-.rec-ib:hover { background: color-mix(in oklab, var(--kb-on-fill) 16%, transparent); }
-.rec-stop .i { fill: currentColor; }
+/* A3 · Recording */
+.kb-rec { display: inline-flex; align-items: center; flex: none; }
+.t54-rec { height: 30px; padding: 0 4px 0 11px; display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--kb-line-strong); font-size: 12.5px; font-weight: 600; flex: none; }
+.t54-rec .kb-recdot { width: 8px; height: 8px; }
+.t54-rec .ib { width: 24px; height: 24px; --is: 13px; border-radius: 99px; }
+.kb-rec[data-state=paused] .kb-recdot { background: var(--kb-muted); }
 .pop.recw { width: 330px; }
 .recp__row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; --is: 16px; }
 .recp__row > .i:first-child { color: var(--kb-muted-strong); }

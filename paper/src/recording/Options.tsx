@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api, get, Icon, invalidate, Popover, report, send, useData } from '../core';
 import type { KbFolder, KbSpeechSettings } from '../types';
-import { recording } from '../reference/rec';
+import { recordingOptions } from '../reference/rec';
 import { ic } from '../reference/core';
 import { getDevices, setDevices } from '../settings/device';
 import { useFolders } from '../materials/catalog';
@@ -23,11 +23,11 @@ export default function Options({phase,current,anchor,start,choose,close}:Props)
   const [micro,setMicro]=useState<HTMLElement|null>(null);
   const [tail]=useState(()=>document.createElement('div'));
   const folders=items.some(f=>f.id===current.id)?items:[current,...items];
-  const html=recording(phase,0,folders,{
+  const html=recordingOptions(phase,folders,{
     folder:current.id,system:!!devices?.systemAudio,
     mic:mics?.find(m=>m.deviceId===devices?.mic)?.label || 'Default microphone',
     lang:settings?.languages.join(', ')||'Auto',
-  }).recpHTML();
+  });
   useLayoutEffect(()=>{
     const node=host.current;
     if(!node){return;}
