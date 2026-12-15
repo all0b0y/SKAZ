@@ -36,14 +36,25 @@ function Clock({ started }: { started: number }) {
   return <span ref={time} className="th__time tnum" />
 }
 
-function LiveLine({ step, agent, sending, started }: {
-  step?: string; agent?: string; sending?: boolean; started: number
+function useStartStatus(active: boolean, started: number, answered?: () => boolean) {
+  const [status, setStatus] = useState<'starting' | 'slow' | 'writing'>('starting')
+  useClockTick(active && status !== 'writing', now => {
+    if (answered?.()) {setStatus('writing')}
+    else if (now - started >= 10_000) {setStatus('slow')}
+  })
+  return status
+}
+
+function LiveLine({ step, agent, sending, started, status }: {
+  step?: string; agent?: string; sending?: boolean; started: number; status: ReturnType<typeof useStartStatus>
 }) {
   const label = useStepLabel(step)
+  const text = status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
+    sending ? 'Sending' : agent ? 'Starting ' + agent : 'Starting'
   return <>
     <WorkMark />
-    <span className="th__label">{label ?? (sending ? 'Sending' : agent ? 'Starting ' + agent : 'Starting')}</span>
-    {!sending && <><span className="dot-sep">·</span><Clock started={started} /></>}
+    <span className="th__label">{label ?? text}</span>
+    {(!sending || status === 'slow') && <><span className="dot-sep">·</span><Clock started={started} /></>}
   </>
 }
 
@@ -71,18 +82,22 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   return rows
 }
 
-export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending }: {
+export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, answered, onStop }: {
+  onStop?: () => void
+  answered?: () => boolean
   started: number; live: boolean; stopped?: boolean; steps: Array<Step>; durationMs?: number | null; children?: ReactNode; waiting?: boolean; agent?: string; sending?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const running = steps.find(step => step.state === 'run') ?? steps.at(-1)
+  const starting = live && !waiting && !running
+  const status = useStartStatus(starting, started, answered)
   const failed = steps.filter(step => step.state === 'error').length
   if (!live && !stopped && !steps.length && (durationMs === null || durationMs === undefined) && !children) {return null}
   return <div className="th" data-open={open} data-state={live ? 'run' : 'done'}>
     <button type="button" className="th__sum w54" onClick={() => {if (steps.length) {setOpen(!open)}}} aria-expanded={steps.length ? open : undefined}>
       {live && waiting ? <>
         <WorkMark waiting /><span className="th__label">Waiting for your answer</span>
-      </> : live ? <LiveLine started={started} step={running?.label} agent={agent} sending={sending} /> : <>
+      </> : live ? <LiveLine started={started} step={running?.label} agent={agent} sending={sending} status={status} /> : <>
         <span className="th__mark"><Icon name={stopped ? 'square' : failed ? 'x' : 'check'} /></span>
         <span className="th__label">{typeof durationMs === 'number' ? (stopped ? 'Stopped after ' : 'Worked for ') + duration(durationMs) : stopped ? 'Stopped' : 'Work'}</span>
         {!!steps.length && <><span className="dot-sep">·</span><span className="th__time tnum">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
@@ -90,6 +105,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
       </>}
       {!!steps.length && <Icon name="chevron-down" className="chev" />}
     </button>
+    {starting && status === 'slow' && onStop && <button type="button" className="btn ghost sm" onClick={onStop}>Stop</button>}
     {children}
     <div className="th__fold"><div>{open && <ol className="calls">{steps.map((step, index) => <Fragment key={index}>
       <li className="call" data-state={step.state}>
@@ -140,12 +156,13 @@ function Question({ message, edit, branch }: { message: BbChatMessage; edit?: ()
 }
 
 type TurnProps = {
+  onStop?: () => void
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp
   turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; branch: (messageId: string) => void; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, live, frozen, waiting, decisions, branch, edit, retry, questions, followUp }: TurnProps) {
+export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, live, frozen, waiting, decisions, branch, edit, retry, questions, followUp, onStop }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
@@ -170,7 +187,8 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
     {question && <Question message={question} edit={edit} branch={!last && writable ? () => branch(question.id) : undefined} />}
     <div className="msg msg--asst" data-message-id={answer?.id}>
       <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped} durationMs={answer?.work_duration_ms} steps={steps}
-        waiting={last && !!live && !stopped && waiting}>
+        waiting={last && !!live && !stopped && waiting} onStop={onStop}
+        answered={() => !!live?.hasText(answer?.bbAssistant?.turnId) || !!answer?.parts.some(part => part.type === 'text' && !!part.text)}>
         {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions} onDecision={() => live?.waitForResume(engine)} />}
       </Trace>
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
@@ -192,7 +210,7 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
 
 export type Pending = { text: string; begin: number; started: number; shownMs?: number; previous?: string; agent?: string; sending?: boolean }
 
-export function PendingTurn({ pending, frozen }: { pending: Pending; frozen?: boolean }) {
+export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; frozen?: boolean; onStop: () => void }) {
   useLayoutEffect(() => {
     const frame = requestAnimationFrame(() => {
       if (pending.shownMs !== undefined || isPageHidden()) {return}
@@ -203,6 +221,6 @@ export function PendingTurn({ pending, frozen }: { pending: Pending; frozen?: bo
   }, [pending])
   return <article className="turn is-last is-live">
     <div className="msg msg--user"><p className="q">{pending.text}</p></div>
-    <div className="msg msg--asst"><Trace started={pending.started} agent={pending.agent} sending={pending.sending} live={!frozen} stopped={frozen} steps={[]} /></div>
+    <div className="msg msg--asst"><Trace started={pending.started} agent={pending.agent} sending={pending.sending} live={!frozen} stopped={frozen} steps={[]} onStop={onStop} /></div>
   </article>
 }

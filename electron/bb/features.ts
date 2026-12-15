@@ -54,6 +54,7 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
     } finally { changing.delete(request.chatId); }
   }
   registerBbIpc(expectedId, {
+    warmup: async () => { await bootstrap.getSession()?.client.warmup?.(); },
     watch: events.watch,
     exportItems: createBbBatchExport({ backend, bootstrap, dispatch: (request) => chats.snapshotForContent(request), consumeTarget }),
     status: () => bootstrap.getStatus(), chat,

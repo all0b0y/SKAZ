@@ -9,8 +9,10 @@ export type PaperChatListener = (chatId: string, text?: BbLiveAssistantText, cha
 export type PaperQuestion = Omit<KbQuestionPart, 'engine'> & { messageId: string };
 
 export type Timing = { metric: string; ms: number };
+export type WorkTiming = Timing & { at: number };
 export type Preference = 'atLogin' | 'onTop';
 export interface PaperDesktop {
+  warmup(): Promise<void>;
   copyText(text:string):Promise<void>;
   onSession(ready:()=>void):()=>void;
   onHidden(change:(hidden:boolean)=>void):()=>void;
@@ -18,4 +20,5 @@ export interface PaperDesktop {
   setPreference(name: Preference | 'glass', enabled: boolean): Promise<boolean>;
   openProject(): Promise<void>;
   timings(items: Array<Timing>): void;
+  readTimings(): Promise<Array<WorkTiming> | null>;
 }

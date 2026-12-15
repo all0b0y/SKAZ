@@ -144,6 +144,7 @@
 .w54-dial i { grid-area: 1 / 1; width: 1.5px; height: 5px; margin-bottom: 5px; border-radius: 1px; background: var(--kb-accent); transform-origin: 50% 100%; transform: rotate(calc(var(--s, 0) * 6deg)); }
 .w54-dial.sm { width: 16px; height: 16px; } .w54-dial.sm::before { width: 11px; height: 11px; } .w54-dial.sm i { height: 4px; margin-bottom: 4px; }
 .th__sum.w54 { max-width: 100%; }
+.th__sum.w54 + .btn.ghost.sm { margin-inline-start: 8px; }
 .th__sum.w54 .th__label { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w54-wait { width: 22px; height: 22px; display: grid; place-items: center; flex: none; } .w54-wait i { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-accent); }
 .w54-wait.sm { width: 16px; height: 16px; }

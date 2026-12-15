@@ -38,6 +38,12 @@ const pendingTitle = (chatId: string) => `SKAZ pending ${chatId}`;
 const reservation = (requestId: string) => `[SKAZ reserved request: ${requestId}]`;
 const receipt = (requestId: string) => `SKAZ transport receipt ${requestId}`;
 
+function hold(request: BbChatSend) {
+  const input: Array<ChatSdkPrompt> = [{ type: 'text', text: reservation(request.requestId) }];
+  return { input, sendAt: Date.now() + HOLD_MS, permissionMode: PERMISSION_MODE,
+    model: request.model ?? undefined, reasoningLevel: request.reasoning ?? undefined };
+}
+
 export function hasReceipt(input: unknown, requestId: string): boolean {
   return Array.isArray(input) && input.some((entry: unknown) => entry !== null && typeof entry === 'object'
     && 'type' in entry && entry.type === 'text' && 'visibility' in entry && entry.visibility === 'agent-only'
@@ -67,8 +73,20 @@ function queueText(item: ChatSdkQueueItem): string {
   return item.content.flatMap((part) => part.type === 'text' && part.visibility !== 'agent-only' && typeof part.text === 'string'
     ? [part.text] : []).join('\n');
 }
-function findQueue(items: Array<ChatSdkQueueItem>, requestId: string): ChatSdkQueueItem | undefined {
-  return items.find((item) => queueText(item) === reservation(requestId));
+// BB includes the owning thread in both send receipts and queue listings.
+// A visible or already released row must never be replaced by a reservation.
+function heldByThread(item: ChatSdkQueueItem, threadId: string): boolean {
+  return 'threadId' in item && item.threadId === threadId && !!item.id && Number.isFinite(item.updatedAt)
+    && typeof item.sendAt === 'number' && item.sendAt > Date.now() + HOLD_MS / 2;
+}
+function ownsReservation(item: ChatSdkQueueItem, threadId: string, requestId: string): boolean {
+  return heldByThread(item, threadId) && item.content.length === 1 && queueText(item) === reservation(requestId);
+}
+async function requestedWithReceipt(threads: BbChatSdk['threads'], threadId: string, requestId: string) {
+  // turn/input/accepted only carries a native clientRequestId, not the SKAZ receipt.
+  const events = await threads.events.list({ threadId, order: 'desc', limit: 100, types: ['client/turn/requested'] });
+  return events.some(({ type, threadId: owner, data }) => owner === threadId && type === 'client/turn/requested'
+    && data !== null && typeof data === 'object' && 'input' in data && hasReceipt(data.input, requestId));
 }
 function digest(request: BbChatSend): string {
   const { chatId, input, context, providerId, model, reasoning, scope, mode, searchRules } = request;
@@ -218,49 +236,57 @@ export function createBbChatService(options: BbChatServiceOptions) {
     } catch { /* The previous read limit continues to apply if the backend is unavailable. */ }
   }
 
-  async function reserve(request: BbChatSend, conn: BbChatSession, row: ChatSendRecord, bound: BbChatBinding | null, plannedProvider: BbChatProvider) {
+  async function reserveThread(request: BbChatSend, conn: BbChatSession, row: ChatSendRecord, provider: BbChatProvider) {
     const threads = conn.client.threads;
-    if (bound) {
-      if (request.providerId && request.providerId !== bound.provider_id) { fail('BB_PROVIDER_FIXED', 'Start a new chat to use a different agent.'); }
-      checkBinding(bound, conn);
-      row.threadId = bound.thread_id;
-    }
+    if (row.threadId) { return { thread: await threads.get({ threadId: row.threadId }), fresh: false }; }
+    let thread: ChatSdkThread | undefined;
     if (row.phase === 'reserve') {
       checkCurrent(conn);
       row.phase = 'reserving';
       outbox.save(row);
-      const task: Array<ChatSdkPrompt> = [{ type: 'text', text: reservation(row.requestId) }];
-      const execution = { permissionMode: PERMISSION_MODE, model: request.model ?? undefined, reasoningLevel: request.reasoning ?? undefined };
       try {
-        if (row.threadId) {
-          const reply = await threads.send({ ...execution, threadId: row.threadId, input: task, mode: 'queue-if-active', sendAt: Date.now() + HOLD_MS });
-          row.queuedId = reply.delivery === 'queued' ? reply.queuedMessage?.id ?? null : null;
-        } else {
-          const thread = await threads.spawn({ ...execution, projectId: conn.projectId, providerId: plannedProvider,
-            input: task, title: pendingTitle(row.chatId), visibility: 'hidden', sendAt: Date.now() + HOLD_MS,
-            environment: { type: 'host', hostId: conn.hostId, workspace: { type: 'unmanaged', path: conn.workspace } } });
-          if (thread.providerId !== plannedProvider || thread.projectId !== conn.projectId) {
-            fail('BB_PROVIDER_MISMATCH', 'The chat engine reported a different agent.');
-          }
-          row.threadId = thread.id;
-        }
-        outbox.save(row);
+        thread = await threads.spawn({ ...hold(request), projectId: conn.projectId, providerId: provider,
+          title: pendingTitle(row.chatId), visibility: 'hidden',
+          environment: { type: 'host', hostId: conn.hostId, workspace: { type: 'unmanaged', path: conn.workspace } } });
       } catch (error) { if (error instanceof BbChatError) { throw error; } }
     }
-    if (!row.threadId) {
-      const found = await reservedThread(conn, row.chatId);
-      if (!found) { return null; }
-      if (found.providerId !== plannedProvider) { fail('BB_PROVIDER_MISMATCH', 'The chat engine reported a different agent.'); }
-      row.threadId = found.id;
+    // A missing response can only be reconciled, never retried by spawning again.
+    const fresh = !!thread;
+    thread ??= await reservedThread(conn, row.chatId);
+    if (!thread) { return null; }
+    if (!thread.id || thread.providerId !== provider || thread.projectId !== conn.projectId) {
+      fail('BB_PROVIDER_MISMATCH', 'The chat engine reported a different agent.');
+    }
+    row.threadId = thread.id;
+    outbox.save(row);
+    return { thread, fresh };
+  }
+
+  async function reserveInput(request: BbChatSend, conn: BbChatSession, row: ChatSendRecord, threadId: string) {
+    const threads = conn.client.threads;
+    let held: ChatSdkQueueItem | undefined;
+    // A new thread already holds its initial input. Only an existing chat
+    // needs a separate reservation. A retry always looks up the original.
+    if (row.phase === 'reserve') {
+      row.phase = 'reserving';
       outbox.save(row);
+      try {
+        const reply = await threads.send({ ...hold(request), threadId, mode: 'queue-if-active' });
+        if (reply.delivery === 'queued' && reply.queuedMessage && ownsReservation(reply.queuedMessage, threadId, row.requestId)) {
+          held = reply.queuedMessage;
+        }
+      } catch (error) { if (error instanceof BbChatError) { throw error; } }
     }
-    if (!row.queuedId) {
-      row.queuedId = findQueue(await threads.queuedMessages.list({ threadId: row.threadId }), row.requestId)?.id ?? null;
-      if (!row.queuedId) { return null; }
+    if (!held) {
+      const queue = await threads.queuedMessages.list({ threadId });
+      held = queue.find(item => ownsReservation(item, threadId, row.requestId));
+      if (row.queuedId && held?.id !== row.queuedId) { return null; }
     }
+    if (!held) { return null; }
+    row.queuedId = held.id;
     row.phase = 'reserved';
     outbox.save(row);
-    return row.threadId;
+    return held;
   }
 
   function send(request: BbChatSend, fingerprint: string): Promise<BbChatResponse> {
@@ -326,8 +352,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
       checkThread(bound, await threads.get({ threadId }));
       checkCurrent(conn);
       if (row.phase === 'sending') {
-        const events = await threads.events.list({ threadId, order: 'desc', limit: 100, types: ['client/turn/requested', 'turn/input/accepted'] });
-        if (!events.some(({ data, threadId: owner }) => owner === threadId && data && typeof data === 'object' && 'input' in data && hasReceipt(data.input, request.requestId))) {
+        if (!await requestedWithReceipt(threads, threadId, request.requestId)) {
           return result(row, 'uncertain');
         }
         row.phase = 'sent';
@@ -354,62 +379,93 @@ export function createBbChatService(options: BbChatServiceOptions) {
       if (row.phase === 'sent') { await confirmDispatch(conn, bound, request.requestId); }
       return result(row, row.phase);
     }
-    if (row.phase === 'sending') {
-      if (!row.threadId || !row.queuedId || !bound) { return result(row, 'uncertain'); }
-      checkThread(bound, await threads.get({ threadId: row.threadId }));
-      const item = (await threads.queuedMessages.list({ threadId: row.threadId })).find(({ id }) => id === row.queuedId);
-      if (item?.sendAt === null && hasReceipt(item.content, request.requestId)) {
-        row.phase = 'queued';
-        outbox.save(row);
-        return result(row, 'queued');
-      }
-      const events = await threads.events.list({ threadId: row.threadId, order: 'desc', limit: 100, types: ['client/turn/requested'] });
-      const accepted = events.some(({ type, data }) => type === 'client/turn/requested' && data && typeof data === 'object'
-        && 'input' in data && hasReceipt(data.input, request.requestId));
-      if (accepted) {
-        row.phase = 'sent';
-        outbox.save(row);
-        return result(row, 'sent');
-      }
-      // A still-held row can be released by CAS. A missing row is ambiguous until the event appears.
-      if (!item || !hiddenReservation(item)) { return result(row, 'uncertain'); }
+    if (row.phase === 'sending' && (!row.threadId || !row.queuedId || !bound)) { return result(row, 'uncertain'); }
+    if (bound) {
+      if (request.providerId && request.providerId !== bound.provider_id) { fail('BB_PROVIDER_FIXED', 'Start a new chat to use a different agent.'); }
+      if (row.threadId && row.threadId !== bound.thread_id) { fail('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.'); }
+      row.threadId = bound.thread_id;
     }
-    const threadId = row.phase === 'reserved' || row.phase === 'sending' ? row.threadId : await reserve(request, conn, row, bound, provider);
-    if (!threadId || !row.queuedId) { return result(row, 'uncertain'); }
-    const thread = await threads.get({ threadId });
+    const reserved = await reserveThread(request, conn, row, provider);
+    if (!reserved || !row.threadId) { return result(row, 'uncertain'); }
+    const { thread, fresh } = reserved;
+    const threadId = row.threadId;
     checkThread({ thread_id: threadId, project_id: conn.projectId, provider_id: provider }, thread);
     checkCurrent(conn);
     if (!row.libraryId) {
       row.libraryId = conn.libraryId;
       outbox.save(row);
     }
-    if (!bound) {
-      const selectedScope = scope ?? fail('BB_SCOPE_REQUIRED', 'Choose what this chat can read.');
-      bound = await bindings.bind({ chat_id: row.chatId, thread_id: threadId, project_id: conn.projectId, host_id: conn.hostId,
-        provider_id: provider, scope: selectedScope, title: adoption?.title ?? titleFrom(request.input.text),
-        model: request.model ?? undefined, search_rules: request.searchRules, expected_library_id: conn.libraryId });
-      checkBinding(bound, conn);
+    let held: ChatSdkQueueItem | undefined;
+    if (row.phase === 'sending') {
+      held = (await threads.queuedMessages.list({ threadId })).find(item =>
+        item.id === row.queuedId && 'threadId' in item && item.threadId === threadId);
+      if (held?.sendAt === null && hasReceipt(held.content, request.requestId)) {
+        row.phase = 'queued';
+        outbox.save(row);
+        return result(row, 'queued');
+      }
+      if (await requestedWithReceipt(threads, threadId, request.requestId)) {
+        row.phase = 'sent';
+        outbox.save(row);
+        if (request.mode === 'steer' && bound) { await confirmDispatch(conn, bound, request.requestId); }
+        return result(row, 'sent');
+      }
+      // A still-held row can be released by CAS. A missing row is ambiguous until the event appears.
+      if (!held) { return result(row, 'uncertain'); }
+      // Steering first replaces the placeholder, then explicitly sends it.
+      // Recover that intermediate state only for our own still-held receipt.
+      const preparedSteer = request.mode === 'steer' && heldByThread(held, threadId) && hasReceipt(held.content, request.requestId);
+      if (!preparedSteer && !ownsReservation(held, threadId, row.requestId)) { return result(row, 'uncertain'); }
+      checkCurrent(conn);
     }
-    checkThread(bound, thread);
-    const began = performance.now();
-    const prepared = await bindings.compose?.(bound, request);
-    const target = { threadId, queuedMessageId: row.queuedId };
-    const item = (await threads.queuedMessages.list({ threadId })).find((entry) => entry.id === target.queuedMessageId);
-    if (!item) { return result(row, 'uncertain'); }
-    await bindings.authorize(bound);
+
+    // The native thread is verified. Preparing a scoped prompt depends on its
+    // binding, not on the BB queue round trip. Keep both jobs inside exclusive()
+    // even on failure so a retry cannot race an unfinished outbox write.
+    const slot = held ?? reserveInput(request, conn, row, threadId);
+    const prepare = async (existing: BbChatBinding | null) => {
+      let binding = existing;
+      if (!binding) {
+        // Adoption consumes a visible shell. A recovered thread may only
+        // match by title. Both need proof of the exact held request first.
+        if ((adoption || !fresh) && !await slot) { return null; }
+        checkCurrent(conn);
+        const selectedScope = scope ?? fail('BB_SCOPE_REQUIRED', 'Choose what this chat can read.');
+        binding = await bindings.bind({ chat_id: row.chatId, thread_id: threadId, project_id: conn.projectId, host_id: conn.hostId,
+          provider_id: provider, scope: selectedScope, title: adoption?.title ?? titleFrom(request.input.text),
+          model: request.model ?? undefined, search_rules: request.searchRules, expected_library_id: conn.libraryId });
+        checkBinding(binding, conn);
+      }
+      checkThread(binding, thread);
+      checkCurrent(conn);
+      const began = performance.now();
+      return { began, prepared: await bindings.compose?.(binding, request), binding };
+    };
+    const [queued, context] = await Promise.allSettled([slot, prepare(bound)]);
+    if (queued.status === 'rejected') { throw queued.reason; }
+    if (context.status === 'rejected') { throw context.reason; }
+    const item = queued.value;
+    if (!item || !context.value) { return result(row, 'uncertain'); }
+    const { began, prepared, binding } = context.value;
+    const target = { threadId, queuedMessageId: item.id };
+    checkCurrent(conn);
+    await bindings.authorize(binding);
     checkCurrent(conn);
     const input: Array<ChatSdkPrompt> = [
       { type: 'text', text: request.input.text.trim() ? request.input.text : 'Review the attached material.' },
       { type: 'text', text: receipt(request.requestId), visibility: 'agent-only' },
     ];
     if (prepared) {input.push({ type: 'text', text: prepared, visibility: 'agent-only' }); }
-    if (!request.chatId || adoption || thread.title === pendingTitle(row.chatId)) { await threads.update({ threadId, title: bound.title, visibility: 'visible' }); }
+    if (!request.chatId || adoption || thread.title === pendingTitle(row.chatId)) {
+      checkThread(binding, await threads.update({ threadId, title: binding.title, visibility: 'visible' }));
+    }
     checkCurrent(conn);
     row.phase = 'sending';
     outbox.save(row);
     try {
       if (request.mode === 'steer') {
         await threads.queuedMessages.update({ ...target, expectedUpdatedAt: item.updatedAt, input });
+        checkCurrent(conn);
         releasingChatInput(conn.client, threadId, began, false);
         const delivered = await threads.queuedMessages.send({ ...target, mode: 'steer' });
         row.phase = delivered.delivery;
@@ -420,9 +476,12 @@ export function createBbChatService(options: BbChatServiceOptions) {
         row.phase = 'queued';
       }
       outbox.save(row);
-      if (row.phase === 'sent') { await confirmDispatch(conn, bound, request.requestId); }
+      if (row.phase === 'sent') { await confirmDispatch(conn, binding, request.requestId); }
       return result(row, row.phase);
-    } catch { return result(row, 'uncertain'); }
+    } catch (error) {
+      if (error instanceof BbChatError) { throw error; }
+      return result(row, 'uncertain');
+    }
   }
 
   async function list(request: Extract<BbChatRequest, { op: 'list' }> & {limit?:number;offset?:number}): Promise<BbChatResponse> {

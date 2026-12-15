@@ -5,7 +5,7 @@ import { api, go, Icon, invalidate, mark, notifyResult, report, send, toast, use
 import type { PaperChatChange } from '../../../electron/paperContract'
 import { useTurnHandoff } from './activity'
 import Catalog from './catalog'
-import { chatPath, chatRequest, readConversation } from './model';
+import { chatPath, chatRequest, engineNames, readConversation } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import { LiveText } from './stream'
 import Thread from './thread'
@@ -14,6 +14,19 @@ import type { Pending } from './turn';
 import './style.css'
 
 let handoff: { id: string; pending: Pending } | undefined
+
+// Yield until the optimistic message gets a paint. Hidden windows can
+// suspend animation frames, so delivery never depends on a visible tab.
+function showSending() {
+  if (isPageHidden()) {return Promise.resolve()}
+  return new Promise<void>(resolve => {
+    const frame = requestAnimationFrame(() => {
+      window.clearTimeout(fallback)
+      window.setTimeout(resolve, 0)
+    })
+    const fallback = window.setTimeout(() => {cancelAnimationFrame(frame); resolve()}, 48)
+  })
+}
 
 function useUpdates(id: string | undefined, live: LiveText) {
   useEffect(() => {
@@ -136,7 +149,10 @@ function Session({ id, conversation, entry, error, reload }: {
   const submit = useCallback(async (draft: Draft) => {
     if (inflight.current) {throw new Error('Already sending a message.')}
     if (readOnly) {throw new Error('This chat is read-only.')}
-    const progress: Pending = { text: draft.input.text, begin: performance.now(), started: Date.now(), previous: currentLast.current }
+    const agent = draft.providerId === 'acp-hermes-agent' ? engineNames.hermes :
+      draft.providerId === 'acp-opencode' ? engineNames.opencode : engineNames.codex
+    const progress: Pending = { text: draft.input.text, begin: performance.now(), started: Date.now(),
+      previous: currentLast.current, agent, sending: true }
     const fingerprint = JSON.stringify(draft)
     const requestId = retained.current?.fingerprint === fingerprint ? retained.current.requestId : crypto.randomUUID()
     retained.current = { fingerprint, requestId }
@@ -144,6 +160,7 @@ function Session({ id, conversation, entry, error, reload }: {
     stopAfterSend.current = false
     if (!busy) { setPending(progress); live.reset() }
     try {
+      if (!busy) {await showSending()}
       const result = await chatRequest({ ...draft, op: 'send', chatId: id, requestId })
       if (result.kind !== 'sent') {throw new Error('The chat service did not accept the message.')}
       if (result.delivery === 'uncertain') {
@@ -156,9 +173,13 @@ function Session({ id, conversation, entry, error, reload }: {
       }
       // An idle send is also queued while BB drains the prepared input.
       // Keep the work line until the official snapshot confirms a turn.
+      const accepted = { ...progress, sending: false }
       if (stopAfterSend.current) {setPending(undefined)}
+      else if (!busy && mounted.current && id === result.chatId) {
+        setPending(previous => previous === progress ? accepted : previous)
+      }
       if (mounted.current && id !== result.chatId) {
-        if (!stopAfterSend.current) {handoff = { id: result.chatId, pending: progress }}
+        if (!stopAfterSend.current) {handoff = { id: result.chatId, pending: accepted }}
         go('chats', { c: result.chatId })
       }
       invalidate('chats')
@@ -183,7 +204,7 @@ function Session({ id, conversation, entry, error, reload }: {
       <Composer home chat={chat} busy={false} onSend={submit} onStop={handleStop} />
     </div>
     {pending && <div className="ch" data-head="shown">
-      <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} /></div></div>
+      <div className="ch-scroll"><div className="ch-col"><PendingTurn pending={pending} frozen={frozen} onStop={handleStop} /></div></div>
       <div className="ch-dock">
         <button type="button" className="btn line sm" disabled={frozen} onClick={handleStop}><Icon name="square" />{frozen ? 'Stopping…' : 'Stop'}</button>
       </div>

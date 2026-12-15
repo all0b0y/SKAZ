@@ -4,6 +4,7 @@
 
 export const CHANNELS = {
   paperTimings: 'paper:timings',
+  paperReadTimings: 'paper:read-timings',
   paperCopy: 'paper:copy',
   paperSession: 'paper:session-ready',
   paperHidden: 'paper:hidden',
@@ -14,6 +15,7 @@ export const CHANNELS = {
   bbWatch: 'bb:watch',
   bbChanged: 'bb:changed',
   bbStatus: 'bb:status',
+  bbWarmup: 'bb:warmup',
   bbChat: 'bb:chat',
   bbProvider: 'bb:provider',
   bbCapability: 'bb:capability',

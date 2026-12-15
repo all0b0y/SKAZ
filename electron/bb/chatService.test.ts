@@ -7,6 +7,7 @@ import { planMessage } from '../../frontend/src/api/bbPlan';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import { openBbChatOutbox } from './chatOutbox';
 import { createBbChatService } from './chatService';
+import { setChatTimingSink } from './chatWatch';
 import type { BbChatSdk, ChatSdkPrompt, ChatSdkQueueItem, ChatSdkThread } from './chatSdk';
 
 let closeLedger: (() => void) | undefined;
@@ -30,7 +31,7 @@ function setup(onRelease?: () => Promise<void>) {
     id: 'hidden-native-thread', projectId: 'project', providerId: 'acp-hermes-agent', title: null,
     status: 'pending', createdAt: 1, updatedAt: 1, pinnedAt: null,
   };
-  let queue: ChatSdkQueueItem | undefined;
+  let queue: (ChatSdkQueueItem & { threadId: string }) | undefined;
   let eventData: { input: Array<ChatSdkPrompt> } | undefined;
   let binding: BbChatBinding | null = null;
   const adoption: AdoptionFixture = { row: null };
@@ -43,7 +44,7 @@ function setup(onRelease?: () => Promise<void>) {
       expect(options.sendAt).toBeGreaterThan(Date.now());
       expect(options.visibility).toBe('hidden');
       expect(options.permissionMode).toBe('accept-edits');
-      queue = { id: 'row', content: options.input, sendAt: options.sendAt, updatedAt: 1, createdAt: 1 };
+      queue = { id: 'row', threadId: thread.id, content: options.input, sendAt: options.sendAt, updatedAt: 1, createdAt: 1 };
       thread.title = options.title;
       return thread;
     },
@@ -55,7 +56,7 @@ function setup(onRelease?: () => Promise<void>) {
     },
     async get() { return thread; },
     async update() { trace.push('visible'); return thread; },
-    events: { async list() { return eventData ? [{ type: 'client/turn/requested', data: eventData }] : []; } },
+    events: { async list() { return eventData ? [{ type: 'client/turn/requested', threadId: thread.id, data: eventData }] : []; } },
     queuedMessages: {
       send: unsupported, delete: unsupported,
       async list() { return queue ? [queue] : []; },
@@ -69,7 +70,8 @@ function setup(onRelease?: () => Promise<void>) {
           queue = undefined;
           throw new Error('Lost release reply');
         }
-        queue = { id: 'row', content: options.input, sendAt: options.sendAt ?? null, updatedAt: 2, createdAt: 1 };
+        queue = { id: options.queuedMessageId, threadId: thread.id, content: options.input,
+          sendAt: options.sendAt === undefined ? queue?.sendAt ?? null : options.sendAt, updatedAt: 2, createdAt: 1 };
         return queue;
       },
     },
@@ -105,7 +107,8 @@ function setup(onRelease?: () => Promise<void>) {
   };
   const request: BbChatSend = { op: 'send', requestId: randomUUID(), providerId: 'acp-hermes-agent', scope: { kind: 'all' }, context: {},
     input: { text: 'Check the material', mentions: [], quotes: [], attachments: [] } };
-  return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, binding: () => binding };
+  const setQueue = (item: ChatSdkQueueItem & { threadId: string }) => { queue = item; };
+  return { ...service, request, trace, receipts, scenarios, adoption, switchLibrary, threads, thread, bindings, setQueue, binding: () => binding };
 }
 
 it('starts the independent snapshot reads together and keeps the active pending state', async () => {
@@ -174,8 +177,12 @@ describe('BB plan steering', () => {
   it('keeps an idle plan edit on the ordinary held-message path', async () => {
     const { dispatch, change, threads, thread, receipts, request } = await activeTurn();
     thread.status = 'idle';
-    const held: ChatSdkQueueItem = { id: 'plan-edit', content: [], sendAt: null, updatedAt: 2, createdAt: 1 };
-    const send = vi.fn<BbChatSdk['threads']['send']>().mockResolvedValue({ delivery: 'queued', queuedMessage: held });
+    const held: ChatSdkQueueItem & { threadId: string } = { id: 'plan-edit', threadId: thread.id, content: [], sendAt: null, updatedAt: 2, createdAt: 1 };
+    const send = vi.fn<BbChatSdk['threads']['send']>(async ({ input, sendAt }) => {
+      held.content = input;
+      held.sendAt = sendAt ?? null;
+      return { delivery: 'queued', queuedMessage: held };
+    });
     threads.send = send;
     threads.queuedMessages.list = async () => [held];
     const update = vi.fn<BbChatSdk['threads']['queuedMessages']['update']>().mockResolvedValue(held);
@@ -477,10 +484,11 @@ describe('C5 trusted send', () => {
   });
 
   it('recovers a consumed queue row using the exact persisted native receipt', async () => {
-    const { dispatch, request, trace, scenarios } = setup();
+    const { dispatch, request, trace, scenarios, receipts } = setup();
     scenarios.loseRelease = true;
     expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'uncertain' });
     expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'sent' });
+    expect(receipts).toEqual([]);
     expect(trace.filter((item) => item === 'release')).toHaveLength(1);
   });
 
@@ -491,5 +499,209 @@ describe('C5 trusted send', () => {
     scenarios.loseBeforeRelease = false;
     expect(await dispatch(request)).toMatchObject({ kind: 'sent', delivery: 'queued' });
     expect(trace.filter((item) => item === 'reserve')).toHaveLength(1);
+  });
+});
+
+async function followUp() {
+  const service = setup();
+  const { dispatch, request, threads, thread, trace } = service;
+  const first = await dispatch(request);
+  if (first.kind !== 'sent') { throw new Error('Expected the initial reservation'); }
+  thread.title = 'Reading';
+  trace.length = 0;
+  const reserved = barrier();
+  const send = vi.fn<typeof threads.send>(async options => {
+    await reserved.wait;
+    const queuedMessage = { id: 'next', threadId: thread.id, content: options.input, sendAt: options.sendAt ?? null, updatedAt: 1, createdAt: 1 };
+    service.setQueue(queuedMessage);
+    return { delivery: 'queued', queuedMessage };
+  });
+  threads.send = send;
+  return { ...service, reserved, send, next: { ...request, chatId: first.chatId, requestId: randomUUID() } };
+}
+
+describe('parallel chat preparation', () => {
+  it('uses the spawn receipt, overlaps binding and queue lookup, and measures through release', async () => {
+    const { dispatch, request, bindings, threads, trace } = setup();
+    const queue = barrier();
+    const read = threads.queuedMessages.list;
+    const list = vi.fn<typeof read>(async options => { await queue.wait; return read(options); });
+    threads.queuedMessages.list = list;
+    const get = vi.spyOn(threads, 'get');
+    const compose = vi.fn<NonNullable<BbChatBindings['compose']>>().mockResolvedValue('Scoped notes');
+    bindings.compose = compose;
+    const times: Array<number> = [];
+    setChatTimingSink(rows => { for (const row of rows) { if (row.metric === 'P09') { times.push(row.ms); } } });
+    try {
+      const sending = dispatch(request);
+      try {
+        await vi.waitFor(() => expect(trace).toEqual(['reserve', 'bind']), { timeout: 500, interval: 5 });
+        expect(list).toHaveBeenCalledTimes(1);
+        expect(get).not.toHaveBeenCalled();
+      } finally { queue.release(); await sending; }
+      expect(await sending).toMatchObject({ kind: 'sent', delivery: 'queued' });
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(compose).toHaveBeenCalledTimes(1);
+      expect(trace).toEqual(['reserve', 'bind', 'grant', 'visible', 'release']);
+      expect(times).toHaveLength(1);
+      expect(times[0]).toBeLessThanOrEqual(300);
+    } finally { setChatTimingSink(); }
+  });
+
+  it('prepares an existing chat during its reservation and uses the returned CAS row once', async () => {
+    const { dispatch, next, threads, bindings, reserved, send, trace } = await followUp();
+    const list = vi.spyOn(threads.queuedMessages, 'list');
+    const update = vi.spyOn(threads.queuedMessages, 'update');
+    bindings.compose = async () => { trace.push('compose'); return 'Scoped notes'; };
+    const sending = dispatch(next);
+    try {
+      await vi.waitFor(() => expect(trace).toEqual(['compose']), { timeout: 500, interval: 5 });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(update).not.toHaveBeenCalled();
+    } finally { reserved.release(); await sending; }
+    expect(await sending).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(await dispatch(next)).toEqual(await sending);
+    expect(list).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      queuedMessageId: 'next', expectedUpdatedAt: 1, sendAt: null,
+      input: expect.arrayContaining([{ type: 'text', text: 'Scoped notes', visibility: 'agent-only' }]),
+    }));
+  });
+
+  it('joins failed context preparation with the in-flight reservation before allowing a retry', async () => {
+    const { dispatch, next, bindings, reserved, send, trace } = await followUp();
+    bindings.compose = async () => { throw new Error('Cannot prepare the current context'); };
+    const sending = dispatch(next);
+    try {
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1), { timeout: 500, interval: 5 });
+      expect(await dispatch({ op: 'archive', chatId: next.chatId })).toMatchObject({ code: 'BB_CHAT_BUSY' });
+    } finally { reserved.release(); await sending; }
+    expect(await sending).toMatchObject({ kind: 'error', retainRequestId: true });
+    expect(trace).toEqual([]);
+    bindings.compose = async () => 'Ready';
+    expect(await dispatch(next)).toMatchObject({ kind: 'sent', delivery: 'queued' });
+    expect(trace).toEqual(['grant', 'release']);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a different native project before composing context for an existing binding', async () => {
+    const { dispatch, next, thread, bindings, reserved, send } = await followUp();
+    reserved.release();
+    thread.projectId = 'another-project';
+    bindings.compose = vi.fn().mockResolvedValue('Scoped notes');
+    expect(await dispatch(next)).toMatchObject({ kind: 'error', code: 'BB_CHAT_MISMATCH' });
+    expect(send).not.toHaveBeenCalled();
+    expect(bindings.compose).not.toHaveBeenCalled();
+  });
+
+  it('leaves a pre-existing discussion unbound until its exact reservation is confirmed', async () => {
+    const { dispatch, request, adoption, threads, trace } = setup();
+    adoption.row = { chatId: 'discussion', title: 'Discussion', scope: { kind: 'all' } };
+    const original = threads.queuedMessages.list;
+    threads.queuedMessages.list = async () => [];
+    const send = { ...request, chatId: adoption.row.chatId };
+    expect(await dispatch(send)).toMatchObject({ delivery: 'uncertain' });
+    expect(trace).toEqual(['reserve']);
+    threads.queuedMessages.list = original;
+    expect(await dispatch(send)).toMatchObject({ delivery: 'queued' });
+    expect(trace).toEqual(['reserve', 'bind', 'grant', 'visible', 'release']);
+  });
+
+  it('does not grant access when the library changes while preparing a prompt', async () => {
+    const { dispatch, next, bindings, reserved, trace, switchLibrary } = await followUp();
+    bindings.compose = async () => { switchLibrary(); return 'Original notes'; };
+    reserved.release();
+    expect(await dispatch(next)).toMatchObject({ code: 'BB_LIBRARY_CHANGED' });
+    expect(trace).toEqual([]);
+  });
+
+  it('never releases a queue item replaced by a different request during recovery', async () => {
+    const { dispatch, request, scenarios, threads, trace } = setup();
+    scenarios.loseBeforeRelease = true;
+    expect(await dispatch(request)).toMatchObject({ delivery: 'uncertain' });
+    const old = (await threads.queuedMessages.list({ threadId: 'hidden-native-thread' }))[0];
+    if (!old) { throw new Error('Expected a held reservation'); }
+    threads.queuedMessages.list = async () => [{ ...old, updatedAt: 2, content: [{ type: 'text', text: 'Changed' }] }];
+    scenarios.loseBeforeRelease = false;
+    expect(await dispatch(request)).toMatchObject({ delivery: 'uncertain' });
+    expect(trace.filter(step => step === 'release')).toHaveLength(1);
+  });
+
+  it.each(['content', 'owner', 'released'])('refuses an unproven fast-path reservation (%s)', async problem => {
+    const { dispatch, next, threads, send, trace, setQueue } = await followUp();
+    send.mockImplementationOnce(async ({ input, sendAt, threadId }) => {
+      const queuedMessage = { id: 'other', updatedAt: 2, createdAt: 1, threadId: problem === 'owner' ? 'another' : threadId,
+        sendAt: problem === 'released' ? null : sendAt ?? null,
+        content: problem === 'content' ? [{ type: 'text', text: 'Different question' }] : input };
+      setQueue(queuedMessage);
+      return { delivery: 'queued', queuedMessage };
+    });
+    const update = vi.spyOn(threads.queuedMessages, 'update');
+    expect(await dispatch(next)).toMatchObject({ delivery: 'uncertain' });
+    expect(await dispatch(next)).toMatchObject({ delivery: 'uncertain' });
+    expect(update).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(trace).toEqual([]);
+  });
+
+  it('falls back to the owned queue row when BB omits the reservation payload', async () => {
+    const { dispatch, next, threads, send, setQueue } = await followUp();
+    send.mockImplementationOnce(async ({ input, sendAt, threadId }) => {
+      setQueue({ id: 'original', threadId, content: input, sendAt: sendAt ?? null, updatedAt: 2, createdAt: 1 });
+      return { delivery: 'queued' };
+    });
+    const update = vi.spyOn(threads.queuedMessages, 'update');
+    expect(await dispatch(next)).toMatchObject({ delivery: 'queued' });
+    expect(update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ queuedMessageId: 'original', expectedUpdatedAt: 2 }));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers a lost manual send reply only from this thread’s receipt, acknowledging it once', async () => {
+    const { dispatch, request, thread, threads, receipts } = setup();
+    const steer = { ...request, mode: 'steer' as const };
+    const send = vi.fn<typeof threads.queuedMessages.send>().mockRejectedValue(new Error('Lost reply'));
+    threads.queuedMessages.send = send;
+    expect(await dispatch(steer)).toMatchObject({ delivery: 'uncertain' });
+    const [item] = await threads.queuedMessages.list({ threadId: thread.id });
+    const data = { requestId: 'native-request', input: item?.content };
+    threads.queuedMessages.list = async () => [];
+    threads.events.list = async () => [
+      { type: 'turn/input/accepted', threadId: thread.id, data: { clientRequestId: 'native-request' } },
+      { type: 'client/turn/requested', threadId: 'another', data },
+    ];
+    expect(await dispatch(steer)).toMatchObject({ delivery: 'uncertain' });
+    expect(receipts).toEqual([]);
+    threads.events.list = async () => [{ type: 'client/turn/requested', threadId: thread.id, data }];
+    expect(await dispatch(steer)).toMatchObject({ delivery: 'sent' });
+    expect(await dispatch(steer)).toMatchObject({ delivery: 'sent' });
+    expect(receipts).toEqual([request.requestId]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the library between preparing a steering row and explicitly sending it', async () => {
+    const { dispatch, request, threads, receipts, switchLibrary } = setup();
+    const update = threads.queuedMessages.update;
+    threads.queuedMessages.update = async options => {
+      const item = await update(options);
+      switchLibrary();
+      return item;
+    };
+    const send = vi.fn<typeof threads.queuedMessages.send>().mockResolvedValue({ delivery: 'sent' });
+    threads.queuedMessages.send = send;
+    expect(await dispatch({ ...request, mode: 'steer' })).toMatchObject({ code: 'BB_LIBRARY_CHANGED', retainRequestId: true });
+    expect(send).not.toHaveBeenCalled();
+    expect(receipts).toEqual([]);
+  });
+
+  it('recovers a steering payload prepared in a held row before its explicit send failed', async () => {
+    const { dispatch, request, threads, trace, receipts } = setup();
+    threads.queuedMessages.send = vi.fn<typeof threads.queuedMessages.send>()
+      .mockRejectedValueOnce(new Error('Not submitted')).mockResolvedValue({ delivery: 'sent' });
+    const steering = { ...request, mode: 'steer' as const };
+    expect(await dispatch(steering)).toMatchObject({ delivery: 'uncertain' });
+    expect(await dispatch(steering)).toMatchObject({ delivery: 'sent' });
+    expect(receipts).toEqual([request.requestId]);
+    expect(trace.filter(step => step === 'reserve')).toHaveLength(1);
   });
 });

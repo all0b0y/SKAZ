@@ -12,6 +12,7 @@ import { CHANNELS } from '../channels';
 import { isTrustedFrame } from '../ipcSender';
 
 interface BbServices {
+  warmup(): Promise<void>;
   exportItems(input: unknown): Promise<KbExportItemsResult>;
   watch(chatId: string | null): Promise<void>;
   status(): BbStatus;
@@ -36,6 +37,10 @@ export function registerBbIpc(expectedId: () => number | null, services: BbServi
       throw new Error('Invalid chat identity.');
     }
     return services.watch(id);
+  });
+  ipcMain.handle(CHANNELS.bbWarmup, (event) => {
+    checkFrame(event);
+    return services.warmup();
   });
   ipcMain.handle(CHANNELS.bbStatus, (event) => {
     checkFrame(event);

@@ -12,7 +12,7 @@ type ChatHarness = {
   paperBB: Array<ProbeRequest>
   addEditQuestion?: (input: KbMessageInput) => void
   paperChatMetrics: Array<ProbeTiming>
-  paperStream: { manual: boolean }
+  paperStream: { manual: boolean; sentAt?: number }
   growAnswer(length: number, chunks: number): void
   step?(label: string, options?: { idle?: boolean; unchanged?: boolean }): void
   finishStep?(): void
@@ -340,6 +340,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         return { kind: 'list', chats, total: rows.length, boundChatIds: [...data.keys(), 'notes', 'new-question', 'decision', 'plan', 'long'] }
       }
       if (request.op === 'send') {
+        probe.paperStream.sentAt = Date.now()
         const began = performance.now()
         const text = request.input.text
         const chat = request.chatId ? requireChat(request.chatId) : add(text === 'New question' ? 'new-question' : globalThis.crypto.randomUUID(), text)

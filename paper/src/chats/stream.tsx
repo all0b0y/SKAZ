@@ -24,6 +24,10 @@ export class LiveText {
   begin(sent: Shown) {
     this.sent = sent
   }
+  hasText(turnId?: string) {
+    return !!this.latest && (!turnId || this.latest.turnId === turnId) &&
+      this.latest.items.some(item => item.text.length > 0)
+  }
   waitForResume(engine: BbChatSnapshot['engine']) {
     const clock = { at: Date.now(), engine: engine === 'claude_code' ? 'claude' : engine }
     this.decision = clock

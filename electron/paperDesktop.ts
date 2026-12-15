@@ -1,9 +1,11 @@
 import { app, clipboard, ipcMain, shell } from 'electron';
 import type { BrowserWindow, IpcMainEvent, IpcMainInvokeEvent } from 'electron';
-import { appendFile, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { appendFile, open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CHANNELS } from './channels';
 import { isTrustedFrame } from './ipcSender';
+import type { WorkTiming } from './paperContract';
 
 const stage = /^(?:P(?:0[1-9]|[12]\d|3[0-5]|31a)|read|write|shell|ready)(?:\.(?:codex|hermes|opencode|claude))?$/;
 let writing = Promise.resolve();
@@ -33,6 +35,50 @@ export function recordTimings(items: unknown, offset=0) {
     if (size>=1_048_576) {await rename(file,file+'.1');}
     await appendFile(file,lines.join('\n')+'\n',{mode:0o600});
   }).catch(()=>{}).finally(()=>{queued--;});
+}
+
+const workStage = /^P(?:0[89]|1[0-5])(?:\.(?:codex|hermes|opencode|claude))?$/;
+const maxWorkRows = 80;
+const maxLogBytes = 64 * 1024;
+
+function workTiming(line: string): WorkTiming | undefined {
+  if (!line || line.length > 160) {return;}
+  let raw: unknown;
+  try {raw = JSON.parse(line);} catch {return;}
+  if (!raw || typeof raw !== 'object' || !('at' in raw) || !('metric' in raw) || !('ms' in raw)) {return;}
+  const {at, metric, ms} = raw;
+  if (typeof metric !== 'string' || !workStage.test(metric)
+      || typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > 8_640_000_000_000_000
+      || typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0 || ms > 86_400_000) {return;}
+  return {at, metric, ms};
+}
+
+// A profile may contain partial or foreign lines. Never expose raw log objects,
+// filesystem errors or arbitrary renderer-supplied file names across the bridge.
+async function readTimings(): Promise<Array<WorkTiming> | null> {
+  await writing;
+  const file = join(app.getPath('userData'), 'performance.jsonl');
+  const rows: Array<WorkTiming> = [];
+  try {
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) {return null;}
+      const buffer = Buffer.alloc(Math.min(info.size, maxLogBytes));
+      const offset = info.size - buffer.length;
+      const {bytesRead} = await handle.read(buffer, 0, buffer.length, offset);
+      const lines = buffer.toString('utf8', 0, bytesRead).split('\n');
+      // A nonzero offset can bisect a line. Ignore that fragment.
+      for (let i = lines.length - 1; i >= (offset ? 1 : 0) && rows.length < maxWorkRows; i--) {
+        const row = workTiming(lines[i] ?? '');
+        if (row) {rows.push(row);}
+      }
+    } finally {await handle.close();}
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {return [];}
+    return null;
+  }
+  return rows;
 }
 
 export function registerPaperDesktop(window:()=>BrowserWindow|null, isolated:boolean) {
@@ -83,6 +129,10 @@ export function registerPaperDesktop(window:()=>BrowserWindow|null, isolated:boo
   ipcMain.handle(CHANNELS.paperProject, async event=>{
     if (!trusted(event)) {throw new Error('Invalid sender');}
     await shell.openExternal('https://github.com/all0b0y/SKAZ');
+  });
+  ipcMain.handle(CHANNELS.paperReadTimings, event => {
+    if (!trusted(event)) {throw new Error('Invalid sender');}
+    return readTimings();
   });
   ipcMain.on(CHANNELS.paperTimings,(event, items:unknown, rendererStart:unknown)=>{
     if (!trusted(event) || !Array.isArray(items) || items.length>64) {return;}

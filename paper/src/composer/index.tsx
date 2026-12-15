@@ -193,6 +193,7 @@ const MessageField = memo(function MessageField({field,text,className,expanded,p
     (globalThis as typeof globalThis & {paperRenderCount?:()=>void}).paperRenderCount?.()
   })
   return <textarea className={className} ref={field} rows={1} aria-label="Message" maxLength={100_000}
+    onFocus={() => { void window.skazPaper.warmup().catch(() => undefined) }}
     aria-expanded={expanded} value={text} style={{fieldSizing:'content'}} placeholder={placeholder}
     onKeyDown={events.onKeyDown} onSelect={events.onSelect} onChange={events.onChange}/>
 })

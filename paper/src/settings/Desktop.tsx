@@ -9,6 +9,7 @@ import { rows } from './catalog';
 import { openVault } from './vault';
 import { halftone } from './halftone';
 import { BASES, ACCENTS, PRIVACY } from './paperObjects';
+import WorkLog from './WorkLog';
 
 function Appearance() {
   const look = useLook();
@@ -163,6 +164,7 @@ function Privacy() {
     </section>
     <Sheet tab="privacy" controls={{'p-sessions': null, log: <button type="button" className="btn ghost sm" disabled={!api.openLogsFolder}
       onClick={() => run(async () => { if (!await api.openLogsFolder?.()) {throw new Error('Unable to open the activity log.');} })}>Open log</button>}}/>
+    <WorkLog/>
   </>;
 }
 

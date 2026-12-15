@@ -16,10 +16,12 @@ import type {
 } from '../frontend/src/api/bridge';
 
 type InvokeMethods = {
+  [CHANNELS.bbWarmup]: PaperDesktop['warmup'];
   [CHANNELS.paperCopy]: PaperDesktop['copyText'];
   [CHANNELS.paperPreferences]: PaperDesktop['preferences'];
   [CHANNELS.paperSetPreference]: PaperDesktop['setPreference'];
   [CHANNELS.paperProject]: PaperDesktop['openProject'];
+  [CHANNELS.paperReadTimings]: PaperDesktop['readTimings'];
   [CHANNELS.bbExportItems]: BridgeApi['bbExportItems'];
   [CHANNELS.bbWatch]: BridgeApi['bbWatch'];
   [CHANNELS.bbStatus]: BridgeApi['bbStatus'];
@@ -197,6 +199,7 @@ if (process.platform === 'darwin') {
 
 contextBridge.exposeInMainWorld('skaz', api);
 const paper: PaperDesktop = {
+  warmup: () => invoke(CHANNELS.bbWarmup),
   copyText: text => invoke(CHANNELS.paperCopy, text),
   onHidden(change) {
     const handler = (_event: Electron.IpcRendererEvent, hidden: boolean) => change(hidden);
@@ -212,5 +215,6 @@ const paper: PaperDesktop = {
   setPreference: (key, value) => invoke(CHANNELS.paperSetPreference, key, value),
   openProject: () => invoke(CHANNELS.paperProject),
   timings: (items) => ipcRenderer.send(CHANNELS.paperTimings,items,performance.timeOrigin),
+  readTimings: () => invoke(CHANNELS.paperReadTimings),
 };
 contextBridge.exposeInMainWorld('skazPaper', paper);
