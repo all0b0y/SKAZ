@@ -5,7 +5,6 @@
 .ch .kb-md, .ch .q, .ch .perm__query, .ch .call__lb { overflow-wrap:anywhere; }
 .ch .msg--user p.q { white-space:pre-wrap; }
 .ch .kb-md.tx-live { text-wrap:wrap; contain:inline-size layout style; }
-.ch .kb-md.tx-live > span.has-on:first-child { display:contents; }
 .ch .q53__opt[aria-pressed=true] { background:var(--kb-accent-soft); }
 
 /* r054 J1 */

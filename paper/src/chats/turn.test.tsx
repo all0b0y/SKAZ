@@ -4,7 +4,11 @@ import type { ReactNode } from 'react'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { LiveText } from './stream'
 import { TurnView } from './turn'
+import Rich from '../shared/rich'
 
+// The app loads the renderer before the first answer. Tests take it directly.
+vi.mock('../shared/markdown', async load => ({ ...await load<typeof import('../shared/markdown')>(),
+  Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
 vi.mock('../core', () => ({ Icon: () => null, mark: vi.fn() }))
 vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
 vi.mock('../composer/references', () => ({ tokenLabel: vi.fn() }))

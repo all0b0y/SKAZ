@@ -1,9 +1,13 @@
 import { isPageHidden } from '../shared/visibility';
 import { diagramFence } from '../shared/diagramHeader'
-import { useLayoutEffect, useRef } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { mark } from '../core'
+import { Formatted, prepareMarkdown } from '../shared/markdown'
+import { Blocks, hideTokens, markAt, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
 import { useClockTick } from './activity'
-import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText } from '../types'
+import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbMessagePart } from '../types'
 
 type TimedText = BbLiveAssistantText & { eventAt?: number; contextMs?: number; dispatchedAt?: number }
 type Shown = { started: number; shownMs?: number }
@@ -156,9 +160,9 @@ function preview(value: string): string {
       end++
     }
     if (diagramFence(label, first)) {
-      shown.push('Preparing diagram…')
+      shown.push('', 'Preparing diagram…', '')
     } else if (label === 'skaz-block' || ((!label || label === 'json') && first.startsWith('{'))) {
-      shown.push('Preparing block…')
+      shown.push('', 'Preparing block…', '')
     } else {
       shown.push(...lines.slice(i, end + 1))
     }
@@ -167,79 +171,112 @@ function preview(value: string): string {
   return shown.join('\n')
 }
 
-export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?: BbChatMessage; stopped: boolean }) {
-  const sink = useRef<HTMLSpanElement>(null)
-  const caret = useRef<HTMLSpanElement>(null)
+type Row = { id: string; parts?: Array<KbMessagePart>; text: string; live: boolean }
+
+/** Fragments in their order on the screen. All but the last are finished and come with checked citations. */
+function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantText | undefined): Array<Row> {
+  const rows = new Map<string, Row>()
+  if (answer) {
+    const known = answer.bbAssistant?.fragments ?? [{ id: '', partStart: 0, partEnd: answer.parts.length }]
+    for (const { id, partStart, partEnd } of known) {
+      const parts = answer.parts.slice(partStart, partEnd)
+      const text = parts.map(part => part.type === 'text' ? part.text : '').join('')
+      if (text) {rows.set(id, { id, parts, text, live: false })}
+    }
+  }
+  const last = [...rows.keys()].at(-1)
+  for (const { fragmentId, text } of update?.items ?? []) {
+    const id = rows.has(fragmentId) || answer?.bbAssistant || !rows.has('') ? fragmentId : ''
+    if (text && (!rows.has(id) || id === last)) {rows.set(id, { id, text, live: true })}
+  }
+  return [...rows.values()]
+}
+
+type Drawn = { blocks: Blocks; shown: string }
+const Block = memo(function Block({ text, marks, chatId }: { text: string; marks: ReadonlyArray<ReactNode>; chatId?: string }) {
+  return <Formatted text={text} marks={marks} chatId={chatId} />
+}, (a, b) => a.text === b.text)
+
+/** Keeps what the reader has selected while the paragraph under it grows. */
+function holdSelection(root: HTMLElement | null) {
+  const selection = window.getSelection()
+  if (!root || !selection || selection.isCollapsed || !selection.anchorNode || !selection.focusNode
+    || !(root.contains(selection.anchorNode) || root.contains(selection.focusNode))) {return}
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+  return () => {
+    if (anchorNode.isConnected && focusNode.isConnected && (selection.anchorNode !== anchorNode || selection.focusNode !== focusNode
+      || selection.anchorOffset !== anchorOffset || selection.focusOffset !== focusOffset)) {
+      selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
+    }
+  }
+}
+
+/** The same renderer as a finished answer, word by word. Only the last block is parsed and drawn per update. */
+export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText; answer?: BbChatMessage; stopped: boolean; chatId?: string }) {
+  const root = useRef<HTMLDivElement>(null)
   const written = useRef(0)
-  useClockTick(!stopped, now => {
-    if (caret.current && !caret.current.hidden && now - written.current >= 1000) {caret.current.hidden = true}
+  const drawn = useRef({ turn: '', rows: new Map<string, Drawn>() })
+  const [update, show] = useState<BbLiveAssistantText>()
+  const [quiet, calm] = useState<BbLiveAssistantText>()
+  const turnId = answer?.bbAssistant?.turnId
+  useEffect(prepareMarkdown, [])
+  useLayoutEffect(() => bus.mount(next => {
+    if (turnId && turnId !== next.turnId) {return false}
+    const keep = holdSelection(root.current)
+    flushSync(() => show(next))
+    keep?.()
+    return true
+  }), [bus, turnId])
+  // A pause is not the middle of a word.
+  useEffect(() => {
+    if (!update || stopped) {return}
+    const id = window.setTimeout(() => calm(update), 300)
+    return () => clearTimeout(id)
+  }, [update, stopped])
+
+  const current = update && (!turnId || update.turnId === turnId) ? update : undefined
+  const turn = turnId ?? current?.turnId ?? answer?.id ?? ''
+  if (drawn.current.turn !== turn) {drawn.current = { turn, rows: new Map() }}
+  const numbers = new Map<string, number>()
+  const marks: Array<ReactNode> = []
+  const put = (node: ReactNode) => markAt(marks.push(node) - 1)
+  // Numbers follow the order of the sources, as in the finished answer. The place and the link come with the check.
+  const token = (value: string) => {
+    if (value === 'knowledge') {return put(<span className="kb-cite is-own">own</span>)}
+    const id = /^(?:m:)?(mat-[\w-]{1,96}):/u.exec(value)?.[1]
+    if (!id) {return ''}
+    const number = numbers.get(id) ?? numbers.size + 1
+    numbers.set(id, number)
+    return put(<span className="kb-cite" aria-hidden="true">{number}</span>)
+  }
+  const rows = fragmentsOf(answer, current)
+  const body = rows.map((row, index) => {
+    const last = index === rows.length - 1
+    const growing = last && !stopped
+    let state = drawn.current.rows.get(row.id)
+    if (!state) {drawn.current.rows.set(row.id, state = { blocks: new Blocks(), shown: '' })}
+    const raw = row.live || !row.parts ? row.text : row.parts.map(part => part.type === 'text' ? part.text
+      : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧' : part.type === 'knowledge' ? '⟦knowledge⟧' : '').join('')
+    const text = hideTokens(withoutMarks(growing || row.live ? preview(raw) : raw), token)
+    const words = growing && quiet !== current ? wholeWords(text) : text
+    // A pause may have shown half a word. It never disappears again.
+    state.shown = words.length < state.shown.length && text.startsWith(state.shown) ? text : words
+    const { done, last: end, generation } = state.blocks.update(state.shown)
+    return <Fragment key={row.id}>
+      {done.map((block, i) => <Block key={generation + ':' + i} text={block} marks={marks} chatId={chatId} />)}
+      <Block key={generation + ':' + done.length} text={last ? settle(end, growing) : end} marks={marks} chatId={chatId} />
+    </Fragment>
   })
-  const projection = useRef<{ key: string; parts: Map<string, Text> }>()
+
+  const length = rows.reduce((total, row) => total + row.text.length, 0)
   useLayoutEffect(() => {
-    const element = sink.current
-    if (!element) {return}
-    const cursor = caret.current
-    function showCursor() {
-      written.current = Date.now()
-      if (cursor?.hidden) {cursor.hidden = false}
-    }
-    const turn = answer?.bbAssistant
-    // Metadata refreshes return fresh answer objects, including while a
-    // fragment is arriving. Preserve its native text node and any selection.
-    const key = turn?.turnId ?? answer?.id ?? ''
-    if (projection.current?.key !== key) {
-      if (projection.current) {element.replaceChildren()}
-      projection.current = { key, parts: new Map() }
-    }
-    const { parts } = projection.current
-    if (cursor && !parts.size) {cursor.hidden = true}
-    function extend(node: Text, value: string) {
-      if (node.data === value) {return}
-      showCursor()
-      if (!value.startsWith(node.data)) {node.data = value; return}
-      const offset = node.length
-      if (value.length <= offset) {return}
-      // BB already supplied the cumulative string. Setting data keeps the
-      // node, but resets selection offsets, so append when the reader selects.
-      if (window.getSelection()?.isCollapsed === false) {node.appendData(value.slice(offset))}
-      else {node.data = value}
-    }
-    function add(id: string, raw: string) {
-      const value = stopped ? raw : preview(raw)
-      const previous = parts.get(id)
-      if (previous) {extend(previous, value); return}
-      const row = document.createTextNode(value)
-      if (parts.size) {element?.append('\n\n')}
-      element?.append(row)
-      parts.set(id, row)
-      if (value) {showCursor()}
-    }
-    if (turn && answer) {
-      for (const fragment of turn.fragments) {
-        const value = answer.parts.slice(fragment.partStart, fragment.partEnd)
-          .map(part => part.type === 'text' ? part.text : '').join('')
-        if (value) {add(fragment.id, value)}
-      }
-    } else if (answer) {
-      const value = answer.parts.map(part => part.type === 'text' ? part.text : '').join('')
-      if (value) {add('', value)}
-    }
-    return bus.mount(update => {
-      if (turn && turn.turnId !== update.turnId) {return false}
-      for (const item of update.items) {
-        const node = parts.get(item.fragmentId) ?? (!turn ? parts.get('') : undefined)
-        if (!node) {
-          if (item.text) {add(item.fragmentId, item.text)}
-          continue
-        }
-        // Completed items may contain corrections. Earlier cumulative deltas
-        // never truncate an already newer, authorized timeline fragment.
-        extend(node, stopped ? item.text : preview(item.text))
-      }
-      return true
-    })
-  }, [answer, bus, stopped])
-  return <div className={'kb-md' + (stopped ? '' : ' is-streaming tx-live')} style={{ whiteSpace: 'pre-wrap' }}>
-    <span ref={sink} className="has-on" />{!stopped && <span ref={caret} className="tx-caret has-on" aria-hidden="true" />}
-  </div>
+    written.current = Date.now()
+    const caret = root.current?.querySelector<HTMLElement>('.tx-caret')
+    if (caret) {caret.hidden = false}
+  }, [length, turn])
+  useClockTick(!stopped, now => {
+    const caret = root.current?.querySelector<HTMLElement>('.tx-caret')
+    if (caret && !caret.hidden && now - written.current >= 1000) {caret.hidden = true}
+  })
+  return <div ref={root} className={'kb-md' + (stopped ? '' : ' is-streaming tx-live')}>{body}</div>
 }

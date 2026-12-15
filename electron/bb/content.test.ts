@@ -80,7 +80,7 @@ describe('saving an answer reads and verifies its own SDK history', () => {
       message_id: 'bb-turn:answer', aliases: ['native:first', 'native:last'], messages: [
         expect.objectContaining({ message_id: 'u' }),
         expect.objectContaining({ message_id: 'bb-turn:answer', reply_to: 'u',
-          text: 'The first source ⟦m:mat-example:1⟧. The second source ⟦m:mat-example:2⟧.' }),
+          text: 'The first source ⟦m:mat-example:1⟧.\n\nThe second source ⟦m:mat-example:2⟧.' }),
       ],
     }));
   });

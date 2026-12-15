@@ -381,20 +381,24 @@ test('stopping an active turn freezes the cursor and exposes the partial result 
 test('coalesces BB bursts and preserves the reading position [perf:P16] [perf:P17] [perf:P19]', async ({ page, app }) => {
   await page.locator('.cmp--home .cmp__field').fill('New question')
   await page.locator('.cmp--home .cmp-go').click()
-  const text = page.locator('.tx-live > span').first()
+  const text = page.locator('.tx-live').first()
   await expect(text).toContainText('Streaming ' + 'answer '.repeat(12).trim())
   const pane = page.locator('.ch-scroll')
   const grow = async (count: number, chunks: number) => {
     await app.evaluate((_, args) => globalThis.paperChatHarness.growAnswer(args.count, args.chunks), { count, chunks })
-    await expect.poll(() => text.evaluate(el => el.textContent?.length)).toBe(count + (chunks - 1) * 10)
+    // These bursts stop just after the space in "More text ". Markdown trims that space.
+    const size = count + (chunks - 1) * 10
+    await expect.poll(() => text.evaluate(el => el.textContent?.length), { intervals: [16, 50], timeout: 500 })
+      .toBe(size - 1)
   }
   await grow(500, 1)
   await text.evaluate(el => {
     let frame = 0
     const frames: Array<number> = []
-    const first = el.firstChild
+    const first = el.querySelector('p')?.firstChild
     const observer = new MutationObserver(batch => {
-      for (const change of batch) {frames.push(change.type === 'characterData' && change.target === first ? frame : -1)}
+      // One Markdown paint can update several nodes in a single mutation batch.
+      if (batch.length) {frames.push(first?.isConnected ? frame : -1)}
     })
     observer.observe(el, { subtree: true, childList: true, characterData: true })
     let request = 0
@@ -404,7 +408,7 @@ test('coalesces BB bursts and preserves the reading position [perf:P16] [perf:P1
   })
   await grow(510, 50)
   const selection = await text.evaluate(el => {
-    const node = el.firstChild!
+    const node = el.querySelector('p')!.firstChild!
     const range = window.getSelection()!
     range.setBaseAndExtent(node, 7, node, 45)
     return range.toString()

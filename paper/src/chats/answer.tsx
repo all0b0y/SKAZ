@@ -1,6 +1,7 @@
 import { createContext, Fragment, lazy, memo, Suspense, useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { go, Icon, Inline, invalidate, Markdown, openReader, report, send } from '../core'
+import { Formatted, go, Icon, invalidate, openReader, report, send } from '../core'
+import { markAt, withoutMarks } from '../shared/liveMarkdown'
 import type { BbChatMessage, KbAnswerBlockPart, KbCitation, KbMessagePart, KbPagePart, KbWebLink, KbWikiFixPart } from '../types'
 import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
@@ -179,40 +180,47 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
   const files = parts.filter(p => p.type === 'file')
   const body: Array<ReactNode> = []
   const notes: Array<ReactNode> = []
-  const inline: Array<ReactNode> = []
+  // Everything the agent wrote between two blocks is one document. Citations keep their place in it.
+  let text = ''
+  let marks: Array<ReactNode> = []
+  const put = (node: ReactNode) => { text += markAt(marks.push(node) - 1) }
   const flush = () => {
-    if (!inline.length) {return}
-    body.push(<p key={'p-' + body.length}>{inline.splice(0)}</p>)
+    if (text.trim()) {body.push(<Formatted key={'t-' + body.length} text={text} marks={marks} chatId={writable ? chatId : undefined} />)}
+    text = ''
+    marks = []
   }
+  // Two messages of one turn, before and after a tool call, are two texts.
+  const starts = new Set(message.bbAssistant?.fragments.map(fragment => fragment.partStart))
   let previous: KbCitation | undefined
   function render(part: KbMessagePart, index: number) {
     if (part.type !== 'cite' && (part.type !== 'text' || part.text.trim())) { previous = undefined }
+    if (starts.has(index)) {flush()}
     switch (part.type) {
       case 'tool':
       case 'permission': // Shown in the work trace.
+        flush()
+        break
       case 'file': // Collected into the result-file strip below the answer.
       case 'memory':
       case 'text_only': // No additional reference controls.
         break
       case 'text':
-        if (/\n/.test(part.text)) {
-          flush()
-          body.push(<Markdown key={index} text={part.text} chatId={writable ? chatId : undefined} />)
-        } else {inline.push(<Inline text={part.text} key={index} />)}
+        text += withoutMarks(part.text)
         break
       case 'cite':
-        if (!sameLocation(previous, part.citation)) { inline.push(<Fragment key={index}>{cite(part.citation)}</Fragment>) }
+        if (!sameLocation(previous, part.citation)) { put(cite(part.citation)) }
         previous = part.citation
         break
       case 'web_cite':
-        inline.push(<External key={index} url={part.url}>{part.title}</External>)
+        put(<External url={part.url}>{part.title}</External>)
         break
       case 'page':
-        inline.push(<WikiCitation key={index} source={part} />)
+        put(<WikiCitation source={part} />)
         break
       case 'connection':
         flush()
-        body.push(<Markdown key={index} text={part.inference} chatId={writable ? chatId : undefined} />)
+        text = withoutMarks(part.inference)
+        flush()
         break
       case 'answer_block':
         flush()
@@ -228,7 +236,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       case 'web_search':
         if (part.links.length) {notes.push(<WebLinks key={part.id} links={part.links} title={'Searched the web for «' + part.query + '»'} />)}
         break
-      case 'knowledge': inline.push(<Own key={index} />); break
+      case 'knowledge': put(<Own />); break
       case 'question':
         notes.push(<ClosedQuestion key={part.id} part={part} who={engineNames[part.engine]} send={followUp} />)
         break

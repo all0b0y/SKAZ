@@ -40,7 +40,7 @@ chatTest('C3 warms the connection, paints Sending before dispatch and offers Sto
   await expect(inlineStop).toBeEnabled()
   await expect(stop).toBeEnabled()
   await app.evaluate(() => globalThis.paperChatHarness.growAnswer(32, 1))
-  await expect(page.locator('.tx-live > span').first()).not.toBeEmpty()
+  await expect(page.locator('.tx-live').first()).toHaveText(/\S/u)
   await expect(label).not.toHaveText('Codex hasn’t answered yet')
   await expect(inlineStop).toHaveCount(0)
   await stop.click()

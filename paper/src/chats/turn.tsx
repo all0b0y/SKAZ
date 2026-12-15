@@ -216,7 +216,7 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
       <AnswerSources messages={turn.answers} chatId={writable ? chatId : undefined}>
         {turn.answers.map(message => message === answer && live && message.role === 'assistant'
           ? null : <Answer key={message.id} message={message} chatId={chatId} writable={writable} followUp={followUp} />)}
-        {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? answer : undefined} stopped={!!frozen} />}
+        {live && <StreamingText bus={live} answer={answer?.role === 'assistant' ? answer : undefined} stopped={!!frozen} chatId={writable ? chatId : undefined} />}
         {live && answer?.parts.some(part => part.type === 'answer_block') && <Answer
           message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block') }}
           chatId={chatId} writable={writable} />}

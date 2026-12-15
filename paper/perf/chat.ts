@@ -160,20 +160,20 @@ async function durations(session: CDPSession) {
 }
 
 async function writes(page: Page) {
-  await page.locator('.tx-live > span').first().evaluate(element => {
+  await page.locator('.tx-live').first().evaluate(element => {
     let frame = 0, last = -1, count = 0, peak = 0, writes = 0, replacements = 0
     let token = 0
     const tick = () => { frame++; token = requestAnimationFrame(tick) }
     tick()
-    const initial = element.firstChild
+    const initial = element.querySelector('p')?.firstChild
     const observer = new MutationObserver(batch => {
-      for (const change of batch) {
-        if (change.type !== 'characterData' || change.target !== initial) {replacements++}
-        if (last !== frame) { count = 0; last = frame }
-        count++
-        writes++
-        peak = Math.max(peak, count)
-      }
+      if (!batch.length) {return}
+      // Count one render per commit, not one per changed Markdown node.
+      if (!initial?.isConnected) {replacements++}
+      if (last !== frame) { count = 0; last = frame }
+      count++
+      writes++
+      peak = Math.max(peak, count)
     })
     observer.observe(element, { subtree: true, childList: true, characterData: true })
     ;(globalThis as RenderProbe).stopFrames = () => {
@@ -194,7 +194,7 @@ function pump(app: ElectronApplication, ms: number) {
 }
 async function grow(app: ElectronApplication, page: Page, length: number) {
   await app.evaluate((_, target) => globalThis.paperChatHarness.growAnswer(target, 1), length)
-  await page.waitForFunction(size => document.querySelector('.tx-live > span')?.textContent?.length === size, length)
+  await page.waitForFunction(size => document.querySelector('.tx-live')?.textContent?.length === size - 1, length, { timeout: 500 })
   await paints(page)
 }
 

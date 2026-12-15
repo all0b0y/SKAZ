@@ -112,9 +112,6 @@
 .wb53-pop__a { display: flex; justify-content: flex-end; margin-top: 10px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--kb-line); }
 
 /* ================================================================ text effects · «Текст» */
-/* every new variant lets the answer grow line by line (the app streams; nothing is laid out in advance) */
-.kb-md.is-streaming[class*=tx-] .w:not(.on) { display: none; }
-.kb-md.is-streaming[class*=tx-] > :not(.has-on), .kb-md.is-streaming[class*=tx-] li:not(.has-on) { display: none; }
 .kb-md.is-streaming[class*=tx-]::after { display: none; }
 .kb-md[class*=tx-] .w.on { opacity: 1; transition: none; }
 

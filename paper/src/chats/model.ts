@@ -99,7 +99,8 @@ export function mergePages(older: Array<BbChatMessage>, current: Array<BbChatMes
 }
 
 export function textOf(message: BbChatMessage) {
-  return message.input?.text ?? message.parts.map(part => {
+  const starts = new Set(message.bbAssistant?.fragments.map(fragment => fragment.partStart))
+  const value = (part: KbMessagePart) => {
     switch (part.type) {
       case 'text': return part.text
       case 'answer_block': return part.markdown ?? ''
@@ -109,7 +110,11 @@ export function textOf(message: BbChatMessage) {
       case 'page': return part.page.title
       default: return ''
     }
-  }).join('')
+  }
+  return message.input?.text ?? message.parts.reduce((text, part, index) => {
+    const next = value(part)
+    return next && text && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
+  }, '')
 }
 
 export function position(c: KbCitation) {

@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { mark } from './metrics';
+import { withoutMarks } from './liveMarkdown';
 
 // Only the nodes approaching the viewport will load fonts or typeset. Schedule in
 // short slices so a long answer cannot monopolize a frame when history opens.
@@ -71,3 +72,9 @@ export const Inline = memo(function Inline({text}:{text:string}) {return <Body t
 export const Markdown = memo(function Markdown({text,className='',chatId}:{text:string;className?:string;chatId?:string}) {
   return <div className={('kb-md '+className).trim()}><Body text={text} inline={false} chatId={chatId}/></div>;
 });
+/** One document with citations and other nodes in it, see liveMarkdown.ts. `text` decides when to draw again. */
+export const Formatted = memo(function Formatted({text,marks,chatId}:{text:string;marks?:ReadonlyArray<ReactNode>;chatId?:string}) {
+  return <Suspense fallback={<p>{withoutMarks(text)}</p>}><Rich text={text} inline={false} marks={marks} chatId={chatId}/></Suspense>;
+});
+/** The chat loads the renderer when it opens, so the first word of an answer is already formatted. */
+export const prepareMarkdown = () => void import('./rich');
