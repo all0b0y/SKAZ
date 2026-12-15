@@ -1,6 +1,6 @@
 import { isPageHidden } from '../shared/visibility';
 import { diagramFence } from '../shared/diagramHeader'
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { mark } from '../core'
@@ -215,7 +215,6 @@ function holdSelection(root: HTMLElement | null) {
 export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText; answer?: BbChatMessage; stopped: boolean; chatId?: string }) {
   const root = useRef<HTMLDivElement>(null)
   const written = useRef(0)
-  const drawn = useRef({ turn: '', rows: new Map<string, Drawn>() })
   const [update, show] = useState<BbLiveAssistantText>()
   const [quiet, calm] = useState<BbLiveAssistantText>()
   const turnId = answer?.bbAssistant?.turnId
@@ -230,13 +229,17 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
   // A pause is not the middle of a word.
   useEffect(() => {
     if (!update || stopped) {return}
-    const id = window.setTimeout(() => calm(update), 300)
+    const id = window.setTimeout(() => {
+      const keep = holdSelection(root.current)
+      flushSync(() => calm(update))
+      keep?.()
+    }, 300)
     return () => clearTimeout(id)
   }, [update, stopped])
 
   const current = update && (!turnId || update.turnId === turnId) ? update : undefined
   const turn = turnId ?? current?.turnId ?? answer?.id ?? ''
-  if (drawn.current.turn !== turn) {drawn.current = { turn, rows: new Map() }}
+  const drawn = useMemo(() => ({ turn, rows: new Map<string, Drawn>() }), [turn])
   const numbers = new Map<string, number>()
   const marks: Array<ReactNode> = []
   const put = (node: ReactNode) => markAt(marks.push(node) - 1)
@@ -253,8 +256,8 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
   const body = rows.map((row, index) => {
     const last = index === rows.length - 1
     const growing = last && !stopped
-    let state = drawn.current.rows.get(row.id)
-    if (!state) {drawn.current.rows.set(row.id, state = { blocks: new Blocks(), shown: '' })}
+    let state = drawn.rows.get(row.id)
+    if (!state) {drawn.rows.set(row.id, state = { blocks: new Blocks(), shown: '' })}
     const raw = row.live || !row.parts ? row.text : row.parts.map(part => part.type === 'text' ? part.text
       : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧' : part.type === 'knowledge' ? '⟦knowledge⟧' : '').join('')
     const text = hideTokens(withoutMarks(growing || row.live ? preview(raw) : raw), token)

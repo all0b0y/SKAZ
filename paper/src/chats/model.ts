@@ -98,21 +98,22 @@ export function mergePages(older: Array<BbChatMessage>, current: Array<BbChatMes
   return [...messages.values()]
 }
 
+function textOfPart(part: KbMessagePart) {
+  switch (part.type) {
+    case 'text': return part.text
+    case 'answer_block': return part.markdown ?? ''
+    case 'cite': return '[' + (part.citation.material_title ?? 'Source') + ' · ' + position(part.citation) + ']'
+    case 'web_cite': return part.url
+    case 'file': return part.name
+    case 'page': return part.page.title
+    default: return ''
+  }
+}
+
 export function textOf(message: BbChatMessage) {
   const starts = new Set(message.bbAssistant?.fragments.map(fragment => fragment.partStart))
-  const value = (part: KbMessagePart) => {
-    switch (part.type) {
-      case 'text': return part.text
-      case 'answer_block': return part.markdown ?? ''
-      case 'cite': return '[' + (part.citation.material_title ?? 'Source') + ' · ' + position(part.citation) + ']'
-      case 'web_cite': return part.url
-      case 'file': return part.name
-      case 'page': return part.page.title
-      default: return ''
-    }
-  }
   return message.input?.text ?? message.parts.reduce((text, part, index) => {
-    const next = value(part)
+    const next = textOfPart(part)
     return next && text && starts.has(index) ? text.trimEnd() + '\n\n' + next : text + next
   }, '')
 }

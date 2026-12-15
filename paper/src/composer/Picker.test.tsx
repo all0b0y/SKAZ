@@ -141,7 +141,7 @@ it('keeps the last provider on and hides the models and the failures of the othe
     expect(screen.queryByRole('button',{name:'qwen3:14b'})).toBeNull();
     expect(screen.queryByRole('button',{name:/Key refused/})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:/Providers.*1 of 4 on/}));
-    expect((screen.getByRole('switch',{name:'Main'}) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('switch',{name:'Ollama'}) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('switch',{name:'Main'}).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('switch',{name:'Ollama'}).disabled).toBe(false);
   } finally {for (const key of Object.keys(switches)) {delete switches[key];}}
 });

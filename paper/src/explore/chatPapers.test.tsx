@@ -30,11 +30,12 @@ it('never starts a second search if a chat checkpoint is missing', async () => {
 
 const candidate = {...row, chat_title:'Cycles',chat_id:'chat', search_id:'s',created_at:'2026-05-16T09:15:00Z',found:1,stop_reason:'needs_check'}
 
+const question = (created_at:string) => ({
+  created_at, id:created_at, role:'user' as const, parts:[], engine:'codex' as const,
+  state:'done' as const, input:null, seq:1, model:null, saved_page_id:null, failure:null,
+})
+
 it('places a search before the next question and skips legacy rows without a search id', () => {
-  const question = (created_at:string) => ({
-    created_at, id:created_at, role:'user' as const, parts:[], engine:'codex' as const,
-    state:'done' as const, input:null, seq:1, model:null, saved_page_id:null, failure:null,
-  })
   const first = {id:'first', question:question('2026-05-16T09:14:00Z'),answers:[]}
   const second = {id:'second',question:question('2026-05-16T09:16:00Z'),answers:[]}
   const items = byTurn([first,second],[candidate,{...candidate,search_id:null}])

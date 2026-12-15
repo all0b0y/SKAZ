@@ -6,7 +6,7 @@ import Rich from '../shared/rich'
 import { Answer, AnswerSources } from './answer'
 import { textOf } from './model'
 
-vi.mock('../shared/markdown', async load => ({ ...await load<typeof import('../shared/markdown')>(),
+vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
 vi.mock('./blocks', () => ({ AnswerBlock: () => null }))
 vi.mock('./question', () => ({ ClosedQuestion: () => null }))

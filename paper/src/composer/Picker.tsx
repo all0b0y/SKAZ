@@ -161,16 +161,16 @@ export function Picker({picker:p, anchor, close}: {picker:PickerState, anchor:HT
     // A chat must not stay on a model the user has just switched off.
     const free = list.filter(m => m.visible && !item.routes.has(m.provider) && match(accountProvider(engine,m)) !== null)
     const next = !value && current && item.routes.has(current.provider) ? free.find(m => m.isDefault) ?? free[0] : undefined
-    const use = (m: typeof next) => m && p.change({engine,model:m.id,
+    const selectFallback = (m: typeof next) => m && p.change({engine,model:m.id,
       effort:effort && m.reasoning.includes(effort) ? effort : m.defaultReasoning || m.reasoning[0] || null})
     setSwitching(true)
     try {
       await p.setProviders(routes,value)
-      use(next)
+      selectFallback(next)
       if (!value) {
         toast(item.label + ' is off' + (next ? ' · now using ' + next.displayName : ''), 'info', {label:'Undo', onClick:async () => {
           await p.setProviders(routes,true)
-          if (next) {use(current)}
+          if (next) {selectFallback(current)}
         }})
       }
     } catch (error) {report(error)}

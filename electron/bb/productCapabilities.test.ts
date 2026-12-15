@@ -9,7 +9,7 @@ const target = { op: 'product.answer', chatId, interactionId };
 const question = { id: interactionId, prompt: 'Which one?', options: [{ label: 'First', value: '0' },
   { label: 'Second', value: '1' }], allowFreeText: true, required: true, multiSelect: false };
 
-function fixture() {
+function fixture(interactions?: ReadonlyArray<object>) {
   const thread = { id: 'thread', projectId: 'project', providerId: 'codex', archivedAt: null,
     visibility: 'visible', deletedAt: null };
   const session = { hostId: 'host', libraryId: 'library', projectId: thread.projectId,
@@ -23,7 +23,7 @@ function fixture() {
       return { chat_id: chatId, project_id: thread.projectId, thread_id: thread.id, provider_id: thread.providerId,
         host_id: session.hostId, library_id: session.libraryId, archived_at_ms: null };
     }
-    return { interactions: [{ id: interactionId, title: question.prompt, kind: 'question', status: 'pending',
+    return { interactions: interactions ?? [{ id: interactionId, title: question.prompt, kind: 'question', status: 'pending',
       questions: [question], late: true, decisions: ['allow'], undoable: true, private: 'do not show' }] };
   });
   return { call: createProductBbCapabilities({ bootstrap: { getSession }, backend: { request } }), post, request, getSession };
@@ -31,12 +31,10 @@ function fixture() {
 
 describe('BB wiki cards', () => {
   it('carries the action, the new title and the links, and drops what a card cannot show', async () => {
-    const { call, request } = fixture();
     const wiki = { action: 'rename', newTitle: 'Цикл Карно и КПД', linkingPages: 2, more: 0, private: 'do not show',
       changes: [{ op: 'add', before: null, after: 'Text' }, { op: 'grant', before: null, after: 'x' }] };
-    const read = request.getMockImplementation()!;
-    request.mockImplementation(async (method: string, path: string, body?: unknown) => path.endsWith('/bindings/' + chatId) ? read(method, path, body)
-      : { interactions: [{ id: interactionId, title: 'Цикл Карно', kind: 'wiki_edit', status: 'pending', decisions: ['allow', 'deny'], wiki }] });
+    const { call } = fixture([{ id: interactionId, title: 'Цикл Карно', kind: 'wiki_edit',
+      status: 'pending', decisions: ['allow', 'deny'], wiki }]);
     const response = await call({ op: 'product.list', chatId });
     expect(response).toMatchObject({ interactions: [{ wiki: { action: 'rename', newTitle: 'Цикл Карно и КПД', linkingPages: 2,
       changes: [{ op: 'add', before: null, after: 'Text' }] } }] });

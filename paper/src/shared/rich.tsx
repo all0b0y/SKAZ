@@ -19,7 +19,7 @@ function entity(value:string) {
   const name = value.slice(1,-1);
   const code = /^#(?:x([\da-f]{1,6})|(\d{1,7}))$/i.exec(name);
   const point = code ? Number.parseInt(code[1] ?? code[2] ?? '', code[1] ? 16 : 10) : 0;
-  return point > 31 && point < 0x110000 && (point < 0xD800 || point > 0xF8FF) ? String.fromCodePoint(point) : entities.get(name) ?? value;
+  return point > 31 && point < 0x11_00_00 && (point < 0xD8_00 || point > 0xF8_FF) ? String.fromCodePoint(point) : entities.get(name) ?? value;
 }
 
 /** `marks` are the nodes behind the marks of liveMarkdown.ts. */

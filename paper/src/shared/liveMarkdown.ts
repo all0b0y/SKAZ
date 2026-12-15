@@ -10,8 +10,8 @@ import { parser, GFM } from '@lezer/markdown';
  * so `**word.**` and `_word_` still close when a citation follows without a space.
  */
 export const gfm = parser.configure(GFM);
-const FIRST = 0xE000;
-const LAST = 0xF8FE;
+const FIRST = 0xE0_00;
+const LAST = 0xF8_FE;
 const wrap = (code:number) => '\u2E28' + String.fromCharCode(code) + '\u2E29';
 export const CARET = wrap(LAST + 1);
 export const MARK = /(\u2E28[\uE000-\uF8FF]\u2E29)/u;
@@ -163,7 +163,7 @@ function closed(text:string, mark:string): string {
   while (i < text.length) {
     const c = text[i] ?? '';
     if (c === '\\' && /[([]/u.test(text[i + 1] ?? '')) {
-      const end = text.indexOf(text[i + 1] === '(' ? '\\)' : '\\]', i + 2);
+      const end = text.indexOf(text[i + 1] === '(' ? String.raw`\)` : String.raw`\]`, i + 2);
       if (end < 0) {return finish();}
       out += text.slice(i, end + 2); i = end + 2; continue;
     }

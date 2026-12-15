@@ -39,7 +39,7 @@ it.skipIf(process.platform === 'win32').each([
   root = mkdtempSync(join(tmpdir(), 'codex-plan-'));
   const bin = join(root, 'tools');
   mkdirSync(bin);
-  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = --version ]; then echo "' + version + '"; else printf "%s\\n" "$@"; fi', {mode:0o700});
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = --version ]; then echo "' + version + String.raw`"; else printf "%s\n" "$@"; fi`, {mode:0o700});
   const wrappers = await prepareAccountTools(root, bin);
   const run = (...args:Array<string>) => execFileSync(join(wrappers,'codex'),args,{env:{PATH:bin},encoding:'utf8'}).trim().split('\n');
   expect(run('app-server')).toEqual(['app-server', '-c', 'web_search="disabled"', ...plan ? ['-c', 'tools.update_plan.enabled=true'] : []]);

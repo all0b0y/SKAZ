@@ -28,7 +28,7 @@ function toolSteps(args: unknown): Array<PlanStep> | undefined {
     const item = record(step);
     const status = item?.status;
     const text = typeof item?.text === 'string' ? item.text.trim() : '';
-    if (!text || [...text].length > 200 || (status !== 'pending' && status !== 'in_progress' && status !== 'completed')
+    if (!text || Array.from(text).length > 200 || (status !== 'pending' && status !== 'in_progress' && status !== 'completed')
       || (active && status === 'in_progress')) { return undefined; }
     if (status === 'in_progress') { active = true; }
     result.push({ text, status });

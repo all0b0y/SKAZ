@@ -17,18 +17,19 @@ export interface BbContentRuntime {
 
 const failure = (message: string): BbChatResponse => ({ kind: 'error', code: 'BB_CONTENT_UNAVAILABLE', message });
 
+function exportPart(part: KbMessage['parts'][number]) {
+  if (part.type === 'text') { return part.text; }
+  if (part.type === 'cite') { return `⟦m:${part.citation.material_id}:${part.citation.seg}⟧`; }
+  if (part.type === 'web_cite') { return `⟦w:${part.id}⟧`; }
+  return '';
+}
+
 function project(message: BbChatMessage): Projection | undefined {
   if ((message.role !== 'user' && message.role !== 'assistant') || (message.role === 'assistant' && message.state !== 'done')) { return; }
   const starts = new Set(message.bbAssistant?.fragments.map((fragment) => fragment.partStart));
-  const value = (part: KbMessage['parts'][number]) => {
-    if (part.type === 'text') { return part.text; }
-    if (part.type === 'cite') { return `⟦m:${part.citation.material_id}:${part.citation.seg}⟧`; }
-    if (part.type === 'web_cite') { return `⟦w:${part.id}⟧`; }
-    return '';
-  };
   // Two messages of one turn are two paragraphs, as on the screen.
   const text = message.parts.reduce((all, part, index) => {
-    const next = value(part);
+    const next = exportPart(part);
     return next && all && starts.has(index) ? all.trimEnd() + '\n\n' + next : all + next;
   }, '');
   if (!text.trim()) { return; }

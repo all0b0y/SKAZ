@@ -5,7 +5,7 @@ import { LiveText, StreamingText } from './stream'
 import Rich from '../shared/rich'
 
 // The app loads the renderer before the first answer. Tests take it directly.
-vi.mock('../shared/markdown', async load => ({ ...await load<typeof import('../shared/markdown')>(),
+vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
 vi.mock('../core', () => ({ mark: vi.fn() }))
 
@@ -66,4 +66,16 @@ it('keeps the selection in a paragraph that is still growing', async () => {
   write('Первое слово и второе слово тоже ')
   await waitFor(() => expect(container.querySelector('p')?.textContent).toContain('тоже'))
   expect(window.getSelection()!.toString()).toBe('Первое')
+})
+
+it('preserves a backward selection when the last word appears after a pause', async () => {
+  const {container, write} = setup()
+  write('Первое слово и втор')
+  await waitFor(() => expect(container.querySelector('p')?.textContent).toContain('слово'))
+  const node = container.querySelector('p')!.firstChild!
+  const selection = window.getSelection()!
+  selection.setBaseAndExtent(node, 6, node, 0)
+  await waitFor(() => expect(container.textContent).toContain('втор'))
+  expect(selection.toString()).toBe('Первое')
+  expect(selection.anchorOffset).toBe(6)
 })

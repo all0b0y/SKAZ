@@ -45,7 +45,7 @@ function show(text: string, live: boolean, words = live) {
     <Rich text={live ? settle(blocks.last, true) : blocks.last} inline={false} marks={marks} /></>)
   const found = { html: container.innerHTML, text: container.textContent ?? '', carets: container.querySelectorAll('.tx-caret').length,
     prose: [...container.querySelectorAll('*')].filter(node => !node.closest('code')).flatMap(node => [...node.childNodes])
-      .filter(node => node.nodeType === 3).map(node => node.textContent).join('') }
+      .map(node => node.nodeType === 3 ? node.textContent : '').join('') }
   cleanup()
   return found
 }
@@ -90,7 +90,7 @@ it.each([
   ['Цена $5 и', 'Цена $5'],
   ['**Вывод.**⟦m:mat-a:1⟧ да', '<strong>Вывод.</strong><b class="cite">[c]</b>'],
   ['_курсив_⟦m:mat-a:1⟧ да', '<em>курсив</em><b class="cite">[c]</b>'],
-  ['Формула $\\frac{a', 'Формула'],
+  [String.raw`Формула $\frac{a`, 'Формула'],
   ['Текст\n-', '<p>Текст<span'],
   ['| А | Б |\n|--', ''],
 ])('draws %j without waiting for the closing sign', (text, html) => {
