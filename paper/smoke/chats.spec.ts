@@ -170,7 +170,7 @@ test('selection in an answer pins the source to the message field', async ({ pag
   await expect(page.locator('.pinbar')).toHaveCount(0)
 })
 
-test('edit on a branch preserves the original, branch from an earlier message and header', async ({ page }) => {
+test('editing replaces the only open tab under its old title and archives the original after sending', async ({ page, app }) => {
   await page.locator('.sd-list').getByText('Reading notes').click()
   const tabs = page.getByRole('tablist', { name: 'Open chats' })
   const question = page.locator('.turn.is-last .msg--user')
@@ -178,16 +178,25 @@ test('edit on a branch preserves the original, branch from an earlier message an
   await question.getByLabel('Edit question').click()
   await page.getByLabel('Edit message').fill('Compare a different pair')
   await page.locator('.edit').getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(page.locator('.ch-head h2')).toHaveText('Branch of Reading notes')
   await expect(question).toContainText('Compare a different pair')
-  await tabs.getByRole('tab').first().click()
+  await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
+  await expect(tabs.getByRole('tab')).toHaveCount(1)
+  await expect(tabs.getByRole('tab', { selected: true })).toHaveText('Reading notes')
+  await expect(page.locator('.ch-lineage')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('Branch')
+  const changes = await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r =>
+    r.op === 'fork' || r.op === 'send' || r.op === 'archive'))
+  expect(changes).toMatchObject([{ op: 'fork', chatId: 'notes' }, { op: 'send' }, { op: 'archive', chatId: 'notes' }])
+  expect(changes[1]?.chatId).not.toBe('notes')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('paper.openChatIds'))).toBe(JSON.stringify([changes[1]?.chatId]))
+  const original = page.locator('.sd-list [data-chat-id=notes]')
+  await expect(original).toContainText('archived')
+  await original.click()
+  await expect(page.locator('.arch')).toContainText('This chat is archived')
   await expect(question).toContainText('Compare these')
-  await page.locator('.msg--user').first().hover()
-  await page.getByLabel('Branch from here').first().click()
-  await expect(tabs.getByRole('tab')).toHaveCount(3)
-  await tabs.getByRole('tab').first().click()
-  await page.locator('.ch-head').getByLabel('Branch chat').click()
-  await expect(tabs.getByRole('tab')).toHaveCount(4)
+  await page.locator('.arch').getByText('Restore', { exact: true }).click()
+  await expect(page.locator('.arch')).toHaveCount(0)
+  await expect(question).toContainText('Compare these')
 })
 
 test('export formats, archive, restore, rename and permanent delete confirmation', async ({ page, app }) => {

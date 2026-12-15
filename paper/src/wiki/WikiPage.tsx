@@ -6,6 +6,7 @@ import { dateLabel, kinds, materialLabel, pagePath, time, WIKI } from './data';
 import { DeletePages, History, PersonalNote, personal } from './PageActions';
 import type { ReaderProps } from './Reader';
 import { STATUS } from './r053.js';
+import { chatTitle } from '../chats/model';
 
 const NewDeck = lazy(() => import('../study/NewDeck'));
 type Fix = { id: string; block_id: string; chat_id: string; message_id: string; title: string; replacement: string; reason: string };
@@ -175,7 +176,7 @@ function Content({ page, context, seg, aside, onClose }: {
       })}</div></section>
     {!!context?.chats.length && <section className="wk-sec"><div className="wk-sec__h"><h2>From chats</h2></div><div className="wk-refs">
       {context.chats.map(chat => <button type="button" className="ref" key={chat.id} onClick={() => go('chats', { c: chat.id })}><Icon name="message-circle" />
-        <span className="t">{chat.title}</span><span className="m">Chat</span></button>)}</div></section>}
+        <span className="t">{chatTitle(chat.title)}</span><span className="m">Chat</span></button>)}</div></section>}
     {open === 'deck' && <Suspense fallback={null}><NewDeck pageId={page.id} onClose={dismiss} /></Suspense>}
     {open === 'history' && <History page={page} close={dismiss} />}
     {open === 'delete' && <DeletePages ids={[page.id]} close={dismiss} onDeleted={onClose} />}

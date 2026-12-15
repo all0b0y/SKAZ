@@ -12,6 +12,13 @@ export type Turn = { id: string; question?: BbChatMessage; answers: Array<BbChat
 export const engineNames = { codex: 'Codex', claude_code: 'Claude Code', opencode: 'OpenCode', hermes: 'Hermes' }
 
 export const chatPath = (id: string) => '/kb/chats/' + encodeURIComponent(id)
+// Older copies carry this prefix in storage. Display them without issuing a rename.
+export const chatTitle = (title: string) => title.replace(/^(?:Branch of )+/u, '') || 'Chat'
+
+function displayChat(chat: BbChatSnapshot): BbChatSnapshot {
+  const title = chatTitle(chat.title)
+  return title === chat.title ? chat : { ...chat, title }
+}
 
 export async function chatRequest(request: BbChatRequest) {
   const reply = await api.bbChat?.(request)
@@ -29,11 +36,11 @@ export async function capability(request: BbCapabilityRequest) {
 
 export async function readConversation(chatId: string): Promise<Conversation> {
   const reply = api.bbChat ? await api.bbChat({ op: 'snapshot', chatId }) : undefined
-  if (reply?.kind === 'snapshot') {return reply}
+  if (reply?.kind === 'snapshot') {return { ...reply, chat: displayChat(reply.chat) }}
   if (reply?.kind === 'adoptable') {
     // An empty chat created from a recording or Explore gets a BB binding on its first send.
     const chat = await get<BbChatSnapshot>(chatPath(chatId))
-    return { kind: 'snapshot', source: 'adoptable', chat, older: null, archived: !!chat.archived }
+    return { kind: 'snapshot', source: 'adoptable', chat: displayChat(chat), older: null, archived: !!chat.archived }
   }
   // During a startup scan BB cannot validate an adoption yet. The local
   // read-only endpoint excludes both bound and adoptable chats in SQL.
@@ -42,7 +49,7 @@ export async function readConversation(chatId: string): Promise<Conversation> {
     if (reply?.kind === 'error') {throw new Error(reply.message, {cause: error})}
     throw error
   })
-  return { kind: 'snapshot', source: 'archive', chat, older: null, archived: !!chat.archived }
+  return { kind: 'snapshot', source: 'archive', chat: displayChat(chat), older: null, archived: !!chat.archived }
 }
 
 export function asTurns(messages: Array<BbChatMessage>): Array<Turn> {
@@ -148,9 +155,9 @@ export async function removeConversation(entry: Entry) {
   else {await chatRequest({ op: 'deleteArchived', chatId: entry.id, confirmed: true })}
 }
 
-export async function branch(chatId: string, messageId?: string) {
+export async function forkForEdit(chatId: string, messageId: string) {
   const reply = await chatRequest({ op: 'fork', requestId: crypto.randomUUID(), chatId, messageId })
-  if (reply.kind !== 'forked') {throw new Error('Couldn’t open this branch.')}
+  if (reply.kind !== 'forked' || !reply.chatId || reply.chatId === chatId) {throw new Error('Couldn’t verify the edited chat.')}
   return reply.chatId
 }
 

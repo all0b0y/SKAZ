@@ -55,11 +55,15 @@ function hiddenReservation(item: ChatSdkQueueItem): boolean {
 }
 const active = (thread: ChatSdkThread) => ['active', 'starting', 'stopping'].includes(thread.status);
 
+function nativeTitle(thread: ChatSdkThread, binding: BbChatBinding) {
+  return thread.title && thread.title !== pendingTitle(binding.chat_id) ? thread.title : binding.title;
+}
+
 function asSummary(thread: ChatSdkThread, binding: BbChatBinding): KbChatSummary {
   const created = new Date(thread.createdAt).toISOString();
   const updated = new Date(thread.updatedAt).toISOString();
   const scope = binding.scope;
-  const title = thread.title && thread.title !== pendingTitle(binding.chat_id) ? thread.title : binding.title;
+  const title = nativeTitle(thread, binding);
   return {
     id: binding.chat_id, title, pinned: thread.pinnedAt !== null, engine: ENGINES[binding.provider_id],
     model: binding.model, effort: null, discuss_finding: binding.discuss_finding, archived: binding.archived_at_ms !== null,
@@ -200,7 +204,7 @@ async function forkPoint(threads: BbChatSdk['threads'], threadId: string, id: st
     if (!older || (before && older.anchorSeq >= before.anchorSeq)) { break; }
     before = older;
   }
-  return fail('BB_FORK_POINT_UNAVAILABLE', 'This message is no longer available as a branch point.');
+  return fail('BB_FORK_POINT_UNAVAILABLE', 'The message needed for this edit is no longer available.');
 }
 
 
@@ -477,6 +481,9 @@ export function createBbChatService(options: BbChatServiceOptions) {
       }
       outbox.save(row);
       if (row.phase === 'sent') { await confirmDispatch(conn, binding, request.requestId); }
+      // Keep the accepted receipt for replay, but do not let it trigger an
+      // archive in another library if the active session changed meanwhile.
+      checkCurrent(conn);
       return result(row, row.phase);
     } catch (error) {
       if (error instanceof BbChatError) { throw error; }
@@ -598,17 +605,19 @@ export function createBbChatService(options: BbChatServiceOptions) {
     const existing = outbox.get(request.requestId);
     if (existing && existing.fingerprint !== fingerprint) { fail('BB_REQUEST_IN_USE', 'This send ID belongs to a different action.'); }
     if (existing?.libraryId && existing.libraryId !== conn.libraryId) {
-      return fail('BB_LIBRARY_CHANGED', 'The active library changed. Reopen the conversation before branching.');
+      return fail('BB_LIBRARY_CHANGED', 'The active library changed. Reopen the conversation before editing.');
     }
     const row = existing ?? { requestId: request.requestId, chatId: randomUUID(), fingerprint,
       phase: 'reserving', threadId: null, queuedId: null, libraryId: conn.libraryId };
     if (existing?.phase === 'sent') { return { kind: 'forked', chatId: row.chatId }; }
+    const source = await conn.client.threads.get({ threadId: bound.thread_id });
+    checkCurrent(conn);
+    checkThread(bound, source);
+    if (active(source)) { return fail('BB_CHAT_BUSY', 'Wait for the current turn before editing.'); }
     if (!existing) {
-      const source = await conn.client.threads.get({ threadId: bound.thread_id });
-      checkThread(bound, source);
-      if (active(source)) { return fail('BB_CHAT_BUSY', 'Wait for the current turn before branching.'); }
       const sourceSeqEnd = request.messageId === undefined ? undefined
         : await forkPoint(conn.client.threads, bound.thread_id, request.messageId);
+      checkCurrent(conn);
       outbox.save(row);
       try {
         const created = await conn.client.threads.fork({ sourceThreadId: bound.thread_id, sourceSeqEnd,
@@ -616,17 +625,27 @@ export function createBbChatService(options: BbChatServiceOptions) {
         row.threadId = created.id;
         outbox.save(row);
       } catch { /* Recover from a lost response by locating the hidden draft. */ }
+      checkCurrent(conn);
     }
     const thread = row.threadId ? await conn.client.threads.get({ threadId: row.threadId }) : await reservedThread(conn, row.chatId);
-    if (!thread) { return fail('BB_FORK_UNCERTAIN', 'The agent did not confirm this branch.'); }
-    if (thread.projectId !== conn.projectId || thread.providerId !== bound.provider_id) {
-      return fail('BB_CHAT_MISMATCH', 'The chat engine reported a different branch.');
+    checkCurrent(conn);
+    if (!thread) { return fail('BB_FORK_UNCERTAIN', 'The agent did not confirm the edited chat.'); }
+    if (thread.id === bound.thread_id || (row.threadId && thread.id !== row.threadId)
+        || thread.projectId !== conn.projectId || thread.providerId !== bound.provider_id) {
+      return fail('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.');
     }
-    const branch = await bindings.bind({ chat_id: row.chatId, thread_id: thread.id, project_id: conn.projectId,
-      host_id: conn.hostId, provider_id: bound.provider_id, scope: bound.scope, title: `Branch of ${bound.title}`,
+    // A rename only updates the native title. Keep that display name on the
+    // new chat without changing the source or a historical binding.
+    const title = nativeTitle(source, bound).replace(/^(?:Branch of )+/u, '') || 'Chat';
+    const copy = await bindings.bind({ chat_id: row.chatId, thread_id: thread.id, project_id: conn.projectId,
+      host_id: conn.hostId, provider_id: bound.provider_id, scope: bound.scope, title,
       parent_chat_id: bound.chat_id, expected_parent_scope_revision: bound.scope_revision, expected_library_id: bound.library_id });
-    checkThread(branch, thread);
-    await conn.client.threads.update({ threadId: thread.id, title: branch.title, visibility: 'visible' });
+    checkCurrent(conn);
+    if (copy.chat_id !== row.chatId) { return fail('BB_CHAT_MISMATCH', 'The chat engine reported a different chat.'); }
+    checkBinding(copy, conn);
+    checkThread(copy, thread);
+    checkThread(copy, await conn.client.threads.update({ threadId: thread.id, title: copy.title, visibility: 'visible' }));
+    checkCurrent(conn);
     row.phase = 'sent';
     outbox.save(row);
     return { kind: 'forked', chatId: row.chatId };

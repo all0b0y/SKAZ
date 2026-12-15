@@ -407,19 +407,17 @@ test('a replacement plan invalidates stale step edits without discarding the que
   expect(await sends(app)).toEqual([])
 })
 
-test('Context Branch opens a copy of the complete conversation and links back to the original', async ({ app, page }) => {
+test('Context New chat opens an empty composer and leaves the current chat in its tab', async ({ app, page }) => {
   await openNotes(page)
   await page.getByRole('button',{name:'Context 86% full'}).click()
-  await page.getByRole('dialog',{name:'Context'}).getByRole('button',{name:'Branch'}).click()
-  await expect(page.locator('.ch-head h2')).toHaveText('Branch of Reading notes')
-  const questions = page.locator('.turn .msg--user .q')
-  await expect(questions).toHaveText(['What is in my library?','Compare these'])
-  const lineage = page.locator('.ch-lineage')
-  await expect(lineage).toContainText('after message 4')
-  await lineage.getByRole('button',{name:'Reading notes'}).click()
+  await page.getByRole('dialog',{name:'Context'}).getByRole('button',{name:'New chat'}).click()
+  await expect(page.locator('.cmp--home .cmp__field')).toHaveValue('')
+  const tabs = page.getByRole('tablist',{name:'Open chats'}).getByRole('tab')
+  await expect(tabs).toHaveCount(1)
+  await tabs.click()
   await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
-  await expect(lineage).toHaveCount(0)
-  await expect(questions).toHaveText(['What is in my library?','Compare these'])
+  await expect(page.locator('.turn .msg--user .q')).toHaveText(['What is in my library?','Compare these'])
+  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'fork' || r.op === 'archive'))).toEqual([])
   expect(await sends(app)).toEqual([])
 })
 

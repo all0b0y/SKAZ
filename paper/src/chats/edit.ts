@@ -10,18 +10,19 @@ import { chatPath, chatRequest } from './model'
 const unavailable = 'A source is unavailable in this chat. Check its focus and the original source.'
 const changedQuote = 'A quote could not be verified against its source. Check the original passage.'
 const changedLink = 'Keep each original @reference intact and unambiguous. You can move it within the question.'
-const localOnly = 'This reference belongs to its original chat. Add it again from the branch.'
+const localOnly = 'This reference belongs to its original chat. Add it again in a new message.'
 
 export function editNotice(input: KbMessageInput | null) {
   if (input?.selection || input?.mentions.some(ref => ref.type === 'chat')) {return localOnly}
   if (!input || !(input.attachments.length || input.mentions.length || input.quotes.length)) {
     // BB may expose only the visible question. Never reconstruct IDs from its text.
-    return 'Only the edited text will be sent in a new branch. Reattach any files, links or quotes there.'
+    return 'Only the edited text will be sent. The original chat will be archived.'
   }
   const counts = [[input.attachments.length, 'file'], [input.mentions.length, 'reference'], [input.quotes.length, 'quote']] as const
   const details = counts.flatMap(([n, word]) => n ? [n + ' ' + word + (n === 1 ? '' : 's')] : [])
   if (input.text_only) {details.push('text only')}
-  return 'New branch with ' + details.join(', ') + '.' + (input.mentions.length ? ' Keep the original @names intact.' : '')
+  return 'Sending ' + details.join(', ') + '.' + (input.mentions.length ? ' Keep the original @names intact.' : '') +
+    ' The original chat will be archived.'
 }
 
 // The wire format stores ordered references, without offsets. Question uses
@@ -51,7 +52,7 @@ function mentions(input: KbMessageInput, text: string) {
   // Some older material tokens contain an author alias instead of a title.
   // They cannot safely be distinguished from unattached typed @names.
   if (chips.length && (input.text.match(/(?:^|[\s(«"])@/gu)?.length ?? 0) > links.length) {
-    throw new Error('A shortened @name cannot be matched to its source. Add the source again in the branch.')
+    throw new Error('A shortened @name cannot be matched to its source. Add the source again in a new message.')
   }
   return [...chips, ...links.map(link => link.ref)]
 }
@@ -80,7 +81,7 @@ function checkScope(chat: BbChatSnapshot, rules: KbChatSearchRules, kind: 'mater
 }
 
 // In BB, compose can omit an out-of-scope mention or a stale quote. Preflight
-// before making the branch. BB still authorizes the actual send independently.
+// before creating the copy. BB still authorizes the actual send independently.
 async function checkSources(chat: BbChatSnapshot, input: KbMessageInput) {
   const rules = await get<KbChatSearchRules>(chatPath(chat.id) + '/search-rules')
   if (rules.mode === 'agent') {throw new Error(unavailable)}
@@ -146,7 +147,7 @@ export async function editedInput(chat: BbChatSnapshot, question: BbChatMessage,
   return next
 }
 
-export async function branchInput(chat: BbChatSnapshot, target: string, input: KbMessageInput) {
+export async function inputForCopy(chat: BbChatSnapshot, target: string, input: KbMessageInput) {
   if (!input.mentions.length && !input.attachments.length && !input.quotes.length) {return input}
   // Only an identical, completed message ID retained by the fork is usable.
   // Searching by quote text would silently pick an unrelated answer.

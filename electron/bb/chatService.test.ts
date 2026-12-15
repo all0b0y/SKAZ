@@ -301,10 +301,11 @@ describe('C5 trusted send', () => {
     expect(trace.filter((step) => step === 'retry')).toEqual(['retry']);
   });
 
-  it('forks at the selected native end sequence and carries parent binding authority', async () => {
+  it.each([null, 'Renamed discussion', 'Branch of Branch of Renamed discussion'])('forks the selected message with the displayed title (%s) and parent authority', async (title) => {
     const { dispatch, request, threads, thread, binding } = setup();
     const started = await dispatch(request);
     if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    if (title) { thread.title = title; }
     const row = { kind: 'conversation', role: 'assistant', threadId: thread.id, createdAt: 1000, text: 'Selected answer' };
     threads.timeline = async () => ({ rows: [
       { ...row, id: 'nested-other-thread', threadId: 'other', sourceSeqStart: 3, sourceSeqEnd: 5 },
@@ -313,6 +314,8 @@ describe('C5 trusted send', () => {
     ], maxSeq: 25, timelinePage: { olderCursor: null } });
     const child: ChatSdkThread = { ...thread, id: 'native-child' };
     threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
+    const update = vi.fn<BbChatSdk['threads']['update']>().mockResolvedValue(child);
+    threads.update = update;
     threads.fork = async (args) => {
       expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 12 });
       return child;
@@ -321,8 +324,65 @@ describe('C5 trusted send', () => {
       .toMatchObject({ kind: 'error', code: 'BB_FORK_POINT_UNAVAILABLE' });
     const branch = await dispatch({ op: 'fork', chatId: started.chatId, messageId: 'selected', requestId: randomUUID() });
     expect(branch.kind).toBe('forked');
+    const expected = title ? 'Renamed discussion' : request.input.text;
+    expect(update).toHaveBeenCalledExactlyOnceWith({ threadId: child.id, title: expected, visibility: 'visible' });
     expect(binding()).toMatchObject({ thread_id: child.id, parent_chat_id: started.chatId,
-      expected_parent_scope_revision: '1' });
+      title: expected, expected_parent_scope_revision: '1' });
+  });
+
+  it.each(['source', 'create', 'binding'])('stops editing when the library changes during %s', async (step) => {
+    const { dispatch, request, threads, thread, bindings, switchLibrary } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    const child = { ...thread, id: 'native-child' };
+    threads.get = async ({ threadId }) => {
+      if (step === 'source') { switchLibrary(); }
+      return threadId === thread.id ? thread : child;
+    };
+    const fork = vi.fn<BbChatSdk['threads']['fork']>(async () => {
+      if (step === 'create') { switchLibrary(); }
+      return child;
+    });
+    threads.fork = fork;
+    const original = bindings.bind;
+    const bind = vi.fn<BbChatBindings['bind']>(async (input) => {
+      const result = await original(input);
+      if (step === 'binding') { switchLibrary(); }
+      return result;
+    });
+    bindings.bind = bind;
+    const update = vi.fn<BbChatSdk['threads']['update']>().mockResolvedValue(child);
+    threads.update = update;
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_LIBRARY_CHANGED' });
+    expect(fork).toHaveBeenCalledTimes(step === 'source' ? 0 : 1);
+    expect(bind).toHaveBeenCalledTimes(step === 'binding' ? 1 : 0);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('rejects an edit that points back to the source thread before binding or renaming it', async () => {
+    const { dispatch, request, threads, thread, bindings } = setup();
+    const started = await dispatch(request);
+    if (started.kind !== 'sent') { throw new Error('Expected chat reservation.'); }
+    threads.fork = async () => thread;
+    const bind = vi.spyOn(bindings, 'bind');
+    const update = vi.spyOn(threads, 'update');
+    expect(await dispatch({ op: 'fork', chatId: started.chatId, requestId: randomUUID() }))
+      .toMatchObject({ kind: 'error', code: 'BB_CHAT_MISMATCH' });
+    expect(bind).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('withholds the delivery confirmation needed to archive if the library changed while BB accepted the edit', async () => {
+    const { dispatch, next, threads, switchLibrary, reserved } = await followUp();
+    reserved.release();
+    const release = threads.queuedMessages.update;
+    threads.queuedMessages.update = async options => {
+      const result = await release(options);
+      switchLibrary();
+      return result;
+    };
+    expect(await dispatch(next)).toMatchObject({ kind: 'error', code: 'BB_LIBRARY_CHANGED', retainRequestId: true });
   });
 
   it.each(['bb-turn:selected-turn', 'native:first'])('branches %s at the native turn end after paging', async (messageId) => {
@@ -351,6 +411,7 @@ describe('C5 trusted send', () => {
     };
     const child: ChatSdkThread = { ...thread, id: 'native-child' };
     threads.get = async ({ threadId }) => threadId === thread.id ? thread : child;
+    threads.update = async () => child;
     threads.fork = async (args) => {
       expect(args).toMatchObject({ sourceThreadId: thread.id, sourceSeqEnd: 14 });
       return child;

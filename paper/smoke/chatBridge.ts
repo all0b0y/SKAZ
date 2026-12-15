@@ -11,6 +11,9 @@ type ProbeTiming = { metric: string; ms: number }
 type ChatHarness = {
   paperBB: Array<ProbeRequest>
   addEditQuestion?: (input: KbMessageInput) => void
+  editFailure?: 'unconfirmed' | 'archive'
+  holdEdit?: boolean
+  releaseEdit?(): void
   paperChatMetrics: Array<ProbeTiming>
   paperStream: { manual: boolean; sentAt?: number }
   growAnswer(length: number, chunks: number): void
@@ -344,6 +347,10 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         const began = performance.now()
         const text = request.input.text
         const chat = request.chatId ? requireChat(request.chatId) : add(text === 'New question' ? 'new-question' : globalThis.crypto.randomUUID(), text)
+        if (chat.branch_of && probe.holdEdit) {await new Promise<void>(resolve => { probe.releaseEdit = resolve })}
+        if (chat.branch_of && probe.editFailure === 'unconfirmed') {
+          return { kind: 'sent', chatId: chat.id, requestId: request.requestId, delivery: 'uncertain' }
+        }
         const queued = chat.state === 'answering' && request.mode !== 'steer'
         if (queued) {
           const items = queues.get(chat.id) ?? []
@@ -381,7 +388,7 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         return result
       }
       if (request.op === 'fork') {
-        const forked = add(globalThis.crypto.randomUUID(), 'Branch of ' + chat.title)
+        const forked = add(globalThis.crypto.randomUUID(), chat.title)
         const index = request.messageId ? chat.messages.findIndex(m => m.id === request.messageId) : -1
         forked.messages = structuredClone(chat.messages.slice(0, index < 0 ? undefined : index + 1))
         forked.cursor = forked.messages.length
@@ -389,6 +396,9 @@ export async function installChatBridge(app: ElectronApplication, page: Page) {
         return { kind: 'forked', chatId: forked.id }
       }
       if (request.op === 'export') {return { kind: 'export', file_name: 'notes.md', content: chat.title + ' · ' + request.format, format: request.format }}
+      if (request.op === 'archive' && probe.editFailure === 'archive') {
+        return { kind: 'error', code: 'BB_CHAT_BUSY', message: 'The original chat is busy.' }
+      }
       if (request.op === 'archive' || request.op === 'restore') {chat.archived = request.op === 'archive'}
       if (request.op === 'rename') {chat.title = request.title}
       if (request.op === 'markRead') {chat.unread = false}

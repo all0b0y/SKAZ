@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { api, get, Icon, Popover, useData } from '../core'
+import { api, get, go, Icon, Popover, useData } from '../core'
 import { ROWS, num, kfmt as short, pct as percent, level as severity, label as contextLabel, state as contextState, enter } from './reference.js'
 import type { KbChatContextParts } from '../types'
 
@@ -41,8 +41,8 @@ export const Usage = memo(function Usage({ chatId }: { chatId:string }) {
             <i/><span>{names[p.kind]}</span><b>{short(p.characters)} chars</b></li>)}
           {measured && <li data-k="free"><i/><span>Free</span><b>{short(free)}</b></li>}
         </ul>
-        {pct >= 80 && <p className="us__warn">A branch starts fresh and keeps this chat. <button type="button" data-act="branch"
-          onClick={() => {open(null);window.dispatchEvent(new CustomEvent('paper:branch'))}}>Branch</button></p>}
+        {pct >= 80 && <p className="us__warn">Start fresh and keep this chat. <button type="button" data-act="new-chat"
+          onClick={() => {open(null);go('chats')}}>New chat</button></p>}
         <button type="button" className="us__more" data-act="usage-more" aria-expanded={details} onClick={() => expand(!details)}>
           {details ? 'Hide details' : 'Details'}<Icon name="chevron-down"/></button>
         <div className="us__fold" data-open={details}><div><table><thead><tr><th>Tokens</th><th>This chat</th><th>Last answer</th></tr></thead>

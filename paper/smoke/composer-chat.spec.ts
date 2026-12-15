@@ -160,7 +160,7 @@ test('plan changes can be sent from an empty message field', async ({page,app}) 
   await expect(page.locator('.ch-dock__status')).not.toContainText('Enter sends')
 })
 
-test('context usage breakdown, details and branch action', async ({page}) => {
+test('context usage breakdown, details and New chat action', async ({page}) => {
   await page.locator('.sd-list').getByText('Reading notes').click()
   const edge = page.getByRole('button',{name:'Context 86% full'})
   await edge.click()
@@ -170,8 +170,10 @@ test('context usage breakdown, details and branch action', async ({page}) => {
   await expect(popup.getByRole('table')).toContainText('55')
   await popup.getByRole('button',{name:'Hide details'}).click()
   await expect(popup.locator('.us__more')).toHaveAttribute('aria-expanded','false')
-  await popup.getByText('Branch',{exact:true}).click()
+  await expect(popup).not.toContainText('Branch')
+  await popup.getByText('New chat',{exact:true}).click()
   await expect(popup).toHaveCount(0)
+  await expect(page.locator('.cmp--home .cmp__field')).toBeVisible()
 })
 
 

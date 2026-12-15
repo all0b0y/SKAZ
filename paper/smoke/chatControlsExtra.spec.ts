@@ -283,19 +283,23 @@ test('Finder selects all paged chats, cancels and applies copy and archive to th
   await expect(list.locator('[aria-selected=true]')).toHaveCount(0)
 })
 
-test('More creates a full branch and its lineage button returns to the original', async ({ app, page }) => {
+test('old chat prefixes disappear from the UI without renaming the stored chat or exposing Branch actions', async ({ app, page }) => {
+  await page.evaluate(() => window.skaz.bbChat?.({ op: 'rename', chatId: 'notes', title: 'Branch of Branch of Reading notes' }))
+  await page.getByRole('searchbox', { name: 'Search chats' }).fill('Reading notes')
+  await expect(page.locator('.sd-list [data-chat-id=notes] .t')).toHaveText('Reading notes')
   await page.locator('.sd-list [data-chat-id=notes]').press('ControlOrMeta+Enter')
   await page.locator('.ch-head').getByLabel('More').click()
-  await page.getByRole('menu', { name: 'Chat actions' }).getByText('Branch chat').click()
-  const title = page.locator('.ch-head h2')
-  await expect(title).toHaveText('Branch of Reading notes')
-  await expect(page.locator('.ch-lineage')).toContainText('after message 4')
+  await expect(page.getByRole('menu', { name: 'Chat actions' })).toBeVisible()
+  await expect(page.getByLabel(/branch/iu)).toHaveCount(0)
+  await expect(page.locator('[data-tip*="branch" i]')).toHaveCount(0)
+  await expect(page.locator('body')).not.toContainText('Branch')
+  await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
+  await expect(page.locator('.ch-hero h1')).toHaveText('Reading notes')
+  await expect(page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab')).toHaveText('Reading notes')
   await expect(page.locator('.turn .msg--user .q')).toHaveText(['What is in my library?', 'Compare these'])
-  await page.locator('.ch-lineage').getByRole('button', { name: 'Reading notes' }).click()
-  await expect(title).toHaveText('Reading notes')
-  await expect(page.locator('.ch-lineage')).toHaveCount(0)
-  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'send' || r.op === 'fork')))
-    .toMatchObject([{ op: 'fork', chatId: 'notes' }])
+  expect(await page.evaluate(() => window.skaz.bbChat?.({ op: 'snapshot', chatId: 'notes' })))
+    .toMatchObject({ kind: 'snapshot', chat: { title: 'Branch of Branch of Reading notes' } })
+  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'rename'))).toHaveLength(1)
 })
 
 test('removing the middle message and sending the last leaves the first queued', async ({ app, page }) => {

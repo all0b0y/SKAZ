@@ -98,8 +98,6 @@
 .ch-col { max-width: calc(var(--kb-measure) + 150px); margin: 0 auto; padding: 96px 64px 16px 40px; }
 .ch-hero { margin-bottom: 30px; }
 .ch-hero .t-poster { font-size: clamp(30px, 2.6vw, 40px); }
-.ch-lineage { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--kb-muted); font-size: 13px; --is: 15px; }
-.ch-lineage button { color: var(--kb-text); font-weight: 560; text-decoration: underline; text-underline-offset: 3px; }
 .ch-dock { position: relative; grid-area: 2 / 1; display: grid; justify-items: center; gap: 8px; padding: 10px 24px 14px; background: var(--kb-bg); }
 .ch-dock__status { min-height: 18px; display: flex; align-items: center; gap: 7px; color: var(--kb-muted); font-size: 12.5px; --is: 13px; }
 .ch-dock__status:empty { display: none; }

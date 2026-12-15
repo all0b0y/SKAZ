@@ -50,7 +50,7 @@ async function sources(page: Page): Promise<KbMessageInput> {
   })
 }
 
-test('editing keeps the original files, source quotes and reordered mentions in the verified branch', async ({ app, page }) => {
+test('editing keeps the original files, source quotes and reordered mentions in the replacement chat', async ({ app, page }) => {
   const input = await sources(page)
   const { field, form, send } = await openEdit(app, page, input)
   await expect(form).toContainText('1 file, 2 references, 2 quotes, text only')
@@ -64,7 +64,8 @@ test('editing keeps the original files, source quotes and reordered mentions in 
   const text = 'Read @Field notes before @Seminar notes.'
   await field.fill(text)
   await send.click()
-  await expect(page.locator('.ch-head h2')).toHaveText('Branch of New question')
+  await expect(form).toHaveCount(0)
+  await expect(page.locator('.ch-head h2')).toHaveText('New question')
   const calls = await actions(app)
   const target = calls[1]?.chatId
   expect(target).toBeTruthy()
@@ -76,7 +77,9 @@ test('editing keeps the original files, source quotes and reordered mentions in 
       input: { ...input, text, mentions: [...input.mentions].reverse(), quotes } },
   ])
   await expect(page.locator('.turn.is-last .m50-tok--sent')).toHaveText(['@Field notes', '@Seminar notes'])
-  await page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab').first().click()
+  await expect(page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab')).toHaveCount(1)
+  await page.locator('.sd-list [data-chat-id=new-question]').click()
+  await expect(page.locator('.arch')).toContainText('This chat is archived')
   await expect(page.locator('.turn.is-last .q')).toHaveText(input.text)
 })
 
@@ -90,7 +93,7 @@ test('an edit cannot transfer an answer from another chat even if the quoted tex
   expect(await actions(app)).toEqual([])
 })
 
-test('an unavailable attachment keeps the draft and creates no branch', async ({ app, page }) => {
+test('an unavailable attachment keeps the draft and creates no copy', async ({ app, page }) => {
   const { field, form, send } = await openEdit(app, page, { text: 'Review', mentions: [], attachments: ['gone'], quotes: [] })
   await field.fill('Review the attachment')
   await send.click()
@@ -128,6 +131,55 @@ test('the text-only BB projection warns before sending and cannot infer a link f
   const text = 'Read @Seminar notes'
   await field.fill(text)
   await send.click()
-  await expect(page.locator('.ch-head h2')).toHaveText('Branch of New question')
+  await expect(page.locator('.turn.is-last .q')).toHaveText(text)
+  await expect(page.locator('.ch-head h2')).toHaveText('New question')
   expect((await actions(app))[1]).toMatchObject({ op: 'send', input: { text, mentions: [], attachments: [], quotes: [] } })
+})
+
+test('unconfirmed delivery never archives the original or discards the edited question', async ({ app, page }) => {
+  await app.evaluate(() => { globalThis.paperChatHarness.editFailure = 'unconfirmed' })
+  const { field, form, send } = await openEdit(app, page, { text: 'Question', mentions: [], attachments: [], quotes: [] })
+  await field.fill('Edited question')
+  await send.click()
+  await expect(form.getByRole('alert')).toContainText('Delivery is unconfirmed')
+  await expect(form).not.toContainText(/branch/iu)
+  await expect(field).toHaveValue('Edited question')
+  await expect(send).toBeDisabled()
+  await expect(page.locator('.turn.is-last .q')).toHaveText('Question')
+  expect(await app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.op === 'archive'))).toEqual([])
+})
+
+test('a failed archive keeps both chats and never offers to resend the confirmed edit', async ({ app, page }) => {
+  await app.evaluate(() => { globalThis.paperChatHarness.editFailure = 'archive' })
+  const { field, form, send } = await openEdit(app, page, { text: 'Question', mentions: [], attachments: [], quotes: [] })
+  await field.fill('Edited question')
+  await send.click()
+  await expect(page.locator('.toast')).toContainText('original chat')
+  await expect(form).toHaveCount(0)
+  await expect(page.locator('.turn.is-last .q')).toHaveText('Edited question')
+  await page.locator('.sd-list [data-chat-id=new-question]').click()
+  await expect(page.locator('.turn.is-last .q')).toHaveText('Question')
+  await expect(page.locator('.arch')).toHaveCount(0)
+  expect((await actions(app)).filter(r => r.op === 'send')).toHaveLength(1)
+})
+
+test('a background edit replaces its tab in place without navigating away from another chat', async ({ app, page }) => {
+  await page.locator('.sd-list [data-chat-id=notes]').click()
+  await expect(page.locator('.ch-head h2')).toHaveText('Reading notes')
+  await app.evaluate(() => { globalThis.paperChatHarness.holdEdit = true })
+  const { field, send } = await openEdit(app, page, { text: 'Question', mentions: [], attachments: [], quotes: [] })
+  await field.fill('Edited question')
+  await send.click()
+  await expect.poll(() => app.evaluate(() => !!globalThis.paperChatHarness.releaseEdit)).toBe(true)
+  const tabs = page.getByRole('tablist', { name: 'Open chats' }).getByRole('tab')
+  await page.getByRole('searchbox', { name: 'Search chats' }).fill('Planning')
+  await page.locator('.sd-list [data-chat-id=plan]').click()
+  await expect(page.locator('.ch-head h2')).toHaveText('Planning')
+  await app.evaluate(() => globalThis.paperChatHarness.releaseEdit?.())
+  const target = (await actions(app))[1]?.chatId
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('paper.openChatIds'))).toBe(JSON.stringify(['notes', target, 'plan']))
+  await expect(tabs).toHaveText(['Reading notes', 'New question', 'Planning'])
+  await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+  await tabs.nth(1).click()
+  await expect(page.locator('.turn.is-last .q')).toHaveText('Edited question')
 })

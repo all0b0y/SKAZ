@@ -2,6 +2,7 @@
 // highlighting and previews with a bounded data projection per search.
 import { $, $$, ic, esc, plural, MAT_KIND, WIKI_KIND, STUDY_KIND, matStatus } from './core';
 import { modes } from '../composer/paper';
+import { chatTitle } from '../chats/model';
 import { rows as settings, sections } from '../settings/catalog';
 const recent = [];
 export const template = `<div class="ps" role="dialog" aria-label="Search">
@@ -57,7 +58,7 @@ SK.item = (id) => {
     for (const m of D.materials) {ix.push({ g: 'materials', id: m.id, t: m.title, s: [m.by.split(',')[0], m.year].filter(Boolean).join(" · ") || SK.MAT_KIND[m.kind][1], icon: SK.MAT_KIND[m.kind][0], hay: `${m.title} ${m.by} ${m.venue} ${esc(m.year)}` });}
     for (const p of D.wiki) {ix.push({ g: 'wiki', id: p.id, t: p.title, s: SK.WIKI_KIND[p.kind][1], icon: SK.WIKI_KIND[p.kind][0], hay: `${p.title} ${p.summary}` });}
     for (const s of D.study) {ix.push({ g: 'study', id: s.id, t: s.title, s: SK.STUDY_KIND[s.kind][1], icon: SK.STUDY_KIND[s.kind][0], hay: s.title });}
-    for (const [id, c] of Object.entries(D.chats)) {ix.push({ g: 'chats', id, t: c.title, s: c.answers ? plural(c.answers, 'answer', 'answers') : 'Empty', icon: c.branchOf ? 'git-branch' : 'message-circle', hay: `${c.title} ${c.last || ''}` });}
+    for (const [id, c] of Object.entries(D.chats)) {ix.push({ g: 'chats', id, t: c.title, s: c.answers ? plural(c.answers, 'answer', 'answers') : 'Empty', icon: 'message-circle', hay: `${c.title} ${c.last || ''}` });}
     for (const r of SK.settingsRows || []) {ix.push({ g: 'settings', id: r.id, t: r.label, s: r.sectionLabel, icon: 'settings', hay: `${r.label} ${r.hint || ''} ${r.group} ${r.sectionLabel} ${r.keywords || ''}`, row: r });}
     return ix;
   }
@@ -147,7 +148,7 @@ SK.item = (id) => {
       D.study=data.study.filter(d=>Object.hasOwn(STUDY_KIND,d.kind));
       for(const d of D.study) {STUDY.set(d.id,d);}
       D.chats=Object.create(null);
-      for(const c of data.chats) {D.chats[c.id]={...c,when:date(c.updated_at)};}
+      for(const c of data.chats) {D.chats[c.id]={...c,title:chatTitle(c.title),when:date(c.updated_at)};}
     };
     const input = $('input', box), list = $('.ps-list', box), pv = $('.ps-pv', box), tabs = $('.ps-scopes', box);
     const draw = () => {

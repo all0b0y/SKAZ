@@ -18,13 +18,12 @@ export const clock = (n: number) => (n < 60 ? `${n} s` : `${Math.floor(n / 60)}:
 export const TAGS = { once: ['Allowed once', 'ok'], chat: ['Allowed in this chat', 'ok'], deny: ['Denied', 'danger'] } as const;
 
 // js/chat.js, chatMain()
-export function ChatActions({find, overview, branch, exportChat, disabled}: {
-  find: () => void; overview: () => void; branch?: () => void; exportChat: () => void; disabled: boolean
+export function ChatActions({find, overview, exportChat}: {
+  find: () => void; overview: () => void; exportChat: () => void
 }) {
   return <>
     <button type="button" onClick={find} className="ib" data-act="find" data-tip="Find in chat" data-tip-pos="below" aria-label="Find in chat"><Icon name="search" /></button>
     <button type="button" onClick={overview} className="ib" data-act="overview" data-tip="Chat overview" data-tip-pos="below" aria-label="Chat overview"><Icon name="align-left" /></button>
-    {branch && <button type="button" disabled={disabled} onClick={branch} className="ib" data-act="branch" data-tip="Branch chat" data-tip-pos="below" aria-label="Branch chat"><Icon name="git-branch" /></button>}
     <button type="button" onClick={exportChat} className="ib" data-act="export" data-tip="Export" data-tip-pos="below" aria-label="Export"><Icon name="share" /></button>
   </>
 }

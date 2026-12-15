@@ -106,7 +106,7 @@ const kfmt = (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(Math.round(
 const pct = (u) => Math.round((u.used / u.window) * 100);
 const level = (p) => (p >= 95 ? 'full' : p >= 80 ? 'high' : 'ok');
 const left = (u) => Math.max(0, Math.round((u.window - u.used) / ((u.last.output || 1200) + 2600) / 10) * 10);
-const state = (u) => { const p = pct(u); return p >= 95 ? 'Full — start a branch to go on' : p >= 80 ? 'Almost full' : `Room for about ${left(u)} more answers`; };
+const state = (u) => { const p = pct(u); return p >= 95 ? 'Full — start a new chat to go on' : p >= 80 ? 'Almost full' : `Room for about ${left(u)} more answers`; };
 const label = (u) => `Context ${pct(u)}% full. ${state(u)}`;
 function enter(pop) {
   if (SK.still() || !pop) {return;}

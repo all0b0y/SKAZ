@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MAT_KIND } from '../reference/core'
+import { chatTitle } from '../chats/model'
 import { SCOPES, surname, trunc, TYPE_WORD } from './reference.js'
 import { get, useData } from '../core'
 import type { KbFolder, KbMentions, KbRef } from '../types'
@@ -75,7 +76,7 @@ export function useSuggestions(query: string | null, limit = 12) {
         return refItem('wiki', r.id, r.title, 'Wiki · ' + word)
       }),
       ...found.folders.map(r => refItem('folder', r.id, r.name, 'Folder · ' + r.material_count + (r.material_count === 1 ? ' material' : ' materials'))),
-      ...found.chats.map(r => refItem('chat', r.id, r.title)),
+      ...found.chats.map(r => refItem('chat', r.id, chatTitle(r.title))),
     ]
   }, [found])
   return { items, loading: data.loading || (query !== null && q === null), error: data.error }

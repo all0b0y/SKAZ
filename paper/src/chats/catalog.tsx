@@ -2,7 +2,7 @@ import { WORD, WorkMark } from './reference'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { bbList, get, go, Icon, invalidate, Popover, report, SelectionBar, Side, Titlebar, useData, useFinder, useLook } from '../core'
 import type { KbArchivedChats, KbChatSummary } from '../types'
-import { archiveConversation, copy, day, exportConversation } from './model'
+import { archiveConversation, chatTitle, copy, day, exportConversation } from './model'
 import type { Entry } from './model'
 import { ChangeDialog } from './dialogs'
 
@@ -23,7 +23,7 @@ async function loadPage(search: string, previous?: Page, collect = false): Promi
     const { chats } = await get<KbArchivedChats>('/kb/chats/archived', { limit })
     const bound = previous?.bound ?? new Set<string>()
     const rows = chats.slice(collect ? 0 : limit - PAGE).filter(c => !bound.has(c.id))
-      .map(c => ({ ...c, archived: true, legacy: true }))
+      .map(c => ({ ...c, title: chatTitle(c.title), archived: true, legacy: true }))
     return { rows: [...prefix, ...rows], bound, warning: previous?.warning,
       next: chats.length === limit ? { ...pos, archive: collect ? limit * 2 : limit + PAGE } : null }
   }
@@ -38,7 +38,9 @@ async function loadPage(search: string, previous?: Page, collect = false): Promi
     }),
   ])
   const bound = new Set([...(previous?.bound ?? []), ...(bb?.boundChatIds ?? [])])
-  const rows = [...prefix, ...local.filter(c => !bound.has(c.id)).map(c => ({ ...c, legacy: true })), ...(bb?.chats ?? [])]
+  const rows = [...prefix,
+    ...local.filter(c => !bound.has(c.id)).map(c => ({ ...c, title: chatTitle(c.title), legacy: true })),
+    ...(bb?.chats ?? []).map(c => ({ ...c, title: chatTitle(c.title) }))]
   if (bb && !bb.chats.length && ((pos.offset ?? 0) > 0 || bb.total > 0)) {warning = new Error('The chat list changed. Reload and try again.')}
   const received = (pos.offset ?? 0) + (bb?.chats.length ?? 0)
   const offset = bb && bb.chats.length && received < bb.total ? received : null
@@ -115,6 +117,22 @@ const openChat = (c: string) => go('chats', { c })
 const storageKey = 'paper.openChatIds'
 let tabs: Array<string> | undefined
 const names = new Map<string, string>()
+let updateTabs: ((ids: Array<string>) => void) | undefined
+
+// Delivery can finish after navigating away. Keep the original position, but
+// never reopen a tab the user already closed or change their current route.
+export function replaceEditedTab(previous: string, next: string) {
+  if (!tabs?.includes(previous) || previous === next) {return}
+  const title = names.get(previous)
+  if (title && !names.has(next)) {names.set(next, title)}
+  names.delete(previous)
+  tabs = tabs.filter(key => key !== next).map(key => key === previous ? next : key)
+  updateTabs?.(tabs)
+  try {
+    if (localStorage.getItem(storageKey) !== null) {localStorage.setItem(storageKey, JSON.stringify(tabs))}
+  } catch { /* Keep this window’s tabs in memory. */ }
+}
+
 function initialTabs(restore: boolean) {
   if (tabs) {return tabs}
   try {
@@ -129,7 +147,7 @@ function MoreTabs({ hidden, anchor, close }: { hidden: Array<string>; anchor: HT
   const missing = hidden.some(key => !names.has(key))
   const { data } = useData(missing ? 'chats:tabs:next' : null,
     () => bbList({ offset: PAGE, limit: 100, includeArchived: true }), true)
-  const titles = new Map(data?.chats.map(row => [row.id, row.title]))
+  const titles = new Map(data?.chats.map(row => [row.id, chatTitle(row.title)]))
   return <Popover anchor={anchor} align="end" role="menu" label="More tabs" className="t54-tab-list" onClose={close}>
     {hidden.map((key, index) => <button type="button" role="menuitem" className="mi" key={key} autoFocus={index === 0}
       onClick={() => { close(); openChat(key) }} onKeyDown={e => {
@@ -160,13 +178,15 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
     observer.observe(row)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     tabs = opened
+    updateTabs = setOpened
     for (const key of names.keys()) {if (!opened.includes(key)) {names.delete(key)}}
     try {
       if (restore) {localStorage.setItem(storageKey, JSON.stringify(opened))}
       else {localStorage.removeItem(storageKey)}
     } catch { /* Keep this window’s tabs in memory. */ }
+    return () => {updateTabs = undefined}
   }, [opened, restore])
   useEffect(() => {
     function discard(e: WindowEventMap['paper:chats-removed']) {
@@ -217,7 +237,6 @@ function Tabs({ current, rows, bound }: { current?: Entry; rows: Array<Entry>; b
           if (e.key === 'Delete') {e.preventDefault(); close(key)}
         }}
         onAuxClick={e => { if (e.button === 1) {close(key)} }}>
-        {title.startsWith('Branch of ') && <Icon name="git-branch" className="br" />}
         {row?.state === 'answering' && <i className="wait" />}<span className="t">{title}</span>
         <button type="button" className="x" aria-label={'Close ' + title} onClick={e => { e.stopPropagation(); close(key) }}>
           <Icon name="x" />
@@ -343,7 +362,7 @@ export default function Catalog({ current }: { current?: Entry }) {
             {header && <div className="sd-group">{label}</div>}
             <button type="button" {...finder.row(row.id)} className="sd-row" aria-current={active || undefined} data-st53={state} data-chat-id={row.id}>
               {state === 'answering' || state === 'waiting' ? <WorkMark small waiting={state === 'waiting'} />
-                : <Icon name={row.title.startsWith('Branch of ') ? 'git-branch' : 'message-circle'} />}
+                : <Icon name="message-circle" />}
               <span className="t">{row.title}</span>
               {state && <span className="n">{WORD[state]}</span>}
               {row.archived && <span className="n">archived</span>}

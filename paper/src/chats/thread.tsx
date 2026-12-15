@@ -1,13 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Composer from '../composer'
 import { go, Icon, invalidate, Popover, report } from '../core'
 import type { BbChatMessage } from '../types'
+import { replaceEditedTab } from './catalog'
 import { Queue, Selection, WebGrant } from './controls'
 import { useDecisions } from './decisions'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
-import { branchInput, editedInput, editNotice } from './edit'
+import { editedInput, editNotice, inputForCopy } from './edit'
 import { FindBar, useHistory } from './history'
-import { archiveConversation, asTurns, branch, chatRequest, day, textOf } from './model';
+import { archiveConversation, asTurns, chatRequest, day, forkForEdit, textOf } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import type { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn';
@@ -64,18 +65,11 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   }, [writable, locked, edit, setFollowing, onSend])
   const mounted = useRef(true)
   const id = chat.id
-  const openBranch = useCallback(async (messageId?: string) => {
-    if (!writable || locked) {return}
-    setWorking(true)
-    try {
-      const c = await branch(id, messageId)
-      invalidate('chats:catalog')
-      if (mounted.current) {go('chats', { c })}
-    } catch (error_) { report(error_) } finally { setWorking(false) }
-  }, [writable, locked, id])
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.code !== 'KeyF' || document.querySelector('.scrim')) {return}
       e.preventDefault()
@@ -83,15 +77,9 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
       setFollowing(false)
       threadScreen.current?.querySelector<HTMLInputElement>('.ch-find input')?.select()
     }
-    function fork() { void openBranch() }
     document.addEventListener('keydown', key)
-    window.addEventListener('paper:branch', fork)
-    return () => {
-      mounted.current = false
-      document.removeEventListener('keydown', key)
-      window.removeEventListener('paper:branch', fork)
-    }
-  }, [openBranch, setFollowing, threadScreen])
+    return () => document.removeEventListener('keydown', key)
+  }, [setFollowing, threadScreen])
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('paper:waiting', { detail: waiting }))
     return () => { window.dispatchEvent(new CustomEvent('paper:waiting', { detail: false })) }
@@ -138,16 +126,26 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
       if (!mounted.current) {return}
       // BB only accepts immutable native turns. Fork at the preceding answer
       // when available, otherwise include the initial question as context.
-      target = await branch(id, turns.at(-2)?.answers.at(-1)?.id ?? question.id)
-      if (!mounted.current || !target || target === id) {throw new Error('Couldn’t verify the new branch.')}
-      const input = await branchInput(chat, target, prepared)
+      target = await forkForEdit(id, turns.at(-2)?.answers.at(-1)?.id ?? question.id)
       if (!mounted.current) {return}
-      const result = await chatRequest({ op: 'send', requestId: crypto.randomUUID(), chatId: target, input, context: {} })
-      if (result.kind !== 'sent' || result.chatId !== target || result.delivery === 'uncertain') {
-        throw new Error('Delivery is unconfirmed. Check the branch before sending again.')
+      const input = await inputForCopy(chat, target, prepared)
+      if (!mounted.current) {return}
+      const requestId = crypto.randomUUID()
+      const result = await chatRequest({ op: 'send', requestId, chatId: target, input, context: {} })
+      if (result.kind !== 'sent' || result.chatId !== target || result.requestId !== requestId ||
+        (result.delivery !== 'sent' && result.delivery !== 'queued')) {
+        throw new Error('Delivery is unconfirmed. Check the edited chat before sending again.')
       }
-      setEdit(undefined)
+      // Only a matching delivery receipt permits archiving. Once sent, an
+      // archive error must never leave the user with a second Send action.
+      try {
+        await archiveConversation(entry)
+      } catch {
+        report('The edit was sent, but the original chat could not be archived.')
+      }
       if (mounted.current) {go('chats', { c: target })}
+      replaceEditedTab(id, target)
+      invalidate('chats:thread:' + id)
     } catch (error_) {
       // Navigating with a plain prompt would drop the structured draft.
       const reason = error_ instanceof Error ? error_.message : 'Couldn’t send the edited question.'
@@ -164,8 +162,6 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
       onClick={e => setMenu(menu ? undefined : e.currentTarget)}><Icon name="ellipsis" /></button>
     {menu && <Popover anchor={menu} onClose={() => setMenu(undefined)} align="end" role="menu" label="Chat actions">
-      {writable && <button type="button" className="mi" disabled={locked} onClick={() => { setMenu(undefined); void openBranch() }}>
-        <Icon name="git-branch" /><span className="t">Branch chat<small>Continue in a copy, this one stays</small></span></button>}
       <button type="button" className="mi" onClick={toggleFind}><Icon name="search" /><span className="t">Find in chat</span><kbd>⌘F</kbd></button>
       <button type="button" className="mi" onClick={() => { setMenu(undefined); setDialog('export') }}><Icon name="share" /><span className="t">Export</span></button>
       <div className="hr" />
@@ -179,7 +175,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
     <header className="ch-head" onFocus={e => { if (e.currentTarget.parentElement) {e.currentTarget.parentElement.dataset.head = 'shown'} }}>
       <div className="ch-head__t"><h2>{chat.title}</h2><span className="ch-meta">{meta}{writable && <WebGrant id={id} />}</span></div>
       {!archived && count > 0 && <ChatActions find={toggleFind} overview={() => setOverview(!overview)}
-        branch={writable ? () => void openBranch() : undefined} disabled={locked} exportChat={() => setDialog('export')} />}
+        exportChat={() => setDialog('export')} />}
       {controls}
     </header>
     {find && <FindBar scroll={history.scroll} revision={history.messages.length} onScan={setScan}
@@ -192,8 +188,6 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             : <header className="ch-hero">
               <h1 className="t-poster">{chat.title}</h1>
               <div className="ch-meta">{meta}{archived && <span className="st" data-tone="warn"><Icon name="archive" />Archived</span>}</div>
-              {chat.branch_of && <div className="ch-lineage"><Icon name="git-branch" />Branched from
-                <button type="button" onClick={() => go('chats', { c: chat.branch_of?.id })}>{chat.branch_of.title}</button> after message {chat.branch_of.seq}. The original is untouched.</div>}
             </header>}
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
@@ -203,13 +197,13 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}
             followUp={latest && writable && !locked && !edit ? followUp : undefined}
             decisions={latest || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId)) ? decisions : undefined}
-            branch={message => void openBranch(message)} edit={latest && writable && !locked ? editLast : undefined}
+            edit={latest && writable && !locked ? editLast : undefined}
             retry={latest && writable && !locked && (turn.question || retryMessageId) ? () => void retry() : undefined} />
         })}
         {pending && <PendingTurn pending={pending} frozen={frozen} onStop={onStop} />}
         {!last && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={0} last writable chatId={id} engine={chat.engine}
           onStop={onStop}
-          live={live} frozen={frozen} waiting={waiting} decisions={decisions} branch={message => void openBranch(message)} />}
+          live={live} frozen={frozen} waiting={waiting} decisions={decisions} />}
         {waiting && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
       </div>
     </div>
@@ -233,7 +227,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             <textarea autoFocus aria-label="Edit message" aria-describedby="edit-info" readOnly={working} value={edit.text}
               onChange={e => setEdit({ ...edit, text: e.target.value, error: edit.forked ? edit.error : undefined })}
               onKeyDown={e => { if (e.key === 'Escape' && !working) {setEdit(undefined)} }} />
-            {edit.error && <div role="alert" className="t-meta">{edit.error}{edit.forked && ' A branch was created. Your draft is still here.'}</div>}
+            {edit.error && <div role="alert" className="t-meta">{edit.error}{edit.forked && ' Your draft is still here.'}</div>}
             <div className="edit__foot"><span id="edit-info">{editNotice(edit.question.input)}</span>
               <button type="button" className="btn ghost sm" data-act="edit-cancel" disabled={working} onClick={() => setEdit(undefined)}>Cancel</button>
               <button type="submit" className="btn fill sm" data-act="edit-send"
