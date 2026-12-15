@@ -31,6 +31,7 @@ test('agent, model, reasoning choices and restrictions in a bound chat', async (
   await button.click()
   const picker = page.locator('.pk')
   for (const id of ['hermes','opencode','codex']) {
+    await picker.getByRole('button',{name:'Change agent'}).click()
     await picker.locator('[data-act=pk-agent][data-id=' + id + ']').click()
     await expect(picker.locator('.pk-models')).toHaveAttribute('data-agent',id)
     await expect(picker.locator('.pk-model')).toHaveCount(2)
@@ -49,7 +50,9 @@ test('agent, model, reasoning choices and restrictions in a bound chat', async (
   await expect(button).toContainText('Paper Second')
   await page.locator('.sd-list').getByText('Reading notes').click()
   await button.click()
+  await picker.getByRole('button',{name:'Change agent'}).click()
   await expect(picker.locator('[data-act=pk-agent][data-id=hermes]')).toBeDisabled()
+  await picker.getByRole('button',{name:'Back'}).click()
   await picker.getByText('Paper Second',{exact:true}).click()
   await expect(button).toContainText('Paper Second')
   await page.locator('.ch-head h2').click()

@@ -1,10 +1,9 @@
-import { mkdir } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { stripVTControlCharacters } from 'node:util';
+import { createSignIns } from './deviceSignIn';
+import { signInProcess } from './signInProcess';
 import { BB_PROVIDER_IDS, isBbProviderRequest } from '../../frontend/src/api/bbProviders';
 import type { BbProviderHealth, BbProviderId, BbProviderInstallState, BbProviderResult,
-  BbProviderSignInOutput, BbProviderStatus } from '../../frontend/src/api/bbProviders';
+  BbProviderStatus } from '../../frontend/src/api/bbProviders';
 import { installPrivateHermes } from './hermesInstaller';
 import { CODEX_VERSION, installPrivateCodex, installPrivateOpenCode, OPEN_CODE_VERSION, supportsPrivateProviderInstall } from './providerNpmInstallers';
 
@@ -14,7 +13,6 @@ const privateInstallers: Record<BbProviderId, (directory: string, signal: AbortS
   'acp-hermes-agent': installPrivateHermes,
 };
 
-type TerminalState = 'starting' | 'running' | 'exited' | 'disconnected';
 type Health = Exclude<BbProviderHealth, 'detected' | 'not_detected' | 'needs_restart'>;
 
 interface ProviderState {
@@ -29,9 +27,6 @@ interface ProviderState {
 interface ProviderCatalogEntry { id: string; enabled: boolean; available: boolean; pluginEnabled: boolean }
 interface ProviderModel { model: string; displayName: string; routeProviderId?: string;
   supportedReasoningEfforts: ReadonlyArray<{ reasoningEffort: string }>; defaultReasoningEffort: string; isDefault: boolean }
-interface TerminalOutput { nextSeq: number; chunks: ReadonlyArray<{ dataBase64: string }>;
-  status: TerminalState; exitCode: number | null }
-
 export interface BbProviderSdk {
   system: { providerStates(args: { hostId: string; providerId?: string }): Promise<{ providers: Array<ProviderState> }> };
   providers: {
@@ -41,37 +36,13 @@ export interface BbProviderSdk {
       models: Array<ProviderModel>; selectedOnlyModels: Array<ProviderModel>; modelLoadError: object | null;
     }>;
   };
-  terminals: {
-    create(args: { scope: { kind: 'host_path'; hostId: string; cwd: string };
-      title: string; rows: number; cols: number; start: { mode: 'argv'; argv: Array<string> } }): Promise<{ id: string }>;
-    output(args: { terminalId: string; sinceSeq: number; limitChunks: number; tailBytes: number }): Promise<TerminalOutput>;
-    input(args: { terminalId: string; dataBase64: string }): Promise<{ id: string }>;
-    close(args: { terminalId: string; mode: 'force' }): Promise<{ id: string }>;
-  };
+  terminals: unknown;
 }
 
 export interface BbProviderContext {
   client: BbProviderSdk;
   hostId: string;
   projectId?: string;
-}
-
-const NAME: Record<BbProviderId, string> = { codex: 'Codex', 'acp-hermes-agent': 'Hermes Agent', 'acp-opencode': 'OpenCode' };
-const NATIVE_LOGIN = { 'acp-hermes-agent': ['hermes', 'model'], 'acp-opencode': ['opencode', 'auth', 'login'] };
-
-function loginArgv(id: BbProviderId, state: ProviderState | undefined): Array<string> | undefined {
-  if (!state) { return undefined; }
-  if (id === 'codex') {
-    if (state.status !== 'unauthenticated' && state.status !== 'expired') { return undefined; }
-    for (const command of [state.localLoginCommand, state.loginCommand]) {
-      if (command === 'codex login' || command === 'codex login --device-auth') { return command.split(' '); }
-    }
-    return undefined;
-  }
-  if (state.status === 'ready' || state.status === 'unauthenticated' || state.status === 'expired') {
-    return NATIVE_LOGIN[id];
-  }
-  return undefined;
 }
 
 function describe(id: BbProviderId, entry: ProviderCatalogEntry | undefined, state: ProviderState | undefined): BbProviderStatus {
@@ -83,7 +54,8 @@ function describe(id: BbProviderId, entry: ProviderCatalogEntry | undefined, sta
     canInstall: enabled && supportsPrivateProviderInstall() && (health === 'not_detected'
       || (health === 'not_installed' && (id !== 'codex' || state?.canInstall === true))),
     canUpdate: false,
-    canSignIn: enabled && entry?.available === true && loginArgv(id, state) !== undefined,
+    canSignIn: enabled && entry?.available === true && (health === 'unauthenticated' || health === 'expired'
+      || (id !== 'codex' && health === 'ready')),
   };
 }
 
@@ -106,15 +78,16 @@ function detectedInstallation(status: BbProviderStatus) {
   return status.health === 'detected' && (status.id !== 'acp-opencode' || status.version === OPEN_CODE_VERSION);
 }
 
-interface SignIn { client: BbProviderSdk; hostId: string; terminalId: string }
-
 export function createBbProviders(options: {
   getContext(): BbProviderContext | undefined;
   terminalCwd: string;
   profileDirectory: string;
 }) {
-  const terminals = new Map<BbProviderId, Promise<SignIn>>();
+  const signIns = createSignIns(task => {
+    void signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false));
+  });
   const shutdown = new AbortController();
+  const opening = new Map<BbProviderId,symbol>();
   const privateInstalls = new Map<BbProviderId, Promise<void>>();
   const privateStates = new Map<BbProviderId, BbProviderInstallState['status']>();
 
@@ -152,58 +125,6 @@ export function createBbProviders(options: {
     return { status: 'running' };
   }
 
-  async function startSignIn(context: BbProviderContext, id: BbProviderId, consent: boolean) {
-    if (id === 'codex' && !consent) { return { ok: false, error: 'Confirm how Codex uses questions and material text.' } as const; }
-    let opening = terminals.get(id);
-    if (!opening) {
-      opening = (async () => {
-        const [row] = await resolveStatus(context, id);
-        const argv = row?.status.canSignIn ? loginArgv(id, row.state) : undefined;
-        if (!argv) { throw new Error('No native sign-in is available'); }
-        if (!isAbsolute(options.terminalCwd)) { throw new Error('The native setup folder is invalid'); }
-        await mkdir(options.terminalCwd, { recursive: true, mode: 0o700 });
-        const { id: terminalId } = await context.client.terminals.create({
-          scope: { kind: 'host_path', hostId: context.hostId, cwd: options.terminalCwd },
-          title: `SKAZ setup for ${NAME[id]}`, rows: 20, cols: 88, start: { mode: 'argv', argv },
-        });
-        return { client: context.client, hostId: context.hostId, terminalId };
-      })();
-      terminals.set(id, opening);
-    }
-    try {
-      const active = await opening;
-      if (active.client !== context.client || active.hostId !== context.hostId) {
-        terminals.delete(id);
-        return { ok: false, error: 'Native setup was interrupted. Start again.' } as const;
-      }
-      return { ok: true, action: 'startSignIn' } as const;
-    } catch {
-      if (terminals.get(id) === opening) { terminals.delete(id); }
-      return { ok: false, error: 'Could not start native provider setup.' } as const;
-    }
-  }
-
-  async function readSignIn(context: BbProviderContext, id: BbProviderId, sinceSeq: number): Promise<BbProviderSignInOutput> {
-    const active = await terminals.get(id);
-    if (!active || active.client !== context.client || active.hostId !== context.hostId) {
-      return { status: 'disconnected', nextSeq: sinceSeq, exitCode: null, output: '' };
-    }
-    const output = await active.client.terminals.output({ terminalId: active.terminalId, sinceSeq, limitChunks: 32, tailBytes: 8192 });
-    const status = output.status === 'exited' ? 'finished' : output.status;
-    if (status === 'finished' || status === 'disconnected') { terminals.delete(id); }
-    return {
-      status, nextSeq: output.nextSeq, exitCode: output.exitCode,
-      output: stripVTControlCharacters(Buffer.concat(output.chunks.map((chunk) => Buffer.from(chunk.dataBase64, 'base64'))).toString('utf8')),
-    };
-  }
-
-  async function closeSignIn(id: BbProviderId) {
-    const pending = terminals.get(id);
-    terminals.delete(id);
-    const active = await pending;
-    if (active) { await active.client.terminals.close({ terminalId: active.terminalId, mode: 'force' }); }
-  }
-
   async function providerStatuses(context: BbProviderContext, id?: BbProviderId) {
     const rows = await resolveStatus(context, id);
     return rows.map(({ status }) => {
@@ -220,10 +141,11 @@ export function createBbProviders(options: {
   async function dispatch(payload: unknown): Promise<BbProviderResult> {
     if (!isBbProviderRequest(payload)) { return { ok: false, error: 'Invalid provider request.' }; }
     if (payload.action === 'cancelSignIn') {
-      try { await closeSignIn(payload.providerId); } catch {
-        return { ok: false, error: 'The native setup could not be closed.' };
-      }
+      signIns.cancel(payload.providerId, payload.sessionId);
       return { ok: true, action: 'cancelSignIn' };
+    }
+    if (payload.action === 'signInOutput') {
+      return { ok: true, action: 'signInOutput', signIn: signIns.read(payload.providerId, payload.sessionId) };
     }
     const context = options.getContext();
     if (!context) { return { ok: false, error: 'The private agent service is starting. Try again.' }; }
@@ -253,13 +175,22 @@ export function createBbProviders(options: {
           return { ok: true, action, install: await startPrivateInstall(context, providerId) };
         }
         case 'installStatus': return { ok: true, action, install: { status: privateStates.get(providerId) ?? 'idle' } };
-        case 'startSignIn': return await startSignIn(context, providerId, payload.consent);
-        case 'signInOutput': return { ok: true, action, signIn: await readSignIn(context, providerId, payload.sinceSeq) };
-        case 'signInInput': {
-          const active = await terminals.get(providerId);
-          if (!active || active.client !== client || active.hostId !== hostId) { return { ok: false, error: 'Native setup is no longer active.' }; }
-          await client.terminals.input({ terminalId: active.terminalId, dataBase64: Buffer.from(payload.input, 'utf8').toString('base64') });
-          return { ok: true, action };
+        case 'startSignIn': case 'openSignInTerminal': {
+          if (providerId === 'codex' && !payload.consent) {
+            return { ok: false, error: 'Confirm how Codex uses questions and material text.' };
+          }
+          const ticket = Symbol();
+          opening.set(providerId,ticket);
+          const [row] = await providerStatuses(context, providerId);
+          if (opening.get(providerId) !== ticket || shutdown.signal.aborted) {
+            return { ok: false, error: 'This sign-in is no longer active.' };
+          }
+          opening.delete(providerId);
+          if (!row?.enabled || (!row.canSignIn && row.health !== 'ready')) {
+            return { ok: false, error: 'Install and enable the agent before signing in.' };
+          }
+          const sessionId = signIns.start(providerId, payload.account ?? 'chatgpt', action === 'openSignInTerminal');
+          return { ok: true, action, sessionId };
         }
       }
     } catch {
@@ -271,7 +202,8 @@ export function createBbProviders(options: {
     dispatch,
     async close() {
       shutdown.abort();
-      await Promise.allSettled([...privateInstalls.values(), ...Array.from(terminals.keys(), closeSignIn)]);
+      signIns.close();
+      await Promise.allSettled(privateInstalls.values());
     },
   };
 }

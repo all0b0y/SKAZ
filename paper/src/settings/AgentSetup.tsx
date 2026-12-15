@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Brand, Icon, invalidate, report, toast } from '../core';
 import { AGENT_STEPS } from './paperObjects';
 import type { BbProviderStatus } from '../types';
 import { Failure, Row, State, useJob, useProgress } from './controls';
 import { marks, methods, names, providerIdOf, requestProvider, statusLabel, statusOf, useStatuses } from './providers';
 import type { Engine } from './providers';
+import { addAccount } from './accounts';
+import { AccountSignIn } from './DeviceSignIn';
+export { AccountSignIn } from './DeviceSignIn';
 
 type Task = 'install'|'update'|'signin'|'enable'|'manage';
 export function taskFor(status?: BbProviderStatus): Task {
@@ -16,76 +19,6 @@ export function taskFor(status?: BbProviderStatus): Task {
 }
 export const actionLabels = { enable:'Enable', install:'Install', update:'Update', signin:'Sign in', manage:'Manage' };
 
-const controlCodes = new Map([
-  ['ArrowUp','\u001b[A'],['ArrowDown','\u001b[B'],['ArrowRight','\u001b[C'],['ArrowLeft','\u001b[D'],
-]);
-
-function SetupTerminal({ engine, finish }: {engine: Engine; finish: (ok: boolean) => void}) {
-  const providerId = providerIdOf(engine);
-  const [lines,setLines] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  const output = useRef<HTMLPreElement>(null);
-  const cursor = useRef(0);
-  const reading = useRef(false);
-  const closed = useRef(false);
-  const { busy, run } = useJob();
-  const read = useCallback(async () => {
-    if (reading.current || closed.current) {return;}
-    reading.current = true;
-    try {
-      const result = await requestProvider({action:'signInOutput',providerId,sinceSeq:cursor.current});
-      if (closed.current || result.action !== 'signInOutput') {return;}
-      const data = result.signIn;
-      cursor.current = data.nextSeq;
-      if (data.output) {setLines(prev => (prev + data.output).slice(-6000));}
-      if (data.status === 'finished' || data.status === 'disconnected') {
-        closed.current = true;
-        finish(data.status === 'finished' && data.exitCode === 0);
-      }
-    } catch (error) {
-      if (!closed.current) { report(error); finish(false); }
-    } finally { reading.current = false; }
-  }, [providerId,finish]);
-  useEffect(() => {
-    closed.current = false;
-    void read();
-    return () => {
-      if (!closed.current) {void requestProvider({action:'cancelSignIn',providerId}).catch(report);}
-      closed.current = true;
-    };
-  },[providerId,read]);
-  useEffect(() => {
-    if (output.current) {output.current.scrollTop = output.current.scrollHeight;}
-  }, [lines]);
-  useProgress(true, () => { void read(); }, 1000);
-  function write(text: string) {
-    run(async () => {
-      await requestProvider({action:'signInInput', providerId, input:text});
-      void read();
-    });
-  }
-  return <form className="s51-form" onSubmit={e => {
-    e.preventDefault();
-    if (!input.current || busy) {return;}
-    const value = input.current.value;
-    input.current.value = '';
-    write(value + '\r');
-  }}>
-    <pre ref={output} style={{whiteSpace:'pre-wrap', overflowWrap:'anywhere', maxHeight:200, overflow:'auto',fontSize:12,userSelect:'text'}}>{lines}</pre>
-    <label><span>{names[engine]} sign-in</span>
-      <input type="password" autoComplete="off" autoFocus ref={input} readOnly={busy} maxLength={1023}
-        aria-label="Sign-in input" placeholder="Use ↑ ↓ or type a reply, then Enter" onKeyDown={e => {
-          const value = controlCodes.get(e.key);
-          if (!value) {return;}
-          e.preventDefault(); e.stopPropagation();
-          write(value);
-        }}/>
-    </label>
-    <div className="a50__acts"><button type="submit" className="btn fill sm" disabled={busy}>Enter</button>
-      <button className="btn ghost sm" type="button" onClick={() => finish(false)}>Cancel</button></div>
-  </form>;
-}
-
 export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
   const statuses = useStatuses();
   const status = statusOf(statuses.data,engine);
@@ -95,11 +28,6 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
   const [running, setRunning] = useState<'signin'|'install'|'update'>();
   const [result, setResult] = useState('');
   const checking = useRef(false);
-  const opening = useRef(false);
-  useEffect(() => () => {
-    // The setup panel can close while the host is still creating its terminal.
-    if (opening.current) {void requestProvider({action:'cancelSignIn',providerId}).catch(report);}
-  },[providerId]);
   const name = names[engine];
   const kind = running ?? task;
   const title = kind === 'signin' ? 'Sign in to ' + name : actionLabels[kind] + ' ' + name;
@@ -107,12 +35,6 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
     : kind === 'enable' ? ['Enable','Check it runs'] : kind === 'update' ? AGENT_STEPS.update({name},{next:''}) : AGENT_STEPS.install();
   const active = result ? steps.length : running ? 1 : 0;
   const refresh = useCallback(() => { invalidate('agents:statuses'); invalidate('agents:models:' + providerId); }, [providerId]);
-  const finish = useCallback((ok: boolean) => {
-    setRunning(undefined);
-    if (ok) {setResult('Setup completed');}
-    else {toast('Sign-in stopped.');}
-    refresh();
-  }, [refresh]);
   useProgress(running === 'install' || running === 'update', () => {
     if (checking.current) {return;}
     checking.current = true;
@@ -133,11 +55,7 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
         const response = await requestProvider({action:'install',providerId,kind:task});
         if (response.action === 'install') {setRunning(task);}
       } else if (task === 'signin') {
-        opening.current = true;
-        try {
-          await requestProvider({action:'startSignIn',providerId,consent:true});
-          setRunning(task);
-        } finally { opening.current = false; }
+        setRunning(task);
       } else {refresh();}
     });
   }
@@ -158,7 +76,17 @@ export function AgentSetup({engine,back}: {engine: Engine; back?: () => void}) {
           <i style={{transform:'scaleX(' + active / steps.length + ')'}}/></div>
       </div>}
     </div>
-    {running === 'signin' ? <SetupTerminal engine={engine} finish={finish}/> :
+    {running === 'signin' ? <AccountSignIn agent={engine} provider="chatgpt" onClose={()=>setRunning(undefined)}
+      onSuccess={()=>{
+        setRunning(undefined);
+        run(async()=>{
+          try {
+            await addAccount({provider:'chatgpt',kind:'signin',agents:[engine]});
+            setResult('Signed in to ChatGPT');
+          } catch {toast('Signed in, but SKAZ couldn’t save the account.','error');}
+          refresh();
+        });
+      }}/> :
       <div className="a50__acts">
         {result && <span className="a50__ok"><Icon name="circle-check"/>{result}</span>}
         {!result && <button type="button" className="btn fill sm" disabled={busy || !!running || statuses.loading || !status} onClick={start}>

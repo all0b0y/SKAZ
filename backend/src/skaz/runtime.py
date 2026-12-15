@@ -18,6 +18,7 @@ from .db import Database
 from .gateways.asr import LocalModelPreparations
 from .gateways.codex_connection import CodexConnection
 from .import_service import ImportService
+from .knowledge.account_service import AccountService
 from .knowledge.agents.background_registry import BackgroundAgentRegistry
 from .knowledge.agents.codex import CodexEngine
 from .knowledge.agents.engine import EngineId
@@ -144,6 +145,7 @@ class Runtime:
         # secrets.py for why a keychain item cannot work in the shipped bundle.
         self.secrets: SecretStore = secret_store or FileSecretStore(config.data_dir / "secrets")
         self.http = http_client or httpx.AsyncClient(timeout=config.request_timeout_s)
+        self.accounts = AccountService(self)
         #: Wiki decision layer (System One): provider choice, local llama-server, journal.
         self.kb_decisions = DecisionService(
             self.kb.db, self.kb.settings, data_dir=config.data_dir, http=self.http,

@@ -36,12 +36,11 @@ export interface BbProviderModel {
   isDefault: boolean;
 }
 
-export interface BbProviderSignInOutput {
-  output: string;
-  nextSeq: number;
-  status: 'starting' | 'running' | 'finished' | 'disconnected';
-  exitCode: number | null;
-}
+export type BbSignInAccount = 'chatgpt' | 'copilot' | 'nous';
+
+export type BbProviderSignInOutput =
+  | { status: 'starting' | 'finished' | 'failed' | 'expired' | 'terminal' | 'disconnected' }
+  | { status: 'running'; url: string; code: string };
 
 export interface BbProviderInstallState {
   status: 'idle' | 'running' | 'completed' | 'restart_required' | 'failed';
@@ -52,10 +51,9 @@ export type BbProviderRequest =
   | { action: 'models'; providerId: BbProviderId; selectedModel?: string }
   | { action: 'setEnabled'; providerId: BbProviderId; enabled: boolean }
   | { action: 'install'; providerId: BbProviderId; kind: 'install' | 'update' }
-  | { action: 'installStatus' | 'cancelSignIn'; providerId: BbProviderId }
-  | { action: 'startSignIn'; providerId: BbProviderId; consent: boolean }
-  | { action: 'signInOutput'; providerId: BbProviderId; sinceSeq: number }
-  | { action: 'signInInput'; providerId: BbProviderId; input: string };
+  | { action: 'installStatus'; providerId: BbProviderId }
+  | { action: 'startSignIn' | 'openSignInTerminal'; providerId: BbProviderId; consent: boolean; account?: BbSignInAccount }
+  | { action: 'signInOutput' | 'cancelSignIn'; providerId: BbProviderId; sessionId: string };
 
 export type BbProviderResult =
   | { ok: false; error: string }
@@ -63,9 +61,9 @@ export type BbProviderResult =
   | { ok: true; action: 'models'; models: Array<BbProviderModel> }
   | { ok: true; action: 'install' | 'installStatus'; install: BbProviderInstallState }
   | { ok: true; action: 'signInOutput'; signIn: BbProviderSignInOutput }
-  | { ok: true; action: 'startSignIn' | 'cancelSignIn' | 'signInInput' };
+  | { ok: true; action: 'startSignIn' | 'openSignInTerminal'; sessionId: string }
+  | { ok: true; action: 'cancelSignIn' };
 
-const MAX_INPUT = 1024;
 const MAX_MODEL_ID = 512;
 
 export function isBbProviderRequest(value: unknown): value is BbProviderRequest {
@@ -82,14 +80,15 @@ export function isBbProviderRequest(value: unknown): value is BbProviderRequest 
         && value.selectedModel.length > 0 && value.selectedModel.length <= MAX_MODEL_ID);
     case 'setEnabled': return 'enabled' in value && typeof value.enabled === 'boolean';
     case 'install': return 'kind' in value && (value.kind === 'install' || value.kind === 'update');
-    case 'installStatus': case 'cancelSignIn': return true;
-    case 'startSignIn': return 'consent' in value && typeof value.consent === 'boolean';
-    case 'signInOutput':
-      return 'sinceSeq' in value && typeof value.sinceSeq === 'number'
-        && Number.isSafeInteger(value.sinceSeq) && value.sinceSeq >= 0;
-    case 'signInInput':
-      return 'input' in value && typeof value.input === 'string' && value.input.length > 0 && value.input.length <= MAX_INPUT
-        && !value.input.includes('\0');
+    case 'installStatus': return true;
+    case 'startSignIn': case 'openSignInTerminal': {
+      if (!('consent' in value) || typeof value.consent !== 'boolean') {return false;}
+      const account = 'account' in value ? value.account : 'chatgpt';
+      return account === 'chatgpt' || (account === 'copilot' && providerId === 'acp-opencode')
+        || (account === 'nous' && providerId === 'acp-hermes-agent');
+    }
+    case 'cancelSignIn': case 'signInOutput':
+      return 'sessionId' in value && typeof value.sessionId === 'string' && /^[a-f0-9-]{36}$/u.test(value.sessionId);
     default: return false;
   }
 }

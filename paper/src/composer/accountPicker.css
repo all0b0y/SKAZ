@@ -1,0 +1,19 @@
+/* I5 uses the shared popover and menu items from the storybook. */
+.pop.pk.p54-picker {
+  width: 330px;
+  min-width: 0;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 32px);
+  padding: 6px;
+  overflow: auto;
+}
+.p54-picker .pk-models { max-height: min(330px, 48vh); overflow: auto; }
+.p54-picker .pk-models .pop__sec { font-weight: 520; }
+.p54-picker .pk-model { gap: 10px; padding-left: 10px; }
+.p54-picker .pk-favs { flex-wrap: wrap; }
+.p54-picker .mi .t, .p54-picker .pop__sec { overflow-wrap: anywhere; }
+.p54-picker__mark { display: grid; width: 16px; flex: none; }
+.p54-picker__mark .pi, .p54-picker__mark .mark { width: 16px; height: 16px; }
+.p54-picker__failed .p54-picker__mark { opacity: .5; }
+.p54-picker__failed .b54-more { margin: 0; color: var(--kb-muted); font-size: 13px; }
+.p54-picker__failed .b54-more:hover { color: var(--kb-text); text-decoration: underline; text-underline-offset: 3px; }

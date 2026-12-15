@@ -95,29 +95,19 @@ test('Appearance and Window apply and survive navigation',async ({page})=>{
 });
 
 test('Agent discovery, defaults, budget and on-device links',async ({page})=>{
-  await expect(row(page,'pv-find')).toBeVisible();
-  await page.keyboard.press('/');
-  const search = page.locator('#s51-q');
-  await expect(search).toBeFocused();
-  await search.fill('no-such-model-627922');
-  await expect(page.locator('#s51-pvs')).toContainText('No model or provider');
-  await search.clear();
-  const shortcuts = page.locator('.s51-avail .s51-av');
-  await expect(shortcuts).toHaveCount(17);
-  for (const button of await shortcuts.all()) {
-    const name = await button.innerText();
-    await button.click();
-    await expect(page.getByRole('dialog')).toContainText('Connect ' + name);
-    await cancel(page);
-  }
-  await shortcuts.first().click();
+  await expect(page.getByRole('heading',{name:'Agents and accounts'})).toBeVisible();
+  await expect(row(page,'account-matrix')).toHaveText('Who uses what');
+  await expect(page.locator('.s51-avail')).toHaveCount(0);
+  await row(page,'account-add').getByRole('button').click();
   const popup = page.getByRole('dialog');
-  await toggle(popup.getByRole('switch',{name:'OpenCode'}),true);
-  await popup.getByRole('button',{name:'Connect',exact:true}).click();
-  await expect(popup.locator('.a50[data-id=opencode]')).toBeVisible();
-  await popup.getByRole('button',{name:'Not now'}).click();
-  await row(page,'pv-custom').getByRole('button').click();
-  await expect(page.getByRole('dialog')).toContainText('OpenCode');
+  await popup.getByLabel('Find a provider').fill('OpenRouter');
+  await popup.getByRole('button',{name:'OpenRouter'}).click();
+  await expect(popup.getByLabel('Key',{exact:true})).toHaveAttribute('type','password');
+  await expect(popup.getByRole('button',{name:'Codex'})).toBeDisabled();
+  for (const name of ['Hermes','OpenCode']) {
+    await expect(popup.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
+  }
+  await expect(popup).toContainText('Kept on this computer. SKAZ gives it only to the agents you tick.');
   await cancel(page);
   await select(page,'models');
   for (const name of ['Hermes','OpenCode','Codex']) {await choose(page,'default-agent',name);}
@@ -135,11 +125,19 @@ test('Agent discovery, defaults, budget and on-device links',async ({page})=>{
   await page.keyboard.press('Escape');
   await row(page,'picker-models').getByRole('button').click();
   await expect(row(page,'pv-hide')).toHaveAttribute('data-hl','');
+  await expect(popup.getByLabel('Find a model or a provider')).toBeVisible();
+  await page.keyboard.press('/');
+  const search = page.locator('#s51-q');
+  await expect(search).toBeFocused();
+  await search.fill('no-such-model-627922');
+  await expect(page.locator('#s51-pvs')).toContainText('No model or provider');
+  await popup.getByRole('button',{name:'Done'}).click();
   await select(page,'conn');
   await expect(row(page,'local-whisper')).toBeVisible();
   await expect(row(page,'local-decisions')).toBeVisible();
   await row(page,'prov-ollama').getByRole('button').click();
   await expect(row(page,'pv-ollama')).toHaveAttribute('data-hl','');
+  await popup.getByRole('button',{name:'Done'}).click();
   await select(page,'models');
   await expect(row(page,'wiki-budget').getByRole('radio',{name:'60k'})).toHaveAttribute('aria-checked','true');
 });

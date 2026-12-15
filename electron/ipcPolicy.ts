@@ -154,6 +154,12 @@ const ROUTES: ReadonlyArray<Route> = [
   { method: 'PUT', pattern: /^\/kb\/settings\/skills\/[a-z0-9-]+$/ },
   { method: 'POST', pattern: /^\/kb\/wiki\/connections\/find$/ },
   { method: 'GET', pattern: /^\/kb\/agents$/ },
+  { method: 'GET', pattern: /^\/kb\/accounts$/, noBody: true },
+  { method: 'POST', pattern: /^\/kb\/accounts$/ },
+  { method: 'PATCH', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}$/ },
+  { method: 'DELETE', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}$/, noBody: true },
+  { method: 'POST', pattern: /^\/kb\/accounts\/[A-Za-z0-9_-]{1,80}\/check$/, noBody: true },
+  { method: 'PUT', pattern: /^\/kb\/agents\/(?:codex|hermes|opencode)\/accounts$/ },
   { method: 'PUT', pattern: /^\/kb\/agents\/default$/ },
   // 0.3.1 K2/K4: show / hide agents, providers and models in the picker; favourites.
   { method: 'PATCH', pattern: /^\/kb\/agents\/models$/ },

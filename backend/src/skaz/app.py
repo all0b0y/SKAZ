@@ -139,6 +139,11 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_request: Request, error: RequestValidationError) -> JSONResponse:
+        # Even field names in an invalid credential request may contain a pasted secret.
+        if _request.url.path.startswith("/kb/accounts") or (
+            _request.url.path.startswith("/kb/agents/") and _request.url.path.endswith("/accounts")
+        ):
+            return JSONResponse(status_code=422, content={"detail": "Invalid account request."})
         # docs/API.md requires a string detail on every error response.
         return JSONResponse(status_code=422, content={"detail": _describe_validation(error)})
 

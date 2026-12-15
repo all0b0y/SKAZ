@@ -1,4 +1,5 @@
 import { invalidateSkazMcpGrants } from './bb/grants';
+import { prepareAccountTools } from './bbAccountEnv';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -23,7 +24,7 @@ const run = promisify(execFile);
 const INHERITED_ENV = new Set([
   'HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM',
   'SSH_AUTH_SOCK', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME',
-  'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'HERMES_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR',
+  'CLAUDE_CONFIG_DIR',
 ]);
 
 export interface BbRuntimeHandle {
@@ -274,7 +275,10 @@ export class BbRuntime {
     const baseUrl = `http://${LOOPBACK}:${server}`;
     const env = Object.fromEntries(Object.entries(this.options.env ?? process.env).filter(([key]) => INHERITED_ENV.has(key)));
     const providerPath = bbProviderToolsPath(path.dirname(dataDir));
-    const searchPath = [providerPath, env.PATH || SYSTEM_PATH].join(path.delimiter);
+    const tools = [providerPath, env.PATH || SYSTEM_PATH].join(path.delimiter);
+    const wrappers = await prepareAccountTools(path.dirname(dataDir), tools);
+    signal.throwIfAborted();
+    const searchPath = [wrappers, tools].join(path.delimiter);
     const child = spawn(executable, [launcher, '--data-dir', dataDir,
       '--server-bind-host', LOOPBACK, '--server-port', String(server), '--host-daemon-port', String(daemon),
       '--no-in-app-updates', '--bundled'], {

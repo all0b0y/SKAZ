@@ -86,6 +86,16 @@ function evict(key: string, entry: Entry) {
   entry.generation++;
   cache.delete(key);
 }
+// A write can return the complete public snapshot for a subscribed key.
+// Older reads may still be in flight and must not overwrite that response.
+export function publishData(key:string, data:unknown) {
+  const entry=cache.get(key);
+  if (!entry) {return;}
+  entry.generation++;
+  entry.refreshing=false;
+  entry.expires=Date.now()+30_000;
+  notify(entry,{data,loading:false,error:null});
+}
 export function invalidate(prefix: string, source?: 'watch') {
   for (const [key, entry] of cache) {
     if (source === 'watch' ? key !== prefix : !key.startsWith(prefix)) {continue;}

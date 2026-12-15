@@ -177,7 +177,7 @@ chatTest('Manage and refresh simulated agents, jump from empty search and persis
   await settings(page,'ai');
   const checks = () => app.evaluate(() => globalThis.paperChatHarness.paperBB.filter(r => r.action === 'statuses').length);
   for (const id of ['codex','hermes']) {
-    const manage = row(page,'agent-'+id).getByRole('button',{name:'Manage'});
+    const manage = row(page,'agent-'+id).getByRole('button',{name:/More for/});
     await manage.click();
     const setup = page.locator('.a50[data-id="'+id+'"]');
     const refresh = setup.getByRole('button',{name:'Refresh'});
@@ -189,9 +189,11 @@ chatTest('Manage and refresh simulated agents, jump from empty search and persis
     await manage.click();
     await expect(setup).toHaveCount(0);
   }
+  await row(page,'agent-codex').getByRole('button',{name:'Models'}).click();
   await page.locator('#s51-q').fill('zz-unavailable');
-  await page.getByRole('button',{name:'Connect another provider'}).click();
-  await expect(page.locator('.s51-avail')).toBeInViewport();
+  await page.getByRole('dialog').getByRole('button',{name:'Add an account'}).click();
+  await expect(page.getByLabel('Find a provider')).toBeVisible();
+  await page.keyboard.press('Escape');
   await section(page,'models');
   const model = row(page,'wiki-model').getByRole('button',{name:'Wiki model'});
   await model.click();

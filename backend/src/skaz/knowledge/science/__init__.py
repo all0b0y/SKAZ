@@ -16,4 +16,4 @@ def build_science(runtime: Any) -> ScienceGateway:
     """The science client on the runtime's own secret store and HTTP client."""
     from .client import ScienceGateway
 
-    return ScienceGateway(runtime.kb, runtime.secrets, runtime.http)
+    return ScienceGateway(runtime.kb, runtime.secrets, runtime.http, save_key=runtime.accounts.legacy_key)

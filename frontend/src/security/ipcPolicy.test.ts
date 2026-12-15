@@ -2,6 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { isAllowedExternalUrl, validateBridgeRequest } from '../../../electron/ipcPolicy';
 
 describe('Electron IPC policy', () => {
+  it('restricts account management to the six settings operations', () => {
+    for (const [method, path] of [
+      ['GET', '/kb/accounts'], ['POST', '/kb/accounts'], ['PATCH', '/kb/accounts/a-1'],
+      ['DELETE', '/kb/accounts/a-1'], ['POST', '/kb/accounts/a-1/check'],
+      ['PUT', '/kb/agents/hermes/accounts'], ['PUT', '/kb/agents/opencode/accounts'], ['PUT', '/kb/agents/codex/accounts'],
+    ]) { expect(validateBridgeRequest({ method, path })).toBeNull(); }
+    for (const [method, path] of [
+      ['GET', '/kb/accounts/a-1'], ['GET', '/kb/accounts/a-1/key'], ['POST', '/kb/accounts/a-1/check/other'],
+      ['PUT', '/kb/agents/other/accounts'], ['DELETE', '/kb/accounts'], ['PATCH', '/kb/accounts/..'],
+    ]) { expect(validateBridgeRequest({ method, path })).not.toBeNull(); }
+  });
+
   it('allows refreshing a saved MCP catalog through the renderer', () => {
     expect(validateBridgeRequest({ method: 'POST', path: '/kb/settings/tools/ext-1/refresh' })).toBeNull();
     for (const path of ['/kb/settings/tools', '/kb/settings/tools/check', '/kb/settings/tools/ext-1/other']) {

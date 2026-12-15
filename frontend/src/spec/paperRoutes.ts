@@ -15,13 +15,20 @@ const clean = (file: string) => file.replace(/\.tsx?$/, '');
 
 type SourceMap = ReadonlyMap<string, string>;
 
+function fromNetwork(p: NodePath, name: string) {
+  const binding = p.scope.getBinding(name)?.path;
+  return binding?.isImportSpecifier() && binding.parentPath.isImportDeclaration()
+    && /(?:^|\/)(?:core|network)$/.test(binding.parentPath.node.source.value);
+}
+
 export function paperRequests(sources: SourceMap, desktop: SourceMap = new Map()): Set<string> {
   const bridge = new Set<string>();
-  function checkBridge({ node }: NodePath<CallExpression | OptionalCallExpression>) {
+  function checkBridge(p: NodePath<CallExpression | OptionalCallExpression>) {
+    const node = p.node;
     const { callee, arguments: [arg] } = node;
     if (!isMemberExpression(callee) || !isIdentifier(callee.property)) { return; }
     const method = callee.property.name;
-    if (isIdentifier(callee.object, { name: 'api' })) {
+    if (isIdentifier(callee.object, { name: 'api' }) && fromNetwork(p, 'api')) {
       if (method === 'showInFinder' && isObjectExpression(arg)) {
         for (const prop of arg.properties) {
           if (isObjectProperty(prop) && isIdentifier(prop.key, { name: 'kind' }) && isStringLiteral(prop.value)) {
@@ -31,17 +38,45 @@ export function paperRequests(sources: SourceMap, desktop: SourceMap = new Map()
       } else { bridge.add(method); }
     }
     if (isCallExpression(callee.object) && isIdentifier(callee.object.callee, { name: 'native' })) {
-      bridge.add('native.' + method);
+      const native = p.scope.getBinding('native')?.path;
+      if (native?.isFunctionDeclaration()) {
+        native.traverse({ ReturnStatement(ret) {
+          const value = ret.node.argument;
+          if (isMemberExpression(value) && isIdentifier(value.object, { name: 'api' }) &&
+            isIdentifier(value.property, { name: 'nativeIntake' }) && fromNetwork(ret, 'api')) {
+            bridge.add('native.' + method);
+          }
+        } });
+      }
     }
   }
   const result = new Set<string>();
   const modules = new Map<string, NodePath<Program>>();
   const calls: Array<NodePath<CallExpression>> = [];
-  for (const [file, source] of sources) {
+  // Follow the actual entry point, including the lazy screens. A spare module
+  // containing a request must not keep a disconnected feature green.
+  const code = new Map([...sources].map(([file, source]) => [clean(resolve(file)), source]));
+  const pending = new Set([...code.keys()].filter((file) => /[\\/]main$/.test(file)));
+  for (const file of pending) {
+    const source = code.get(file);
+    if (!source) { continue; }
+    const include = (path: string) => {
+      if (!path.startsWith('.')) { return; }
+      const target = clean(resolve(dirname(file), path));
+      pending.add(code.has(target) ? target : resolve(target, 'index'));
+    };
     const ast = parse(source, { sourceType: 'module', sourceFilename: file, plugins: ['typescript', 'jsx'] });
     traverse(ast, {
-      Program(p) { modules.set(clean(resolve(file)), p); },
-      CallExpression(p) { calls.push(p); checkBridge(p); },
+      Program(p) { modules.set(file, p); },
+      ImportDeclaration({ node }) { if (node.importKind !== 'type') { include(node.source.value); } },
+      ExportNamedDeclaration({ node }) { if (node.source && node.exportKind !== 'type') { include(node.source.value); } },
+      ExportAllDeclaration({ node }) { if (node.exportKind !== 'type') { include(node.source.value); } },
+      CallExpression(p) {
+        const { callee, arguments: [arg] } = p.node;
+        if (callee.type === 'Import' && isStringLiteral(arg)) { include(arg.value); }
+        calls.push(p);
+        checkBridge(p);
+      },
       OptionalCallExpression: checkBridge,
     });
   }
@@ -130,9 +165,7 @@ export function paperRequests(sources: SourceMap, desktop: SourceMap = new Map()
     const fn = call.node.callee;
     const owner = isMemberExpression(fn) ? fn.object : fn;
     if (!isIdentifier(owner)) { continue; }
-    const imported = call.scope.getBinding(owner.name)?.path;
-    if (!imported?.isImportSpecifier() || !imported.parentPath.isImportDeclaration()
-      || !/(?:^|\/)(?:core|network)$/.test(imported.parentPath.node.source.value)) { continue; }
+    if (!fromNetwork(call, owner.name)) { continue; }
     const [first, second] = call.get('arguments');
     if (!first) { continue; }
     function add(method: string, values: Paths) {

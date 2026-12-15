@@ -89,6 +89,8 @@ describe('interface spec', () => {
 
   it('distinguishes dynamic requests from types, comments, unrelated functions and reserved paths', () => {
     const requests = paperRequests(new Map([
+      ['main.ts', "import('./chat')"],
+      ['unused.ts', "import { get } from './core'; get('/kb/unused')"],
       ['model.ts', "export const chatPath = (id: string) => '/kb/chats/' + encodeURIComponent(id)"],
       ['chat.ts', `import { get, send, api } from './core';
         import { chatPath } from './model';
@@ -107,6 +109,20 @@ describe('interface spec', () => {
     expect(callsRoute(requests, 'GET /kb/chats/{chat_id}', ['GET /kb/chats/archived'])).toBe(false);
     expect(requests).toEqual(new Set(['POST /kb/chats/*/messages/*/save', 'GET /kb/graph',
       'GET /kb/chats/archived', 'PATCH /kb/paper/materials/*', 'DELETE /kb/materials/*']));
+  });
+
+  it('requires both an IPC action in Paper and a request in its desktop handler', () => {
+    const desktop = new Map([['toolSources', `
+      function check() { return post('/kb/settings/tools/check', {}); }
+      function connect() { return post('/kb/settings/tools', {}); }
+    `]]);
+    const renderer = new Map([['main.ts', `
+      import { api } from './core';
+      api.checkToolSource(kind, source);
+      function unrelated(api: any) { api.connectToolSource(id); }
+    `]]);
+    expect(paperRequests(renderer, desktop)).toEqual(new Set(['POST /kb/settings/tools/check']));
+    expect(paperRequests(renderer)).toEqual(new Set());
   });
 
   it.runIf(GATE)('gate: no route waits for a place in the interface', () => {

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from typing import Any, cast
@@ -194,9 +194,11 @@ class ScienceGateway:
         *,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
         transport: ScienceTransport | None = None,
+        save_key: Callable[[str, str], Awaitable[None]] | None = None,
     ) -> None:
         self.kb = kb
         self.secrets = secrets
+        self.save_key = save_key
         self.store = ScienceStore(kb.db, kb.settings)
         self.now = now
         #: The secret store couldn't be read at the last try: requests go keyless and Settings says so.
@@ -340,7 +342,9 @@ class ScienceGateway:
     async def set_key(self, body: KbOpenAlexKeyUpdate) -> KbScienceSettings:
         await self._ready()
         key = body.key.get_secret_value().strip()
-        if key:
+        if self.save_key is not None:
+            await self.save_key(KEY_NAME, key)
+        elif key:
             await disk_call(self.secrets.set, KEY_NAME, key)
         else:
             await disk_call(self.secrets.delete, KEY_NAME)

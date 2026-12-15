@@ -575,7 +575,9 @@ class HermesEngine:
         self.mcp = mcp
         self._refuse_route = refuse_route
         self._disabled_fallbacks = disabled_fallbacks
-        self._locate: LocateFn = locate_cli or locate
+        self._fallback_locator: LocateFn = locate_cli or locate
+        self.private_binary = data_dir.parent / "bb-provider-tools" / "bin" / "hermes"
+        self.account_routes = self.policy_dir / "accounts.json"
         self._launcher = launcher or TerminalLauncher(root / "launch")
         self._user_home = user_home
         self._start_timeout = start_timeout_s
@@ -630,6 +632,14 @@ class HermesEngine:
 
     # -- folder and environment ----------------------------------------------
 
+    def _locate(self, name: str) -> Located | None:
+        """Use this profile's private installation first, in the same order as the desktop."""
+        binary = self.private_binary
+        if (name == "hermes" and binary.is_file()
+                and binary.resolve().is_relative_to(binary.parents[1].resolve())):
+            return Located(binary, os.pathsep.join((str(binary.parent), "/usr/bin", "/bin")))
+        return self._fallback_locator(name)
+
     def prepare(self) -> None:
         """Create the private Hermes folder and (re)write the pinned SKAZ policy."""
         self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -637,7 +647,12 @@ class HermesEngine:
         target = self.policy_dir / "config.yaml"
         temporary = target.with_suffix(".tmp")
         # JSON is valid YAML; no YAML writer is needed.
-        temporary.write_text(json.dumps(HERMES_POLICY, indent=2) + "\n", encoding="utf-8")
+        policy = HERMES_POLICY.copy()
+        if self.account_routes.is_file():
+            routes = json.loads(self.account_routes.read_text(encoding="utf-8"))
+            policy.update({k: routes[k] for k in ("model", "fallback_providers", "fallback_model")
+                           if k in routes})
+        temporary.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
         os.replace(temporary, target)
 
     def checked(self) -> bool:
@@ -657,7 +672,8 @@ class HermesEngine:
 
     def set_up(self) -> bool:
         """``hermes model`` has written a configuration into SKAZ's Hermes folder (contents are not read)."""
-        return (self.home / "config.yaml").is_file() or (self.home / ".env").is_file()
+        return (self.account_routes.is_file() or (self.home / "config.yaml").is_file()
+                or (self.home / ".env").is_file())
 
     def repair_unfinished(self) -> bool:
         """A repair of SKAZ's Hermes folder was stopped midway: any Hermes command would redo it."""
@@ -857,9 +873,8 @@ class HermesEngine:
 
     # -- short Hermes commands for SKAZ's folder (providers, K1/K3) ------------------
 
-    async def cli(self, *args: str, timeout: float | None = None) -> Captured:
-        """A short Hermes command (``auth list``, ``config get …``) in SKAZ's folder, under the launcher
-        watch. Never one that asks for a secret: those run in Terminal (:meth:`open_terminal`)."""
+    async def cli(self, *args: str, timeout: float | None = None, stdin: bytes | None = None) -> Captured:
+        """A short, watched command in SKAZ's folder. Shared keys go only to auth add's stdin."""
         located = self._locate("hermes")
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)
@@ -869,7 +884,7 @@ class HermesEngine:
         watch = self.watch(located)
         try:
             return await run_capture([str(located.binary), *args], env=self.environment(located),
-                                     cwd=self.home, timeout=timeout or self._status_timeout)
+                                     cwd=self.home, timeout=timeout or self._status_timeout, stdin=stdin)
         finally:
             watch.check()
 

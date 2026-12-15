@@ -8,6 +8,7 @@ on 1.17.18 shows every global path follows them). The user's ``~/.config/opencod
 never seen: the environment is allowlisted (:func:`~..install.system.base_env`). Sign-in to model
 providers happens in OpenCode itself: ``login`` opens ``opencode auth login`` for SKAZ's folder in
 Terminal; OpenCode writes the credential to SKAZ's ``auth.json``, which SKAZ never reads.
+Separately, SKAZ-managed accounts supply provider settings with private file references.
 
 OpenCode 2.0+ uses ``--standalone`` for short CLI commands (never ACP), ``debug agents`` for the
 resolved policy, JSON ``auth list`` and ``api model.list`` for credentials/catalogue. v2 permissions,
@@ -311,7 +312,7 @@ def limits_applied(agent: Mapping[str, Any]) -> bool:
     return _decision(rules, f"{TOOL_PREFIX}search") == "allow"
 
 
-def parse_credentials(text: str) -> tuple[str, ...]:
+def parse_credentials(text: str, *, account_names: bool = False) -> tuple[str, ...]:
     """Provider names in ``opencode auth list`` (``●  Anthropic api`` …); never values (none are shown).
 
     Only the ``Credentials`` section counts: the ``Environment`` section lists keys of the
@@ -331,9 +332,18 @@ def parse_credentials(text: str) -> tuple[str, ...]:
                 continue
             connections = provider.get("connections")
             name = provider.get("id") or provider.get("name")
-            if (isinstance(name, str) and name and isinstance(connections, list)
-                    and any(isinstance(c, dict) and c.get("type") == "credential" for c in connections)):
-                names.append(name)
+            if not isinstance(name, str) or not name or not isinstance(connections, list):
+                continue
+            for record in connections:
+                if not isinstance(record, dict) or record.get("type") != "credential":
+                    continue
+                # CLI operations use the provider id. Settings distinguish ChatGPT
+                # from an OpenAI API key even when both belong to that provider.
+                browser = record.get("method") in ("oauth", "chatgpt", "browser", "device")
+                if account_names and name.casefold() == "openai" and browser:
+                    names.append("chatgpt")
+                else:
+                    names.append(name)
         return tuple(dict.fromkeys(names))
     names = []
     for raw in text.splitlines():
@@ -348,7 +358,8 @@ def parse_credentials(text: str) -> tuple[str, ...]:
             continue
         name, _sep, kind = line.rpartition(" ")
         if kind in _CREDENTIAL_TYPES and name.strip():
-            names.append(name.strip())
+            browser = account_names and name.strip().casefold() == "openai" and kind == "oauth"
+            names.append("chatgpt" if browser else name.strip())
     return tuple(dict.fromkeys(names))
 
 
@@ -688,13 +699,32 @@ class OpenCodeEngine:
 
     # -- folder and environment ----------------------------------------------
 
+    def _managed_providers(self) -> dict[str, Any]:
+        # Only provider overrides belong in the pinned policy. OPENCODE_CONFIG is reserved
+        # for per-run instructions and MCP access, including when resuming a session.
+        account_file = self.root / "accounts.json"
+        if account_file.is_symlink():
+            raise OSError("Redirected OpenCode account settings.")
+        try:
+            config = json.loads(account_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except ValueError:
+            raise OSError("Invalid OpenCode accounts file.") from None
+        providers = config.get("provider", {}) if isinstance(config, dict) else None
+        if not isinstance(providers, dict):
+            raise OSError("Invalid OpenCode account settings.")
+        return providers
+
     def prepare(self) -> None:
         """Create SKAZ's OpenCode folder and (re)write the pinned policy."""
         for folder in (self.home, self.config_home, self.data_home, self.cache_home, self.state_home,
                        self.tmp, self.runs_dir, self.policy_file.parent):
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = self.policy_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps(OPENCODE_POLICY, indent=2) + "\n", encoding="utf-8")
+        providers = self._managed_providers()
+        policy = {**OPENCODE_POLICY, "provider": providers} if providers else OPENCODE_POLICY
+        temporary.write_text(json.dumps(policy, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         os.replace(temporary, self.policy_file)
 
     def environment(self, located: Located, *, run_config: Path | None = None) -> dict[str, str]:
@@ -768,7 +798,7 @@ class OpenCodeEngine:
             raise ValueError(UNREADABLE_NOTE)
         return ("--standalone",) if facts.version >= OPENCODE_V2 else ()
 
-    async def credentials(self) -> tuple[str, ...]:
+    async def stored_credentials(self, *, account_names: bool = False) -> tuple[str, ...]:
         """Names of the providers signed in in SKAZ's OpenCode folder (``opencode auth list``)."""
         located = self._locate("opencode")
         if located is None:
@@ -776,7 +806,12 @@ class OpenCodeEngine:
         standalone = await self._standalone(located)
         format_args = ("--format", "json") if standalone else ()
         code, out = await self._cli(located, "auth", "list", *format_args, *standalone)
-        return parse_credentials(out) if code == 0 else ()
+        return parse_credentials(out, account_names=account_names) if code == 0 else ()
+
+    async def credentials(self) -> tuple[str, ...]:
+        managed = self._managed_providers()
+        stored = await self.stored_credentials()
+        return tuple(dict.fromkeys((*managed, *stored)))
 
     # -- status ---------------------------------------------------------------
 
@@ -879,18 +914,21 @@ class OpenCodeEngine:
         """The sign-in window SKAZ opened: still open, finished, or stopped (``None``: never opened)."""
         return terminal_progress(self._launcher, SIGN_IN_NAME)
 
-    async def logout(self) -> None:
-        """``opencode auth logout <provider>`` for every provider signed in in SKAZ's OpenCode folder
-        (XDG_DATA_HOME is SKAZ's own: OpenCode outside SKAZ keeps its sign-ins). Checked with OpenCode
-        1.17.18: non-interactive with the provider's name, exit 0."""
+    async def logout_provider(self, provider: str) -> None:
         located = self._locate("opencode")
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)
         standalone = await self._standalone(located)
-        for name in await self.credentials():
-            code, _out = await self._cli(located, "auth", "logout", name, *standalone)
-            if code != 0:
-                raise ValueError(f"OpenCode didn't sign out of {name}")
+        code, _out = await self._cli(located, "auth", "logout", provider, *standalone)
+        if code != 0:
+            raise ValueError("OpenCode couldn't sign out of the selected provider.")
+
+    async def logout(self) -> None:
+        """``opencode auth logout <provider>`` for every provider signed in in SKAZ's OpenCode folder
+        (XDG_DATA_HOME is SKAZ's own: OpenCode outside SKAZ keeps its sign-ins). Checked with OpenCode
+        1.17.18: non-interactive with the provider's name, exit 0."""
+        for name in await self.stored_credentials():
+            await self.logout_provider(name)
         self._facts.clear()
 
     # -- SKAZ conversations in OpenCode's session store -------------------------

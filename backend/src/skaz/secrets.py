@@ -55,7 +55,11 @@ def env_fallback_enabled(env: Mapping[str, str] | None = None) -> bool:
 
 
 class SecretStore(Protocol):
-    """Provider-name keyed secret storage."""
+    """Account keys, with legacy provider lookups resolved in memory."""
+
+    def stored_values(self) -> dict[str, str]: ...
+
+    def use_accounts(self, aliases: dict[str, str]) -> None: ...
 
     def get(self, provider: str) -> str | None: ...
 
@@ -69,15 +73,22 @@ class MemorySecretStore:
 
     def __init__(self, initial: Mapping[str, str] | None = None) -> None:
         self._values: dict[str, str] = dict(initial or {})
+        self._aliases: dict[str, str] = {}
+
+    def stored_values(self) -> dict[str, str]:
+        return dict(self._values)
+
+    def use_accounts(self, aliases: dict[str, str]) -> None:
+        self._aliases = aliases
 
     def get(self, provider: str) -> str | None:
-        return self._values.get(provider)
+        return self._values.get(self._aliases.get(provider, provider))
 
     def set(self, provider: str, value: str) -> None:
-        self._values[provider] = value
+        self._values[self._aliases.get(provider, provider)] = value
 
     def delete(self, provider: str) -> None:
-        self._values.pop(provider, None)
+        self._values.pop(self._aliases.get(provider, provider), None)
 
 
 class FileSecretStore:
@@ -94,6 +105,7 @@ class FileSecretStore:
         self._vault_path = self._dir / "secrets.json.enc"
         self._key_path = self._dir / "secrets.key"
         self._env = os.environ if env is None else env
+        self._aliases: dict[str, str] = {}
 
     # -- crypto ------------------------------------------------------------
 
@@ -126,21 +138,27 @@ class FileSecretStore:
 
     # -- persistence -------------------------------------------------------
 
-    def _read_all(self) -> dict[str, str]:
+    def _read_all(self, *, writing: bool = False) -> dict[str, str]:
         from cryptography.fernet import InvalidToken
 
         if not self._vault_path.exists():
             return {}
         blob = self._vault_path.read_bytes()
         if not blob:
+            if writing:
+                raise OSError("The secret store could not be read.")
             return {}
         try:
             loaded = json.loads(self._fernet().decrypt(blob))
         except (InvalidToken, ValueError, OSError):
             # Never log the payload: it is unusable here and must not leak.
+            if writing:
+                raise OSError("The secret store could not be read.") from None
             logger.warning("Stored provider keys could not be read; treating them as unset.")
             return {}
         if not isinstance(loaded, dict):
+            if writing:
+                raise OSError("The secret store could not be read.")
             return {}
         return {k: v for k, v in loaded.items() if isinstance(k, str) and isinstance(v, str)}
 
@@ -168,9 +186,18 @@ class FileSecretStore:
 
     # -- SecretStore -------------------------------------------------------
 
+    def stored_values(self) -> dict[str, str]:
+        """Never migrate ambient development/CI environment variables into the vault."""
+        with _VAULT_LOCK:
+            return self._read_all()
+
+    def use_accounts(self, aliases: dict[str, str]) -> None:
+        with _VAULT_LOCK:
+            self._aliases = aliases
+
     def get(self, provider: str) -> str | None:
         with _VAULT_LOCK:
-            stored = self._read_all().get(provider)
+            stored = self._read_all().get(self._aliases.get(provider, provider))
         if stored:
             return stored
         if not env_fallback_enabled(self._env):
@@ -183,13 +210,13 @@ class FileSecretStore:
 
     def set(self, provider: str, value: str) -> None:
         with _VAULT_LOCK:
-            values = self._read_all()
-            values[provider] = value
+            values = self._read_all(writing=provider.startswith("account:") or bool(self._aliases))
+            values[self._aliases.get(provider, provider)] = value
             self._write_all(values)
 
     def delete(self, provider: str) -> None:
         with _VAULT_LOCK:
-            values = self._read_all()
-            if values.pop(provider, None) is None:
+            values = self._read_all(writing=True)
+            if values.pop(self._aliases.get(provider, provider), None) is None:
                 return
             self._write_all(values)

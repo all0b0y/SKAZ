@@ -9,6 +9,46 @@ export interface KbAbout {
   licenses: Array<KbLicense>;
 }
 
+export interface KbAccount {
+  id: string;
+  provider: string;
+  label: string;
+  kind: "key" | "local" | "signin";
+  base_url: string | null;
+  key_last4: string | null;
+  state: "ok" | "refused" | "unchecked";
+  checked_at: string | null;
+  external_agent?: "codex" | "hermes" | "opencode" | null;
+}
+
+export interface KbAccountCreate {
+  label?: string | null;
+  key?: string | null;
+  base_url?: string | null;
+  provider: string;
+  kind: "key" | "local" | "signin";
+  agents?: Array<"codex" | "hermes" | "opencode">;
+}
+
+export interface KbAccountPatch {
+  label?: string | null;
+  key?: string | null;
+  base_url?: string | null;
+}
+
+export interface KbAccountProvider {
+  id: string;
+  label: string;
+  kind: "key" | "local" | "signin";
+  agents: Array<"codex" | "hermes" | "opencode">;
+}
+
+export interface KbAccounts {
+  accounts: Array<KbAccount>;
+  providers: Array<KbAccountProvider>;
+  agents: Record<string, Array<string>>;
+}
+
 export interface KbAcknowledged {
   ok?: true;
 }
@@ -88,6 +128,10 @@ export interface KbAgent {
   web_search?: KbAgentWebSearch;
   visual_transport?: boolean | null;
   visual_transport_reason?: string | null;
+}
+
+export interface KbAgentAccounts {
+  account_ids: Array<string>;
 }
 
 export interface KbAgentDefault {
@@ -3640,6 +3684,41 @@ export interface KbWikiUsage {
 
 /** Every /kb route: path and query parameters, JSON body and JSON response. */
 export interface KbEndpoints {
+  "GET /kb/accounts": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: never;
+    response: KbAccounts;
+    status: 200;
+  };
+  "POST /kb/accounts": {
+    path: Record<string, never>;
+    query: Record<string, never>;
+    body: KbAccountCreate;
+    response: KbAccounts;
+    status: 200;
+  };
+  "PATCH /kb/accounts/{id}": {
+    path: { id: string };
+    query: Record<string, never>;
+    body: KbAccountPatch;
+    response: KbAccounts;
+    status: 200;
+  };
+  "DELETE /kb/accounts/{id}": {
+    path: { id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAccounts;
+    status: 200;
+  };
+  "POST /kb/accounts/{id}/check": {
+    path: { id: string };
+    query: Record<string, never>;
+    body: never;
+    response: KbAccounts;
+    status: 200;
+  };
   "GET /kb/agents": {
     path: Record<string, never>;
     query: Record<string, never>;
@@ -3785,6 +3864,13 @@ export interface KbEndpoints {
     query: Record<string, never>;
     body: KbAgentUpdateSettings;
     response: KbAgentUpdates;
+    status: 200;
+  };
+  "PUT /kb/agents/{agent}/accounts": {
+    path: { agent: "codex" | "hermes" | "opencode" };
+    query: Record<string, never>;
+    body: KbAgentAccounts;
+    response: KbAccounts;
     status: 200;
   };
   "POST /kb/agents/{engine}/check": {

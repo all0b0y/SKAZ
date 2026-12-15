@@ -70,10 +70,8 @@ async def _update_settings(payload: SettingsUpdate, runtime: RuntimeDep) -> Sett
             # Soniox is deleted, a later provider/DB failure must still revoke it.
             for provider, value in key_updates.items():
                 try:
-                    if value:
-                        await disk_call(runtime.secrets.set, provider, value)
-                    else:
-                        await disk_call(runtime.secrets.delete, provider)
+                    await runtime.accounts.legacy_key(provider, value)
+                    if not value:
                         removed.add(provider)
                 except Exception:
                     raise HTTPException(

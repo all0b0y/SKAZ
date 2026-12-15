@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { BB_PROVIDER_BY_ENGINE } from '../../api/bbProviders';
-import type { BbProviderEngine, BbProviderHealth, BbProviderRequest, BbProviderResult, BbProviderStatus } from '../../api/bbProviders';
+import type { BbProviderEngine, BbProviderHealth, BbProviderRequest, BbProviderResult, BbProviderSignInOutput, BbProviderStatus } from '../../api/bbProviders';
 import { Button, Modal } from '../ui';
 import { EngineBadge } from '../ui/EngineBadge';
 import { useServices } from '../state/context';
@@ -22,14 +22,6 @@ async function request(payload: BbProviderRequest): Promise<BbProviderResult> {
   } catch { return { ok: false, error: 'The private agent service is unavailable.' }; }
 }
 
-function signInLink(text: string): string | undefined {
-  for (const match of text.matchAll(/https:\/\/[^\s<>"']+/gu)) {
-    const value = match[0].replace(/[),.]+$/u, '');
-    if (URL.canParse(value)) { return value; }
-  }
-  return undefined;
-}
-
 export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEngine; variant?: 'row' | 'card' }) {
   const { agents } = useServices();
   const providerId = BB_PROVIDER_BY_ENGINE[engine];
@@ -38,9 +30,9 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
   const [busy, setBusy] = useState<'check' | 'install' | 'sign-in' | 'enable' | null>(null);
   const [installing, setInstalling] = useState(false);
   const [setup, setSetup] = useState(false);
-  const [active, setActive] = useState(false);
-  const [nativeOutput, setNativeOutput] = useState('');
-  const [input, setInput] = useState('');
+  const [sessionId, setSessionId] = useState<string>();
+  const [progress, setProgress] = useState<BbProviderSignInOutput>();
+  const active = !!sessionId;
   const [consent, setConsent] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
 
@@ -91,28 +83,27 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
   }, [agents, installing, providerId, refresh]);
 
   useEffect(() => {
-    if (!active) { return undefined; }
+    if (!sessionId) { return undefined; }
     let current = true;
-    let sinceSeq = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let opened = false;
     const follow = async () => {
-      const result = await request({ action: 'signInOutput', providerId, sinceSeq });
+      const result = await request({ action: 'signInOutput', providerId, sessionId });
       if (!current) { return; }
-      if (!result.ok || result.action !== 'signInOutput') {
-        setMessage({ text: 'The native setup could not be read. Close it and try again.', error: true });
+      const state = result.ok && result.action === 'signInOutput' ? result.signIn : {status:'failed' as const};
+      setProgress(state);
+      if (state.status === 'running' && !opened) {
+        window.open(state.url, '_blank', 'noopener,noreferrer');
+        opened = true;
+      }
+      if (state.status === 'starting' || state.status === 'running' || state.status === 'terminal') {
+        timer = setTimeout(() => void follow(), 750);
         return;
       }
-      const progress = result.signIn;
-      sinceSeq = progress.nextSeq;
-      setNativeOutput((previous) => (previous + progress.output).slice(-16_384));
-      if (progress.status === 'starting' || progress.status === 'running') {
-        timer = setTimeout(() => void follow(), 350);
-        return;
-      }
-      setActive(false);
-      setMessage(progress.status === 'finished' && progress.exitCode === 0
-        ? { text: 'Native setup finished.', error: false }
-        : { text: 'Native setup stopped before it finished.', error: true });
+      setSessionId(undefined);
+      setMessage(state.status === 'finished'
+        ? { text: 'Signed in to ChatGPT.', error: false }
+        : { text: 'Could not confirm the sign-in.', error: true });
       await refresh();
       void agents.getState().refresh();
     };
@@ -120,9 +111,9 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
     return () => {
       current = false;
       clearTimeout(timer);
-      void request({ action: 'cancelSignIn', providerId });
+      void request({ action: 'cancelSignIn', providerId, sessionId });
     };
-  }, [active, agents, providerId, refresh]);
+  }, [agents, providerId, refresh, sessionId]);
 
   const check = async () => {
     setBusy('check');
@@ -142,13 +133,14 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
     setBusy(null);
   };
 
-  const startSetup = async () => {
+  const startSetup = async (manual = false) => {
     setBusy('sign-in');
-    setNativeOutput('');
+    setProgress(undefined);
     setMessage(undefined);
-    const result = await request({ action: 'startSignIn', providerId, consent });
-    if (result.ok) { setActive(true); setSetup(true); }
-    else { setMessage({ text: result.error, error: true }); }
+    const action = manual ? 'openSignInTerminal' : 'startSignIn';
+    const result = await request({ action, providerId, consent, account:'chatgpt' });
+    if (result.ok && result.action === action) { setSessionId(result.sessionId); setSetup(true); }
+    else if (!result.ok) { setMessage({ text: result.error, error: true }); }
     setBusy(null);
   };
 
@@ -160,15 +152,9 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
     setBusy(null);
   };
 
-  const sendInput = async (value: string) => {
-    const result = await request({ action: 'signInInput', providerId, input: value });
-    if (!result.ok) { setMessage({ text: result.error, error: true }); }
-  };
-
-  const close = () => { setActive(false); setSetup(false); setInput(''); setNativeOutput(''); };
+  const close = () => { setSessionId(undefined); setSetup(false); setProgress(undefined); };
   const healthLabel = status ? HEALTH[status.health] : message?.error ? 'Unavailable' : 'Checking…';
   const providerStatus = installing ? 'Installing…' : status && !status.enabled && status.health !== 'unknown' ? 'Disabled' : healthLabel;
-  const link = signInLink(nativeOutput);
   const missing = status?.health === 'not_detected' || status?.health === 'not_installed';
   const actions = (
     <>
@@ -176,7 +162,7 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
       {status?.canInstall && <Button size="sm" variant="fill" busy={busy === 'install'} disabled={installing} onClick={() => void install('install')}>Install</Button>}
       {status?.canUpdate && !status.canInstall && <Button size="sm" busy={busy === 'install'} disabled={installing} onClick={() => void install('update')}>Update</Button>}
       {status?.canSignIn && <Button size="sm" variant="fill" busy={busy === 'sign-in'} disabled={active || (engine === 'codex' && !consent)}
-        onClick={() => void startSetup()}>{engine === 'codex' ? 'Sign in' : 'Set up account'}</Button>}
+        onClick={() => void startSetup()}>Sign in to ChatGPT</Button>}
       <Button size="sm" variant="quiet" busy={busy === 'check'} disabled={installing} onClick={() => void check()}>Check</Button>
     </>
   );
@@ -201,18 +187,13 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
         role={message.error ? 'alert' : 'status'}>{message.text}</p>}
       <Modal open={setup} onClose={close} title={`Set up ${name}`} className="kb-confirm">
         <div className="kb-confirm__body">
-          {link && <a className="kb-md__link" href={link} target="_blank" rel="noreferrer noopener">Open the sign-in page</a>}
-          {nativeOutput && <pre className="kb-agentcard__msg" style={{ maxHeight: 260, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>{nativeOutput}</pre>}
+          {progress?.status === 'running' && <>
+            <output>{progress.code}</output>
+            <a className="kb-md__link" href={progress.url} target="_blank" rel="noreferrer noopener">Open the page again</a>
+          </>}
+          {progress?.status === 'terminal' && <p>Finish signing in in Terminal.</p>}
           {message && <p role={message.error ? 'alert' : 'status'}>{message.text}</p>}
-          {active && (
-            <form onSubmit={(event) => { event.preventDefault(); void sendInput(`${input}\r`); setInput(''); }}>
-              <input aria-label="Provider response" className="kb-attachform__input" type="password" value={input}
-                maxLength={1023} autoComplete="off" onChange={(event) => setInput(event.target.value)} />
-              <Button size="sm" type="button" onClick={() => void sendInput('\u001B[A')}>Up</Button>
-              <Button size="sm" type="button" onClick={() => void sendInput('\u001B[B')}>Down</Button>
-              <Button size="sm" type="submit">Continue</Button>
-            </form>
-          )}
+          {!active && message?.error && <Button size="sm" busy={busy==='sign-in'} onClick={()=>void startSetup(true)}>Open in Terminal</Button>}
         </div>
         <footer className="kb-confirm__foot"><Button onClick={close}>{active ? 'Cancel' : 'Done'}</Button></footer>
       </Modal>
@@ -224,12 +205,6 @@ export function BbAgentSetup({ engine, variant = 'row' }: { engine: BbProviderEn
   if (variant === 'row') {
     return <div className="kb-agentrow" data-engine={engine}>
       <div className="kb-agentrow__line">{label}{actions}</div>
-      {engine === 'hermes' && status?.canSignIn && <div className="kb-own-server">
-        <div><strong>Own OpenAI-compatible server</strong>
-          <p className="kb-srow__hint">Set up the address and key in Hermes.</p>
-        </div>
-        <Button size="sm" disabled={!!busy || active || installing} onClick={() => void startSetup()}>Open Hermes setup</Button>
-      </div>}
       {details}
     </div>;
   }

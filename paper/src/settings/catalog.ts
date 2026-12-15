@@ -1,6 +1,6 @@
 // Navigation, labels and search terms from the Paper settings sheet.
 export const navigation = [
-  { group: 'Connections', items: [['ai', 'Agents & models', 'bot'], ['conn', 'On this computer', 'link']] },
+  { group: 'Connections', items: [['ai', 'Agents and accounts', 'bot'], ['conn', 'On this computer', 'link']] },
   { group: 'Work', items: [['models', 'Defaults', 'cpu'], ['rec', 'Recording & speech', 'mic'], ['wiki', 'Wiki', 'book-open'], ['skills', 'Tools', 'wrench'], ['me', 'ME Graph', 'user-round']] },
   { group: 'App', items: [['storage', 'Storage', 'hard-drive'], ['privacy', 'Privacy', 'shield-check'], ['look', 'Appearance', 'palette'], ['language', 'Language', 'languages'], ['window', 'Window', 'panel-left'], ['about', 'About', 'info'], ['search', 'Search', 'globe']] },
 ] as const;
@@ -8,7 +8,7 @@ export const navigation = [
 export type Tab = (typeof navigation)[number]['items'][number][0];
 export const sections = navigation.flatMap(group => [...group.items] as ReadonlyArray<(typeof navigation)[number]['items'][number]>);
 export const about: Record<Tab,string> = {
-  ai: 'The agents that answer, the providers their models come from, and which of those the message field lists.',
+  ai: '',
   language: 'What SKAZ speaks, what agents answer in, and what it listens for.',
   conn: 'What runs on this computer, without sending anything.',
   models: 'Which model does which job. Chats choose in the message field; these are the defaults.',
@@ -29,27 +29,25 @@ function R(id: string, section: Tab, group: string, label: string, hint = '', ke
 }
 
 export const updateHint = 'SKAZ saves this preference. The current agent service does not support daily checks.';
-export const agentHint = 'The desktop service currently supports Codex, Hermes Agent and OpenCode';
 
 export const rows = [
   R('agent-codex', 'ai', 'Agents', 'Codex', 'OpenAI’s agent · ChatGPT subscription', 'openai chatgpt login sign in'),
-  R('agent-claude', 'ai', 'Agents', 'Claude Code', 'Anthropic’s agent · Claude subscription or key', 'anthropic login sign in'),
-  R('agent-hermes', 'ai', 'Agents', 'Hermes Agent', 'Nous Research · subscriptions and keys added through Hermes', 'nous provider subscription api key openrouter update'),
-  R('agent-opencode', 'ai', 'Agents', 'OpenCode', 'Open source · providers you sign in to through OpenCode', 'opencode provider subscription api key copilot zen'),
+  R('agent-hermes', 'ai', 'Agents', 'Hermes', 'Nous Research · subscriptions and keys', 'nous provider subscription api key openrouter update'),
+  R('agent-opencode', 'ai', 'Agents', 'OpenCode', 'Open source · subscriptions and keys', 'opencode provider subscription api key copilot zen'),
   R('agent-updates', 'ai', 'Agents', 'Check for agent updates automatically', updateHint, 'update upgrade new version'),
-  R('agent-add', 'ai', 'Agents', 'Add an agent', agentHint, 'install new acp agent add'),
+  R('account-add', 'ai', 'Accounts', 'Add an account', 'Sign in or paste a key once. Any agent you allow can use it.', 'key local provider account openrouter anthropic deepseek'),
+  R('account-matrix', 'ai', 'Accounts', 'Who uses what', 'A sign-in is separate for each agent.', 'give share key account'),
   R('key-soniox', 'rec', 'Recognition', 'Soniox API key', 'Live recording and translation', 'key speech asr provider soniox'),
   R('prov-ollama', 'conn', 'On this computer', 'Ollama', 'Local models for OpenCode and wiki jobs, without internet', 'local ollama models offline provider'),
   R('local-whisper', 'conn', 'On this computer', 'Whisper on this computer', 'Works without internet', 'local offline speech asr download'),
   R('local-decisions', 'conn', 'On this computer', 'Decision model on this computer', 'Where to file, whether to merge pages — without sending data', 'local download llama'),
-  R('pv-hide', 'ai', 'Providers and models', 'Hide a provider', 'Connected but not used: hidden providers leave the model picker, their keys stay', 'hide hidden unused provider picker remove disable'),
-  R('pv-find', 'ai', 'Providers and models', 'Find a model', 'Search every provider’s models, hidden ones too', 'model search find'),
+  R('pv-hide', 'ai', 'Models', 'Hide a provider', 'Connected but not used: hidden providers leave the model picker, their keys stay', 'hide hidden unused provider picker remove disable'),
+  R('pv-find', 'ai', 'Models', 'Find a model', 'Search every provider’s models, hidden ones too', 'model search find'),
   R('pv-ollama', 'ai', 'On this computer and your own', 'Ollama', 'Models that run on this computer; nothing leaves it', 'local ollama offline lm studio'),
-  R('pv-custom', 'ai', 'On this computer and your own', 'Custom model', 'Any server that speaks the OpenAI API: a base URL, an optional key and a model name', 'custom openai compatible endpoint base url self hosted vllm'),
   R('pv-icons', 'look', 'Look', 'Model icons', 'In colour, in the accent colour, or plain', 'icons logos provider model colour accent'),
   R('default-agent', 'models', 'Chats', 'Default agent', 'For new chats; any chat can change it', 'codex claude hermes engine'),
   R('chat-model', 'models', 'Chats', 'Chat model', 'Change it in the message field; each agent keeps its last choice', 'model effort reasoning'),
-  R('picker-models', 'models', 'Chats', 'Models in the picker', 'Hide providers and models in Agents & models; the message field lists the rest', 'models visible hidden favorites'),
+  R('picker-models', 'models', 'Chats', 'Models in the picker', 'Hide providers and models in Agents and accounts; the message field lists the rest', 'models visible hidden favorites'),
   R('wiki-model', 'models', 'Wiki', 'Wiki model', 'Notes, concepts, connections · new jobs only', 'model effort summary pages notes'),
   R('wiki-budget', 'models', 'Wiki', 'Wiki budget per material', 'Characters to and from the model for one material, its connections included. When reached, it pauses with Continue', 'budget limit characters cost pause'),
   R('decisions', 'models', 'Wiki', 'Wiki decisions', 'Where to file a material, whether to merge or link pages', 'openrouter local'),

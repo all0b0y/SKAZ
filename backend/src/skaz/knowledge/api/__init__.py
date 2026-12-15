@@ -5,6 +5,7 @@ from fastapi import APIRouter
 
 from ..agents import background_api
 from . import (
+    accounts,
     agent_updates,
     agents,
     areas,
@@ -71,6 +72,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     decisions.router,
     speech.router,
     hermes_providers.router,
+    accounts.router,
     agents.router,
     materials.corrections_router,
     wiki.graph_router,

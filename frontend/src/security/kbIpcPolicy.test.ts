@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { kbRouteRules, validateBridgeRequest } from '../../../electron/ipcPolicy';
 import { FAKE_ROUTES } from '../kb/test/fakeKb';
+import { callsRoute, paperRequests } from '../spec/paperRoutes';
 
 describe('Electron IPC policy — knowledge library (/kb) routes of the new interface', () => {
   it('allows exactly the WR6 Notes POST and rejects its neighbours', () => {
@@ -156,14 +157,38 @@ describe('Electron IPC policy — U3 screens (wiki page, material, all materials
   });
 });
 
-// The /kb routes of the backend are exactly the keys of the generated contract: types.gen.ts is made
-// from the OpenAPI schema of `create_app` (scripts/gen-kb-types.py, `--check` keeps it current).
+// The generated contract covers the OpenAPI routes. Paper also has mounted routers and
+// individual decorators with include_in_schema=False. Read those from the backend itself.
 const repoRoot = process.cwd();
 const ROUTE = /["'](GET|POST|PUT|PATCH|DELETE) (\/kb\/[^"'\s]*)["']/g;
 const routesIn = (text: string) => [...text.matchAll(ROUTE)].map((m) => `${m[1]} ${m[2]}`);
 
 const generatedRoutes = new Set(routesIn(readFileSync(`${repoRoot}/frontend/src/api/kb/types.gen.ts`, 'utf8')));
-const backendRoutes = generatedRoutes;
+function hiddenPaperRoutes(): Array<string> {
+  const api = join(repoRoot, 'backend/src/skaz/knowledge/api');
+  const mounted = /^ROUTERS\b[^\n]*\(\r?\n([\s\S]*?)^\)/m.exec(readFileSync(join(api, '__init__.py'), 'utf8'))?.[1];
+  if (!mounted) { throw new Error('Missing mounted knowledge routers'); }
+  const modules = new Set([...mounted.matchAll(/^\s+(\w+)\.router,/gm)].map((m) => m[1]));
+  const hidden = /\binclude_in_schema\s*=\s*False\b/;
+  const routes: Array<string> = [];
+  for (const file of readdirSync(api)) {
+    if (!file.endsWith('.py') || !modules.has(file.slice(0, -3))) { continue; }
+    const source = readFileSync(join(api, file), 'utf8');
+    if (!hidden.test(source)) { continue; }
+    const router = /^router\s*=\s*APIRouter\(([^)]*)\)/m.exec(source)?.[1] ?? '';
+    const prefix = /\bprefix\s*=\s*["']([^"']+)["']/.exec(router)?.[1];
+    if (!prefix) { throw new Error('Missing router prefix in ' + file); }
+    for (const [, verb, suffix, options] of source.matchAll(/^@router\.(get|post|put|patch|delete)\(\s*["']([^"']*)["']([^)]*)\)/gm)) {
+      const path = prefix + suffix;
+      if ((hidden.test(router) || hidden.test(options)) && /^\/kb\/(?:wiki\/)?paper(?:\/|$)/.test(path)) {
+        routes.push(verb.toUpperCase() + ' ' + path);
+      }
+    }
+  }
+  return routes;
+}
+const paperOnly = hiddenPaperRoutes();
+const backendRoutes = new Set([...generatedRoutes, ...paperOnly]);
 
 function sourceFiles(dir: string): Array<string> {
   return readdirSync(dir).flatMap((name) => {
@@ -179,17 +204,32 @@ const headlessChatRoutes = new Set([
   'POST /kb/chats/{chat_id}/messages/{message_id}/edit', 'POST /kb/chats/{chat_id}/messages/{message_id}/regenerate',
   'POST /kb/chats/{chat_id}/messages/{message_id}/resume',
 ]);
+const legacyWikiFiles = new Set([
+  join(repoRoot, 'frontend/src/kb/explore/ExploreResults.tsx'),
+  join(repoRoot, 'frontend/src/kb/material/PaperReader.tsx'),
+]);
+const legacyList = 'GET /kb/wiki/pages';
 
 /** Every generic bridge route for the desktop interface. The old store also supports a headless UI. */
-const rendererFiles = [...sourceFiles(`${repoRoot}/frontend/src/kb`), ...sourceFiles(`${repoRoot}/paper/src`)];
+const paper = sourceFiles(join(repoRoot, 'paper/src'));
+const rendererFiles = [...sourceFiles(`${repoRoot}/frontend/src/kb`), ...paper];
 const uiRoutes = new Set(rendererFiles.flatMap((file) => {
   const routes = routesIn(readFileSync(file, 'utf8'));
+  if (legacyWikiFiles.has(file)) { return routes.filter((route) => route !== legacyList); }
   return file === legacyChatStore ? routes.filter((route) => !headlessChatRoutes.has(route)) : routes;
 }));
+// Paper calls get() and send() with an HTTP verb and path separately, including paths
+// assembled across modules. Include only actual generic bridge calls in this policy test.
+const calls = paperRequests(new Map(paper.map((file) => [file, readFileSync(file, 'utf8')])));
+const contract = [...backendRoutes];
+for (const route of contract) {
+  if (callsRoute(calls, route, contract)) { uiRoutes.add(route); }
+}
 
 /** A concrete request path for a route template: a sample value per path parameter. */
-const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['provider', 'soniox'],
-  ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1']]);
+const SAMPLE = new Map([['seg', '3'], ['engine', 'codex'], ['agent', 'hermes'], ['provider', 'soniox'],
+  ['name', 'index'], ['block_id', 'st-1'], ['version', '2'], ['page', '1'],
+  ['collection', 'annotations']]);
 
 it('allows only positive page numbers for paper images', () => {
   for (const n of ['x1', '-2', '0', '1/other']) {
@@ -198,7 +238,8 @@ it('allows only positive page numbers for paper images', () => {
 });
 function instance(route: string) {
   const space = route.indexOf(' ');
-  return { method: route.slice(0, space), path: route.slice(space + 1).replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE.get(name) ?? 'x1') };
+  const path = route.slice(space + 1).replace('/kb/paper/tools/{item_id}', '/kb/paper/tools/ext-0123456789ab');
+  return { method: route.slice(0, space), path: path.replaceAll(/\{([^}]+)\}/g, (_, name: string) => SAMPLE.get(name) ?? 'x1') };
 }
 
 it('allows the renderer to list answer frames and pin one frame through their typed routes', () => {
@@ -222,6 +263,62 @@ it('opens only the read routes for frames already saved in a material', () => {
 });
 
 describe('Electron IPC policy — /kb rules match the real backend routes (I1)', () => {
+  it('keeps the full wiki list in the two legacy clients only and denies it in Electron', () => {
+    for (const file of legacyWikiFiles) {
+      expect(routesIn(readFileSync(file, 'utf8'))).toContain(legacyList);
+    }
+    expect(generatedRoutes.has(legacyList)).toBe(true);
+    expect(callsRoute(calls, legacyList, contract)).toBe(false);
+    expect(uiRoutes.has(legacyList)).toBe(false);
+    expect(validateBridgeRequest(instance(legacyList))).not.toBeNull();
+  });
+
+  it('matches the Paper-only and account calls to mounted backend endpoints in both directions', () => {
+    const requests = [...calls].filter((call) => /^\S+ \/kb\/(?:(?:wiki\/)?paper|accounts|agents\/[^/]+\/accounts)(?:\/|$)/.test(call));
+    const unknown = requests.filter((call) => !contract.some((route) => callsRoute(new Set([call]), route, contract)));
+    expect(unknown).toEqual([]);
+    expect(paperOnly.length).toBeGreaterThan(0);
+    expect(new Set(paperOnly).size).toBe(paperOnly.length);
+    expect(paperOnly.filter((route) => !callsRoute(calls, route, contract))).toEqual([]);
+  });
+
+  it('limits the hidden Paper routes to reader marks and extension IDs of the right shape', () => {
+    for (const collection of ['clips', 'annotations']) {
+      const path = '/kb/paper/materials/m1/' + collection + '/mark';
+      expect(validateBridgeRequest({ method: 'DELETE', path })).toBeNull();
+      expect(validateBridgeRequest({ method: 'POST', path: path + '/restore' })).toBeNull();
+    }
+    for (const route of ['DELETE /kb/paper/materials/m1/other/mark', 'POST /kb/paper/materials/m1/clips/mark',
+      'DELETE /kb/paper/tools/x1', 'DELETE /kb/paper/tools/ext-0123456789abc', 'POST /kb/paper/tools/ext-0123456789ag/undo']) {
+      expect(validateBridgeRequest(instance(route)), route).not.toBeNull();
+    }
+  });
+
+  it('allows only the six account operations used by Paper, with bounded IDs and bodyless checks', () => {
+    const accountRoutes = ['GET /kb/accounts', 'POST /kb/accounts', 'PATCH /kb/accounts/{id}',
+      'DELETE /kb/accounts/{id}', 'POST /kb/accounts/{id}/check', 'PUT /kb/agents/{agent}/accounts'];
+    const registered = contract.filter((route) => /^\w+ \/kb\/(?:accounts|agents\/[^/]+\/accounts)(?:\/|$)/.test(route));
+    expect(new Set(registered)).toEqual(new Set(accountRoutes));
+    for (const route of accountRoutes) {
+      expect(generatedRoutes.has(route), route).toBe(true);
+      expect(callsRoute(calls, route, contract), route).toBe(true);
+      expect(validateBridgeRequest(instance(route)), route).toBeNull();
+    }
+    for (const agent of ['codex', 'hermes', 'opencode']) {
+      expect(validateBridgeRequest({ method: 'PUT', path: '/kb/agents/' + agent + '/accounts' })).toBeNull();
+    }
+    expect(validateBridgeRequest({ method: 'PATCH', path: '/kb/accounts/' + 'aB_-'.repeat(20) })).toBeNull();
+    for (const route of ['GET /kb/accounts', 'DELETE /kb/accounts/a', 'POST /kb/accounts/a/check']) {
+      expect(validateBridgeRequest({ ...instance(route), body: {} })).not.toBeNull();
+    }
+    for (const route of ['GET /kb/accounts/a', 'PUT /kb/accounts', 'DELETE /kb/accounts',
+      'POST /kb/accounts/a', 'GET /kb/accounts/a/check', 'PATCH /kb/accounts/a/b',
+      'POST /kb/accounts/a/check/extra', 'DELETE /kb/accounts/a.b', 'DELETE /kb/accounts/' + 'a'.repeat(81),
+      'PUT /kb/agents/claude_code/accounts', 'POST /kb/agents/hermes/accounts']) {
+      expect(validateBridgeRequest(instance(route)), route).not.toBeNull();
+    }
+  });
+
   it('retains the legacy client routes for headless use and excludes them from Electron', () => {
     const headless = new Set(routesIn(readFileSync(legacyChatStore, 'utf8')));
     for (const route of headlessChatRoutes) {
