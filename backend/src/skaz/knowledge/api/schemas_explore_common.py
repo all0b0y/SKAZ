@@ -14,6 +14,7 @@ KbStopReason = Literal[
     "budget",
     "user_pause",
     "app_exit",
+    "needs_check",
     "openalex_daily_limit",
     "decision_model_required",
     "agent_required",

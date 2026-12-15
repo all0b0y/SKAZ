@@ -226,12 +226,12 @@ async def test_no_redirect_or_fallback_and_budget_respected(catalog: CatalogChat
 
 
 async def test_registered_chat_and_bb_share_the_same_approval_and_gateway(
-    client: httpx.AsyncClient, kb_app: Any, monkeypatch: pytest.MonkeyPatch,
+    client: httpx.AsyncClient, kb_client: httpx.AsyncClient, kb_app: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime = kb_app.state.runtime
     assert runtime.kb_tools.get(SCIENCE_TOOL) is not None
     fields = _tuple()
-    await _binding(client, fields, {"kind": "all"})
+    binding = await _binding(client, fields, {"kind": "all"})
     activation = await _control(client, "activate", {**fields, "request_id": "science"})
     grant = activation.json()["grant"]
     listing = await _mcp(client, grant, fields["thread_id"], "tools/list")
@@ -249,3 +249,10 @@ async def test_registered_chat_and_bb_share_the_same_approval_and_gateway(
     assert not result["isError"] and ABS in result["content"][0]["text"]
     assert bases.hosts() == [openalex.API_HOST]
     assert runtime.kb_web.store.approved_result(fields["chat_id"], ABS).science
+    (search,) = (await runtime.kb_explore.searches()).items
+    paused = await runtime.kb_explore.settled(search.id)
+    assert paused.stop_reason == "needs_check"
+    response = await kb_client.get("/kb/paper/explore/searches", params={"chat_id": fields["chat_id"]})
+    (row,) = response.json()["items"]
+    assert row["id"] == search.id and row["chat_id"] == fields["chat_id"]
+    assert row["chat_title"] == binding["title"] and row["found"] == 1

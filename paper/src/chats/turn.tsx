@@ -1,3 +1,4 @@
+import { ChatPapers } from '../explore/ChatPapers'
 import { isPageHidden } from '../shared/visibility';
 import { clock, TAGS, WorkMark } from './reference'
 import { AnswerFooter } from './SaveAnswer'
@@ -167,6 +168,7 @@ function Question({ message, edit }: { message: BbChatMessage; edit?: () => void
 }
 
 type TurnProps = {
+  papers?: Array<{id:string; found:number}>
   onStop?: () => void
   plan?: BbChatSnapshot['plan']; retryFailed?: boolean
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
@@ -175,7 +177,7 @@ type TurnProps = {
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
+export const TurnView = memo(function TurnView({ papers, turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
@@ -221,6 +223,7 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
           message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block') }}
           chatId={chatId} writable={writable} />}
       </AnswerSources>
+      {papers && <ChatPapers papers={papers} />}
       {last && decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
         ? <WebLinks key={item.id} title={item.title} links={item.webSearch.links} /> : null)}
       {live && trace}

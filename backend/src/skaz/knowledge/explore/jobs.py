@@ -33,6 +33,7 @@ STATE_OF: dict[str, KbExploreJobState] = {
     "budget": "paused",
     "user_pause": "paused",
     "app_exit": "paused",
+    "needs_check": "paused",
     "openalex_daily_limit": "paused",
     "decision_model_required": "paused",
     "agent_required": "paused",

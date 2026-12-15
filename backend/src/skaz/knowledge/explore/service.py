@@ -139,6 +139,7 @@ _COLLECT_DONE = "@collect"
 _PLAN_DONE = "@plan"
 _LOCAL_USER = KbSignalEntity(kind="user", id="local-user")
 DecisionChoice = Literal["download_local", "openrouter_jev"]
+FreeStepPause = Literal["app_exit", "needs_check"]
 
 
 @dataclass(frozen=True)
@@ -481,7 +482,7 @@ class ExploreFunnel:
                     )
                 except ClaimLost:  # the user's Continue came first: that runner has it
                     continue
-                self._spawn(job.id, free_steps_only=True)
+                self._spawn(job.id, pause_before_paid="app_exit")
                 resumed.append(job.id)
         return resumed
 
@@ -564,7 +565,7 @@ class ExploreFunnel:
         }
         if chat is not None:
             await disk_call(self._save_chat_run, job.id, chat.works, request)
-            self._spawn(job.id, free_steps_only=True)
+            self._spawn(job.id, pause_before_paid="needs_check")
             return await disk_call(self._snapshot, job.id)
         await disk_call(self.store.create_run, job.id, area_id=body.area_id, task_id=task_id, request=request)
         # Check before entering the slot queue as well: even a queued run must respect withdrawn consent.
@@ -649,14 +650,15 @@ class ExploreFunnel:
     # -- the driver ------------------------------------------------------------------------------------
 
     def _spawn(
-        self, run_id: str, *, choice: DecisionChoice | None = None, free_steps_only: bool = False
+        self, run_id: str, *, choice: DecisionChoice | None = None,
+        pause_before_paid: FreeStepPause | None = None,
     ) -> asyncio.Task[None]:
         """The run's one runner; a caller first owns the run (``create``/``claim_paused``)."""
         running = self._tasks.get(run_id)
         if running is not None and not running.done():
             raise _Conflict("This run is already running.")
         task = asyncio.get_running_loop().create_task(
-            self._drive(run_id, choice, free_steps_only=free_steps_only), name=f"explore-{run_id}"
+            self._drive(run_id, choice, pause_before_paid=pause_before_paid), name=f"explore-{run_id}"
         )
         self._tasks[run_id] = task
         task.add_done_callback(
@@ -695,16 +697,17 @@ class ExploreFunnel:
             self._queued.discard(run_id)
 
     async def _drive(
-        self, run_id: str, choice: DecisionChoice | None, *, free_steps_only: bool = False
+        self, run_id: str, choice: DecisionChoice | None, *, pause_before_paid: FreeStepPause | None = None
     ) -> None:
         async with self._slot(run_id):
-            await self._drive_run(run_id, choice, free_steps_only=free_steps_only)
+            await self._drive_run(run_id, choice, pause_before_paid=pause_before_paid)
 
     async def _drive_run(
-        self, run_id: str, choice: DecisionChoice | None, *, free_steps_only: bool = False
+        self, run_id: str, choice: DecisionChoice | None, *, pause_before_paid: FreeStepPause | None = None
     ) -> None:
         try:
             run = await disk_call(self._run_row, run_id)
+            free_steps_only = pause_before_paid is not None
             run = await self._plan_query(run, free_steps_only=free_steps_only)
             await self._collect(run)
             await self._rules(run)
@@ -713,8 +716,8 @@ class ExploreFunnel:
             if run.request.get("free_only"):
                 await self._finish(run)
                 return
-            if free_steps_only:  # after Quit or a chat search, paid steps wait for Continue
-                await self._stop(run_id, "app_exit")
+            if pause_before_paid is not None:
+                await self._stop(run_id, pause_before_paid)
                 return
             if not await self._novelty(run):
                 return

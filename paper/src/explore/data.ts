@@ -141,11 +141,16 @@ export function useSearch() {
     if (!running(next)) {
       invalidate('explore:results');
       invalidate('explore:recent');
+      invalidate('explore:checks:');
       invalidate('notifications');
       if (next.state === 'paused' || next.state === 'error') {
         const models = next.stop_reason === 'decision_model_required' || next.stop_reason === 'agent_required';
-        const message = (next.state === 'paused' ? 'Search paused' : 'Search failed') +
-          (next.stop_reason ? ' · ' + next.stop_reason.replaceAll('_',' ') : '');
+        const message = models ? 'Choose a model to check these papers.' :
+          next.stop_reason === 'needs_check' ? 'Papers are ready to check.' :
+          next.stop_reason === 'openalex_daily_limit' ? 'Daily search limit reached. Try again tomorrow.' :
+          next.stop_reason === 'provider_unavailable' ? 'Search service unavailable. Try again later.' :
+          next.stop_reason === 'budget' ? 'Search budget reached.' :
+          next.state === 'paused' ? 'Search paused' : 'Search failed';
         toast(message, 'error', models ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
       }
     }
@@ -161,13 +166,17 @@ export function useSearch() {
     return () => { live = false; clearTimeout(id); };
   }, [active, failed, job]);
 
-  async function run(query: string, pageId?: string, recentId?:string) {
+  async function run(query: string, pageId?: string, recentId?:string | Recent) {
     if (locked.current || !query) {return;}
     locked.current = true;
     fail(undefined);
     start(query);
     try {
-      const match = searches.items.find(search => search.id === recentId && search.query === query &&
+      const resume = typeof recentId === 'object' ? recentId : undefined;
+      if (resume && (resume.state !== 'paused' || !resume.checkpoint_id || resume.checkpoint_revision === null)) {
+        throw new Error('This search changed. Check the latest results.');
+      }
+      const match = resume ?? searches.items.find(search => search.id === recentId && search.query === query &&
         search.state === 'paused' && search.checkpoint_id && typeof search.checkpoint_revision === 'number');
       const next = match ? await send<KbFunnelRun>('POST', '/kb/explore/runs/' + match.id + '/continue',
         {checkpoint_id:match.checkpoint_id, revision:match.checkpoint_revision}) :
@@ -175,7 +184,7 @@ export function useSearch() {
           {query, channels:['search'], origin:pageId ? {kind:'wiki_gap', page_id:pageId} : undefined});
       update(next);
       if (running(next)) {searches.reload();}
-    } catch (error) { report(error); }
+    } catch (error) { invalidate('explore:checks:'); report(error); }
     finally { start(''); locked.current = false; }
   }
   return { searches:searches.items, history:searches, run, pending:beginning || (active && active.id !== failed ? active.query : ''), job };

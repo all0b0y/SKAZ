@@ -6,11 +6,12 @@ import type { Years } from '../shared/YearFilter';
 import { Publication } from './Publication';
 import { Chart } from './Radar';
 import { reason, useFindings, useSearch } from './data';
-import type { Group } from './data';
+import { PaperCheck, usePaperChecks } from './ChatPapers';
+import type { Group, Recent } from './data';
 
 import { clamp } from '../reference/core';
 import { filters } from './reference';
-type Action = {query: string; pageId?: string; recentId?:string} | {add: Array<KbFinding>; scope?:object};
+type Action = {query: string; pageId?: string; recentId?:string | Recent} | {add: Array<KbFinding>; scope?:object};
 type Filter = (typeof filters)[number][0];
 
 const findingPath = (f: KbFinding) => '/kb/explore/findings/' + encodeURIComponent(f.id);
@@ -136,6 +137,7 @@ export default function Explore() {
   const calm = useLook().motion === 'calm';
   const results = useFindings();
   const search = useSearch();
+  const checks = usePaperChecks(p.run);
   const input = useRef<HTMLInputElement>(null);
   const [filter, show] = useState<Filter>(filters.find(([id]) => id === p.tab)?.[0] ?? 'all');
   const [years, setYears] = useState<Years>();
@@ -287,9 +289,9 @@ export default function Explore() {
       setConsent(undefined);
       if ('add' in action) { void add(action.add); return; }
       select(undefined);
-      show('all');
+      show(typeof action.recentId === 'object' ? 'chat' : 'all');
       rows.clear();
-      document.querySelector('.x-tri')?.scrollIntoView({block:'start', behavior:calm ? 'auto' : 'smooth'});
+      if (typeof action.recentId !== 'object') {document.querySelector('.x-tri')?.scrollIntoView({block:'start', behavior:calm ? 'auto' : 'smooth'});}
       await search.run(action.query, action.pageId, action.recentId);
     } catch (error) { report(error); }
     finally { wait(false); }
@@ -354,6 +356,9 @@ export default function Explore() {
       <header className="pg-head"><h1 className="pg-title">Explore</h1>
         <div className="pg-meta"><span>Papers you don’t have yet</span><span><b>{count('all')}</b> waiting</span></div>
       </header>
+      {checks.error && <button type="button" className="btn ghost sm" onClick={checks.reload}>Retry loading chat searches</button>}
+      {checks.data?.map(row => <PaperCheck row={row} key={row.id} opened={p.run === row.id}
+        disabled={authorizing || !!search.pending} check={()=>void request({query:row.query,recentId:row})}/>)}
       <form className="x-search" data-role="x-search" role="search" onSubmit={e => { e.preventDefault(); run(input.current?.value || ''); }}>
         <span className="x-search__k" aria-hidden="true"><Icon name="search"/></span>
         <input ref={input} type="search" name="q" placeholder="Find new sources about…" aria-label="Find new sources about" autoComplete="off" maxLength={300}/>
@@ -384,7 +389,7 @@ export default function Explore() {
             </section>;
           })}
           {results.error && <p role="alert">{results.error.message}<button type="button" className="btn ghost sm" onClick={results.reload}>Retry</button></p>}
-          {!results.loading && !results.error && !visible.length && !search.pending &&
+          {!results.loading && !results.error && !visible.length && !checks.data?.length && !search.pending &&
             <div className="empty"><div className="empty__art" aria-hidden="true"/><h3>Nothing waiting</h3><p>Search above, or ask a chat to look on the web. Papers you skip don’t come back.</p></div>}
           <div ref={results.marker} style={{height:1}} aria-hidden="true"/>
         </div>

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useChatPapers } from '../explore/ChatPapers'
 import Composer from '../composer'
 import { go, Icon, invalidate, Popover, report } from '../core'
 import type { BbChatMessage } from '../types'
@@ -58,6 +59,8 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   const { decisions, questions, error } = useDecisions(conversation.source === 'bb' ? chat.id : undefined)
   const waiting = needsAnswer(decisions)
   const answering = writable && (chat.state === 'answering' || !!chat.waiting_for_user || waiting)
+  const papers = useChatPapers(chat.id, turns, decisions?.product.some(item =>
+    item.status === 'allowed' && !!item.webSearch?.science) ?? false, answering)
   const locked = !!pending || answering || working
   const sendMessage = useCallback(async (text: string) => {
     if (!writable || pending || working || edit) {throw new Error('This chat is busy or read-only.')}
@@ -193,7 +196,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
           return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
-            plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
+            papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
             writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}

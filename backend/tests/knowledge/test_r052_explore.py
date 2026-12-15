@@ -1,4 +1,5 @@
 """Data for the Explore graph and the origin of each result."""
+import asyncio
 import json
 from collections.abc import Sequence
 from types import SimpleNamespace
@@ -8,8 +9,10 @@ import httpx
 import pytest
 
 from skaz.knowledge.agents.tools import ToolRegistry
+from skaz.knowledge.api.deps import get_kb
+from skaz.knowledge.api.explore import get_service
 from skaz.knowledge.api.schemas_explore import KbFunnelStart, KbWikiGapOrigin
-from skaz.knowledge.api.schemas_explore_common import KbContinue
+from skaz.knowledge.api.schemas_explore_common import KbContinue, KbRunBudget
 from skaz.knowledge.decisions.protocol import ChoiceAnswer, ChoiceQuestion
 from skaz.knowledge.freshness import service as freshness
 from skaz.knowledge.permissions.science_tools import science_search_tool
@@ -212,8 +215,8 @@ async def test_chat_hands_over_only_visible_papers_and_waits_for_continue(
     }
     paused = await parts.funnel.settled(search.id)
     assert paused.counters.checked == paused.counters.after_rules == 1
-    assert paused.state == "paused" and paused.stop_reason == "app_exit"
-    assert await parts.funnel.on_start() == [search.id]
+    assert paused.state == "paused" and paused.stop_reason == "needs_check"
+    assert await parts.funnel.on_start() == []
     paused = await parts.funnel.settled(search.id)
     assert layer.asked == int(provider == "local")
     assert not parts.novelty.checked and not parts.science.calls
@@ -246,3 +249,127 @@ async def test_chat_does_not_start_an_empty_or_disabled_search(
     assert json.loads((await catalog.call("paper")).text)["reason"] == "science_consent_required"
     await parts.funnel.from_chat("chat", "search", "topic", [work(2)])
     assert not (await parts.funnel.searches()).items
+
+
+async def test_chat_search_without_decider_can_continue_from_paper(
+    parts: SimpleNamespace, catalog: CatalogChat, kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    kb_app.dependency_overrides[get_kb] = lambda: parts.kb
+    kb_app.dependency_overrides[get_service] = lambda: parts.funnel
+    parts.deciders._layer = None
+    await parts.funnel.from_chat("chat", "search-1", "topic", [work(1), work(2), work(2)])
+    (search,) = (await parts.funnel.searches()).items
+    paused = await parts.funnel.settled(search.id)
+    assert paused.counters.checked == 2 and paused.counters.decided == 0
+    assert paused.budget.used == 0 and not parts.novelty.checked
+    url = "/kb/paper/explore/searches"
+    assert (await kb_client.get(url)).json()["items"] == []
+    (row,) = (await kb_client.get(url, params={"chat_id": "chat"})).json()["items"]
+    assert paused.stop_reason == "needs_check"
+    assert row == {
+        "id": search.id, "query": "topic", "state": "paused", "stop_reason": "needs_check",
+        "checkpoint_id": paused.checkpoint.id, "checkpoint_revision": paused.checkpoint.revision,
+        "chat_id": "chat", "chat_title": "Chat", "search_id": "search-1",
+        "created_at": search.model_dump(mode="json")["created_at"], "found": 2,
+    }
+    endpoint = f"/kb/explore/runs/{row['id']}/continue"
+    body = {"checkpoint_id": row["checkpoint_id"], "revision": row["checkpoint_revision"]}
+    assert (await kb_client.post(endpoint, json=body)).status_code == 200
+    choice = await parts.funnel.settled(search.id)
+    assert choice.stop_reason == "decision_model_required" and not parts.novelty.checked
+    assert (await kb_client.post(endpoint, json=body)).status_code == 409
+    approve = {"checkpoint_id": choice.checkpoint.id, "revision": choice.checkpoint.revision,
+               "decision_choice": "download_local"}
+    assert (await kb_client.post(endpoint, json=approve)).status_code == 200
+    assert (await parts.funnel.settled(search.id)).state == "done"
+    assert parts.novelty.checked == ["work-1", "work-2"] and parts.science.count("search") == 0
+    (done,) = (await kb_client.get(url, params={"run_id": search.id})).json()["items"]
+    assert done["state"] == "done" and done["found"] == 2 and done["checkpoint_id"] is None
+
+
+async def test_paper_chat_searches_are_scoped_before_pagination(
+    parts: SimpleNamespace, kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    kb_app.dependency_overrides[get_kb] = lambda: parts.kb
+    url = "/kb/paper/explore/searches"
+    for i, chat in enumerate(("one", "two", "one"), start=1):
+        await parts.funnel.from_chat(chat, f"s{i}", "topic", [work(i)])
+        latest = (await parts.funnel.searches()).items[0]
+        await parts.funnel.settled(latest.id)
+    regular = await run_to_end(parts, KbFunnelStart(query="paper", channels=["search"]))
+    (original,) = (await kb_client.get(url)).json()["items"]
+    assert original == {"id": regular.id, "query": "paper", "state": "done",
+                        "checkpoint_id": None, "checkpoint_revision": None}
+    chats = (await kb_client.get(url, params={"chat_only": True})).json()["items"]
+    assert [item["search_id"] for item in chats] == ["s3", "s2", "s1"]
+    assert all(item["chat_title"] is None for item in chats)
+    first = (await kb_client.get(url, params={"chat_id": "one", "limit": 1})).json()
+    assert first == {"items": [chats[0]], "next_id": chats[0]["id"]}
+    last = (await kb_client.get(url, params={"chat_id": "one", "after_id": first["next_id"]})).json()
+    assert last == {"items": [chats[2]], "next_id": None}
+    wrong = {"chat_id": "two", "run_id": chats[0]["id"]}
+    assert (await kb_client.get(url, params=wrong)).json()["items"] == []
+    assert (await kb_client.get(url, params={"run_id": regular.id})).json()["items"] == [original]
+
+
+async def test_actual_quit_during_chat_check_is_still_recoverable(parts: SimpleNamespace) -> None:
+    await parts.funnel.from_chat("chat", "s1", "topic", [work(1)])
+    (search,) = (await parts.funnel.searches()).items
+    paused = await parts.funnel.settled(search.id)
+    assert paused.stop_reason == "needs_check"
+    parts.novelty.gate = asyncio.Event()
+    await parts.funnel.resume(search.id, KbContinue(
+        checkpoint_id=paused.checkpoint.id, revision=paused.checkpoint.revision,
+    ))
+    await parts.funnel.aclose()
+    assert (await parts.funnel.run(search.id)).stop_reason == "app_exit"
+    parts.novelty.gate.set()
+    assert await parts.funnel.on_start() == [search.id]
+    recovered = await parts.funnel.settled(search.id)
+    assert recovered.stop_reason == "app_exit" and recovered.budget.used == 0
+    assert not parts.novelty.checked and not parts.science.calls
+
+
+async def test_pending_chat_searches_skip_newer_finished_runs_before_limit(
+    parts: SimpleNamespace, kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    kb_app.dependency_overrides[get_kb] = lambda: parts.kb
+    await parts.funnel.from_chat("one", "pending", "topic", [work(1)])
+    (first,) = (await parts.funnel.searches()).items
+    await parts.funnel.settled(first.id)
+    await parts.funnel.from_chat("two", "finished", "topic", [work(2)])
+    latest = (await parts.funnel.searches()).items[0]
+    paused = await parts.funnel.settled(latest.id)
+    await parts.funnel.resume(latest.id, KbContinue(
+        checkpoint_id=paused.checkpoint.id, revision=paused.checkpoint.revision,
+    ))
+    assert (await parts.funnel.settled(latest.id)).state == "done"
+    response = await kb_client.get("/kb/paper/explore/searches", params={"pending_only": True, "limit": 1})
+    page = response.json()
+    assert [item["id"] for item in page["items"]] == [first.id] and page["next_id"] is None
+
+
+async def test_paper_chat_history_keeps_legacy_findings_without_search_id(
+    parts: SimpleNamespace, kb_app: Any, kb_client: httpx.AsyncClient
+) -> None:
+    kb_app.dependency_overrides[get_kb] = lambda: parts.kb
+    # A completed historical run can have only saved findings and a chat reference.
+    budget = KbRunBudget(
+        unit="candidate", limit=30, used=1, remaining=29, total_used=1, batch=1, free_only=True,
+    )
+    old = parts.jobs.create("explore", "Spring flowers", "ready", budget)
+    request = {"query": "Spring flowers", "origin": {"kind": "chat", "chat_id": "spring"}}
+    parts.funnel.store.create_run(old.id, area_id=None, task_id=None, request=request)
+    parts.jobs.stop(old.id, "completed")
+    parts.funnel.store.add_finding(
+        run_id=old.id, task_id=None, area_id=None, work_id="work-1", channel="search",
+        label="new", reason="Observation", theses=[], details={"work": work(1).model_dump(mode="json")},
+    )
+    await parts.funnel.from_chat("summer", "s2", "topic", [work(2), work(3)])
+    latest = (await parts.funnel.searches()).items[0]
+    await parts.funnel.settled(latest.id)
+    response = await kb_client.get("/kb/paper/explore/searches", params={"chat_only": True})
+    assert response.status_code == 200
+    assert [(row["chat_id"], row["search_id"], row["found"]) for row in response.json()["items"]] == [
+        ("summer", "s2", 2), ("spring", None, 1),
+    ]

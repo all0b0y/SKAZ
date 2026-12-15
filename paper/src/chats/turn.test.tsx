@@ -4,12 +4,13 @@ import type { ReactNode } from 'react'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { LiveText } from './stream'
 import { TurnView } from './turn'
+import type * as Markdown from '../shared/markdown'
 import Rich from '../shared/rich'
 
 // The app loads the renderer before the first answer. Tests take it directly.
-vi.mock('../shared/markdown', async load => ({ ...await load<typeof import('../shared/markdown')>(),
+vi.mock('../shared/markdown', async load => ({ ...await load<typeof Markdown>(),
   Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
-vi.mock('../core', () => ({ Icon: () => null, mark: vi.fn() }))
+vi.mock('../core', () => ({ Icon: () => null, mark: vi.fn(), go:vi.fn() }))
 vi.mock('./SaveAnswer', () => ({ AnswerFooter: () => null }))
 vi.mock('../composer/references', () => ({ tokenLabel: vi.fn() }))
 vi.mock('./decisions', () => ({ Requests: () => null }))
@@ -158,4 +159,13 @@ it('keeps only the final failure and supports retry without an assistant message
   rerender(failed([]))
   fireEvent.click(screen.getByRole('button',{name:'Try again'}))
   expect(retry).toHaveBeenCalledOnce()
+})
+
+it('opens the exact Explore search under its original answer, even after a follow-up', async () => {
+  const {go} = await import('../core')
+  render(<TurnView index={0} last={false} chatId="chat" engine="codex" writable
+    papers={[{id:'run-1',found:8}]} turn={{id:'t', answers:[message([text])]}} />)
+  expect(screen.getByText('8 papers found for this chat').closest('.x-note')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button',{name:'Open in Explore'}))
+  expect(go).toHaveBeenCalledWith('explore',{tab:'chat',run:'run-1'})
 })
