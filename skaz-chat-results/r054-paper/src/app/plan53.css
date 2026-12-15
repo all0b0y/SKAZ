@@ -1,0 +1,106 @@
+/* r053 · the agent's plan at the message field (plan53.js). Ink and grey; the accent only for «waiting for you». */
+
+/* ---- the list, shared by every place */
+.pl53-h { display: flex; align-items: baseline; gap: 8px; padding: 2px 8px 8px; font-size: 13px; }
+.pl53-h b { font-weight: 650; }
+.pl53-h .tnum { color: var(--kb-muted); }
+.pl53-by { margin-left: auto; color: var(--kb-muted); font-size: 12px; }
+.pl53-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; max-height: min(42vh, 340px); overflow-y: auto; }
+.pl53-r { position: relative; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 6px 4px 7px; border-radius: 9px;
+  font-size: 13.5px; line-height: 1.35; }
+.pl53-r[draggable=true]:hover, .pl53-r[draggable=true]:focus-within { background: var(--kb-hover); }
+.pl53-r[data-drag=true] { opacity: .45; }
+.pl53-r[data-over=before]::before { content: ''; position: absolute; left: 8px; right: 8px; top: -1px; height: 2px; border-radius: 2px; background: var(--kb-ink); }
+.pl53-m { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border-radius: 99px; color: var(--kb-muted);
+  font-size: 11px; font-weight: 600; --is: 12px; box-shadow: inset 0 0 0 1px var(--kb-line-strong); }
+.pl53-m[data-st=done] { box-shadow: none; background: var(--kb-raise); color: var(--kb-muted-strong); }
+.pl53-m[data-st=rm] { box-shadow: none; }
+.pl53-m[data-st=run], .pl53-m[data-st=wait] { box-shadow: none; }
+.pl53-m[data-st=run] i, .pl53-m[data-st=wait] i { width: 8px; height: 8px; border-radius: 50%; background: var(--kb-text); }
+.pl53-m[data-st=wait] i { background: var(--kb-accent); animation: none; }
+[data-motion=calm] .pl53-m i { animation: none; }
+.pl53-t { flex: 1; min-width: 0; }
+.pl53-r[data-st=done] .pl53-t { color: var(--kb-muted); }
+.pl53-r[data-st=run] .pl53-t, .pl53-r[data-st=wait] .pl53-t { font-weight: 600; }
+.pl53-r[draggable=true] .pl53-t { cursor: text; }
+.pl53-r[data-rm=true] .pl53-t { color: var(--kb-muted); text-decoration: line-through; text-decoration-color: var(--kb-muted); }
+.pl53-f { flex: none; color: var(--kb-muted); font-size: 11.5px; }
+.pl53-w { flex: none; display: inline-flex; align-items: center; gap: 6px; color: var(--kb-accent); font-size: 12px; font-weight: 560; }
+.pl53-a { flex: none; display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity 120ms; }
+.pl53-r:hover .pl53-a, .pl53-r:focus-within .pl53-a { opacity: 1; }
+.pl53-grip { width: 10px; height: 16px; margin: 0 2px 0 3px; cursor: grab; opacity: .75;
+  background: radial-gradient(circle, var(--kb-muted) 1.1px, transparent 1.5px) 0 0 / 5px 5px; }
+.pl53-undo { flex: none; padding: 2px 6px; border-radius: 6px; color: var(--kb-text); font-size: 12.5px; font-weight: 560;
+  text-decoration: underline; text-underline-offset: 3px; }
+.pl53-undo:hover { background: var(--kb-hover); }
+.pl53-in { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; outline: none; border-radius: 7px; background: var(--kb-bg);
+  font: inherit; color: var(--kb-text); box-shadow: inset 0 0 0 1.5px var(--kb-ink); }
+.pl53-in::placeholder { color: var(--kb-muted); }
+.pl53-add button { width: 100%; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 7px; border-radius: 9px;
+  color: var(--kb-muted); font-size: 13px; --is: 13px; }
+.pl53-add button svg { width: 20px; }
+.pl53-add button:hover { background: var(--kb-hover); color: var(--kb-text); }
+.pl53-ft { display: flex; align-items: center; gap: 8px; margin-top: 6px; padding: 8px 6px 0 8px; box-shadow: inset 0 1px 0 var(--kb-line);
+  font-size: 12.5px; font-weight: 560; }
+.pl53-ft.m { color: var(--kb-muted); font-weight: 400; }
+.pl53-ft .sp { flex: 1; }
+.pl53-kbd { display: inline-flex; align-items: center; gap: 6px; color: var(--kb-muted); font-weight: 400; --is: 13px; }
+
+/* ---- the button: «side» beside the field, «bar» inside it next to Tools */
+.pl53-btn { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 11px 0 9px; border-radius: 999px; flex: none;
+  color: var(--kb-muted-strong); font-size: 13px; font-weight: 560; --is: 14px; }
+.pl53-btn:hover, .pl53-btn[aria-expanded=true] { background: var(--kb-hover); color: var(--kb-text); }
+.pl53-btn .n { color: var(--kb-muted); font-weight: 500; }
+.pl53-btn .chg { width: 6px; height: 6px; margin-left: -2px; border-radius: 50%; background: var(--kb-text); }
+.pl53-btn[data-done=true] { color: var(--kb-muted); }
+.pl53-seg { display: inline-flex; align-items: center; gap: 2px; }
+.pl53-seg i { width: 3px; height: 12px; border-radius: 2px; background: var(--kb-line-strong); }
+.pl53-seg i[data-st=done] { background: var(--kb-muted-strong); }
+.pl53-seg i[data-st=run] { background: var(--kb-text); }
+.pl53-seg i[data-st=wait] { background: var(--kb-accent); }
+[data-motion=calm] .pl53-seg i { animation: none; }
+.pl53-btn--side { position: absolute; right: calc(100% + 12px); bottom: 6px; height: 38px; padding: 0 13px 0 11px; background: var(--kb-over);
+  border-radius: calc(13px * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-line); }
+.pl53-btn--side:hover, .pl53-btn--side[aria-expanded=true] { background: var(--kb-over); box-shadow: var(--edge-ink); }
+.ch-dock[data-compact=true] .pl53-btn--side { bottom: 0; height: 34px; }
+
+/* the sheet opens above the field: the whole width for «bar», from the button's edge for «side» */
+.pl53-sheet { position: absolute; z-index: 30; left: 0; right: 0; bottom: calc(100% + 8px); padding: 12px 8px 8px; background: var(--kb-over);
+  border-radius: calc(var(--r-pop) * var(--sqk)); corner-shape: squircle; box-shadow: var(--edge-ink), 0 20px 44px -26px rgb(0 0 0 / .38);
+  transition: opacity 140ms, translate 140ms var(--ease); }
+.pl53-sheet[hidden] { display: none; }
+@starting-style { .pl53-sheet { opacity: 0; translate: 0 6px; } }
+.pl53-sheet--side { left: -150px; right: auto; width: min(460px, calc(100% + 150px)); }
+[data-motion=calm] .pl53-sheet { transition: none; }
+
+/* ---- «inside»: one line on top of the field; the field grows upward to show the plan */
+.pl53-inside { margin: -4px -2px 4px; }
+.pl53-strip { width: 100%; display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 8px 0 7px; border-radius: 9px;
+  font-size: 13px; color: var(--kb-muted-strong); text-align: left; --is: 15px; }
+.pl53-strip:hover { background: var(--kb-hover); }
+.pl53-strip b { color: var(--kb-text); font-weight: 650; }
+.pl53-strip .m { color: var(--kb-muted); }
+.pl53-strip .cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--kb-text); }
+.pl53-strip .by { display: none; margin-left: auto; color: var(--kb-muted); font-size: 12px; }
+[data-open=true] > .pl53-strip .cur { display: none; }
+[data-open=true] > .pl53-strip .by { display: inline; }
+.ch-dock[data-compact=true] .pl53-dock .pl53-strip .cur { display: inline; }
+.ch-dock[data-compact=true] .pl53-dock .pl53-strip .by { display: none; }
+.pl53-strip .chev { color: var(--kb-muted); transition: rotate 140ms; rotate: 180deg; }
+[data-open=true] > .pl53-strip .chev { rotate: 0deg; }
+.pl53-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 140ms var(--ease); }
+[data-open=true] > .pl53-fold { grid-template-rows: 1fr; }
+.pl53-fold > div { overflow: hidden; min-height: 0; }
+.pl53-inside[data-open=true] { padding-bottom: 8px; margin-bottom: 8px; box-shadow: 0 1px 0 var(--kb-line); }
+.pl53-inside .pl53-l { padding-top: 4px; }
+.ch-dock[data-compact=true] .pl53-inside { display: none; }
+[data-motion=calm] .pl53-fold, [data-motion=calm] .pl53-strip .chev { transition: none; }
+
+/* ---- «dock»: a list above the field, open while the agent works, one line while you read */
+.pl53-dock { width: min(var(--dock-w), 100%); padding: 4px 6px; background: var(--kb-over); border-radius: calc(14px * var(--sqk));
+  corner-shape: squircle; box-shadow: var(--edge-line); }
+.pl53-dock[data-open=true] { padding-bottom: 8px; }
+.pl53-dock .pl53-l { padding-top: 2px; }
+.ch-dock[data-compact=true] .pl53-dock { width: min(var(--dock-w-compact), 100%); }
+.ch-dock[data-compact=true] .pl53-dock > .pl53-fold { grid-template-rows: 0fr; }
+.ch-dock[data-compact=true] .pl53-dock .pl53-strip .chev { rotate: 180deg; }

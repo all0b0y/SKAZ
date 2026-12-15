@@ -1,0 +1,64 @@
+:root, [data-theme=light] { color-scheme: light; }
+[data-theme=dark] { color-scheme: dark; }
+
+:root {
+  --f-inter: 'SKAZ Inter', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
+  --kb-font: var(--f-inter);
+  --kb-font-display: var(--f-inter);
+  --kb-font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --kb-measure: 66ch;
+  --kb-lh-read: 1.62;
+  --rv-h: 0px;
+  --kb-titlebar-h: 44px;
+  --kb-rail-w: 60px;
+  --side-w: 268px;
+  --aside-w: 430px;
+  --dock-w: 740px;
+  --dock-w-compact: 440px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --spring: 140ms ease-out;
+  --sqk: 1;
+  --d-wght: 820;
+  --d-track: -0.035em;
+  --q-wght: 720;
+  --r-ctl: 10px; --r-card: 16px; --r-field: 22px; --r-pop: 16px; --r-sheet: 22px;
+
+  --kb-rail: light-dark(#f1f1f1, #0b0b0b);
+  --kb-side: var(--kb-rail);
+  --kb-bg: light-dark(#ffffff, #141414);
+  --kb-pane: light-dark(#ffffff, #181818);
+  --kb-raise: light-dark(#f0f0f0, #222222);
+  --kb-over: light-dark(#ffffff, #1b1b1b);
+  --kb-text: light-dark(#0a0a0a, #f2f2f2);
+  --kb-muted: light-dark(#5f5f5f, #9d9d9d);
+  --kb-muted-strong: light-dark(#333333, #cfcfcf);
+  --kb-fill: light-dark(#0a0a0a, #f2f2f2);
+  --kb-on-fill: light-dark(#ffffff, #0a0a0a);
+  --kb-accent: light-dark(#1f3bd8, #8a9bff);
+  --kb-on-accent: light-dark(#ffffff, #0a0a0a);
+  --kb-fx-accent: var(--kb-accent);
+  --kb-danger: light-dark(#c4261c, #ff6b63);
+  --kb-ok: light-dark(#0f7a43, #7ee2a8);
+  --kb-warn: light-dark(#8f5400, #ffc166);
+  --kb-rec: light-dark(#c4261c, #ff5a4a);
+
+  --kb-line: color-mix(in oklab, var(--kb-text) 10%, transparent);
+  --kb-line-strong: color-mix(in oklab, var(--kb-text) 18%, transparent);
+  --reply-dot: color-mix(in oklab, var(--kb-text) 48%, transparent);
+  --kb-ink: color-mix(in oklab, var(--kb-text) 90%, transparent);
+  --kb-hover: color-mix(in oklab, var(--kb-text) 6%, transparent);
+  --kb-press: color-mix(in oklab, var(--kb-text) 10%, transparent);
+  --kb-accent-soft: light-dark(color-mix(in oklab, var(--kb-accent) 10%, transparent), color-mix(in oklab, var(--kb-accent) 16%, transparent));
+  --kb-accent-mid: color-mix(in oklab, var(--kb-accent) 28%, transparent);
+  --kb-accent-line: color-mix(in oklab, var(--kb-accent) 62%, transparent);
+  --kb-danger-soft: color-mix(in oklab, var(--kb-danger) 12%, transparent);
+  --kb-ok-soft: color-mix(in oklab, var(--kb-ok) 13%, transparent);
+  --kb-warn-soft: color-mix(in oklab, var(--kb-warn) 15%, transparent);
+  --kb-scrim: light-dark(rgb(10 10 10 / .26), rgb(0 0 0 / .62));
+
+  --edge-sheet: 0 0 0 1px light-dark(rgb(0 0 0 / .05), rgb(255 255 255 / .06));
+  --edge-line: 0 0 0 1px var(--kb-line-strong);
+  --edge-ink: 0 0 0 1.5px var(--kb-ink);
+  --edge-accent: 0 0 0 1.5px var(--kb-accent);
+}
+@supports (corner-shape: squircle) { :root { --sqk: 1.55; } }
