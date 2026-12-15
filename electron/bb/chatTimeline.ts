@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { KbFailure } from '../../frontend/src/api/kb/types.gen';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbCitation, KbMessage, KbMessagePart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
@@ -9,6 +10,7 @@ export interface BbSourceRef { material_id: string; seg: number }
 export interface BbAnswerInput { id: string; text: string; aliases?: Array<string> }
 export interface BbAnswerPresentation { id: string; parts: Array<KbMessagePart>; savedPageId: string | null }
 interface ProjectionOptions {
+  failures?: ReadonlyMap<string, KbFailure>;
   warn?: (message: string) => void;
   engine: KbMessage['engine'];
   model: string | null;
@@ -35,6 +37,7 @@ interface RawTimelineRow {
   sourceSeqEnd?: unknown;
   threadId?: unknown;
   systemKind?: unknown;
+  detail?: unknown;
   title?: unknown;
   operationKind?: unknown;
   workKind?: unknown;
@@ -85,6 +88,26 @@ function inlineSources(text: string, matches: Array<CitationMatch>, available: M
   }
   if (start < text.length) {parts.push({ type: 'text', text: text.slice(start) });}
   return parts;
+}
+
+/** Agent diagnostics may include prompts, local paths and credentials. Only
+ * the reason category and a fixed explanation can cross the IPC boundary. */
+export function chatFailure(reason: unknown): KbFailure {
+  const detail = typeof reason === 'string' ? reason.slice(0, 4096) : '';
+  const base = { retry_at: null, code: null };
+  if (/\b(?:429|rate limit|quota|usage limit|too many requests)\b/i.test(detail)) {
+    return { ...base, kind:'limit', message:'The agent reached its usage limit.' };
+  }
+  if (/\b(?:401|unauthorized|auth(?:entication)? (?:failed|required)|not logged in|sign in|invalid api key)\b/i.test(detail)) {
+    return { ...base, kind:'auth', message:'The agent needs you to sign in again.' };
+  }
+  if (/\b(?:network|offline|timed? ?out|econnreset|econnrefused|connection (?:lost|closed|failed)|disconnected)\b/i.test(detail)) {
+    return { ...base, kind:'network', message:'The connection to the agent failed.' };
+  }
+  if (/\b(?:context (?:length|window)|maximum context|too many tokens)\b/i.test(detail)) {
+    return { ...base, kind:'limit', message:'The message exceeds the agent’s context limit.' };
+  }
+  return { ...base, kind:'other', message:'The agent could not complete this turn.' };
 }
 
 function terminalStatus(value: unknown): KbMessage['state'] | undefined {
@@ -179,18 +202,28 @@ export function assistantTurnSequences(rows: Array<unknown>, threadId?: string):
 
 const labels = new Map([
   ['web-search', 'Searched the web outside SKAZ'], ['web-fetch', 'Read a web page outside SKAZ'],
-  ['tool', 'Used a tool'], ['command', 'Ran a command'], ['file-change', 'Changed files'],
+  ['tool', 'Tool'], ['command', 'Ran a command'], ['file-change', 'Changed files'],
   ['file-read', 'Read a file'], ['search', 'Searched'], ['delegation', 'Agent activity'],
   ['image-generation', 'Generated an image'], ['plan-steps', 'Updated the plan'],
 ]);
 
+function searchTerm(tool: string | undefined, args: unknown) {
+  switch (tool) {
+    case 'skaz_search':
+    case 'skaz_web_search':
+    case 'skaz_science_search': return plainText(fields(args)?.query, 1024);
+    case 'skaz_grep': return plainText(fields(args)?.pattern, 300);
+    default: return null;
+  }
+}
+
 function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string; note?: string } {
   const name = typeof row.workKind === 'string' && labels.has(row.workKind) ? row.workKind : 'bb';
-  const action = name === 'tool' ? libraryAction(row.toolName) : undefined;
+  const action = name === 'tool' ? libraryAction(row.toolName, row.status === 'running') : undefined;
   // BB provides queries separately from results and page contents.
   const note = name === 'web-search' && Array.isArray(row.queries)
     ? row.queries.slice(0, 12).map(query => plainText(query, 1024)).filter(Boolean).join(' · ')
-    : action?.name === 'skaz_web_search' ? plainText(fields(row.toolArgs)?.query, 1024) : null;
+    : searchTerm(action?.name, row.toolArgs);
   const status = row.status === 'running' ? 'running' : (row.status === 'failed' || row.status === 'error') ? 'error'
     : row.status === 'interrupted' ? 'stopped' : row.status === 'completed' ? 'done' : 'unknown';
   return { type: 'tool', name: action?.name ?? name, label: action?.label ?? labels.get(name) ?? 'Agent activity',
@@ -233,13 +266,15 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
     parts.push({ type: 'text', text: 'Hermes reopened without the earlier chat context. Send your request again to continue.' });
   } else if (kind === 'system' && row.systemKind === 'error') {
     messageRole = 'system';
-    parts.push({ type: 'text', text: 'The agent could not complete this turn.' });
   } else {return null;}
   const finalState = typeof row.turnId === 'string' ? outcomes.get(row.turnId) : undefined;
   const streaming = !finalState && messageRole === 'assistant' && options.live && row.turnId === liveTurnId;
-  const state = messageRole === 'assistant' ? finalState ?? (streaming ? 'streaming' : 'done') : 'done';
+  const systemError = messageRole === 'system' && row.systemKind === 'error';
+  const state = systemError ? 'failed' : messageRole === 'assistant' ? finalState ?? (streaming ? 'streaming' : 'done') : 'done';
+  const known = typeof row.turnId === 'string' ? options.failures?.get(row.turnId) : undefined;
+  const failure = state === 'failed' ? known ?? chatFailure([row.title, row.detail].filter(s => typeof s === 'string').join(' ')) : null;
   return { id, seq: sourceSeqStart, role: messageRole, created_at: new Date(createdAt).toISOString(), engine: options.engine,
-    model: options.model, state, parts, failure: null, saved_page_id: null, input: messageRole === 'user' && typeof text === 'string'
+    model: options.model, state, parts, failure, saved_page_id: null, input: messageRole === 'user' && typeof text === 'string'
       ? { text, mentions: [], quotes: [], attachments: [] } : null };
 }
 

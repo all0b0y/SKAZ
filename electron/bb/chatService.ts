@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { BbChatProvider, BbChatRequest, BbChatResponse, BbChatSend } from '../../frontend/src/api/bbChat';
-import type { KbChatSummary } from '../../frontend/src/api/kb/types.gen';
+import type { KbChatSummary, KbFailure } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatBinding, BbChatBindings } from './chatBindings';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { readChatPlan } from './chatPlan';
@@ -565,8 +565,9 @@ export function createBbChatService(options: BbChatServiceOptions) {
       summary.effort = execution.reasoningLevel;
     }
     const latest = !raw && !request.before && row.archived_at_ms === null;
+    const failures = new Map<string, KbFailure>();
     const [outcomes, plan, retry, interactions] = await Promise.all([
-      raw || !active(thread) ? readTurnOutcomes(threads, threadId, timeline).catch((error: unknown) => {
+      raw || !active(thread) ? readTurnOutcomes(threads, threadId, timeline, failures).catch((error: unknown) => {
         if (raw) { throw error; }
         return undefined;
       }) : undefined,
@@ -578,7 +579,7 @@ export function createBbChatService(options: BbChatServiceOptions) {
     if (interactions) { summary.waiting_for_user = interactions.some(({ status }) => status === 'pending'); }
     const completedAnswerTurns = raw ? new Set([...(outcomes ?? [])].flatMap(([id, state]) => state === 'done' ? [id] : [])) : undefined;
     const messages = await projectChatRows(timeline.rows, { engine: summary.engine, model: summary.model,
-      warn: options.warn,
+      warn: options.warn, failures,
       threadId, completedAnswerTurns, turnOutcomes: outcomes, beforePartialTurnId: timeline.beforePartialTurnId,
       live: !raw && summary.state === 'answering' && request.before === undefined,
       resolveSources: (refs) => raw ? Promise.resolve([]) : bindings.resolveSources(row, refs),

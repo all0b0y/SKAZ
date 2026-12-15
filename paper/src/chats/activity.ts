@@ -42,6 +42,28 @@ export function useClockTick(active: boolean, update?: Tick) {
   }, [active])
 }
 
+// Snapshots may be replayed with fresh object identities. Only advance the
+// quiet clock for a changed tool/plan or a text arrival, never for a poll.
+export function useWorkStatus(active: boolean, started: number, step: string, textAt?: () => number) {
+  const [status, setStatus] = useState<'starting' | 'slow' | 'writing' | number>('starting')
+  const changed = useRef(started)
+  const previous = useRef('')
+  useLayoutEffect(() => {
+    if (!active || previous.current === step) {return}
+    previous.current = step
+    changed.current = Date.now()
+    setStatus('writing')
+  }, [active, step])
+  useClockTick(active, now => {
+    const written = textAt?.() ?? 0
+    const latest = Math.max(changed.current, written)
+    if (now - latest >= 30_000) {setStatus(latest)}
+    else if (step || written) {setStatus('writing')}
+    else {setStatus(now - started >= 10_000 ? 'slow' : 'starting')}
+  })
+  return status
+}
+
 // Do not queue every short step. When the current label has been legible
 // for long enough, show the latest available one, even if it already ended.
 export function useStepLabel(step?: string) {

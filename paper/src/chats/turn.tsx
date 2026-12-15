@@ -5,7 +5,7 @@ import { tokenLabel } from '../composer/references'
 import { Fragment, memo, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, mark, openReader, report } from '../core'
-import { useClockTick, useStepLabel } from './activity'
+import { useClockTick, useStepLabel, useWorkStatus } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { Answer, AnswerSources, WebLinks } from './answer'
 import { Requests } from './decisions';
@@ -37,30 +37,23 @@ function Clock({ started }: { started: number }) {
   return <span ref={time} className="th__time tnum" />
 }
 
-function useStartStatus(active: boolean, started: number, answered?: () => boolean) {
-  const [status, setStatus] = useState<'starting' | 'slow' | 'writing'>('starting')
-  useClockTick(active && status !== 'writing', now => {
-    if (answered?.()) {setStatus('writing')}
-    else if (now - started >= 10_000) {setStatus('slow')}
-  })
-  return status
-}
-
 function LiveLine({ step, agent, sending, started, status }: {
-  step?: string; agent?: string; sending?: boolean; started: number; status: ReturnType<typeof useStartStatus>
+  step?: string; agent?: string; sending?: boolean; started: number; status: ReturnType<typeof useWorkStatus>
 }) {
   const label = useStepLabel(step)
-  const text = status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
-    sending ? 'Sending' : agent ? 'Starting ' + agent : 'Starting'
+  const idle = typeof status === 'number'
+  const text = idle ? 'No news from ' + (agent ?? 'the agent') + ' for' : label ?? (status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
+    sending ? 'Sending' : agent ? 'Starting ' + agent : 'Starting')
   return <>
     <WorkMark />
-    <span className="th__label">{label ?? text}</span>
-    {(!sending || status === 'slow') && <><span className="dot-sep">·</span><Clock started={started} /></>}
+    <span className="th__label" title={text}>{text}</span>
+    {idle ? <> <Clock key="idle" started={status} /></> :
+      (!sending || status === 'slow') && <><span className="dot-sep">·</span><Clock started={started} /></>}
   </>
 }
 
-type Step = { icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped'; tag?: string; note?: string;
-  ms?: number | null; command?: string; open?: () => void }
+type Step = { icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped'; tag?: string; note?: string; id?: string | null;
+  ms?: number | null; command?: string; open?: () => void; search?: boolean }
 
 function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   const rows: Array<Step> = []
@@ -70,7 +63,8 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
       const icon = part.name === 'search' ? 'search' : part.name === 'command' ? 'terminal' :
         part.name === 'reasoning' ? 'sparkle' : part.name.includes('file') ? 'file-text' : 'wrench'
       const state = part.status === 'running' && live ? 'run' : part.status === 'error' ? 'error' : part.status === 'stopped' ? 'stopped' : 'ok'
-      rows.push({ icon, state, label: part.label, ms: part.duration_ms,
+      rows.push({ icon, state, label: part.label, ms: part.duration_ms, id: part.call_id,
+        search: part.name.includes('search') || part.name === 'skaz_grep',
         note: 'note' in part && typeof part.note === 'string' ? part.note : undefined,
         command: 'command' in part && typeof part.command === 'string' ? part.command : undefined,
         open: target ? () => openReader(target.type === 'page' ? 'wiki' : 'material', target.id) : undefined })
@@ -83,22 +77,34 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   return rows
 }
 
-export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, answered, onStop }: {
+function planLabel(plan: BbChatSnapshot['plan']) {
+  if (!plan) {return}
+  const index = plan.steps.findIndex(step => step.status === 'in_progress')
+  const step = plan.steps[index]
+  if (step) {return 'Step ' + (index + 1) + ' of ' + plan.steps.length + ' · ' + step.text}
+}
+
+export function Trace({ started, live, stopped, steps, durationMs, children, waiting, agent, sending, plan, textAt, textLength, onStop }: {
   onStop?: () => void
-  answered?: () => boolean
+  plan?: BbChatSnapshot['plan']; textAt?: () => number; textLength?: number
   started: number; live: boolean; stopped?: boolean; steps: Array<Step>; durationMs?: number | null; children?: ReactNode; waiting?: boolean; agent?: string; sending?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const running = steps.find(step => step.state === 'run') ?? steps.at(-1)
-  const starting = live && !waiting && !running
-  const status = useStartStatus(starting, started, answered)
+  const query = running?.search ? running.note : undefined
+  const tool = query ? running?.label + ' · ' + query : running?.label
+  const planned = planLabel(plan)
+  const label = planned && query ? planned + ' · ' + tool : planned ?? tool
+  const activity = waiting ? 'waiting' : live && (running || plan || textLength)
+    ? [steps.length, running?.id, running?.state, tool, plan?.sourceSeq, planned, textLength].join('|') : ''
+  const status = useWorkStatus(live, started, activity, textAt)
   const failed = steps.filter(step => step.state === 'error').length
   if (!live && !stopped && !steps.length && (durationMs === null || durationMs === undefined) && !children) {return null}
   return <div className="th" data-open={open} data-state={live ? 'run' : 'done'}>
     <button type="button" className="th__sum w54" onClick={() => {if (steps.length) {setOpen(!open)}}} aria-expanded={steps.length ? open : undefined}>
       {live && waiting ? <>
         <WorkMark waiting /><span className="th__label">Waiting for your answer</span>
-      </> : live ? <LiveLine started={started} step={running?.label} agent={agent} sending={sending} status={status} /> : <>
+      </> : live ? <LiveLine started={started} step={label} agent={agent} sending={sending} status={status} /> : <>
         <span className="th__mark"><Icon name={stopped ? 'square' : failed ? 'x' : 'check'} /></span>
         <span className="th__label">{typeof durationMs === 'number' ? (stopped ? 'Stopped after ' : 'Worked for ') + duration(durationMs) : stopped ? 'Stopped' : 'Work'}</span>
         {!!steps.length && <><span className="dot-sep">·</span><span className="th__time tnum">{steps.length} {steps.length === 1 ? 'step' : 'steps'}</span></>}
@@ -106,7 +112,8 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
       </>}
       {!!steps.length && <Icon name="chevron-down" className="chev" />}
     </button>
-    {starting && status === 'slow' && onStop && <button type="button" className="btn ghost sm" onClick={onStop}>Stop</button>}
+    {live && !waiting && (status === 'slow' || typeof status === 'number') && onStop &&
+      <button type="button" className="btn ghost sm" onClick={onStop}>Stop</button>}
     {children}
     <div className="th__fold"><div>{open && <ol className="calls">{steps.map((step, index) => <Fragment key={index}>
       <li className="call" data-state={step.state}>
@@ -157,17 +164,20 @@ function Question({ message, edit }: { message: BbChatMessage; edit?: () => void
 
 type TurnProps = {
   onStop?: () => void
+  plan?: BbChatSnapshot['plan']; retryFailed?: boolean
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
   turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
   legacy?: boolean
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, questions, followUp, sendMessage, onStop }: TurnProps) {
+export const TurnView = memo(function TurnView({ turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
   const stopped = !!frozen || answer?.state === 'cancelled' || answer?.state === 'interrupted'
+  const failed = !live && !stopped && (answer?.state === 'failed' || retryFailed)
+  const failure = failed && [...turn.answers].reverse().find(row => row.failure?.message)?.failure
   const [mountedAt] = useState(Date.now)
   const started = Date.parse(question?.created_at ?? answer?.created_at ?? '') || mountedAt
   const pending = decisions && (!!decisions.native.length || decisions.product.some(p => p.status === 'pending'))
@@ -183,16 +193,19 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
         state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status })
     }}
   }
+  const trace = <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped}
+    durationMs={answer?.work_duration_ms} steps={steps} plan={plan}
+    waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
+    textAt={() => live?.textAt(answer?.bbAssistant?.turnId) ?? 0}
+    textLength={live && answer?.parts.reduce((length, part) => part.type === 'text' ? length + part.text.length : length, 0)}>
+    {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions}
+      sendMessage={sendMessage} onDecision={() => live?.waitForResume(engine)} />}
+  </Trace>
   return <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
     {question && <Question message={question} edit={edit} />}
     <div className="msg msg--asst" data-message-id={answer?.id}>
-      <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped} durationMs={answer?.work_duration_ms} steps={steps}
-        waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
-        answered={() => !!live?.hasText(answer?.bbAssistant?.turnId) || !!answer?.parts.some(part => part.type === 'text' && !!part.text)}>
-        {last && writable && pending && <Requests chatId={chatId} agent={engineNames[engine]} decisions={decisions}
-          sendMessage={sendMessage} onDecision={() => live?.waitForResume(engine)} />}
-      </Trace>
+      {!live && trace}
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}
       <AnswerSources messages={turn.answers} chatId={writable ? chatId : undefined}>
         {turn.answers.map(message => message === answer && live && message.role === 'assistant'
@@ -202,10 +215,15 @@ export const TurnView = memo(function TurnView({ turn, index, last, chatId, engi
           message={{ ...answer, parts: answer.parts.filter(part => part.type === 'answer_block') }}
           chatId={chatId} writable={writable} />}
       </AnswerSources>
-      {stopped && <div className="stopped"><Icon name="square" />Stopped — the answer above is partial.{retry && <button type="button" onClick={retry}>Retry</button>}</div>}
       {last && decisions?.product.map(item => item.status === 'allowed' && item.webSearch?.links?.length
         ? <WebLinks key={item.id} title={item.title} links={item.webSearch.links} /> : null)}
-      {!live && answer && <AnswerFooter key={answer.id} i={index} retry={retry} chatId={chatId} answer={answer}
+      {live && trace}
+      {stopped && <div className="stopped"><Icon name="square" />Stopped — the answer above is partial.{retry && <button type="button" onClick={retry}>Retry</button>}</div>}
+      {failed && <div className="stopped" role="alert"><Icon name="x" />
+        {failure ? failure.message : engineNames[engine] + ' couldn’t finish the answer.'}
+        {retry && <button type="button" onClick={retry}>Try again</button>}
+      </div>}
+      {!live && answer && <AnswerFooter key={answer.id} i={index} retry={failed ? undefined : retry} chatId={chatId} answer={answer}
         question={question} source={legacy ? 'legacy' : writable ? 'bb' : undefined}
         copy={() => void copy(turn.answers.map(textOf).join('\n\n')).catch(report)} />}
     </div>

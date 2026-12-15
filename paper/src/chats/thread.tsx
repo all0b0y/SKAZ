@@ -192,6 +192,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
           return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
+            plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
             writable={writable} live={latest && answering ? live : undefined} frozen={latest && frozen} waiting={latest && waiting}
@@ -204,7 +205,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         })}
         {pending && <PendingTurn pending={pending} frozen={frozen} onStop={onStop} />}
         {!last && !pending && answering && <TurnView turn={{ id: 'initial', answers: [] }} index={0} last writable chatId={id} engine={chat.engine}
-          onStop={onStop}
+          onStop={onStop} plan={chat.plan}
           live={live} frozen={frozen} waiting={waiting} decisions={decisions} sendMessage={sendMessage} />}
         {(waiting || chat.waiting_for_user) && error && <button type="button" className="btn line sm" onClick={() => invalidate('chats')}>Retry · {error.message}</button>}
       </div>

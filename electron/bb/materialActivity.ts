@@ -2,24 +2,23 @@ import type { BbChatMessage } from '../../frontend/src/api/bbChat';
 import type { KbToolPart } from '../../frontend/src/api/kb/types.gen';
 import { record } from './capabilityValues';
 import type { BbChatSdk } from './chatSdk';
+import toolLabels from './toolLabels.json';
 
 type Reference = { material_id: string; seg?: number };
 type Counter = 'found_materials' | 'read_materials';
 type Action = { name: string; label: string; counter?: Counter; refs: Array<Reference> };
-const labels = new Map([
-  ['skaz_web_search', 'Web search'], ['skaz_web_read', 'Read a web page'],
-  ['skaz_search', 'Search Library'], ['skaz_grep', 'Find Matching Text'], ['skaz_neighbors', 'Explore Linked Pages'],
-  ['skaz_research_status', 'Review Evidence'],
-  ['skaz_list_materials', 'List Materials'], ['skaz_get_fragment', 'Read Source Passage'],
-  ['skaz_read_material', 'Read Material'], ['skaz_recent_speech', 'Read Recent Speech'],
+const labels = new Map(Object.entries(toolLabels));
+const materialTools = new Set([
+  'skaz_search', 'skaz_grep', 'skaz_list_materials', 'skaz_get_fragment', 'skaz_read_material', 'skaz_recent_speech',
 ]);
 
-/** Only known library actions have display names. Never forward a provider-supplied label. */
-export function libraryAction(tool: unknown) {
-  if (typeof tool !== 'string') { return; }
-  const name = tool.replace(/^(?:mcp__skaz__|skaz\.|skaz__|mcp_skaz_)/u, '');
+/** Provider tool identifiers are not free-form labels, command lines or arguments. */
+export function libraryAction(tool: unknown, running = false) {
+  if (typeof tool !== 'string' || !/^[a-zA-Z0-9_][a-zA-Z0-9_.:-]{0,127}$/u.test(tool)) { return; }
+  const name = tool.replace(/^(?:mcp__skaz__|skaz[.:]|skaz__|mcp_skaz_)/u, '');
+  if (!name) { return; }
   const label = labels.get(name);
-  return label ? { name, label } : undefined;
+  return label ? { name, label: running ? label.running : label.done } : { name: 'tool', label: name };
 }
 
 /** Only the outer SKAZ result envelope is data. Never scan tool arguments, snippets or agent prose. */
@@ -46,9 +45,9 @@ function action(value: unknown): Array<Action> {
   const tool = libraryAction(call.tool);
   if (!tool) { return []; }
   const { name, label } = tool;
-  const data = payload(name, call.result);
   const refs: Array<Reference> = [];
-  if (!data || name === 'skaz_neighbors' || name === 'skaz_research_status') { return [{ name, label, refs }]; }
+  const data = materialTools.has(name) ? payload(name, call.result) : null;
+  if (!data) { return [{ name, label, refs }]; }
   const add = (id: unknown, seg?: unknown) => {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) { return; }
     if (seg === undefined) { refs.push({ material_id: id }); }
@@ -128,7 +127,7 @@ export async function projectMaterialActivity(
       if (part.type !== 'tool') { continue; }
       const actions = calls.get(part);
       if (!actions) { continue; }
-      if (actions.length === 1 && actions[0]) {
+      if (actions.length === 1 && actions[0] && (actions[0].name !== 'tool' || part.name === 'tool')) {
         part.name = actions[0].name;
         part.label = actions[0].label;
       }

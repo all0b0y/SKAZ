@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { projectChatRows } from './chatTimeline';
 import { projectMaterialActivity } from './materialActivity';
+import toolLabels from './toolLabels.json';
 
 const threadId = 'thread';
 const turnId = 'turn';
@@ -24,16 +25,59 @@ function result(name: string, body: unknown) {
   return { status: 'completed', tool: 'skaz.' + name, input: { pattern: 'PRIVATE_QUERY' }, result: { content: [{ type: 'text', text }] } };
 }
 
-it('labels active library calls without exposing timeline arguments or provider labels', async () => {
+it.each(Object.entries(toolLabels))('projects both activity labels for %s', async (name, labels) => {
   const messages = await projectChatRows([
-    { ...work(1, 'running'), toolName: 'skaz.skaz_grep', toolArgs: { pattern: 'PRIVATE' } },
-    { ...work(2, 'running'), toolName: 'PRIVATE_OTHER_TOOL' },
-    { ...work(3, 'running'), toolName: 'skaz.skaz_research_status', toolArgs: { topics: ['PRIVATE'] } },
+    { ...work(1, 'running'), toolName: 'skaz:' + name },
+    { ...work(2), toolName: name },
   ], options);
   expect(messages[0]?.parts).toMatchObject([
-    { name: 'skaz_grep', label: 'Find Matching Text', status: 'running' },
-    { name: 'tool', label: 'Used a tool' },
-    { name: 'skaz_research_status', label: 'Review Evidence', status: 'running' },
+    { name, status: 'running', label: labels.running },
+    { name, status: 'done', label: labels.done },
+  ]);
+});
+
+it('labels active calls and exposes only the search term or a safe unfamiliar identifier', async () => {
+  const messages = await projectChatRows([
+    { ...work(1, 'running'), toolName: 'skaz.skaz_grep', toolArgs: { pattern: 'heat', query: 'PRIVATE' } },
+    { ...work(2, 'running'), toolName: 'other.lookup', title: 'PRIVATE', toolArgs: { query: 'PRIVATE' } },
+    { ...work(3, 'running'), toolName: 'skaz.skaz_research_status', toolArgs: { topics: ['PRIVATE'] } },
+    { ...work(4, 'running'), toolName: 'skaz:skaz_search', toolArgs: { query: 'energy', extra: 'PRIVATE' } },
+    { ...work(5, 'running'), toolName: 'skaz:skaz_web_search', toolArgs: { query: 'Python releases' } },
+    { ...work(6, 'running'), toolName: 'mcp__skaz__skaz_science_search', toolArgs: { query: 'climate' } },
+    { ...work(7, 'running'), toolName: 'skaz:skaz_ask_user', toolArgs: { question: 'PRIVATE' } },
+    { ...work(8, 'running'), toolName: 'PRIVATE <tag>' },
+  ], options);
+  expect(messages[0]?.parts).toMatchObject([
+    { name: 'skaz_grep', label: 'Finding matching text', note: 'heat', status: 'running' },
+    { name: 'tool', label: 'other.lookup' },
+    { name: 'skaz_research_status', label: 'Reviewing evidence', status: 'running' },
+    { name: 'skaz_search', label: 'Searching the library', note: 'energy' },
+    { name: 'skaz_web_search', label: 'Searching the web', note: 'Python releases' },
+    { name: 'skaz_science_search', label: 'Searching scientific papers', note: 'climate' },
+    { name: 'skaz_ask_user', label: 'Asking a question' },
+    { name: 'tool', label: 'Tool' },
+  ]);
+  expect(JSON.stringify(messages)).not.toContain('PRIVATE');
+});
+
+it('does not treat a wiki operation as library search even if it returns material-shaped data', async () => {
+  const messages = await projectChatRows([work(1)], options);
+  const wiki = result('skaz_wiki_edit_page', { materials: [{ id: 'private' }] });
+  const events = [event(1, { ...wiki, tool: 'skaz:skaz_wiki_edit_page' })];
+  await projectMaterialActivity({ events: { list: async () => events } }, threadId, 1, messages, async () => {
+    throw new Error('Unexpected material lookup');
+  });
+  expect(messages[0]?.parts).toMatchObject([{ name: 'skaz_wiki_edit_page', label: 'Edit a wiki page' }]);
+});
+
+it('recovers a safe tool identifier from a completed event when the timeline has no name', async () => {
+  const messages = await projectChatRows([work(1), { ...work(2), toolName: 'skaz:skaz_search' }], options);
+  const tool = { tool: 'calendar.find', result: { text: 'PRIVATE' } };
+  const events = [event(2, tool), event(1, tool)];
+  await projectMaterialActivity({ events: { list: async () => events } }, threadId, 2, messages, async () => []);
+  expect(messages[0]?.parts).toMatchObject([
+    { name: 'tool', label: 'calendar.find' },
+    { name: 'skaz_search', label: 'Search Library' },
   ]);
   expect(JSON.stringify(messages)).not.toContain('PRIVATE');
 });

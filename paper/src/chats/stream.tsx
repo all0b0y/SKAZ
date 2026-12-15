@@ -2,6 +2,7 @@ import { isPageHidden } from '../shared/visibility';
 import { diagramFence } from '../shared/diagramHeader'
 import { useLayoutEffect, useRef } from 'react'
 import { mark } from '../core'
+import { useClockTick } from './activity'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText } from '../types'
 
 type TimedText = BbLiveAssistantText & { eventAt?: number; contextMs?: number; dispatchedAt?: number }
@@ -14,6 +15,7 @@ type Shown = { started: number; shownMs?: number }
  */
 export class LiveText {
   private latest?: BbLiveAssistantText
+  private receivedAt = 0
   private frame = 0
   private delay = 0
   private drawnAt = 0
@@ -28,6 +30,9 @@ export class LiveText {
   hasText(turnId?: string) {
     return !!this.latest && (!turnId || this.latest.turnId === turnId) &&
       this.latest.items.some(item => item.text.length > 0)
+  }
+  textAt(turnId?: string) {
+    return !turnId || turnId === this.latest?.turnId ? this.receivedAt : 0
   }
   waitForResume(engine: BbChatSnapshot['engine']) {
     const clock = { at: Date.now(), engine: engine === 'claude_code' ? 'claude' : engine }
@@ -54,6 +59,9 @@ export class LiveText {
     }
     if (dispatchedAt !== undefined && contextMs !== undefined && first.createdAt >= dispatchedAt) {
       this.first = { at: first.createdAt, dispatchedAt, contextMs }
+    }
+    if (this.latest?.turnId !== update.turnId || update.items.some((item, i) => item.text && item.text !== this.latest?.items[i]?.text)) {
+      this.receivedAt = Date.now()
     }
     this.latest = update
     this.schedule()
@@ -122,6 +130,7 @@ export class LiveText {
   reset() {
     this.freeze()
     this.latest = undefined
+    this.receivedAt = 0
     this.paused = false
   }
 }
@@ -161,13 +170,19 @@ function preview(value: string): string {
 export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?: BbChatMessage; stopped: boolean }) {
   const sink = useRef<HTMLSpanElement>(null)
   const caret = useRef<HTMLSpanElement>(null)
+  const written = useRef(0)
+  useClockTick(!stopped, now => {
+    if (caret.current && !caret.current.hidden && now - written.current >= 1000) {caret.current.hidden = true}
+  })
   const projection = useRef<{ key: string; parts: Map<string, Text> }>()
   useLayoutEffect(() => {
     const element = sink.current
     if (!element) {return}
-    // chat53.js shows the caret on the first word. Toggle it once rather
-    // than matching a sibling :empty selector as the prose keeps growing.
     const cursor = caret.current
+    function showCursor() {
+      written.current = Date.now()
+      if (cursor?.hidden) {cursor.hidden = false}
+    }
     const turn = answer?.bbAssistant
     // Metadata refreshes return fresh answer objects, including while a
     // fragment is arriving. Preserve its native text node and any selection.
@@ -177,9 +192,10 @@ export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?
       projection.current = { key, parts: new Map() }
     }
     const { parts } = projection.current
-    if (cursor) {cursor.hidden = parts.size === 0}
+    if (cursor && !parts.size) {cursor.hidden = true}
     function extend(node: Text, value: string) {
       if (node.data === value) {return}
+      showCursor()
       if (!value.startsWith(node.data)) {node.data = value; return}
       const offset = node.length
       if (value.length <= offset) {return}
@@ -196,7 +212,7 @@ export function StreamingText({ bus, answer, stopped }: { bus: LiveText; answer?
       if (parts.size) {element?.append('\n\n')}
       element?.append(row)
       parts.set(id, row)
-      if (cursor && value) {cursor.hidden = false}
+      if (value) {showCursor()}
     }
     if (turn && answer) {
       for (const fragment of turn.fragments) {

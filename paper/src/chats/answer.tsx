@@ -242,6 +242,5 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       {files.map(file => <ResultFile file={file} key={file.id} chatId={chatId} messageId={message.id} />)}
     </Suspense></div>}
     {notes}
-    {message.failure && <div className="stopped" role="alert">{message.failure.message}</div>}
   </>
 })

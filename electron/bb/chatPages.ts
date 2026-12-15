@@ -1,7 +1,8 @@
 import type { BbChatCursor } from '../../frontend/src/api/bbChat';
-import type { KbMessage } from '../../frontend/src/api/kb/types.gen';
+import type { KbFailure, KbMessage } from '../../frontend/src/api/kb/types.gen';
 import type { BbChatSdk, ChatSdkTimeline } from './chatSdk';
-import { adjacentTurnRows, assistantTurnSequences, leadingAssistantTurn } from './chatTimeline';
+import { adjacentTurnRows, assistantTurnSequences, chatFailure, leadingAssistantTurn } from './chatTimeline';
+import { record } from './capabilityValues';
 
 const MAX_ADJACENT_PAGES = 6;
 type ThreadArea = BbChatSdk['threads'];
@@ -55,7 +56,8 @@ function finalState(value: unknown): KbMessage['state'] | undefined {
 }
 
 /** Only terminal events of the bound native turn may attest a final answer. */
-export async function readTurnOutcomes(threads: ThreadArea, threadId: string, timeline: ChatSdkTimeline) {
+export async function readTurnOutcomes(threads: Pick<ThreadArea, 'events'>, threadId: string, timeline: ChatSdkTimeline,
+  failures?: Map<string, KbFailure>) {
   const pending = assistantTurnSequences(timeline.rows, threadId);
   const outcomes = new Map<string, KbMessage['state']>();
   if (!pending.size) { return outcomes; }
@@ -72,6 +74,10 @@ export async function readTurnOutcomes(threads: ThreadArea, threadId: string, ti
         || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq > timeline.maxSeq || seq < anchor) { continue; }
       const state = data !== null && typeof data === 'object' && 'status' in data ? finalState(data.status) : undefined;
       if (state) { outcomes.set(turnId, state); }
+      if (state === 'failed') {
+        const reason = record(record(data)?.error)?.message;
+        if (typeof reason === 'string') { failures?.set(turnId, chatFailure(reason)); }
+      }
       pending.delete(turnId);
     }
     if (!pending.size || events.length < 100) { return outcomes; }
