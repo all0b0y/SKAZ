@@ -241,7 +241,7 @@ describe('Web search card in the chat', () => {
     const user = userEvent.setup();
     const world = chatWorld();
     const thread = world.chats.find((item) => item.id === 'c1')!;
-    let approval: BbProductInteraction = {
+    let approval: BbProductInteraction & { kind: 'web_search' } = {
       kind: 'web_search', id: 'bb-search', title: 'Search the web', detail: 'entropy', status: 'pending',
       decisions: ['allow', 'allow_chat', 'deny'], effect: null, undoable: false, webSearch: { engine: 'codex', query: 'entropy' },
     };

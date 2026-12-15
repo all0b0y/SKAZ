@@ -92,7 +92,7 @@ it('uses the Paper search approval as soon as a native turn starts and while its
   const answer: KbMessage = { ...baseline, id: 'bb-turn:research', engine: 'codex', state: 'streaming', parts: [] };
   let chat: KbChat = { ...known, id: 'native-research', engine: 'codex', state: 'answering', cursor: 1, messages: [question] };
   const query = '[api.openalex.org] spaced practice';
-  let approval: BbProductInteraction = {
+  let approval: BbProductInteraction & { kind: 'web_search' } = {
     id: 'search-approval', kind: 'web_search', title: 'Search a research index', detail: `Send directly to the index ${query}`,
     status: 'pending', effect: null, decisions: ['allow', 'allow_chat', 'deny'], undoable: false,
     webSearch: { query, engine: 'codex', science: true },
@@ -248,7 +248,8 @@ it('keeps the confirmed native answer when BB removes its pending question', asy
 });
 
 it('shows loose product decisions, actual web links and the workspace action below the answer', async () => {
-  let edit: BbProductInteraction = { id: 'edit', kind: 'wiki_edit', title: 'Save notes?', detail: 'Review total',
+  let edit: BbProductInteraction & { kind: 'wiki_edit' } = {
+    id: 'edit', kind: 'wiki_edit', title: 'Save notes?', detail: 'Review total',
     status: 'pending', effect: null, decisions: ['allow', 'allow_chat', 'deny'], undoable: false };
   const search: BbProductInteraction = { id: 'search', kind: 'web_search', title: 'Search the web', detail: 'FSRS',
     auto: true, webSearch: { query: 'FSRS', engine: 'codex', links: [{ title: 'Guide', url: 'https://example.org/', site: 'example.org' }] },

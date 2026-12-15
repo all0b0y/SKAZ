@@ -179,6 +179,7 @@ function hiddenPaperRoutes(): Array<string> {
     const prefix = /\bprefix\s*=\s*["']([^"']+)["']/.exec(router)?.[1];
     if (!prefix) { throw new Error('Missing router prefix in ' + file); }
     for (const [, verb, suffix, options] of source.matchAll(/^@router\.(get|post|put|patch|delete)\(\s*["']([^"']*)["']([^)]*)\)/gm)) {
+      if (!verb || suffix === undefined || options === undefined) { throw new Error('Missing route fields in ' + file); }
       const path = prefix + suffix;
       if ((hidden.test(router) || hidden.test(options)) && /^\/kb\/(?:wiki\/)?paper(?:\/|$)/.test(path)) {
         routes.push(verb.toUpperCase() + ' ' + path);
