@@ -81,7 +81,8 @@ def forget_material(db: KnowledgeDatabase, material_id: str, *, library_id: str 
             )
         connection.execute("DELETE FROM materials WHERE id = ?", (material_id,))
         connection.execute("DELETE FROM corrections WHERE material_id = ?", (material_id,))
-        # WR1: kept wiki answers don't cascade from the rebuilt index; they go with the material.
+        # Model outputs survive index rebuilds, but go with an explicitly deleted material.
+        connection.execute("DELETE FROM card_diagrams WHERE material_id = ?", (material_id,))
         connection.execute("DELETE FROM wiki_checkpoints WHERE material_id = ?", (material_id,))
         connection.execute("DELETE FROM wiki_partial_results WHERE material_id = ?", (material_id,))
 

@@ -19,7 +19,7 @@ from skaz.knowledge.sources import document_card, figures, pages
 from skaz.knowledge.sources.card_window import open_card
 from skaz.knowledge.sources.clips import KbClipRect
 from skaz.knowledge.sources.service import SourceService
-from skaz.knowledge.store.schema import MODULES, applied_versions, apply_schemas, card_ranges
+from skaz.knowledge.store.schema import MODULES, applied_versions, apply_schemas, card_diagrams, card_ranges
 from tests.knowledge.chat_support import connect
 from tests.knowledge.pdf_fixtures import line, make_pdf
 
@@ -38,10 +38,40 @@ def test_add_diagram_store_to_existing_card_index_and_resume_interrupted_upgrade
         for _ in range(2):
             db.execute("DELETE FROM schema_versions WHERE name='card_diagrams'")
             apply_schemas(db, modules)
-            assert applied_versions(db)["card_diagrams"] == 1
+            assert applied_versions(db)["card_diagrams"] == card_diagrams.VERSION
             assert db.execute("SELECT digest FROM card_heads").fetchone() == ("revision",)
             assert db.execute("SELECT regions FROM card_layouts").fetchone() == ("[]",)
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_diagram_upgrade_preserves_regions_and_retries_interrupted_versions(installed: bool) -> None:
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.executescript("""
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE materials(id TEXT PRIMARY KEY);
+            INSERT INTO materials VALUES ('doc');
+            CREATE TABLE card_diagrams (
+                material_id TEXT NOT NULL REFERENCES materials(id) ON DELETE CASCADE,
+                figure_id TEXT NOT NULL, region INTEGER NOT NULL CHECK (region >= -1),
+                digest TEXT NOT NULL, version INTEGER NOT NULL, checksum BLOB NOT NULL,
+                mermaid TEXT NOT NULL, labels INTEGER NOT NULL CHECK (labels > 0),
+                PRIMARY KEY(material_id, figure_id, region)
+            ) WITHOUT ROWID;
+        """)
+        saved = [("doc", "fig-2-1", region, "revision", 1, b"checksum", FLOW, 2) for region in (-1, 2)]
+        db.executemany("INSERT INTO card_diagrams VALUES (?,?,?,?,?,?,?,?)", saved)
+        apply_schemas(db, [])
+        for attempt in range(2):
+            # A first install or the subsequent migration can stop just before its version commit.
+            if installed or attempt:
+                db.execute("INSERT OR REPLACE INTO schema_versions VALUES ('card_diagrams', 1)")
+            apply_schemas(db, [card_diagrams])
+            assert db.execute("PRAGMA foreign_key_list(card_diagrams)").fetchall() == []
+            assert db.execute("SELECT * FROM card_diagrams ORDER BY region").fetchall() == saved
+            assert applied_versions(db)["card_diagrams"] == 2
+        db.execute("DELETE FROM materials")
+        assert db.execute("SELECT * FROM card_diagrams ORDER BY region").fetchall() == saved
 
 
 @pytest.fixture
@@ -56,7 +86,8 @@ async def document(kb_app: FastAPI, kb_client: httpx.AsyncClient, tmp_path: Path
         line("The process begins here.", 700) + b"72 420 240 100 re S\n"
         + line("Alpha", 480, x=88) + line("Beta", 480, x=228),
     ]))
-    mid = sources.add_file(path, INBOX_ID).material_id
+    # A diagram test must not start a separate background wiki ingest and agent process.
+    mid = sources.add_file(path, INBOX_ID, to_wiki=False).material_id
     path.unlink()
     url = f"/kb/materials/{mid}/figures"
     [figure] = (await kb_client.get(url)).json()["figures"]
@@ -102,11 +133,17 @@ async def test_diagram_uses_one_verified_page_and_reuses_the_checked_result(
     assert (await kb_client.post(url + "/fig-2-1/read")).json()["diagram"] == result
     assert (await kb_client.post(action)).json() == result
     agent.assert_awaited_once()
-    with sources.kb.db.write() as db:
+    # Force the scan to recreate the index row, even when incremental startup reused it.
+    with kb.db.write() as db:
+        db.execute("DELETE FROM materials WHERE id=?", (mid,))
+    kb.rescan()
+    assert (await kb_client.get(url)).json()["figures"][0]["diagram"] == result
+    with kb.db.write() as db:
         db.execute("UPDATE card_diagrams SET digest='obsolete'")
     assert (await kb_client.get(url)).json()["figures"][0]["diagram"] is None
-    with sources.kb.db.write() as db:
-        db.execute("DELETE FROM materials WHERE id=?", (mid,))
+    deleted = await kb_client.delete(f"/kb/materials/{mid}")
+    assert deleted.status_code == 200, deleted.text
+    with kb.db.read() as db:
         assert db.execute("SELECT count(*) FROM card_diagrams").fetchone()[0] == 0
     assert (await kb_client.post(action)).status_code == 404
     agent.assert_awaited_once()
@@ -159,7 +196,8 @@ async def test_scan_uses_only_the_selected_picture_region(
     monkeypatch.setattr(document_card, "_ocr", lambda _image: "Alpha Beta")
     path = tmp_path / "scan.pdf"
     path.write_bytes(make_pdf([b"q 612 0 0 792 0 0 cm /Im1 Do Q\n"], image=True))
-    mid = kb_app.state.runtime.kb_sources.add_file(path, INBOX_ID).material_id
+    sources: SourceService = kb_app.state.runtime.kb_sources
+    mid = sources.add_file(path, INBOX_ID, to_wiki=False).material_id
     box = KbClipRect(x=0.25, y=0.25, w=0.5, h=0.5)
     monkeypatch.setattr(figures, "_layout", lambda _: [
         figures.KbPageRegion(kind="text", label=None, rect=box),

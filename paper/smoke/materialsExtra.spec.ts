@@ -173,7 +173,8 @@ catalogTest('processing overflow, populated status and kind filters and duplicat
   await expect(rows).toHaveCount(17);
   for (const [kind, title] of [['PDF','Damaged report'], ['Books','Field handbook'],
     ['Talks','Field presentation'], ['Web','Tide tables']] as const) {
-    await page.getByRole('group', {name:'Kind'}).getByRole('button', {name:kind, exact:true}).click();
+    await page.getByRole('button', {name:'Kind', exact:true}).click();
+    await page.getByRole('option', {name:kind, exact:true}).click();
     await expect(names).toHaveText([title]);
   }
 

@@ -43,7 +43,9 @@ test('Play at starts the local recording at the selected word only for that visi
   };
 
   await playAt('01:06',66);
-  await page.keyboard.press('k');
+  await expect(media).toHaveJSProperty('controls',true);
+  // The native Chromium player owns its play/pause control and keyboard handling.
+  await media.press('Space');
   await expect(media).toHaveJSProperty('paused',true);
   await player.getByRole('button',{name:'All materials', exact:true}).click();
   await page.locator('.mt-row').filter({hasText:title}).press('Control+Enter');

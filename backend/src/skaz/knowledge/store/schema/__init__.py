@@ -127,6 +127,10 @@ def apply_schemas(connection: sqlite3.Connection, modules: Sequence[SchemaModule
     current = applied_versions(connection)
     for module in modules:
         stored = current.get(module.NAME)
+        # A first v1 install could commit its table before committing the version row.
+        if (stored is None and module is card_diagrams
+                and connection.execute("PRAGMA foreign_key_list(card_diagrams)").fetchone() is not None):
+            stored = 1
         if stored is None:
             connection.executescript(module.SQL)
             if module is lookup:

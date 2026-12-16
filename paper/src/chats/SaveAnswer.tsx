@@ -72,7 +72,7 @@ export function AnswerFooter({ i, copy, retry, chatId, source, answer, question 
     {anchor && canSave && <Popover className="m54-save" anchor={anchor} label="Save to wiki" onClose={() => setAnchor(undefined)}>
       <Destinations question={question} save={pageId => void save(pageId)} />
     </Popover>}
-    {busy && <p className="m54-saved" role="status">Saving…</p>}
+    {busy && !id && <p className="m54-saved" role="status">Saving…</p>}
     {id && <Saved id={id} saved={saved} />}
   </>
 }
