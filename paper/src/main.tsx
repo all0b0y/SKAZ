@@ -117,7 +117,7 @@ function App() {
   const sourceOpen = s === 'chats' && !!target?.citations;
   useLayoutEffect(() => {
     if (!sourceOpen) {return;}
-    const media = matchMedia('(width < 1320px)');
+    const media = matchMedia('(width < 1500px)');
     const update = () => setNarrow(media.matches);
     update();
     media.addEventListener('change',update);

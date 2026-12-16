@@ -12,7 +12,7 @@
   --kb-titlebar-h: 44px;
   --kb-rail-w: 60px;
   --side-w: 268px;
-  --aside-w: 430px;
+  --aside-w: clamp(380px, calc(100vw - 800px), 430px);
   --dock-w: 740px;
   --dock-w-compact: 440px;
   --ease: cubic-bezier(.16, 1, .3, 1);

@@ -109,7 +109,7 @@
 
 
 @media (max-width: 1180px) {
-  :root { --side-w: 236px; --aside-w: 380px; }
+  :root { --side-w: 236px; }
   .pg-in { padding: 40px 32px 72px; }
 }
 

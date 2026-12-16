@@ -113,3 +113,61 @@ test('23 PDF citations keep one number while the answer grows across messages', 
   await rows.first().getByText('p. 73', { exact: true }).click()
   await expect(page.locator('.kb-app')).toHaveAttribute('data-aside', 'open')
 })
+
+test('chat width with sources keeps the composer aligned and table words intact', async ({page, app}, info) => {
+  await page.locator('.sd-list').getByText('Reading notes').click()
+  const answer = page.locator('.turn.is-last')
+  await expect(answer).toContainText('A comparison')
+  const snapshot = await page.evaluate(() => window.skaz.bbChat?.({ op: 'snapshot', chatId: 'notes' }))
+  if (snapshot?.kind !== 'snapshot') {throw new Error('Missing test answer')}
+  const message = snapshot.chat.messages.at(-1)!
+  const citation = message.parts.find(part => part.type === 'cite')
+  if (!citation) {throw new Error('Missing test citation')}
+  const text = [
+    '## Reading seminar', 'Compare the evidence behind each interpretation.',
+    '| Chapter | Background | Question | Hypothesis | Literature | Method | Findings | Discussion | Conclusion |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| First | Context | Why | Prediction | Sources | Interviews | Examples | Comparison | Limitations |',
+    '', 'See the original passage.',
+  ].join('\n')
+  message.parts = [{type:'text',text},citation]
+  snapshot.chat.cursor++
+  await publish(app,snapshot)
+  await expect(answer.locator('.paper-table')).toBeVisible()
+  await answer.locator('.kb-cite[data-material]').first().click()
+  await expect(page.locator('.kb-aside__sheet .s54-txt .is-cited mark')).toBeVisible()
+  const rows = []
+  for (let width = 960; width <= 1920; width += 20) {
+    await page.setViewportSize({width,height:900})
+    const row = await answer.evaluate(async node => {
+      await document.fonts.ready
+      await new Promise(resolve => {requestAnimationFrame(() => requestAnimationFrame(resolve))})
+      await Promise.all(document.querySelector('.kb-body')!.getAnimations().map(a => a.finished))
+      await Promise.all(document.querySelector('.ch-dock .cmp')!.getAnimations().map(a => a.finished))
+      const body = node.querySelector('.msg--asst .kb-md')!.getBoundingClientRect()
+      const field = document.querySelector('.ch-dock .cmp')!.getBoundingClientRect()
+      const table = node.querySelector('.paper-table')!
+      const cells = Array.from(table.querySelectorAll('th,td'))
+      const broken = cells.filter(cell => {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        return range.getClientRects().length > 1 || cell.clientWidth < 60
+      }).length
+      const overflow = ['.ch','.ch-scroll'].some(selector => {
+        const box = document.querySelector(selector)!
+        return box.scrollWidth > box.clientWidth
+      })
+      return {width:window.innerWidth, text:body.width, broken, overflow,
+        delta: Math.max(Math.abs(body.left-field.left),Math.abs(body.right-field.right)),
+        local: table.scrollWidth > table.clientWidth && getComputedStyle(table).overflowX === 'auto'}
+    })
+    rows.push(row)
+    if (width === 1440) {await page.screenshot({path:info.outputPath('sources-1440.png')})}
+  }
+  await info.attach('widths.json',{body:JSON.stringify(rows),contentType:'application/json'})
+  expect(rows.map(row => row.width)).toEqual(Array.from({length:49},(_,i) => 960 + 20*i))
+  expect.soft(rows.filter(row => row.width >= 1180 && row.text < 650)).toEqual([])
+  expect.soft(rows.find(row => row.width === 1440)?.text).toBeGreaterThanOrEqual(780)
+  expect.soft(rows.filter(row => row.delta > 1 || row.broken || row.overflow)).toEqual([])
+  expect(rows[0]?.local).toBe(true)
+})
