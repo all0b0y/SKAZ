@@ -8,13 +8,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createBbProviders } from './providers';
 import type { BbProviderContext } from './providers';
 import { signInProcess } from './signInProcess';
-import { installPrivateCodex, supportsPrivateProviderInstall } from './providerNpmInstallers';
+import { CODEX_VERSION, installPrivateCodex, supportsPrivateProviderInstall } from './providerNpmInstallers';
 
 vi.mock('./signInProcess',()=>({signInProcess:vi.fn(async()=>undefined)}));
 vi.mock('./hermesInstaller',()=>({installPrivateHermes:vi.fn()}));
-vi.mock('./providerNpmInstallers',()=>({
+vi.mock(import('./providerNpmInstallers'),async load=>({
+  ...await load(),
   installPrivateCodex:vi.fn(),installPrivateOpenCode:vi.fn(),supportsPrivateProviderInstall:vi.fn(()=>false),
-  OPEN_CODE_VERSION:'test',CODEX_VERSION:'test',
 }));
 afterEach(()=>vi.clearAllMocks());
 
@@ -31,24 +31,34 @@ function fixture() {
   return createBbProviders({getContext:()=>context,profileDirectory:'profile',terminalCwd:'test'});
 }
 
-it.skipIf(process.platform==='win32')('wraps a new installation before BB checks it again in the same session',async()=>{
+it.skipIf(process.platform==='win32').each([false,true])(
+  'checks the private Codex wrapper and version before completing installation (stale first probe: %s)',async stale=>{
   const root=mkdtempSync(join(tmpdir(),'install-test-'));
   const bin=join(root,'bb-provider-tools','bin');
   const wrapper=join(root,'bb-provider-tools','accounts','codex');
   let installed=false;
   let args='';
+  let checks=0;
+  const env={HOME:root,PATH:bin};
   vi.mocked(supportsPrivateProviderInstall).mockReturnValueOnce(true);
   vi.mocked(installPrivateCodex).mockImplementationOnce(async()=>{
     mkdirSync(bin,{recursive:true});
-    writeFileSync(join(bin,'codex'),'#!/bin/sh\nprintf "%s" "$*"',{mode:0o700});
+    const cli=['#!/bin/sh', 'if [ "$1" = --version ]; then echo "codex-cli '+CODEX_VERSION+'"; exit; fi', 'printf "%s" "$*"'];
+    writeFileSync(join(bin,'codex'),cli.join('\n'),{mode:0o700});
     installed=true;
   });
   const context:BbProviderContext={hostId:'test', client:{
     terminals:undefined,
     system:{providerStates:async()=>{
-      if (installed) {args=execFileSync(wrapper,['app-server'],{encoding:'utf8'});}
+      let installedVersion=null;
+      if (installed) {
+        const version=execFileSync(wrapper,['--version'],{env,encoding:'utf8'}).trim().replace(/^codex-cli /u,'');
+        checks++;
+        installedVersion=stale && checks===1 ? '0.145.0' : version;
+        args=execFileSync(wrapper,['app-server'],{env,encoding:'utf8'});
+      }
       return {providers:[{providerId:'codex',status:installed?'ready':'not_installed',
-        canInstall:!installed,installedVersion:installed?'test':null,loginCommand:null}]};
+        canInstall:!installed,installedVersion,loginCommand:null}]};
     }},
     providers:{catalog:async()=>[{id:'codex',enabled:true,available:true,pluginEnabled:true}],
       models:vi.fn(),setEnabled:vi.fn()},
@@ -59,8 +69,11 @@ it.skipIf(process.platform==='win32')('wraps a new installation before BB checks
     await vi.waitFor(async()=>{
       expect(await service.dispatch({action:'installStatus',providerId:'codex'}))
         .toMatchObject({install:{status:'completed'}});
-    });
-    expect(args).toBe('app-server -c web_search="disabled"');
+    },{timeout:3500});
+    expect(checks).toBe(stale?2:1);
+    expect(await service.dispatch({action:'statuses',providerId:'codex'}))
+      .toMatchObject({providers:[{version:CODEX_VERSION,health:'ready'}]});
+    expect(args).toBe('app-server -c web_search="disabled" -c tools.update_plan.enabled=true');
   } finally {await service.close(); rmSync(root,{recursive:true,force:true});}
 });
 
