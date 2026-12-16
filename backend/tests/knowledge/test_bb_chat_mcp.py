@@ -460,7 +460,7 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
     assert full_instr.count(planning) == scoped_instr.count(planning) == 1
     for instructions in (full_instr, scoped_instr):
         assert "only the SKAZ tools available for this turn and your planning tool" in instructions
-        assert "todowrite" in instructions
+        assert "skaz_plan" in instructions and "todowrite" not in instructions
         assert "no filesystem, shell, or unrestricted network access" in instructions
     assert "<wiki_edits>" in full_instr and "<wiki_edits>" not in scoped_instr
     # Me rules only: Me itself never enters this plain grant file, it comes with each turn.
@@ -498,9 +498,11 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
 
 
 @pytest.mark.parametrize(("provider", "planner"), [
-    ("codex", "update_plan"), ("acp-hermes-agent", "skaz_plan"), ("acp-opencode", "todowrite"),
+    ("codex", "update_plan"), ("acp-hermes-agent", "skaz_plan"), ("acp-opencode", "skaz_plan"),
 ])
-async def test_chat_planner_grant_and_instructions(client: httpx.AsyncClient, provider: str, planner: str) -> None:
+async def test_chat_planner_grant_and_instructions(
+    client: httpx.AsyncClient, provider: str, planner: str,
+) -> None:
     fields = {**_tuple(), "provider_id": provider}
     await _binding(client, fields, {"kind": "all"})
     grant = (await _control(client, "activate", {**fields, "request_id": "plan"})).json()

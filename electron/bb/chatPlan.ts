@@ -36,9 +36,23 @@ function toolSteps(args: unknown): Array<PlanStep> | undefined {
   return result;
 }
 
-function planItem(data: unknown) {
-  const item = record(record(data)?.item);
-  return item?.type === 'planSteps' ? item : undefined;
+function eventSteps(data: unknown, openCode: boolean) {
+  const event = record(data);
+  const item = record(event?.item);
+  if (item?.type === 'planSteps') { return normalize(item.steps); }
+  // OpenCode batches MCP calls under execute. Only its completion metadata
+  // carries the actual inputs, including successive updates in one batch.
+  if (!openCode || event?.parentToolCallId || item?.parentToolCallId || item?.type !== 'toolCall'
+    || item.tool !== 'execute' || item.status !== 'completed') { return undefined; }
+  const calls = record(record(item.result)?.metadata)?.toolCalls;
+  if (!Array.isArray(calls)) { return undefined; }
+  for (let i = calls.length - 1; i >= 0; --i) {
+    const call = record(calls[i]);
+    if (call?.status !== 'completed' || call.tool !== 'skaz.skaz_plan') { continue; }
+    const steps = toolSteps(call.input);
+    if (steps) { return steps; }
+  }
+  return undefined;
 }
 
 function ended(plan: AgentPlan): AgentPlan {
@@ -80,7 +94,8 @@ function turnAt(boundaries: Array<PlanAnchor>, seq: number) {
 
 /** ACP suppresses plan rows. Keep only the newest checked event for each visible turn. */
 async function readEvents(threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string, maxSeq: number,
-  receive: (steps: unknown, createdAt: unknown, seq: number, turnId: string) => boolean, target?: number) {
+  openCode: boolean, receive: (steps: Array<PlanStep>, createdAt: unknown, seq: number, turnId: string) => boolean,
+  target?: number) {
   let beforeSeq = (target ?? maxSeq) + 1;
   for (let page = 0; page < 10; ++page) {
     const events = await threads.events.list({ threadId, types: ['item/completed'], order: 'desc', limit: 100, beforeSeq,
@@ -88,8 +103,8 @@ async function readEvents(threads: Pick<BbChatSdk['threads'], 'events'>, threadI
     for (const event of events) {
       if (event.threadId !== threadId || event.scope?.kind !== 'turn' || !event.scope.turnId || event.type !== 'item/completed'
         || typeof event.seq !== 'number' || event.seq >= beforeSeq || (target && event.seq !== target)) { continue; }
-      const item = planItem(event.data);
-      if (item && receive(item.steps, event.createdAt, event.seq, event.scope.turnId)) { return; }
+      const steps = eventSteps(event.data, openCode && !event.parentToolCallId);
+      if (steps && receive(steps, event.createdAt, event.seq, event.scope.turnId)) { return; }
     }
     const last = events.at(-1)?.seq;
     if (target || events.length < 100 || typeof last !== 'number' || last >= beforeSeq) { break; }
@@ -131,14 +146,18 @@ export async function readChatPlan(threads: Pick<BbChatSdk['threads'], 'events'>
   // matching event, without re-reading the event log on every streaming delta.
   const needEvent = snapshot && !known && snapshot.sourceSeq > 0 && snapshot.sourceSeq <= timeline.maxSeq
     && pending?.some((step) => step.status === 'completed');
-  const needHistory = !snapshot && !(active && snapshot === null)
+  const openCode = agent === 'opencode';
+  const routed = openCode && rows.some((row) => row.kind === 'work' && row.workKind === 'tool'
+    && row.toolName === 'execute' && row.status === 'completed' && typeof row.turnId === 'string'
+    && (count(row.sourceSeqEnd) ?? 0) > (history.get(row.turnId)?.sourceSeq ?? 0));
+  const needHistory = !snapshot && (routed || !(active && snapshot === null))
     && (agent !== 'codex' || timeline.timelinePage.olderCursor) && (!visible.size || visible.size > plans.size);
   let failed = false;
   if (timeline.maxSeq && (needEvent || needHistory)) {
     try {
-      await readEvents(threads, threadId, timeline.maxSeq, (steps, createdAt, seq, id) => {
+      await readEvents(threads, threadId, timeline.maxSeq, openCode, (steps, createdAt, seq, id) => {
         if (visible.has(id) || !visible.size || seq === snapshot?.sourceSeq) {
-          keep(normalize(steps), createdAt, seq, id);
+          keep(steps, createdAt, seq, id);
         }
         return snapshot ? seq <= snapshot.sourceSeq : !visible.size || plans.size >= visible.size;
       }, snapshot?.sourceSeq);

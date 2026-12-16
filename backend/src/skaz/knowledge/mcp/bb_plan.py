@@ -31,5 +31,5 @@ PLAN = SkazTool(
 PLANNERS: dict[ProviderId, str] = {
     "codex": "update_plan",
     "acp-hermes-agent": PLAN.name,
-    "acp-opencode": "todowrite",
+    "acp-opencode": PLAN.name,
 }

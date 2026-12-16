@@ -175,6 +175,26 @@ describe('SKAZ plans in the ACP timeline', () => {
     expect(await readChatPlan({ events: events() }, threadId, view, 'hermes', true)).toMatchObject({ steps, sourceSeq: 6 });
     expect((await projectChatRows(view.rows, options))[0]?.parts).toEqual([{ type: 'text', text: text.text }]);
   });
+  it('reads the last successful SKAZ plan inside OpenCode execute while the answer is streaming', async () => {
+    const source = events();
+    const call = { tool: 'skaz.skaz_plan', status: 'completed', input: { steps } };
+    const execute = { type: 'toolCall', tool: 'execute', status: 'completed', result: { metadata: { toolCalls: [
+      { ...call, input: { steps: [active] } }, call,
+      { ...call, status: 'error', input: { steps: [active] } },
+      { ...call, tool: 'other.skaz_plan', input: { steps: [active] } },
+    ] } } };
+    const event = { threadId, type: 'item/completed', scope: { kind: 'turn', turnId: turn.turnId },
+      seq: 11, createdAt: 5000, data: { item: execute } };
+    source.list.mockResolvedValue([event]);
+    const view = { ...timeline({ ...row, toolName: 'execute', status: 'completed', toolArgs: {},
+      sourceSeqEnd: 11 }), pendingTodos: null };
+    const read = (agent: 'opencode' | 'hermes' | 'codex') => readChatPlan({ events: source }, threadId, view, agent, true);
+    expect(await read('hermes')).toBeUndefined();
+    expect(await read('codex')).toBeUndefined();
+    expect(await read('opencode')).toMatchObject({ steps, sourceSeq: 11, turnId: turn.turnId });
+    source.list.mockResolvedValue([{ ...event, data: { item: { ...execute, status: 'failed' } } }]);
+    expect(await read('opencode')).toBeUndefined();
+  });
   it('ignores malformed steps and other servers without losing the answer', async () => {
     for (const invalid of [null, {}, 'oops', [], [active, active], [{ text: ' ' }], [{ text: 'Read' }],
       [{ ...active, status: 'active' }], [{ ...active, text: 'x'.repeat(201) }], Array(21).fill(steps[0])]) {
