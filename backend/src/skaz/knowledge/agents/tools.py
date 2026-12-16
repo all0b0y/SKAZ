@@ -237,7 +237,8 @@ class ListFoldersArgs(_Args):
 
 
 class RecentSpeechArgs(_PassageArgs):
-    material_id: str = _Id
+    material_id: str | None = Field(default=None, min_length=1, max_length=120,
+                                    description="Chat recording or latest allowed recording.")
     minutes: int = Field(ge=1, le=120, description="How many of the last minutes to return.")
 
 
@@ -849,7 +850,15 @@ def _list_folders(kb: KnowledgeService, _args: ListFoldersArgs) -> dict[str, Any
 
 
 def _recent_speech(kb: KnowledgeService, args: RecentSpeechArgs) -> dict[str, Any]:
-    record = _material(kb, args.material_id)
+    if args.material_id is None:
+        # The BB session scope already limits this list to the attached recording.
+        permitted = (item for item in kb.materials() if item.kind in TIMED_KINDS and _allowed(item.id))
+        newest = next(permitted, None)
+        if newest is None:
+            return {"fragments": [], "has_more": False, "note": "No recordings yet"}
+        record = newest
+    else:
+        record = _material(kb, args.material_id)
     if record.kind not in TIMED_KINDS:
         raise ToolInputError("This material is not a recording or video; use skaz_read_material.")
     excluded = _excluded(kb, record.id)
@@ -1157,7 +1166,8 @@ class ToolRegistry:
                 payload, checks = await asyncio.to_thread(book.status, self.kb, args, withheld)
         except ResearchInputError as error:
             return ToolOutcome(str(error), is_error=True)
-        except Exception:
+        except Exception as error:
+            log.error("Tool %s failed: %s", STATUS, type(error).__name__)
             return ToolOutcome("Research status unavailable. Continue with existing evidence.", is_error=True)
         text = render(STATUS, payload)
         while size(text) > DEFAULT_MAX_OUTPUT_BYTES and payload["topics"]:
@@ -1182,9 +1192,11 @@ class ToolRegistry:
                 payload = await asyncio.to_thread(tool.handler, self.kb, args)
         except ToolInputError as error:
             return ToolOutcome(str(error), is_error=True)
-        except TimeoutError:
+        except TimeoutError as error:
+            log.error("Tool %s failed: %s", tool.name, type(error).__name__)
             return ToolOutcome("The library took too long to answer. Try a smaller request.", is_error=True)
-        except Exception:
+        except Exception as error:
+            log.error("Tool %s failed: %s", tool.name, type(error).__name__)
             return ToolOutcome("The library could not be read right now.", is_error=True)
         finally:
             SOURCE_FILTER.reset(token)

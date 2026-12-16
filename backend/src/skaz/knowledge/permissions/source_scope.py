@@ -20,7 +20,7 @@ from typing import Any
 
 from ...native_io import disk_call
 from ..agents.prompting import untrusted_block
-from ..agents.tools import ResultNarrowing, ToolContext
+from ..agents.tools import RecentSpeechArgs, ResultNarrowing, ToolContext
 from .search_rules import ChatRules, SearchRulesStore
 from .store import RunRef
 
@@ -304,6 +304,16 @@ class ChatSourceScopes:
     async def __call__(self, tool: str, args: Any,
                        context: ToolContext | None) -> tuple[str | None, ResultNarrowing | None]:
         scope = await self.for_context(context)
+        if isinstance(args, RecentSpeechArgs) and args.material_id is None and context is not None:
+            # Legacy runs may have a recording and a wider chat scope at the same time.
+            from ..chats.store import ChatRepository
+
+            ref = self.runs(context.run_id)
+            if ref is not None:
+                chat = await disk_call(ChatRepository(self.store.db).get, ref.chat_id)
+                preferred = chat.recording_material_id if chat else None
+                if preferred and (scope is None or scope.allows(preferred)):
+                    args.material_id = preferred
         if scope is None:
             return None, None
         refusal = refuse_args(tool, args, scope)

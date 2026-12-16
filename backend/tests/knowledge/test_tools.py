@@ -255,3 +255,77 @@ async def test_tools_never_write_files_or_the_index(library: tuple[ToolRegistry,
         assert not outcome.is_error, (name, outcome.text)
     after = {path: path.read_bytes() for path in sorted(Path(root).rglob("*")) if path.is_file()}
     assert after == before
+
+
+async def test_implicit_recording_obeys_chat_priority_and_source_scope(
+        library: tuple[ToolRegistry, Seeded], ready: KnowledgeService,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from skaz.knowledge.agents.tools import ToolContext
+    from skaz.knowledge.chats.store import ChatRepository
+    from skaz.knowledge.permissions.search_rules import ChatRules, SearchRulesStore
+    from skaz.knowledge.permissions.source_scope import ChatSourceScopes
+    from skaz.knowledge.permissions.store import RunRef
+
+    tools, seeded = library
+    other = ready.create_material(seeded.folder_id, "Second lecture", "recording", [
+        FragmentInput(text="Evidence from the second lecture.", start_ms=0, end_ms=9000),
+    ]).manifest.id
+    latest = payload(await tools.call("skaz_recent_speech", {"minutes": 5}))
+    assert latest["material"]["id"] == other
+    ref = RunRef("run", "chat", "message", "codex")
+    rules = ChatRules()
+    store = SearchRulesStore(ready.db, ready.settings)
+    monkeypatch.setattr(store, "chat", lambda chat_id: rules)
+    monkeypatch.setattr(ChatRepository, "get", lambda self, chat_id: SimpleNamespace(
+        recording_material_id=seeded.lecture_id if chat_id == ref.chat_id else None))
+    tools.scope = ChatSourceScopes(lambda run: ref, store)
+
+    async def read(run: str) -> dict[str, Any]:
+        return payload(await tools.call("skaz_recent_speech", {"minutes": 5}, ToolContext(run)))
+
+    assert (await read("local"))["material"]["id"] == seeded.lecture_id
+    rules = ChatRules(excluded=(seeded.lecture_id,))
+    assert (await read("restricted"))["material"]["id"] == other
+    rules = ChatRules(sources_only=True, sources=(seeded.pdf_id,))
+    assert (await read("empty"))["note"] == "No recordings yet"
+    denied = await tools.call("skaz_recent_speech", {"minutes": 1, "material_id": other}, ToolContext("x"))
+    assert denied.is_error
+
+
+async def test_no_recordings_yet(ready: KnowledgeService) -> None:
+    result = payload(await ToolRegistry(ready).call("skaz_recent_speech", {"minutes": 5}))
+    assert result["fragments"] == [] and result["note"] == "No recordings yet"
+
+
+async def test_tool_failures_log_only_operation_and_type(
+        ready: KnowledgeService, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    from skaz.knowledge.agents.research import Notebook
+
+    def fail(*args: object) -> None:
+        raise RuntimeError("private sample data")
+
+    tools = ToolRegistry(ready)
+    monkeypatch.setattr(ready.page_repo, "get", fail)
+    monkeypatch.setattr(Notebook, "status", fail)
+    for name, args in [("skaz_read_page", {"page_id": "pg-private"}), ("skaz_research_status", {})]:
+        assert (await tools.call(name, args)).is_error
+        assert f"Tool {name} failed: RuntimeError" in caplog.messages
+    assert "private" not in caplog.text
+
+
+async def test_twenty_immediate_page_reads_after_create(ready: KnowledgeService) -> None:
+    from skaz.knowledge.markdown.page import Block, PageDocument, PageMeta
+
+    tools = ToolRegistry(ready)
+    for n in range(20):
+        page_id = f"pg-probe-{n}"
+        title = f"Reading probe {n}"
+        ready.create_page(PageDocument(
+            PageMeta(page_id, "concept", title=title, language="en"),
+            [Block.create(f"c-{n}", "explanation", "Reading immediately after creation.")],
+        ))
+        page = payload(await tools.call("skaz_read_page", {"title": title}))
+        assert page["page"]["id"] == page_id
+        assert page["entries"][0]["text"] == "Reading immediately after creation."
