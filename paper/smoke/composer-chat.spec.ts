@@ -227,7 +227,10 @@ test('a selection travels with a follow-up and a separate draft stays intact', a
   await page.locator('.sd-list').getByText('Reading notes').click()
   const field = page.locator('textarea.cmp__field')
   await field.fill('A separate draft')
-  await page.locator('.turn.is-last .kb-md').first().evaluate(md => {
+  const answer = page.locator('.turn.is-last .msg--asst').filter({has:page.locator('.kb-md')}).first()
+  const messageId = await answer.getAttribute('data-message-id')
+  expect(messageId).toBeTruthy()
+  await answer.locator('.kb-md').first().evaluate(md => {
     const range = document.createRange()
     const first = document.createTreeWalker(md, NodeFilter.SHOW_TEXT).nextNode()
     if (!first) {throw new Error('Missing answer text')}
@@ -247,9 +250,12 @@ test('a selection travels with a follow-up and a separate draft stays intact', a
   })).toBe(true)
   await selection.getByText('Explain more').click()
   await expect.poll(async () => (await sent(app)).length).toBe(1)
-  expect((await sent(app))[0]?.input.quotes).toEqual([
-    expect.objectContaining({source:'chat',id:'notes',message_id:expect.any(String),text:expect.stringContaining('A comparison')}),
-  ])
+  const request = (await sent(app))[0]!
+  expect(request.chatId).toBe('notes')
+  expect(request.input.selection).toEqual({
+    kind:'text',intent:'explain',message_id:messageId,text:expect.stringContaining('A comparison'),
+  })
+  expect(request.input.quotes).toEqual([])
   await expect(field).toHaveValue('A separate draft')
   await expect(page.locator('.pinbar')).toHaveCount(0)
 })
