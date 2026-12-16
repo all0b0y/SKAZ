@@ -96,6 +96,28 @@ async function requestedWithReceipt(threads: BbChatSdk['threads'], threadId: str
   return events.some(({ type, threadId: owner, data }) => owner === threadId && type === 'client/turn/requested'
     && data !== null && typeof data === 'object' && 'input' in data && hasReceipt(data.input, requestId));
 }
+// Mirror BB's queue pause across reconnects. Only a new root turn started
+// after a client request resumes automatic delivery. Nested tools do not.
+async function pausedAfterStop(threads: BbChatSdk['threads'], threadId: string) {
+  let started = false;
+  let beforeSeq: number | undefined;
+  for (;;) {
+    const events = await threads.events.list({ threadId, order: 'desc', limit: 100, beforeSeq,
+      types: ['system/thread/interrupted', 'turn/started', 'client/turn/requested'] });
+    for (const event of events) {
+      if (event.threadId !== threadId) { continue; }
+      if (event.type === 'system/thread/interrupted') {
+        const { data } = event;
+        return data !== null && typeof data === 'object' && 'reason' in data && data.reason === 'manual-stop';
+      }
+      if (event.type === 'turn/started' && !event.parentToolCallId) { started = true; }
+      if (started && event.type === 'client/turn/requested') { return false; }
+    }
+    const cursor = events.at(-1)?.seq;
+    if (events.length < 100 || !cursor || (beforeSeq !== undefined && cursor >= beforeSeq)) { return false; }
+    beforeSeq = cursor;
+  }
+}
 function digest(request: BbChatSend): string {
   const { chatId, input, context, providerId, model, reasoning, scope, mode, searchRules } = request;
   return createHash('sha256').update(JSON.stringify([chatId, input, context, providerId, model, reasoning, scope, mode, searchRules])).digest('hex');
@@ -421,10 +443,10 @@ export function createBbChatService(options: BbChatServiceOptions) {
       }
       // A still-held row can be released by CAS. A missing row is ambiguous until the event appears.
       if (!held) { return result(row, 'uncertain'); }
-      // Steering first replaces the placeholder, then explicitly sends it.
-      // Recover that intermediate state only for our own still-held receipt.
-      const preparedSteer = request.mode === 'steer' && heldByThread(held, threadId) && hasReceipt(held.content, request.requestId);
-      if (!preparedSteer && !ownsReservation(held, threadId, row.requestId)) { return result(row, 'uncertain'); }
+      // Both steering and a manual restart replace the placeholder before
+      // sending it explicitly. Recover only our own still-held receipt.
+      const preparedInput = heldByThread(held, threadId) && hasReceipt(held.content, request.requestId);
+      if (!preparedInput && !ownsReservation(held, threadId, row.requestId)) { return result(row, 'uncertain'); }
       checkCurrent(conn);
     }
 
@@ -472,11 +494,14 @@ export function createBbChatService(options: BbChatServiceOptions) {
     row.phase = 'sending';
     outbox.save(row);
     try {
-      if (request.mode === 'steer') {
+      const steer = request.mode === 'steer';
+      const resume = !steer && !fresh && await pausedAfterStop(threads, threadId);
+      checkCurrent(conn);
+      if (steer || resume) {
         await threads.queuedMessages.update({ ...target, expectedUpdatedAt: item.updatedAt, input });
         checkCurrent(conn);
-        releasingChatInput(conn.client, threadId, began, false);
-        const delivered = await threads.queuedMessages.send({ ...target, mode: 'steer' });
+        releasingChatInput(conn.client, threadId, began, resume);
+        const delivered = await threads.queuedMessages.send({ ...target, mode: steer ? 'steer' : 'auto' });
         row.phase = delivered.delivery;
       } else {
         // BB atomically replaces the held payload and schedules a drain when its send time is cleared.

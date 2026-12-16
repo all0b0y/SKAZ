@@ -631,6 +631,46 @@ async function followUp() {
   return { ...service, reserved, send, next: { ...request, chatId: first.chatId, requestId: randomUUID() } };
 }
 
+it('delivers the next message after a manual stop exactly once, even after reconnect', async () => {
+  const { dispatch, next, threads, thread, reserved, reconnect } = await followUp();
+  thread.status = 'active';
+  let paused = false;
+  threads.stop = async () => {
+    paused = true;
+    thread.status = 'idle';
+    return { ok: true, status: 'idle' };
+  };
+  threads.events.list = async ({ types }) => paused && types.includes('system/thread/interrupted')
+    ? [{ type: 'system/thread/interrupted', threadId: thread.id, data: { reason: 'manual-stop' } }] : [];
+  const update = vi.spyOn(threads.queuedMessages, 'update');
+  const send = vi.fn<typeof threads.queuedMessages.send>(async () => ({ delivery: 'sent' as const }));
+  threads.queuedMessages.send = send;
+  expect(await dispatch({ op: 'stop', chatId: next.chatId })).toEqual({ kind: 'done' });
+  reconnect();
+  reserved.release();
+  const delivered = await dispatch(next);
+  expect(send).toHaveBeenCalledExactlyOnceWith({ threadId: thread.id, queuedMessageId: 'next', mode: 'auto' });
+  expect(update.mock.calls[0]?.[0]).not.toHaveProperty('sendAt');
+  expect(delivered).toMatchObject({ delivery: 'sent' });
+  expect(await dispatch(next)).toEqual(delivered);
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it.each([true, false])('only a new root turn unpauses the queue (nested %s)', async nested => {
+  const { dispatch, next, threads, thread, reserved } = await followUp();
+  const threadId = thread.id;
+  threads.events.list = async () => [
+    { threadId, type: 'turn/started', data: {}, parentToolCallId: nested ? 'parent' : undefined },
+    { threadId, type: 'client/turn/requested', data: {} },
+    { threadId, type: 'system/thread/interrupted', data: { reason: 'manual-stop' } },
+  ];
+  const send = vi.fn<typeof threads.queuedMessages.send>(async () => ({ delivery: 'sent' as const }));
+  threads.queuedMessages.send = send;
+  reserved.release();
+  expect(await dispatch(next)).toMatchObject({ delivery: nested ? 'sent' : 'queued' });
+  expect(send).toHaveBeenCalledTimes(nested ? 1 : 0);
+});
+
 describe('parallel chat preparation', () => {
   it('uses the spawn receipt, overlaps binding and queue lookup, and measures through release', async () => {
     const { dispatch, request, bindings, threads, trace } = setup();

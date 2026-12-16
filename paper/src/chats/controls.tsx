@@ -5,12 +5,13 @@ import { formatDate, get, Icon, invalidate, Popover, report, send, toast, useDat
 import type { KbChatWebSearch } from '../types'
 import { chatPath, chatRequest } from './model'
 
-export function Queue({ id }: { id: string }) {
+export function Queue({ id, idle }: { id: string; idle: boolean }) {
   const { data: queue, reload } = useData('chats:queue:' + id, async () => {
     const reply = await chatRequest({ op: 'queue', chatId: id })
     return reply.kind === 'queue' ? reply.items : []
   })
-  const [open, setOpen] = useState(false)
+  const [expanded, setOpen] = useState<boolean>()
+  const open = expanded ?? idle
   const [busy, setBusy] = useState(false)
   async function update(op: 'queueSend' | 'queueDelete', queuedId: string) {
     if (busy) {return}

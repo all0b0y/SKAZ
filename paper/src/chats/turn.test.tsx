@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { LiveText } from './stream'
-import { TurnView } from './turn'
+import { PendingTurn, TurnView } from './turn'
 import Rich from '../shared/rich'
 
 // The app loads the renderer before the first answer. Tests take it directly.
@@ -167,4 +167,18 @@ it('opens the exact Explore search under its original answer, even after a follo
   expect(screen.getByText('8 papers found for this chat').closest('.x-note')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'Open in Explore'}))
   expect(go).toHaveBeenCalledWith('explore',{tab:'chat',run:'run-1'})
+})
+
+it.each([true, false])('shows a pending send until a real turn starts (sending %s)', sending => {
+  const pending = { text: 'Next question', agent: 'Codex', begin: 0, started: Date.now(), sending }
+  const {container} = render(<PendingTurn pending={pending} onStop={vi.fn()} />)
+  tick(110_000)
+  expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
+})
+
+it('keeps the waiting label during the gap between a saved question and its turn', () => {
+  const {container} = render(<TurnView index={0} chatId="chat" engine="codex" last writable
+    turn={{id:'handoff', answers:[]}} live={new LiveText()} />)
+  tick(110_000)
+  expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
 })

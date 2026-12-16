@@ -41,6 +41,7 @@ export interface ChatSdkTimeline {
 interface ByThread { threadId: string }
 interface ByQueue extends ByThread { queuedMessageId: string }
 interface ChatSdkEvent {
+  parentToolCallId?: string;
   createdAt?: number;
   type: string;
   data: unknown;
@@ -72,7 +73,7 @@ export interface BbChatSdk {
     unpin(input: ByThread): Promise<ChatSdkThread>;
     markRead(input: ByThread): Promise<ChatSdkThread>;
     events: { list(input: ByThread & { order: 'desc'; limit: number; afterSeq?: number; beforeSeq?: number;
-      types: ReadonlyArray<'client/turn/requested' | 'turn/completed' | 'turn/input/accepted' | 'item/completed'> }): Promise<Array<ChatSdkEvent>> };
+      types: ReadonlyArray<'system/thread/interrupted' | 'turn/started' | 'client/turn/requested' | 'turn/completed' | 'turn/input/accepted' | 'item/completed'> }): Promise<Array<ChatSdkEvent>> };
     interactions?: { list(input: ByThread): Promise<Array<{ status: string }>> };
     queuedMessages: {
       list(input: ByThread): Promise<Array<ChatSdkQueueItem>>;

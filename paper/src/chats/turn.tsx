@@ -43,9 +43,9 @@ function LiveLine({ step, agent, sending, started, status }: {
   step?: string; agent?: string; sending?: boolean; started: number; status: ReturnType<typeof useWorkStatus>
 }) {
   const label = useStepLabel(step)
-  const idle = typeof status === 'number'
-  const text = idle ? 'No news from ' + (agent ?? 'the agent') + ' for' : label ?? (status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
-    sending ? 'Sending' : agent ? 'Starting ' + agent : 'Starting')
+  const idle = sending === undefined && typeof status === 'number'
+  const text = sending !== undefined ? 'Waiting to send' : idle ? 'No news from ' + (agent ?? 'the agent') + ' for' : label ?? (status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
+    agent ? 'Starting ' + agent : 'Starting')
   return <>
     <WorkMark />
     <span className="th__label" title={text}>{text}</span>
@@ -202,6 +202,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
   // A later turn may have no plan or a different one. The answer owns its historical copy.
   const tracePlan = live ? plan : turn.answers.find(row => row.bbAssistant?.plan)?.bbAssistant?.plan
   const trace = <Trace started={started} agent={engineNames[engine]} live={!!live && !frozen} stopped={stopped}
+    sending={live && !answer && !plan && !steps.length ? false : undefined}
     durationMs={answer?.work_duration_ms} steps={steps} plan={tracePlan}
     waiting={last && writable && !!live && !stopped && pending && waiting} onStop={onStop}
     textAt={() => live?.textAt(answer?.bbAssistant?.turnId) ?? 0}
@@ -252,6 +253,6 @@ export function PendingTurn({ pending, frozen, onStop }: { pending: Pending; fro
   }, [pending])
   return <article className="turn is-last is-live">
     <div className="msg msg--user"><p className="q">{pending.text}</p></div>
-    <div className="msg msg--asst"><Trace started={pending.started} agent={pending.agent} sending={pending.sending} live={!frozen} stopped={frozen} steps={[]} onStop={onStop} /></div>
+    <div className="msg msg--asst"><Trace started={pending.started} agent={pending.agent} sending={pending.sending ?? false} live={!frozen} stopped={frozen} steps={[]} onStop={onStop} /></div>
   </article>
 }

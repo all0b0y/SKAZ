@@ -28,7 +28,7 @@ type DockProps = Pick<Props, 'onSend' | 'onStop'> & {
 // progress timestamps must not recreate its callbacks, queue, or text field.
 const ChatComposer = memo(function ChatComposer({chat, busy, onSend, onStop}: DockProps) {
   return <Composer chat={chat} home={false} busy={busy} onStop={onStop}
-    queue={<Queue id={chat.id} />} onSend={onSend} />
+    queue={<Queue key={chat.id} id={chat.id} idle={!busy} />} onSend={onSend} />
 }, (previous, next) => {
   const a = previous.chat
   const b = next.chat
