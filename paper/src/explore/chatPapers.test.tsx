@@ -1,17 +1,23 @@
 import { act, renderHook, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { send, toast } from '../core'
+import { get, send, toast } from '../core'
+import { invalidate } from '../shared/network'
 import { byTurn, PaperCheck } from './ChatPapers'
 import { useSearch } from './data'
 
-vi.mock('../core', () => ({
-  send:vi.fn(), toast:vi.fn(), invalidate:vi.fn(), report:vi.fn(), useData:()=>({reload:vi.fn()}),
+vi.mock('../core', async () => ({
+  get:vi.fn(), send:vi.fn(), toast:vi.fn(), invalidate:vi.fn(), report:vi.fn(), Icon:()=>null,
+  useData:(await import('../shared/network')).useData,
 }))
 const row = {id:'run-3', query:'cycles', state:'paused' as const, checkpoint_id:'checkpoint', checkpoint_revision:4}
-beforeEach(()=>vi.clearAllMocks())
+beforeEach(()=>{
+  vi.clearAllMocks()
+  invalidate('')
+  vi.mocked(get).mockResolvedValue({items:[],next_id:null,next_cursor:null})
+})
 
 it.each(['app_exit','new_internal_id','needs_check','decision_model_required'])('resumes a chat search outside recent searches and hides %s', async reason => {
-  vi.mocked(send).mockResolvedValue({state:'paused',stop_reason:reason})
+  vi.mocked(send).mockResolvedValue({id:row.id,state:'paused',stop_reason:reason})
   const {result} = renderHook(useSearch)
   await act(()=>result.current.run(row.query, undefined, row))
   expect(send).toHaveBeenCalledExactlyOnceWith('POST','/kb/explore/runs/run-3/continue',{checkpoint_id:'checkpoint',revision:4})
@@ -19,7 +25,7 @@ it.each(['app_exit','new_internal_id','needs_check','decision_model_required'])(
   expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatch(/^Search paused/u)
   expect(vi.mocked(toast).mock.calls[0]?.[0]).not.toContain(reason.replaceAll('_',' '))
   if (reason==='decision_model_required') {
-    expect(vi.mocked(toast).mock.calls[0]?.[2]?.label).toBe('Settings')
+    expect(vi.mocked(toast).mock.calls[0]?.[2]).toBeUndefined()
   }
 })
 
@@ -45,10 +51,52 @@ it('places a search before the next question and skips legacy rows without a sea
   expect(byTurn([second],[candidate]).size).toBe(0)
 })
 
-it('offers Check now for a pending chat and names the chat, with a singular paper count', () => {
+it('offers Check now for a pending chat and names the chat, with a singular paper count', async () => {
+  vi.mocked(get).mockResolvedValue({...off,provider:'local',local:{state:'ready'}})
   const check = vi.fn()
   render(<PaperCheck row={candidate} opened={false} disabled={false} check={check}/>)
   expect(screen.getByText('“Cycles”: 1 paper waits for a check')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button',{name:'Check now'}))
+  fireEvent.click(await screen.findByRole('button',{name:'Check now'}))
   expect(check).toHaveBeenCalledOnce()
+})
+
+const off = {provider:'off',local:{state:'not_downloaded',total_bytes:3_000_000_000},openrouter_key:false}
+it('offers an explicit local download or paid OpenRouter before resuming the original chat search once', async () => {
+  vi.mocked(get).mockImplementation(async path=>path==='/kb/decisions'?off:{items:[],next_id:null,next_cursor:null})
+  vi.mocked(send).mockResolvedValue({id:row.id,state:'done'})
+  const {result} = renderHook(useSearch)
+  render(<PaperCheck row={candidate} opened disabled={false}
+    check={choice=>void result.current.run(row.query,undefined,row,choice)}/>)
+  expect(send).not.toHaveBeenCalled()
+  expect((await screen.findByRole('button',{name:/OpenRouter.*paid/i})).hasAttribute('disabled')).toBe(true)
+  await act(async()=>{fireEvent.click(screen.getByRole('button',{name:/download.*local/i}))})
+  expect(send).toHaveBeenCalledExactlyOnceWith('POST','/kb/explore/runs/run-3/continue',
+    {checkpoint_id:'checkpoint',revision:4,decision_choice:'download_local'})
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it('uses the cloud selection only when the user chooses it and a key is present', async () => {
+  vi.mocked(get).mockResolvedValue({...off,openrouter_key:true})
+  const check = vi.fn()
+  render(<PaperCheck row={candidate} opened disabled={false} check={check}/>)
+  expect(check).not.toHaveBeenCalled()
+  fireEvent.click(await screen.findByRole('button',{name:/OpenRouter.*paid/i}))
+  expect(check).toHaveBeenCalledExactlyOnceWith('openrouter_jev')
+})
+
+it('shows three papers at first and opens all ten from their titles', async () => {
+  const papers = Array.from({length:10},(_,i)=>({id:String(i),title:'Article '+(i+1),abstract:'Abstract '+(i+1),
+    authors:[],publication:{year:2026},locations:[],access:{publisher_url:'https://example.com/paper/'+i}}))
+  vi.mocked(get).mockImplementation(async path=>path==='/kb/decisions'?off:{
+    items:papers.map(work=>({work})),next_cursor:null,
+  })
+  render(<PaperCheck row={{...candidate,found:10}} opened disabled={false} check={vi.fn()}/>)
+  expect(await screen.findAllByRole('button',{name:/^Article /})).toHaveLength(3)
+  fireEvent.click(screen.getByRole('button',{name:'Show all 10'}))
+  for(const work of papers) {
+    fireEvent.click(screen.getByRole('button',{name:work.title}))
+    expect(screen.getByText(work.abstract)).toBeTruthy()
+  }
+  fireEvent.click(screen.getByRole('button',{name:'Show less'}))
+  expect(screen.getAllByRole('button',{name:/^Article /})).toHaveLength(3)
 })

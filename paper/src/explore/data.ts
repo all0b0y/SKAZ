@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { get, go, invalidate, report, send, toast, useData } from '../core';
-import type { KbFinding, KbFindings, KbFunnelRun, KbSearch } from '../types';
+import type { KbContinue, KbFinding, KbFindings, KbFunnelRun, KbSearch } from '../types';
 
 export type Group = 'search' | 'chat' | 'wiki' | 'library';
 export const running = ({state}: Pick<KbSearch,'state'>) => state === 'running' || state === 'queued';
@@ -21,6 +21,7 @@ function collect(page?: KbFindings) {
   return page?.groups.flatMap(group => group.findings).filter(item => item.state !== 'dismissed' && !item.material_id) ?? [];
 }
 
+export type DecisionChoice = NonNullable<KbContinue['decision_choice']>;
 export type Recent = Pick<KbSearch,'id'|'query'|'state'|'checkpoint_id'|'checkpoint_revision'>;
 type RecentPage = {items:Array<Recent>; next_id:string | null};
 const recent = (after_id?:string) => get<RecentPage>('/kb/paper/explore/searches', {after_id, limit:36});
@@ -129,19 +130,25 @@ export function useFindings() {
   return {...page, counts, all, recount};
 }
 
-export function useSearch() {
+export function useSearch(chat?: Recent) {
   const searches = usePages('explore:recent', recent, searchRows, afterSearches);
   const [job, set] = useState<KbFunnelRun>();
   const [beginning, start] = useState('');
-  const active = job && running(job) ? job : searches.items.find(running);
+  const active = job && running(job) ? job : chat && running(chat) ? chat : searches.items.find(running);
   const [failed, fail] = useState<string>();
   const locked = useRef(false);
+  const chatRun = useRef<string>();
   function update(next: KbFunnelRun) {
     set(next);
     if (!running(next)) {
       invalidate('explore:results');
       invalidate('explore:recent');
       invalidate('explore:checks:');
+      const fromChat = chatRun.current && chatRun.current === next.id;
+      if (fromChat) {
+        invalidate('decisions');
+        invalidate('settings:privacy');
+      }
       invalidate('notifications');
       if (next.state === 'paused' || next.state === 'error') {
         const models = next.stop_reason === 'decision_model_required' || next.stop_reason === 'agent_required';
@@ -152,7 +159,7 @@ export function useSearch() {
           next.stop_reason === 'provider_unavailable' ? 'Search service unavailable. Try again later.' :
           next.stop_reason === 'budget' ? 'Search budget reached.' :
           '';
-        toast(hint ? status + ' · ' + hint : status, 'error', models ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
+        toast(hint ? status + ' · ' + hint : status, 'error', models && !(fromChat && next.stop_reason === 'decision_model_required') ? {label:'Settings', onClick:() => go('settings', {tab:'models', row:'decisions'})} : undefined);
       }
     }
   }
@@ -167,7 +174,7 @@ export function useSearch() {
     return () => { live = false; clearTimeout(id); };
   }, [active, failed, job]);
 
-  async function run(query: string, pageId?: string, recentId?:string | Recent) {
+  async function run(query: string, pageId?: string, recentId?:string | Recent, choice?:DecisionChoice) {
     if (locked.current || !query) {return;}
     locked.current = true;
     fail(undefined);
@@ -179,8 +186,9 @@ export function useSearch() {
       }
       const match = resume ?? searches.items.find(search => search.id === recentId && search.query === query &&
         search.state === 'paused' && search.checkpoint_id && typeof search.checkpoint_revision === 'number');
+      chatRun.current = resume?.id;
       const next = match ? await send<KbFunnelRun>('POST', '/kb/explore/runs/' + match.id + '/continue',
-        {checkpoint_id:match.checkpoint_id, revision:match.checkpoint_revision}) :
+        {checkpoint_id:match.checkpoint_id, revision:match.checkpoint_revision, ...(choice && {decision_choice:choice})}) :
         await send<KbFunnelRun>('POST', '/kb/explore/runs',
           {query, channels:['search'], origin:pageId ? {kind:'wiki_gap', page_id:pageId} : undefined});
       update(next);
@@ -188,5 +196,5 @@ export function useSearch() {
     } catch (error) { invalidate('explore:checks:'); report(error); }
     finally { start(''); locked.current = false; }
   }
-  return { searches:searches.items, history:searches, run, pending:beginning || (active && active.id !== failed ? active.query : ''), job };
+  return { searches:searches.items, history:searches, run, checking:active?.id, pending:beginning || (active && active.id !== failed ? active.query : ''), job };
 }

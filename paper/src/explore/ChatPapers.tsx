@@ -1,8 +1,10 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Turn } from '../chats/model'
 import { get, go, useData } from '../core'
-import type { KbFunnelCandidates, KbSearch } from '../types'
-import type { Recent } from './data'
+import type { KbDecisions, KbFunnelCandidates, KbScienceWork, KbSearch } from '../types'
+import { ArticleDetail } from './ArticleDetail'
+import './chatPapers.css'
+import type { DecisionChoice, Recent } from './data'
 
 type ChatSearch = Recent & Pick<KbSearch,'found'|'stop_reason'|'created_at'> & {
   chat_title: string | null; chat_id: string; search_id: string | null
@@ -67,27 +69,80 @@ export function usePaperChecks(run?:string) {
     chatSearches(run ? {run_id:run} : {pending_only:true}))
 }
 
-export function PaperCheck({row, opened, disabled, check}:{
-  row:ChatSearch; opened:boolean; disabled:boolean; check:()=>void
+type Check = (choice?:DecisionChoice)=>void
+
+function CheckActions({disabled, checking, check}:{disabled:boolean; checking:boolean; check:Check}) {
+  const options = useData('decisions', () => get<KbDecisions>('/kb/decisions'))
+  const value = options.data
+  const local = value?.local
+  const ready = local?.state === 'ready' || local?.state === 'running'
+  const downloading = local?.state === 'downloading'
+  useEffect(() => {
+    if (!downloading && !(checking && !ready)) {return}
+    const timer = setTimeout(options.reload,1500)
+    return () => clearTimeout(timer)
+  },[checking,ready,downloading,options.reload,value])
+  if (checking) {
+    return <span role="status">{downloading ? 'Downloading local model' +
+      (local.progress === null ? '…' : ' · ' + Math.round(local.progress * 100) + '%') : 'Checking papers…'}</span>
+  }
+  if (options.error) {
+    return <button type="button" className="btn ghost sm" onClick={options.reload}>Retry loading models</button>
+  }
+  if (!value || !local) {return <span role="status">Loading models…</span>}
+  if ((value.provider === 'local' && ready) ||
+    (value.provider === 'openrouter_jev' && value.openrouter_key && value.cloud_consent)) {
+    return <button type="button" className="btn line sm" disabled={disabled} onClick={()=>check()}>Check now</button>
+  }
+  const size = local.total_bytes || local.required_bytes
+  return <div className="x-check__choice">
+    <div className="x-check__options">
+      <button type="button" className="btn line sm" disabled={disabled} onClick={()=>check('download_local')}>
+        {ready || downloading ? 'Use local model' : 'Download local model' + (size ? ' · ' + (size / 1e9).toFixed(1) + ' GB' : '')}
+      </button>
+      <button type="button" className="btn line sm" disabled={disabled || !value.openrouter_key}
+        onClick={()=>check('openrouter_jev')}>OpenRouter · Paid</button>
+    </div>
+    <p>{local.state === 'failed' && local.message ? local.message + ' ' : ''}
+      {value.openrouter_key ? 'OpenRouter receives paper and wiki excerpts.' : 'OpenRouter requires a key.'}
+      {' '}Your choice becomes the default. Your agent also compares papers with your wiki and may incur charges.</p>
+  </div>
+}
+
+export function PaperCheck({row, opened, disabled, checking = false, check}:{
+  row:ChatSearch; opened:boolean; disabled:boolean; checking?:boolean; check:Check
 }) {
+  const [expanded, expand] = useState(false)
+  const [selected, select] = useState<string>()
   const list = useData(opened ? 'explore:candidates:' + row.id : null, async () => {
-    const titles:Array<string> = []
+    const papers:Array<KbScienceWork> = []
     let cursor:string|undefined
     do {
       const page:KbFunnelCandidates = await get('/kb/explore/runs/' + row.id + '/candidates',{cursor,limit:100})
-      titles.push(...page.items.map(item => item.work.title))
+      papers.push(...page.items.map(item => item.work))
       cursor = page.next_cursor ?? undefined
     } while (cursor)
-    return titles
+    return papers
   })
-  const paused = row.state === 'paused'
-  return <div className="x-note"><div className="x-note__l">
-    <span className="x-note__k">Chat</span><span>“{row.chat_title || row.query}”: {count(row.found)} {paused
-      ? (row.found === 1 ? 'waits' : 'wait') + ' for a check' : 'found for this chat'}</span>
-    {paused && <button type="button" className="btn line sm" disabled={disabled || !row.checkpoint_id}
-      onClick={check}>Check now</button>}
-  </div>
+  const paused = row.state === 'paused' && !checking
+  const label = '“' + (row.chat_title || row.query) + '”: ' + count(row.found) + (paused
+    ? (row.found === 1 ? ' waits' : ' wait') + ' for a check' : row.state === 'done' ? ' checked' : ' found for this chat')
+  return <div className="x-note x-check">
+    <div className="x-note__l">
+      <span className="x-note__k">Chat</span><span className="x-check__title" title={label}>{label}</span>
+      {list.data && list.data.length > 3 && <button type="button" className="b54-more" aria-expanded={expanded}
+        onClick={()=>{expand(!expanded); select(undefined)}}>{expanded ? 'Show less' : 'Show all ' + list.data.length}</button>}
+    </div>
+    {(paused || checking) && <div className="x-check__actions"><CheckActions checking={checking}
+      disabled={disabled || !row.checkpoint_id || row.checkpoint_revision === null} check={check}/></div>}
     {list.error && <button type="button" className="btn ghost sm" onClick={list.reload}>Retry loading papers</button>}
-    {list.data && <ul className="x-note__list">{list.data.map((title,i) => <li key={i}>{title}</li>)}</ul>}
+    {list.data && <ul className="x-note__list">{(expanded ? list.data : list.data.slice(0,3)).map(work => {
+      const open = selected === work.id
+      return <li key={work.id}>
+        <button type="button" className="x-check__paper" aria-expanded={open} title={work.title}
+          onClick={()=>select(open ? undefined : work.id)}>{work.title}</button>
+        {open && <ArticleDetail work={work} id={work.id}/>}
+      </li>
+    })}</ul>}
   </div>
 }

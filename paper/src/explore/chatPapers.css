@@ -1,0 +1,9 @@
+.x-note.x-check { max-width: none; margin: 0 0 12px; padding-top: 0; box-shadow: none; }
+.x-check .x-note__list { grid-template-columns: minmax(0,1fr); gap: 2px; }
+.x-check__title, .x-check__paper { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.x-check__paper { display: block; max-width: 100%; line-height: 20px; color: var(--kb-text); text-align: left; }
+.x-check__paper:hover, .x-check__paper[aria-expanded=true] { text-decoration: underline; text-underline-offset: 3px; }
+.x-check .x-detail { padding: 6px 0 12px; }
+.x-check__actions { color: var(--kb-muted); font-size: 12.5px; margin: 5px 0 0 62px; }
+.x-check__options { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.x-check__choice p { margin-top: 3px; line-height: 17px; }

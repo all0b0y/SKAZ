@@ -251,6 +251,24 @@ async def test_chat_does_not_start_an_empty_or_disabled_search(
     assert not (await parts.funnel.searches()).items
 
 
+async def test_chat_can_choose_local_at_the_first_checkpoint(parts: SimpleNamespace) -> None:
+    parts.deciders._layer = None
+    await parts.funnel.from_chat("chat", "search-1", "topic", [work(1), work(2)])
+    (search,) = (await parts.funnel.searches()).items
+    paused = await parts.funnel.settled(search.id)
+    assert paused.stop_reason == "needs_check" and not parts.novelty.checked
+    await parts.funnel.resume(search.id, KbContinue(
+        checkpoint_id=paused.checkpoint.id, revision=paused.checkpoint.revision,
+        decision_choice="download_local",
+    ))
+    done = await parts.funnel.settled(search.id)
+    assert done.state == "done" and done.counters.decided == 2
+    assert parts.novelty.checked == ["work-1", "work-2"]
+    assert parts.science.count("search") == 0
+    (only,) = (await parts.funnel.searches()).items
+    assert only.id == search.id
+
+
 async def test_chat_search_without_decider_can_continue_from_paper(
     parts: SimpleNamespace, catalog: CatalogChat, kb_app: Any, kb_client: httpx.AsyncClient
 ) -> None:

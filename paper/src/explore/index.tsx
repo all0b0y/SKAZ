@@ -3,15 +3,16 @@ import { Dialog, get, go, Icon, invalidate, report, SelectionBar, send, Side, to
 import type { KbAreaMap, KbDiscussion, KbFinding, KbFindingImported, KbMentions, KbPublicationDate, KbScienceSettings } from '../types';
 import { YearFilter, dateWindow, labelYears } from '../shared/YearFilter';
 import type { Years } from '../shared/YearFilter';
+import { ArticleDetail } from './ArticleDetail';
 import { Publication } from './Publication';
 import { Chart } from './Radar';
-import { reason, useFindings, useSearch } from './data';
+import { reason, running, useFindings, useSearch } from './data';
 import { PaperCheck, usePaperChecks } from './ChatPapers';
-import type { Group, Recent } from './data';
+import type { DecisionChoice, Group, Recent } from './data';
 
 import { clamp } from '../reference/core';
 import { filters } from './reference';
-type Action = {query: string; pageId?: string; recentId?:string | Recent} | {add: Array<KbFinding>; scope?:object};
+type Action = {query: string; pageId?: string; recentId?:string | Recent; choice?:DecisionChoice} | {add: Array<KbFinding>; scope?:object};
 type Filter = (typeof filters)[number][0];
 
 const findingPath = (f: KbFinding) => '/kb/explore/findings/' + encodeURIComponent(f.id);
@@ -65,14 +66,6 @@ async function changeWorks(items:Array<KbFinding>, operation:'dismiss'|'restore'
   return {done, error:undefined};
 }
 
-function external(f: KbFinding) {
-  try {
-    const url = new URL(f.read_url || f.work.access.publisher_url || '');
-    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {return url;}
-  } catch { /* Older records can have no web address. */ }
-  return undefined;
-}
-
 async function ask(f: KbFinding) {
   try {
     const discussion = await send<KbDiscussion>('POST', findingPath(f) + '/discuss');
@@ -87,7 +80,6 @@ function Paper({item, open, added, busy, add, skip, row}: {
   row:ReturnType<ReturnType<typeof useFinder>['row']>;
 }) {
   const x = item.work;
-  const url = external(item);
   const links = [...item.wiki_refs, ...item.cites_materials];
   const why = item.origin.note || item.reason;
   return <div className={'x-row x54-r' + (open ? ' is-open' : '') + (added ? ' is-added' : '')} data-id={item.id} role="row" aria-selected={open || row['aria-selected'] === true}>
@@ -98,18 +90,13 @@ function Paper({item, open, added, busy, add, skip, row}: {
     <span className="x-row__acts">{added || busy ? <span className="mst" data-tone="accent"><i aria-hidden="true"/>{busy ? 'Adding…' : added}</span> :
       <><button type="button" className="btn sm" data-act="x-add" data-id={item.id} onClick={add}>Add</button>
         <button type="button" className="btn ghost sm" data-act="x-skip" data-id={item.id} onClick={skip}>Not now</button></>}</span>
-    <div className="x-row__fold"><div>{open && <div className="x-detail">
-      <p className="x-short"><span>In short</span>{item.new_line || x.abstract || item.theses[0]?.text || why}</p>
-      <p className="x-by">{[x.authors.join(', '), [x.venue,x.publication.year].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}</p>
-      <div className="x-detail__acts">
+    <div className="x-row__fold"><div>{open && <ArticleDetail work={x} id={item.id}
+      summary={item.new_line || x.abstract || item.theses[0]?.text || why} readUrl={item.read_url}>
         {!!links.length && <span className="x-conn">Connects to</span>}
         {links.map((link, index) => <span className="x-link" key={index}><span className="t">{link.title}</span></span>)}
         <span className="sp"/>
         <button type="button" className="btn ghost sm" data-act="x-ask" data-id={item.id} onClick={() => void ask(item)}>Ask about it</button>
-        {url && <button type="button" className="btn line sm" data-act="x-external" data-id={item.id}
-          onClick={() => window.open(url.href, '_blank', 'noopener,noreferrer')}>{url.hostname}<Icon name="arrow-up-right"/></button>}
-      </div>
-    </div>}</div></div>
+    </ArticleDetail>}</div></div>
   </div>;
 }
 
@@ -136,8 +123,8 @@ export default function Explore() {
   const {p} = useRoute();
   const calm = useLook().motion === 'calm';
   const results = useFindings();
-  const search = useSearch();
   const checks = usePaperChecks(p.run);
+  const search = useSearch(checks.data?.find(running));
   const input = useRef<HTMLInputElement>(null);
   const [filter, show] = useState<Filter>(filters.find(([id]) => id === p.tab)?.[0] ?? 'all');
   const [years, setYears] = useState<Years>();
@@ -292,7 +279,7 @@ export default function Explore() {
       show(typeof action.recentId === 'object' ? 'chat' : 'all');
       rows.clear();
       if (typeof action.recentId !== 'object') {document.querySelector('.x-tri')?.scrollIntoView({block:'start', behavior:calm ? 'auto' : 'smooth'});}
-      await search.run(action.query, action.pageId, action.recentId);
+      await search.run(action.query, action.pageId, action.recentId, action.choice);
     } catch (error) { report(error); }
     finally { wait(false); }
   }
@@ -358,7 +345,8 @@ export default function Explore() {
       </header>
       {checks.error && <button type="button" className="btn ghost sm" onClick={checks.reload}>Retry loading chat searches</button>}
       {checks.data?.map(row => <PaperCheck row={row} key={row.id} opened={p.run === row.id}
-        disabled={authorizing || !!search.pending} check={()=>void request({query:row.query,recentId:row})}/>)}
+        checking={search.checking === row.id} disabled={authorizing || !!search.pending}
+        check={choice=>void request({query:row.query,recentId:row,choice})}/>)}
       <form className="x-search" data-role="x-search" role="search" onSubmit={e => { e.preventDefault(); run(input.current?.value || ''); }}>
         <span className="x-search__k" aria-hidden="true"><Icon name="search"/></span>
         <input ref={input} type="search" name="q" placeholder="Find new sources about…" aria-label="Find new sources about" autoComplete="off" maxLength={300}/>

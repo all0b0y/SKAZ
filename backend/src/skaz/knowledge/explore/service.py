@@ -330,9 +330,11 @@ class ExploreFunnel:
             budget=budget,
         )
         await self._ended(run_id)
-        self._spawn(
-            run_id, choice=body.decision_choice if job.stop_reason == "decision_model_required" else None
-        )
+        # Chat results pause before the first paid step. Accept an explicit decision
+        # choice at that checkpoint without making the user resume twice.
+        chat = (run.request.get("origin") or {}).get("kind") == "chat"
+        choice = body.decision_choice if chat or job.stop_reason == "decision_model_required" else None
+        self._spawn(run_id, choice=choice)
         return await disk_call(self._snapshot, run_id)
 
     async def cancel(self, run_id: str) -> KbFunnelRun:
