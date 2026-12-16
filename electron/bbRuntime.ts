@@ -1,5 +1,5 @@
 import { invalidateSkazMcpGrants } from './bb/grants';
-import { codexHostHome, prepareAccountTools } from './bbAccountEnv';
+import { codexHostHome, prepareAccountTools, stopOpenCodeService } from './bbAccountEnv';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -248,6 +248,11 @@ export class BbRuntime {
       await attempt.preparingGrants?.catch(() => undefined);
       try { await stopProcess(attempt.child); }
       finally {
+        if (attempt.child) {
+          await stopOpenCodeService(path.dirname(this.options.dataDir)).catch(() => {
+            process.stderr.write('[bb] OpenCode service cleanup failed.\n');
+          });
+        }
         if (attempt.ownsGrantDirectory) { invalidateSkazMcpGrants(this.options.dataDir); }
       }
       if (this.attempt === attempt) { this.attempt = undefined; }

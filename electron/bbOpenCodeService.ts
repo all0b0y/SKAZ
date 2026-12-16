@@ -1,0 +1,121 @@
+import { execFile } from 'node:child_process';
+import { lstat, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { record } from './bb/capabilityValues';
+import { hasErrorCode, privateBbText } from './bbRuntimePolicy';
+
+const run = promisify(execFile);
+const host = '127.0.0.1';
+const defaultPort = 49_374;
+
+export function openCodeEnv(profile: string) {
+  const root = join(profile, 'data', 'agents', 'opencode');
+  return {
+    HOME: join(root, 'home'), XDG_CONFIG_HOME: join(root, 'bb-config'),
+    XDG_CACHE_HOME: join(root, 'cache'), XDG_DATA_HOME: join(root, 'data'),
+    XDG_STATE_HOME: join(root, 'state'), OPENCODE_CONFIG: join(root, 'accounts.json'),
+  };
+}
+
+type Environment = ReturnType<typeof openCodeEnv>;
+
+function configPort(env: Environment) {
+  const data = privateBbText(join(env.XDG_CONFIG_HOME, 'opencode', 'service.json'));
+  const port = data && record(JSON.parse(data))?.port;
+  return typeof port === 'number' && Number.isInteger(port) && port > 1024 && port <= 65_535 && port !== defaultPort
+    ? port : undefined;
+}
+
+// The OpenCode state file can outlive the service. Check both the private working
+// directory and the current listener before asking the CLI to stop a process.
+async function ownsService(env: Environment, port: number) {
+  const data = privateBbText(join(env.XDG_STATE_HOME, 'opencode', 'service.json'));
+  if (!data) { return false; }
+  const state = record(JSON.parse(data));
+  const pid = state?.pid;
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1 ||
+      typeof state?.url !== 'string' || new URL(state.url).origin !== 'http://' + host + ':' + port) { return false; }
+  const lsof = process.platform === 'linux' ? '/usr/bin/lsof' : '/usr/sbin/lsof';
+  const check = async (...args: Array<string>) => (await run(lsof, ['-nP', '-a', '-p', String(pid), '-Fn', ...args],
+    {timeout: 2000})).stdout.split('\n');
+  try {
+    const cwd = await check('-d', 'cwd');
+    return cwd.includes('n' + await realpath(env.HOME))
+      && (await check('-iTCP:' + port, '-sTCP:LISTEN')).includes('n' + host + ':' + port);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 1) { return false; }
+    throw error;
+  }
+}
+
+function service(binary: string, env: Environment, ...args: Array<string>) {
+  return run(binary, ['service', ...args], {
+    cwd: env.HOME, env: { PATH: process.env.PATH, ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 5000,
+  });
+}
+
+async function directory(path: string, create: boolean) {
+  if (create) {
+    try { await mkdir(path, {mode: 0o700}); }
+    catch (error) { if (!hasErrorCode(error, 'EEXIST')) { throw error; } }
+  }
+  const info = await lstat(path);
+  if (!info.isDirectory() || info.uid !== process.getuid?.()) { throw new Error('Unsafe OpenCode profile directory.'); }
+}
+
+async function privateDirectories(profile: string, env: Environment, create: boolean) {
+  const data = join(profile, 'data');
+  const root = join(data, 'agents', 'opencode');
+  for (const path of [data, join(data, 'agents'), root, env.HOME]) { await directory(path, create); }
+  for (const path of [env.XDG_CONFIG_HOME, env.XDG_STATE_HOME, env.XDG_CACHE_HOME, env.XDG_DATA_HOME]) {
+    await directory(path, create);
+    await directory(join(path, 'opencode'), create);
+  }
+}
+
+export async function prepareOpenCodeService(profile: string, binary: string) {
+  const env = openCodeEnv(profile);
+  await privateDirectories(profile, env, true);
+  try {
+    await writeFile(env.OPENCODE_CONFIG, '{}', {mode: 0o600, flag: 'wx'});
+  } catch (error) {
+    if (!hasErrorCode(error, 'EEXIST') || !(await lstat(env.OPENCODE_CONFIG)).isFile()) { throw error; }
+  }
+  let port = configPort(env);
+  if (port && await ownsService(env, port)) { return; }
+  // Keep the old port across launches if free. Hold the replacement while the
+  // CLI writes it so simultaneous launches of different profiles cannot share it.
+  for (;;) {
+    const listener = createServer();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        listener.once('error', reject);
+        listener.listen(port ?? 0, host, resolve);
+      });
+      if (port) { return; }
+      const address = listener.address();
+      if (!address || typeof address === 'string') { throw new Error('No local port for OpenCode.'); }
+      if (address.port === defaultPort) { continue; }
+      await service(binary, env, 'set', 'port', String(address.port));
+      if (configPort(env) !== address.port) { throw new Error('OpenCode did not save a private port.'); }
+      return;
+    } catch (error) {
+      if (!port || !hasErrorCode(error, 'EADDRINUSE')) { throw error; }
+      process.stderr.write('[bb] OpenCode service port in use. Selecting a new one.\n');
+      port = undefined;
+    } finally {
+      if (listener.listening) { await new Promise<void>(resolve => { listener.close(() => resolve()); }); }
+    }
+  }
+}
+
+export async function stopOpenCodeService(profile: string) {
+  const env = openCodeEnv(profile);
+  try { await privateDirectories(profile, env, false); }
+  catch (error) { if (hasErrorCode(error, 'ENOENT')) { return; } throw error; }
+  const port = configPort(env);
+  if (!port || !await ownsService(env, port)) { return; }
+  await service(join(profile, 'bb-provider-tools', 'accounts', 'opencode'), env, 'stop');
+}

@@ -26,3 +26,21 @@ it.each([['Connection timed out','network'], ['authentication required','auth'],
     expect(result[0]).toMatchObject({role:'system',parts:[],state:'failed',failure:{kind}});
     expect(JSON.stringify(result)).not.toContain('Private context');
   });
+
+it('separates the OpenCode startup timeout from a connection failure during a reply', async () => {
+  const detail = 'Command timed out after 15000ms. Private context';
+  const issue = {...row,kind:'system',systemKind:'error',title:'Request failed',detail};
+  const reasons: Array<string> = [];
+  const opencode = {...options, engine:'opencode' as const, warn:(reason:string) => reasons.push(reason)};
+  const startup = await projectChatRows([issue], opencode);
+  expect(startup[0]?.failure?.message).toBe('OpenCode didn’t start. Try again.');
+  expect(reasons).toEqual(['OpenCode startup failed (timeout).']);
+  expect(JSON.stringify([startup, reasons])).not.toContain('Private context');
+  for (const result of [
+    await projectChatRows([issue], options),
+    await projectChatRows([{...issue, detail:'Network connection lost'}], opencode),
+    await projectChatRows([{...message,id:'partial'}, issue], opencode),
+  ]) {
+    expect(result.at(-1)?.failure?.message).toBe('The connection to the agent failed.');
+  }
+});

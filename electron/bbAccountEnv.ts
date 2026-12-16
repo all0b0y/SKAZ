@@ -5,25 +5,22 @@ import { randomUUID } from 'node:crypto';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { record } from './bb/capabilityValues';
 import { hasErrorCode } from './bbRuntimePolicy';
+import { openCodeEnv, prepareOpenCodeService } from './bbOpenCodeService';
+export { stopOpenCodeService } from './bbOpenCodeService';
 
 type Agent = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
 const agents = { codex:'codex', hermes:'acp-hermes-agent', opencode:'acp-opencode' } as const;
 
 // Match the backend's per-profile CLI adapters. No credentials belong in this environment.
-export function providerLoginEnv(profile:string, id:Agent) {
+export function providerLoginEnv(profile:string, id:Agent): NodeJS.ProcessEnv {
   const data = join(profile,'data');
-  const home = join(data,'agents','opencode');
   switch (id) {
     case 'codex': return { CODEX_HOME:join(data,'codex','account','profile') };
     case 'acp-hermes-agent': return {
       HERMES_HOME:join(data,'agents','hermes-home'),
       HERMES_MANAGED_DIR:join(data,'agents','hermes-policy'),
     };
-    case 'acp-opencode': return {
-      HOME:join(home,'home'), XDG_CONFIG_HOME:join(home,'bb-config'),
-      XDG_CACHE_HOME:join(home,'cache'), XDG_DATA_HOME:join(home,'data'),
-      XDG_STATE_HOME:join(home,'state'), OPENCODE_CONFIG:join(home,'accounts.json'),
-    };
+    case 'acp-opencode': return openCodeEnv(profile);
   }
 }
 
@@ -131,20 +128,19 @@ export async function prepareAccountTools(profile:string, searchPath:string, onl
     const target = join(wrappers,name);
     const binary = await findTool(searchPath,name,wrappers);
     if (!binary) {await rm(target,{force:true}); continue;}
-    const env = providerLoginEnv(profile,id);
-    if (env.OPENCODE_CONFIG) {
-      await mkdir(dirname(env.OPENCODE_CONFIG),{recursive:true,mode:0o700});
-      try {
-        await writeFile(env.OPENCODE_CONFIG,'{}',{mode:0o600,flag:'wx'});
-      } catch (error) {
-        if (!hasErrorCode(error,'EEXIST') || !(await lstat(env.OPENCODE_CONFIG)).isFile()) {
-          throw error;
-        }
+    let ready = true;
+    if (id === 'acp-opencode') {
+      try { await prepareOpenCodeService(profile, binary); }
+      catch {
+        // Leave other agents usable without falling through to a global OpenCode.
+        process.stderr.write('[bb] OpenCode private service setup failed.\n');
+        ready = false;
       }
     }
     const tmp = join(wrappers,randomUUID());
+    const body = ready ? await script(profile,id,binary) : '#!/bin/sh\nexit 1\n';
     try {
-      await writeFile(tmp,await script(profile,id,binary),{mode:0o700,flag:'wx'});
+      await writeFile(tmp,body,{mode:0o700,flag:'wx'});
       await rename(tmp,target);
     } finally {await rm(tmp,{force:true});}
   }

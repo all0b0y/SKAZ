@@ -1,10 +1,22 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { prepareAccountTools, providerLoginEnv } from './bbAccountEnv';
+import { prepareAccountTools, providerLoginEnv, stopOpenCodeService } from './bbAccountEnv';
+
+const serviceCli = `#!/bin/sh
+if [ "$1 $2 $3" = "service set port" ]; then
+  printf '{"port":%s}' "$4" > "$XDG_CONFIG_HOME/opencode/service.json"
+  exit 0
+fi
+if [ "$1 $2" = "service stop" ]; then
+  touch "$HOME/stopped"
+  exit 0
+fi
+`;
 
 let root = '';
 afterEach(() => { if (root) {rmSync(root, { force:true, recursive:true });} });
@@ -14,7 +26,7 @@ it.skipIf(process.platform === 'win32')('pins native web tools off for BB withou
   const bin = join(root, 'tools');
   mkdirSync(bin);
   writeFileSync(join(bin, 'codex'), '#!/bin/sh\nprintf "%s\\n" "$@"', {mode:0o700});
-  writeFileSync(join(bin, 'opencode'), '#!/bin/sh\nprintf "%s" "$OPENCODE_CONFIG_CONTENT"', {mode:0o700});
+  writeFileSync(join(bin, 'opencode'), serviceCli + 'printf "%s" "$OPENCODE_CONFIG_CONTENT"', {mode:0o700});
   const wrappers = await prepareAccountTools(root, bin);
   const run = (cmd:string, ...args:Array<string>) => execFileSync(join(wrappers,cmd),args,{env:{PATH:bin},encoding:'utf8'}).trim();
   expect(run('codex', 'login', '--device-auth')).toBe('login\n--device-auth');
@@ -72,7 +84,7 @@ it.skipIf(process.platform === 'win32')('uses agent-specific SKAZ paths at execu
   const bin = join(root, 'tools');
   mkdirSync(bin);
   for (const cmd of ['opencode','codex','hermes']) {
-    writeFileSync(join(bin,cmd), '#!/bin/sh\nprintf "%s" "$CODEX_HOME$HERMES_HOME$OPENCODE_CONFIG"', {mode:0o700});
+    writeFileSync(join(bin,cmd), (cmd === 'opencode' ? serviceCli : '#!/bin/sh\n') + 'printf "%s" "$CODEX_HOME$HERMES_HOME$OPENCODE_CONFIG"', {mode:0o700});
   }
   const wrappers = await prepareAccountTools(root, bin);
   const run = (cmd:string, arg:string) => execFileSync(join(wrappers,cmd),[arg],{env:{PATH:bin},encoding:'utf8'});
@@ -96,4 +108,59 @@ it.skipIf(process.platform === 'win32')('uses agent-specific SKAZ paths at execu
   rmSync(join(bin,'opencode'));
   await prepareAccountTools(root, bin);
   expect(existsSync(join(wrappers,'opencode'))).toBe(false);
+});
+
+it.skipIf(process.platform === 'win32')('reserves a private OpenCode port and replaces an occupied saved port', async () => {
+  root = mkdtempSync(join(tmpdir(), 'skaz-opencode-'));
+  const bin = join(root, 'tools');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'opencode'), serviceCli + '/bin/cat "$XDG_CONFIG_HOME/opencode/service.json"', { mode:0o700 });
+  const wrappers = await prepareAccountTools(root, bin);
+  const read = () => {
+    const service: unknown = JSON.parse(execFileSync(join(wrappers, 'opencode'), ['acp'], {encoding:'utf8'}));
+    if (!service || typeof service !== 'object' || !('port' in service) || typeof service.port !== 'number') {
+      throw new Error('OpenCode service port missing');
+    }
+    return service.port;
+  };
+  const first = read();
+  expect(first).toBeGreaterThan(1024);
+  expect(first).not.toBe(49_374);
+  await prepareAccountTools(root, bin);
+  expect(read()).toBe(first);
+  const occupied = createServer();
+  await new Promise<void>((resolve, reject) => {
+    occupied.once('error', reject);
+    occupied.listen(first, '127.0.0.1', resolve);
+  });
+  try {
+    const base = join(root, 'data', 'agents', 'opencode');
+    const marker = join(base, 'state', 'opencode', 'service.json');
+    // A stale PID may already belong to another listener on the old port.
+    writeFileSync(marker, JSON.stringify({pid:process.pid, url:'http://127.0.0.1:' + first}));
+    await stopOpenCodeService(root);
+    expect(existsSync(join(base, 'home', 'stopped'))).toBe(false);
+    await prepareAccountTools(root, bin, 'acp-opencode');
+    expect(read()).not.toBe(first);
+    expect(read()).not.toBe(49_374);
+    expect(occupied.listening).toBe(true);
+  } finally {
+    occupied.close();
+  }
+});
+
+it.skipIf(process.platform === 'win32')('does not configure OpenCode through a redirected profile directory', async () => {
+  root = mkdtempSync(join(tmpdir(), 'skaz-opencode-'));
+  const bin = join(root, 'tools');
+  const base = join(root, 'data', 'agents', 'opencode');
+  const other = join(root, 'other');
+  mkdirSync(bin);
+  mkdirSync(other);
+  mkdirSync(base, { recursive:true });
+  symlinkSync(other, join(base, 'data'));
+  writeFileSync(join(bin, 'opencode'), serviceCli + 'echo started', {mode:0o700});
+  const wrappers = await prepareAccountTools(root, bin);
+  expect(existsSync(join(base, 'bb-config', 'opencode', 'service.json'))).toBe(false);
+  expect(() => execFileSync(join(wrappers, 'opencode'), ['acp'])).toThrow();
+  expect(existsSync(join(other, 'opencode'))).toBe(false);
 });

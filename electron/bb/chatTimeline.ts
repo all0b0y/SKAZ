@@ -92,7 +92,7 @@ function inlineSources(text: string, matches: Array<CitationMatch>, available: M
 
 /** Agent diagnostics may include prompts, local paths and credentials. Only
  * the reason category and a fixed explanation can cross the IPC boundary. */
-export function chatFailure(reason: unknown): KbFailure {
+export function chatFailure(reason: unknown, startupWarning?: (reason: string) => void): KbFailure {
   const detail = typeof reason === 'string' ? reason.slice(0, 4096) : '';
   const base = { retry_at: null, code: null };
   if (/\b(?:429|rate limit|quota|usage limit|too many requests)\b/i.test(detail)) {
@@ -100,6 +100,11 @@ export function chatFailure(reason: unknown): KbFailure {
   }
   if (/\b(?:401|unauthorized|auth(?:entication)? (?:failed|required)|not logged in|sign in|invalid api key)\b/i.test(detail)) {
     return { ...base, kind:'auth', message:'The agent needs you to sign in again.' };
+  }
+  if (startupWarning && /\b(?:command timed out after \d+ms|managed service port .*already in use|failed to launch ACP agent)\b/i.test(detail)) {
+    const cause = /already in use/i.test(detail) ? 'port in use' : /timed out/i.test(detail) ? 'timeout' : 'launch';
+    startupWarning('OpenCode startup failed (' + cause + ').');
+    return { ...base, kind:'other', message:'OpenCode didn’t start. Try again.' };
   }
   if (/\b(?:network|offline|timed? ?out|econnreset|econnrefused|connection (?:lost|closed|failed)|disconnected)\b/i.test(detail)) {
     return { ...base, kind:'network', message:'The connection to the agent failed.' };
@@ -237,7 +242,7 @@ function work(row: RawTimelineRow, id: string): KbToolPart & { command?: string;
     call_id: typeof row.callId === 'string' ? row.callId : id, status };
 }
 
-function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: unknown, outcomes: ReadonlyMap<string, KbMessage['state']>): KbMessage | null {
+function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: unknown, outcomes: ReadonlyMap<string, KbMessage['state']>, started: boolean): KbMessage | null {
   if (isPlanCall(row)) { return null; }
   const { id, sourceSeqStart, createdAt, kind, role, text } = row;
   if (options.threadId && row.threadId !== options.threadId) { return null; }
@@ -278,7 +283,9 @@ function message(row: RawTimelineRow, options: ProjectionOptions, liveTurnId: un
   const systemError = messageRole === 'system' && row.systemKind === 'error';
   const state = systemError ? 'failed' : messageRole === 'assistant' ? finalState ?? (streaming ? 'streaming' : 'done') : 'done';
   const known = typeof row.turnId === 'string' ? options.failures?.get(row.turnId) : undefined;
-  const failure = state === 'failed' ? known ?? chatFailure([row.title, row.detail].filter(s => typeof s === 'string').join(' ')) : null;
+  const startup = systemError && options.engine === 'opencode' && !started;
+  const failure = state === 'failed' ? known ?? chatFailure([row.title, row.detail].filter(s => typeof s === 'string').join(' '),
+    startup ? reason => options.warn?.(reason) : undefined) : null;
   return { id, seq: sourceSeqStart, role: messageRole, created_at: new Date(createdAt).toISOString(), engine: options.engine,
     model: options.model, state, parts, failure, saved_page_id: null, input: messageRole === 'user' && typeof text === 'string'
       ? { text, mentions: [], quotes: [], attachments: [] } : null };
@@ -384,8 +391,11 @@ export async function projectChatRows(rows: Array<unknown>, options: ProjectionO
   const outcomes = new Map(options.turnOutcomes);
   const flattenedRows = flattened(rows, 1500, outcomes, options.threadId);
   const liveTurnId = flattenedRows.filter((row) => typeof row.turnId === 'string' && conversational(row)).at(-1)?.turnId;
+  const started = options.engine === 'opencode' ? new Set<string>() : undefined;
   const entries = flattenedRows.flatMap((row) => {
-    const projected = message(row, options, liveTurnId, outcomes);
+    const turn = typeof row.turnId === 'string' ? row.turnId : '';
+    const projected = message(row, options, liveTurnId, outcomes, started?.has(turn) ?? false);
+    if (projected?.role === 'assistant' && turn) { started?.add(turn); }
     return projected ? [{ row, message: projected }] : [];
   });
   if (options.resolveAnswerParts) { await presentCompleted(entries, options.resolveAnswerParts, options.warn); }
