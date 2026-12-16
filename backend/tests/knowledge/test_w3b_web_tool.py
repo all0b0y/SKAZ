@@ -449,8 +449,7 @@ async def test_a_failed_search_says_so_and_records_no_links(env: Env) -> None:
     assert payload(output) == {"status": "error", "reason": "Codex couldn't run the search."}
     (done,) = await env.parts(chat_id)
     assert done["execution"] == "error"
-    assert done["execution_error"] == (
-        "Web search could not be completed. Check the search agent and try again.")
+    assert done["execution_error"] == "Web search could not be completed. Try again."
     assert done["duration_ms"] is not None
 
 

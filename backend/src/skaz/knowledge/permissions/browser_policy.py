@@ -15,6 +15,7 @@ from ...native_io import disk_call
 from ..agents.tools import ToolContext, ToolInputError
 from ..agents.web import WebLink, WebQuery, clean_links, link_host, query_problem
 from ..sources.fetch import public_name
+from .browser_tunnel import BrowserFailure
 from .search_rules import ActiveRules, SearchRulesStore, active_rules, covered, normalize_site, screen
 from .store import RunRef
 from .web_evidence import discussion_hint
@@ -43,6 +44,14 @@ def _host(url: str) -> str:
 
 def _allowed(url: str, rules: Sequence[ActiveRules | None]) -> bool:
     return all(screen((WebLink("", url),), rule).kept for rule in rules)
+
+
+class BrowserNavigationError(ToolInputError):
+    """Only fixed, site-independent messages may reach the search history."""
+
+    def __init__(self, failure: BrowserFailure):
+        self.failure = failure
+        super().__init__(failure.message)
 
 
 class BrowserPolicy:
@@ -126,8 +135,10 @@ class BrowserPolicy:
             withheld = {link.url for link in snapshot.kept if not _allowed(link.url, rules[1:])}
             saved = await self.broker.record_links(
                 record.id, tuple(link for link in links if link.url not in withheld))
-        except BaseException:
-            await asyncio.shield(self.broker.record_links(record.id, (), is_error=True))
+        except BaseException as exc:
+            failure = exc.failure if isinstance(exc, BrowserNavigationError) else None
+            await asyncio.shield(self.broker.record_links(record.id, (), is_error=True,
+                                                           browser_failure=failure))
             raise
         if saved is None or await disk_call(self.runs, ref.run_id) != ref:
             raise ToolInputError(ENDED)

@@ -36,6 +36,7 @@ from ..ids import new_id
 from ..ids import utc_now as _now
 from ..store.database import KnowledgeDatabase
 from .broker import ALREADY, NOT_WAITING, RESTARTED, STOPPED, PermissionConflict
+from .browser_tunnel import BrowserFailure
 from .search_rules import ActiveRules, covered, engine_domains, normalize_site, restricted_query, screen
 from .store import RunRef
 from .waits import RunWaits
@@ -51,7 +52,8 @@ OUTSIDE_RULES = ("Every site you asked to search is blocked or outside the user'
 DENIED = ("The user didn't allow this web search; nothing was sent. Don't search for it again unless "
           "the user asks — answer from the library or say what is missing.")
 CANCELLED = "The web search was cancelled; nothing was sent."
-SEARCH_FAILED = "Web search could not be completed. Check the search agent and try again."
+SEARCH_FAILED = "Web search could not be completed. Try again."
+_BROWSER_ERRORS = frozenset(reason.message for reason in BrowserFailure)
 GENERAL_SEARCH = "duckduckgo.com"
 NO_SITES = "Only these sites is on, but there are no sites. Web access is blocked. Nothing was sent."
 _SITE_OPERATOR = re.compile(r"(?<![\w-])site:([^\s()]+)", re.IGNORECASE)
@@ -149,6 +151,10 @@ def _hidden(raw: object) -> tuple[tuple[str, int], ...]:
 def _record(row: sqlite3.Row) -> WebSearchRecord:
     domains = json.loads(row["domains"] or "{}")
     links = json.loads(row["links"] or "[]")
+    # Older versions stored misleading instructions. Keep history on the same safe vocabulary.
+    error = row["execution_error"]
+    if error and error not in _BROWSER_ERRORS:
+        error = SEARCH_FAILED
     return WebSearchRecord(
         id=row["id"], chat_id=row["chat_id"], message_id=row["message_id"], run_id=row["run_id"],
         engine=row["engine"], query=row["query"],
@@ -161,7 +167,7 @@ def _record(row: sqlite3.Row) -> WebSearchRecord:
         rules=ActiveRules.from_json(json.loads(row["rules"])) if row["rules"] else None,
         hidden=_hidden(row["hidden"]),
         execution=cast(WebExecution | None, row["execution"]), started_at=row["started_at"],
-        duration_ms=row["duration_ms"], execution_error=row["execution_error"], call_id=row["call_id"],
+        duration_ms=row["duration_ms"], execution_error=error, call_id=row["call_id"],
     )
 
 
@@ -483,19 +489,21 @@ class WebSearchBroker:
             return updated
 
     async def record_links(self, search_id: str, links: Sequence[WebLink], *,
-                           is_error: bool = False, live: ActiveRules | None = None) -> WebSearchRecord | None:
+                           is_error: bool = False, live: ActiveRules | None = None,
+                           browser_failure: BrowserFailure | None = None) -> WebSearchRecord | None:
         """An observed result, including zero links; never infer completion from permission."""
         async with self._execution_lock:
             record = await disk_call(self.store.get, search_id)
             if record is None or record.status != "allowed" or record.execution not in (None, "running"):
                 return None
             screened = screen(clean_links(links), record.rules, live)
+            error = browser_failure.message if record.browser and browser_failure else SEARCH_FAILED
             started = self._started.get(search_id)
             duration = max(0, round((self._monotonic() - started) * 1000)) if started is not None else None
             updated = await disk_call(self.store.update, search_id, expect=("allowed",),
                                       links=screened.kept, hidden=screened.hidden,
                                       execution="error" if is_error else "done", duration_ms=duration,
-                                      execution_error=SEARCH_FAILED if is_error else None)
+                                      execution_error=error if is_error else None)
             if updated is not None:
                 self._started.pop(search_id, None)
                 self._notify(updated)

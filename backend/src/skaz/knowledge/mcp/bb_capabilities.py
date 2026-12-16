@@ -148,10 +148,13 @@ def _web(record: WebSearchRecord, live: bool) -> dict[str, object]:
             effect = "failed"
         elif record.execution == "running" and live:
             effect = "pending"
+    detail = f"Send directly to the index {record.query}" if record.science else record.query
+    if record.browser and record.execution == "error" and record.execution_error:
+        detail = record.execution_error
     return {
         "id": record.id, "kind": "web_search",
         "title": "Search a research index" if record.science else "Search the web",
-        "detail": f"Send directly to the index {record.query}" if record.science else record.query,
+        "detail": detail,
         "webSearch": {"query": record.query, "engine": record.engine, "searcher": record.searcher,
                       "science": record.science, "browser": record.browser,
                       "links": [{"title": link.title, "url": link.url} for link in record.links]},

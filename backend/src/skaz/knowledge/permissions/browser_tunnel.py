@@ -8,15 +8,37 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import re
 from contextlib import suppress
+from enum import StrEnum
 from types import TracebackType
 
-from ..sources.fetch import public_address, public_name, system_resolver
+from ..sources.fetch import fake_ip, public_address, public_name, system_resolver
+
+log = logging.getLogger(__name__)
 
 _TIMEOUT = 30.0
 _MAX_CONNECTIONS = 24
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+class BrowserFailure(StrEnum):
+    DNS = "dns"
+    VPN = "vpn"
+    PRIVATE = "private"
+    UNREACHABLE = "unreachable"
+    TIMEOUT = "timeout"
+
+    @property
+    def message(self) -> str:
+        if self is BrowserFailure.DNS:
+            return "Can’t find this site. Check your connection."
+        if self is BrowserFailure.VPN:
+            return "Your VPN hides the address of this site. SKAZ can’t check that it is public."
+        if self is BrowserFailure.PRIVATE:
+            return "This site points to a private address. SKAZ didn’t open it."
+        return "The site didn’t answer. Try again."
 
 
 async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -34,6 +56,7 @@ class BrowserTunnel:
                 or not public_name(f"https://{host}")):
             raise ValueError("Expected a public DNS name.")
         self._host = host
+        self.failure: BrowserFailure | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._deadline = 0.0
         self._port = 0
@@ -75,18 +98,33 @@ class BrowserTunnel:
         with suppress(TimeoutError):
             await asyncio.wait_for(self._server.wait_closed(), 1)
 
-    async def _upstream(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def _upstream(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | BrowserFailure:
         async with self._lock:
             if self._addresses is None:
-                raw = await system_resolver(self._host)
-                ips = [ipaddress.ip_address(value) for value in raw]
-                if any(not public_address(ip) or ip.is_multicast or "%" in str(ip) for ip in ips):
-                    raise ConnectionError("Non-public browser destination.")
+                try:
+                    raw = await system_resolver(self._host)
+                    ips = [ipaddress.ip_address(value) for value in raw]
+                except TimeoutError:
+                    return BrowserFailure.TIMEOUT
+                except (OSError, ValueError):
+                    return BrowserFailure.DNS
+                if not ips:
+                    return BrowserFailure.DNS
+                # Report fake-IP answers separately. Never dial any address from a mixed reply.
+                if any(not fake_ip(ip) and (not public_address(ip) or "%" in str(ip)) for ip in ips):
+                    return BrowserFailure.PRIVATE
+                if any(fake_ip(ip) for ip in ips):
+                    return BrowserFailure.VPN
                 self._addresses = tuple(dict.fromkeys(str(ip) for ip in ips))
+        failure = BrowserFailure.UNREACHABLE
         for ip in self._addresses:
-            with suppress(OSError):
+            try:
                 return await asyncio.wait_for(asyncio.open_connection(ip, 443), 4)
-        raise ConnectionError("No public address available.")
+            except TimeoutError:
+                failure = BrowserFailure.TIMEOUT
+            except OSError:
+                continue
+        return failure
 
     def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if not self._server or not self._server.is_serving() or len(self._tasks) >= _MAX_CONNECTIONS:
@@ -111,7 +149,21 @@ class BrowserTunnel:
                     writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
                     await writer.drain()
                     return
-                remote, upstream = await self._upstream()
+                # The desktop aborts navigation after 28s. Allow time for a reply before that.
+                try:
+                    async with asyncio.timeout(24):
+                        result = await self._upstream()
+                except TimeoutError:
+                    result = BrowserFailure.TIMEOUT
+                if isinstance(result, BrowserFailure):
+                    if self.failure is None:
+                        self.failure = result
+                        log.warning("%s", result.value)
+                    writer.write(b"HTTP/1.1 502 Bad Gateway\r\n"
+                                 b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+                    await writer.drain()
+                    return
+                remote, upstream = result
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 await writer.drain()
                 pipes = [asyncio.create_task(_pipe(reader, upstream)),

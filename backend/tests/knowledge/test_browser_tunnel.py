@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 
 import pytest
 
@@ -72,11 +73,51 @@ async def test_block_nonpublic_or_mixed_dns(monkeypatch: pytest.MonkeyPatch, ans
     async with bt.BrowserTunnel("docs.python.org") as tunnel:
         reader, writer = await send(tunnel.port)
         try:
-            assert await asyncio.wait_for(reader.read(), 2) == b""
+            assert (await asyncio.wait_for(reader.read(), 2)).startswith(b"HTTP/1.1 502 ")
         finally:
             writer.close()
             await writer.wait_closed()
     assert calls == []
+
+
+@pytest.mark.parametrize(("failure", "message"), [
+    ("dns", "Can’t find this site. Check your connection."),
+    ("vpn", "Your VPN hides the address of this site. SKAZ can’t check that it is public."),
+    ("private", "This site points to a private address. SKAZ didn’t open it."),
+    ("unreachable", "The site didn’t answer. Try again."),
+    ("timeout", "The site didn’t answer. Try again."),
+])
+async def test_connect_failure_is_safe_and_explained(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: str, message: str,
+) -> None:
+    async def resolve(host: str) -> list[str]:
+        if failure == "dns":
+            raise socket.gaierror("upstream details")
+        if failure == "vpn":
+            return ["198.19.1.2"]
+        if failure == "private":
+            return ["8.8.8.8", "192.168.10.1"]
+        return ["8.8.8.8"]
+
+    async def dial(ip: str, port: int) -> Stream:
+        assert failure in ("timeout", "unreachable")
+        if failure == "timeout":
+            raise TimeoutError("upstream details")
+        raise ConnectionRefusedError("upstream details")
+
+    monkeypatch.setattr(bt, "system_resolver", resolve)
+    monkeypatch.setattr(asyncio, "open_connection", dial)
+    async with bt.BrowserTunnel("docs.python.org") as tunnel:
+        reader, writer = await send(tunnel.port)
+        try:
+            reply = await asyncio.wait_for(reader.read(), 2)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+    assert reply == b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    assert tunnel.failure and tunnel.failure.value == failure
+    assert tunnel.failure.message == message
+    assert [r.getMessage() for r in caplog.records if r.name == bt.__name__] == [failure]
 
 
 async def test_pin_address_and_close_open_tunnels(monkeypatch: pytest.MonkeyPatch) -> None:

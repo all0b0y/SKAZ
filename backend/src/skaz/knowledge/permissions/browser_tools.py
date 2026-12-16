@@ -15,8 +15,8 @@ from ..agents.tools import TEXT_MAX_OUTPUT_BYTES, SkazTool, ToolContext, ToolInp
 from ..agents.web import MAX_QUERY, WebLink, link_host
 from ..freshness.iso import partial_iso_date
 from ..ids import new_id, utc_now
-from .browser_policy import BrowserPolicy, _host
-from .browser_tunnel import BrowserTunnel
+from .browser_policy import BrowserNavigationError, BrowserPolicy, _host
+from .browser_tunnel import BrowserFailure, BrowserTunnel
 from .web_citations import remember_passages
 from .web_evidence import discussion_hint
 from .web_passages import find_start, passage_refs, starts_inside, whole_prefix
@@ -140,11 +140,14 @@ class BrowserTools:
         )
 
     async def _navigate(self, action: str, url: str) -> dict[str, Any]:
+        tunnel: BrowserTunnel | None = None
         try:
-            async with asyncio.timeout(32), BrowserTunnel(link_host(url)) as tunnel:
+            tunnel = BrowserTunnel(link_host(url))
+            async with asyncio.timeout(32), tunnel:
                 data = await self.bridge.request({"action": action, "url": url, "proxyPort": tunnel.port})
-        except (BrowserUnavailable, TimeoutError, OSError, ValueError) as exc:
-            raise ToolInputError("Browser could not load this public page. Try another source.") from exc
+        except (BrowserUnavailable, OSError, ValueError) as exc:
+            fallback = BrowserFailure.TIMEOUT if isinstance(exc, TimeoutError) else BrowserFailure.UNREACHABLE
+            raise BrowserNavigationError(tunnel.failure if tunnel and tunnel.failure else fallback) from None
         final = data.get("url")
         if not isinstance(final, str) or not (host := _host(final)) or host != _host(url):
             raise ToolInputError("Browser left the approved website.")

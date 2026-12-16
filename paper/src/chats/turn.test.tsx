@@ -182,3 +182,14 @@ it('keeps the waiting label during the gap between a saved question and its turn
   tick(110_000)
   expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
 })
+
+it('shows the browser refusal in web search history', () => {
+  const detail = 'Your VPN hides the address of this site. SKAZ can’t check that it is public.'
+  render(<TurnView index={0} last chatId="chat" engine="codex" writable
+    turn={{id:'turn',answers:[]}} decisions={{native:[], resolved:[], product:[{
+      id:'search', kind:'web_search', status:'allowed', effect:'failed', title:'Search the web',
+      detail, decisions:[], undoable:false,
+    }]}} />)
+  fireEvent.click(screen.getByRole('button', {name:/Work/}))
+  expect(screen.getByText(detail)).toBeTruthy()
+})

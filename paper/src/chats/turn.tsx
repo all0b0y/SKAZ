@@ -203,6 +203,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
       const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : 'file-pen',
         label: change ? changeLabel(item) + ' · ' + item.title : item.title,
         state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status === 'undone' ? 'Undone' : item.status,
+        note: item.kind === 'web_search' && item.effect === 'failed' ? item.detail ?? undefined : undefined,
         action: writable && canUndo(item) ? <UndoButton chatId={chatId} item={item} /> : undefined }
       if (index < 0) {steps.push(row)}
       else {steps[index] = row}

@@ -314,8 +314,8 @@ function WebSearchOutcome({ chatId, part, inTrace }: { chatId: string; part: KbW
   const completion = done ? <span className="kb-web__completion">Done</span> : null;
   const failure = error ? <p className="kb-inline-error kb-inline-error--flat" role="alert">
     {part.science ? 'The research index could not complete this search. Try again or choose another index.'
-      : part.browser ? 'The browser could not complete this search. Try another site.'
-      : part.execution_error ?? 'Web search could not be completed. Check the search agent and try again.'}
+      : part.execution_error ?? (part.browser ? 'The browser could not complete this search. Try another site.'
+        : 'Web search could not be completed. Try again.')}
   </p> : null;
   const countNote = !count && done && part.rules?.only.length ? '0 links on allowed sites' : links;
   const tag = part.status === 'allowed' ? part.auto ? 'Allowed in this chat' : 'Allowed'

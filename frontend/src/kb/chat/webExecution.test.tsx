@@ -51,6 +51,14 @@ describe('Web execution is independent of its permission', () => {
     expect(hiddenLead({ searcher: 'codex' })).toContain('before the agent got the results');
   });
 
+  it('shows the precise browser refusal and a neutral fallback when the search failed', () => {
+    const message = 'Your VPN hides the address of this site. SKAZ can’t check that it is public.';
+    const { show } = view(part({ execution: 'error', browser: true, execution_error: message }));
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    show(part({ execution: 'error' }));
+    expect(screen.getByRole('alert').textContent).toBe('Web search could not be completed. Try again.');
+  });
+
   it.each([
     [null, 'Search approved'], ['running', 'Searching the web…'], ['done', 'Searched the web'],
     ['error', 'Search failed'], ['stopped', 'Search stopped'], ['unknown', 'Search result unknown'],

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -12,6 +13,8 @@ import pytest
 
 from skaz.browser_bridge import BrowserBridge, BrowserUnavailable
 from skaz.knowledge.agents.tools import ToolContext, ToolOutcome, ToolRegistry
+from skaz.knowledge.mcp.bb_capabilities import _web
+from skaz.knowledge.permissions import browser_tunnel
 from skaz.knowledge.permissions.browser_tools import BrowserTools
 from skaz.knowledge.permissions.search_rules import WebRules
 from skaz.knowledge.permissions.web_read import WEB_READ_TOOL, WebPageReader
@@ -296,6 +299,52 @@ async def test_pages_are_untrusted_and_evict_the_least_recently_used_snapshot(br
     payload(await browser.read())
     assert (await browser.read(snapshot_id=second)).is_error
     assert payload(await browser.read(snapshot_id=first))["snapshot_id"] == first
+
+
+async def test_browser_card_projects_only_an_execution_error_after_failure(browser: Browsing) -> None:
+    browser.grant()
+    await browser.search()
+    message = "The site didn’t answer. Try again."
+    record = replace(browser.records[-1], links=(), execution="error", execution_error=message)
+    assert _web(record, live=False)["detail"] == message
+    assert _web(replace(record, execution="running"), live=True)["detail"] == record.query
+    # Old cards can hold obsolete guidance. Only known public messages may reach the UI.
+    restored = browser.broker.store.update(record.id, execution="error", execution_error=PRIVATE)
+    assert restored
+    assert _web(restored, live=False)["detail"] == "Web search could not be completed. Try again."
+
+
+async def test_tunnel_refusal_reaches_search_card_and_approved_read(
+    browser: Browsing, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await browser.open_page()
+
+    async def resolve(host: str) -> list[str]:
+        return ["198.18.0.5"]
+
+    class ConnectingDesktop:
+        async def request(self, payload: dict[str, Any]) -> dict[str, Any]:
+            host = urlsplit(payload["url"]).hostname
+            reader, writer = await asyncio.open_connection("127.0.0.1", payload["proxyPort"])
+            try:
+                writer.write(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode("ascii"))
+                await writer.drain()
+                await asyncio.wait_for(reader.read(), 2)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+            raise BrowserUnavailable(PRIVATE)
+
+    monkeypatch.setattr(browser_tunnel, "system_resolver", resolve)
+    browser.browser.bridge = ConnectingDesktop()
+    message = "Your VPN hides the address of this site. SKAZ can’t check that it is public."
+    result = await browser.search(site="python")
+    assert result.is_error and result.text == message
+    record = browser.broker.get(browser.records[-1].id)
+    assert record.execution == "error" and record.execution_error == message
+    assert not record.links
+    read = await browser.read()
+    assert read.is_error and read.text == message
 
 
 async def test_bridge_failures_and_bad_redirects_never_release_data(browser: Browsing) -> None:
