@@ -79,6 +79,15 @@ class KbSelectedItem(BaseModel):
     label: str = Field(max_length=300)
 
 
+class KbTextSelection(_Request):
+    """Words selected in one prior answer. Only the server resolves their citations."""
+
+    kind: Literal["text"]
+    message_id: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=8_000, pattern=r"\S")
+    intent: Literal["explain", "wrong"]
+
+
 class KbSelection(BaseModel):
     """P2: items picked in an earlier answer of this chat — one block (an answer block, or a Mermaid
     diagram ``mmd-…``) of one message, items by id. Checked against the stored answer when sent."""
@@ -291,7 +300,7 @@ class KbMessageInput(BaseModel):
     #: Material ids attached with "+" (created by /kb/materials/* or /kb/imports first).
     attachments: list[str]
     #: P2: the items picked in an earlier answer this question is about (the chip «📍 …»).
-    selection: KbSelection | None = None
+    selection: KbSelection | KbTextSelection | None = None
     text_only: bool = False
 
 
@@ -426,7 +435,7 @@ class KbSend(_Request):
                                                                                   max_length=MAX_ITEMS)
     context: KbOpenContext = Field(default_factory=KbOpenContext)
     #: P2: the items picked in an earlier answer of this chat that the question is about.
-    selection: KbSelection | None = None
+    selection: KbSelection | KbTextSelection | None = None
     text_only: bool = False
     expected_target: KbSendTarget | None = None
 

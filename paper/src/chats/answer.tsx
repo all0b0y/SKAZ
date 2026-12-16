@@ -42,6 +42,7 @@ function Own() {
 
 function WikiCitation({ source }: { source: KbPagePart }) {
   return <button type="button" className="kb-cite" disabled={source.available === false}
+    data-page={source.page.id} data-block-id={source.block_id ?? undefined}
     title={source.page.title} aria-label={source.page.title}
     onClick={() => openReader('wiki', source.page.id, source.block_id ?? undefined)}><Icon name="book-open" /></button>
 }

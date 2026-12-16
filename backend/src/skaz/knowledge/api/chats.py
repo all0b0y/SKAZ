@@ -109,6 +109,7 @@ from .schemas_chats import (
     KbSendResult,
     KbTextOnlyPart,
     KbTextPart,
+    KbTextSelection,
     KbToolPart,
     KbToolTarget,
     KbVisualLocator,
@@ -397,9 +398,14 @@ def _send_result(
     return KbSendResult(user=user, assistant=assistant)
 
 
-def _selection_out(selection: Selection | None) -> KbSelection | None:
+def _selection_out(selection: Selection | None) -> KbSelection | KbTextSelection | None:
     if selection is None:
         return None
+    if selection.kind == "text":
+        if selection.intent == "ask":
+            return None
+        return KbTextSelection(kind="text", message_id=selection.message_id,
+                               text=selection.text, intent=selection.intent)
     return KbSelection(message_id=selection.message_id, block_id=selection.block_id, kind=selection.kind,
                        title=selection.title, intent=selection.intent,
                        items=[KbSelectedItem(id=item.id, label=item.label) for item in selection.items])
@@ -409,6 +415,8 @@ def _selection_in(body: KbSend | KbMessageEdit) -> Selection | None:
     picked = body.selection if isinstance(body, KbSend) else None
     if picked is None:
         return None
+    if isinstance(picked, KbTextSelection):
+        return Selection(picked.message_id, "", "text", None, (), picked.intent, picked.text)
     return Selection(picked.message_id, picked.block_id, picked.kind, None,
                      tuple(SelectedItem(item.id, item.label) for item in picked.items), picked.intent)
 

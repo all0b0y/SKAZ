@@ -420,7 +420,9 @@ export function UserMessage({ message, actions }: { message: KbMessage; actions?
   const close = () => { refocus.current = true; setEditing(false); };
   return (
     <article className={`msg msg--user kb-msg--user${editing ? ' is-editing' : ''}`} aria-label="Your question" ref={articleRef} data-message-id={message.id}>
-      {input.selection && <SelectionChip selection={input.selection} />}
+      {input.selection?.kind === 'text'
+        ? <span className="kb-selchip" title={input.selection.text}>{input.selection.text.slice(0, 80)}</span>
+        : input.selection && <SelectionChip selection={input.selection} />}
       {editing && actions ? (
         <QuestionEditor input={input} onCancel={close} onSend={async (next) => {
           const failed = await actions.onEdit(next);

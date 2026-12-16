@@ -21,3 +21,15 @@ describe('BB chat wire boundary', () => {
     expect(isBbChatRequest({ op: 'snapshot', chatId: 'chat-a', before: { anchorSeq: -1, anchorId: 'row-1' } })).toBe(false);
   });
 });
+
+it('accepts text intent without renderer-supplied sources, answer bodies or review grants', () => {
+  const input = { ...send.input, text: 'Check this claim' };
+  const valid = { kind: 'text', message_id: 'bb-turn:answer', text: 'The iris has five petals', intent: 'wrong' };
+  const accepts = (selection: unknown) => isBbChatRequest({ ...send, chatId: 'chat-a', input: { ...input, selection } });
+  expect(accepts(valid)).toBe(true);
+  expect(accepts({ ...valid, intent: 'explain' })).toBe(true);
+  for (const change of [{ text: '' }, { text: ' ' }, { text: 'x'.repeat(8001) }, { intent: 'ask' },
+    { sources: ['p:pg-elsewhere'] }, { answer: 'fake' }, { review_ref: 'fake' }]) {
+    expect(accepts({ ...valid, ...change })).toBe(false);
+  }
+});

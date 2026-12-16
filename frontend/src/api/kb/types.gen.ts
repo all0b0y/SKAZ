@@ -2187,7 +2187,7 @@ export interface KbMessageInput {
   mentions: Array<KbRef>;
   quotes: Array<KbQuote>;
   attachments: Array<string>;
-  selection?: KbSelection | null;
+  selection?: KbSelection | KbTextSelection | null;
   text_only?: boolean;
 }
 
@@ -2979,7 +2979,7 @@ export interface KbSend {
   quotes?: Array<KbQuote>;
   attachments?: Array<string>;
   context?: KbOpenContext;
-  selection?: KbSelection | null;
+  selection?: KbSelection | KbTextSelection | null;
   text_only?: boolean;
   expected_target?: KbSendTarget | null;
 }
@@ -3482,6 +3482,14 @@ export interface KbTextRegion {
 export interface KbTextRegions {
   engine: "pdf" | "vision" | "tesseract";
   regions: Array<KbTextRegion>;
+}
+
+/** Words selected in one prior answer. Only the server resolves their citations. */
+export interface KbTextSelection {
+  kind: "text";
+  message_id: string;
+  text: string;
+  intent: "explain" | "wrong";
 }
 
 export interface KbThesis {

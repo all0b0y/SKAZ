@@ -257,7 +257,10 @@ export function createProductBbChatService(options: ProductChatOptions) {
           const older = timeline.timelinePage.olderCursor;
           const reachedStart = collected && (!collected.bbAssistant?.beforePartial || (!match && timeline.rows.length > 0) || !older);
           if (collected && reachedStart) {
-            const text = collected.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+            // Paper renders each saved fragment separately. Keep its citations from
+            // attaching to words before an intervening tool call or native row.
+            const separator = selection?.kind === 'text' ? '\n\n' : '\n';
+            const text = collected.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join(separator);
             if (text) { answer = { message_id: answerId, text }; }
             break;
           }

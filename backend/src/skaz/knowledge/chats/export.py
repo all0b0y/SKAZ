@@ -174,7 +174,7 @@ def _render_parts(parts: Sequence[Part], labels: _Labels) -> str:
     return "".join(out).strip()
 
 
-def _plain(markdown: str) -> str:
+def plain_markdown(markdown: str) -> str:
     """Keep link text and code contents while removing the surrounding Markdown syntax."""
     lines: list[str] = []
     fence = ""
@@ -210,7 +210,7 @@ def _conversation(messages: Sequence[Message]) -> str:
             [part for part in message.parts if not isinstance(part, PagePart)]
         )
         if text.strip():
-            turns.append(f"{name}: {_plain(text)}")
+            turns.append(f"{name}: {plain_markdown(text)}")
     return "\n\n".join(turns) + ("\n" if turns else "")
 
 

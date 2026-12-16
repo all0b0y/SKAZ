@@ -1,8 +1,8 @@
 import { isPageHidden } from '../shared/visibility';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
-import { get, go, Icon, mark, openReader, report, toast, useLook, useRoute } from '../core'
-import type { BbChatSend, BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbQuote, KbStudyPart } from '../types'
+import { get, go, Icon, mark, openReader, report, toast, useData, useLook, useRoute } from '../core'
+import type { BbChatSend, BbChatSnapshot, KbFolder, KbMessageInput, KbPageRef, KbQuote, KbStudyPart, KbTextSelection } from '../types'
 import type { Material, Page } from '../materials/catalog'
 import { Animals } from './Animals'
 import './composer.css'
@@ -12,6 +12,7 @@ import type { Mode } from './Focus';
 import { Mentions, Mirror } from './Mentions'
 import { Auth, ChoiceLabel, Picker, usePicker } from './Picker'
 import { Plan, usePlan } from './Plan'
+import { selectionPrompt } from './selection'
 import { Slash, Tools } from './Tools'
 import { Usage } from './Usage'
 import { scramble, stopScramble, flyTitle, flyInto } from './reference.js';
@@ -228,6 +229,8 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
     attachFlights.current = []
   }, [draft.refs])
   const keyTime = useRef(0)
+  const language = useData(chat ? 'settings:answers' : null,
+    async () => (await get<{output_language:string}>('/kb/paper/language')).output_language, true)
   const picker = usePicker(chat, open?.name === 'picker')
   const focus = useFocus(chat?.id,p.f ? {id:p.f,kind:'folder',title:folder || 'Folder'} : undefined)
   const currentPlan = busy && chat?.plan?.ended ? undefined : chat?.plan
@@ -289,7 +292,7 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
     if (p.prompt || p.f) {field.current?.focus()}
     return () => { active = false }
   }, [chat?.id,p])
-  const send = async (value: Content = draft, quick = false) => {
+  const send = async (value: Content = draft, quick = false, selection?: KbTextSelection) => {
     palette.current = undefined
     if (inflight.current) {return}
     const includePlan = !quick && !!plan.message
@@ -311,11 +314,11 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
     const attachments = items.filter(x => x.attachment).map(x => x.id)
     if (mentions.length > 50 || attachments.length > 50) {return toast('Choose up to 50 references and 50 files per message.')}
     if (text.length > 100_000) {return toast('Use up to 100,000 characters in one message.')}
-    const quotes: Array<KbQuote> = value.pin ? [{source:'chat',id:value.pin.chatId,message_id:value.pin.messageId,text:value.pin.text.slice(0,20_000)}] : []
+    const quotes: Array<KbQuote> = value.pin && !selection ? [{source:'chat',id:value.pin.chatId,message_id:value.pin.messageId,text:value.pin.text.slice(0,8000)}] : []
     const selected = items.find(x => x.block)
     const request: Draft = {
       providerId:picker.providerId, model:picker.model, reasoning:picker.effort,
-      input:{text, mentions, attachments, quotes}, context:selected ? {open_study_id:selected.id} : {},
+      input:{text, mentions, attachments, quotes, ...(selection && {selection})}, context:selected ? {open_study_id:selected.id} : {},
     }
     if (!chat) {
       request.scope = {kind:'all'}
@@ -364,9 +367,11 @@ function Editor({ home, chat, busy, onSend, onStop, queue }: Props) {
       else {toast('There is no citation in this passage.')}
       return
     }
-    const quote = '«' + clipped(pin.text,90) + '»'
-    const text = action === 'wrong' ? 'Это неверно: ' + quote + '. Проверь по источникам.' : 'Объясни подробнее: ' + quote
-    void send({...blank,pin,text},true)
+    if (!chat || pin.chatId !== chat.id) {return}
+    if (pin.text.length > 8000) {return toast('Select up to 8,000 characters.')}
+    const selection: KbTextSelection = { kind:'text', message_id:pin.messageId, text:pin.text, intent:action }
+    const text = selectionPrompt(chat, selection, language.data)
+    void send({...blank,pin,text},true,selection)
   }
   const quickAsk = useRef(ask)
   useLayoutEffect(() => {quickAsk.current = ask})

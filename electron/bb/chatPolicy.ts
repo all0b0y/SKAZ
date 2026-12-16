@@ -55,6 +55,11 @@ function input(value: unknown): boolean {
 }
 
 function selection(value: unknown): boolean {
+  if (record(value) && value.kind === 'text') {
+    return fields(value, ['message_id', 'kind', 'text', 'intent'])
+      && id(value.message_id) && text(value.text, 8000) && !!value.text.trim()
+      && (value.intent === 'wrong' || value.intent === 'explain');
+  }
   return record(value) && fields(value, ['message_id', 'block_id', 'kind', 'title', 'items', 'intent'])
     && id(value.message_id) && id(value.block_id) && optionalText(value.title, 1000)
     && (value.kind === 'block' || value.kind === 'diagram' || value.kind === 'study')

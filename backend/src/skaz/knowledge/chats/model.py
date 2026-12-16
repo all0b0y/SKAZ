@@ -312,7 +312,7 @@ class Quote:
 
 
 #: ``study`` (P3-c): a test question, «Ask the agent» — its block and question by id.
-SelectionKind = Literal["block", "diagram", "study"]
+SelectionKind = Literal["block", "diagram", "study", "text"]
 #: What the user asked with the selection's quick buttons (P2): a plain question, «Explain more»,
 #: «That’s wrong» (the agent rechecks the items against their sources).
 SelectionIntent = Literal["ask", "explain", "wrong"]
@@ -336,8 +336,11 @@ class Selection:
     title: str | None
     items: tuple[SelectedItem, ...]
     intent: SelectionIntent = "ask"
+    text: str = ""
 
     def to_json(self) -> dict[str, Any]:
+        if self.kind == "text":
+            return {"message_id": self.message_id, "kind": "text", "text": self.text, "intent": self.intent}
         return {"message_id": self.message_id, "block_id": self.block_id, "kind": self.kind,
                 "title": self.title, "intent": self.intent,
                 "items": [{"id": item.id, "label": item.label} for item in self.items]}
@@ -347,10 +350,10 @@ class Selection:
         kind = data.get("kind")
         intent = data.get("intent")
         return cls(str(data.get("message_id", "")), str(data.get("block_id", "")),
-                   kind if kind in ("diagram", "study") else "block", _optional(data.get("title")),
+                   kind if kind in ("diagram", "study", "text") else "block", _optional(data.get("title")),
                    tuple(SelectedItem(str(item.get("id", "")), str(item.get("label", "")))
                          for item in data.get("items") or [] if isinstance(item, Mapping)),
-                   intent if intent in ("explain", "wrong") else "ask")
+                   intent if intent in ("explain", "wrong") else "ask", str(data.get("text", "")))
 
 
 @dataclass(frozen=True)

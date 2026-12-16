@@ -1,9 +1,10 @@
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import type { BbChatMessage, KbCitation, KbMessagePart } from '../types'
 import Rich from '../shared/rich'
 import { Answer, AnswerSources } from './answer'
+import { Selection } from './controls'
 import { textOf } from './model'
 
 vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
@@ -20,8 +21,12 @@ const text = (value: string): KbMessagePart => ({ type: 'text', text: value })
 function show(parts: Array<KbMessagePart>, fragments?: NonNullable<BbChatMessage['bbAssistant']>['fragments']) {
   const message: BbChatMessage = { id: 'answer', role: 'assistant', seq: 1, engine: 'codex', created_at: '2026-01-01T00:00:00.000Z', model: null,
     state: 'done', parts, failure: null, saved_page_id: null, input: null, ...(fragments && { bbAssistant: { turnId: 't', fragments } }) }
-  const { container } = render(<AnswerSources messages={[message]}><Answer message={message} chatId="c" writable /></AnswerSources>)
-  return { body: container.querySelector('.kb-md')!, message }
+  const { container } = render(<div className="ch-col"><div className="msg--asst" data-message-id={message.id}>
+    <AnswerSources messages={[message]}><Answer message={message} chatId="c" writable /></AnswerSources>
+  </div></div>)
+  const body = container.querySelector('.kb-md')
+  if (!body) {throw new Error('Expected an answer')}
+  return { body, message, root: container.querySelector<HTMLDivElement>('.ch-col') }
 }
 
 it('keeps one list when its items have citations', () => {
@@ -47,4 +52,27 @@ it('separates the messages an agent wrote before and after a tool call, on the s
   ])
   expect([...body.children].map(node => node.tagName)).toEqual(['P', 'H2', 'P'])
   expect(textOf(message)).toBe('Проверю каждого.\n\n## Вывод\n\nИнструмент ответил.')
+})
+
+
+it('opens the selected passage’s wiki paragraph even with a material earlier in the same paragraph', () => {
+  const { body, root } = show([text('Earlier result '), cite, text('. Selected sentence. '),
+    { type: 'page', page: { id: 'pg-fact', title: 'Facts', kind: 'concept' }, block_id: 'c-fact' }])
+  render(<Selection chatId="chat" screen={{ current: root }} />)
+  const selected = body.querySelector('[data-page]')?.previousSibling
+  const selection = window.getSelection()
+  if (!selected || !selection) {throw new Error('Expected a selectable passage before the wiki citation')}
+  const range = document.createRange()
+  range.selectNodeContents(selected)
+  Object.defineProperty(range, 'getBoundingClientRect', { value: () => new DOMRect(10, 10, 150, 20) })
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const picked = vi.fn()
+  window.addEventListener('paper:pin', picked, { once: true })
+  fireEvent.mouseUp(body)
+  fireEvent.click(screen.getByRole('button', { name: 'Where from?' }))
+  expect(picked).toHaveBeenCalledWith(expect.objectContaining({
+    detail: expect.objectContaining({ chatId: 'chat', messageId: 'answer', ask: 'where',
+      cite: { kind: 'wiki', id: 'pg-fact', seg: 'c-fact' } }),
+  }))
 })

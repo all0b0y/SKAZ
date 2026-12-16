@@ -63,7 +63,8 @@ class BbWikiFixes:
         if selection.intent != "wrong" or not request.request_id:
             return None
         cited = tuple(
-            source for source in selected_sources(answers, selection) if isinstance(source, PageSource)
+            source for source in selected_sources(answers, selection)
+            if isinstance(source, PageSource) and (selection.kind != "text" or source.block_id is not None)
         )
         if not cited:
             return None
@@ -147,6 +148,7 @@ class BbWikiFixes:
             "answer item as wrong). "
             "Proposes a correction to a cited Wiki paragraph (waits for user Fix in Wiki click). "
             "Do NOT call without a current-turn review_ref; call skaz_read_page first for "
-            "exact block_id and text.",
+            "exact block_id and text. Without a cited Wiki paragraph, check the fact and answer normally "
+            "without mentioning internal references, or use skaz_wiki_edit_page for a direct edit request.",
             BbFixArgs, run=self._propose, timeout_s=None,
         )

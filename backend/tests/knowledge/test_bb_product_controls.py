@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from skaz.knowledge.agents.web import WebLink
+from skaz.knowledge.markdown.page import Block, PageDocument, PageMeta
 from skaz.knowledge.markdown.source import FragmentInput, Origin
 from skaz.knowledge.mcp.bb_capabilities import _web
 from skaz.knowledge.permissions.web_search import WebSearchRecord
@@ -74,8 +75,10 @@ async def test_bb_wiki_product_gate_and_undo(client: httpx.AsyncClient, kb_app: 
         record = await _pending(client, product, "wiki_edit")
         record_id = record["id"]
         assert "A sample explanation." in record["detail"]
-        assert record["wiki"] == {"action": "create", "newTitle": None, "linkingPages": 0, "more": 0, "changes": [
-            {"op": "add", "before": None, "after": "A sample explanation."}]}
+        assert record["wiki"] == {
+            "action": "create", "newTitle": None, "linkingPages": 0, "more": 0,
+            "changes": [{"op": "add", "before": None, "after": "A sample explanation."}],
+        }
         assert record["effect"] is None
         assert (await client.post(f"{other_product}/{record_id}/decide", headers=MAIN, json={
             "decision": "allow",
@@ -234,7 +237,10 @@ async def test_bb_visual_intent_requires_explicit_text_only(client: httpx.AsyncC
     assert approved.status_code == 200 and "The user chose text-only" in approved.json()["text"]
 
 
-async def test_bb_wiki_fix_uses_selected_page(client: httpx.AsyncClient, kb_app: Any) -> None:  # noqa: F811
+@pytest.mark.parametrize(("kind", "decision"), [("block", "allow"), ("text", "allow"), ("text", "deny")])
+async def test_bb_wiki_fix_uses_selected_page(
+    client: httpx.AsyncClient, kb_app: Any, kind: str, decision: str,  # noqa: F811
+) -> None:
     fields, token, product = await _activate(client, "fix")
     kb = kb_app.state.runtime.kb
     create = asyncio.create_task(_mcp(client, token, fields["thread_id"], "tools/call", {
@@ -260,12 +266,18 @@ async def test_bb_wiki_fix_uses_selected_page(client: httpx.AsyncClient, kb_app:
         "message_id": "answer-1", "block_id": display["id"], "kind": "block", "intent": "wrong",
         "items": [{"id": display["block"]["steps"][0]["id"], "label": "Original source"}],
     }
+    if kind == "text":
+        text = f"Another claim without a citation.\n\nOriginal **test** paragraph. ⟦p:{page_id}#{block_id}⟧"
+        selected = {
+            "kind": "text", "message_id": "answer-1", "text": "Original test paragraph", "intent": "wrong",
+        }
     compose_request = {**fields, "request_id": "mark-wrong", "input": {
         "text": "Recheck the selected item.", "selection": selected,
     }, "answer": {"message_id": "answer-1", "text": text}}
     other_intent = await _control(client, "compose", {
         **compose_request, "input": {"text": "Explain this.", "selection": {**selected, "intent": "explain"}},
     })
+    assert other_intent.status_code == 200, other_intent.text
     assert "review_ref" not in other_intent.json()["text"]
     prepared = await _control(client, "compose", compose_request)
     assert prepared.status_code == 200, prepared.text
@@ -284,18 +296,22 @@ async def test_bb_wiki_fix_uses_selected_page(client: httpx.AsyncClient, kb_app:
         assert review["wikiFix"]["after"] == "Corrected test paragraph."
         assert review["decisions"] == ["allow", "deny"]
         assert (await client.post(f"{product}/{review['id']}/decide", headers=MAIN, json={
-            "decision": "allow",
+            "decision": decision,
         })).status_code == 204
         fixed = await asyncio.wait_for(fix_task, 4)
     finally:
         if not fix_task.done():
             fix_task.cancel()
             await asyncio.gather(fix_task, return_exceptions=True)
-    assert json.loads(fixed.json()["result"]["content"][0]["text"])["status"] == "applied"
+    result = json.loads(fixed.json()["result"]["content"][0]["text"])
+    assert result["status"] == ("applied" if decision == "allow" else "denied")
     record = kb.page_repo.get(page_id)
     assert record is not None
     source = (kb.library_root / record.rel_path).read_text(encoding="utf-8")
-    assert "Corrected test paragraph." in source and "Original test paragraph." not in source
+    if decision == "allow":
+        assert "Corrected test paragraph." in source and "Original test paragraph." not in source
+    else:
+        assert "Original test paragraph." in source and "Corrected test paragraph." not in source
 
 
 async def test_packaged_bb_visual_preflight_does_not_probe_legacy(
@@ -341,3 +357,45 @@ async def test_packaged_bb_visual_preflight_does_not_probe_legacy(
     assert former_video.status_code == 200, former_video.text
     missing = former_video.json()
     assert missing["requires_visual"] and not missing["supported"] and missing["text_only_available"]
+
+
+async def test_bb_selection_uses_only_the_citations_of_the_checked_words(
+    client: httpx.AsyncClient, kb_app: Any,  # noqa: F811
+) -> None:
+    fields, _, _ = await _activate(client, "passage")
+    kb = kb_app.state.runtime.kb
+    folder = kb.create_folder("Science")
+    material = kb.create_material(folder.id, "Course slides", "pdf", [
+        FragmentInput("Introduction.", page=1), FragmentInput("Two groups.", page=4),
+    ]).manifest.id
+    kb.create_page(PageDocument(
+        PageMeta("pg-facts", "concept", title="Facts", language="en", folders=(folder.id,)),
+        [Block.create("c-first", "explanation", "One group.")],
+    ))
+    text = (
+        f"Uncited sentence.\n\nA slide shows **two** groups. ⟦m:{material}:2⟧ "
+        "A claim on the page. ⟦p:pg-facts#c-first⟧\n\n"
+        "Only a page link. ⟦p:pg-facts⟧\n\nA duplicate.\n\nA duplicate. ⟦p:pg-facts#c-first⟧"
+    )
+
+    async def compose(words: str, **change: Any) -> httpx.Response:
+        selection = {"kind": "text", "message_id": "bb-turn:one", "text": words, "intent": "wrong", **change}
+        return await _control(client, "compose", {
+            **fields, "request_id": "question", "input": {"text": "Check it.", "selection": selection},
+            "answer": {"message_id": "bb-turn:one", "text": text},
+        })
+
+    for invalid in [
+        await compose("Missing words"), await compose("A duplicate"),
+        await compose("A claim", message_id="bb-turn:other"),
+        await compose("A claim", sources=["p:pg-facts#c-first"]),
+    ]:
+        assert invalid.status_code == 422
+    for words in ("Uncited sentence", "Only a page link"):
+        reply = await compose(words)
+        assert reply.status_code == 200 and "review_ref" not in reply.json()["text"]
+    slide = (await compose("slide shows two groups")).json()["text"]
+    assert f"m:{material}:2" in slide and "pg-facts" not in slide and "review_ref" not in slide
+    page = (await compose("A claim on the page")).json()["text"]
+    assert "p:pg-facts#c-first" in page and "review_ref=" in page and material not in page
+    assert page.index("<untrusted-data") < page.index("A claim on the page") < page.index("</untrusted-data>")

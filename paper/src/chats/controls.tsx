@@ -87,6 +87,7 @@ export function Selection({ chatId, screen }: { chatId: string; screen: RefObjec
       const selection = window.getSelection()
       const slice = selection?.rangeCount ? selection.getRangeAt(0).cloneContents() : undefined
       slice?.querySelectorAll('button,.kb-cite').forEach(button => button.remove())
+      slice?.querySelectorAll('p,li,br,th,td,h1,h2,h3,h4,h5,h6').forEach(node => node.after(' '))
       const text = slice?.textContent?.replaceAll(/\s+/g, ' ').trim() ?? ''
       const md = selection?.anchorNode?.parentElement?.closest('.ch-col .kb-md')
       const messageId = md?.closest<HTMLElement>('.msg--asst')?.dataset.messageId
@@ -96,12 +97,16 @@ export function Selection({ chatId, screen }: { chatId: string; screen: RefObjec
       const rect = range.getBoundingClientRect()
       const bounds = root.getBoundingClientRect()
       const scale = bounds.width / root.offsetWidth || 1
-      const source = (selection.anchorNode?.parentElement?.closest('p,li') ?? md).querySelector<HTMLElement>('.kb-cite[data-material]')
+      // Only the local Where from? shortcut uses DOM hints. The agent gets no source ids.
+      const paragraph = range.startContainer.parentElement?.closest('p,li,td,th') ?? md
+      const source = [...paragraph.querySelectorAll<HTMLElement>('.kb-cite[data-material], .kb-cite[data-page]')]
+        .find(node => range.comparePoint(node, 0) >= 0)
       const index = Number(md.closest<HTMLElement>('.turn')?.dataset.i)
       setPin({ index, text, messageId, left: Math.max(12, Math.min((rect.left + rect.width / 2 - bounds.left) / scale - 160, root.offsetWidth - 350)),
         top: backwards ? Math.min(root.offsetHeight - 42, (rect.bottom - bounds.top) / scale + 8)
           : Math.max(64, (rect.top - bounds.top) / scale - 46),
-        cite: source?.dataset.material ? { kind: 'material', id: source.dataset.material, seg: source.dataset.seg } : undefined })
+        cite: source?.dataset.page ? { kind: 'wiki', id: source.dataset.page, seg: source.dataset.blockId }
+          : source?.dataset.material ? { kind: 'material', id: source.dataset.material, seg: source.dataset.seg } : undefined })
     }
     function show(event: WindowEventMap['paper:pin-show']) {
       const id = event.detail.messageId
