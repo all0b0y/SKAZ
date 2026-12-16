@@ -26,3 +26,9 @@
 .kb-msg__body .kb-bb-inline-calls { padding: 0; }
 .kb-msg__body .kb-bb-inline-calls .call { margin: 0; }
 .kb-msg--assistant:has(> .th[data-open=false]) .kb-bb-inline-calls { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .th .th__fold, .th .chev { transition: none; }
+  .th .th__mark--live i, .th .call .spin, .th .shimmer { animation: none; }
+  .th .shimmer { background: none; color: var(--kb-muted); }
+}

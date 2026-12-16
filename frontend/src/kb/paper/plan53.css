@@ -83,3 +83,8 @@
 .ch-dock[data-compact=true] .cmp:has(.pl53-btn--bar) .cmp-editor { margin-right: 132px; }
 [data-motion=off] :is(.pl53-seg, .pl53-m) i { animation: none; }
 [data-motion=off] .pl53-sheet { transition: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pl53-m[data-st=run] i, .pl53-seg i[data-st=run] { animation: none; }
+  .pl53-sheet, .pl53-a { transition: none; }
+}

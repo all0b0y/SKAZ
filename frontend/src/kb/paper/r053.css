@@ -137,3 +137,8 @@
 [data-motion=full] .sl53i[data-k=wait] i { animation: sl53ring 2s ease-out infinite; }
 .sl53i[data-k=new] .i { color: var(--kb-muted); }
 .sl53i[data-k=new] b { position: absolute; top: -1px; right: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--kb-text); box-shadow: 0 0 0 2px var(--kb-side); }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-motion=full] .sl53i:is([data-k=pulse], [data-k=wait]) i { animation: none; }
+  .q53__opt, .q53__other kbd, .wb53 { transition: none; }
+}
