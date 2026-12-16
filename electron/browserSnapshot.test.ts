@@ -4,7 +4,10 @@ import snapshot from './browserSnapshot.js?raw';
 
 // This suite uses Vitest's jsdom environment. The Electron project has no DOM lib.
 declare const document: {
-  implementation: { createHTMLDocument(title: string): { body: { innerHTML: string } } };
+  implementation: { createHTMLDocument(title: string): {
+    body: { innerHTML: string };
+    querySelector(selector: string): { attachShadow(options: { mode: 'open' }): { innerHTML: string } } | null;
+  } };
 };
 
 type Link = { title: string; url: string };
@@ -14,9 +17,14 @@ function isLink(value: unknown): value is Link {
     && 'url' in value && typeof value.url === 'string';
 }
 
-function project(url: string, html: string) {
+function project(url: string, html: string, results?: string) {
   const doc = document.implementation.createHTMLDocument('Sample');
   doc.body.innerHTML = html;
+  if (results) {
+    const search = doc.querySelector('mdn-site-search');
+    if (!search) { throw new Error('Missing search component'); }
+    search.attachShadow({ mode: 'open' }).innerHTML = results;
+  }
   const result: unknown = runInNewContext(snapshot, { document: doc, location: new URL(url), URL });
   if (!result || typeof result !== 'object' || !('pending' in result) || typeof result.pending !== 'boolean'
     || !('links' in result) || !Array.isArray(result.links) || !result.links.every(isLink)) {
@@ -46,4 +54,15 @@ it('returns public search hits and skips navigation, hidden, credentialed and du
   expect(snapshotData.links).toEqual([{ title: 'Trees', url: 'https://example.org/trees' }]);
   expect(snapshotData.pending).toBe(false);
   expect(project(url, '<main>Loading</main>').pending).toBe(true);
+});
+
+it('reads MDN search headings from its open shadow root without collecting unrelated links', () => {
+  const url = 'https://developer.mozilla.org/en-US/search?q=JavaScript';
+  const html = '<mdn-site-search></mdn-site-search>';
+  const results = '<h2><a href="/en-US/docs/Web/JavaScript">JavaScript</a></h2><a href="/unrelated">Other</a>';
+  expect(project(url, html, results)).toEqual({
+    links: [{ title: 'JavaScript', url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript' }],
+    pending: false,
+  });
+  expect(project('https://example.org/search', html, results).links).toEqual([]);
 });

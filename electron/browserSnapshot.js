@@ -3,13 +3,15 @@
 ((clean, normalize) => {
   const host = location.hostname
   const path = location.pathname
+  const mdnSearch = host === 'developer.mozilla.org' && path.includes('/search')
+  const results = mdnSearch && document.querySelector('mdn-site-search')?.shadowRoot
   const rules = [
     [host === 'docs.python.org' && path.endsWith('/search.html'), '#search-results li a', true],
     [host.endsWith('.wikipedia.org') && path === '/w/index.php', '.mw-search-result-heading a', false],
     [host === 'arxiv.org' && path.startsWith('/search'), '.arxiv-result .list-title a', false],
     [host === 'pubmed.ncbi.nlm.nih.gov' && path === '/', 'a.docsum-title', false],
     [host === 'docs.djangoproject.com' && path.endsWith('/search/'), '#content-main dt a, .search-results a, #search-results a, #content-main h2 a', true],
-    [host === 'developer.mozilla.org' && path.includes('/search'), 'main h2 a, main h3 a, .search-result a, main .search-results a', true],
+    [mdnSearch, results ? 'h2 a[href], h3 a[href]' : 'main h2 a, main h3 a, .search-result a, main .search-results a', true],
     [host === 'duckduckgo.com', 'a[data-testid="result-title-a"], a.result__a, article h2 a', true],
   ]
   const rule = rules.find(r => r[0])
@@ -18,7 +20,7 @@
   const seen = new Set()
   const titleSearch = host === 'arxiv.org' && rule && new URL(location.href).searchParams.get('searchtype') === 'title'
   const wanted = titleSearch ? normalize(new URL(location.href).searchParams.get('query')) : ''
-  const anchors = rule ? document.querySelectorAll(rule[1]) : root?.querySelectorAll('a[href]')
+  const anchors = rule ? (results || document).querySelectorAll(rule[1]) : root?.querySelectorAll('a[href]')
   for (const a of Array.from(anchors || []).slice(0, 500)) {
     const label = clean(a.innerText || a.textContent)
     if (!label || a.closest('nav, header, footer, [hidden], [aria-hidden="true"]')) { continue }
