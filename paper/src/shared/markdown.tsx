@@ -73,8 +73,9 @@ export const Markdown = memo(function Markdown({text,className='',chatId}:{text:
   return <div className={('kb-md '+className).trim()}><Body text={text} inline={false} chatId={chatId}/></div>;
 });
 /** One document with citations and other nodes in it, see liveMarkdown.ts. `text` decides when to draw again. */
-export const Formatted = memo(function Formatted({text,marks,chatId}:{text:string;marks?:ReadonlyArray<ReactNode>;chatId?:string}) {
-  return <Suspense fallback={<p>{withoutMarks(text)}</p>}><Rich text={text} inline={false} marks={marks} chatId={chatId}/></Suspense>;
+export const Formatted = memo(function Formatted({text,marks,chatId,inline=false}:{text:string;marks?:ReadonlyArray<ReactNode>;chatId?:string;inline?:boolean}) {
+  const plain = withoutMarks(text);
+  return <Suspense fallback={inline ? plain : <p>{plain}</p>}><Rich text={text} inline={inline} marks={marks} chatId={chatId}/></Suspense>;
 });
 /** The chat loads the renderer when it opens, so the first word of an answer is already formatted. */
 export const prepareMarkdown = () => void import('./rich');

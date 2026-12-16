@@ -2,7 +2,7 @@ import { createElement, Fragment, lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { mathematical } from './markdown';
 import { diagramFence } from './diagramHeader';
-import { CARET, gfm, MARK, markIndex, repair } from './liveMarkdown';
+import { CARET, gfm, MARK, markIndex, plainProse, repair } from './liveMarkdown';
 
 type Node = ReturnType<typeof gfm.parse>['topNode'];
 const tags = new Map(Object.entries({
@@ -25,7 +25,6 @@ function entity(value:string) {
 /** `marks` are the nodes behind the marks of liveMarkdown.ts. */
 export default function Rich({text:source,inline,chatId,marks}:{text:string;inline:boolean;chatId?:string;marks?:ReadonlyArray<ReactNode>}) {
   const text = inline ? source : repair(source);
-  const root = gfm.parse(text).topNode;
   const raw = (node:Node) => text.slice(node.from,node.to);
   function words(value:string):ReactNode {
     if (!MARK.test(value)) {return value;}
@@ -105,5 +104,8 @@ export default function Rich({text:source,inline,chatId,marks}:{text:string;inli
     if (inline && !['em','strong','del'].includes(tag)) {return content(node,depth);}
     return createElement(tag,null,content(node,depth));
   }
-  return <>{content(root,0)}</>;
+  if (text.endsWith(CARET) && plainProse(text.slice(0, -CARET.length))) {
+    return inline ? <>{words(text)}</> : <p>{words(text)}</p>;
+  }
+  return <>{content(gfm.parse(text).topNode,0)}</>;
 }

@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { mark } from '../core'
 import { Formatted, prepareMarkdown } from '../shared/markdown'
-import { Blocks, hideTokens, markAt, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
+import { Blocks, hideTokens, LiveParagraph, markAt, settle, wholeWords, withoutMarks } from '../shared/liveMarkdown'
 import { useClockTick } from './activity'
 import type { BbChatMessage, BbChatSnapshot, BbLiveAssistantText, KbMessagePart } from '../types'
 
@@ -192,10 +192,32 @@ function fragmentsOf(answer: BbChatMessage | undefined, update: BbLiveAssistantT
   return [...rows.values()]
 }
 
-type Drawn = { blocks: Blocks; shown: string }
-const Block = memo(function Block({ text, marks, chatId }: { text: string; marks: ReadonlyArray<ReactNode>; chatId?: string }) {
-  return <Formatted text={text} marks={marks} chatId={chatId} />
-}, (a, b) => a.text === b.text)
+type Drawn = { blocks: Blocks; paragraph: LiveParagraph; shown: string }
+const Block = memo(function Block({ text, marks, chatId, inline }: {
+  text: string; marks: ReadonlyArray<ReactNode>; chatId?: string; inline?: boolean
+}) {
+  return <Formatted text={text} marks={marks} chatId={chatId} inline={inline} />
+}, (a, b) => a.text === b.text && a.inline === b.inline)
+
+// A split can replace a selected node with two nodes. Save anchor and focus
+// independently so a backward selection stays backward after React commits.
+function selectionPoint(root: HTMLElement, node: Node, offset: number) {
+  if (!root.contains(node)) {return () => node.isConnected ? { node, offset } : null}
+  const range = document.createRange()
+  range.selectNodeContents(root)
+  range.setEnd(node, offset)
+  const position = range.toString().length
+  return () => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    let left = position
+    for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+      const length = part.textContent?.length ?? 0
+      if (left <= length) {return { node: part, offset: left }}
+      left -= length
+    }
+    return null
+  }
+}
 
 /** Keeps what the reader has selected while the paragraph under it grows. */
 function holdSelection(root: HTMLElement | null) {
@@ -203,11 +225,13 @@ function holdSelection(root: HTMLElement | null) {
   if (!root || !selection || selection.isCollapsed || !selection.anchorNode || !selection.focusNode
     || !(root.contains(selection.anchorNode) || root.contains(selection.focusNode))) {return}
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
+  const anchor = selectionPoint(root, anchorNode, anchorOffset)
+  const focus = selectionPoint(root, focusNode, focusOffset)
   return () => {
-    if (anchorNode.isConnected && focusNode.isConnected && (selection.anchorNode !== anchorNode || selection.focusNode !== focusNode
-      || selection.anchorOffset !== anchorOffset || selection.focusOffset !== focusOffset)) {
-      selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
-    }
+    if (selection.anchorNode === anchorNode && selection.focusNode === focusNode
+      && selection.anchorOffset === anchorOffset && selection.focusOffset === focusOffset) {return}
+    const a = anchor(), b = focus()
+    if (a && b) {selection.setBaseAndExtent(a.node, a.offset, b.node, b.offset)}
   }
 }
 
@@ -257,7 +281,7 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
     const last = index === rows.length - 1
     const growing = last && !stopped
     let state = drawn.rows.get(row.id)
-    if (!state) {drawn.rows.set(row.id, state = { blocks: new Blocks(), shown: '' })}
+    if (!state) {drawn.rows.set(row.id, state = { blocks: new Blocks(), paragraph: new LiveParagraph(), shown: '' })}
     const raw = row.live || !row.parts ? row.text : row.parts.map(part => part.type === 'text' ? part.text
       : part.type === 'cite' ? '⟦m:' + part.citation.material_id + ':' + part.citation.seg + '⟧' : part.type === 'knowledge' ? '⟦knowledge⟧' : '').join('')
     const text = hideTokens(withoutMarks(growing || row.live ? preview(raw) : raw), token)
@@ -265,9 +289,15 @@ export function StreamingText({ bus, answer, stopped, chatId }: { bus: LiveText;
     // A pause may have shown half a word. It never disappears again.
     state.shown = words.length < state.shown.length && text.startsWith(state.shown) ? text : words
     const { done, last: end, generation } = state.blocks.update(state.shown)
+    const tail = state.paragraph.update(end)
+    const pieces = state.paragraph.pieces
+    const partKey = generation + ':' + done.length
     return <Fragment key={row.id}>
       {done.map((block, i) => <Block key={generation + ':' + i} text={block} marks={marks} chatId={chatId} />)}
-      <Block key={generation + ':' + done.length} text={last ? settle(end, growing) : end} marks={marks} chatId={chatId} />
+      {pieces.length ? <p key={partKey}>
+        {pieces.map((text, i) => <Fragment key={i}><Block inline text={text} marks={marks} chatId={chatId} />{' '}</Fragment>)}
+        <Block inline text={last ? settle(tail, growing) : tail} marks={marks} chatId={chatId} />
+      </p> : <Block key={partKey} text={last ? settle(end, growing) : end} marks={marks} chatId={chatId} />}
     </Fragment>
   })
 

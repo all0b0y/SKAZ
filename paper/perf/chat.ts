@@ -70,7 +70,9 @@ async function history(app: ElectronApplication, page: Page, sample: Sample) {
   if (calls.snapshots !== 1) {throw new Error('Opening a chat must only read one history page.')}
 
   await item('tables').click()
-  await page.getByLabel('Drawing answer').waitFor()
+  const comparison = '.turn figure[data-block=compare] table'
+  await page.locator('.turn figure.b54[aria-busy=true]').waitFor()
+  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 9, comparison)
   await paints(page)
   const observe = await costs(page)
   const resolving = await app.evaluate(() => {
@@ -78,21 +80,21 @@ async function history(app: ElectronApplication, page: Page, sample: Sample) {
     ;globalThis.paperChatHarness.resolveComparison()
     return now
   })
-  const rendered = await page.evaluate(() => new Promise<number>((resolve, reject) => {
+  const rendered = await page.evaluate(selector => new Promise<number>((resolve, reject) => {
     const start = performance.now()
     const frame = () => {
-      if (document.querySelectorAll('.turn .kb-table table').length === 10) {resolve(Date.now())}
+      if (document.querySelectorAll(selector).length === 10) {resolve(Date.now())}
       else if (performance.now() - start > 10_000) {reject(new Error('Comparison did not appear'))}
       else {requestAnimationFrame(frame)}
     }
     frame()
-  }))
+  }), comparison)
   sample('P20', rendered - resolving)
   await paints(page)
   sample('P21', (await observe()).shifts)
   await item('long').click()
   await page.locator('.turn.is-last .q').filter({ hasText: 'Question 150' }).waitFor()
-  sample('P22', await clickUntil(item('tables'), '.turn .kb-table table', 10))
+  sample('P22', await clickUntil(item('tables'), comparison, 10))
 
   const formulas = await costs(page)
   await item('math').click()

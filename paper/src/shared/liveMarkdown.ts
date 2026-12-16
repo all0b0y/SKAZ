@@ -75,6 +75,8 @@ export class Blocks {
       this.generation++;
     }
     const rest = text.slice(this.taken.length);
+    // A top-level break is impossible until a new line starts.
+    if (!rest.includes('\n')) {this.last = rest; return this;}
     const last = gfm.parse(rest).topNode.lastChild;
     const cut = last?.prevSibling ? rest.lastIndexOf('\n', last.from - 1) + 1 : 0;
     if (cut > 0) {
@@ -83,6 +85,45 @@ export class Blocks {
     }
     this.last = rest.slice(cut);
     return this;
+  }
+}
+
+/** A single line without Markdown syntax or URLs can be shown as written. */
+export const plainProse = (value:string) => /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ,;:!?…-]*$/u.test(value);
+
+/** Cache complete sentences inside a single paragraph. Keep inline delimiters and links together. */
+export class LiveParagraph {
+  private taken = '';
+  readonly pieces:Array<string> = [];
+
+  update(text:string) {
+    const multiline = /[\r\n]/u.test(text);
+    if (multiline || !text.startsWith(this.taken)) {
+      this.taken = '';
+      this.pieces.length = 0;
+    }
+    const tail = text.slice(this.taken.length);
+    if (multiline || tail.length <= 1500 || !/[.!?…] /u.test(tail)) {return tail;}
+    const block = gfm.parse(tail).topNode.firstChild;
+    if (block?.name !== 'Paragraph' || block.nextSibling || repair(tail) !== tail) {return tail;}
+
+    // A piece starts at a letter, so a phrase such as "# heading" cannot become
+    // a block of its own. Skip punctuation inside complete Markdown spans.
+    let child = block.firstChild;
+    let start = 0;
+    for (const hit of tail.matchAll(/[.!?…] (?=\p{L})/gu)) {
+      if (tail.length - start <= 1500) {break;}
+      if (hit.index - start < 750) {continue;}
+      while (child && child.to <= hit.index) {child = child.nextSibling;}
+      if (child && child.from <= hit.index) {continue;}
+      const head = tail.slice(start, hit.index + 1);
+      // A still-open delimiter might not yet have a node in the parse tree.
+      if (closed(head, '') !== head) {break;}
+      this.pieces.push(head);
+      start = hit.index + 2;
+    }
+    this.taken += tail.slice(0, start);
+    return tail.slice(start);
   }
 }
 
@@ -96,6 +137,7 @@ const ITEM = /^[ \t]*(?:>[ \t]?)*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]
  */
 export function settle(block:string, caret:boolean): string {
   const mark = caret ? CARET : '';
+  if (plainProse(block)) {return block.trimEnd() + mark;}
   const top = gfm.parse(block).topNode.lastChild;
   if (!top) {return mark && block.trim() ? block + mark : '';}
   if (top.name === 'FencedCode') {

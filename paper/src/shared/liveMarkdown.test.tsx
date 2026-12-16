@@ -1,6 +1,6 @@
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Blocks, hideTokens, markAt, settle, wholeWords, withoutMarks } from './liveMarkdown'
+import { Blocks, hideTokens, LiveParagraph, markAt, settle, wholeWords, withoutMarks } from './liveMarkdown'
 import Rich from './rich'
 
 vi.mock('./markdown', () => ({ mathematical: (text: string) => text }))
@@ -97,4 +97,23 @@ it.each([
   const found = show(text, true).html
   if (html) {expect(found).toContain(html)}
   else {expect(found).toBe('')}
+})
+
+it.each(['**before. after**', '_before. after_', '`before. after`', '[before. after](https://example.org)'])(
+  'caches up to the first safe sentence after %s and discards a corrected head', inline => {
+    const paragraph = new LiveParagraph()
+    const first = 'Words '.repeat(130) + inline + '.'
+    const rest = 'Final sentence. '.repeat(60)
+    expect(paragraph.update(first + ' ' + rest)).toBe(rest)
+    expect(paragraph.pieces).toEqual([first])
+    expect(paragraph.update('A correction.')).toBe('A correction.')
+    expect(paragraph.pieces).toEqual([])
+  },
+)
+
+it.each(['**', '_', '`', '['])('does not cache text inside an open %s', start => {
+  const paragraph = new LiveParagraph()
+  const text = 'The beginning ' + start + 'Long sentence. '.repeat(120)
+  expect(paragraph.update(text)).toBe(text)
+  expect(paragraph.pieces).toEqual([])
 })

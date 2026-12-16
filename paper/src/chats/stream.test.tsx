@@ -6,7 +6,7 @@ import Rich from '../shared/rich'
 
 // The app loads the renderer before the first answer. Tests take it directly.
 vi.mock('../shared/markdown', async load => ({ ...await load<{prepareMarkdown: () => void}>(),
-  Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode> }) => <Rich {...props} inline={false} /> }))
+  Formatted: (props: { text: string; marks?: ReadonlyArray<ReactNode>; inline?: boolean }) => <Rich {...props} inline={props.inline ?? false} /> }))
 vi.mock('../core', () => ({ mark: vi.fn() }))
 
 function setup() {
@@ -78,4 +78,48 @@ it('preserves a backward selection when the last word appears after a pause', as
   await waitFor(() => expect(container.textContent).toContain('втор'))
   expect(selection.toString()).toBe('Первое')
   expect(selection.anchorOffset).toBe(6)
+})
+
+it('retains completed sentences and a backward selection across the split in one growing paragraph', async () => {
+  const { container, write } = setup()
+  const sentence = 'The pressure rises. '
+  const start = sentence.repeat(70)
+  write(start)
+  await waitFor(() => expect(container.textContent).toBe(start.trimEnd()))
+  const node = container.querySelector('p')!.firstChild!
+  const selection = window.getSelection()!
+  selection.setBaseAndExtent(node, 1360, node, 120)
+  const text = start + sentence.repeat(17)
+  write(text)
+  await waitFor(() => expect(container.textContent).toBe(text.trimEnd()))
+  const prefix = container.querySelector('p')!.firstChild!
+  const frozen = prefix.textContent
+  expect(frozen!.length).toBeLessThan(1360)
+  expect(selection.toString()).toBe(text.slice(120, 1360))
+  expect(selection.anchorNode).not.toBe(selection.focusNode)
+  write(text + sentence.repeat(90) + 'More prose ')
+  await waitFor(() => expect(container.textContent).toContain('More prose'))
+  expect(container.querySelectorAll('p')).toHaveLength(1)
+  expect(container.querySelector('p')!.firstChild).toBe(prefix)
+  expect(prefix.textContent).toBe(frozen)
+  expect(selection.toString()).toBe(text.slice(120, 1360))
+  expect(selection.focusOffset).toBe(120)
+})
+
+it.each([
+  'A **bold. phrase** with _emphasis. here_ and `words. here` and [link. text](https://example.org). ',
+  'Long words with no sentence break ',
+  'A **long bold sentence. ' + 'More words. '.repeat(145) + 'Final** sentence. ',
+  'A paragraph. ## No heading. 1. No list. ',
+  'Simple.    Another line. ',
+])('matches completed formatting for a long paragraph %#', async sentence => {
+  const { container, write } = setup()
+  const text = sentence.repeat(Math.ceil(1800 / sentence.length)) + 'A final sentence.'
+  const completed = render(<Rich text={text} inline={false} />)
+  write(text + ' ')
+  await waitFor(() => expect(container.querySelector('.tx-caret')).not.toBeNull())
+  const copy = document.createElement('div')
+  copy.append(container.querySelector('.tx-live')!.cloneNode(true))
+  copy.querySelector('.tx-caret')?.remove()
+  expect(copy.firstElementChild?.innerHTML).toBe(completed.container.innerHTML)
 })
