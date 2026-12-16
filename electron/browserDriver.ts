@@ -85,7 +85,7 @@ class Slot {
   async run(payload: unknown, signal: AbortSignal): Promise<BrowserSnapshot> {
     const { url, port } = browserRequest(payload);
     const ses = this.isolated;
-    // No direct fallback. The local tunnel connects to a pinned public address for this request only.
+    // No direct fallback. The local tunnel pins the checked destination for this request, including VPN routes.
     await ses.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:' + port, proxyBypassRules: '<-loopback>' });
     signal.throwIfAborted();
     this.origin = url.origin;

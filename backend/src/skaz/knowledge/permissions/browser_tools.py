@@ -142,7 +142,8 @@ class BrowserTools:
     async def _navigate(self, action: str, url: str) -> dict[str, Any]:
         tunnel: BrowserTunnel | None = None
         try:
-            tunnel = BrowserTunnel(link_host(url))
+            # Only reached after search approval or a guarded result read.
+            tunnel = BrowserTunnel(link_host(url), allow_vpn_fake_ip=True)
             async with asyncio.timeout(32), tunnel:
                 data = await self.bridge.request({"action": action, "url": url, "proxyPort": tunnel.port})
         except (BrowserUnavailable, OSError, ValueError) as exc:

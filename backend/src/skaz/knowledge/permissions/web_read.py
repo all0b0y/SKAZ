@@ -128,7 +128,8 @@ class WebPageReader:
                 args.url, max_bytes=MAX_PAGE_BYTES, write_body=partial(write_bytes, raw, self.cache_dir),
                 content_types=HTML_TYPES | {"text/plain", "", "application/octet-stream"},
                 accept="text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
-                total_seconds=TOTAL_SECONDS, pin_address=True, allow_vpn_fake_ip=False, url_guard=guard)
+                total_seconds=TOTAL_SECONDS, pin_address=True, url_guard=guard,
+                allow_vpn_fake_ip=args.url.lower().startswith("https://"))
             fetched_at = utc_now()
             title, text, metadata = await self._prepare(raw, fetched, args.url, prepared_files)
             await guard(fetched.url)

@@ -314,22 +314,39 @@ async def test_browser_card_projects_only_an_execution_error_after_failure(brows
     assert _web(restored, live=False)["detail"] == "Web search could not be completed. Try again."
 
 
-async def test_tunnel_refusal_reaches_search_card_and_approved_read(
-    browser: Browsing, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_vpn_search_and_approved_read_reject_private_neighbors(
+    browser: Browsing, monkeypatch: pytest.MonkeyPatch, mixed: bool,
 ) -> None:
     await browser.open_page()
+    connect = asyncio.open_connection
+    calls: list[tuple[str, int]] = []
 
     async def resolve(host: str) -> list[str]:
-        return ["198.18.0.5"]
+        assert host == "docs.python.org"
+        return ["198.18.0.5", "10.0.0.1"] if mixed else ["198.18.0.5"]
+
+    async def dial(ip: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        calls.append((ip, port))
+        return await connect("127.0.0.1", upstream.sockets[0].getsockname()[1])
+
+    async def sink(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            await reader.read()
+        finally:
+            writer.close()
 
     class ConnectingDesktop:
         async def request(self, payload: dict[str, Any]) -> dict[str, Any]:
             host = urlsplit(payload["url"]).hostname
-            reader, writer = await asyncio.open_connection("127.0.0.1", payload["proxyPort"])
+            reader, writer = await connect("127.0.0.1", payload["proxyPort"])
             try:
                 writer.write(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode("ascii"))
                 await writer.drain()
-                await asyncio.wait_for(reader.read(), 2)
+                header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 2)
+                if header.startswith(b"HTTP/1.1 200 "):
+                    return await browser.desktop.request(payload)
+                assert header.startswith(b"HTTP/1.1 502 ")
             finally:
                 writer.close()
                 await writer.wait_closed()
@@ -337,14 +354,22 @@ async def test_tunnel_refusal_reaches_search_card_and_approved_read(
 
     monkeypatch.setattr(browser_tunnel, "system_resolver", resolve)
     browser.browser.bridge = ConnectingDesktop()
-    message = "Your VPN hides the address of this site. SKAZ can’t check that it is public."
-    result = await browser.search(site="python")
-    assert result.is_error and result.text == message
-    record = browser.broker.get(browser.records[-1].id)
-    assert record.execution == "error" and record.execution_error == message
-    assert not record.links
-    read = await browser.read()
-    assert read.is_error and read.text == message
+    monkeypatch.setattr(asyncio, "open_connection", dial)
+    async with await asyncio.start_server(sink, "127.0.0.1", 0) as upstream:
+        result = await browser.search(site="python")
+        record = browser.broker.get(browser.records[-1].id)
+        read = await browser.read()
+    if mixed:
+        message = "This site points to a private address. SKAZ didn’t open it."
+        assert not calls
+        assert result.is_error and result.text == message
+        assert record.execution == "error" and record.execution_error == message
+        assert not record.links
+        assert read.is_error and read.text == message
+    else:
+        assert payload(result)["links"][0]["url"] == PAGE
+        assert "Standard library" in payload(read)["text"]
+        assert calls == [("198.18.0.5", 443)] * 2
 
 
 async def test_bridge_failures_and_bad_redirects_never_release_data(browser: Browsing) -> None:

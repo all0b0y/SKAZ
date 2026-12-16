@@ -20,10 +20,9 @@
   may connect to a LAN or loopback address — a hostile public name can then make
   SKAZ do one blind GET without cookies to a device on the user's network
   (residual risk, ``.dev/docs/SECURITY-NOTES-0.3.1.md``). So a fake-IP answer is
-  accepted only when (user decision 2026-10-22, security review S-02):
-  the caller passes ``allow_vpn_fake_ip=True`` — only requests started by the
-  user's own click on that URL (W-3 Add to wiki of a web page, Add link and its
-  link check), never automatic or follow-up requests; the host is a public-looking
+  accepted only when the caller passes ``allow_vpn_fake_ip=True`` for a URL
+  the user chose to add or check, or for a guarded HTTPS result of an approved
+  chat search. The host must still be a public-looking
   domain name (has a dot, not numeric, not a local/reserved suffix,
   :data:`LOCAL_SUFFIXES`); and the port is the default one (http 80, https 443).
   A typed literal 198.18.x.x address stays refused. IPv6 fake-IP ranges (e.g.
@@ -300,8 +299,7 @@ class SafeFetcher:
         write_body: BodyWriter | None = None,
         content_types: Collection[str] | None = None,
     ) -> Fetched:
-        """``allow_vpn_fake_ip``: only for a request started by the user's own click on ``url`` (see the
-        module note); its redirects are held to the same rules."""
+        """Only opt in to VPN routing for the cases above. Check each redirect separately."""
         if max_bytes is None and write_body is None:
             raise ValueError("An uncapped response requires a streaming body writer.")
         try:

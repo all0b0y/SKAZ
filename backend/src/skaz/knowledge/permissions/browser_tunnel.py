@@ -1,7 +1,7 @@
 """Short-lived loopback CONNECT endpoint for one approved browser destination.
 
-Resolve once per session and connect only to checked public numeric addresses. The
-browser still performs TLS verification against the actual site. No interception
+Resolve once and pin numeric destinations. Approved web searches and their results
+may use VPN fake IPs. The browser verifies TLS for the original hostname. No interception
 of TLS, proxy credentials, external proxy, or forwarding to arbitrary hosts.
 """
 from __future__ import annotations
@@ -50,12 +50,13 @@ async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 class BrowserTunnel:
     """The owning request must keep the context open for the entire browser command."""
 
-    def __init__(self, host: str):
+    def __init__(self, host: str, *, allow_vpn_fake_ip: bool = False):
         host = host.lower()
         if (len(host) > 253 or not all(_LABEL.fullmatch(s) for s in host.split("."))
                 or not public_name(f"https://{host}")):
             raise ValueError("Expected a public DNS name.")
         self._host = host
+        self._allow_vpn_fake_ip = allow_vpn_fake_ip
         self.failure: BrowserFailure | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._deadline = 0.0
@@ -110,10 +111,10 @@ class BrowserTunnel:
                     return BrowserFailure.DNS
                 if not ips:
                     return BrowserFailure.DNS
-                # Report fake-IP answers separately. Never dial any address from a mixed reply.
+                # A VPN answer never makes a private address in the same response acceptable.
                 if any(not fake_ip(ip) and (not public_address(ip) or "%" in str(ip)) for ip in ips):
                     return BrowserFailure.PRIVATE
-                if any(fake_ip(ip) for ip in ips):
+                if not self._allow_vpn_fake_ip and any(fake_ip(ip) for ip in ips):
                     return BrowserFailure.VPN
                 self._addresses = tuple(dict.fromkeys(str(ip) for ip in ips))
         failure = BrowserFailure.UNREACHABLE

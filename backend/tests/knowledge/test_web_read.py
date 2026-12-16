@@ -331,10 +331,18 @@ async def test_everywhere_once_is_scoped_to_its_search_results(reader: ReaderEnv
     assert revoked.is_error and len(reader.requests) == 1
 
 
-@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "198.18.0.1", "::1"])
-async def test_private_dns_and_vpn_fake_ip_do_not_get_the_click_specific_exception(reader: ReaderEnv,
-                                                                                  address: str) -> None:
-    reader.addresses["papers.example.org"] = [address]
+async def test_vpn_fake_ip_preserves_approved_https_result_and_tls_name(reader: ReaderEnv) -> None:
+    reader.addresses["papers.example.org"] = ["198.19.2.3"]
+    _, result = await read_page(reader)
+    assert ARTICLE in payload(result)["text"]
+    request, = reader.requests
+    assert request.url.host == "198.19.2.3"
+    assert request.headers["host"] == request.extensions["sni_hostname"] == "papers.example.org"
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.1", "169.254.169.254", "::1"])
+async def test_private_dns_is_rejected_even_with_vpn(reader: ReaderEnv, address: str) -> None:
+    reader.addresses["papers.example.org"] = ["198.18.0.1", address]
     _, result = await read_page(reader)
     assert result.is_error and not reader.requests
 
