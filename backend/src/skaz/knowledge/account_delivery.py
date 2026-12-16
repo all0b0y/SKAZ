@@ -31,6 +31,12 @@ async def sync_agent(runtime: Runtime, agent: str, before: list[Delivery], after
         await sync_tool(runtime, agent, before, after)
 
 
+async def rehome_agents(runtime: Runtime, hermes: list[Delivery]) -> None:
+    from .agents.hermes_delivery import rehome_hermes
+
+    await rehome_hermes(runtime, hermes)
+
+
 async def external_accounts(runtime: Runtime) -> list[tuple[str, str]]:
     from .agents.hermes_delivery import hermes_external
     from .agents.tool_delivery import opencode_external

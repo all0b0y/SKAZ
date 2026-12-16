@@ -196,7 +196,8 @@ async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after:
 async def opencode_external(runtime: Runtime) -> list[str]:
     """Read only names from OpenCode's credential list, never credentials or key files."""
     engine = runtime.kb_agents.registry.engines.get("opencode")
-    if not isinstance(engine, OpenCodeEngine) or not (engine.data_home / "opencode").is_dir():
+    if not isinstance(engine, OpenCodeEngine) or (
+            engine.shared is None and not (engine.data_home / "opencode").is_dir()):
         return []
     try:
         names = await engine.stored_credentials(account_names=True)

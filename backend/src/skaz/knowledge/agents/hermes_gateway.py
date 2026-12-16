@@ -134,7 +134,7 @@ def gateway_command(command: str, home: Path) -> bool:
             profile = lowered[i + 1] if i + 1 < len(lowered) else None
         else:
             profile = None
-        if profile is not None and profile != "default":
+        if profile is not None and profile != (home.name if home.parent.name == "profiles" else "default"):
             return False
         named = tokens[i].partition("=")[2].strip("'\"")
         if token.startswith("hermes_home=") and not _same_home(named, home):

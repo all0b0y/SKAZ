@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
 
 from ..account_providers import PROVIDERS, Delivery, DeliveryError, first_local_model
+from ..install.system import run_capture
 from .hermes import HermesEngine, ensure_private_home
 from .hermes_launchers import install_root
 from .hermes_providers import SAFE_CREDENTIAL, Credential, parse_auth_list
@@ -37,7 +38,10 @@ def _stamp(home: Path) -> _Stamp:
             return None
         return st.st_ino, st.st_mtime_ns, st.st_size
 
-    return tuple(version(home / name) for name in ("auth.json", ".env", "config.yaml"))
+    files = [home / name for name in ("auth.json", ".env", "config.yaml")]
+    if home.parent.name == "profiles":
+        files.append(home.parents[1] / "auth.json")  # a profile reads the main profile's sign-ins too
+    return tuple(version(file) for file in files)
 
 
 def _provider(item: Delivery) -> str:
@@ -76,8 +80,10 @@ def _write(path: Path, data: bytes | None) -> None:
 
 def _prepare(engine: HermesEngine) -> None:
     """Use the private launcher, or borrow only the installed Python dependencies for a source CLI."""
-    home = ensure_private_home(engine.home, home=engine._user_home)
-    if (home != engine.agents_dir.resolve() / "hermes-home" or engine.agents_dir.is_symlink()
+    shared = engine.shared
+    home = shared.path if shared is not None else ensure_private_home(engine.home, home=engine._user_home)
+    if ((shared is None and home != engine.agents_dir.resolve() / "hermes-home")
+            or engine.agents_dir.is_symlink()
             or engine.policy_dir.is_symlink() or engine.account_routes.is_symlink()
             or any((home / name).is_symlink() for name in ("auth.json", ".env", "config.yaml"))):
         raise DeliveryError(_ERROR)
@@ -85,7 +91,7 @@ def _prepare(engine: HermesEngine) -> None:
     if not located:
         raise DeliveryError("Hermes is not installed.")
     engine.prepare()
-    if located.binary == engine.private_binary:
+    if shared is not None or located.binary == engine.private_binary:
         return
     user = engine._user_home or Path.home()
     root = install_root(located.binary, user)
@@ -240,6 +246,36 @@ async def _routes(runtime: Runtime, items: list[Delivery]) -> bytes | None:
     return json.dumps({"model": main, "fallback_providers": routes, "fallback_model": None}).encode()
 
 
+async def _of_user(engine: HermesEngine, provider: str, ident: str) -> bool:
+    """The sign-in belongs to the user's main Hermes profile; SKAZ's profile only reads it."""
+    shared, located = engine.shared, engine._locate("hermes")
+    if shared is None or located is None:
+        return False
+    env = {**engine.environment(located), "HERMES_HOME": str(shared.path.parents[1])}
+    del env["HERMES_MANAGED_DIR"]
+    result = await run_capture([str(located.binary), "-p", "default", "auth", "list", provider], env=env,
+                               cwd=shared.path, timeout=20)
+    if result.returncode:
+        raise DeliveryError(_ERROR)
+    return any(c.id == ident for pool in parse_auth_list(result.stdout) if pool.id == provider
+               for c in pool.credentials)
+
+
+async def rehome_hermes(runtime: Runtime, accounts: list[Delivery]) -> None:
+    """Hermes moved to the user's own installation (or back): give it the keys saved in SKAZ again."""
+    engine = runtime.kb_agents.registry.engines.get("hermes")
+    if not isinstance(engine, HermesEngine):
+        return
+    marker, home = engine.agents_dir / "hermes-keys-home", str(engine.home)
+    last = marker.read_text(encoding="utf-8") if marker.is_file() else str(engine.private_home)
+    if last == home:
+        return
+    if keys := _keys(accounts):
+        _prepare(engine)
+        await _change(engine, {}, keys)
+    _write(marker, home.encode())
+
+
 async def _logout(engine: HermesEngine, provider: str) -> None:
     rows = await _list(engine)
     matches = [c for name, c in rows if name == provider and c.auth_type == "oauth"]
@@ -247,6 +283,8 @@ async def _logout(engine: HermesEngine, provider: str) -> None:
         return
     if len(matches) != 1 or not SAFE_CREDENTIAL.fullmatch(matches[0].id):
         raise DeliveryError("Choose the sign-in to remove in Hermes.")
+    if await _of_user(engine, provider, matches[0].id):
+        return  # only SKAZ forgets it: the user's own Hermes stays signed in
     await _auth(engine, "remove", provider, matches[0].id)
     if any(name == provider and c.id == matches[0].id for name, c in await _list(engine)):
         raise DeliveryError("Hermes did not remove its sign-in.")

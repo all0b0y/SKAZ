@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 // An app launched from Finder/Dock inherits launchd's PATH (/usr/bin:/bin:…),
 // not the user's shell PATH, so tools installed in ~/.local/bin, Homebrew or
@@ -22,6 +24,19 @@ export function parseShellPath(stdout: string): string | null {
   const value = stdout.slice(start + MARKER.length, end).trim();
   if (!value || value.includes('\n') || !value.split(':').some((p) => p.startsWith('/'))) { return null; }
   return value;
+}
+
+let toolPath: Promise<string> | undefined;
+
+/** Where agents are looked for: the login shell's folders, then this process's own. Read once. */
+export function agentSearchPath(): Promise<string> {
+  toolPath ??= readLoginShellPath().then((shell) => {
+    // The usual install folders, for a shell that is too slow to answer.
+    const usual = ['.local/bin', '.opencode/bin', '.bun/bin'].map((dir) => join(homedir(), dir));
+    const dirs = [shell ?? '', process.env.PATH ?? ''].flatMap((value) => value.split(':')).filter(Boolean);
+    return [...new Set([...dirs, ...usual, '/opt/homebrew/bin', '/usr/local/bin'])].join(':');
+  });
+  return toolPath;
 }
 
 export function readLoginShellPath(

@@ -179,6 +179,7 @@ from .hermes_launchers import LauncherTampered, LauncherWatch, launcher_files, u
 from .history import seed_prompt
 from .mcp_access import MCP_SERVER_NAME, MCP_TOOL_PREFIX, NO_TOOL_ACCESS, McpAccessProvider, tool_name
 from .registry import FirstRun
+from .shared_logins import SharedLogin, shared_login
 from .transcript import render_prompt
 from .usage import hermes_usage
 
@@ -565,7 +566,7 @@ class HermesEngine:
                  disabled_fallbacks: Callable[[], tuple[str, ...]] | None = None) -> None:
         root = data_dir / "agents"
         self.agents_dir = root
-        self.home = ensure_private_home(root / "hermes-home", home=user_home)
+        self.private_home = ensure_private_home(root / "hermes-home", home=user_home)
         self.checked_marker = root / CHECKED_FILE
         self.history_file = root / HISTORY_FILE
         self.chat_sessions_file = root / CHAT_SESSIONS_FILE
@@ -597,6 +598,17 @@ class HermesEngine:
     @property
     def id(self) -> EngineId:
         return "hermes"
+
+    @property
+    def shared(self) -> SharedLogin | None:
+        """SKAZ's profile in the user's own Hermes, with the user's sign-ins."""
+        return shared_login(self.agents_dir, "hermes")
+
+    @property
+    def home(self) -> Path:
+        """``HERMES_HOME`` of every command: that profile, else SKAZ's own folder."""
+        shared = self.shared
+        return shared.path if shared is not None else self.private_home
 
     @property
     def sessions(self) -> SessionSupport:
@@ -633,7 +645,11 @@ class HermesEngine:
     # -- folder and environment ----------------------------------------------
 
     def _locate(self, name: str) -> Located | None:
-        """Use this profile's private installation first, in the same order as the desktop."""
+        """Use this profile's private installation first, in the same order as the desktop. With the
+        user's sign-ins, the user's own Hermes."""
+        shared = self.shared
+        if name == "hermes" and shared is not None:
+            return shared.located()
         binary = self.private_binary
         if (name == "hermes" and binary.is_file()
                 and binary.resolve().is_relative_to(binary.parents[1].resolve())):
@@ -657,7 +673,7 @@ class HermesEngine:
 
     def checked(self) -> bool:
         """The user's ``first_check`` passed (or an earlier SKAZ's ``prepare``); SKAZ may start Hermes."""
-        return (not self._gate or self.checked_marker.is_file()
+        return (not self._gate or self.checked_marker.is_file() or self.shared is not None
                 or (self.agents_dir / LEGACY_PREPARED_FILE).is_file())
 
     def first_run(self) -> FirstRun:
@@ -681,7 +697,9 @@ class HermesEngine:
 
     def environment(self, located: Located) -> dict[str, str]:
         env = base_env(located.path, self._user_home)
-        env["HERMES_HOME"] = str(ensure_private_home(self.home, home=self._user_home))
+        shared = self.shared
+        env["HERMES_HOME"] = str(shared.path if shared is not None
+                                 else ensure_private_home(self.private_home, home=self._user_home))
         env["HERMES_MANAGED_DIR"] = str(self.policy_dir)
         env["HERMES_RUNTIME_DIR"] = str(self.runtime_dir(located))
         return env

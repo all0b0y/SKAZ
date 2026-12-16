@@ -1,5 +1,7 @@
 import { invalidateSkazMcpGrants } from './bb/grants';
 import { codexHostHome, prepareAccountTools, stopOpenCodeService } from './bbAccountEnv';
+import { prepareSharedAgents } from './bbSharedLogins';
+import { agentSearchPath } from './shellPath';
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -43,6 +45,8 @@ interface BbRuntimeOptions {
   executable: string;
   runtimeRoot: string;
   env?: NodeJS.ProcessEnv;
+  /** The user's home folder: use the sign-ins of their own Hermes and OpenCode. Unset in test profiles. */
+  shareLoginsOf?: string;
   prepareGrants?: (dataDir: string, signal: AbortSignal) => Promise<void>;
 }
 
@@ -279,13 +283,17 @@ export class BbRuntime {
     signal.throwIfAborted();
     const baseUrl = `http://${LOOPBACK}:${server}`;
     const env = Object.fromEntries(Object.entries(this.options.env ?? process.env).filter(([key]) => INHERITED_ENV.has(key)));
-    const providerPath = bbProviderToolsPath(path.dirname(dataDir));
-    const tools = [providerPath, env.PATH || SYSTEM_PATH].join(path.delimiter);
-    const wrappers = await prepareAccountTools(path.dirname(dataDir), tools);
-    const codexHome = await codexHostHome(path.dirname(dataDir));
+    const profile = path.dirname(dataDir);
+    // An app opened from Finder has a short PATH. Agents are found by the login shell's PATH.
+    const userPath = (this.options.env ? env.PATH : await agentSearchPath()) || SYSTEM_PATH;
+    signal.throwIfAborted();
+    if (this.options.shareLoginsOf) { await prepareSharedAgents(profile, userPath, this.options.shareLoginsOf); }
+    const tools = [bbProviderToolsPath(profile), userPath].join(path.delimiter);
+    const wrappers = await prepareAccountTools(profile, tools);
+    const codexHome = await codexHostHome(profile);
     signal.throwIfAborted();
     // A private install can finish after startup. Only its account wrapper may expose it.
-    const searchPath = [wrappers, env.PATH || SYSTEM_PATH].join(path.delimiter);
+    const searchPath = [wrappers, userPath].join(path.delimiter);
     const child = spawn(executable, [launcher, '--data-dir', dataDir,
       '--server-bind-host', LOOPBACK, '--server-port', String(server), '--host-daemon-port', String(daemon),
       '--no-in-app-updates', '--bundled'], {

@@ -6,6 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { providerLoginEnv } from '../bbAccountEnv';
 import { bbProviderToolsPath } from '../bbRuntime';
+import { sharedAgents } from '../bbSharedLogins';
+import { agentSearchPath } from '../shellPath';
 import { commandFor, signedIn } from './deviceSignIn';
 import type { SignInTask } from './deviceSignIn';
 
@@ -74,8 +76,10 @@ export async function signInProcess(task:SignInTask,profile:string,cwd:string) {
   const {id,account,signal,manual,receive,finish}=task;
   if (!isAbsolute(cwd) || !isAbsolute(profile)) {throw new Error('Invalid setup directory.');}
   const [name,...args]=commandFor(id,account);
-  const dirs=[bbProviderToolsPath(profile),...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute)];
-  const file=await executable(name,dirs);
+  const dirs=[bbProviderToolsPath(profile),...(await agentSearchPath()).split(delimiter).filter(isAbsolute)];
+  const shared=sharedAgents(profile);
+  const own=id==='acp-hermes-agent' ? shared.hermes : id==='acp-opencode' ? shared.opencode : undefined;
+  const file=own?.binary ?? await executable(name,dirs);
   const env:Launch['env'] = {PATH:dirs.join(delimiter),TERM:'xterm-256color'};
   for (const [name,value] of Object.entries(providerLoginEnv(profile,id))) {
     if (typeof value === 'string') {env[name]=value;}

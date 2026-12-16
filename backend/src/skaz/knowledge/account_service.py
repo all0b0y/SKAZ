@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from ..native_io import disk_call, drain_on_cancel
-from .account_delivery import external_accounts, sync_agent
+from .account_delivery import external_accounts, rehome_agents, sync_agent
 from .account_models import (
     AGENTS,
     AccountAgent,
@@ -121,6 +121,14 @@ class AccountService:
 
     def _migrate(self) -> None:
         self.store.migrate({p.id: p.label for p in PROVIDERS.values() if p.kind == "key"})
+
+    async def _rehome(self, book: Book) -> None:
+        try:
+            values = await disk_call(self.runtime.secrets.stored_values)
+            await rehome_agents(self.runtime, _delivery(book, "hermes", values))
+        except Exception:
+            # The saved keys stay in SKAZ. The next account request tries again.
+            logging.getLogger(__name__).warning("Could not give Hermes the keys saved in SKAZ.")
 
     async def _external(self) -> list[KbAccount]:
         entries = dict.fromkeys(await external_accounts(self.runtime))
@@ -295,6 +303,7 @@ class AccountService:
         async with self.lock:
             await disk_call(self._migrate)
             before = await disk_call(self.store.read)
+            await self._rehome(before)
             # Exclude a managed login from both PUT validation and the post-logout snapshot.
             external = _visible_external(before, await self._external())
             if command is None:

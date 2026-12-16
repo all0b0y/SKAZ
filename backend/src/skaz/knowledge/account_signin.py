@@ -85,7 +85,8 @@ async def signin_state(runtime: Runtime, agent: AccountAgent, provider: str) -> 
             return await _codex(runtime)
         engine = runtime.kb_agents.registry.engines.get(agent)
         root = runtime.config.data_dir.resolve() / "agents"
-        if isinstance(engine, HermesEngine) and engine.home.resolve() == root / "hermes-home":
+        if isinstance(engine, HermesEngine) and (
+                engine.shared is not None or engine.home.resolve() == root / "hermes-home"):
             return await _hermes(engine, provider)
         if isinstance(engine, OpenCodeEngine) and engine.root.resolve() == root / "opencode":
             located = engine._locate("opencode")

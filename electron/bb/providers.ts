@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { createAgentLogins } from './agentLogins';
 import { prepareAccountTools } from '../bbAccountEnv';
 import { bbProviderToolsPath } from '../bbRuntime';
 import { createSignIns } from './deviceSignIn';
@@ -47,29 +48,32 @@ export interface BbProviderContext {
   projectId?: string;
 }
 
-function describe(id: BbProviderId, entry: ProviderCatalogEntry | undefined, state: ProviderState | undefined): BbProviderStatus {
+// BB reports an installed Hermes or OpenCode as ready. `signedIn` says whether it can answer.
+function describe(id: BbProviderId, entry: ProviderCatalogEntry | undefined, state: ProviderState | undefined,
+  signedIn: boolean): BbProviderStatus {
   const enabled = entry?.enabled === true && entry.pluginEnabled;
   const health = !entry?.available ? 'unknown' : state?.status ?? (id === 'codex' ? 'unknown' : 'not_detected');
   return {
-    id, enabled, health: health === 'ready' && id !== 'codex' ? 'detected' : health,
+    id, enabled, health: health === 'ready' && id !== 'codex' && !signedIn ? 'detected' : health,
     version: state?.installedVersion ?? null,
     canInstall: enabled && supportsPrivateProviderInstall() && (health === 'not_detected'
       || (health === 'not_installed' && (id !== 'codex' || state?.canInstall === true))),
     canUpdate: false,
     canSignIn: enabled && entry?.available === true && (health === 'unauthenticated' || health === 'expired'
-      || (id !== 'codex' && health === 'ready')),
+      || (id !== 'codex' && health === 'ready' && !signedIn)),
   };
 }
 
-async function resolveStatus(context: BbProviderContext, providerId?: BbProviderId) {
+async function resolveStatus(context: BbProviderContext, logins: ReturnType<typeof createAgentLogins>, providerId?: BbProviderId) {
   const ids = providerId ? [providerId] : BB_PROVIDER_IDS;
-  const [entries, replies] = await Promise.all([
+  const [entries, replies, signedIn] = await Promise.all([
     context.client.providers.catalog(),
     Promise.all(ids.map((id) => context.client.system.providerStates({ hostId: context.hostId, providerId: id }))),
+    Promise.all(ids.map((id) => id === 'codex' ? undefined : logins.check(id))),
   ]);
   return ids.map((id, index) => {
     const state = replies[index]?.providers.find((row) => row.providerId === id);
-    return { status: describe(id, entries.find((entry) => entry.id === id), state), state };
+    return { status: describe(id, entries.find((entry) => entry.id === id), state, signedIn[index] === true), state };
   });
 }
 
@@ -77,7 +81,7 @@ function detectedInstallation(status: BbProviderStatus) {
   if (status.id === 'codex') {
     return status.version === CODEX_VERSION && (status.health === 'ready' || status.health === 'unauthenticated' || status.health === 'expired');
   }
-  return status.health === 'detected' && (status.id !== 'acp-opencode' || status.version === OPEN_CODE_VERSION);
+  return (status.health === 'detected' || status.health === 'ready') && (status.id !== 'acp-opencode' || status.version === OPEN_CODE_VERSION);
 }
 
 export function createBbProviders(options: {
@@ -85,8 +89,10 @@ export function createBbProviders(options: {
   terminalCwd: string;
   profileDirectory: string;
 }) {
+  const logins = createAgentLogins(options.profileDirectory);
   const signIns = createSignIns(task => {
-    void signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false));
+    void signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false))
+      .finally(() => { if (task.id !== 'codex') { logins.forget(task.id); } });
   });
   const shutdown = new AbortController();
   const opening = new Map<BbProviderId,symbol>();
@@ -96,7 +102,7 @@ export function createBbProviders(options: {
   async function startPrivateInstall(context: BbProviderContext, id: BbProviderId): Promise<BbProviderInstallState> {
     const previous = privateStates.get(id);
     if (privateInstalls.has(id) || previous === 'restart_required') { return { status: previous ?? 'running' }; }
-    const [row] = await resolveStatus(context, id);
+    const [row] = await resolveStatus(context, logins, id);
     if (privateInstalls.has(id)) { return { status: privateStates.get(id) ?? 'running' }; }
     if (!row?.status.canInstall) { throw new Error('A private provider installation is unavailable.'); }
     privateStates.set(id, 'running');
@@ -108,7 +114,7 @@ export function createBbProviders(options: {
         published = true;
         await prepareAccountTools(options.profileDirectory, bbProviderToolsPath(options.profileDirectory), id);
         for (let attempt = 0; attempt < 3; attempt += 1) {
-          const [current] = await resolveStatus(context, id);
+          const [current] = await resolveStatus(context, logins, id);
           if (current && detectedInstallation(current.status)) {
             privateStates.set(id, 'completed');
             return;
@@ -129,7 +135,7 @@ export function createBbProviders(options: {
   }
 
   async function providerStatuses(context: BbProviderContext, id?: BbProviderId) {
-    const rows = await resolveStatus(context, id);
+    const rows = await resolveStatus(context, logins, id);
     return rows.map(({ status }) => {
       if (privateStates.get(status.id) === 'restart_required') {
         if (detectedInstallation(status)) { privateStates.set(status.id, 'completed'); }

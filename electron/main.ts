@@ -106,6 +106,7 @@ const bb = new BbRuntime({
   dataDir: path.join(app.getPath('userData'), 'bb'),
   executable: process.execPath,
   runtimeRoot: app.isPackaged ? path.join(process.resourcesPath, 'bb-runtime') : path.join(REPO_ROOT, '.runtime', 'bb'),
+  shareLoginsOf: smokePath ? undefined : app.getPath('home'),
   prepareGrants: (dataDir, signal) => bbFeatures?.prepareRuntimeGrants(dataDir, signal,
     () => manager.getStatus().phase === 'ready' ? (manager.getHandle() ?? undefined) : undefined) ?? Promise.resolve(),
 });
@@ -138,7 +139,13 @@ const bbBootstrap = new BbBootstrap({
   onStatus: status => {
     if (status.phase==='ready') {mainWindow?.webContents.send(CHANNELS.paperSession);}
   },
-  startRuntime: () => bb.start(),
+  startRuntime: async () => {
+    const handle = await bb.start();
+    // Hermes can have moved to the user's own installation just now. Reading the accounts gives it
+    // the keys saved in SKAZ.
+    void bbBackend.request('GET', '/kb/accounts').catch(() => undefined);
+    return handle;
+  },
   currentRuntime: () => bb.getHandle(),
   readLibrary: async (signal) => manager.getHandle() ? bbBackend.request('GET', '/kb/library', undefined, signal) : undefined,
   documentsPath: app.getPath('documents'),

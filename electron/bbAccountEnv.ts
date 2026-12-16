@@ -6,6 +6,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { record } from './bb/capabilityValues';
 import { hasErrorCode } from './bbRuntimePolicy';
 import { openCodeEnv, prepareOpenCodeService } from './bbOpenCodeService';
+import { sharedAgents } from './bbSharedLogins';
 export { stopOpenCodeService } from './bbOpenCodeService';
 
 type Agent = 'codex' | 'acp-hermes-agent' | 'acp-opencode';
@@ -17,7 +18,7 @@ export function providerLoginEnv(profile:string, id:Agent): NodeJS.ProcessEnv {
   switch (id) {
     case 'codex': return { CODEX_HOME:join(data,'codex','account','profile') };
     case 'acp-hermes-agent': return {
-      HERMES_HOME:join(data,'agents','hermes-home'),
+      HERMES_HOME:sharedAgents(profile).hermes?.path ?? join(data,'agents','hermes-home'),
       HERMES_MANAGED_DIR:join(data,'agents','hermes-policy'),
     };
     case 'acp-opencode': return openCodeEnv(profile);
@@ -123,10 +124,13 @@ export async function prepareAccountTools(profile:string, searchPath:string, onl
   if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
     throw new Error('The agent launcher directory is not private.');
   }
+  const shared = sharedAgents(profile);
+  const own = {'acp-hermes-agent':shared.hermes, 'acp-opencode':shared.opencode, codex:undefined};
   for (const [name,id] of Object.entries(agents)) {
     if (only && only !== id) {continue;}
     const target = join(wrappers,name);
-    const binary = await findTool(searchPath,name,wrappers);
+    // With the user's data, run the user's own version of the program.
+    const binary = own[id] ? await findTool(dirname(own[id].binary),name,wrappers) : await findTool(searchPath,name,wrappers);
     if (!binary) {await rm(target,{force:true}); continue;}
     let ready = true;
     if (id === 'acp-opencode') {

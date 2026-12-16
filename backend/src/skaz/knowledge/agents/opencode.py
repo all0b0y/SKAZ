@@ -141,6 +141,7 @@ from .engine import (
 )
 from .history import seed_prompt
 from .mcp_access import MCP_SERVER_NAME, NO_TOOL_ACCESS, McpAccessProvider
+from .shared_logins import SharedLogin, shared_login
 from .transcript import render_prompt
 from .usage import opencode_usage
 
@@ -216,7 +217,7 @@ OPENCODE_FLAGS: dict[str, str] = {
 }
 #: Shown in the Terminal window SKAZ opens (the values SKAZ sets; nothing secret).
 SHOWN_ENV = ("PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-             "XDG_STATE_HOME", *OPENCODE_FLAGS, "OPENCODE_PERMISSION")
+             "XDG_STATE_HOME", "OPENCODE_DB", *OPENCODE_FLAGS, "OPENCODE_PERMISSION")
 HISTORY_FILE = "opencode-sessions.json"
 #: The start-up sweep leaves a kept session changed within this many seconds (it may be starting).
 SWEEP_MIN_AGE_S = 600.0
@@ -593,6 +594,7 @@ class OpenCodeEngine:
         self.home = self.root / "home"
         self.config_home = self.root / "config"
         self.data_home = self.root / "data"
+        self.agents_dir = data_dir / "agents"
         self.cache_home = self.root / "cache"
         self.state_home = self.root / "state"
         self.tmp = self.root / "tmp"
@@ -604,7 +606,7 @@ class OpenCodeEngine:
         self.history_file = self.root / HISTORY_FILE
         self.mcp = mcp
         self._refuse_route = refuse_route
-        self._locate: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
+        self._fallback_locator: LocateFn = locate_cli or (lambda name: locate_opencode(name, home=user_home))
         self._launcher = launcher or TerminalLauncher(data_dir / "agents" / "launch")
         self._start_timeout = start_timeout_s
         self._status_timeout = status_timeout_s
@@ -699,6 +701,15 @@ class OpenCodeEngine:
 
     # -- folder and environment ----------------------------------------------
 
+    @property
+    def shared(self) -> SharedLogin | None:
+        """The user's own OpenCode: its database holds the user's sign-ins and SKAZ's conversations."""
+        return shared_login(self.agents_dir, "opencode")
+
+    def _locate(self, name: str) -> Located | None:
+        shared = self.shared
+        return shared.located() if name == "opencode" and shared is not None else self._fallback_locator(name)
+
     def _managed_providers(self) -> dict[str, Any]:
         # Only provider overrides belong in the pinned policy. OPENCODE_CONFIG is reserved
         # for per-run instructions and MCP access, including when resuming a session.
@@ -734,6 +745,9 @@ class OpenCodeEngine:
         env["XDG_DATA_HOME"] = str(self.data_home)
         env["XDG_CACHE_HOME"] = str(self.cache_home)
         env["XDG_STATE_HOME"] = str(self.state_home)
+        shared = self.shared
+        if shared is not None:
+            env["OPENCODE_DB"] = str(shared.path)
         env.update(OPENCODE_FLAGS)
         # Applied after every config file (``config.ts``: ``OPENCODE_PERMISSION`` merged last).
         env["OPENCODE_PERMISSION"] = json.dumps(DENY_ALL)
@@ -915,6 +929,8 @@ class OpenCodeEngine:
         return terminal_progress(self._launcher, SIGN_IN_NAME)
 
     async def logout_provider(self, provider: str) -> None:
+        if self.shared is not None:
+            return  # only SKAZ forgets it: the user's own OpenCode stays signed in
         located = self._locate("opencode")
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)

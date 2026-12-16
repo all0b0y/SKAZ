@@ -240,3 +240,15 @@ async def test_config_write_failure_does_not_remove_or_add_any_key(
         with pytest.raises(DeliveryError):
             await sync_hermes(runtime, [account], after)
         assert _current(home) == [(0, _hash(account))]
+
+
+async def test_a_new_hermes_folder_gets_the_saved_keys_once(tmp_path: Path) -> None:
+    runtime, home = _fixture(tmp_path)
+    account = _account("first")
+    engine = runtime.kb_agents.registry.engines["hermes"]
+    (engine.agents_dir / "hermes-keys-home").write_text("/the/folder/before")
+    await hermes_delivery.rehome_hermes(runtime, [account])
+    assert _current(home) == [(0, _hash(account))]
+    (home / "pool.json").write_text("[]")
+    await hermes_delivery.rehome_hermes(runtime, [account])
+    assert not _current(home)  # the same folder: nothing to repeat

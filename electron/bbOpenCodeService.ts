@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { record } from './bb/capabilityValues';
 import { hasErrorCode, privateBbText } from './bbRuntimePolicy';
+import { sharedAgents } from './bbSharedLogins';
+import { agentSearchPath } from './shellPath';
 
 const run = promisify(execFile);
 const host = '127.0.0.1';
@@ -12,7 +14,10 @@ const defaultPort = 49_374;
 
 export function openCodeEnv(profile: string) {
   const root = join(profile, 'data', 'agents', 'opencode');
+  const shared = sharedAgents(profile).opencode;
   return {
+    // Logins and chats live in this database. Everything below stays SKAZ's own.
+    ...shared && { OPENCODE_DB: shared.path },
     HOME: join(root, 'home'), XDG_CONFIG_HOME: join(root, 'bb-config'),
     XDG_CACHE_HOME: join(root, 'cache'), XDG_DATA_HOME: join(root, 'data'),
     XDG_STATE_HOME: join(root, 'state'), OPENCODE_CONFIG: join(root, 'accounts.json'),
@@ -50,9 +55,9 @@ async function ownsService(env: Environment, port: number) {
   }
 }
 
-function service(binary: string, env: Environment, ...args: Array<string>) {
+async function service(binary: string, env: Environment, ...args: Array<string>) {
   return run(binary, ['service', ...args], {
-    cwd: env.HOME, env: { PATH: process.env.PATH, ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 5000,
+    cwd: env.HOME, env: { PATH: await agentSearchPath(), ...env, OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 5000,
   });
 }
 
