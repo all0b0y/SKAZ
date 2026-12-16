@@ -45,6 +45,13 @@ function GraphScreen({ libraryId, initialPage, indexing }: Scope) {
   const places = useRef<Places>()
   const selected = useRef(initialPage ?? null)
 
+  // The Undo action in a chat toast survives navigation to this screen.
+  useEffect(() => {
+    const changed = () => retry(n => n + 1)
+    window.addEventListener('paper:wiki-changed', changed)
+    return () => window.removeEventListener('paper:wiki-changed', changed)
+  }, [])
+
   // Revalidate the transport's ETag on each opening, including a warm layout.
   useEffect(() => {
     let live = true

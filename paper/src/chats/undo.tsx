@@ -1,0 +1,88 @@
+import { useEffect, useRef, useState } from 'react'
+import { invalidate, report, toast } from '../core'
+import type { BbProductInteraction } from '../types'
+import { capability } from './model'
+import type { Turn } from './model'
+
+// Only an exact permission ID links a product record to an answer. BB may
+// provide just the chat's product list. Keep those in the existing last trace.
+export function productsByTurn(turns: ReadonlyArray<Turn>, product: ReadonlyArray<BbProductInteraction>) {
+  const byTurn = new Map<string, Array<BbProductInteraction>>()
+  const latest = turns.at(-1)
+  if (!latest || !product.length) {return byTurn}
+  const owners = new Map<string, string>()
+  for (const turn of turns) {
+    for (const answer of turn.answers) {
+      for (const part of answer.parts) {
+        if (part.type === 'permission') {owners.set(part.id, turn.id)}
+      }
+    }
+  }
+  for (const item of product) {
+    const anchor = item.status !== 'pending' && (item.kind === 'wiki_edit' || item.kind === 'me_edit')
+      ? owners.get(item.id) : undefined
+    const id = anchor ?? latest.id
+    const rows = byTurn.get(id)
+    if (rows) {rows.push(item)}
+    else {byTurn.set(id, [item])}
+  }
+  return byTurn
+}
+
+export function canUndo(item: BbProductInteraction) {
+  return (item.kind === 'wiki_edit' || item.kind === 'me_edit') &&
+    item.status === 'allowed' && item.effect === 'applied' && item.undoable
+}
+
+export function changeLabel(item: BbProductInteraction) {
+  if (item.kind === 'me_edit') {return 'Me updated'}
+  return item.wiki ? { create: 'Page created', edit: 'Page changed', rename: 'Page renamed', delete: 'Page deleted' }[item.wiki.action]
+    : 'Page changed'
+}
+
+function refreshChange(item: BbProductInteraction) {
+  // Graph cards and connections are cached under wiki: too.
+  if (item.kind === 'me_edit') {invalidate('settings:me'); return}
+  invalidate('wiki')
+  window.dispatchEvent(new Event('paper:wiki-changed'))
+}
+
+// The toast and history can both be visible while an undo is in flight.
+const pending = new Set<string>()
+async function undo(chatId: string, item: BbProductInteraction) {
+  const key = chatId + ':' + item.id
+  if (pending.has(key)) {return}
+  pending.add(key)
+  try {
+    const reply = await capability({ op: 'product.undo', chatId, interactionId: item.id })
+    if (reply.kind !== 'ok') {throw new Error('Couldn’t undo this change.')}
+    invalidate('chats')
+    refreshChange(item)
+    toast('Undone', 'ok')
+  } catch (error) {report(error)} finally {pending.delete(key)}
+}
+
+export function UndoButton({ chatId, item }: { chatId: string; item: BbProductInteraction }) {
+  const [busy, setBusy] = useState(false)
+  return <button type="button" className="btn ghost sm" disabled={busy} onClick={() => {
+    setBusy(true)
+    void undo(chatId, item).finally(() => setBusy(false))
+  }}>Undo</button>
+}
+
+export function useChangeNotice(chatId: string | undefined, product: ReadonlyArray<BbProductInteraction> | undefined) {
+  const previous = useRef<{ chatId: string; applied: Set<string> }>()
+  useEffect(() => {
+    if (!chatId || !product) {previous.current = undefined; return}
+    const prior = previous.current
+    const applied = product.filter(canUndo)
+    previous.current = { chatId, applied: new Set(applied.map(item => item.id)) }
+    // First read includes the history from previous sessions. Only announce
+    // newly applied effects, never the earlier permission decision.
+    if (prior?.chatId !== chatId) {return}
+    const changes = applied.filter(item => !prior.applied.has(item.id))
+    for (const item of changes) {refreshChange(item)}
+    const latest = changes[0]
+    if (latest) {toast(changeLabel(latest), 'ok', { label: 'Undo', onClick: () => undo(chatId, latest) })}
+  }, [chatId, product])
+}

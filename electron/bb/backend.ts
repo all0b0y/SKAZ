@@ -1,6 +1,6 @@
 // Trusted Electron main client for SKAZ-owned state and grants. This is never exposed over preload.
 import type { Agent } from 'node:http';
-import { record } from './capabilityValues';
+import { record, text } from './capabilityValues';
 import { localAgent, requestLocal } from './localHttp';
 import type { BackendManager } from '../backend';
 
@@ -9,7 +9,7 @@ const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const PRODUCT_CHANGES = /^\/kb\/internal\/bb\/product\/[a-zA-Z0-9_-]{1,128}\/changes\?after=[0-9]{1,16}$/u;
 
 export class BbBackendError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly undoMessage?: string) {
     super(`SKAZ backend request failed (HTTP ${status}).`);
   }
 }
@@ -89,7 +89,12 @@ export function createBbBackend(manager: Pick<BackendManager, 'getHandle'>): BbB
               if (!success) {
                 const responseBody = record(data);
                 const code = record(responseBody?.detail)?.error_code ?? responseBody?.error_code ?? responseBody?.detail;
-                reject(new BbBackendError(status, typeof code === 'string' && /^BB_[A-Z_]{1,64}$/u.test(code) ? code : undefined));
+                // ChatRoute exposes a user-facing refusal for Undo. Keep all other internal details private.
+                const refusal = method === 'POST' && path.startsWith('/kb/internal/bb/product/')
+                  && path.endsWith('/undo') && (status === 409 || status === 404)
+                  ? text(responseBody?.detail, 1024) : null;
+                reject(new BbBackendError(status, typeof code === 'string' && /^BB_[A-Z_]{1,64}$/u.test(code) ? code : undefined,
+                  refusal ?? undefined));
               } else {
                 // The authenticated Python route owns its response schema. Callers check security-sensitive IDs and grants.
                 // oxlint-disable-next-line typescript/no-unsafe-type-assertion

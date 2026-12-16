@@ -6,6 +6,7 @@ import type { BbChatMessage } from '../types'
 import { replaceEditedTab } from './catalog'
 import { Queue, Selection, WebGrant } from './controls'
 import { needsAnswer, useDecisions } from './decisions'
+import { productsByTurn } from './undo'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { editedInput, editNotice, inputForCopy } from './edit'
 import { FindBar, useHistory } from './history'
@@ -57,6 +58,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   }, [setFollowing, onSend])
   const turns = useMemo(() => asTurns(history.messages), [history.messages])
   const { decisions, questions, error } = useDecisions(conversation.source === 'bb' ? chat.id : undefined)
+  const products = useMemo(() => productsByTurn(turns, decisions.product), [turns, decisions.product])
   const waiting = needsAnswer(decisions)
   const answering = writable && (chat.state === 'answering' || !!chat.waiting_for_user || waiting)
   const papers = useChatPapers(chat.id, turns, decisions?.product.some(item =>
@@ -195,6 +197,8 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             </header>}
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
+          const product = products.get(turn.id)
+          const hasDecisions = latest || product || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId))
           return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
@@ -203,7 +207,7 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
             questions={questions.get(turn.answers.at(-1)?.id ?? '')}
             followUp={latest && writable && !locked && !edit ? followUp : undefined}
             sendMessage={latest && writable ? sendMessage : undefined}
-            decisions={latest || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId)) ? decisions : undefined}
+            decisions={hasDecisions ? { ...decisions, product: product ?? [] } : undefined}
             edit={latest && writable && !locked ? editLast : undefined}
             retry={latest && writable && !locked && (turn.question || retryMessageId) ? () => void retry() : undefined} />
         })}

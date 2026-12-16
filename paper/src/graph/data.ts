@@ -16,6 +16,9 @@ window.addEventListener('paper:library-changed', event => {
   if (!('detail' in event) || event.detail !== library?.id) {library = undefined}
 })
 
+// A read started before an edit cannot satisfy a refresh after that edit.
+window.addEventListener('paper:wiki-changed', () => {library = undefined})
+
 const kinds = new Set<KbGraphNode['kind']>(['concept', 'note', 'analysis', 'folder'])
 const invalid = () => new Error('The graph data could not be read.')
 

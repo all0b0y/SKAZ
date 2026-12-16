@@ -11,6 +11,7 @@ import { useClockTick, useStepLabel, useWorkStatus } from './activity'
 import type { BbChatMessage, BbChatSnapshot, KbMessagePart } from '../types'
 import { Answer, AnswerSources, WebLinks } from './answer'
 import { Requests } from './decisions';
+import { canUndo, changeLabel, UndoButton } from './undo'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
 import type { PaperQuestion } from '../../../electron/paperContract'
@@ -55,7 +56,7 @@ function LiveLine({ step, agent, sending, started, status }: {
 }
 
 type Step = { icon: string; label: string; state: 'run' | 'ok' | 'error' | 'stopped'; tag?: string; note?: string; id?: string | null;
-  ms?: number | null; command?: string; open?: () => void; search?: boolean }
+  ms?: number | null; command?: string; open?: () => void; search?: boolean; recordId?: string; action?: ReactNode }
 
 function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
   const rows: Array<Step> = []
@@ -73,7 +74,8 @@ function stepsFor(parts: Array<KbMessagePart>, live: boolean): Array<Step> {
     } else if (part.type === 'permission' || part.type === 'web_search') {
       rows.push({ icon: part.type === 'web_search' ? 'globe' : 'file-pen', label: part.type === 'web_search' ? part.query : part.title,
         state: part.type === 'web_search' && part.execution === 'error' ? 'error' : 'ok',
-        ms: part.type === 'web_search' ? part.duration_ms : null, tag: part.status })
+        ms: part.type === 'web_search' ? part.duration_ms : null, tag: part.status,
+        recordId: part.type === 'permission' ? part.id : undefined })
     }
   }
   return rows
@@ -120,7 +122,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
     {children}
     <div className="th__fold"><div>
       {open && !live && plan && <PlanHistory plan={plan} />}
-      {open && !!steps.length && <ol className="calls">{steps.map((step, index) => <Fragment key={index}>
+      {open && !!steps.length && <ol className="calls">{steps.map((step, index) => <Fragment key={step.recordId ?? index}>
       <li className="call" data-state={step.state}>
         <span className="call__ic"><Icon name={step.icon} /></span>
         <span className="call__lb">{step.open ? <button type="button" onClick={step.open}>{step.label}</button> : step.label}
@@ -129,7 +131,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
           </span>}
           {step.note && <span className="call__note">{step.note}</span>}
         </span>
-        <span className="call__t">{typeof step.ms === 'number' && duration(step.ms)}</span>
+        <span className="call__t">{step.action ?? (typeof step.ms === 'number' && duration(step.ms))}</span>
       </li>
       {step.command && step.state !== 'run' && <li className="call-sub"><code>$ {step.command}</code></li>}
     </Fragment>)}</ol>}</div></div>
@@ -193,11 +195,18 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
       steps.push({ icon: 'wrench', label: part.reason ?? part.subject, command: part.subject === 'command' ? part.detail ?? undefined : undefined,
         state: 'ok', tag: TAGS[decision === 'allow_once' ? 'once' : 'deny'][0] })
     }
-    if (last) {for (const item of decisions.product) {
+    for (const item of decisions.product) {
       if (item.status === 'pending') {continue}
-      steps.push({ icon: item.kind === 'web_search' ? 'globe' : 'file-pen', label: item.title,
-        state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status })
-    }}
+      const index = steps.findIndex(step => step.recordId === item.id)
+      if (!last && index < 0) {continue}
+      const change = canUndo(item) || item.status === 'undone'
+      const row: Step = { recordId: item.id, icon: item.kind === 'web_search' ? 'globe' : 'file-pen',
+        label: change ? changeLabel(item) + ' · ' + item.title : item.title,
+        state: item.effect === 'failed' ? 'error' : 'ok', tag: item.status === 'undone' ? 'Undone' : item.status,
+        action: writable && canUndo(item) ? <UndoButton chatId={chatId} item={item} /> : undefined }
+      if (index < 0) {steps.push(row)}
+      else {steps[index] = row}
+    }
   }
   // A later turn may have no plan or a different one. The answer owns its historical copy.
   const tracePlan = live ? plan : turn.answers.find(row => row.bbAssistant?.plan)?.bbAssistant?.plan

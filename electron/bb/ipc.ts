@@ -9,6 +9,7 @@ import { isBbChatRequest } from './chatPolicy';
 import { isBbProviderRequest } from '../../frontend/src/api/bbProviders';
 import { parseBbCapabilityRequest } from './interactions';
 import { CHANNELS } from '../channels';
+import { BbBackendError } from './backend';
 import { isTrustedFrame } from '../ipcSender';
 
 interface BbServices {
@@ -60,6 +61,12 @@ export function registerBbIpc(expectedId: () => number | null, services: BbServi
     checkFrame(event);
     const parsed = parseBbCapabilityRequest(request);
     if (!parsed) { throw new Error('Invalid chat action.'); }
-    return services.capability(parsed);
+    return services.capability(parsed).catch((error: unknown) => {
+      // Do not send an expected refusal through Electron's exception logger.
+      if (parsed.op === 'product.undo' && error instanceof BbBackendError && error.undoMessage) {
+        return { undoMessage: error.undoMessage };
+      }
+      throw error;
+    });
   });
 }

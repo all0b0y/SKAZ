@@ -86,6 +86,24 @@ describe('the private BB backend channel', () => {
     expect(seen).toEqual(['/kb/internal/bb/activate', '/kb/library']);
   });
 
+  it('only exposes the public refusal text of an Undo, not internal errors or unrelated details', async () => {
+    const reason = "“Seminar” changed after the agent's change, so SKAZ can't undo it any more.";
+    const server = createServer((req, res) => {
+      res.writeHead(req.url?.includes('/error/') ? 500 : 409)
+        .end(JSON.stringify({ detail: reason, code: 'CHANGED', private: 'not-for-renderer' }));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const address = server.address();
+    if (!address || typeof address === 'string') { throw new Error('Missing test TCP address.'); }
+    const client = createBbBackend({ getHandle: () => ({ port: address.port, token: 'test-only' }) });
+    const product = '/kb/internal/bb/product/chat/';
+    await expect(client.request('POST', product + 'page/undo')).rejects.toMatchObject({ status: 409, undoMessage: reason });
+    await expect(client.request('POST', product + 'page/decide')).rejects.not.toHaveProperty('undoMessage', reason);
+    await expect(client.request('POST', product + 'error/undo')).rejects.not.toHaveProperty('undoMessage', reason);
+    await expect(client.request('GET', '/kb/internal/bb/product/undo')).rejects.not.toHaveProperty('undoMessage', reason);
+  });
+
   it('reuses the backend socket until the active runtime changes', async () => {
     const server = createServer((_req, res) => { res.end('{}'); });
     servers.push(server);

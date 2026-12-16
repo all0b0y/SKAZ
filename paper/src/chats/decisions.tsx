@@ -6,6 +6,7 @@ import type {
   BbCapabilityRequest, BbCapabilityResponse, BbNativeAnswer, BbNativeInteraction, BbProductInteraction, BbResolvedApproval,
 } from '../types'
 import { capability } from './model'
+import { useChangeNotice } from './undo'
 import { WikiChange, wikiTitle, wikiVerb } from './WikiChange'
 import type { FollowUp } from './question'
 
@@ -44,6 +45,7 @@ export function useDecisions(chatId: string | undefined) {
     if (reply.kind !== 'product') {throw new Error('Can’t read chat permissions.')}
     return reply
   })
+  useChangeNotice(chatId, product.data?.interactions)
   const questions = useMemo(() => {
     const byMessage = new Map<string, Array<PaperQuestion>>()
     for (const q of native.data?.questions ?? []) {

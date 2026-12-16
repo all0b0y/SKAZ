@@ -1,0 +1,38 @@
+import { act, render, renderHook, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { useChangeNotice } from '../chats/undo'
+import { toast } from '../core'
+import { api } from '../shared/network'
+import type { BbProductInteraction } from '../types'
+import Graph from './index'
+
+vi.mock('../core', () => ({
+  Icon: () => null, toast: vi.fn(), invalidate: vi.fn(), useLook: () => ({}), useRoute: () => ({ p: {} }),
+  useData: () => ({ data: { library_id: 'library' } }),
+}))
+vi.mock('../shared/network', () => ({ api: { request: vi.fn() } }))
+vi.mock('../chats/model', () => ({ capability: async () => ({ kind: 'ok' }) }))
+vi.mock('./FolderPicker', () => ({ FolderPicker: () => null }))
+vi.mock('./places', () => ({ loadPlaces: async () => new Map() }))
+vi.mock('./graphView', () => ({ graphView: () => ({ dispose: vi.fn() }) }))
+
+it('refreshes the open graph when the chat’s Undo toast is clicked after navigation', async () => {
+  const item: BbProductInteraction = {
+    id: 'page-change', kind: 'wiki_edit', status: 'allowed', effect: 'applied',
+    title: 'Seminar', detail: null, undoable: true, decisions: [],
+  }
+  const initialProps: Array<BbProductInteraction> = []
+  const notice = renderHook((items: Array<BbProductInteraction>) => useChangeNotice('chat', items), { initialProps })
+  notice.rerender([item])
+  notice.unmount()
+  const data = {
+    ids: ['a', 'b', 'c'], titles: ['A', 'B', 'C'], kinds: ['concept', 'note', 'analysis'],
+    folders: [[], [], []], hubs: [false, false, false], edges: [[0, 1], [2, 1]],
+  }
+  vi.mocked(api.request).mockResolvedValueOnce({ ok: true, status: 200, data: { ...data, edges: [] } })
+    .mockResolvedValueOnce({ ok: true, status: 200, data })
+  render(<Graph />)
+  await screen.findByLabelText(/Graph of 3 pages and 0 links/)
+  await act(async () => { await vi.mocked(toast).mock.calls[0]?.[2]?.onClick() })
+  expect(await screen.findByLabelText(/Graph of 3 pages and 2 links/)).toBeTruthy()
+})

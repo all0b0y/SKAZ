@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { CHANNELS } from './channels';
+import type { BbCapabilityRequest, BbCapabilityResponse } from '../frontend/src/api/bbCapabilities';
 import type { PaperChatListener, PaperDesktop } from './paperContract';
 import { createPreloadIntakeBoundary } from './nativeIntake041/preloadBoundary';
 import { systemAudioSupported } from './systemAudio';
@@ -28,7 +29,7 @@ type InvokeMethods = {
   [CHANNELS.bbStatus]: BridgeApi['bbStatus'];
   [CHANNELS.bbChat]: BridgeApi['bbChat'];
   [CHANNELS.bbProvider]: BridgeApi['bbProvider'];
-  [CHANNELS.bbCapability]: BridgeApi['bbCapability'];
+  [CHANNELS.bbCapability]: (request: BbCapabilityRequest) => Promise<BbCapabilityResponse | { undoMessage: string }>;
   [CHANNELS.share]: BridgeApi['share'];
   [CHANNELS.nativeOpen]: BridgeApi['openNative'];
   [CHANNELS.nativeAudio]: BridgeApi['sendNativeAudio'];
@@ -107,7 +108,11 @@ const api: BridgeApi = {
   bbStatus: () => invoke(CHANNELS.bbStatus),
   bbChat: (request) => invoke(CHANNELS.bbChat, request),
   bbProvider: (request) => invoke(CHANNELS.bbProvider, request),
-  bbCapability: (request) => invoke(CHANNELS.bbCapability, request),
+  bbCapability: async (request) => {
+    const result = await invoke(CHANNELS.bbCapability, request);
+    if ('undoMessage' in result) {throw new Error(result.undoMessage);}
+    return result;
+  },
   share: (item) => invoke(CHANNELS.share, item.kind === 'text'
     ? { kind: 'text', text: item.text } : { kind: item.kind, id: item.id }),
   openNative: (sessionId, sampleRate) => invoke(CHANNELS.nativeOpen, sessionId, sampleRate),
