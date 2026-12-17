@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { bbActivity } from './activity';
 import { createProductBbBackground } from './background';
 import type { BbBackend } from './backend';
 import type { BbBootstrap } from './bootstrap';
@@ -12,6 +13,8 @@ import { createProductBbChatService } from './chatProduct';
 import { registerBbIpc } from './ipc';
 import { createProductBbCapabilities } from './productCapabilities';
 import { createBbProviders } from './providers';
+
+const READY_BUDGET_MS = 20_000;
 
 interface FeatureOptions {
   warn?: (message: string) => void;
@@ -35,7 +38,18 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
   const events = createBbChatWatch(bootstrap, backend, invalidate);
   const deletion = createBbArchivedDeletion(bootstrap, backend);
   const changing = new Set<string>();
+  const unbusy = [
+    bbActivity.addBusy(() => changing.size > 0 || chats.busy() || providers.busy()),
+    bbActivity.addBusy(async () => {
+      const session = bootstrap.getSession();
+      if (!session) { return false; }
+      const page = await session.client.threads.list({ projectId: session.projectId, includeHidden: true, limit: 100 });
+      return JSON.stringify(page).match(/"status":"(?:active|starting|stopping)"|"hasPendingInteraction":true/u) !== null;
+    }),
+  ];
+  const ready = () => bootstrap.whenReady(READY_BUDGET_MS);
   async function chat(request: BbChatRequest): Promise<BbChatResponse> {
+    await ready();
     if (request.op === 'saveAnswer' || request.op === 'saveChat' || request.op === 'export') {
       return bbChatContent(request, (snapshot) => chats.snapshotForContent(snapshot), backend, bootstrap);
     }
@@ -54,18 +68,29 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
       return await chats.dispatch(request);
     } finally { changing.delete(request.chatId); }
   }
+  const exportItems = createBbBatchExport({ backend, bootstrap, dispatch: (request) => chats.snapshotForContent(request), consumeTarget });
   registerBbIpc(expectedId, {
-    warmup: async () => { await bootstrap.getSession()?.client.warmup?.(); },
-    watch: events.watch,
-    exportItems: createBbBatchExport({ backend, bootstrap, dispatch: (request) => chats.snapshotForContent(request), consumeTarget }),
+    warmup: async () => {
+      bbActivity.touch('warmup');
+      void bootstrap.ensureStarted();
+      await bootstrap.getSession()?.client.warmup?.();
+    },
+    watch: async (id) => { if (id !== null) { await ready(); } return events.watch(id); },
+    exportItems: async (input) => { await ready(); return exportItems(input); },
     status: () => bootstrap.getStatus(), chat,
-    provider: (request) => providers.dispatch(request), capability: (request) => capabilities(request),
+    provider: async (request) => {
+      bbActivity.touch('provider');
+      if (request.action !== 'signInOutput' && request.action !== 'cancelSignIn') { await bootstrap.ensureStarted(); }
+      return providers.dispatch(request);
+    },
+    capability: async (request) => { await ready(); return capabilities(request); },
   });
   background.start();
   return {
     prepareRuntimeGrants: chats.prepareRuntimeGrants,
     async close() {
       events.stop();
+      for (const remove of unbusy) { remove(); }
       const results = await Promise.allSettled([background.stop(), providers.close()]);
       await chats.close();
       for (const result of results) {

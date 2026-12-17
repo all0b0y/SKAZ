@@ -8,7 +8,8 @@ import { agentSearchPath } from '../shellPath';
 import { record } from './capabilityValues';
 
 const run = promisify(execFile);
-const FRESH_MS = 15_000;
+// Each cold answer spawns the agent's own CLI, so repeated status reads reuse a minute-old one.
+const FRESH_MS = 60_000;
 // The first answer may wait this long. A slower one is ready for the next status request.
 const WAIT_MS = 6000;
 

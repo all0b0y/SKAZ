@@ -111,6 +111,9 @@ function App() {
   useLayoutEffect(() => {
     void window.skazPaper.setPreference('glass',look.glass).catch(report);
   }, [look.glass]);
+  useLayoutEffect(() => {
+    if (s === 'chats') {void Promise.resolve().then(() => window.skazPaper.warmup()).catch(() => undefined);}
+  }, [s]);
   const target = useReader();
   const [sideOpen,setSide] = useState(true);
   const [narrow,setNarrow] = useState(false);

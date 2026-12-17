@@ -13,6 +13,7 @@ export type WorkTiming = Timing & { at: number };
 export type Preference = 'atLogin' | 'onTop';
 export interface PaperDesktop {
   warmup(): Promise<void>;
+  bbPhase(): Promise<string>;
   copyText(text:string):Promise<void>;
   onSession(ready:()=>void):()=>void;
   onHidden(change:(hidden:boolean)=>void):()=>void;

@@ -49,7 +49,7 @@ export interface SignInView {
 }
 
 /** Automatic checks (open, window focus) skip an agent checked less than this long ago. */
-export const AUTO_CHECK_MIN_MS = 30_000;
+export const AUTO_CHECK_MIN_MS = 300_000;
 /** How long a started sign-in keeps bypassing that limit. */
 export const SIGN_IN_WAIT_MS = 15 * 60_000;
 

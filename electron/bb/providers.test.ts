@@ -100,3 +100,51 @@ it('never starts a command for unconsented or mismatched requests and never forw
   } finally {await service.close();}
   expect(vi.mocked(signInProcess).mock.calls[1]?.[0].signal.aborted).toBe(true);
 });
+
+function modelsFixture(){
+  const models=vi.fn(async()=>({models:[{model:'m1',displayName:'M1',supportedReasoningEfforts:[],defaultReasoningEffort:'medium',isDefault:true}],
+    selectedOnlyModels:[],modelLoadError:null}));
+  const setEnabled=vi.fn(async()=>[]);
+  const context:BbProviderContext={hostId:'test',client:{
+    terminals:undefined,
+    system:{providerStates:async()=>({providers:[{providerId:'codex',status:'ready',canInstall:false,installedVersion:null,loginCommand:null}]})},
+    providers:{catalog:async()=>[{id:'codex',enabled:true,available:true,pluginEnabled:true}],models,setEnabled},
+  }};
+  let current=context;
+  let time=0;
+  const service=createBbProviders({getContext:()=>current,profileDirectory:'profile',terminalCwd:'test',now:()=>time});
+  return {service,models,setEnabled,context,advance:(ms:number)=>{time+=ms;},swap:(next:BbProviderContext)=>{current=next;}};
+}
+const ask={action:'models',providerId:'codex'} as const;
+
+it('serves repeated model catalogs from memory for ten minutes',async()=>{
+  const {service,models,advance}=modelsFixture();
+  try {
+    const first=await service.dispatch(ask);
+    expect(await service.dispatch(ask)).toEqual(first);
+    expect(models).toHaveBeenCalledTimes(1);
+    advance(9*60_000);
+    await service.dispatch(ask);
+    expect(models).toHaveBeenCalledTimes(1);
+    advance(61_000);
+    await service.dispatch(ask);
+    expect(models).toHaveBeenCalledTimes(2);
+  } finally {await service.close();}
+});
+
+it('drops cached models on setEnabled, sign-in and a new BB session',async()=>{
+  const {service,models,setEnabled,context,swap}=modelsFixture();
+  try {
+    await service.dispatch(ask);
+    await service.dispatch({action:'setEnabled',providerId:'codex',enabled:true});
+    expect(setEnabled).toHaveBeenCalled();
+    await service.dispatch(ask);
+    expect(models).toHaveBeenCalledTimes(2);
+    await service.dispatch({action:'startSignIn',providerId:'codex',account:'chatgpt',consent:true});
+    await service.dispatch(ask);
+    expect(models).toHaveBeenCalledTimes(3);
+    swap({...context,client:{...context.client}});
+    await service.dispatch(ask);
+    expect(models).toHaveBeenCalledTimes(4);
+  } finally {await service.close();}
+});

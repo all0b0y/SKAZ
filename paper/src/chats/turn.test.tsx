@@ -176,6 +176,15 @@ it.each([true, false])('shows a pending send until a real turn starts (sending %
   expect(container.querySelector('.th__label')?.textContent).toBe('Waiting to send')
 })
 
+it('says the agent is starting while the private service is not ready', async () => {
+  vi.stubGlobal('skazPaper', { bbPhase: async () => 'waiting' })
+  const pending = { text: 'Next question', agent: 'Codex', begin: 0, started: Date.now(), sending: true }
+  const {container} = render(<PendingTurn pending={pending} onStop={vi.fn()} />)
+  await act(async () => { vi.advanceTimersByTime(1000) })
+  expect(container.querySelector('.th__label')?.textContent).toBe('Starting Codex')
+  vi.unstubAllGlobals()
+})
+
 it('keeps the waiting label during the gap between a saved question and its turn', () => {
   const {container} = render(<TurnView index={0} chatId="chat" engine="codex" last writable
     turn={{id:'handoff', answers:[]}} live={new LiveText()} />)

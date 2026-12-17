@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from ..ids import new_id, utc_now
@@ -441,6 +442,25 @@ _NEXT_SEQ = "(SELECT COALESCE(MAX(seq), 0) + 1 FROM notifications)"
 class NotificationRepository:
     def __init__(self, db: KnowledgeDatabase) -> None:
         self.db = db
+        self._listeners: set[Callable[[], None]] = set()
+        self._listeners_guard = threading.Lock()
+
+    def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call ``listener`` after any change of the feed, on the writer thread."""
+        with self._listeners_guard:
+            self._listeners.add(listener)
+
+        def unsubscribe() -> None:
+            with self._listeners_guard:
+                self._listeners.discard(listener)
+
+        return unsubscribe
+
+    def notify_changed(self) -> None:
+        with self._listeners_guard:
+            listeners = tuple(self._listeners)
+        for listener in listeners:
+            listener()
 
     def add(self, kind: str, title: str, *, body: str = "", payload: dict[str, Any] | None = None,
             requires_action: bool = False, subject: dict[str, Any] | None = None) -> NotificationRecord:
@@ -455,6 +475,7 @@ class NotificationRepository:
                  int(requires_action), utc_now(),
                  json.dumps(subject, ensure_ascii=False) if subject is not None else None, read_at),
             )
+        self.notify_changed()
         record = self.get(notification_id)
         assert record is not None
         return record
@@ -490,6 +511,7 @@ class NotificationRepository:
                 "WHERE id = ? AND resolved_at IS NULL",
                 (utc_now(), resolution, notification_id),
             )
+        self.notify_changed()
         return self.get(notification_id)
 
     def mark_read(self, up_to_seq: int) -> int:
@@ -530,4 +552,5 @@ class NotificationRepository:
                 "WHERE id = ? AND dismissed_at IS NULL",
                 (utc_now(), notification_id),
             )
+        self.notify_changed()
         return self.get(notification_id)

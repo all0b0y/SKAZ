@@ -5,11 +5,15 @@ import type { BbRuntimeHandle } from '../bbRuntime';
 import { BB_VERSION, hasErrorCode, privateBbText } from '../bbRuntimePolicy';
 import { createBbClient } from './client';
 import type { BbClient, BbProject } from './client';
+import { bbActivity } from './activity';
+import type { BbActivity } from './activity';
 
 const PROJECT_NAME = 'Agent Workspace';
 const PLUGIN_ID = 'skaz';
 const CODEX_PLUGIN_ID = 'provider-codex';
 const RETRY_MS = 2000;
+const POLL_MS = 250;
+const BUSY_RECHECK_MS = 60_000;
 
 export interface BbBootstrapStatus { phase: 'waiting' | 'starting' | 'ready' | 'failed' }
 export interface BbProviderContext { client: BbClient; hostId: string; projectId?: string; workspace?: string }
@@ -30,6 +34,15 @@ interface BootstrapOptions {
   pluginPath: string;
   onStatus?: (status: BbBootstrapStatus) => void;
   makeClient?: typeof createBbClient;
+  stopRuntime?(): Promise<void>;
+  activity?: BbActivity;
+  /** Stop bb after this long without use. 0 or absent keeps it running. */
+  idleStopMs?: number;
+  /** Do not start bb until something asks for it. */
+  lazyStart?: boolean;
+  onTiming?: (items: Array<{ metric: string; ms: number }>) => void;
+  now?: () => number;
+  log?: (message: string) => void;
 }
 interface RuntimeState {
   handle: BbRuntimeHandle;
@@ -111,6 +124,22 @@ async function configurePlugin(client: BbClient, pluginPath: string, dataDir: st
   }
 }
 
+// bb ships interface and network plugins SKAZ never shows. Everything the SDK routes SKAZ calls need
+// (threads, projects, providers, environments, terminals, skills, runtime) stays enabled.
+const UNUSED_PLUGINS = new Set(['bb--github-star', 'bb--github-pr-status', 'bulk-reply', 'scheduled-send', 'drafts',
+  'push-notifications', 'side-chat', 'inline-vis', 'pdf-preview', 'keep-awake', 'automations', 'bb-ai', 'bb-guide',
+  'bb--provider-usage']);
+
+async function disableUnusedPlugins(client: BbClient, log?: (message: string) => void): Promise<void> {
+  const { plugins } = await client.plugins.list();
+  log?.('[bb] plugins: ' + plugins.map(plugin => `${plugin.id}=${plugin.status}`).join(' '));
+  for (const plugin of plugins) {
+    if (!UNUSED_PLUGINS.has(plugin.id.replaceAll('/', '--')) || plugin.status === 'disabled') { continue; }
+    try { await client.plugins.disable({ pluginId: plugin.id }); }
+    catch { log?.(`[bb] plugin ${plugin.id} could not be disabled`); }
+  }
+}
+
 async function disableCodexMemory(client: BbClient): Promise<void> {
   const options = { pluginId: CODEX_PLUGIN_ID };
   const current = await client.plugins.getSettings(options);
@@ -151,16 +180,58 @@ export class BbBootstrap {
   private timer?: ReturnType<typeof setInterval>;
   private revision = 0;
   private checked = false;
+  private started = false;
+  private suspended: boolean;
+  private stopping?: Promise<void>;
+  private idleTimer?: ReturnType<typeof setTimeout>;
+  private coldAt?: number;
+  private readonly activity: BbActivity;
 
-  constructor(options: BootstrapOptions) { this.options = options; }
+  constructor(options: BootstrapOptions) {
+    this.options = options;
+    this.activity = options.activity ?? bbActivity;
+    this.suspended = options.lazyStart === true;
+  }
 
   start(): void {
-    if (this.timer || this.lifetime.signal.aborted) { return; }
-    this.timer = setInterval(() => {
-      if (!this.checked || !this.currentState() || this.phase==='failed') { void this.refresh(); }
-    }, RETRY_MS);
-    this.timer.unref();
+    if (this.started || this.lifetime.signal.aborted) { return; }
+    this.started = true;
+    this.syncTimer();
+    this.armIdle();
     void this.refresh();
+  }
+
+  /** Start bb if it is stopped or not yet connected. Resolves when that attempt settles. */
+  async ensureStarted(): Promise<void> {
+    if (this.lifetime.signal.aborted) { return; }
+    this.activity.touch('ensureStarted');
+    await this.stopping;
+    if (this.suspended) {
+      this.suspended = false;
+      this.activity.markResumed();
+      this.checked = false;
+    }
+    this.syncTimer();
+    this.armIdle();
+    if (this.getSession()) { return; }
+    await this.refresh();
+  }
+
+  /** Wait up to budgetMs for a ready session; undefined when it did not come up in time. */
+  async whenReady(budgetMs: number): Promise<BbSession | undefined> {
+    const now = this.options.now ?? Date.now;
+    const deadline = now() + budgetMs;
+    this.activity.touch('whenReady');
+    for (;;) {
+      const ready = this.getSession();
+      if (ready) { return ready; }
+      const remaining = deadline - now();
+      if (remaining <= 0 || this.lifetime.signal.aborted) { return undefined; }
+      await Promise.race([this.ensureStarted(), new Promise<void>(resolve => { setTimeout(resolve, remaining).unref(); })]);
+      if (!this.getSession() && deadline - now() > 0) {
+        await new Promise<void>(resolve => { setTimeout(resolve, Math.min(POLL_MS, deadline - now())).unref(); });
+      }
+    }
   }
 
   getStatus(): BbBootstrapStatus {
@@ -185,25 +256,84 @@ export class BbBootstrap {
     this.checked = false;
     this.dropSession();
     this.setPhase('waiting');
+    this.syncTimer();
     const refresh = () => { if (revision===this.revision) {void this.refresh();} };
     if (this.pending) {void this.pending.then(refresh);}
     else {refresh();}
   }
 
   refresh(): Promise<void> {
-    if (this.lifetime.signal.aborted) { return Promise.resolve(); }
+    if (this.lifetime.signal.aborted || this.suspended) { return Promise.resolve(); }
     if (this.pending) { return this.pending; }
     this.pending = this.reconcile().catch(() => {
       this.dropSession();
       if (!this.lifetime.signal.aborted) { this.setPhase('failed'); }
-    }).finally(() => { this.pending = undefined; });
+    }).finally(() => { this.pending = undefined; this.syncTimer(); });
     return this.pending;
+  }
+
+  /** The retry tick is only needed while bb is unconnected or failed. A settled session needs none. */
+  private syncTimer(): void {
+    const needed = this.started && !this.suspended && !this.lifetime.signal.aborted
+      && (!this.checked || !this.currentState() || this.phase === 'failed');
+    if (needed && !this.timer) {
+      this.timer = setInterval(() => {
+        if (this.suspended || (this.checked && this.currentState() && this.phase !== 'failed')) { this.syncTimer(); return; }
+        void this.refresh();
+      }, RETRY_MS);
+      this.timer.unref();
+    } else if (!needed && this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+  }
+
+  private armIdle(delayMs = this.options.idleStopMs ?? 0): void {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
+    if (!(this.options.idleStopMs && this.options.idleStopMs > 0) || this.suspended || this.lifetime.signal.aborted) { return; }
+    this.idleTimer = setTimeout(() => { void this.idleCheck(); }, delayMs);
+    this.idleTimer.unref();
+  }
+
+  private async idleCheck(): Promise<void> {
+    this.idleTimer = undefined;
+    const idle = this.options.idleStopMs ?? 0;
+    const now = this.options.now ?? Date.now;
+    const remaining = this.activity.lastAt() + idle - now();
+    if (remaining > 0) { this.armIdle(remaining); return; }
+    if (this.suspended || this.lifetime.signal.aborted) { return; }
+    if (this.pending || await this.activity.isBusy() || this.activity.lastAt() + idle - now() > 0) {
+      this.armIdle(Math.min(idle, BUSY_RECHECK_MS));
+      return;
+    }
+    await this.suspend();
+  }
+
+  /** Stop the bb processes while nothing needs them. Any later request starts them again. */
+  private suspend(): Promise<void> {
+    if (this.suspended || this.lifetime.signal.aborted) { return this.stopping ?? Promise.resolve(); }
+    this.suspended = true;
+    this.revision++;
+    this.checked = false;
+    this.coldAt = undefined;
+    this.activity.clearResumed();
+    this.dropRuntime();
+    this.setPhase('waiting');
+    this.syncTimer();
+    const stopping = (this.options.stopRuntime?.() ?? Promise.resolve()).catch(() => undefined).finally(() => {
+      if (this.stopping === stopping) { this.stopping = undefined; }
+    });
+    this.stopping = stopping;
+    return stopping;
   }
 
   async stop(): Promise<void> {
     this.lifetime.abort();
     if (this.timer) { clearInterval(this.timer); }
     this.timer = undefined;
+    clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
     this.dropRuntime();
     this.setPhase('waiting');
     await this.pending;
@@ -238,6 +368,7 @@ export class BbBootstrap {
     let runtime = this.currentState();
     if (!runtime) {
       this.dropRuntime();
+      this.coldAt ??= (this.options.now ?? Date.now)();
       const handle = await this.options.startRuntime();
       signal.throwIfAborted();
       // C1 checks the package and the live launcher marker, both against the full pin.
@@ -254,6 +385,7 @@ export class BbBootstrap {
       } catch (error) { client.close(); throw error; }
       runtime = { handle, client, configured: false };
       this.runtime = runtime;
+      handle.signal.addEventListener('abort', () => { this.syncTimer(); }, { once: true });
     }
 
     const revision = this.revision;
@@ -275,6 +407,7 @@ export class BbBootstrap {
     if (!runtime.configured) {
       await disableCodexMemory(client);
       await configurePlugin(client, this.options.pluginPath, handle.dataDir);
+      await disableUnusedPlugins(client, this.options.log).catch(() => undefined);
       runtime.configured = true;
     }
     const workspace = await workspaceFor(library, this.options.documentsPath, handle.dataDir);
@@ -296,5 +429,10 @@ export class BbBootstrap {
       client: sessionClient, workspace, projectId, hostId: handle.hostId, dataDir: handle.dataDir, libraryId: library.id,
     } };
     this.setPhase('ready');
+    if (this.coldAt !== undefined) {
+      this.options.onTiming?.([{ metric: 'P37', ms: (this.options.now ?? Date.now)() - this.coldAt }]);
+      this.coldAt = undefined;
+    }
+    this.armIdle();
   }
 }

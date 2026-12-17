@@ -7,7 +7,7 @@ import { CHANNELS } from './channels';
 import { isTrustedFrame } from './ipcSender';
 import type { WorkTiming } from './paperContract';
 
-const stage = /^(?:P(?:0[1-9]|[12]\d|3[0-5]|31a)|read|write|shell|ready)(?:\.(?:codex|hermes|opencode|claude))?$/;
+const stage = /^(?:P(?:0[1-9]|[12]\d|3[0-8]|31a)|read|write|shell|ready)(?:\.(?:codex|hermes|opencode|claude))?$/;
 let writing = Promise.resolve();
 let queued = 0;
 

@@ -14,7 +14,8 @@ export const python = join(root,'backend','.venv',process.platform==='win32'?'Sc
 export function environment(dir:string) {
   const values:Record<string,string>={};
   for (const key of ['PATH','LC_ALL','LC_CTYPE','LANG','TMPDIR','TMP','TEMP','SystemRoot','COMSPEC',
-    'PATHEXT','WINDIR','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','TERM','USER','LOGNAME']) {
+    'PATHEXT','WINDIR','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','DBUS_SESSION_BUS_ADDRESS','TERM','USER','LOGNAME',
+    'SKAZ_BB_IDLE_STOP_MIN']) {
     const value=process.env[key];
     if(value){values[key]=value;}
   }

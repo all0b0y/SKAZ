@@ -1,12 +1,16 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
-import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { workspaceFor } from './bootstrap';
+import { BbBootstrap, workspaceFor } from './bootstrap';
+import type { BbClient } from './client';
+import { createBbActivity } from './activity';
+import { BB_VERSION } from '../bbRuntimePolicy';
 
 const cleanup: Array<string> = [];
 afterEach(async () => {
+  vi.useRealTimers();
   for (const root of cleanup.splice(0)) { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -38,5 +42,111 @@ describe('bb library workspace', () => {
     await expect(workspaceFor({ id: 'lib-original', root: documents }, documents, data)).rejects.toThrow(/overlaps/);
     await symlink(library, path.join(documents, 'Agent Workspace'), 'dir');
     await expect(workspaceFor({ id: 'lib-original', root: library }, documents, data)).rejects.toThrow(/canonical/);
+  });
+});
+
+
+async function lifecycle(options: { idleStopMs?: number; lazyStart?: boolean } = {}) {
+  const { documents, data, library } = await fixture();
+  const plugin = path.join(path.dirname(data), 'plugin');
+  await mkdir(plugin);
+  await writeFile(path.join(plugin, 'package.json'), JSON.stringify({ name: 'bb-plugin-skaz', version: '1.0.0' }));
+  const source = `path:${await (await import('node:fs/promises')).realpath(plugin)}`;
+  const disabled: Array<string> = [];
+  let projects: Array<unknown> = [];
+  const plugins = [
+    { id: 'skaz', source, version: '1.0.0', status: 'running' },
+    { id: 'bulk-reply', source: 'x', version: '1', status: 'running' },
+    { id: 'provider-codex', source: 'x', version: '1', status: 'running' },
+  ];
+  // oxlint-disable-next-line typescript/no-unsafe-return -- a partial SDK fake
+  const client = (): BbClient => Object.assign(Object.create(null), {
+    close() { /* nothing to release */ },
+    hosts: { list: async () => [{ id: 'host', status: 'connected' }] },
+    plugins: {
+      list: async () => ({ plugins }),
+      getSettings: async () => ({ values: { memoryEnabled: false } }),
+      disable: async ({ pluginId }: { pluginId: string }) => { disabled.push(pluginId); return plugins[0]; },
+    },
+    projects: {
+      list: async () => projects,
+      create: async ({ name, source: where }: { name: string; source: unknown }) => {
+        projects = [{ id: 'project', name, sources: [where] }];
+        return projects[0];
+      },
+      get: async () => projects[0],
+    },
+  });
+  const handles: Array<{ signal: AbortSignal; abort(): void }> = [];
+  let live: ReturnType<typeof makeHandle> | undefined;
+  function makeHandle() {
+    const controller = new AbortController();
+    const handle = { baseUrl: '', dataDir: data, packageRoot: '', token: '', version: BB_VERSION, groupPid: 1, hostId: 'host',
+      signal: controller.signal };
+    handles.push({ signal: controller.signal, abort: () => controller.abort() });
+    return handle;
+  }
+  const startRuntime = vi.fn(async () => { live = makeHandle(); return live; });
+  const stopRuntime = vi.fn(async () => { live = undefined; });
+  const timings: Array<{ metric: string; ms: number }> = [];
+  const activity = createBbActivity();
+  const bootstrap = new BbBootstrap({
+    startRuntime, stopRuntime, currentRuntime: () => live,
+    readLibrary: async () => ({ state: 'ready', root: library, library_id: 'lib' }),
+    documentsPath: documents, pluginPath: plugin, makeClient: async () => client(), activity,
+    onTiming: items => { timings.push(...items); }, ...options,
+  });
+  return { bootstrap, startRuntime, stopRuntime, activity, disabled, timings };
+}
+
+const clock = () => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); };
+
+describe('bb lifecycle', () => {
+
+  it('stops its retry tick once connected and records the cold start', async () => {
+    clock();
+    const { bootstrap, timings, disabled } = await lifecycle();
+    bootstrap.start();
+    await bootstrap.refresh();
+    expect(bootstrap.getStatus().phase).toBe('ready');
+    expect(vi.getTimerCount()).toBe(0);
+    expect(timings.map(item => item.metric)).toEqual(['P37']);
+    expect(disabled).toEqual(['bulk-reply']);
+    await bootstrap.stop();
+  });
+
+  it('stops after the idle time, starts again on demand and keeps running while busy', async () => {
+    clock();
+    const { bootstrap, startRuntime, stopRuntime, activity } = await lifecycle({ idleStopMs: 1000 });
+    let busy = true;
+    activity.addBusy(() => busy);
+    bootstrap.start();
+    await bootstrap.refresh();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(stopRuntime).not.toHaveBeenCalled();
+    busy = false;
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(stopRuntime).toHaveBeenCalledTimes(1);
+    expect(bootstrap.getSession()).toBeUndefined();
+    expect(bootstrap.getStatus().phase).toBe('waiting');
+    expect(vi.getTimerCount()).toBe(0);
+    const ready = bootstrap.whenReady(20_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect((await ready)?.libraryId).toBe('lib');
+    expect(startRuntime).toHaveBeenCalledTimes(2);
+    expect(activity.takeResumed()).toBe(true);
+    await bootstrap.stop();
+  });
+
+  it('does not start until asked when started lazily', async () => {
+    clock();
+    const { bootstrap, startRuntime } = await lifecycle({ lazyStart: true });
+    bootstrap.start();
+    await bootstrap.refresh();
+    expect(startRuntime).not.toHaveBeenCalled();
+    await bootstrap.ensureStarted();
+    expect(startRuntime).toHaveBeenCalledTimes(1);
+    expect(bootstrap.getStatus().phase).toBe('ready');
+    await bootstrap.stop();
   });
 });

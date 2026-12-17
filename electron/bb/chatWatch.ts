@@ -3,6 +3,7 @@ import type { BbBackend } from './backend';
 import type { BbSession } from './bootstrap';
 import type { BbChatBinding } from './chatBindings';
 import type { PaperChatChange, PaperChatListener } from '../paperContract';
+import { bbActivity } from './activity';
 import { createLiveAssistantText, LIVE_TEXT_EVENTS } from './chatLiveText';
 
 type TimingSink = (items: Array<{ metric: string; ms: number }>) => void;
@@ -13,7 +14,7 @@ const suffix = { codex: 'codex', 'acp-hermes-agent': 'hermes', 'acp-opencode': '
 type Provider = keyof typeof suffix;
 
 type Stages = {
-  released?: { at: number; contextMs: number };
+  released?: { at: number; contextMs: number; afterIdleStop: boolean };
   stop?: number;
 };
 // The owner is the active SDK client. Keep outstanding clocks bounded even
@@ -44,7 +45,7 @@ function timing(name: string, ms: number) {
 export function releasingChatInput(client: ChatOwner, threadId: string, began: number, idle: boolean) {
   if (!timingSink) {return;}
   const contextMs = performance.now() - began;
-  if (idle) {stages(client, threadId).released = { at: Date.now(), contextMs };}
+  if (idle) {stages(client, threadId).released = { at: Date.now(), contextMs, afterIdleStop: bbActivity.takeResumed() };}
   timing('P09', contextMs);
 }
 
@@ -91,11 +92,12 @@ export function createTimedAssistantText(client: ChatOwner, threadId: string, pr
       measured = undefined;
       eventAt = undefined;
       if (trace?.released && stamp.at >= trace.released.at) {
-        const { at, contextMs } = trace.released;
+        const { at, contextMs, afterIdleStop } = trace.released;
         trace.released = undefined;
         measured = { turn: stamp.turn, startedAt: stamp.at, dispatchedAt: at, contextMs };
         // BB exposes a native turn start, not a process-launch timestamp.
         timing('P10.' + provider, stamp.at - at);
+        if (afterIdleStop) { timing('P38.' + provider, stamp.at - at + contextMs); }
       }
     } else if (stamp.type === 'turn/completed') {
       if (trace?.stop !== undefined && stamp.at >= trace.stop) {

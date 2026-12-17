@@ -4,7 +4,7 @@ import { clock, TAGS, WorkMark } from './reference'
 import { AnswerFooter } from './SaveAnswer'
 import { tokenLabel } from '../composer/references'
 import { PlanHistory } from '../composer/Plan'
-import { Fragment, memo, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, mark, openReader, report } from '../core'
 import { useClockTick, useStepLabel, useWorkStatus } from './activity'
@@ -40,12 +40,24 @@ function Clock({ started }: { started: number }) {
   return <span ref={time} className="th__time tnum" />
 }
 
+// A send waits up to 20 s for the private agent service after an idle stop; say so when it is not ready.
+const STARTING_CHECK_MS = 800
+
 function LiveLine({ step, agent, sending, started, status }: {
   step?: string; agent?: string; sending?: boolean; started: number; status: ReturnType<typeof useWorkStatus>
 }) {
   const label = useStepLabel(step)
+  const [starting, setStarting] = useState(false)
+  useEffect(() => {
+    if (sending === undefined) {return}
+    let live = true
+    const check = () => { void Promise.resolve().then(() => window.skazPaper.bbPhase())
+      .then(phase => { if (live) {setStarting(phase !== 'ready')} }, () => undefined) }
+    const timer = setTimeout(check, STARTING_CHECK_MS)
+    return () => { live = false; clearTimeout(timer) }
+  }, [sending])
   const idle = sending === undefined && typeof status === 'number'
-  const text = sending !== undefined ? 'Waiting to send' : idle ? 'No news from ' + (agent ?? 'the agent') + ' for' : label ?? (status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
+  const text = sending !== undefined ? starting ? 'Starting ' + (agent ?? 'the agent') : 'Waiting to send' : idle ? 'No news from ' + (agent ?? 'the agent') + ' for' : label ?? (status === 'writing' ? 'Working' : status === 'slow' && agent ? agent + ' hasn’t answered yet' :
     agent ? 'Starting ' + agent : 'Starting')
   return <>
     <WorkMark />

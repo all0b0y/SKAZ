@@ -108,6 +108,7 @@ export interface BbSdk extends BbProviderSdk, BbCapabilitySdk {
     list(): Promise<{ plugins: Array<BbPlugin> }>;
     install(args: { source: string }): Promise<BbPlugin>;
     reload(args: PluginRef): Promise<BbPlugin>;
+    disable(args: PluginRef): Promise<BbPlugin>;
     getSettings(args: PluginRef): Promise<{ values: PluginValues }>;
     updateSettings(args: PluginRef & { values: PluginValues }): Promise<BbJson>;
   };

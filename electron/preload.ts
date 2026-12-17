@@ -206,6 +206,7 @@ if (process.platform === 'darwin') {
 contextBridge.exposeInMainWorld('skaz', api);
 const paper: PaperDesktop = {
   warmup: () => invoke(CHANNELS.bbWarmup),
+  bbPhase: async () => (await invoke(CHANNELS.bbStatus))?.phase ?? 'waiting',
   copyText: text => invoke(CHANNELS.paperCopy, text),
   onHidden(change) {
     const handler = (_event: Electron.IpcRendererEvent, hidden: boolean) => change(hidden);

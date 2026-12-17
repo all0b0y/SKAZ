@@ -297,7 +297,8 @@ export function createProductBbChatService(options: ProductChatOptions) {
     if (!hasBbChatSdk(session.client)) { throw new BbChatError('BB_SDK_UNAVAILABLE', 'The chat engine is unavailable.'); }
     return { ...session, client: session.client };
   } });
-  return { ...service, prepareRuntimeGrants, async close() {
+  const busy = () => preparing.size > 0 || authorizing.size > 0 || ledger.releasedCandidates().length > 0;
+  return { ...service, prepareRuntimeGrants, busy, async close() {
     stopping.abort();
     await Promise.allSettled([...preparing, ...authorizing.values()]);
     ledger.close();

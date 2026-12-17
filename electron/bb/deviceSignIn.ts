@@ -108,5 +108,6 @@ export function createSignIns(launch:(task:SignInTask)=>void) {
     if (['finished','expired','failed'].includes(entry.state.status)) {cancel(id,sessionId);}
     return entry.state;
   }
-  return {start, read, cancel, close:()=>{for (const [id,entry] of active) {cancel(id,entry.sessionId);}}};
+  const busy = () => [...active.values()].some(entry => ['starting','running','terminal'].includes(entry.state.status));
+  return {start, read, cancel, busy, close:()=>{for (const [id,entry] of active) {cancel(id,entry.sessionId);}}};
 }

@@ -130,6 +130,8 @@ async def keep_link(kb: KbDep, notification_id: str, body: Decision) -> Decision
             return int(row[0]) if row else None
 
     seq = await kb_call(keep)
+    if seq is not None:
+        kb.notification_repo.notify_changed()
     if seq is None:
         raise HTTPException(409, "This notification has changed.")
     return Decision(seq=seq)
@@ -156,4 +158,5 @@ async def undo(kb: KbDep, notification_id: str, body: Undo) -> Response:
 
     if not await kb_call(reopen):
         raise HTTPException(409, "This notification has changed.")
+    kb.notification_repo.notify_changed()
     return Response(status_code=204)

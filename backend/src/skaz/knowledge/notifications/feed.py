@@ -1,7 +1,8 @@
 """The notification feed (API-B2 §1.1): long poll by ``seq``, read marks, resolving with actions.
 
-Notifications are added from any thread (source scans, ingest jobs); the long
-poll therefore watches the database cursor instead of an in-process event. A
+Notifications are added from any thread (source scans, ingest jobs); every write
+wakes the waiting long polls through the repository's change listeners, so an idle
+long poll never touches the database. A
 resolve runs the kind's handler first and records the resolution only after it
 succeeded; a navigation action (``open_material``) never resolves anything —
 it only tells the UI where to go, so it is valid on resolved notifications too.
@@ -10,6 +11,7 @@ it only tells the UI where to go, so it is valid on resolved notifications too.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,7 +29,6 @@ if TYPE_CHECKING:
 
 #: Longest wait of one long-poll request, as ``/kb/agents/install/{id}``.
 MAX_WAIT_S = 25.0
-POLL_INTERVAL_S = 0.2
 OPEN_MATERIAL = ActionSpec("open_material", "Open material")
 #: Actions that only navigate; they never mark a notification resolved.
 #: Buttons that only navigate: the client carries them out; resolving one changes nothing and keeps the notice
@@ -92,12 +93,32 @@ class NotificationFeed:
         self, *, include_dismissed: bool = False, after: int | None = None, wait: float = 0.0
     ) -> Feed:
         """The whole feed; with ``after`` only what changed since, waiting up to ``wait`` s for a change."""
-        deadline = time.monotonic() + min(max(wait, 0.0), MAX_WAIT_S)
-        while after is not None and time.monotonic() < deadline:
-            if await disk_call(self.kb.notification_repo.cursor) > after:
-                break
-            await asyncio.sleep(min(POLL_INTERVAL_S, max(deadline - time.monotonic(), 0.0)))
+        if after is not None and wait > 0.0:
+            await self._wait_for_change(after, time.monotonic() + min(wait, MAX_WAIT_S))
         return await disk_call(self.snapshot, include_dismissed=include_dismissed, after=after)
+
+    async def _wait_for_change(self, after: int, deadline: float) -> None:
+        repo = self.kb.notification_repo
+        loop = asyncio.get_running_loop()
+        changed = asyncio.Event()
+
+        def wake() -> None:
+            with contextlib.suppress(RuntimeError):  # the loop closed while a writer was finishing
+                loop.call_soon_threadsafe(changed.set)
+
+        unsubscribe = repo.subscribe(wake)
+        try:
+            while True:
+                changed.clear()
+                if await disk_call(repo.cursor) > after:
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(changed.wait(), remaining)
+        finally:
+            unsubscribe()
 
     def _record(self, notification_id: str) -> NotificationRecord:
         record = self.kb.notification_repo.get(notification_id)

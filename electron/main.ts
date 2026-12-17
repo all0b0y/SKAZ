@@ -135,7 +135,16 @@ const manager = new BackendManager({
 
 let bbFeatures: ReturnType<typeof startBbFeatures> | undefined;
 const bbBackend = createBbBackend(manager);
+function bbIdleStopMs(): number {
+  const minutes = Number(process.env.SKAZ_BB_IDLE_STOP_MIN ?? 15);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes * 60_000 : 0;
+}
 const bbBootstrap = new BbBootstrap({
+  idleStopMs: bbIdleStopMs(),
+  lazyStart: process.env.SKAZ_BB_LAZY_START === '1',
+  stopRuntime: () => bb.stop(),
+  onTiming: recordTimings,
+  log: message => { process.stderr.write(message + '\n'); },
   onStatus: status => {
     if (status.phase==='ready') {mainWindow?.webContents.send(CHANNELS.paperSession);}
   },

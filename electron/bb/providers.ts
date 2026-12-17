@@ -10,6 +10,8 @@ import type { BbProviderHealth, BbProviderId, BbProviderInstallState, BbProvider
 import { installPrivateHermes } from './hermesInstaller';
 import { CODEX_VERSION, installPrivateCodex, installPrivateOpenCode, OPEN_CODE_VERSION, supportsPrivateProviderInstall } from './providerNpmInstallers';
 
+const MODELS_TTL_MS = 10 * 60_000;
+
 const privateInstallers: Record<BbProviderId, (directory: string, signal: AbortSignal) => Promise<void>> = {
   codex: installPrivateCodex,
   'acp-opencode': installPrivateOpenCode,
@@ -88,16 +90,25 @@ export function createBbProviders(options: {
   getContext(): BbProviderContext | undefined;
   terminalCwd: string;
   profileDirectory: string;
+  now?: () => number;
 }) {
   const logins = createAgentLogins(options.profileDirectory);
   const signIns = createSignIns(task => {
     void signInProcess(task, options.profileDirectory, options.terminalCwd).catch(() => task.finish(false))
-      .finally(() => { if (task.id !== 'codex') { logins.forget(task.id); } });
+      .finally(() => { forgetModels(task.id); if (task.id !== 'codex') { logins.forget(task.id); } });
   });
   const shutdown = new AbortController();
   const opening = new Map<BbProviderId,symbol>();
   const privateInstalls = new Map<BbProviderId, Promise<void>>();
   const privateStates = new Map<BbProviderId, BbProviderInstallState['status']>();
+  const models = new Map<string, { at: number; result: BbProviderResult }>();
+  let modelsClient: BbProviderSdk | undefined;
+  const now = options.now ?? Date.now;
+
+  function forgetModels(id?: BbProviderId) {
+    if (!id) { models.clear(); return; }
+    for (const key of models.keys()) { if (key.startsWith(`${id}\n`)) { models.delete(key); } }
+  }
 
   async function startPrivateInstall(context: BbProviderContext, id: BbProviderId): Promise<BbProviderInstallState> {
     const previous = privateStates.get(id);
@@ -127,6 +138,7 @@ export function createBbProviders(options: {
       } catch {
         privateStates.set(id, published ? 'restart_required' : 'failed');
       } finally {
+        forgetModels(id);
         privateInstalls.delete(id);
       }
     })();
@@ -160,6 +172,7 @@ export function createBbProviders(options: {
     if (!context) { return { ok: false, error: 'The private agent service is starting. Try again.' }; }
     const { client, hostId, projectId } = context;
     const { action, providerId } = payload;
+    if (modelsClient !== client) { forgetModels(); modelsClient = client; }
     try {
       switch (action) {
         case 'statuses': {
@@ -167,17 +180,23 @@ export function createBbProviders(options: {
         }
         case 'setEnabled': {
           await client.providers.setEnabled({ providerId, enabled: payload.enabled });
+          forgetModels(providerId);
           return { ok: true, action, providers: await providerStatuses(context, providerId) };
         }
         case 'models': {
+          const key = `${providerId}\n${payload.selectedModel ?? ''}`;
+          const hit = models.get(key);
+          if (hit && now() - hit.at < MODELS_TTL_MS) { return hit.result; }
           const response = await client.providers.models({ hostId, projectId, providerId, selectedModel: payload.selectedModel });
           if (response.modelLoadError) { return { ok: false, error: 'The provider could not list its models.' }; }
           const entries = new Map([...response.selectedOnlyModels, ...response.models].map((model) => [model.model, model]));
-          return { ok: true, action, models: Array.from(entries.values(), (model) => ({
+          const result: BbProviderResult = { ok: true, action, models: Array.from(entries.values(), (model) => ({
             id: model.model, displayName: model.displayName, routeProviderId: model.routeProviderId ?? null,
             reasoning: model.supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort),
             defaultReasoning: model.defaultReasoningEffort, isDefault: model.isDefault,
           })) };
+          if (modelsClient === client) { models.set(key, { at: now(), result }); }
+          return result;
         }
         case 'install': {
           if (payload.kind !== 'install') { return { ok: false, error: 'Use the provider’s official instructions to update.' }; }
@@ -188,6 +207,7 @@ export function createBbProviders(options: {
           if (providerId === 'codex' && !payload.consent) {
             return { ok: false, error: 'Confirm how Codex uses questions and material text.' };
           }
+          forgetModels(providerId);
           const ticket = Symbol();
           opening.set(providerId,ticket);
           const [row] = await providerStatuses(context, providerId);
@@ -209,6 +229,7 @@ export function createBbProviders(options: {
 
   return {
     dispatch,
+    busy: () => signIns.busy() || privateInstalls.size > 0 || opening.size > 0,
     async close() {
       shutdown.abort();
       signIns.close();
