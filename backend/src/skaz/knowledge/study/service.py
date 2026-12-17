@@ -234,6 +234,9 @@ class StudyService:
         self.listeners: list[Callable[[StudyBlock], None]] = []
         #: Judges open answers with the chat's agent (wired by the app; ``None`` in tests without one).
         self.judge: Judge | None = None
+        #: A BB chat's turn lives in BB, not in this library's messages: the user's own words of the
+        #: message a BB run answers (wired by the app; ``None`` for any other run).
+        self.bb_requests: Callable[[RunRef], str | None] | None = None
         self._judging: set[tuple[str, ...]] = set()
         self._tasks: set[asyncio.Task[None]] = set()
         #: The app's event loop: blocks change in worker threads, listeners run on the loop.
@@ -332,6 +335,8 @@ class StudyService:
         turns)."""
         if not ref.run_id or not ref.chat_id or not ref.message_id or ref.chat_id == WIKI_STUDY_CHAT_ID:
             return None
+        if self.bb_requests is not None and (bb := self.bb_requests(ref)) is not None:
+            return bb.strip() or None
         messages = ChatRepository(self.kb.db).messages(ref.chat_id)
         if not messages:
             return None

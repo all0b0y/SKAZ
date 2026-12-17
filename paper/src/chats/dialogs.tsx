@@ -4,6 +4,7 @@ import type { KbChatExport, KbChatSearchRules, KbCitation, KbMessagePart, KbRef 
 import { archiveConversation, chatPath, chatRequest, copy, deleteArchivedConversation, exportConversation, position } from './model'
 import type { Conversation, Entry } from './model'
 import { citationList } from './answer'
+import { studyRoute } from '../study/route'
 
 function discard(ids: Array<string>) {
   window.dispatchEvent(new CustomEvent('paper:chats-removed', { detail: ids }))
@@ -166,7 +167,7 @@ export function Overview({ conversation, onClose, loading }: {
       {made.size > 0 && <h4 className="ov-h">Created here</h4>}
       <div className="ov-list">
         {[...made].map(([key, item]) => item.type === 'study'
-          ? <button type="button" className="ref" key={key} onClick={() => go('study', { d: item.save.page_id ?? item.id })}>
+          ? <button type="button" className="ref" key={key} onClick={() => go('study', studyRoute(item))}>
             <Icon name="layers" /><span className="t">{item.title}</span><span className="m">Study</span></button>
           : <button type="button" className="ref" key={key} onClick={() => go('wiki', { p: item.page.id })}>
             <Icon name="file-pen" /><span className="t">Fix for «{item.page.title}»</span><span className="m">Wiki</span></button>)}

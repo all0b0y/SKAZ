@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { BbChatCursor, BbChatMessage } from '../../frontend/src/api/bbChat';
 import { planChangeNote } from '../../frontend/src/api/bbPlan';
 import { mergeBbChatMessages } from '../../frontend/src/kb/api/bbChatClient';
-import type { KbCitation } from '../../frontend/src/api/kb/types.gen';
+import type { KbCitation, KbMessagePart, KbStudyPart } from '../../frontend/src/api/kb/types.gen';
 import { BbBackendError } from './backend';
 import type { BbBackend } from './backend';
 import type { BbLibraryReply, BbSession } from './bootstrap';
@@ -224,6 +224,12 @@ export function createProductBbChatService(options: ProductChatOptions) {
     },
     visibleActivity(binding, refs) {
       return backend.request<Array<number>>('POST', `${BASE}/material-activity`, { ...tuple(binding), refs });
+    },
+    async studyParts(binding, studyIds) {
+      const { parts } = await backend.request<{ parts: Array<KbMessagePart> }>('POST', `${BASE}/study-parts`, {
+        ...tuple(binding), study_ids: studyIds,
+      });
+      return parts.filter((part): part is KbStudyPart => part.type === 'study');
     },
     async compose(binding, request) {
       let answer: { message_id: string; text: string } | undefined;

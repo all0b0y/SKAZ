@@ -1,5 +1,5 @@
 import type { BbChatProvider, BbChatScope, BbChatSend } from '../../frontend/src/api/bbChat';
-import type { KbChat, KbChatSearchRulesUpdate, KbCitation, KbDiscussFinding } from '../../frontend/src/api/kb/types.gen';
+import type { KbChat, KbChatSearchRulesUpdate, KbCitation, KbDiscussFinding, KbStudyPart } from '../../frontend/src/api/kb/types.gen';
 import type { BbAnswerInput, BbAnswerPresentation, BbSourceRef } from './chatTimeline';
 
 export interface BbChatTuple {
@@ -32,6 +32,8 @@ export interface BbChatBindings {
   resolveAnswerParts?(binding: BbChatBinding, answers: Array<BbAnswerInput>): Promise<ReadonlyArray<BbAnswerPresentation>>;
   resolveSources(binding: BbChatBinding, refs: Array<BbSourceRef>): Promise<Array<KbCitation>>;
   visibleActivity?(binding: BbChatBinding, refs: Array<{ material_id: string; seg?: number }>): Promise<Array<number>>;
+  /** Study notes for decks and tests this chat's agent made or showed; another chat's ids are left out. */
+  studyParts?(binding: BbChatBinding, studyIds: Array<string>): Promise<Array<KbStudyPart>>;
   legacySnapshot?(chatId: string): Promise<KbChat | null>;
   /** Returns scoped SKAZ context as data for the provider. */
   compose?(binding: BbChatBinding, request: BbChatSend): Promise<string | null>;

@@ -1,0 +1,9 @@
+import type { KbStudyPart } from '../types';
+
+/** Where a chat's Study note opens: a saved test starts like one on the shelf, a saved deck shows its
+ * page, a deck or test that is not on the shelf opens as it is. */
+export function studyRoute(part: Pick<KbStudyPart, 'id' | 'kind' | 'save'>): Record<string, string> {
+  const page = part.save.page_id;
+  if (!page) {return {block: part.id};}
+  return part.kind === 'test' ? {test: page} : {d: page};
+}

@@ -467,8 +467,10 @@ async def test_bb_activate_supplies_compact_session_instructions_and_compose_avo
     assert "<me>" in full_instr and "skaz_me_edit" in full_instr
     # A folder chat holds no folder inventory, so its rules must not point at one.
     assert "skaz_list_folders" in full_instr and "skaz_list_folders" not in scoped_instr
-    for dead_tag in ("<study>", "<clarifying_questions>", "<me_response_policy>", "<block_examples>"):
+    for dead_tag in ("<clarifying_questions>", "<me_response_policy>", "<block_examples>"):
         assert dead_tag not in full_instr
+    # A BB chat makes decks and tests: both chat kinds hold the study tools and their rules.
+    assert "<study>" in full_instr and "<study>" in scoped_instr
     # Block names and the read ceiling come from their registries, never a copy that can drift.
     assert ", ".join(BLOCKS) in full_instr and f"{MAX_LIBRARY_READS} library calls" in full_instr
     assert all("{" + name + "}" not in full_instr for name in ("blocks", "catalogs", "max_reads", "extra"))

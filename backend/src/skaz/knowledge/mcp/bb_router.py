@@ -168,6 +168,9 @@ async def compose_turn(request: BbCompose, runtime: BbRuntime, app_request: Requ
         _clear_chat_refs(app_request, request.chat_id, keep_request_id=request.request_id)
         if app.kb_bb_me is not None:
             await _control(app.kb_bb_me.register, request)
+        if request.request_id:
+            # Only the user's own words: they may allow study items from the agent's knowledge.
+            runtime.remember_request(request.chat_id, request.request_id, request.input.text)
     me = await _control(app.kb_bb_me.profile, request.chat_id) if app.kb_bb_me is not None else None
     # The delivery check stays the last thing the agent reads, after every per-turn note.
     text = "\n\n".join(part for part in (notes, me, BB_REPLY_CHECK) if part)
