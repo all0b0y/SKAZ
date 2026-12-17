@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { hasLogin } from './bb/agentLogins';
 import { prepareAccountTools } from './bbAccountEnv';
-import { prepareSharedAgents, sharedAgents } from './bbSharedLogins';
+import { DROPPED_ENV, copyKeys, prepareSharedAgents, sharedAgents } from './bbSharedLogins';
 
 // A `hermes` that makes a profile as the real one does, and an `opencode` with one sign-in.
 const HERMES = `#!/bin/sh
@@ -92,4 +92,13 @@ it('tells a signed-in agent from one that is only installed', () => {
   expect(hasLogin('acp-hermes-agent', 'nous: Free tier\n')).toBe(false);
   expect(hasLogin('acp-opencode', '[]')).toBe(false);
   expect(hasLogin('acp-opencode', '[{"id":"openai","connections":[{"type":"credential"}]}]')).toBe(true);
+});
+
+it('mirrors the main Hermes keys and keeps out the keys that SKAZ removed', async () => {
+  const [main, own] = [join(root, 'main'), join(root, 'own')];
+  put(join(main, '.env'), 'OPENROUTER_API_KEY=sk-or-new\nOPENAI_API_KEY=sk-old\nOPENAI_BASE_URL=https://proxy\nTELEGRAM_BOT_TOKEN=bot\n');
+  put(join(own, '.env'), '# keys\nOPENROUTER_API_KEY=sk-or-old\nDEEPSEEK_API_KEY=removed-in-main\n');
+  put(join(own, DROPPED_ENV), '["OPENAI_API_KEY"]');
+  await copyKeys(main, own);
+  expect(readFileSync(join(own, '.env'), 'utf8')).toBe('# keys\nOPENROUTER_API_KEY=sk-or-new\n');
 });

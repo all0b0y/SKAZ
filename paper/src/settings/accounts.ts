@@ -1,4 +1,4 @@
-import { get, invalidate, publishData, send, toast, useData } from '../core';
+import { api, get, invalidate, publishData, send, toast, useData } from '../core';
 
 export const agents = ['codex', 'hermes', 'opencode'] as const;
 export type Agent = typeof agents[number];
@@ -8,7 +8,11 @@ export type Account = {
   id:string; provider:string; label:string; kind:Provider['kind']; base_url:string|null;
   key_last4:string|null; state:'ok'|'refused'|'unchecked'; checked_at:string|null; external_agent:Agent|null;
 };
-export type AccountList = {accounts:Array<Account>;providers:Array<Provider>;agents:Record<Agent,Array<string>>};
+export type AccountList = {
+  accounts:Array<Account>;providers:Array<Provider>;agents:Record<Agent,Array<string>>;
+  // What an agent could not do with the saved keys. Empty when every agent uses them.
+  problems?:Partial<Record<Agent,string>>;
+};
 type Edit = {label?:string;key?:string;base_url?:string};
 type Create = Edit & {provider:string;kind:Provider['kind'];agents:Array<Agent>};
 
@@ -18,6 +22,8 @@ export function useAccounts(enabled=true) {
 
 async function changed(result:Promise<AccountList>) {
   const list = await result;
+  // The desktop service remembers model lists for some minutes. A new key must show at once.
+  try {await api.bbProvider?.({action:'forget'});} catch {/* the web build has no desktop service */}
   publishData('settings:accounts',list);
   invalidate('agents:statuses');
   invalidate('agents:models:');

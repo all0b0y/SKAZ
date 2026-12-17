@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 
 from ..native_io import disk_call, drain_on_cancel
-from .account_delivery import external_accounts, rehome_agents, sync_agent
+from .account_delivery import external_accounts, reconcile_agents, remove_external, sync_agent
 from .account_models import (
     AGENTS,
     AccountAgent,
@@ -122,13 +122,16 @@ class AccountService:
     def _migrate(self) -> None:
         self.store.migrate({p.id: p.label for p in PROVIDERS.values() if p.kind == "key"})
 
-    async def _rehome(self, book: Book) -> None:
+    async def _reconcile(self, book: Book) -> dict[AccountAgent, str]:
         try:
             values = await disk_call(self.runtime.secrets.stored_values)
-            await rehome_agents(self.runtime, _delivery(book, "hermes", values))
+            problems = await reconcile_agents(self.runtime, {
+                agent: _delivery(book, agent, values) for agent in ("hermes", "opencode")})
         except Exception:
             # The saved keys stay in SKAZ. The next account request tries again.
-            logging.getLogger(__name__).warning("Could not give Hermes the keys saved in SKAZ.")
+            logging.getLogger(__name__).warning("Could not give the agents the keys saved in SKAZ.")
+            return {}
+        return {agent: problems[agent] for agent in AGENTS if agent in problems}
 
     async def _external(self) -> list[KbAccount]:
         entries = dict.fromkeys(await external_accounts(self.runtime))
@@ -144,7 +147,8 @@ class AccountService:
         return result
 
     @staticmethod
-    def _list(book: Book, external: list[KbAccount]) -> KbAccounts:
+    def _list(book: Book, external: list[KbAccount],
+              problems: dict[AccountAgent, str] | None = None) -> KbAccounts:
         entries = list(book.accounts.values())
         for row in _visible_external(book, external):
             agent = row.external_agent
@@ -153,7 +157,7 @@ class AccountService:
             entries.append(row)
             book.agents[agent].append(row.id)
         providers = [KbAccountProvider.model_validate(p, from_attributes=True) for p in PROVIDERS.values()]
-        return KbAccounts(accounts=entries, providers=providers, agents=book.agents)
+        return KbAccounts(accounts=entries, providers=providers, agents=book.agents, problems=problems or {})
 
     async def _signin(self, book: Book, row: KbAccount, adding: AccountAgent | None = None) -> KbAccount:
         agents = [a for a in AGENTS if a == adding or row.id in book.agents[a]]
@@ -229,7 +233,7 @@ class AccountService:
         return _Credential(row.id, replacement) if replacement else None
 
     async def _commit(self, before: Book, after: Book, change: _Credential | None,
-                      values: dict[str, str]) -> None:
+                      values: dict[str, str]) -> list[AccountAgent]:
         updated = values.copy()
         previous = None
         if change:
@@ -249,6 +253,7 @@ class AccountService:
                 completed.append((agent, old, new))
             await disk_call(self.store.commit, before, after, change.ident if change else None,
                             previous, change.value if change else None)
+            return [agent for agent, _old, _new in changes]
         except (Exception, asyncio.CancelledError) as error:
             failed = False
             signed_out = False
@@ -303,11 +308,13 @@ class AccountService:
         async with self.lock:
             await disk_call(self._migrate)
             before = await disk_call(self.store.read)
-            await self._rehome(before)
+            problems = await self._reconcile(before)
             # Exclude a managed login from both PUT validation and the post-logout snapshot.
             external = _visible_external(before, await self._external())
             if command is None:
-                return self._list(before, external)
+                return self._list(before, external, problems)
+            if command == "remove" and ident.startswith("external-"):
+                return await self._remove_external(before, external, problems, ident)
             after = before.copy()
             values = await disk_call(self.runtime.secrets.stored_values)
             if isinstance(command, KbAccountPatch) and command.label:
@@ -324,7 +331,7 @@ class AccountService:
                     raise AccountError("Unknown agent.")
             else:
                 change = await self._edit(after, _record(after, ident), command, values)
-            await drain_on_cancel(self._commit(before, after, change, values))
+            synced = await drain_on_cancel(self._commit(before, after, change, values))
             if command == "remove" and change is not None:
                 provider = before.accounts[ident].provider
                 if before.aliases().get(provider) == "account:" + ident:
@@ -332,4 +339,20 @@ class AccountService:
                         stream.disable_provider() for stream in list(self.runtime.native_streams.values())
                         if stream.api_key_provider == provider
                     ))
-            return self._list(after, external)
+            if synced:
+                # The delivery removed the agents' older keys of these providers: list what is left.
+                external = _visible_external(after, await self._external())
+            return self._list(after, external, {a: p for a, p in problems.items() if a not in synced})
+
+    async def _remove_external(self, book: Book, external: list[KbAccount], problems: dict[AccountAgent, str],
+                               ident: str) -> KbAccounts:
+        """Remove a key or sign-in that the user added in the agent itself."""
+        row = next((r for r in external if r.id == ident), None)
+        if row is None or row.external_agent is None:
+            raise AccountError("Account not found.", 404)
+        try:
+            await remove_external(self.runtime, row.external_agent, row.provider)
+        except DeliveryError as error:
+            raise AccountError(str(error), 503) from None
+        external = _visible_external(book, await self._external())
+        return self._list(book, external, {a: p for a, p in problems.items() if a != row.external_agent})

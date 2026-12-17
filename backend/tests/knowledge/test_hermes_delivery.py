@@ -242,13 +242,27 @@ async def test_config_write_failure_does_not_remove_or_add_any_key(
         assert _current(home) == [(0, _hash(account))]
 
 
-async def test_a_new_hermes_folder_gets_the_saved_keys_once(tmp_path: Path) -> None:
+async def test_hermes_uses_only_the_skaz_key_of_a_provider(tmp_path: Path) -> None:
+    """A key saved in SKAZ comes back when it is missing, and older keys of its provider leave Hermes."""
     runtime, home = _fixture(tmp_path)
-    account = _account("first")
+    account = Delivery("first", "openai", "key", None, secrets.token_urlsafe(24))
     engine = runtime.kb_agents.registry.engines["hermes"]
     (engine.agents_dir / "hermes-keys-home").write_text("/the/folder/before")
-    await hermes_delivery.rehome_hermes(runtime, [account])
-    assert _current(home) == [(0, _hash(account))]
+    await hermes_delivery.reconcile_hermes(runtime, [account])
+    rows = json.loads((home / "pool.json").read_text())
+    assert [(v["pos"], v["digest"]) for v in rows] == [(0, _hash(account))]  # "Existing" is gone
+    assert await hermes_external(runtime) == []
     (home / "pool.json").write_text("[]")
-    await hermes_delivery.rehome_hermes(runtime, [account])
-    assert not _current(home)  # the same folder: nothing to repeat
+    (home / "auth.json").touch()  # Hermes rewrites its store when a key is removed there
+    await hermes_delivery.reconcile_hermes(runtime, [account])
+    assert _current(home) == [(0, _hash(account))]
+
+
+async def test_remove_a_key_that_was_added_in_hermes(tmp_path: Path) -> None:
+    runtime, home = _fixture(tmp_path)
+    kept = _account("kept")
+    await sync_hermes(runtime, [], [kept])
+    assert await hermes_external(runtime) == ["openai"]
+    await hermes_delivery.remove_hermes_external(runtime, "openai")
+    assert await hermes_external(runtime) == []
+    assert _current(home) == [(0, _hash(kept))]  # SKAZ's own key of another provider stays

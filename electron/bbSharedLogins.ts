@@ -87,8 +87,9 @@ async function limitTools(path: string) {
 }
 
 // Hermes shares its logins with every profile, but not the keys in its .env file: it copies those
-// once, when the profile is made. Copy a key added or changed later. Only model providers are
-// listed here: with a copied bot token, two profiles would fight over one bot.
+// once, when the profile is made. SKAZ's profile mirrors them at every start, so a key added,
+// changed or removed in the main Hermes is the same in SKAZ. Only model providers are listed here:
+// with a copied bot token, two profiles would fight over one bot.
 const PROVIDERS = ['OPENROUTER', 'OPENAI', 'ANTHROPIC', 'GEMINI', 'GOOGLE', 'LM', 'GLM', 'ZAI', 'Z_AI', 'KIMI', 'KIMI_CODING',
   'KIMI_CN', 'STEPFUN', 'ARCEEAI', 'ARCEE', 'GMI', 'ACTUAL', 'MINIMAX', 'MINIMAX_CN', 'DASHSCOPE', 'ALIBABA_CODING_PLAN',
   'DEEPSEEK', 'XAI', 'NVIDIA', 'AI_GATEWAY', 'OPENCODE_ZEN', 'OPENCODE_GO', 'KILOCODE', 'HF', 'XIAOMI', 'TOKENHUB',
@@ -98,16 +99,29 @@ const PROVIDER_LINE = new RegExp('^\\s*(?:export\\s+)?((?:' + PROVIDERS.join('|'
 
 const providerName = (line: string) => PROVIDER_LINE.exec(line)?.[1];
 
-async function copyKeys(root: string, path: string) {
+// Keys that SKAZ removed from its profile: a key saved in SKAZ replaced them, or the user removed
+// them in SKAZ. The backend writes this list (hermes_delivery.py). Their address goes with them.
+export const DROPPED_ENV = 'skaz-dropped-env.json';
+
+async function droppedKeys(path: string): Promise<Set<string>> {
+  const saved: unknown = JSON.parse(await readFile(join(path, DROPPED_ENV), 'utf8').catch(() => '[]'));
+  const names = Array.isArray(saved) ? saved.filter((name): name is string => typeof name === 'string') : [];
+  return new Set(names.flatMap((name) => [name, name.replace(/_API_KEY$/u, '_BASE_URL')]));
+}
+
+export async function copyKeys(root: string, path: string) {
   const file = join(path, '.env');
   const read = async (source: string) => (await readFile(source, 'utf8').catch(() => '')).split(/\r?\n/u);
   const [main, own] = [await read(join(root, '.env')), await read(file)];
-  const wanted = new Map(main.flatMap((line) => { const name = providerName(line); return name ? [[name, line] as const] : []; }));
-  const kept = own.filter((line) => !wanted.has(providerName(line) ?? ''));
-  const same = own.filter((line) => wanted.get(providerName(line) ?? '') === line).length === wanted.size;
-  if (same && own.length - kept.length === wanted.size) { return; }
+  const dropped = await droppedKeys(path).catch(() => new Set<string>());
+  const wanted = new Map(main.flatMap((line) => {
+    const name = providerName(line);
+    return name && !dropped.has(name) ? [[name, line] as const] : [];
+  }));
+  const kept = own.filter((line) => !providerName(line));
   while (kept.at(-1) === '') { kept.pop(); }
-  await replaceFile(file, [...kept, ...wanted.values(), ''].join('\n'));
+  const text = [...kept, ...wanted.values(), ''].join('\n');
+  if (text !== own.join('\n')) { await replaceFile(file, text); }
 }
 
 async function shareHermes(search: Search, before: SharedAgent | undefined): Promise<SharedAgent | undefined> {

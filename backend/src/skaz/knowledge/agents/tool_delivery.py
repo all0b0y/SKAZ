@@ -6,8 +6,10 @@ files. Only SKAZ's separate, replaceable key copies belong to this transaction.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 import stat
 import tempfile
 from pathlib import Path
@@ -28,6 +30,11 @@ _OPEN_CODE_IDS = {
     "moonshot": "moonshotai", "opencode-zen": "opencode", "ai-gateway": "vercel",
     "nebius-token-factory": "nebius", "fireworks": "fireworks-ai", "novita": "novita-ai",
 }
+
+
+_SKAZ_LABEL = re.compile(r"SKAZ-[0-9a-f]{15}")
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+_KEPT = "OpenCode kept an older key. Remove it in OpenCode."
 
 
 def _directory(data: Path, *parts: str) -> Path:
@@ -142,6 +149,117 @@ def _apply(
         undo[path] = old
 
 
+def _wanted(accounts: list[Delivery]) -> dict[str, tuple[str, str, str] | None]:
+    """Per OpenCode provider: SKAZ's key as (credential id, label, key), or ``None`` for a sign-in first.
+
+    The id changes with the key. The label names the SKAZ account only.
+    """
+    wanted: dict[str, tuple[str, str, str] | None] = {}
+    for account in accounts:
+        name = _OPEN_CODE_IDS.get(account.provider, account.provider)
+        if name in wanted:
+            continue
+        if account.kind == "key" and account.key:
+            mark = hashlib.sha256(f"{account.id}\0{account.key}".encode()).hexdigest()[:16]
+            label = "SKAZ-" + hashlib.sha256(account.id.encode()).hexdigest()[:15]
+            wanted[name] = ("cred_skaz" + mark, label, account.key)
+        else:
+            wanted[name] = None
+    return wanted
+
+
+def _stored(listed: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Stored credentials per provider, the active one first (as OpenCode lists them)."""
+    result: dict[str, list[dict[str, Any]]] = {}
+    for item in listed:
+        name = item.get("id")
+        if not isinstance(name, str) or not _SAFE_ID.fullmatch(name):
+            continue
+        result[name] = [c for c in item.get("connections") or []
+                        if isinstance(c, dict) and c.get("type") == "credential"
+                        and isinstance(c.get("id"), str) and _SAFE_ID.fullmatch(c["id"])]
+    return result
+
+
+def _stale(stored: dict[str, list[dict[str, Any]]],
+           wanted: dict[str, tuple[str, str, str] | None]) -> list[tuple[str, str]]:
+    """Older keys of a provider with a SKAZ key, and SKAZ keys that SKAZ no longer gives."""
+    stale = []
+    for name, rows in stored.items():
+        want = wanted.get(name)
+        for row in rows:
+            ours = bool(_SKAZ_LABEL.fullmatch(str(row.get("label") or "")))
+            older = want is not None and row.get("method") == "key" and row["id"] != want[0]
+            if older or (want is None and ours):
+                stale.append((name, row["id"]))
+    return stale
+
+
+async def reconcile_opencode(engine: OpenCodeEngine, accounts: list[Delivery]) -> None:
+    """OpenCode uses SKAZ's key for every provider that has one.
+
+    OpenCode ignores a configured key while it stores a key of its own for the provider. So SKAZ
+    stores its key there, makes it active, and removes the older keys of that provider. Runs at each
+    delivery and before every account list (one cached ``auth list`` when nothing differs).
+    """
+    listed = await engine.connections()
+    if listed is None:
+        return  # before v2 the configured key is enough
+    wanted, stored = _wanted(accounts), _stored(listed)
+    changed = False
+    for name, want in wanted.items():
+        if want is None or not _SAFE_ID.fullmatch(name):
+            continue
+        ident, label, key = want
+        rows = stored.get(name, [])
+        if not any(row["id"] == ident for row in rows):
+            entry = {"id": ident, "integrationID": name, "label": label, "active": True,
+                     "value": {"type": "key", "key": key}}
+            await engine.change_credentials("import", stdin=json.dumps([entry]).encode())
+            changed = True
+        if not rows or rows[0]["id"] != ident:
+            await engine.change_credentials("switch", name, ident)
+            changed = True
+    for name, ident in _stale(stored, wanted):
+        await engine.change_credentials("logout", name, ident)
+        changed = True
+    if not changed:
+        return
+    stored = _stored(await engine.connections() or [])
+    for name, want in wanted.items():
+        rows = stored.get(name, [])
+        if want is not None and (not rows or rows[0]["id"] != want[0]):
+            raise DeliveryError("OpenCode did not switch to the key from SKAZ.")
+    if _stale(stored, wanted):
+        raise DeliveryError(_KEPT)
+
+
+async def remove_opencode_external(runtime: Runtime, provider_id: str) -> None:
+    """Remove the keys (or sign-ins) of one provider that were added in OpenCode itself, not in SKAZ."""
+    engine = runtime.kb_agents.registry.engines.get("opencode")
+    entry = PROVIDERS.get(provider_id)
+    if not isinstance(engine, OpenCodeEngine) or entry is None or "opencode" not in entry.agents:
+        raise DeliveryError("OpenCode is not installed.")
+    name = _OPEN_CODE_IDS.get(provider_id, provider_id)
+    method = "key" if entry.kind == "key" else "oauth"
+
+    def foreign(listed: list[dict[str, Any]]) -> list[str]:
+        return [row["id"] for row in _stored(listed).get(name, [])
+                if row.get("method") == method and not _SKAZ_LABEL.fullmatch(str(row.get("label") or ""))]
+
+    try:
+        listed = await engine.connections()
+        if listed is None:
+            raise DeliveryError("Update OpenCode to remove its accounts from SKAZ.")
+        for ident in foreign(listed):
+            await engine.change_credentials("logout", name, ident)
+        if foreign(await engine.connections() or []):
+            raise DeliveryError("OpenCode kept this account. Remove it in OpenCode.")
+    except (OSError, TimeoutError, ValueError):
+        raise DeliveryError("OpenCode could not remove this account. Try again.") from None
+    runtime.kb_agents.registry.forget("opencode")
+
+
 async def _logout(runtime: Runtime, agent: _Tool, provider: str) -> None:
     if agent == "codex":
         await runtime.codex_connection.logout()
@@ -161,7 +279,8 @@ async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after:
     removed = {a.provider for a in before if a.kind == "signin"} - {
         a.provider for a in after if a.kind == "signin"}
     undo: dict[Path, bytes | None] = {}
-    applied = False
+    applied = stored = False
+    engine = None
     try:
         models: dict[str, list[str]] = {}
         for account in after:
@@ -171,6 +290,10 @@ async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after:
             if tool == "opencode" and account.kind == "local" and account.base_url:
                 models[account.id] = await local_models(runtime.http, account.provider, account.base_url)
         await disk_call(_apply, data, tool, after, models, undo)
+        engine = runtime.kb_agents.registry.engines.get("opencode")
+        if tool == "opencode" and isinstance(engine, OpenCodeEngine):
+            stored = True
+            await reconcile_opencode(engine, after)
         applied = True
         for provider_id in sorted(removed):
             await _logout(runtime, tool, provider_id)
@@ -181,8 +304,17 @@ async def sync_tool(runtime: Runtime, agent: str, before: list[Delivery], after:
                 await disk_call(_restore, undo)
             except Exception:
                 raise DeliveryError(f"Could not restore the previous {name} account files.") from None
+        if stored and isinstance(engine, OpenCodeEngine):
+            try:
+                await reconcile_opencode(engine, before)
+            except Exception:
+                raise DeliveryError(
+                    "Could not restore the previous OpenCode keys. Check them in OpenCode.") from None
         if isinstance(error, (DeliveryError, asyncio.CancelledError)):
             raise
+        if stored and not applied:
+            raise DeliveryError(
+                "OpenCode could not save the key from SKAZ. Check OpenCode and try again.") from None
         if applied:
             raise DeliveryError(f"Could not sign out of {name}. Try again.") from None
         raise DeliveryError(f"Could not update or remove the {name} account files. Try again.") from None
@@ -200,7 +332,17 @@ async def opencode_external(runtime: Runtime) -> list[str]:
             engine.shared is None and not (engine.data_home / "opencode").is_dir()):
         return []
     try:
-        names = await engine.stored_credentials(account_names=True)
+        listed = await engine.connections()
+        if listed is None:
+            names = list(await engine.stored_credentials(account_names=True))
+        else:
+            names = []
+            for name, rows in _stored(listed).items():
+                for row in rows:
+                    if _SKAZ_LABEL.fullmatch(str(row.get("label") or "")):
+                        continue  # SKAZ's own key, shown as the SKAZ account
+                    browser = name == "openai" and row.get("method") == "oauth"
+                    names.append("chatgpt" if browser else name)
     except (OSError, TimeoutError, ValueError):
         return []
     aliases: dict[str, str] = {}

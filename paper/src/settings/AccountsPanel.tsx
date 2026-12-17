@@ -78,10 +78,13 @@ function Detail({account,data,catalog,provider,models,close,replace,check,toggle
     {provider && !signin && !external ?
       <Who provider={provider} selected={users} onToggle={toggle} busy={busy}/> :
       <p>{users.map(a=>agentLabels[a]).join(', ')}</p>}
-    {!external && <div style={{marginTop:18,paddingTop:14,borderTop:'1px solid var(--kb-line)'}}>
-      <button type="button" className="btn danger sm" disabled={busy} onClick={remove}>Remove account</button>
-      <p style={{marginTop:8,color:'var(--kb-muted)',fontSize:13}}>{impact(data,account)}</p>
-    </div>}
+    <div style={{marginTop:18,paddingTop:14,borderTop:'1px solid var(--kb-line)'}}>
+      <button type="button" className="btn danger sm" disabled={busy} onClick={remove}>
+        {external ? 'Remove from '+agentLabels[external] : 'Remove account'}</button>
+      <p style={{marginTop:8,color:'var(--kb-muted)',fontSize:13}}>{external ?
+        agentLabels[external]+' on this computer forgets this '+(key?'key':'sign-in')+', also outside SKAZ.' :
+        impact(data,account)}</p>
+    </div>
   </Dialog>;
 }
 
@@ -136,6 +139,7 @@ export function Accounts({data,catalog,target,open,models}:Props) {
     !data.accounts.some(a=>a.provider===success.provider.id && data.agents[agent].includes(a.id)))??[];
   const next=available[0];
   return <>
+    {agents.flatMap(agent=>data.problems?.[agent] ? [<p key={agent} role="alert">{agentLabels[agent]}: {data.problems[agent]}</p>] : [])}
     {data.accounts.map(account=>{
       const option=providers.get(account.provider);
       const bad=account.state==='refused';

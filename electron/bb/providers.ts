@@ -165,6 +165,12 @@ export function createBbProviders(options: {
       signIns.cancel(payload.providerId, payload.sessionId);
       return { ok: true, action: 'cancelSignIn' };
     }
+    if (payload.action === 'forget') {
+      forgetModels();
+      logins.forget('acp-hermes-agent');
+      logins.forget('acp-opencode');
+      return { ok: true, action: 'forget' };
+    }
     if (payload.action === 'signInOutput') {
       return { ok: true, action: 'signInOutput', signIn: signIns.read(payload.providerId, payload.sessionId) };
     }

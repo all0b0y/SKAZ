@@ -629,11 +629,13 @@ async def test_v2_env_only_provider_is_signed_out(tmp_path: Path) -> None:
 
 async def test_v2_logout_uses_each_stored_provider_id_once(tmp_path: Path) -> None:
     signed = [*V2_CREDENTIALS, {"id": "opencode", "name": "OpenCode", "connections": [
-        {"type": "credential"}]}]
+        {"type": "credential", "id": "cred_go", "label": "OpenCode", "method": "oauth"}]}]
     engine, fake = engine_for(tmp_path, v2_scenario(auth_list=json.dumps(signed)))
     await engine.logout()
+    # v2.4 asks for the credential when no terminal is open, so SKAZ names it.
     assert [item["argv"] for item in fake.records("start") if item["argv"][:2] == ["auth", "logout"]] == [
-        ["auth", "logout", "openrouter", "--standalone"], ["auth", "logout", "opencode", "--standalone"]]
+        ["auth", "logout", "openrouter", "cred_fake", "--standalone"],
+        ["auth", "logout", "opencode", "cred_go", "--standalone"]]
     assert await engine.credentials() == ()
 
 

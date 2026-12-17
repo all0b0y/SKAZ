@@ -53,7 +53,9 @@ export type BbProviderRequest =
   | { action: 'install'; providerId: BbProviderId; kind: 'install' | 'update' }
   | { action: 'installStatus'; providerId: BbProviderId }
   | { action: 'startSignIn' | 'openSignInTerminal'; providerId: BbProviderId; consent: boolean; account?: BbSignInAccount }
-  | { action: 'signInOutput' | 'cancelSignIn'; providerId: BbProviderId; sessionId: string };
+  | { action: 'signInOutput' | 'cancelSignIn'; providerId: BbProviderId; sessionId: string }
+  // Accounts changed in SKAZ: drop the remembered model lists and sign-in checks.
+  | { action: 'forget' };
 
 export type BbProviderResult =
   | { ok: false; error: string }
@@ -62,7 +64,7 @@ export type BbProviderResult =
   | { ok: true; action: 'install' | 'installStatus'; install: BbProviderInstallState }
   | { ok: true; action: 'signInOutput'; signIn: BbProviderSignInOutput }
   | { ok: true; action: 'startSignIn' | 'openSignInTerminal'; sessionId: string }
-  | { ok: true; action: 'cancelSignIn' };
+  | { ok: true; action: 'cancelSignIn' | 'forget' };
 
 const MAX_MODEL_ID = 512;
 
@@ -70,6 +72,7 @@ export function isBbProviderRequest(value: unknown): value is BbProviderRequest 
   if (typeof value !== 'object' || value === null || Array.isArray(value)) { return false; }
   if (!('action' in value)) { return false; }
   const providerId = 'providerId' in value ? value.providerId : undefined;
+  if (value.action === 'forget') { return providerId === undefined; }
   if (value.action === 'statuses') {
     return providerId === undefined || isBbProviderId(providerId);
   }

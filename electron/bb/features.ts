@@ -80,7 +80,7 @@ export function startBbFeatures({ bootstrap, backend, profileDirectory, expected
     status: () => bootstrap.getStatus(), chat,
     provider: async (request) => {
       bbActivity.touch('provider');
-      if (request.action !== 'signInOutput' && request.action !== 'cancelSignIn') { await bootstrap.ensureStarted(); }
+      if (!['signInOutput', 'cancelSignIn', 'forget'].includes(request.action)) { await bootstrap.ensureStarted(); }
       return providers.dispatch(request);
     },
     capability: async (request) => { await ready(); return capabilities(request); },

@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 _ALIASES = {"openai": "openai-api", "moonshot": "kimi-coding", "chatgpt": "openai-codex"}
 _MANAGED = re.compile(r"SKAZ-[0-9a-f]{15}")
+_ENV_SOURCE = re.compile(r"env:([A-Z][A-Z0-9_]{0,63})")
+#: Keys of the main Hermes that SKAZ removed from its profile. Electron no longer copies them there.
+DROPPED_ENV = "skaz-dropped-env.json"
 _ERROR = "Hermes could not update its accounts. Check the installation and try again."
 _ROLLBACK = "Hermes could not restore its previous accounts. Check the copies in Hermes."
 _Keys = dict[tuple[str, str], tuple[Delivery, int]]
@@ -168,6 +171,45 @@ async def hermes_external(runtime: Runtime) -> list[str]:
     return sorted(found)
 
 
+def _foreign_keys(rows: list[tuple[str, Credential]], providers: set[str]) -> list[tuple[str, Credential]]:
+    """Keys that SKAZ did not add, for providers that have a key in SKAZ."""
+    return [(provider, row) for provider, row in rows
+            if provider in providers and row.auth_type == "api_key" and not _MANAGED.fullmatch(row.label)]
+
+
+def _drop_env(engine: HermesEngine, names: set[str]) -> None:
+    shared = engine.shared
+    if shared is None or not names:
+        return
+    file = shared.path / DROPPED_ENV
+    try:
+        saved = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else []
+    except ValueError:
+        saved = []
+    known = {name for name in saved if isinstance(name, str)} if isinstance(saved, list) else set()
+    if not names <= known:
+        _write(file, (json.dumps(sorted(known | names)) + "\n").encode())
+
+
+async def _remove_rows(engine: HermesEngine, rows: list[tuple[str, Credential]]) -> None:
+    if any(not SAFE_CREDENTIAL.fullmatch(row.id) for _, row in rows):
+        raise DeliveryError(_ERROR)
+    # Record the copied keys first: Electron must not bring a removed key back at the next start.
+    _drop_env(engine, {m[1] for _, row in rows if (m := _ENV_SOURCE.fullmatch(row.source))})
+    for provider, row in rows:
+        await _auth(engine, "remove", provider, row.id)
+
+
+async def _purge(engine: HermesEngine, providers: set[str]) -> None:
+    """A provider with a key in SKAZ uses only SKAZ's keys. Older keys of it leave SKAZ's Hermes."""
+    stale = _foreign_keys(await _list(engine), providers)
+    if not stale:
+        return
+    await _remove_rows(engine, stale)
+    if _foreign_keys(await _list(engine), providers):
+        raise DeliveryError("Hermes kept an older key. Remove it in Hermes.")
+
+
 async def _managed(engine: HermesEngine) -> dict[tuple[str, str], Credential]:
     result: dict[tuple[str, str], Credential] = {}
     for provider, row in await _list(engine):
@@ -246,34 +288,81 @@ async def _routes(runtime: Runtime, items: list[Delivery]) -> bytes | None:
     return json.dumps({"model": main, "fallback_providers": routes, "fallback_model": None}).encode()
 
 
-async def _of_user(engine: HermesEngine, provider: str, ident: str) -> bool:
-    """The sign-in belongs to the user's main Hermes profile; SKAZ's profile only reads it."""
+async def _root_auth(engine: HermesEngine, *args: str) -> str:
+    """``hermes auth`` in the user's main Hermes profile (shared mode only)."""
     shared, located = engine.shared, engine._locate("hermes")
     if shared is None or located is None:
-        return False
+        raise DeliveryError(_ERROR)
     env = {**engine.environment(located), "HERMES_HOME": str(shared.path.parents[1])}
     del env["HERMES_MANAGED_DIR"]
-    result = await run_capture([str(located.binary), "-p", "default", "auth", "list", provider], env=env,
+    result = await run_capture([str(located.binary), "-p", "default", "auth", *args], env=env,
                                cwd=shared.path, timeout=20)
     if result.returncode:
         raise DeliveryError(_ERROR)
-    return any(c.id == ident for pool in parse_auth_list(result.stdout) if pool.id == provider
+    return result.stdout
+
+
+async def _of_user(engine: HermesEngine, provider: str, ident: str) -> bool:
+    """The sign-in belongs to the user's main Hermes profile; SKAZ's profile only reads it."""
+    if engine.shared is None or engine._locate("hermes") is None:
+        return False
+    text = await _root_auth(engine, "list", provider)
+    return any(c.id == ident for pool in parse_auth_list(text) if pool.id == provider
                for c in pool.credentials)
 
 
-async def rehome_hermes(runtime: Runtime, accounts: list[Delivery]) -> None:
-    """Hermes moved to the user's own installation (or back): give it the keys saved in SKAZ again."""
+async def reconcile_hermes(runtime: Runtime, accounts: list[Delivery]) -> None:
+    """Hermes uses exactly the keys saved in SKAZ: put back a missing one, remove older ones.
+
+    Runs before every account list. It costs one cached ``auth list`` when nothing differs.
+    """
     engine = runtime.kb_agents.registry.engines.get("hermes")
     if not isinstance(engine, HermesEngine):
         return
     marker, home = engine.agents_dir / "hermes-keys-home", str(engine.home)
-    last = marker.read_text(encoding="utf-8") if marker.is_file() else str(engine.private_home)
-    if last == home:
-        return
+    moved = (marker.read_text(encoding="utf-8") if marker.is_file() else str(engine.private_home)) != home
     if keys := _keys(accounts):
         _prepare(engine)
-        await _change(engine, {}, keys)
-    _write(marker, home.encode())
+        rows = await _list(engine, display=True)
+        managed = {(provider, row.label): row for provider, row in rows if _MANAGED.fullmatch(row.label)}
+        if moved or any(pair not in managed or managed[pair].priority != pos
+                        for pair, (_, pos) in keys.items()):
+            await _change(engine, {}, keys)
+        if _foreign_keys(rows, {provider for provider, _ in keys}):
+            await _purge(engine, {provider for provider, _ in keys})
+    if moved:
+        _write(marker, home.encode())
+
+
+async def remove_hermes_external(runtime: Runtime, provider_id: str) -> None:
+    """Remove the keys (or sign-ins) of one provider that were added in Hermes itself, not in SKAZ.
+
+    With the user's own Hermes this also removes them from the main Hermes profile.
+    """
+    engine = runtime.kb_agents.registry.engines.get("hermes")
+    entry = PROVIDERS.get(provider_id)
+    if not isinstance(engine, HermesEngine) or entry is None or "hermes" not in entry.agents:
+        raise DeliveryError("Hermes is not installed.")
+    name = _ALIASES.get(provider_id, provider_id)
+    kind = "api_key" if entry.kind == "key" else "oauth"
+
+    def foreign(rows: list[tuple[str, Credential]]) -> list[tuple[str, Credential]]:
+        return [(p, c) for p, c in rows
+                if p == name and c.auth_type == kind and not _MANAGED.fullmatch(c.label)]
+
+    _prepare(engine)
+    if engine.shared is not None:
+        root = foreign([(pool.id, c) for pool in parse_auth_list(await _root_auth(engine, "list", name))
+                        for c in pool.credentials])
+        if any(not SAFE_CREDENTIAL.fullmatch(row.id) for _, row in root):
+            raise DeliveryError(_ERROR)
+        for provider, row in root:
+            await _root_auth(engine, "remove", provider, row.id)
+        _metadata.pop(engine, None)
+    await _remove_rows(engine, foreign(await _list(engine)))
+    if foreign(await _list(engine)):
+        raise DeliveryError("Hermes kept this account. Remove it in Hermes.")
+    runtime.kb_agents.registry.forget("hermes")
 
 
 async def _logout(engine: HermesEngine, provider: str) -> None:
@@ -320,6 +409,7 @@ async def sync_hermes(runtime: Runtime, before: list[Delivery], after: list[Deli
                 await _change(engine, old, new)
             if sign_out:
                 await _logout(engine, sign_out.pop())
+            await _purge(engine, {provider for provider, _ in new})
         except (Exception, asyncio.CancelledError):
             try:
                 try:

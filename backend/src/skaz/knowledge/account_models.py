@@ -55,3 +55,5 @@ class KbAccounts(BaseModel):
     accounts: list[KbAccount]
     providers: list[KbAccountProvider]
     agents: dict[AccountAgent, list[str]]
+    #: What an agent could not do with the saved accounts (no secrets): shown to the user.
+    problems: dict[AccountAgent, str] = Field(default_factory=dict)

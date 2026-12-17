@@ -231,6 +231,8 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,200}")
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _COUNT = re.compile(r"(\d+)\s+credentials?\b")
 _CREDENTIAL_TYPES = frozenset({"api", "oauth", "wellknown"})
+#: One account list serves the reconcile step and the account list of the same request.
+CONNECTIONS_FRESH_S = 5.0
 
 
 # -- pure helpers ---------------------------------------------------------------
@@ -618,6 +620,7 @@ class OpenCodeEngine:
         self._free: frozenset[str] | None = None
         self.current_model: str | None = None
         self._transport_probe: AdapterTransportProbe | None = None
+        self._connections: tuple[float, list[dict[str, Any]]] | None = None
 
     @property
     def id(self) -> EngineId:
@@ -757,6 +760,7 @@ class OpenCodeEngine:
 
     def reset_cache(self) -> None:
         self._facts.clear()
+        self._connections = None
 
     @staticmethod
     def _key(located: Located) -> tuple[str, float]:
@@ -821,6 +825,47 @@ class OpenCodeEngine:
         format_args = ("--format", "json") if standalone else ()
         code, out = await self._cli(located, "auth", "list", *format_args, *standalone)
         return parse_credentials(out, account_names=account_names) if code == 0 else ()
+
+    async def connections(self) -> list[dict[str, Any]] | None:
+        """``auth list --format json`` (v2): integrations with their connections, the active one first.
+
+        ``None`` before v2. OpenCode prints ids, labels and methods here, never a key.
+        """
+        located = self._locate("opencode")
+        if located is None:
+            return None
+        standalone = await self._standalone(located)
+        if not standalone:
+            return None
+        memo = self._connections
+        if memo is not None and time.monotonic() - memo[0] < CONNECTIONS_FRESH_S:
+            return memo[1]
+        code, out = await self._cli(located, "auth", "list", "--format", "json", *standalone)
+        try:
+            data = json.loads(_ANSI.sub("", out)) if code == 0 else None
+        except ValueError:
+            data = None
+        if not isinstance(data, list):
+            raise OSError("OpenCode could not list its accounts.")
+        result = [item for item in data if isinstance(item, dict)]
+        self._connections = time.monotonic(), result
+        return result
+
+    async def change_credentials(self, *args: str, stdin: bytes | None = None) -> None:
+        """``auth import|switch|logout`` (v2). The output is never forwarded: it may echo the input."""
+        located = self._locate("opencode")
+        if located is None:
+            raise FileNotFoundError(NOT_INSTALLED)
+        standalone = await self._standalone(located)
+        if not standalone:
+            raise OSError("This OpenCode version cannot change its accounts from SKAZ.")
+        self.prepare()
+        self._connections = None
+        out = await run_capture([str(located.binary), "auth", *args, *standalone],
+                                env=self.environment(located), cwd=self.home,
+                                timeout=self._status_timeout, stdin=stdin)
+        if out.returncode != 0:
+            raise OSError("OpenCode could not change its accounts.")
 
     async def credentials(self) -> tuple[str, ...]:
         managed = self._managed_providers()
@@ -928,6 +973,17 @@ class OpenCodeEngine:
         """The sign-in window SKAZ opened: still open, finished, or stopped (``None``: never opened)."""
         return terminal_progress(self._launcher, SIGN_IN_NAME)
 
+    async def _remove_stored(self, provider: str | None, *, oauth_only: bool) -> None:
+        """v2 removes one stored credential at a time and needs its id without a terminal."""
+        stored = [(item["id"], connection["id"]) for item in await self.connections() or []
+                  if isinstance(item.get("id"), str) and provider in (None, item["id"])
+                  for connection in item.get("connections") or []
+                  if isinstance(connection, dict) and connection.get("type") == "credential"
+                  and isinstance(connection.get("id"), str)
+                  and (not oauth_only or connection.get("method") == "oauth")]
+        for name, ident in stored:
+            await self.change_credentials("logout", name, ident)
+
     async def logout_provider(self, provider: str) -> None:
         if self.shared is not None:
             return  # only SKAZ forgets it: the user's own OpenCode stays signed in
@@ -935,16 +991,22 @@ class OpenCodeEngine:
         if located is None:
             raise FileNotFoundError(NOT_INSTALLED)
         standalone = await self._standalone(located)
+        if standalone:
+            await self._remove_stored(provider, oauth_only=True)
+            return
         code, _out = await self._cli(located, "auth", "logout", provider, *standalone)
         if code != 0:
             raise ValueError("OpenCode couldn't sign out of the selected provider.")
 
     async def logout(self) -> None:
-        """``opencode auth logout <provider>`` for every provider signed in in SKAZ's OpenCode folder
-        (XDG_DATA_HOME is SKAZ's own: OpenCode outside SKAZ keeps its sign-ins). Checked with OpenCode
-        1.17.18: non-interactive with the provider's name, exit 0."""
-        for name in await self.stored_credentials():
-            await self.logout_provider(name)
+        """Sign out of every provider stored in SKAZ's own OpenCode folder (XDG_DATA_HOME is SKAZ's:
+        OpenCode outside SKAZ keeps its sign-ins). v1: ``auth logout <provider>`` (1.17.18, exit 0);
+        v2: ``auth logout <provider> <credential id>``."""
+        if self.shared is None and await self.connections() is not None:
+            await self._remove_stored(None, oauth_only=False)
+        else:
+            for name in await self.stored_credentials():
+                await self.logout_provider(name)
         self._facts.clear()
 
     # -- SKAZ conversations in OpenCode's session store -------------------------
