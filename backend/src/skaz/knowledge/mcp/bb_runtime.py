@@ -19,12 +19,13 @@ from ..chats.wiki_fix import FIX_TOOL
 from ..errors import LibraryUnavailable, NotFound
 from ..me.prompt import EDIT_TOOL
 from ..permissions.ask_tool import ASK_TOOL
-from ..permissions.source_scope import Narrowing, refuse_args
+from ..permissions.source_scope import Narrowing, SourceScope, refuse_args
 from ..permissions.store import RunRef
 from ..permissions.web_read import WEB_READ_TOOL
 from ..permissions.web_tool import WEB_TOOL
 from ..permissions.wiki_tools import WIKI_TOOL_NAMES
 from ..service import KnowledgeService
+from ..study.tools import STUDY_TOOL_NAMES
 from .bb_bindings import _ENGINES, BbBindingConflict, BbChatBindings, ResolvedBinding
 from .bb_models import BbActivate, BbBinding, BbRevoke, BbThread
 from .bb_plan import PLAN, PLANNERS
@@ -32,6 +33,8 @@ from .server import McpServer, _bearer
 from .tokens import McpRunScope, McpTokens
 
 GRANT_TTL_S = 20 * 60
+#: The user's words of recently composed messages (consent for study items from the agent's knowledge).
+MAX_REQUESTS = 512
 log = logging.getLogger(__name__)
 
 
@@ -79,6 +82,9 @@ class BbChatMcp:
         self._web_tools: frozenset[str] = frozenset()
         self._me_tools: frozenset[str] = frozenset()
         self._question_tools: frozenset[str] = frozenset()
+        self._study_tools: frozenset[str] = frozenset()
+        #: (chat, request id) → the user's own words of that message, kept from compose to dispatch.
+        self._requests: OrderedDict[tuple[str, str], str] = OrderedDict()
         registry = ToolRegistry(kb)
         registry.add((PLAN,))
         registry.scope = self._tool_scope
@@ -120,6 +126,43 @@ class BbChatMcp:
             raise ValueError("Unexpected BB question tool.")
         self.server.registry.add((tool,))
         self._question_tools = frozenset({tool.name})
+
+    def register_study_tools(self, tools: tuple[SkazTool, ...]) -> None:
+        names = frozenset(tool.name for tool in tools)
+        if names != frozenset(STUDY_TOOL_NAMES):
+            raise ValueError("The BB study tool set does not match the study tools.")
+        self.server.registry.add(tools)
+        self._study_tools = names
+
+    def for_chat(self, chat_id: str) -> SourceScope | None:
+        """The sources a BB chat's tools may use (``None``: the whole library); a plain read."""
+        return self.bindings.resolve_chat(chat_id).sources
+
+    def remember_request(self, chat_id: str, request_id: str, text: str) -> None:
+        """Keep the user's words of a composed message until its run asks (``turn_request``)."""
+        with self._lock:
+            key = chat_id, request_id.lower()
+            self._requests[key] = text
+            self._requests.move_to_end(key)
+            while len(self._requests) > MAX_REQUESTS:
+                self._requests.popitem(last=False)
+
+    def turn_request(self, ref: RunRef) -> str | None:
+        """The user's words of the message the BB run ``ref`` answers now: the one BB dispatched to it.
+        ``None`` for any other run, or before a dispatch (a client without receipts)."""
+        resolved = self._active(ref.run_id)
+        if resolved is None or resolved.binding.chat_id != ref.chat_id:
+            return None
+        with self.bindings.kb.db.read() as connection:
+            row = connection.execute(
+                "SELECT read_message_id FROM bb_chat_activations "
+                "WHERE id = ? AND chat_id = ? AND revoked = 0",
+                (ref.run_id, ref.chat_id),
+            ).fetchone()
+        if row is None or row["read_message_id"] is None:
+            return None
+        with self._lock:
+            return self._requests.get((ref.chat_id, str(row["read_message_id"]).lower()))
 
     def register_me_tool(self, tool: SkazTool) -> None:
         if tool.name != EDIT_TOOL:
@@ -198,7 +241,7 @@ class BbChatMcp:
             if live is None or self._tokens.resolve(live.grant) is None:
                 self.server.revoke_run(activation_id)
                 tool_names = (frozenset(TOOL_NAMES) | self._web_tools | self._me_tools
-                              | self._wiki_fix_tools | self._question_tools)
+                              | self._wiki_fix_tools | self._question_tools | self._study_tools)
                 if PLANNERS[bound.binding.provider_id] == PLAN.name:
                     tool_names |= {PLAN.name}
                 # The existing folder inventory is library-wide metadata. Restricted
@@ -225,6 +268,9 @@ class BbChatMcp:
             for key in tuple(self._turn_sizes):
                 if key[0] == chat_id:
                     del self._turn_sizes[key]
+            for key in tuple(self._requests):
+                if key[0] == chat_id:
+                    del self._requests[key]
             for session in tuple(self._sessions.values()):
                 if session.thread.chat_id == chat_id:
                     self._forget(session.activation_id)

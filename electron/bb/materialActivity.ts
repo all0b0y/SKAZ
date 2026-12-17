@@ -1,5 +1,5 @@
 import type { BbChatMessage } from '../../frontend/src/api/bbChat';
-import type { KbToolPart } from '../../frontend/src/api/kb/types.gen';
+import type { KbStudyPart, KbToolPart } from '../../frontend/src/api/kb/types.gen';
 import { record } from './capabilityValues';
 import type { BbChatSdk } from './chatSdk';
 import toolLabels from './toolLabels.json';
@@ -11,6 +11,8 @@ const labels = new Map(Object.entries(toolLabels));
 const materialTools = new Set([
   'skaz_search', 'skaz_grep', 'skaz_list_materials', 'skaz_get_fragment', 'skaz_read_material', 'skaz_recent_speech',
 ]);
+/** Tools whose SKAZ JSON result names the deck or test they put under the answer. */
+const studyTools = new Set(['skaz_study_make_deck', 'skaz_study_make_test', 'skaz_study_show']);
 
 /** Provider tool identifiers are not free-form labels, command lines or arguments. */
 export function libraryAction(tool: unknown, running = false) {
@@ -37,6 +39,23 @@ function payload(name: string, value: unknown) {
   if (offset !== text.indexOf('\n') || !text.endsWith(end)) { return null; }
   try { return record(JSON.parse(text.slice(offset + start.length, -end.length))); }
   catch { return null; }
+}
+
+/** A study tool answers with SKAZ's own JSON (`status: shown`, `study_id`); the backend rechecks the chat. */
+function studyBlock(value: unknown): Array<string> {
+  const call = record(value);
+  const name = call?.status === 'completed' ? libraryAction(call.tool)?.name : undefined;
+  const result = record(call?.result);
+  if (!name || !studyTools.has(name) || result?.isError || result?.is_error) { return []; }
+  const content = result?.content ?? call?.result;
+  const block = Array.isArray(content) ? record(content[0]) : result;
+  const text = typeof content === 'string' ? content : block?.text;
+  if (typeof text !== 'string' || text.length > 64_000) { return []; }
+  try {
+    const data = record(JSON.parse(text));
+    const id = data?.study_id;
+    return data?.status === 'shown' && typeof id === 'string' && /^st-[0-9a-f]{12}$/u.test(id) ? [id] : [];
+  } catch { return []; }
 }
 
 function action(value: unknown): Array<Action> {
@@ -76,6 +95,7 @@ function action(value: unknown): Array<Action> {
 export async function projectMaterialActivity(
   threads: Pick<BbChatSdk['threads'], 'events'>, threadId: string, maxSeq: number, messages: Array<BbChatMessage>,
   visible: (refs: Array<Reference>) => Promise<Array<number>>,
+  study?: (ids: Array<string>) => Promise<Array<KbStudyPart>>,
 ) {
   const turns = new Map<string, BbChatMessage>();
   let first = maxSeq + 1;
@@ -86,6 +106,7 @@ export async function projectMaterialActivity(
   }
   if (!turns.size) { return; }
   const calls = new Map<KbToolPart, Array<Action>>();
+  const made = new Map<BbChatMessage, Array<string>>();
   let beforeSeq = maxSeq + 1;
   for (let page = 0; page < 10; page += 1) {
     const events = await threads.events.list({ threadId, order: 'desc', types: ['item/completed'],
@@ -105,6 +126,8 @@ export async function projectMaterialActivity(
       const routed = record(record(item.result)?.metadata)?.toolCalls;
       const actions = Array.isArray(routed) ? routed.flatMap(action) : action(item);
       if (actions.length) { calls.set(part, actions); }
+      const blocks = Array.isArray(routed) ? routed.flatMap(studyBlock) : studyBlock(item);
+      if (blocks.length) { made.set(message, [...(made.get(message) ?? []), ...blocks]); }
     }
     if (events.length < 100) { break; }
     const next = events.at(-1)?.seq;
@@ -138,6 +161,16 @@ export async function projectMaterialActivity(
         }
         part[counter] = counts[counter].size;
       }
+    }
+  }
+  const ids = [...new Set([...made.values()].flat())];
+  if (!study || !ids.length) { return; }
+  // A deck or test made in this chat is a Study item: the answer shows its note, never the SDK payload.
+  const found = new Map((await study(ids.slice(0, 64))).map((part) => [part.id, part]));
+  for (const [message, blocks] of made) {
+    for (const id of new Set(blocks)) {
+      const part = found.get(id);
+      if (part && !message.parts.some((item) => item.type === 'study' && item.id === id)) { message.parts.push(part); }
     }
   }
 }

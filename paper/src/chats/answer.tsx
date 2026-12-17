@@ -7,6 +7,7 @@ import { chatPath, engineNames } from './model'
 import { citationRows, citedLocations, groupCitations, locationLabel, sameLocation } from './citations'
 import type { CitationGroup } from './citations'
 import { AnswerBlock } from './blocks'
+import { studyRoute } from '../study/route'
 import type { Evidence } from './blocks/types'
 import { ClosedQuestion } from './question'
 import type { FollowUp } from './question'
@@ -230,7 +231,7 @@ export const Answer = memo(function Answer({ message, chatId, writable, followUp
       case 'study':
         notes.push(<div className="x-note" key={index}><div className="x-note__l"><span className="x-note__k">Study</span>
           <span>{part.kind === 'deck' ? 'Deck' : 'Test'} «{part.title}» · {part.total} {part.kind === 'deck' ? 'cards' : 'questions'}</span>
-          <button type="button" className="x-note__a" onClick={() => go('study', { d: part.save.page_id ?? part.id })}>Open</button>
+          <button type="button" className="x-note__a" onClick={() => go('study', studyRoute(part))}>Open</button>
         </div></div>)
         break
       case 'wiki_fix': notes.push(<Change key={part.id} part={part} path={path} writable={writable} />); break

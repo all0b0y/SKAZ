@@ -11,6 +11,7 @@ from ...native_io import disk_call
 from ..api.chats import After, ChatRoute, Presenter
 from ..api.deps import kb_call
 from ..api.schemas_chats import KbMessagePart, KbQuestionAnswer
+from ..chats.model import StudyPart
 from ..chats.resolve import MaterialReader
 from ..permissions.questions import LATE
 from ..permissions.store import GRANTABLE, PermissionRecord, QuestionRecord
@@ -403,6 +404,32 @@ async def project_completed_answers(body: AnswerPresentationRequest,
                                     request: Request) -> dict[str, list[DisplayAnswer]]:
     try:
         return {"answers": await kb_call(_answer_parts, _runtime(request), body)}
+    except BbBindingConflict as error:
+        raise HTTPException(status_code=409, detail=error.code) from error
+
+
+class StudyPartsRequest(BbThread):
+    study_ids: list[Identifier] = Field(min_length=1, max_length=64)
+
+
+def _study_parts(runtime: Runtime, request: StudyPartsRequest) -> list[KbMessagePart]:
+    """The decks and tests this chat's agent made or showed, as the answer's Study notes. A block of
+    another chat is left out: an id comes from a tool result in BB's timeline, never trusted alone."""
+    with runtime.kb.db.read() as connection:
+        runtime.kb_bb_mcp.bindings.resolve(connection, request, allow_archived=True)
+    presenter = Presenter(runtime.kb, runtime.kb_study)
+    parts: list[KbMessagePart] = []
+    for study_id in dict.fromkeys(request.study_ids):
+        block = runtime.kb_study.store.block(study_id)
+        if block is not None and block.chat_id == request.chat_id:
+            parts.append(presenter.part(StudyPart(block.id, block.kind, block.title)))
+    return parts
+
+
+@router.post("/study-parts")
+async def study_parts(body: StudyPartsRequest, request: Request) -> dict[str, list[KbMessagePart]]:
+    try:
+        return {"parts": await kb_call(_study_parts, _runtime(request), body)}
     except BbBindingConflict as error:
         raise HTTPException(status_code=409, detail=error.code) from error
 

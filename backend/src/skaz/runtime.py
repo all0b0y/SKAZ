@@ -206,6 +206,11 @@ class Runtime:
         self.kb_study_tools = StudyTools(self.kb_study, self.kb_chats.run_ref)
         self.kb_study_tools.scope = chat_sources  # narrows «Unclear» before wrapping it (Q1)
         self.kb_tools.add(self.kb_study_tools.tools())
+        #: A BB chat makes decks and tests too; each one goes to Study at once (one entity with Study).
+        self.kb_bb_study_tools = StudyTools(self.kb_study, self.kb_bb_mcp.product_ref, bb=True)
+        self.kb_bb_study_tools.scope = self.kb_bb_mcp
+        self.kb_bb_mcp.register_study_tools(self.kb_bb_study_tools.tools())
+        self.kb_study.bb_requests = self.kb_bb_mcp.turn_request
         self.kb_study.judge = make_judge(self.kb, lambda: self.kb_background_agents)
         #: SKAZ's own question tool for agents whose native one can't work with SKAZ (Q-A1).
         self.kb_tools.add((ask_tool(self.kb_questions, self.kb_chats.run_ref),))

@@ -2,7 +2,8 @@
 
 Only in a chat answer (the tool needs the answer's chat). Making a deck or a test shows the block in
 the chat at once and returns — the agent never waits for the user's grades or answers, and the user
-may go on asking about anything (S5). Saving to Study is the user's decision in the block (S6).
+may go on asking about anything (S5). Saving to Study is the user's decision in the block (S6); in a
+BB chat SKAZ saves it to Study at once (owner, Dec 2026): a test made in a chat *is* a Study test.
 
 Since 0.4.0 (N4-7) these are the only tools that reach saved decks and tests; the wiki tools and search
 don't. ``skaz_study_past_questions`` and ``skaz_study_mistakes`` read history and change nothing.
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import Field
 
@@ -21,7 +22,7 @@ from ..agents.prompting import untrusted_block
 from ..agents.tools import SkazTool, ToolContext, ToolInputError, _Args
 from ..chats.store import ChatRepository
 from ..errors import KnowledgeError
-from ..permissions.source_scope import UNCLEAR_LEFT_OUT, ChatSourceScopes, SourceScope
+from ..permissions.source_scope import UNCLEAR_LEFT_OUT, SourceScope
 from ..permissions.store import RunRef
 from .checks import CardIn, QuestionIn
 from .history import MAX_RESULT_BYTES, Wanted, mistakes, past_questions, wanted
@@ -108,27 +109,43 @@ class HistoryArgs(_Args):
     limit: int = Field(default=40, ge=1, le=MAX_HISTORY_ITEMS, description="Items per call.")
 
 
+class ChatScopes(Protocol):
+    def for_chat(self, chat_id: str) -> SourceScope | None: ...
+
+
 class StudyTools:
-    def __init__(self, study: StudyService, runs: Callable[[str], RunRef | None]) -> None:
+    def __init__(self, study: StudyService, runs: Callable[[str], RunRef | None], *,
+                 bb: bool = False) -> None:
         self.study = study
         self.runs = runs
+        #: A BB chat: its run lookup reads the database, and a made deck or test goes to Study at once.
+        self.bb = bb
         #: N7-4: the chat's sources (set by the runtime to the registry's hook). ``skaz_study_unclear``
         #: narrows its items itself before it wraps them as untrusted text — the registry's narrowing
         #: can't read a wrapped payload, nor an unanswered question's stripped source (Q1 n78 H-1 × p3).
-        self.scope: ChatSourceScopes | None = None
+        self.scope: ChatScopes | None = None
 
-    def _ref(self, context: ToolContext | None) -> RunRef:
-        ref = self.runs(context.run_id) if context is not None else None
+    async def _ref(self, context: ToolContext | None) -> RunRef:
+        if context is None:
+            raise ToolInputError(NOT_IN_CHAT)
+        ref = await disk_call(self.runs, context.run_id) if self.bb else self.runs(context.run_id)
         if ref is None:
             raise ToolInputError(NOT_IN_CHAT)
         return ref
 
     def tools(self) -> tuple[SkazTool, ...]:
-        shown = (
-            " The block appears in the chat at once and you don't wait: the user flips, grades or answers "
-            "on their own and may ask you anything meanwhile. Saving it to Study is the user's choice "
-            "in the block. The result lists items that were dropped and why."
-        )
+        if self.bb:
+            # A BB answer shows a note under it; the user opens the deck or test in Study.
+            shown = (" SKAZ shows it under your answer and you don't wait: the user goes through it in Study "
+                     "on their own and may ask you anything meanwhile.")
+            made = shown + (" SKAZ has already saved it to Study. The result lists items that were dropped "
+                            "and why.")
+        else:
+            made = shown = (
+                " The block appears in the chat at once and you don't wait: the user flips, grades or "
+                "answers on their own and may ask you anything meanwhile. Saving it to Study is the user's "
+                "choice in the block. The result lists items that were dropped and why."
+            )
         return (
             SkazTool(
                 "skaz_study_make_deck",
@@ -139,7 +156,7 @@ class StudyTools:
                 "on those cards — they are shown as 'Not based on your materials'; missing materials, "
                 "missing quotes or search errors never turn this on. Your own example or mnemonic goes in "
                 "explanation, never in the answer."
-                + shown,
+                + made,
                 MakeDeckArgs,
                 run=self._run(self._make_deck),
                 timeout_s=60.0,
@@ -154,7 +171,7 @@ class StudyTools:
                 "missing materials, missing quotes or search errors never turn this on. Choice and short "
                 "answers are checked by SKAZ; open answers are checked by you later against the open "
                 "question's key ideas: give 2–6 of them, each with a verbatim citation when basis is "
-                "'source' (the points a full answer covers)." + shown,
+                "'source' (the points a full answer covers)." + made,
                 MakeTestArgs,
                 run=self._run(self._make_test),
                 timeout_s=60.0,
@@ -221,7 +238,7 @@ class StudyTools:
         async def run(context: ToolContext | None, args: Any) -> dict[str, Any]:
             self.study.remember_loop()
             try:
-                return await work(self._ref(context) if not isinstance(args, ReadArgs) else None, args)
+                return await work(await self._ref(context) if not isinstance(args, ReadArgs) else None, args)
             except KnowledgeError as error:
                 raise ToolInputError(error.message) from error
 
@@ -236,7 +253,7 @@ class StudyTools:
             "study_id": made.block.id,
             "cards": len(made.block.payload.get("cards", [])),
             "dropped": [{"card": d.index, "reason": d.reason} for d in made.dropped],
-            "save": "the user decides in the block",
+            **await self._saved(made.block.id),
         }
 
     async def _make_test(self, ref: RunRef | None, args: MakeTestArgs) -> dict[str, Any]:
@@ -248,8 +265,19 @@ class StudyTools:
             "study_id": made.block.id,
             "questions": len(made.block.payload.get("questions", [])),
             "dropped": [{"question": d.index, "reason": d.reason} for d in made.dropped],
-            "save": "the user decides in the block",
+            **await self._saved(made.block.id),
         }
+
+    async def _saved(self, block_id: str) -> dict[str, Any]:
+        """Where the made deck or test is now: on the Study shelf (BB) or awaiting the user's choice."""
+        if not self.bb:
+            return {"save": "the user decides in the block"}
+        try:
+            saved = await disk_call(self.study.save, block_id, "allow")
+        except KnowledgeError as error:
+            # The deck or test is made and shown: a retry would make a second one.
+            return {"save": f"not saved to Study: {error.message} Don't make it again; tell the user."}
+        return {"save": "saved to Study", "page_id": saved.page_id}
 
     async def _read(self, _ref: RunRef | None, args: ReadArgs) -> dict[str, Any]:
         # A page's text is the user's library: data, never instructions (Q1 p3 M4).

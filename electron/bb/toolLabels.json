@@ -20,5 +20,12 @@
   "skaz_wiki_delete_page": { "running": "Deleting a wiki page", "done": "Delete a wiki page" },
   "skaz_wiki_propose_fix": { "running": "Proposing a wiki correction", "done": "Propose a wiki correction" },
   "skaz_me_edit": { "running": "Updating memory", "done": "Update memory" },
-  "skaz_ask_user": { "running": "Asking a question", "done": "Ask a question" }
+  "skaz_ask_user": { "running": "Asking a question", "done": "Ask a question" },
+  "skaz_study_make_deck": { "running": "Making flashcards", "done": "Make flashcards" },
+  "skaz_study_make_test": { "running": "Making a test", "done": "Make a test" },
+  "skaz_study_read": { "running": "Reading a deck or test", "done": "Read a deck or test" },
+  "skaz_study_show": { "running": "Opening a deck or test", "done": "Open a deck or test" },
+  "skaz_study_unclear": { "running": "Reading unclear cards", "done": "Read unclear cards" },
+  "skaz_study_past_questions": { "running": "Reading past questions", "done": "Read past questions" },
+  "skaz_study_mistakes": { "running": "Reading past mistakes", "done": "Read past mistakes" }
 }

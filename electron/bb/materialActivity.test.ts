@@ -121,3 +121,28 @@ it('ignores other scopes, nested calls, malformed results and missing or failed 
   });
   expect(JSON.stringify(messages)).not.toMatch(/found_materials|read_materials|PRIVATE|mat-a/u);
 });
+
+it('puts the Study note of a deck or test made in the turn under its answer, only from SKAZ results', async () => {
+  const messages = await projectChatRows([work(1), work(2), work(3), work(4)], options);
+  const shown = (name: string, body: unknown) => ({ status: 'completed', tool: 'skaz:' + name,
+    result: { content: [{ type: 'text', text: JSON.stringify(body) }], isError: false } });
+  const made = shown('skaz_study_make_test', { status: 'shown', study_id: 'st-0123456789ab', save: 'saved to Study' });
+  const events = [
+    event(4, made),
+    event(3, shown('skaz_study_make_deck', { status: 'shown', study_id: '../PRIVATE' })),
+    event(2, { ...shown('skaz_study_show', { status: 'shown', study_id: 'st-ffffffffffff' }),
+      result: { content: [{ type: 'text', text: '{"status":"shown","study_id":"st-ffffffffffff"}' }], isError: true } }),
+    event(1, shown('skaz_wiki_edit_page', { status: 'shown', study_id: 'st-aaaaaaaaaaaa' })),
+  ];
+  const asked: Array<Array<string>> = [];
+  const note = { type: 'study', id: 'st-0123456789ab', kind: 'test', title: 'Entropy', total: 1 };
+  await projectMaterialActivity({ events: { list: async () => events } }, threadId, 4, messages, async () => [],
+    async (ids) => { asked.push(ids); return [note as never]; });
+  expect(asked).toEqual([['st-0123456789ab']]);
+  expect(messages[0]?.parts.filter((part) => part.type === 'study')).toEqual([note]);
+  expect(messages[0]?.parts.slice(0, 4)).toMatchObject([
+    { name: 'skaz_wiki_edit_page' }, { name: 'skaz_study_show' }, { name: 'skaz_study_make_deck' },
+    { name: 'skaz_study_make_test', label: 'Make a test' },
+  ]);
+  expect(JSON.stringify(messages)).not.toContain('PRIVATE');
+});

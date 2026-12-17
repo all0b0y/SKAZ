@@ -411,6 +411,7 @@ do NOT dump long files unbounded before searching).
 call skaz_ask_user instead of writing a question in text. Ask one question at a time with 2–4 options. \
 If it times out, end the turn and wait for the next user message.
 - Structured visual block -> skaz_answer_blocks FIRST to fetch its exact JSON schema.
+- Flashcards, a test or a quiz -> skaz_study_make_deck or skaz_study_make_test (study rules below).
 - Optional gap/quote tracker for large multi-source work -> skaz_research_status (never required).
 Budget & grounding: shared ceiling of {max_reads} library calls per message; stop once supported. Titles and \
 snippets are leads — open original passages before citing. A request for a source or citation is \
@@ -465,6 +466,22 @@ and every from_source citation needs a verbatim quote (>= {min_quote} chars). Wr
 Use [[Title]] or [[Title|words]] only for wiki pages. No AI instructions. \
 Each call waits for user Allow/Deny; never retry a denial.
 </wiki_edits>"""
+
+_BB_STUDY = """\
+<study>
+Flashcards and tests are Study items. When the user asks for cards, a test or a quiz, read the sources \
+first, then make them in one call with skaz_study_make_deck or skaz_study_make_test (as many as asked, \
+else as many as the material supports; if it is not enough, say so). SKAZ saves each to Study and shows \
+a note under your answer. A self_check block is one check question inside an answer, never a test. \
+Every source-backed item needs a verbatim quote; your examples and mnemonics go in explanation; wrong \
+test options are yours. Set basis "agent" only when the user explicitly asks in this message for items \
+from your own knowledge, never because quotes, materials or searches failed. After the call say in one \
+or two sentences what you made and what was dropped; don't repeat the items. Before a test read \
+skaz_study_past_questions on its topic and don't repeat them; a test on mistakes starts from \
+skaz_study_mistakes. Review saved decks with skaz_study_show; read «Unclear» marks with \
+skaz_study_unclear (only the user clears them). The user answers in Study on their own: never treat \
+the next message as an answer. Saved decks and tests are not wiki pages.
+</study>"""
 
 _BB_ME = """\
 <me>
@@ -563,6 +580,7 @@ def bb_instructions(
     ]
     if allow_wiki_edits:
         sections.append(_BB_WIKI_EDITS.format(min_quote=MIN_QUOTE_CHARS))
+    sections.append(_BB_STUDY)
     if has_me:
         sections.append(_BB_ME)
     sections.extend((
