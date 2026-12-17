@@ -24,7 +24,12 @@ const catalog = [
   model('deepseek:chat','DeepSeek Chat'),model('custom:private:other','Other model'),
 ];
 const switches: Record<string,boolean> = {};
-const prefs = { default:'hermes', last_choices:{hermes:{model:'openrouter:kimi'}}, providers:switches,
+interface Prefs {
+  default:string; last_choices:Record<string,{model:string}>; providers:Record<string,boolean>;
+  provider_models:Record<string,Array<string>>; models:Record<string,boolean>; hidden_agents:Array<string>;
+  favorites:Array<{engine:string; model:string}>;
+}
+const prefs: Prefs = { default:'hermes', last_choices:{hermes:{model:'openrouter:kimi'}}, providers:switches,
   provider_models:{}, models:{}, hidden_agents:[], favorites:[] };
 
 vi.mock('../core', () => ({
@@ -80,9 +85,8 @@ it('links a refused account directly to its settings, with the agent and add-acc
   fireEvent.click(screen.getByRole('button',{name:'Add an account'}));
   expect(go).toHaveBeenCalledWith('settings',{tab:'ai',account:'add'});
   expect(send).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button',{name:'Change agent'}));
+  expect(within(screen.getByRole('group',{name:'Agent'})).getAllByRole('button').map(b => b.getAttribute('data-id'))).toEqual(['codex','hermes','opencode']);
   await act(async () => {fireEvent.click(screen.getByRole('button',{name:'OpenCode'}));});
-  expect(screen.getByRole('button',{name:'Change agent'})).toBeTruthy();
   expect(screen.getByRole('group',{name:'Model'}).getAttribute('data-agent')).toBe('opencode');
   expect(send).toHaveBeenCalledWith('PUT','/kb/agents/prefs/default',{engine:'opencode'});
 });
@@ -144,4 +148,49 @@ it('keeps the last provider on and hides the models and the failures of the othe
     expect(screen.getByRole<HTMLButtonElement>('switch',{name:'Main'}).disabled).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('switch',{name:'Ollama'}).disabled).toBe(false);
   } finally {for (const key of Object.keys(switches)) {delete switches[key];}}
+});
+
+it('stars a model from its row and unstars a favorite', async () => {
+  render(<Open/>);
+  await act(async () => {fireEvent.click(screen.getByRole('button',{name:'Add Kimi K3 to favorites'}));});
+  expect(send).toHaveBeenCalledWith('PATCH','/kb/agents/prefs/models',{
+    changes:[{kind:'favorite',engine:'hermes',model:'openrouter:kimi',value:true}],catalog:{hermes:catalog.map(m => m.id)},
+  });
+  vi.mocked(send).mockClear();
+  prefs.favorites.push({engine:'hermes',model:'openrouter:kimi'});
+  try {
+    render(<Open/>);
+    const star = screen.getAllByRole('button',{name:'Remove Kimi K3 from favorites'})[0]!;
+    expect(star.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {fireEvent.click(star);});
+    expect(send).toHaveBeenCalledWith('PATCH','/kb/agents/prefs/models',expect.objectContaining({
+      changes:[{kind:'favorite',engine:'hermes',model:'openrouter:kimi',value:false}],
+    }));
+  } finally {prefs.favorites.length = 0;}
+});
+
+it('lists favorites in one row that switches the agent and model', async () => {
+  prefs.favorites.push({engine:'opencode',model:'opencode/free'},{engine:'hermes',model:'openrouter:kimi'});
+  try {
+    render(<Open/>);
+    const row = screen.getByRole('group',{name:'Favorites'});
+    expect(within(row).getAllByRole('button')).toHaveLength(2);
+    await act(async () => {fireEvent.click(within(row).getAllByRole('button')[0]!);});
+    expect(send).toHaveBeenCalledWith('PUT','/kb/chats/last-choice',{engine:'opencode',model:'opencode/free',effort:null});
+    expect(close).toHaveBeenCalledOnce();
+  } finally {prefs.favorites.length = 0;}
+});
+
+it('explains why another agent cannot be chosen in an existing chat instead of ignoring the click', async () => {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the picker reads only these fields of the chat
+  const chat = {id:'chat',engine:'opencode',model:null,effort:null} as Parameters<typeof usePicker>[0];
+  function InChat() {
+    return <Picker picker={usePicker(chat,true)} anchor={document.body} close={close}/>;
+  }
+  render(<InChat/>);
+  const other = screen.getByRole('button',{name:'Hermes'});
+  expect(other.getAttribute('aria-disabled')).toBe('true');
+  await act(async () => {fireEvent.click(other);});
+  expect(toast).toHaveBeenCalledWith('Start a new chat to use a different agent.','info');
+  expect(send).not.toHaveBeenCalled();
 });

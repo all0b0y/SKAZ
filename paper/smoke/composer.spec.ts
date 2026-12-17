@@ -17,7 +17,6 @@ chatTest('[perf:I03] returning to Chats reuses the agent label and opening the p
   expect(await statuses()).toBe(count)
   await label.click()
   await expect.poll(statuses).toBe(count + 1)
-  await page.locator('.pk').getByRole('button',{name:'Change agent'}).click()
   await expect(page.locator('.pk [data-act=pk-agent]').first()).toBeVisible()
 })
 

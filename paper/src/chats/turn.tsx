@@ -150,7 +150,7 @@ export function Trace({ started, live, stopped, steps, durationMs, children, wai
   </div>
 }
 
-function Question({ message, edit }: { message: BbChatMessage; edit?: () => void }) {
+function Question({ message, edit, first }: { message: BbChatMessage; edit?: () => void; first?: boolean }) {
   const text = textOf(message)
   const mentions = message.input?.mentions ?? []
   const content: Array<ReactNode> = []
@@ -164,7 +164,8 @@ function Question({ message, edit }: { message: BbChatMessage; edit?: () => void
       data-type={ref.type === 'page' ? 'wiki' : ref.type} onClick={() => linkTo(ref)}>{label}</button>)
     offset = at + label.length
   }
-  return <div className="msg msg--user" data-message-id={message.id}>
+  const long = !first || text.length <= 110 ? undefined : text.length > 260 ? 'xl' : 'long'
+  return <div className="msg msg--user" data-message-id={message.id} data-first={first || undefined} data-long={long}>
     <p className="q">{content}{text.slice(offset)}</p>
     {!!chips.length && <div className="cmp__mentions">
       {chips.map(ref => <button type="button" key={ref.type + ref.id} className="chip line" onClick={() => linkTo(ref)}>
@@ -186,12 +187,12 @@ type TurnProps = {
   onStop?: () => void
   plan?: BbChatSnapshot['plan']; retryFailed?: boolean
   questions?: ReadonlyArray<PaperQuestion>; followUp?: FollowUp; sendMessage?: FollowUp
-  turn: Turn; index: number; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
+  turn: Turn; index: number; first?: boolean; last: boolean; chatId: string; engine: BbChatSnapshot['engine']; writable: boolean
   legacy?: boolean
   live?: LiveText; frozen?: boolean; waiting?: boolean; decisions?: Decisions; edit?: () => void; retry?: () => void
 }
 
-export const TurnView = memo(function TurnView({ papers, turn, index, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
+export const TurnView = memo(function TurnView({ papers, turn, index, first, last, chatId, engine, writable, legacy, live, frozen, waiting, decisions, edit, retry, retryFailed, questions, followUp, sendMessage, onStop, plan }: TurnProps) {
   const steps = stepsFor(turn.answers.flatMap(row => row.parts), !!live)
   const answer = turn.answers.at(-1)
   const question = turn.question
@@ -234,7 +235,7 @@ export const TurnView = memo(function TurnView({ papers, turn, index, last, chat
   </Trace>
   return <article className={'turn' + (last ? ' is-last' : '') + (live ? ' is-live' : '')} data-i={index} id={'turn-' + index}
     style={last ? undefined : { contentVisibility: 'auto', containIntrinsicSize: 'auto 280px' }}>
-    {question && <Question message={question} edit={edit} />}
+    {question && <Question message={question} edit={edit} first={first} />}
     <div className="msg msg--asst" data-message-id={answer?.id}>
       {!live && trace}
       {questions?.map(part => <ClosedQuestion key={part.id} part={part} who={engineNames[engine]} send={followUp} />)}

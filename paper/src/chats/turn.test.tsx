@@ -202,3 +202,20 @@ it('shows the browser refusal in web search history', () => {
   fireEvent.click(screen.getByRole('button', {name:/Work/}))
   expect(screen.getByText(detail)).toBeTruthy()
 })
+
+const ask = (id: string, content: string): BbChatMessage => ({ ...message([{ type:'text', text:content }]), id, role:'user', state:'done' })
+
+it.each([
+  ['short question', 'Why does spacing help?', undefined],
+  ['long question', 'x'.repeat(150), 'long'],
+  ['very long question', 'x'.repeat(300), 'xl'],
+])('marks only the first %s as the chat heading', (_name, content, size) => {
+  const turn = (id: string, first: boolean) => <TurnView key={id} index={first ? 0 : 1} first={first} last={false} chatId="chat" engine="codex"
+    writable turn={{ id, question:ask(id, content), answers:[message([text])] }}/>
+  const {container} = render(<>{turn('a', true)}{turn('b', false)}</>)
+  const [first, second] = container.querySelectorAll('.msg--user')
+  expect(first?.getAttribute('data-first')).toBe('true')
+  expect(first?.getAttribute('data-long') ?? undefined).toBe(size)
+  expect(second?.hasAttribute('data-first')).toBe(false)
+  expect(second?.hasAttribute('data-long')).toBe(false)
+})

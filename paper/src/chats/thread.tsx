@@ -10,7 +10,7 @@ import { productsByTurn } from './undo'
 import { ChangeDialog, ExportDialog, Overview } from './dialogs'
 import { editedInput, editNotice, inputForCopy } from './edit'
 import { FindBar, useHistory } from './history'
-import { archiveConversation, asTurns, chatRequest, day, forkForEdit, textOf } from './model';
+import { archiveConversation, asTurns, chatRequest, forkForEdit, textOf } from './model';
 import type { Conversation, Draft, Entry } from './model';
 import type { LiveText } from './stream'
 import { PendingTurn, TurnView } from './turn';
@@ -163,7 +163,6 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
   }
 
   const count = turns.length
-  const meta = day(chat.updated_at) + (count ? ' · ' + count + (history.hasOlder ? '+' : '') + (count === 1 ? ' answer' : ' answers') : '')
   const controls = <>
     <button type="button" className="ib" data-tip="More" data-tip-pos="below" aria-label="More" aria-haspopup="menu"
       onClick={e => setMenu(menu ? undefined : e.currentTarget)}><Icon name="ellipsis" /></button>
@@ -177,9 +176,10 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
         <Icon name="trash-2" /><span className="t">Delete permanently</span></button>
     </Popover>}
   </>
-  return <div className="ch" data-head="shown" ref={threadScreen}>
+  return <div className="ch" data-head="shown" data-title="hidden" ref={threadScreen}>
     <header className="ch-head" onFocus={e => { if (e.currentTarget.parentElement) {e.currentTarget.parentElement.dataset.head = 'shown'} }}>
-      <div className="ch-head__t"><h2>{chat.title}</h2><span className="ch-meta">{meta}{writable && <WebGrant id={id} />}</span></div>
+      <div className="ch-head__t"><h2>{chat.title}</h2></div>
+      {writable && <span className="ch-meta ch-head__web"><WebGrant id={id} /></span>}
       {!archived && count > 0 && <ChatActions find={toggleFind} overview={() => setOverview(!overview)}
         exportChat={() => setDialog('export')} />}
       {controls}
@@ -190,16 +190,12 @@ export default function Thread({ conversation, entry, live, pending, frozen, onS
       onFocus={e => { if (e.target.closest('.q53:not([data-live])')) {setFollowing(false)} }}>
       <div className="ch-col">
         {history.failure ? <button type="button" className="btn line sm" onClick={history.retry}>Retry · {history.failure}</button>
-          : history.hasOlder ? <div className="t-meta" role="status">Earlier messages</div>
-            : <header className="ch-hero">
-              <h1 className="t-poster">{chat.title}</h1>
-              <div className="ch-meta">{meta}{archived && <span className="st" data-tone="warn"><Icon name="archive" />Archived</span>}</div>
-            </header>}
+          : history.hasOlder && <div className="t-meta" role="status">Earlier messages</div>}
         {turns.map((turn, index) => {
           const latest = turn === last && !pending
           const product = products.get(turn.id)
           const hasDecisions = latest || product || decisions.resolved.some(r => turn.answers.some(m => m.id === r.part.messageId))
-          return <TurnView key={turn.id} turn={turn} index={index} last={latest} chatId={id} engine={chat.engine}
+          return <TurnView key={turn.id} turn={turn} index={index} first={index === 0 && !history.hasOlder} last={latest} chatId={id} engine={chat.engine}
             papers={papers.get(turn.id)} plan={latest ? chat.plan : undefined} retryFailed={latest && !!retryMessageId}
             legacy={conversation.source === 'archive'}
             onStop={latest && writable ? onStop : undefined}
